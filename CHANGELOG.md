@@ -154,6 +154,43 @@ All notable changes will be documented here.
   (`benchmarks/skill-lift/v1/grader.py`, `benchmarks/skill-lift/v1/bench.py`,
   `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
   `tests/test_skill_lift_benchmark.py`)
+- **omher.app tells search and answer engines what OMH and omher are, with one skill count everywhere.** The home
+  page description, its share descriptions and its JSON-LD now carry a plain definition ("Oh My Hermes (OMH) is an
+  open-source plugin for Hermes Agent … omher is its desktop app") instead of the tagline alone, and the footer shows
+  the same line in all four languages. The JSON-LD graph names omher as its own `SoftwareApplication` (part of OMH),
+  the author, and the Hermes Marketplace entry. The Pages build adds `/llms.txt` and `/llms-full.txt`, a `<lastmod>`
+  per sitemap entry from each page's last commit, and a `BreadcrumbList` on every page below the home page
+  (`tools/render_site_geo.py`). The skill count read 153 on the home page and 83 on the docs page; both are now stamped from `skills/*/SKILL.md` on every deploy (148, the ULW engine excluded, the same set the
+  skill guide lists). Hand-written docs pages link root-absolute, so `/docs` without its trailing slash no longer
+  resolves "skills/" to a 404 that search results were quoting.
+
+- **The skill-candidate line is left out of sessions that cannot load skills.** The line tells the model to load a
+  skill with `skill_view`. A Hermes session without that tool (`-t file,terminal`, a narrowed child) spent its first
+  model call on `tool_search({"queries": ["skill_view"]})`, which matched nothing: on a 33-task coding run with
+  gpt-6.2-sol, all 33 tasks opened that way. The hook now reads the tools the running turn's agent sends the model
+  (`tool_names` when Hermes passes it, else the agent Hermes binds to the turn) and skips the line when `skill_view`
+  is not one of them; when the tools cannot be read, the line renders as before.
+  (`src/plugin_bundle/omh/installed_skills.py`, `src/plugin_bundle/omh/hooks/llm_hooks.py`,
+  `tests/test_skill_line_needs_skill_view.py`)
+
+- **omher.app has a FAQ page at `/faq/`.** Ten short answers taken from the repository's own docs: what OMH and
+  omher are, how OMH relates to Hermes Agent, the license, the install commands, model routing, what omher touches
+  on the machine, supported platforms, the other projects with the same name, and where to report a bug. The page
+  carries `FAQPage` and `BreadcrumbList` JSON-LD; a test keeps every structured answer equal to its visible text and
+  the install lines equal to the home page's. It is in the sitemap, the docs focused guides and the home footer
+  (`site/faq/index.html`, `site/styles.css`, `site/sitemap.xml`, `site/docs/index.html`, `site/index.html`,
+  `tests/test_site_faq.py`)
+- **omher.app has a page for each question about the omher desktop app, under `/desktop/`.** Six static pages answer
+  one question each: what omher is (`/desktop/`), where to download it (`/desktop/download/`), how several Hermes
+  profiles become bots (`/desktop/multi-bot/`), how Slack, Discord, Telegram and cron sessions show read-only
+  (`/desktop/slack-discord/`), how subagents and dag-ulw runs show live (`/desktop/subagents/`) and what omher reads,
+  writes and runs (`/desktop/security/`). Each opens with a quotable definition, ends with a short FAQ, and carries
+  `BreadcrumbList` and `FAQPage` JSON-LD (the overview also a `SoftwareApplication` for omher). Copy comes only from
+  `apps/omher/README.md`, `docs/OMHER-BOUNDARY.md` and the omher CHANGELOG entries. The download page resolves its
+  links with `site/omher-dl.js`, the same newest non-draft `omher-v*` lookup as the home page, falling back to
+  `releases?q=omher`; the home page and the `site/omher` install scripts are unchanged. The pages join
+  `sitemap.xml` and the docs focused-guides grid (`site/desktop/`, `site/omher-dl.js`, `site/styles.css`,
+  `site/sitemap.xml`, `site/docs/index.html`, `tests/test_site_desktop_pages.py`).
 
 - **omher.app has category hub pages: one page per skill lane, a dag-ulw guide, and four use-case pages.**
   `tools/render_site_skills.py` now also writes `site/docs/skills/<lane-slug>/index.html` for the six workflow

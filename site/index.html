@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Oh My Hermes (OMH) · Ultrawork agent and desktop app for Hermes</title>
-<meta name="description" content="⚚ The ultrawork agent with AI coworkers wired into you">
+<meta name="description" content="Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.">
 <link rel="canonical" href="https://omher.app/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Oh My Hermes">
 <meta property="og:title" content="Oh My Hermes (OMH) · Ultrawork agent and desktop app for Hermes">
-<meta property="og:description" content="⚚ The ultrawork agent with AI coworkers wired into you">
+<meta property="og:description" content="Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.">
 <meta property="og:url" content="https://omher.app/">
 <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
 <meta property="og:image:type" content="image/png">
@@ -18,7 +18,7 @@
 <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Oh My Hermes (OMH) · Ultrawork agent and desktop app for Hermes">
-<meta name="twitter:description" content="⚚ The ultrawork agent with AI coworkers wired into you">
+<meta name="twitter:description" content="Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.">
 <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
 <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
 <meta name="twitter:site" content="@rlaope">
@@ -370,6 +370,7 @@ footer{position:relative;padding:110px var(--edge) 40px;overflow:hidden;border-t
 .fcols .caps{color:var(--ink-4);margin-bottom:6px}
 .fcols a{transition:color var(--fast)}
 .fcols a:hover{color:var(--ink)}
+.fdef{margin-top:48px;max-width:760px;color:var(--ink-3);font-size:14px;line-height:1.6}
 .legal{margin-top:60px;display:flex;justify-content:space-between;gap:20px;color:var(--ink-4);font-size:12.5px;flex-wrap:wrap}
 
 @media (max-width:1100px){
@@ -664,7 +665,11 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
         "oh-my-hermes",
         "omher"
       ],
-      "inLanguage": "en"
+      "inLanguage": "en",
+      "description": "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
+      "publisher": {
+        "@id": "https://omher.app/#author"
+      }
     },
     {
       "@type": "SoftwareApplication",
@@ -672,7 +677,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       "name": "Oh My Hermes",
       "alternateName": "OMH",
       "url": "https://omher.app/",
-      "description": "⚚ The ultrawork agent with AI coworkers wired into you",
+      "description": "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "macOS, Linux, Windows",
       "license": "https://opensource.org/licenses/MIT",
@@ -684,7 +689,51 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       },
       "image": "https://omher.app/assets/og/omh-share.png",
       "sameAs": [
-        "https://github.com/rlaope/oh-my-hermes"
+        "https://github.com/rlaope/oh-my-hermes",
+        "https://hermes-agent.nousresearch.com/marketplace/omh"
+      ],
+      "author": {
+        "@id": "https://omher.app/#author"
+      },
+      "slogan": "The ultrawork agent with AI coworkers wired into you",
+      "installUrl": "https://omher.app/install",
+      "softwareRequirements": "Hermes Agent (https://github.com/NousResearch/hermes-agent)"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://omher.app/#omher",
+      "name": "omher",
+      "description": "omher is the open-source desktop app for Hermes Agent bots from the Oh My Hermes project: your Hermes bots and coding agents in one window.",
+      "url": "https://omher.app/#omher",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Windows, Linux",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "downloadUrl": "https://github.com/rlaope/oh-my-hermes/releases?q=omher",
+      "image": "https://omher.app/assets/og/omh-share.png",
+      "author": {
+        "@id": "https://omher.app/#author"
+      },
+      "isPartOf": {
+        "@id": "https://omher.app/#software"
+      },
+      "sameAs": [
+        "https://github.com/rlaope/oh-my-hermes/tree/main/apps/omher"
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://omher.app/#author",
+      "name": "rlaope",
+      "url": "https://github.com/rlaope",
+      "sameAs": [
+        "https://github.com/rlaope",
+        "https://x.com/rlaope"
       ]
     }
   ]
@@ -1085,9 +1134,9 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
   <canvas id="rain" aria-hidden="true"></canvas>
   <div class="skillrain__in rv">
     <div class="kicker caps"><b>05</b> Skills</div>
-    <h2 id="sk-t" data-tw='[["153 skills. ",""],["You never call them.","dim"]]'>153 skills. <span class="dim">You never call them.</span></h2>
+    <h2 id="sk-t" data-tw='[["148 skills. ",""],["You never call them.","dim"]]'>148 skills. <span class="dim">You never call them.</span></h2>
     <p class="body">The router loads the right ones into the run.</p>
-    <div class="skillcount mono"><b data-skn>0</b> skills · <span data-skpick>omh-plan</span></div>
+    <div class="skillcount mono"><b data-skn="148">148</b> skills · <span data-skpick>omh-plan</span></div>
     <div class="skillcount wfcount mono"><strong data-count-to="10">10</strong><span data-i18n="stat.workflows">ulw workflows</span></div>
   </div>
 </section>
@@ -1164,9 +1213,10 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 <footer>
   <div class="bigword" aria-hidden="true"><img src="assets/oh-my-hermes-wordmark.png" alt=""></div>
   <div class="fcols">
-    <div><span class="caps">Resources</span><a href="docs/">Docs</a><a href="docs/hermes-agent-architecture/" title="See where Hermes ends and OMH begins." data-i18n="footer.architecture">Architecture</a><a href="docs/model-routing/">Model routing</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md">Workflow reference</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md">Installation guide</a></div>
+    <div><span class="caps">Resources</span><a href="docs/">Docs</a><a href="docs/hermes-agent-architecture/" title="See where Hermes ends and OMH begins." data-i18n="footer.architecture">Architecture</a><a href="docs/model-routing/">Model routing</a><a href="faq/">FAQ</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md">Workflow reference</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md">Installation guide</a></div>
     <div><span class="caps">Project</span><a href="https://github.com/rlaope/oh-my-hermes/releases">Releases</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/rlaope/oh-my-hermes/issues">Issues</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md">Contributing</a></div>
   </div>
+  <p class="fdef" data-i18n="footer.definition">Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.</p>
   <div class="legal"><span data-i18n="footer.legal">MIT licensed. Oh My Hermes is an independent open-source project, not affiliated with Anthropic or OpenAI. Product names and marks belong to their respective owners.</span><span>⚚ 2026</span></div>
 </footer>
 
@@ -1586,7 +1636,7 @@ $('[data-pal]').addEventListener('mouseleave', () => userPicked = false);
 
 
 /* skills shower: every real skill name falls like rain; hovering a column pulls names toward the cursor */
-const SKILLS = ["dag-ulw", "omh-accessibility-audit", "omh-achievements", "omh-adversarial-consensus", "omh-agent-board", "omh-agent-debug", "omh-agent-evaluation", "omh-agent-instructions", "omh-agent-ops-review", "omh-ai-job-search", "omh-ai-slop-cleaner", "omh-app-debugging", "omh-apple-design", "omh-application-threat-model", "omh-apps", "omh-ask", "omh-automation-blueprint", "omh-award-bar-score", "omh-backend", "omh-biomedical-evidence", "omh-browser", "omh-build-failure-triage", "omh-buzz", "omh-cancel", "omh-capability-toggle", "omh-code-review", "omh-codebase-onboarding", "omh-codebase-uml", "omh-codegraph-refresh", "omh-commit-pr-authoring", "omh-content-operator", "omh-context-budget-review", "omh-cto-loop", "omh-curriculum-design", "omh-data-analysis", "omh-data-pipelines", "omh-data-share-review", "omh-decide", "omh-decision-prototype", "omh-decision-recall", "omh-deliverable-package", "omh-deploy-and-monitor", "omh-design-orchestration", "omh-design-quality-gate", "omh-docs", "omh-doctor", "omh-executor-runtime-readiness", "omh-external-connector-readiness", "omh-failure-signal-audit", "omh-feedback-triage", "omh-files", "omh-finance-analysis", "omh-frontend", "omh-frontend-refactor", "omh-gateway-intent-card", "omh-geospatial-analysis", "omh-git-workflow", "omh-github-event-ops", "omh-github-issue-intake", "omh-harness-session-inventory", "omh-iac-change", "omh-idea-to-deploy", "omh-image-cards", "omh-inference-serving", "omh-instinct-ledger", "omh-internal-audit", "omh-jev-action-check", "omh-jev-ask", "omh-jev-done-check", "omh-jev-failure-triage", "omh-jev-review-gate", "omh-jev-route", "omh-jit-learn", "omh-legal-compliance-review", "omh-lifecycle-growth", "omh-live-incident-response", "omh-live-info", "omh-llm-app-dev", "omh-localization-review", "omh-long-document-reading", "omh-market-research", "omh-materials-package", "omh-media-input", "omh-meeting-brief", "omh-memory-new", "omh-memory-sync", "omh-meta-router", "omh-mobile-release", "omh-model-finetuning", "omh-model-optimization", "omh-model-setup", "omh-molecular-docking", "omh-morning-brief", "omh-native-debugging", "omh-operating-rhythm", "omh-ops-observability-card", "omh-ops-review", "omh-paper-learning", "omh-parallel-tools", "omh-people-ops", "omh-physical-device-readiness", "omh-plan", "omh-product-brief", "omh-product-discovery-validation", "omh-production-audit", "omh-prompt-import-readiness", "omh-provider-profile-posture", "omh-refactor-plan", "omh-relational-db", "omh-release-cut", "omh-reliability-review", "omh-report-package", "omh-repro-audit", "omh-research-brief", "omh-research-department", "omh-routing", "omh-rules-distill", "omh-run-efficiency", "omh-running-work-board", "omh-rust", "omh-sales-development", "omh-sales-pipeline-review", "omh-security-event-response", "omh-security-safety-review", "omh-show-reel", "omh-skill", "omh-skill-health", "omh-skill-scout", "omh-source-finder", "omh-spend-gate", "omh-sprite-forge", "omh-support-operations", "omh-tech-debt-audit", "omh-terminal", "omh-todo-checklist", "omh-toolbelt-readiness", "omh-verification-gate", "omh-visual-qa", "omh-voice-input", "omh-web-research", "omh-websearch-setup", "omh-wiki", "omh-workflow-learning", "omh-workspace-audit", "ulw-context", "ulw-interview", "ulw-loop", "ulw-maestro", "ulw-perf", "ulw-plan", "ulw-qa", "ulw-research", "ulw-work"];
+const SKILLS = ["dag-ulw", "omh-accessibility-audit", "omh-achievements", "omh-adversarial-consensus", "omh-agent-board", "omh-agent-debug", "omh-agent-evaluation", "omh-agent-instructions", "omh-agent-ops-review", "omh-ai-job-search", "omh-ai-slop-cleaner", "omh-app-debugging", "omh-app-work-intake", "omh-apple-design", "omh-application-threat-model", "omh-apps", "omh-ask", "omh-automation-blueprint", "omh-award-bar-score", "omh-backend", "omh-biomedical-evidence", "omh-bot-template", "omh-browser", "omh-build-failure-triage", "omh-buzz", "omh-cancel", "omh-capability-toggle", "omh-code-review", "omh-codebase-onboarding", "omh-codebase-uml", "omh-codegraph-refresh", "omh-commit-pr-authoring", "omh-content-operator", "omh-context-budget-review", "omh-cto-loop", "omh-curriculum-design", "omh-data-analysis", "omh-data-pipelines", "omh-data-share-review", "omh-decide", "omh-decision-prototype", "omh-decision-recall", "omh-deliverable-package", "omh-deploy-and-monitor", "omh-design-orchestration", "omh-design-quality-gate", "omh-docs", "omh-doctor", "omh-executor-runtime-readiness", "omh-external-connector-readiness", "omh-failure-signal-audit", "omh-feedback-triage", "omh-files", "omh-finance-analysis", "omh-frontend", "omh-frontend-refactor", "omh-gateway-intent-card", "omh-geospatial-analysis", "omh-git-workflow", "omh-github-event-ops", "omh-github-issue-intake", "omh-harness-session-inventory", "omh-iac-change", "omh-idea-to-deploy", "omh-image-cards", "omh-inference-serving", "omh-instinct-ledger", "omh-internal-audit", "omh-jev-action-check", "omh-jev-ask", "omh-jev-done-check", "omh-jev-failure-triage", "omh-jev-review-gate", "omh-jev-route", "omh-jit-learn", "omh-legal-compliance-review", "omh-lifecycle-growth", "omh-live-incident-response", "omh-live-info", "omh-llm-app-dev", "omh-localization-review", "omh-long-document-reading", "omh-market-research", "omh-materials-package", "omh-media-input", "omh-meeting-brief", "omh-memory-new", "omh-memory-sync", "omh-meta-router", "omh-mobile-release", "omh-model-compression", "omh-model-finetuning", "omh-model-optimization", "omh-model-setup", "omh-molecular-docking", "omh-morning-brief", "omh-native-debugging", "omh-operating-rhythm", "omh-ops-observability-card", "omh-ops-review", "omh-paper-learning", "omh-parallel-tools", "omh-people-ops", "omh-physical-device-readiness", "omh-plan", "omh-product-brief", "omh-product-discovery-validation", "omh-production-audit", "omh-prompt-import-readiness", "omh-provider-profile-posture", "omh-refactor-plan", "omh-relational-db", "omh-release-cut", "omh-reliability-review", "omh-report-package", "omh-repro-audit", "omh-research-brief", "omh-research-department", "omh-routing", "omh-rules-distill", "omh-run-efficiency", "omh-running-work-board", "omh-rust", "omh-sales-development", "omh-sales-pipeline-review", "omh-security-event-response", "omh-security-safety-review", "omh-show-reel", "omh-skill", "omh-skill-eval", "omh-skill-health", "omh-skill-scout", "omh-source-finder", "omh-spend-gate", "omh-sprite-forge", "omh-support-operations", "omh-systematic-review", "omh-tech-debt-audit", "omh-terminal", "omh-todo-checklist", "omh-toolbelt-readiness", "omh-verification-gate", "omh-visual-qa", "omh-voice-input", "omh-web-research", "omh-websearch-setup", "omh-wiki", "omh-workflow-learning", "omh-workspace-audit", "ulw-context", "ulw-interview", "ulw-loop", "ulw-maestro", "ulw-perf", "ulw-plan", "ulw-qa", "ulw-research", "ulw-work"];
 const rn = $('#rain'), rx = rn.getContext('2d'), skSec = $('#skills');
 let RW, RH, RDp, drops = [], rainOn = false, rmouse = {x:-1e4, y:-1e4};
 function rsize(){ const r = rn.getBoundingClientRect(); RDp = Math.min(devicePixelRatio||1, 2); RW = rn.width = Math.round(r.width*RDp); RH = rn.height = Math.round(r.height*RDp); }
@@ -1626,7 +1676,7 @@ if (RM){ rsize(); for (let i=0;i<220;i++) drops.push(drop(true)); rFrame(); }
 /* counter + picked skill ticker */
 const skn = $('[data-skn]'), skp = $('[data-skpick]'); let counted = false;
 new IntersectionObserver((es,o) => { if (!es[0].isIntersecting || counted) return; counted = true; o.disconnect();
-  const t0 = performance.now(), N = SKILLS.length;
+  const t0 = performance.now(), N = +skn.dataset.skn || SKILLS.length;
   (function c(now){ const k = clamp((now - t0)/1400); skn.textContent = Math.round(ease3(k)*N); if (k < 1 && !RM) requestAnimationFrame(c); else skn.textContent = N; })(t0);
 }, {threshold:.4}).observe(skSec);
 if (!RM) setInterval(() => { skp.textContent = SKILLS[(Math.random()*SKILLS.length)|0]; }, 900);
@@ -1696,7 +1746,7 @@ if (!RM) setInterval(() => { skp.textContent = SKILLS[(Math.random()*SKILLS.leng
   // what he says. Each mood has a few lines; he never repeats the last one, never changes faster
   // than he can be read, and types each line in after a short fade.
   const LINES = {
-    idle:   ['hi.', 'i run the lanes.', '/dag-ulw? i got it.', 'need something?', '153 skills. i know them all.'],
+    idle:   ['hi.', 'i run the lanes.', '/dag-ulw? i got it.', 'need something?', '148 skills. i know them all.'],
     hover:  ['hm?', 'oh, hi.', 'can i help?'],
     hoverLong: ['you can poke me.', 'go on, i won\u2019t bite.'],
     grab:   ['hey.', 'wait—', 'h-hey.'],

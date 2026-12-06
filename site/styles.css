@@ -2903,3 +2903,141 @@ a.reference-link:hover,
     grid-template-columns: 1fr;
   }
 }
+
+.faq-page {
+  width: min(calc(100% - (2 * var(--gutter))), var(--measure));
+  margin: 0 auto;
+  padding: 40px 0 96px;
+}
+
+.faq-page__crumbs {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.faq-page__crumbs a {
+  color: var(--muted);
+}
+
+.faq-page__head {
+  padding: 24px 0 32px;
+  border-bottom: 1px solid var(--line);
+}
+
+.faq-page__head h1 {
+  margin-bottom: 16px;
+  font-size: 44px;
+  line-height: 1.1;
+}
+
+.faq-page__lede {
+  color: var(--muted);
+}
+
+.faq-page__toc {
+  display: grid;
+  gap: 6px;
+  margin: 24px 0 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.faq-page__toc a,
+.faq-page__item a {
+  color: var(--accent-strong);
+}
+
+.faq-page__item {
+  padding: 32px 0;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 88px;
+}
+
+.faq-page__item h2 {
+  margin-bottom: 12px;
+  font-size: 24px;
+  line-height: 1.3;
+}
+
+.faq-page__item p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.faq-page__item code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 0.9em;
+}
+
+@media (max-width: 760px) {
+  .faq-page__head h1 {
+    font-size: 34px;
+  }
+
+  .faq-page__item h2 {
+    font-size: 20px;
+  }
+}
+
+/* omher desktop app pages (/desktop/) */
+.desktop-page .docs-toc a[aria-current="page"] {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
+
+.desktop-page .desktop-shot {
+  margin: 8px 0 24px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-frame);
+  background: var(--soft);
+}
+
+.desktop-page .desktop-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.desktop-page .desktop-shot--narrow {
+  max-width: 480px;
+}
+
+.desktop-page .docs-section ul {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
+
+.desktop-page .docs-section .command {
+  margin: 12px 0;
+}
+
+.desktop-page .desktop-dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+
+.desktop-page .desktop-dl__note {
+  font-size: 13px;
+}
+
+.desktop-page .desktop-faq h3 {
+  margin-bottom: 6px;
+  font-size: 18px;
+}
+
+@media (max-width: 760px) {
+  .desktop-page .desktop-dl .button {
+    width: 100%;
+    justify-content: center;
+  }
+}

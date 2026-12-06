@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Download omher for macOS, Windows and Linux | Oh My Hermes</title>
+    <meta name="description" content="Download omher, the desktop app for Hermes Agent bots: macOS Apple silicon and Intel, Windows x64 and a Linux AppImage, or install with one curl or PowerShell line.">
+    <link rel="canonical" href="https://omher.app/desktop/download/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Download omher for macOS, Windows and Linux">
+    <meta property="og:description" content="Download omher, the desktop app for Hermes Agent bots: macOS Apple silicon and Intel, Windows x64 and a Linux AppImage, or install with one curl or PowerShell line.">
+    <meta property="og:url" content="https://omher.app/desktop/download/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Download omher for macOS, Windows and Linux">
+    <meta name="twitter:description" content="Download omher, the desktop app for Hermes Agent bots: macOS Apple silicon and Intel, Windows x64 and a Linux AppImage, or install with one curl or PowerShell line.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://omher.app/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "omher desktop app",
+              "item": "https://omher.app/desktop/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "name": "Download",
+              "item": "https://omher.app/desktop/download/"
+            }
+          ]
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "Why does macOS say it could not verify omher?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "omher is ad-hoc signed and not notarized, so macOS stops a dmg that came through a browser. Install with curl -fsSL https://omher.app/omher | sh, or allow it once under System Settings › Privacy & Security › Open Anyway."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Do I need Hermes Agent before installing omher?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. The one-line install sets up Hermes Agent and oh-my-hermes when they are missing. An app installed first checks for Hermes on its first launch and offers an Install button."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "How does omher update?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Through its built-in updater, which reads one fixed address on the project's GitHub Releases and installs a build only when its signature matches the key pinned in the app."
+              }
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+    <script src="/omher-dl.js" defer></script>
+  </head>
+  <body class="docs-page desktop-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/">Product</a>
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/desktop/">Desktop</a>
+        <a aria-current="page" href="/desktop/download/">Download</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="omher pages">
+        <a href="/desktop/">Overview</a>
+        <a aria-current="page" href="/desktop/download/">Download</a>
+        <a href="/desktop/multi-bot/">Several bots</a>
+        <a href="/desktop/slack-discord/">Slack and Discord</a>
+        <a href="/desktop/subagents/">Subagents and runs</a>
+        <a href="/desktop/security/">What omher touches</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean">
+          <h1>Download omher for macOS, Windows and Linux</h1>
+          <p>omher is the open-source desktop app for Hermes Agent bots, from the Oh My Hermes (OMH) project. It ships as plain installers on GitHub Releases under <code>omher-v*</code> tags, and the buttons below point at the newest one. The one-line install also sets up Hermes Agent and oh-my-hermes when they are missing.</p>
+        </header>
+
+        <nav class="docs-toc docs-toc--mobile" aria-label="omher pages">
+          <a href="/desktop/">Overview</a>
+          <a aria-current="page" href="/desktop/download/">Download</a>
+          <a href="/desktop/multi-bot/">Several bots</a>
+          <a href="/desktop/slack-discord/">Slack and Discord</a>
+          <a href="/desktop/subagents/">Subagents and runs</a>
+          <a href="/desktop/security/">What omher touches</a>
+        </nav>
+
+        <section class="docs-section" id="installers">
+          <h2>Installers by operating system</h2>
+          <div class="desktop-dl" data-omher-dl>
+            <a class="button button--primary" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-asset="macos-arm64.dmg">macOS (Apple silicon)</a>
+            <a class="button button--secondary" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-asset="macos-x64.dmg">macOS (Intel)</a>
+            <a class="button button--secondary" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-asset="windows-x64-setup.exe">Windows (x64)</a>
+            <a class="button button--secondary" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-asset="linux-x64.AppImage">Linux AppImage (x86_64)</a>
+          </div>
+          <p class="desktop-dl__note" data-omher-version>The buttons open the releases page until the newest version is looked up.</p>
+          <ul>
+            <li><strong>macOS 11 or later:</strong> <code>omher-&lt;version&gt;-macos-arm64.dmg</code> or <code>-macos-x64.dmg</code>.</li>
+            <li><strong>Windows 10/11 (x64):</strong> <code>omher-&lt;version&gt;-windows-x64-setup.exe</code> installs for your user with no admin rights; a <code>.msi</code> is on the same release.</li>
+            <li><strong>Linux (x86_64):</strong> <code>chmod +x omher-*.AppImage &amp;&amp; ./omher-*.AppImage</code>. It needs WebKitGTK 4.1 and FUSE 2; a <code>.deb</code> is on the same release.</li>
+          </ul>
+          <p>Check a file against <code>SHA256SUMS.txt</code> on the same release with <code>shasum -a 256</code>, <code>sha256sum</code> or <code>certutil -hashfile &lt;file&gt; SHA256</code>.</p>
+        </section>
+
+        <section class="docs-section" id="one-line">
+          <h2>Install with one command</h2>
+          <div class="command" role="region" aria-label="Install omher on macOS or Linux" tabindex="0"><code>curl -fsSL https://omher.app/omher | sh</code></div>
+          <div class="command" role="region" aria-label="Install omher on Windows" tabindex="0"><code>irm https://omher.app/omher.ps1 | iex</code></div>
+          <p>On macOS the installer copies omher into <code>/Applications</code> (or <code>~/Applications</code>), on Windows it runs the installer silently for your user, and on Linux it puts the AppImage at <code>~/.local/bin/omher</code> with an app menu entry. <code>OMH_WITH_HERMES=0</code> skips installing Hermes.</p>
+        </section>
+
+        <section class="docs-section" id="gatekeeper">
+          <h2>macOS warns on first launch of a downloaded dmg</h2>
+          <p>omher is ad-hoc signed, not notarized, so a <code>.dmg</code> downloaded in a browser is stopped with "Apple could not verify omher is free of malware". The <code>curl</code> install sets no download flag, so its copy opens without the prompt; that is the recommended way on a Mac. If you already dragged omher into Applications from a dmg, allow it once:</p>
+          <ul>
+            <li><strong>macOS 15 or later:</strong> open System Settings › Privacy &amp; Security, click <strong>Open Anyway</strong> next to omher, then <strong>Open</strong>.</li>
+            <li><strong>macOS 14 or earlier:</strong> right-click omher in Applications, choose <strong>Open</strong>, then <strong>Open</strong> again.</li>
+          </ul>
+          <div class="command" role="region" aria-label="Clear the quarantine flag" tabindex="0"><code>xattr -dr com.apple.quarantine /Applications/omher.app</code></div>
+          <p>The Windows installer is not code-signed either: if SmartScreen says "Windows protected your PC", choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+        </section>
+
+        <section class="docs-section desktop-faq" id="faq">
+          <h2>Questions about installing omher</h2>
+          <h3>Why does macOS say it could not verify omher?</h3>
+          <p>omher is ad-hoc signed and not notarized, so macOS stops a dmg that came through a browser. Install with <code>curl -fsSL https://omher.app/omher | sh</code>, or allow it once under System Settings › Privacy &amp; Security › Open Anyway.</p>
+          <h3>Do I need Hermes Agent before installing omher?</h3>
+          <p>No. The one-line install sets up Hermes Agent and oh-my-hermes when they are missing. An app installed first checks for Hermes on its first launch and offers an Install button.</p>
+          <h3>How does omher update?</h3>
+          <p>Through its built-in updater, which reads one fixed address on the project's GitHub Releases and installs a build only when its signature matches the key pinned in the app.</p>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>omher is part of Oh My Hermes and runs on Hermes Agent.</span><span><a href="/desktop/">omher desktop app</a> · <a href="/docs/">Docs</a></span></footer>
+  </body>
+</html>

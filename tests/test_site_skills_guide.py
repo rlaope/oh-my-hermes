@@ -69,7 +69,7 @@ class SiteSkillGuideTests(unittest.TestCase):
     def test_committed_page_exists_and_is_linked_from_docs(self) -> None:
         self.assertTrue(self.mod.PAGE.is_file())
         docs = (ROOT / "site" / "docs" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('href="skills/"', docs)
+        self.assertIn('href="/docs/skills/"', docs)
 
     def test_hidden_lanes_and_cards_really_hide(self) -> None:
         # .docs-section sets display:grid, which beats the UA [hidden] rule; without

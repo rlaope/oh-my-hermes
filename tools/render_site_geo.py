@@ -1,0 +1,431 @@
+"""Answer-engine (GEO) surfaces for omher.app.
+
+Two jobs, both run by the Pages workflow so no page or skill PR has to touch
+them by hand:
+
+    uv run python tools/render_site_geo.py --write      # committed site/
+    uv run python tools/render_site_geo.py --build _site # built copy only
+
+`--write` stamps the public skill count (every skill outside the ULW engine,
+the same set the skill guide lists) into the few places that state it, and
+refreshes the home page's falling-name list from `skills/*/SKILL.md`. Pages
+runs it before copying `site/`, like the skill guide renderer, so adding a
+skill never needs a site edit.
+
+`--build` works on the built copy only:
+- writes `llms.txt` (what OMH and omher are, how to install, one line per
+  sitemap page) and `llms-full.txt` (the same pages as plain text) for AI
+  agents and answer engines;
+- adds `<lastmod>` to every sitemap entry from the page's last git commit;
+- adds a `BreadcrumbList` JSON-LD block to every indexable page below the
+  home page that does not already carry one.
+"""
+from __future__ import annotations
+
+import argparse
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+SITE = ROOT / "site"
+SKILLS = ROOT / "skills"
+ORIGIN = "https://omher.app"
+
+DEFINITION = (
+    "Oh My Hermes (OMH) is an open-source (MIT) plugin for Hermes Agent by Nous Research. "
+    "It gives each kind of work its own model chain, runs subagents in parallel as a task "
+    "graph (/dag-ulw), loads the right one of its expert skills on its own, and reports work "
+    "as verified only after a test, review or CI gate passed. omher is its desktop app: your "
+    "Hermes bots and coding agents in one window, on macOS, Windows and Linux."
+)
+INSTALL = (
+    "OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.",
+    "OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`.",
+    "omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; "
+    "Windows: `irm https://omher.app/omher.ps1 | iex`.",
+)
+LINKS = (
+    ("Source code (GitHub)", "https://github.com/rlaope/oh-my-hermes"),
+    ("Releases", "https://github.com/rlaope/oh-my-hermes/releases"),
+    ("Hermes Marketplace entry", "https://hermes-agent.nousresearch.com/marketplace/omh"),
+    ("Hermes Agent (the host agent, by Nous Research)", "https://github.com/NousResearch/hermes-agent"),
+)
+# llms.txt section per URL prefix, checked in order; the first match wins.
+SECTIONS = (
+    ("Start here", ("/", "/guide/", "/faq/")),
+    ("omher desktop app", ("/desktop/",)),
+    ("Use cases", ("/use-cases/",)),
+    ("Skills", ("/docs/skills/",)),
+    ("Docs", ("/docs/",)),
+)
+# Pages whose full text would only repeat another page in llms-full.txt.
+FULL_TEXT_SKIP = re.compile(r"^/docs/skills/[^/]+/$")
+# The skill guide is ~180 KB of cards; llms-full.txt lists each skill in one line
+# instead and links the guide for the rest.
+SKILL_GUIDE = "/docs/skills/"
+
+
+# ---------------------------------------------------------------- skill count
+
+
+def skill_names() -> list[str]:
+    return sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md"))
+
+
+def is_ulw(name: str) -> bool:
+    return name == "dag-ulw" or name.startswith("ulw-")
+
+
+def public_skill_count(names: list[str]) -> int:
+    return sum(not is_ulw(n) for n in names)
+
+
+def skill_summary(name: str) -> str:
+    """The skill's frontmatter description without the `[omh]` tag or trigger list."""
+    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^description:\s*"?(.*?)"?\s*$', text)
+    summary = match.group(1) if match else ""
+    summary = re.sub(r"^\[omh\]\s*", "", summary)
+    summary = re.sub(r"\s*Use when the user says:.*$", "", summary)
+    return " ".join(summary.split())
+
+
+# (page, pattern, replacement template); each pattern must match exactly once,
+# so a redesign that drops a stamped phrase fails loudly instead of going stale.
+STAMPS = (
+    ("index.html", r"(data-tw='\[\[\")\d+( skills\. \")", r"\g<1>{n}\g<2>"),
+    ("index.html", r"(\"\]\]'>)\d+( skills\. <span class=\"dim\">)", r"\g<1>{n}\g<2>"),
+    ("index.html", r"'\d+( skills\. i know them all\.')", r"'{n}\g<1>"),
+    ("index.html", r"(<b data-skn=\")\d+(\">)\d+(</b>)", r"\g<1>{n}\g<2>{n}\g<3>"),
+    ("docs/index.html", r"(One front door for )\d+( skills\.)", r"\g<1>{n}\g<2>"),
+)
+SKILL_ARRAY = re.compile(r"const SKILLS = \[[^\]]*\];")
+
+
+def stamp_counts(site: Path, names: list[str]) -> dict[str, str]:
+    """Return {relative path: new text} for every page the stamps touch."""
+    n = public_skill_count(names)
+    out: dict[str, str] = {}
+    for rel, pattern, template in STAMPS:
+        text = out.get(rel) or (site / rel).read_text(encoding="utf-8")
+        new, hits = re.subn(pattern, template.replace("{n}", str(n)), text)
+        if hits != 1:
+            raise SystemExit(f"{rel}: expected one match for {pattern!r}, found {hits}")
+        out[rel] = new
+    home = out["index.html"]
+    array = "const SKILLS = " + json.dumps(names, ensure_ascii=False) + ";"
+    home, hits = SKILL_ARRAY.subn(lambda _m: array, home)
+    if hits != 1:
+        raise SystemExit(f"index.html: expected one `const SKILLS = [...]`, found {hits}")
+    out["index.html"] = home
+    return out
+
+
+# ---------------------------------------------------------------- page parsing
+
+
+class _Page(HTMLParser):
+    """Title, meta, canonical, JSON-LD and the readable text of one page."""
+
+    DROP = {"script", "style", "noscript", "svg", "canvas", "template", "nav", "header", "footer", "button", "dialog"}
+    BLOCK = {"p", "li", "h1", "h2", "h3", "h4", "pre", "tr", "dt", "dd", "summary", "section", "div", "br"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title = ""
+        self.meta: dict[str, str] = {}
+        self.canonical = ""
+        self.jsonld: list[str] = []
+        self.has_main = False
+        self._chunks: list[str] = []
+        self._main_chunks: list[str] = []
+        self._stack: list[tuple[str, bool]] = []
+        self._drop = 0
+        self._in_main = 0
+        self._in_title = False
+        self._in_jsonld = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {k: v or "" for k, v in attrs}
+        if tag == "meta":
+            key = values.get("name") or values.get("property")
+            if key:
+                self.meta[key] = values.get("content", "")
+        elif tag == "link" and "canonical" in values.get("rel", "").split():
+            self.canonical = values.get("href", "")
+        elif tag == "title":
+            self._in_title = True
+        elif tag == "script" and values.get("type") == "application/ld+json":
+            self._in_jsonld = True
+            self.jsonld.append("")
+        if tag in ("meta", "link", "br", "img", "input", "source", "hr", "wbr"):
+            if tag == "br":
+                self._emit("\n")
+            return
+        # A docs hero is commonly a <header> inside <main>; it contains
+        # the page's definition, not site chrome. Keep it for answer engines.
+        dropped = (
+            (tag in self.DROP and not (tag == "header" and self._in_main))
+            or values.get("aria-hidden") == "true"
+        )
+        self._stack.append((tag, dropped))
+        if dropped:
+            self._drop += 1
+        if tag == "main":
+            self.has_main = True
+            self._in_main += 1
+        if tag in self.BLOCK:
+            self._emit("\n")
+            if tag in ("h1", "h2", "h3", "h4"):
+                self._emit("#" * int(tag[1]) + " ")
+            elif tag == "li":
+                self._emit("- ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+        if tag == "script":
+            self._in_jsonld = False
+        if all(open_tag != tag for open_tag, _ in self._stack):
+            return
+        while self._stack:
+            open_tag, dropped = self._stack.pop()
+            if dropped:
+                self._drop -= 1
+            if open_tag == "main":
+                self._in_main -= 1
+            if open_tag in self.BLOCK:
+                self._emit("\n")
+            if open_tag == tag:
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title += data
+        if self._in_jsonld:
+            self.jsonld[-1] += data
+        if not self._drop:
+            self._emit(data)
+
+    def _emit(self, text: str) -> None:
+        self._chunks.append(text)
+        if self._in_main:
+            self._main_chunks.append(text)
+
+    def text(self) -> str:
+        raw = "".join(self._main_chunks if self.has_main else self._chunks)
+        lines = [re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in raw.split("\n")]
+        out: list[str] = []
+        for line in lines:
+            if line in ("", "-", "#", "##", "###", "####"):
+                if out and out[-1] != "":
+                    out.append("")
+                continue
+            out.append(line)
+        return "\n".join(out).strip()
+
+
+def parse(path: Path) -> _Page:
+    page = _Page()
+    page.feed(path.read_text(encoding="utf-8"))
+    return page
+
+
+def sitemap_urls(site: Path) -> list[str]:
+    return re.findall(r"<loc>([^<]+)</loc>", (site / "sitemap.xml").read_text(encoding="utf-8"))
+
+
+def local(site: Path, url: str) -> Path:
+    path = url[len(ORIGIN):].lstrip("/")
+    return site / path / "index.html" if path == "" or path.endswith("/") else site / path
+
+
+def url_path(url: str) -> str:
+    return url[len(ORIGIN):] or "/"
+
+
+def short_title(page: _Page) -> str:
+    title = page.meta.get("og:title") or page.title
+    return re.sub(r"\s*[|·]\s*Oh My Hermes\s*$", "", " ".join(title.split())).strip()
+
+
+# ---------------------------------------------------------------- llms.txt
+
+
+def section_for(path: str) -> str:
+    for name, prefixes in SECTIONS:
+        if any(path == p if p == "/" else path.startswith(p) for p in prefixes):
+            return name
+    return "More"
+
+
+def render_llms(site: Path) -> str:
+    urls = sitemap_urls(site)
+    grouped: dict[str, list[str]] = {}
+    for url in urls:
+        page = parse(local(site, url))
+        description = " ".join(page.meta.get("description", "").split())
+        line = f"- [{short_title(page)}]({url}): {description}".rstrip(": ")
+        grouped.setdefault(section_for(url_path(url)), []).append(line)
+    order = [name for name, _ in SECTIONS] + ["More"]
+    parts = ["# Oh My Hermes (OMH) and omher", "", f"> {DEFINITION}", ""]
+    parts += [
+        "OMH is an independent, unofficial project on top of Hermes Agent; it does not patch "
+        "or replace Hermes. It is not affiliated with Nous Research, Anthropic or OpenAI. "
+        "Other repositories also named oh-my-hermes are separate projects; this one is "
+        "github.com/rlaope/oh-my-hermes, published at omher.app.",
+        "",
+        "## Install",
+        "",
+    ]
+    parts += [f"- {line}" for line in INSTALL]
+    for name in order:
+        if name in grouped:
+            parts += ["", f"## {name}", "", *grouped[name]]
+    parts += ["", "## Optional", ""]
+    parts += [f"- [{label}]({url})" for label, url in LINKS]
+    parts += [f"- [Full text of every page]({ORIGIN}/llms-full.txt)"]
+    return "\n".join(parts) + "\n"
+
+
+def render_llms_full(site: Path) -> str:
+    parts = ["# Oh My Hermes (OMH) and omher: full site text", "", f"> {DEFINITION}", ""]
+    for url in sitemap_urls(site):
+        if FULL_TEXT_SKIP.match(url_path(url)):
+            continue
+        page = parse(local(site, url))
+        if url_path(url) == SKILL_GUIDE:
+            names = [n for n in skill_names() if not is_ulw(n)]
+            body = "\n".join(
+                [f"{len(names)} OMH skills outside the ULW engine. Hermes loads the right one "
+                 "on its own; full cards with examples are on the page above.", ""]
+                + [f"- {n}: {skill_summary(n)}" for n in names]
+            )
+        else:
+            body = page.text()
+        parts += ["", "---", "", f"# {short_title(page)}", "", f"URL: {url}", "", body]
+    return "\n".join(parts).rstrip() + "\n"
+
+
+# ---------------------------------------------------------------- sitemap lastmod
+
+
+def last_commit_date(source: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "log", "-1", "--format=%cs", "--", str(source)],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    date = result.stdout.strip()
+    return date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else None
+
+
+def add_lastmod(text: str, date_for) -> str:
+    def repl(match: re.Match[str]) -> str:
+        date = date_for(match.group(2))
+        return match.group(0) if not date else f"{match.group(1)}<lastmod>{date}</lastmod>{match.group(3)}"
+
+    return re.sub(r"(<url><loc>([^<]+)</loc>)(</url>)", repl, text)
+
+
+# ---------------------------------------------------------------- breadcrumbs
+
+
+def breadcrumbs(site: Path, url: str) -> dict | None:
+    path = url_path(url)
+    if path == "/" or not path.endswith("/"):
+        return None
+    listed = set(sitemap_urls(site))
+    segments = path.strip("/").split("/")
+    items = [{"@type": "ListItem", "position": 1, "name": "Home", "item": f"{ORIGIN}/"}]
+    for depth in range(1, len(segments) + 1):
+        crumb = f"{ORIGIN}/{'/'.join(segments[:depth])}/"
+        if crumb != url and crumb not in listed:
+            continue
+        name = short_title(parse(local(site, crumb)))
+        items.append({"@type": "ListItem", "position": len(items) + 1, "name": name, "item": crumb})
+    return {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": items}
+
+
+def has_breadcrumbs(page: _Page) -> bool:
+    for block in page.jsonld:
+        try:
+            data = json.loads(block)
+        except ValueError:
+            continue
+        nodes = data.get("@graph", [data]) if isinstance(data, dict) else data
+        if any(isinstance(n, dict) and n.get("@type") == "BreadcrumbList" for n in nodes):
+            return True
+    return False
+
+
+def add_breadcrumbs(site: Path) -> int:
+    added = 0
+    for url in sitemap_urls(site):
+        path = local(site, url)
+        page = parse(path)
+        data = breadcrumbs(site, url)
+        if data is None or has_breadcrumbs(page):
+            continue
+        block = (
+            '    <script type="application/ld+json">'
+            + json.dumps(data, ensure_ascii=False)
+            + "</script>\n"
+        )
+        text = path.read_text(encoding="utf-8")
+        text, hits = re.subn(r"(?m)^(\s*)</head>", lambda m: block + m.group(0), text, count=1)
+        if hits:
+            path.write_text(text, encoding="utf-8")
+            added += 1
+    return added
+
+
+# ---------------------------------------------------------------- entry points
+
+
+def build(site: Path) -> None:
+    def date_for(url: str) -> str | None:
+        built = local(site, url)
+        return last_commit_date(SITE / built.relative_to(site))
+
+    sitemap = site / "sitemap.xml"
+    sitemap.write_text(add_lastmod(sitemap.read_text(encoding="utf-8"), date_for), encoding="utf-8")
+    crumbs = add_breadcrumbs(site)
+    (site / "llms.txt").write_text(render_llms(site), encoding="utf-8")
+    (site / "llms-full.txt").write_text(render_llms_full(site), encoding="utf-8")
+    dated = sitemap.read_text(encoding="utf-8").count("<lastmod>")
+    print(f"geo: llms.txt + llms-full.txt, {dated} lastmod, {crumbs} breadcrumb block(s)")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true", help="stamp skill counts into site/")
+    mode.add_argument("--check", action="store_true", help="fail when site/ counts are stale")
+    mode.add_argument("--build", type=Path, metavar="SITE_DIR", help="add llms.txt, lastmod, breadcrumbs")
+    args = parser.parse_args(argv)
+    if args.build:
+        build(args.build)
+        return 0
+    pages = stamp_counts(SITE, skill_names())
+    stale = [rel for rel, text in pages.items() if (SITE / rel).read_text(encoding="utf-8") != text]
+    if args.write:
+        for rel in stale:
+            (SITE / rel).write_text(pages[rel], encoding="utf-8")
+        print(f"skill count {public_skill_count(skill_names())}; rewrote {len(stale)} page(s)")
+        return 0
+    if stale:
+        print("stale: " + ", ".join(stale) + "; run tools/render_site_geo.py --write")
+        return 1
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
