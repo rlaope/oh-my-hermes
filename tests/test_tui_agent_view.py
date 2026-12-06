@@ -313,7 +313,7 @@ class ViewTests(unittest.TestCase):
         expected = {
             MODE_NORMAL: CHIP,
             MODE_ACCEPT: f"⏵⏵ accept all on · {CHIP} · (⇧⇥ plan)",  # approvals Hermes turned off itself
-            MODE_PLAN: f"⏸ plan mode on · {CHIP} · (⇧⇥ to cycle)",
+            MODE_PLAN: f"⏸ plan mode on · {CHIP} · Enter queues in plan mode",
         }
         for mode, row in expected.items():
             with self.subTest(mode=mode):

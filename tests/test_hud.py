@@ -2791,5 +2791,57 @@ class HudRepeatRowTests(unittest.TestCase):
         self.assertEqual(payload["privacy"], "metadata_only")
 
 
+class HudGraphInactiveExplanationTests(unittest.TestCase):
+    def test_compact_default_unchanged_and_graph_explains_inactive_states(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            omh_home = root / ".omh"
+            hermes_home = root / ".hermes"
+            hermes_home.mkdir(parents=True, exist_ok=True)
+            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+
+            # 1. Default compact HUD has no graph note.
+            code, compact_out, err = run_cli([*base, "hud"], output_json=False)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(len(compact_out.strip().splitlines()), 1)
+            self.assertNotIn("Delegation graph:", compact_out)
+
+            # 2. --graph on empty home explains why no graph is shown.
+            code, empty_graph_out, err = run_cli([*base, "hud", "--graph"], output_json=False)
+            self.assertEqual(code, 0, err)
+            self.assertIn("Delegation graph: no active graph", empty_graph_out)
+            self.assertIn("no Hermes session recorded", empty_graph_out)
+
+            # 3. --graph --json keeps JSON schema unchanged.
+            code, json_out, err = run_cli([*base, "hud", "--graph", "--json"], output_json=False)
+            self.assertEqual(code, 0, err)
+            payload = json.loads(json_out)
+            self.assertEqual(payload["delegation_graph"]["status"], "inactive")
+            self.assertEqual(payload["delegation_graph"]["reason"], "no_session")
+
+            # 4. Settled/stale graph note is rendered truthfully when _hud_payload returns settled.
+            from argparse import Namespace
+            from contextlib import redirect_stdout
+            from io import StringIO
+            from omh.commands.hud import _print_text
+
+            buf = StringIO()
+            settled_payload = {
+                "display": {"line": "OMH | ok"},
+                "delegation_graph": {
+                    "schema_version": 1,
+                    "status": "inactive",
+                    "reason": "settled",
+                    "scope": "session",
+                    "nodes": [],
+                    "edges": [],
+                },
+            }
+            with redirect_stdout(buf):
+                _print_text(settled_payload, Namespace(graph=True, omh_home=str(omh_home), hermes_home=str(hermes_home)))
+            settled_out = buf.getvalue()
+            self.assertIn("settled; nothing currently active", settled_out)
+
+
 if __name__ == "__main__":
     unittest.main()

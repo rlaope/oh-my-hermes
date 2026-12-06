@@ -70,7 +70,8 @@ PLAN_LABELS = (PLAN_LABEL, "⏸ plan", "⏸")
 SHELL_LABELS = (SHELL_LABEL, "! shell", "!")
 PENDING_NORMAL_LABELS = ("⏵⏵ accept all off", "⏵⏵ off", "⏵⏵")
 # Where each Shift+Tab press goes from a mode, for presses made while a yolo call is out.
-NEXT_MODE = {MODE_NORMAL: MODE_ACCEPT, MODE_ACCEPT: MODE_PLAN, MODE_ACCEPT_PLAN: MODE_PLAN, MODE_PLAN: MODE_NORMAL}
+# Shift+Tab never enters accept mode; it cycles normal <-> plan and exits accept to plan.
+NEXT_MODE = {MODE_NORMAL: MODE_PLAN, MODE_ACCEPT: MODE_PLAN, MODE_ACCEPT_PLAN: MODE_PLAN, MODE_PLAN: MODE_NORMAL}
 SHELL_HINT = " · enter runs it in Hermes' shell, 30 s at most"
 INFO_GAP = 3  # the fewest blank cells between the left side and the right side
 BADGE_GAP = 2  # the blank cells between the badge, at the left end, and what follows it
@@ -104,6 +105,14 @@ YOLO_OFF_NOTICE = "Approvals back on for this session: Hermes asks before it run
 YOLO_ALREADY_NOTICE = "Approvals are already {state} for this session."
 YOLO_USAGE_NOTICE = "/yolo takes on, off or nothing (it then switches): /yolo {arg} changes nothing."
 YOLO_WAIT_NOTICE = "Hermes has not answered the last approvals switch yet; run /yolo again once it has."
+YOLO_CONFIRM_QUESTION = (
+    "Disable approval prompts for this session?\n"
+    "Hermes will run tools without asking until you run /yolo off, press Shift+Tab, or leave this session."
+)
+YOLO_KEEP_CHOICE = "Keep approvals on"
+YOLO_DISABLE_CHOICE = "Disable approvals for this session"
+YOLO_CANCELLED_NOTICE = "Approvals stay on for this session."
+YOLO_CONFIRM_OPEN_NOTICE = "Approval confirmation is already open."
 HERMES_APPROVALS_NOTICE = (
     "Hermes itself has approvals off for this session: its approvals.mode is off, it was started with --yolo, "
     "or /yolo turned them off. Accept all stays shown, and Shift+Tab now turns plan mode on and off "
@@ -191,8 +200,13 @@ def configured_effort(config_result: Mapping[str, Any]) -> str:
     return word if word in contract.REASONING_LEVELS else EFFORT_DEFAULT
 
 
-def effort_words(effort: str) -> str:
+COMPACT_MODEL_CELLS = 16
+
+
+def effort_words(effort: str, compact: bool = False) -> str:
     """`effort medium`, or `ctrl+t effort` while Hermes has reported none: the effort on the info line's right."""
+    if compact and effort:
+        return effort
     return f"effort {effort}" if effort else EFFORT_KEY
 
 
@@ -238,6 +252,7 @@ def info_line(
     branch: Sequence[Line] = (),
     background: Sequence[Line] = (),
     right_spare: int = 0,
+    right_full: frozenset[Line] | int = 0,
     editing: str = "",
     notice: Sequence[Line] = (),
     pending: bool = False,
@@ -335,12 +350,55 @@ def info_line(
     tries += [(versioned, branches[0], form, sides[spare]) for form in [*rows[1:], ()]]
     tries += [(versioned, branches[0], (), side) for side in sides[spare + 1 :]]
     unversioned = badges[1] if len(badges) > 1 else badges[0]  # the version goes before the branch name is cut
-    tries += [(unversioned, form, (), ()) for form in branches]
-    tries += [(form, branches[-1], (), ()) for form in [*badges[2:], ()]]
-    tries += [((), (), (), ())]
-    shown_badge, shown_branch, shown_row, shown_right = next(
-        (tried for tried in tries if fits(line_width(lead(*tried[:3])) + whole, tried[3])), tries[-1]
-    )
+    if mode in (MODE_ACCEPT, MODE_ACCEPT_PLAN) and not any(forms) and len(sides) > 1 and width >= 58:
+        # With approvals off at >= 60 cols, keep the text warning and telemetry (model, ctx%, effort) by
+        # dropping the cycle hint, badge, and branch before dropping telemetry.
+        warn_width = line_width(label_of(1))
+        compact_tries = [
+            *((unversioned, branches[-1], (), side) for side in sides[:-1]),
+            *((form, branches[-1], (), side) for form in [*badges[2:], ()] for side in sides[:-1]),
+            *(((), (), (), side) for side in sides[:-1]),
+        ]
+        full_sides = right_full if isinstance(right_full, (set, frozenset)) else (sides[:right_full] if right_full > 0 else ())
+        chosen = None
+        if full_sides:
+            chosen = next(
+                (tried for tried in tries if tried[3] in full_sides and fits(line_width(lead(*tried[:3])) + whole, tried[3])),
+                None,
+            )
+            if chosen is None:
+                chosen = next(
+                    (tried for tried in compact_tries if tried[3] in full_sides and fits(line_width(lead(*tried[:3])) + warn_width, tried[3])),
+                    None,
+                )
+        if chosen is None:
+            chosen = next(
+                (tried for tried in tries if fits(line_width(lead(*tried[:3])) + whole, tried[3])),
+                None,
+            )
+        if chosen is None:
+            chosen = next(
+                (tried for tried in compact_tries if fits(line_width(lead(*tried[:3])) + warn_width, tried[3])),
+                None,
+            )
+        if chosen is None:
+            fallback_tries = [
+                *((unversioned, form, (), ()) for form in branches),
+                *((form, branches[-1], (), ()) for form in [*badges[2:], ()]),
+                ((), (), (), ()),
+            ]
+            chosen = next(
+                (tried for tried in fallback_tries if fits(line_width(lead(*tried[:3])) + warn_width, tried[3])),
+                fallback_tries[-1],
+            )
+        shown_badge, shown_branch, shown_row, shown_right = chosen
+    else:
+        tries += [(unversioned, form, (), ()) for form in branches]
+        tries += [(form, branches[-1], (), ()) for form in [*badges[2:], ()]]
+        tries += [((), (), (), ())]
+        shown_badge, shown_branch, shown_row, shown_right = next(
+            (tried for tried in tries if fits(line_width(lead(*tried[:3])) + whole, tried[3])), tries[-1]
+        )
     front = lead(shown_badge, shown_branch, shown_row)
     room = width - (line_width(shown_right) + INFO_GAP if shown_right else 0) - line_width(front)
     label = label_of(0)
@@ -469,13 +527,13 @@ class ModesMixin:
         return True
 
     def _cycle_mode(self) -> None:
-        """normal → accept → plan → normal. Entering and leaving accept wait for Hermes; plan is the TUI's own flag.
+        """normal <-> plan. Leaving accept waits for Hermes; plan is the TUI's own flag.
 
-        Approvals Hermes turned off on its own are not the TUI's to turn back
-        on: then accept stays shown and the key turns plan on and off, with
-        nothing sent. A press while a yolo call is out steps on from where the
-        presses before it lead (`mode_target`), applied once the call is
-        answered (`_settle_mode_target`).
+        Shift+Tab never enables accept mode. Approvals Hermes turned off on
+        its own are not the TUI's to turn back on: then accept stays shown and
+        the key turns plan on and off, with nothing sent. A press while a yolo
+        call is out steps on from where the presses before it lead
+        (`mode_target`), applied once the call is answered (`_settle_mode_target`).
         """
         if self.mode_request_open:
             self.mode_target = NEXT_MODE.get(self.mode_target or self.mode_asked, MODE_NORMAL)
@@ -485,10 +543,8 @@ class ModesMixin:
             self._say_hermes_approvals()
         elif self.approvals_off:
             self._set_yolo(False)
-        elif self.plan_mode:
-            self.plan_mode = False
         else:
-            self._set_yolo(True)
+            self.plan_mode = not self.plan_mode
 
     def _say_hermes_approvals(self) -> None:
         if not self.hermes_approvals_said:
@@ -496,8 +552,9 @@ class ModesMixin:
             self.transcript.add_notice(HERMES_APPROVALS_NOTICE, NOTICE_WARN)
 
     def _yolo_command(self, arg: str) -> None:
-        """`/yolo [on|off]`: this session's approvals off or back on, through Shift+Tab's call (`_set_yolo`); alone, it
-        switches. Plan stays as it is, and the outcome is said under the echo."""
+        """`/yolo [on|off]`: this session's approvals off or back on, through `_set_yolo`; alone, it switches.
+        Enabling approvals-off requires explicit local confirmation; disabling it is immediate. Plan stays as it is.
+        """
         word = arg.strip().lower()
         if word not in ("", YOLO_ON, YOLO_OFF):
             self.transcript.add_notice(YOLO_USAGE_NOTICE.format(arg=arg.strip()), NOTICE_WARN)
@@ -509,7 +566,31 @@ class ModesMixin:
         if on == self.approvals_off:
             self.transcript.add_notice(YOLO_ALREADY_NOTICE.format(state="off" if on else "on"))
             return
-        self._set_yolo(on, plan=self.plan_mode, said=True)
+        if not on:
+            self._set_yolo(False, plan=self.plan_mode, said=True)
+            return
+        if not self.sid:
+            self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
+            return
+        if getattr(self, "yolo_confirm_id", None) is not None:
+            self.transcript.add_notice(YOLO_CONFIRM_OPEN_NOTICE, NOTICE_WARN)
+            return
+        sid = self.sid
+
+        def decided(choice: str) -> None:
+            self.yolo_confirm_id = None
+            if sid != self.sid or self.approvals_off or self.mode_request_open:
+                return
+            if choice == YOLO_DISABLE_CHOICE:
+                self._set_yolo(True, plan=self.plan_mode, said=True)
+            else:
+                self.transcript.add_notice(YOLO_CANCELLED_NOTICE)
+
+        self.yolo_confirm_id = self._ask_locally(
+            YOLO_CONFIRM_QUESTION,
+            (YOLO_KEEP_CHOICE, YOLO_DISABLE_CHOICE),
+            decided,
+        )
 
     def _set_yolo(self, on: bool, plan: bool = True, said: bool = False) -> None:
         """Ask Hermes to turn this session's approvals off (`on`) or back on; accept, or plan, once it confirms.
@@ -605,8 +686,8 @@ class ModesMixin:
         if off == self.approvals_off:
             self.plan_mode = plan
         elif off:
+            # Shift+Tab never enables accept mode.
             self.plan_mode = plan
-            self._set_yolo(True)
         else:
             self._set_yolo(False, plan=plan)
 

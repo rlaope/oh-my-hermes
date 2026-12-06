@@ -15,7 +15,15 @@ from ..skills.catalog import omh_skill_display_name
 from ..skills.context_cost import skill_context_cost_markdown, skill_context_cost_payload
 from ..skills.render import workflow_reference_markdown, workflow_reference_payload
 from ..skills.validation import harness_inspection_payload, harness_summary_payload, validate_catalog_contract
-from .common import _paths, _print_json
+from .common import (
+    _paths,
+    _print_json,
+    _print_label_value,
+    _print_wrapped,
+    _terminal_columns,
+    _wants_legacy_pipe_json,
+    add_text_or_json_arguments,
+)
 
 
 def cmd_docs_agent_skills(args: argparse.Namespace) -> int:
@@ -436,8 +444,46 @@ def _tap_skills_check_payload(skills_root: Path) -> TapSkillsCheckPayload:
 tap_skills_check_payload = _tap_skills_check_payload
 
 
+def _print_harness_list_text(payload: dict[str, object]) -> None:
+    width = _terminal_columns()
+    harnesses = payload.get("harnesses", [])
+    if not isinstance(harnesses, list):
+        harnesses = []
+    validation = payload.get("validation", {})
+    valid_ok = bool(validation.get("ok", False)) if isinstance(validation, dict) else False
+    _print_wrapped("OMH built-in harnesses (catalog; not observed runtime runs)", width=width)
+    _print_label_value(
+        "Catalog",
+        f"{len(harnesses)} available ({'valid' if valid_ok else 'validation issues'})",
+        width=width,
+    )
+    if not harnesses:
+        _print_wrapped("No harnesses found in catalog.", width=width, indent="  ")
+    for item in harnesses:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "unknown"))
+        tier = str(item.get("quality_tier", "unknown"))
+        purpose = str(item.get("purpose", "")).strip()
+        skills = [str(s) for s in (item.get("primary_skills") or []) if str(s)]
+        _print_wrapped(f"- {name} ({tier})", width=width, indent="  ", subsequent_indent="    ")
+        if purpose:
+            _print_wrapped(purpose, width=width, indent="    ")
+        if skills:
+            _print_label_value("Skills", ", ".join(skills), width=width, indent="    ", subsequent_indent="      ")
+    _print_wrapped(
+        "Next: run `omh harness inspect <name>` (read-only) for one contract, or `--json` for machine output.",
+        width=width,
+        indent="  ",
+    )
+
+
 def cmd_harness_list(args: argparse.Namespace) -> int:
-    _print_json(harness_summary_payload())
+    payload = harness_summary_payload()
+    if _wants_legacy_pipe_json(args):
+        _print_json(payload)
+    else:
+        _print_harness_list_text(payload)
     return 0
 
 
@@ -445,7 +491,9 @@ def cmd_harness_inspect(args: argparse.Namespace) -> int:
     try:
         _print_json(harness_inspection_payload(args.name))
     except KeyError as exc:
-        raise OmhError(f"unknown harness: {args.name}") from exc
+        raise OmhError(
+            f"unknown harness: {args.name}. Run `omh harness list` or `omh harness inspect --help`."
+        ) from exc
     return 0
 
 
@@ -673,7 +721,8 @@ def _add_harness_commands(sub) -> None:
     harness = sub.add_parser("harness", help="List, inspect, and validate workflow harness contracts.")
     harness_sub = harness.add_subparsers(dest="harness_command", required=True)
 
-    harness_list = harness_sub.add_parser("list")
+    harness_list = harness_sub.add_parser("list", help="List built-in workflow harness contracts.")
+    add_text_or_json_arguments(harness_list)
     harness_list.set_defaults(func=cmd_harness_list)
 
     harness_inspect = harness_sub.add_parser("inspect")

@@ -12,6 +12,8 @@ A row is `(keys, what they do)`. Keys that only work in one place say where.
 
 from __future__ import annotations
 
+from .keys import CHAR, Key, Paste
+from .pager import FOOTER_KEYS, Pager
 from .style import Line, Span
 from .theme import Theme
 from .width import cell_width, wrap_line
@@ -36,8 +38,8 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
              "space, or the @ reference being typed; on an open menu, Enter takes the highlighted row too, and sends "
              "a command already typed in full; a menu opened after a space leaves Enter and ↑ to the line until ↓ "
              "moves into it"),
-    ("Shift+Tab", "Cycles the input mode: normal, accept all (Hermes asks no approvals in this session), plan "
-                  "(prompts go as /plan); while Hermes itself has approvals off, turns plan on and off"),
+    ("Shift+Tab", "Cycles the input mode: normal and plan (prompts go as /plan); while accept all is on, "
+                  "exits it (use /yolo on to turn approvals off)"),
     ("Ctrl+T", "Steps the reasoning effort: low, medium, high, xhigh, max; the info line shows it as effort medium"),
     ("@", "Starts a file or folder reference; Hermes offers matches above the composer"),
     ("!", "At the start of a line, makes it a shell command Hermes runs when you send it (30 s at most); "
@@ -147,7 +149,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                         "session), or go back; any other key does nothing there"),
     ("x, s", "In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send "
              "(Esc cancels)"),
-    ("↑ / ↓ or a click, Enter, Esc", "In the /theme picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, keep it, or put the one in use back; /theme <look> keeps one at once"),
+    ("↑ / ↓ or a click, d / ?, Enter, Esc", "In the /theme picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, toggle full description (d or ?), keep it, or put the one in use back; /theme <look> keeps one at once"),
     ("Click", "On a row of the agent list, shows that agent's session as Enter does (on main, leaves the list "
               "and goes back to main's session)"),
     ("Enter, Esc", "In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer "
@@ -168,8 +170,55 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
 )
 
 TITLE = "OMH TUI keys"
+OVERVIEW_SUBTITLE = "Overview (press f for full reference)"
 _COLUMN_GAP = 2
 _MIN_TEXT_CELLS = 24  # under this the description goes on the rows below its keys
+
+OVERVIEW_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Send, steer & queue", (
+        ("Enter", "Send prompt; mid-turn steers typed text, or queues /, !, images, plan, or behind queue"),
+        ("Ctrl+Enter, Ctrl+J", "Steer typed text or send oldest queued prompt now"),
+        ("↑ (empty composer)", "Edit the oldest queued prompt in the composer"),
+        ("\\+Enter, Alt/Shift+Enter", "New line (Ctrl+J too when no menu or list is focused)"),
+    )),
+    ("Modes, effort & plan", (
+        ("Shift+Tab", "Cycle normal <-> plan; exits accept all (/yolo on enables)"),
+        ("Ctrl+T", "Step reasoning effort (low, medium, high, xhigh, max)"),
+        ("Ctrl+P", "Fold/expand plan (moves menu up when a menu is open)"),
+        ("Esc, Esc Esc", "Close menu or interrupt turn; twice clears draft or rewinds"),
+    )),
+    ("Menus, pickers & focus", (
+        ("/, @, Tab", "Commands, file refs, completion (Enter takes engaged row)"),
+        ("↑ / ↓, Ctrl+N / Ctrl+P", "Move in open menu, list, picker, or prompt"),
+        ("↓ / Ctrl+N (empty)", "Focus subagent list or DAG tree under the info line"),
+        ("Ctrl+R, Ctrl+X, Ctrl+S", "Search history, all-profile sessions, or bot board"),
+    )),
+    ("Editing & screen", (
+        ("Ctrl+A/E, Ctrl+W, Ctrl+U/K", "Line start/end, delete word, kill to start/end (Ctrl+K moves up in menu)"),
+        ("Ctrl+_ / Ctrl+Y, Ctrl+V", "Undo/redo edit; paste clipboard image or text"),
+        ("Ctrl+O, Ctrl+L, Ctrl+Z", "Whole transcript/question, redraw screen, suspend TUI"),
+        ("Ctrl+C, Ctrl+D", "Clear draft or interrupt (twice exits); Ctrl+D exits when empty"),
+    )),
+    ("Pagers & prompts", (
+        ("j/k, Space/b, g/G, f, q", "Line, page, ends, toggle overview/full, leave pager"),
+        ("1-9, Space, d/n", "Pick choice, multi-select, deny approval (Vim: Space leader)"),
+    )),
+)
+
+
+def _render_table(rows: tuple[tuple[str, str], ...], width: int, theme: Theme, column: int) -> list[Line]:
+    beside = width - column >= _MIN_TEXT_CELLS
+    indent = column if beside else _COLUMN_GAP
+    lines: list[Line] = []
+    for keys, does in rows:
+        text = wrap_line((Span(does, theme.text),), max(width - indent, 1))
+        if beside:
+            lines.append((Span(keys, theme.user), Span(" " * (column - cell_width(keys))), *text[0]))
+            text = text[1:]
+        else:
+            lines.extend(wrap_line((Span(keys, theme.user),), max(width, 1)))
+        lines.extend((Span(" " * indent), *row) for row in text)
+    return lines
 
 
 def shortcut_lines(width: int, theme: Theme) -> list[Line]:
@@ -179,15 +228,51 @@ def shortcut_lines(width: int, theme: Theme) -> list[Line]:
     description indented under them.
     """
     column = max(cell_width(keys) for keys, _does in SHORTCUTS) + _COLUMN_GAP
-    beside = width - column >= _MIN_TEXT_CELLS
-    indent = column if beside else _COLUMN_GAP
     lines: list[Line] = [(Span(TITLE, theme.heading),), ()]
-    for keys, does in SHORTCUTS:
-        text = wrap_line((Span(does, theme.text),), max(width - indent, 1))
-        if beside:
-            lines.append((Span(keys, theme.user), Span(" " * (column - cell_width(keys))), *text[0]))
-            text = text[1:]
-        else:
-            lines.extend(wrap_line((Span(keys, theme.user),), max(width, 1)))
-        lines.extend((Span(" " * indent), *row) for row in text)
+    lines.extend(_render_table(SHORTCUTS, width, theme, column))
     return lines
+
+
+def shortcut_overview_lines(width: int, theme: Theme) -> list[Line]:
+    """Grouped overview of `SHORTCUTS` at `width`: category headings and essentials, <=40 rows at 80x24."""
+    column = max(cell_width(keys) for _cat, rows in OVERVIEW_GROUPS for keys, _does in rows) + _COLUMN_GAP
+    lines: list[Line] = list(wrap_line((Span(f"{TITLE} — {OVERVIEW_SUBTITLE}", theme.heading),), max(width, 1)))
+    for category, rows in OVERVIEW_GROUPS:
+        lines.append(())
+        lines.extend(wrap_line((Span(category, theme.heading),), max(width, 1)))
+        lines.extend(_render_table(rows, width, theme, column))
+    return lines
+
+
+class KeysPager(Pager):
+    """Pager for `?` and `/keys`: starts on the grouped overview and toggles full reference with `f`."""
+
+    def __init__(self, cols: int, theme: Theme, *, full: bool = False) -> None:
+        self._cols = cols
+        self._theme = theme
+        self.full = full
+        super().__init__(title="keys (full)" if full else "keys (overview)", lines=self._build_lines(cols))
+
+    def _build_lines(self, cols: int) -> list[Line]:
+        return shortcut_lines(cols, self._theme) if self.full else shortcut_overview_lines(cols, self._theme)
+
+    def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt and event.char == "f":
+            self.full = not self.full
+            self.title = "keys (full)" if self.full else "keys (overview)"
+            self.lines = self._build_lines(self._cols)
+            self.top = 0
+            self.invalidate()
+            return True
+        return super().handle_key(event, rows)
+
+    def frame(self, cols: int, rows: int, theme: Theme, ground: str | None = None) -> str:
+        if cols != self._cols:
+            self._cols = cols
+            self.lines = self._build_lines(cols)
+            self.invalidate()
+        return super().frame(cols, rows, theme, ground)
+
+    def footer(self, position: str, theme: Theme) -> list[Line]:
+        toggle = "f overview" if self.full else "f full"
+        return [(Span(f" {self.title} · {position} · {toggle} · {FOOTER_KEYS} ", theme.status),)]

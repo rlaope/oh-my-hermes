@@ -64,7 +64,13 @@ from .bare_launch import (
     run_bare_launch,
 )
 from .common import set_json_output_pretty
-from .fast_dispatch import run_command
+from .fast_dispatch import (
+    OmhArgumentParser,
+    action_for_option,
+    consumed_value_count,
+    hoist_unambiguous_global_options,
+    run_command,
+)
 from .context import _add_context_commands, cmd_context_brief
 from .model_chains import _add_model_chains_commands
 from .conformance import _add_conformance_commands, cmd_conformance_check
@@ -97,7 +103,7 @@ from .goal import (
 from .handoff_risk_scan import add_handoff_risk_scan_command
 from .hermes import _add_hermes_commands, cmd_hermes_plan
 from .cache import _add_cache_commands
-from .hud import _add_hud_commands, cmd_hud
+from .hud import _add_hud_arguments, _add_hud_commands, cmd_hud
 from .learning import (
     _add_learning_commands,
     cmd_learning_audit,
@@ -222,7 +228,7 @@ from .worktree import cmd_worktree_bind, cmd_worktree_list, _add_worktree_comman
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = OmhArgumentParser(
         prog="omh",
         description=(
             "Install OMH once, then use Hermes chat.\n"
@@ -282,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     add_top_level_options(parser)
-    sub = parser.add_subparsers(dest="command", metavar="<command>")
+    sub: argparse._SubParsersAction = parser.add_subparsers(dest="command", metavar="<command>")
 
     _add_top_level_commands(sub)
     _add_quickstart_commands(sub)
@@ -307,15 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_cache_commands(sub)
     _add_hud_commands(sub)
     status = sub.add_parser("status", help="Alias for `omh hud`; show compact OMH status metadata.")
-    status.add_argument("--json", action="store_true", help="Print the full machine-readable HUD payload.")
-    status.add_argument("--preset", choices=("minimal", "focused", "full"), default="focused")
-    status.add_argument("--limit", type=int, default=3, help="Recent runtime run count to summarize.")
-    status.add_argument("--tokens-remaining", type=float, default=None)
-    status.add_argument("--token-budget", type=float, default=None)
-    status.add_argument("--input-tokens", type=float, default=None)
-    status.add_argument("--output-tokens", type=float, default=None)
-    status.add_argument("--context-remaining-percent", type=float, default=None)
-    status.set_defaults(func=cmd_hud)
+    _add_hud_arguments(status)
     _add_learning_commands(sub)
     _add_loop_commands(sub)
     _add_memory_commands(sub)
@@ -342,22 +340,116 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_QUICK_HELP_TEXT = """\
+usage: omh [global options] <command> [args]
+
+OMH (oh-my-hermes) — Hermes-native setup, status, and workflow control plane.
+Run `omh` with no command to open the OMH terminal.
+
+Getting started & TUI:
+  setup             Connect OMH workflows to Hermes
+  doctor            Check install health and Hermes registration
+  quickstart        Show the first-use OMH/Hermes path
+  theme             Pick or list TUI themes (`omh theme --list`)
+  update            Update OMH and refresh generated links
+
+Status & diagnostics:
+  hud, status       Print compact OMH status line (`--graph`, `--json`)
+  probe             Inspect observable OMH/Hermes capabilities
+  capabilities      List or inspect OMH capability families
+  capability-policy Show or toggle offered capability families
+  conformance       Check runtime-run evidence claim conformance
+
+Workflows & control plane:
+  recommend, cases  Map tasks to workflows or run demo cases
+  chat, playbook    Preview routing or recommend playbooks
+  coding, worktree  Prepare coding handoffs and bound worktrees
+  runtime, loop     Inspect runtime runs and loop state
+  harness, docs     List/validate harnesses and generated docs
+
+Global & bare-launch options:
+  -h, --help        Show this grouped summary
+  --help-all        Show the complete command and alias inventory
+  -V, --version     Show OMH version and build identity
+  --omh-home PATH   Override OMH home (default: ~/.omh)
+  --hermes-home P   Override Hermes home (default: ~/.hermes)
+  --scope SCOPE     Default path scope (user | project)
+  --pretty          Pretty-print JSON output
+  Bare TUI only:    -r/--resume, -c/--continue, -p/--profile,
+                    --onboard NAME, --new
+
+Run `omh --help-all` or `omh help --all` for every command and alias.
+Run `omh <command> --help` or `omh help <command>` for command options."""
+
+
+def format_quick_help() -> str:
+    return _QUICK_HELP_TEXT
+
+
+def _maybe_handle_help(raw_argv: list[str], parser: argparse.ArgumentParser) -> int | None:
+    idx = 0
+    while idx < len(raw_argv):
+        token = raw_argv[idx]
+        if token == "--":
+            return None
+        if token in ("-h", "--help"):
+            print(format_quick_help())
+            return 0
+        if token == "--help-all":
+            print(parser.format_help(), end="")
+            return 0
+        action, has_inline = action_for_option(parser, token)
+        if action is not None:
+            if action.dest == "help" and not has_inline:
+                print(format_quick_help())
+                return 0
+            idx += 1 + consumed_value_count(action, has_inline, raw_argv, idx)
+            continue
+        if token.startswith("-") and token != "-":
+            return None
+        if token == "help":
+            rest = raw_argv[idx + 1 :]
+            if not rest:
+                print(format_quick_help())
+                return 0
+            if rest in (["--all"], ["-a"], ["--help-all"]):
+                print(parser.format_help(), end="")
+                return 0
+            try:
+                parser.parse_args([*rest, "--help"])
+            except SystemExit as exc:
+                return int(exc.code or 0)
+            return 0
+        return None
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
+    from .common import _silence_broken_pipe
+
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if raw_argv in (["--version"], ["-V"]):
-        # The semantic version still leads the line, so every consumer that
-        # reads a version out of this output keeps working. The build identity
-        # follows it, because two same-version checkouts are exactly the case
-        # the version alone cannot tell apart.
-        print(build_identity_summary(probe_build_identity()))
+    try:
+        if raw_argv in (["--version"], ["-V"]):
+            # The semantic version still leads the line, so every consumer that
+            # reads a version out of this output keeps working. The build identity
+            # follows it, because two same-version checkouts are exactly the case
+            # the version alone cannot tell apart.
+            print(build_identity_summary(probe_build_identity()))
+            return 0
+        parser = build_parser()
+        help_rc = _maybe_handle_help(raw_argv, parser)
+        if help_rc is not None:
+            return help_rc
+        normalized_argv = hoist_unambiguous_global_options(raw_argv, parser)
+        args = parser.parse_args(normalized_argv)
+        if not getattr(args, "command", None):
+            args._argv = raw_argv
+            set_json_output_pretty(bool(getattr(args, "pretty", False)))
+            return run_bare_launch(args)
+        return run_command(args, raw_argv)
+    except BrokenPipeError:
+        _silence_broken_pipe()
         return 0
-    parser = build_parser()
-    args = parser.parse_args(raw_argv)
-    if not getattr(args, "command", None):
-        args._argv = raw_argv
-        set_json_output_pretty(bool(getattr(args, "pretty", False)))
-        return run_bare_launch(args)
-    return run_command(args, raw_argv)
 
 
 if __name__ == "__main__":

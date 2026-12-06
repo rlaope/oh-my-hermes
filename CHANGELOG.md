@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI and CLI: Shift+Tab no longer turns approvals off, and `/yolo on` asks first.** Shift+Tab now switches only
+  between normal and plan mode; `/yolo on` opens a local confirmation with "Keep approvals on" selected, and a
+  confirmation left open or queued is dropped when the session changes. The 80-column status line keeps the approval
+  warning, model, context and effort. `omh --help` is a short grouped page (`--help-all` keeps the full list), a
+  mistyped flag such as `omh doctor --jsn` suggests the right one and exits 2, doctor separates blockers from warnings,
+  quickstart has Korean starters, and the catalog, runtime and loop status commands print readable text on a terminal
+  while still writing JSON to a pipe. `?` opens a grouped key guide and narrow launch cards say which skill groups
+  they left out (#3439 by @DanRioDev).
 - **omher: the running activity line says only "Working · 7m 12s", with one moving mark.** The line lost its own
   spinner beside the bot face's ring, its skill chips (which shrank to `/oh- /or /or` on the capped line) and the step
   sentence. The step being run and the skills used now show in a small tip above the line while the face's ring or

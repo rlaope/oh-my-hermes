@@ -309,7 +309,11 @@ class UnansweredYoloTests(unittest.TestCase):
     def test_an_unanswered_yolo_call_shows_accept_and_shift_tab_sends_an_explicit_off(self) -> None:
         clock = Clock()
         app, client = make_app(clock=clock)
-        app._on_input(SHIFT_TAB)
+        # /yolo on + explicit confirmation starts the yolo=on RPC.
+        app._yolo_command("on")
+        clock.now += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1
+        app._on_input(app_module.Key(app_module.DOWN))
+        app._on_input(app_module.Key(app_module.ENTER))
         clock.now += app_module.CALL_ANSWER_SECONDS + 1
         app._expire_calls()
         self.assertFalse(app.mode_request_open)
@@ -322,7 +326,10 @@ class UnansweredYoloTests(unittest.TestCase):
     def test_an_unanswered_switch_back_shows_accept_too(self) -> None:
         clock = Clock()
         app, client = make_app(clock=clock)
-        app._on_input(SHIFT_TAB)
+        app._yolo_command("on")
+        clock.now += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1
+        app._on_input(app_module.Key(app_module.DOWN))
+        app._on_input(app_module.Key(app_module.ENTER))
         answer(app, client, error={"code": 4002, "message": "refused"})  # the on refused: the switch-back goes
         self.assertEqual(client.calls[-1], ("config.set", {"key": "yolo", "session_id": app.sid, "value": "off"}))
         self.assertTrue(app.mode_request_open)

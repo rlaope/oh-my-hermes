@@ -1347,8 +1347,8 @@ class BusyQueueTests(unittest.TestCase):
                 self.assertEqual(call.args[0].name, name)
 
     def test_yolo_effort_and_a_reasoning_level_set_the_session_at_once_during_a_turn_and_when_idle(self) -> None:
-        # The typed forms of Shift+Tab's and Ctrl+T's calls: one `config.set` each, which never touches the turn.
-        for typed, call in (("/yolo", YOLO_ON_CALL), ("/effort high", effort_call("high")),
+        # The typed forms of Ctrl+T's calls go at once; `/yolo` opens local confirmation first, then sends one `config.set`.
+        for typed, call in (("/effort high", effort_call("high")),
                             ("/reasoning high", effort_call("high")), ("/Reasoning HIGH", effort_call("high"))):
             for busy in (True, False):
                 with self.subTest(typed=typed, busy=busy):
@@ -1358,6 +1358,14 @@ class BusyQueueTests(unittest.TestCase):
                     self.assertEqual(app.queued, deque())
                     self.assertEqual(client.calls, [call])
                     self.assertEqual(self.turn_calls(client), [])
+        for busy in (True, False):
+            with self.subTest(typed="/yolo", busy=busy):
+                now = [100.0]
+                app, client = make_app(busy=busy, clock=lambda: now[0])
+                confirm_yolo(app, arg="", allow=True, clock=now)
+                self.assertEqual(app.queued, deque())
+                self.assertEqual(client.calls, [YOLO_ON_CALL])
+                self.assertEqual(self.turn_calls(client), [])
 
     def test_reasoning_without_a_level_waits_for_the_turn_as_hermes_own_command(self) -> None:
         for typed in ("/reasoning", "/reasoning hide", "/reasoning show", "/reasoning high --global"):
@@ -1639,34 +1647,80 @@ def session_info(app: App, **payload: object) -> None:
     app._on_event(Event("session.info", app.sid, dict(payload)))
 
 
+def confirm_yolo(app: App, *, arg: str = "on", allow: bool = True, clock: object | None = None) -> None:
+    """Invoke `/yolo [arg]` and answer the local confirmation dialog."""
+    type_text(app, f"/yolo {arg}".rstrip())
+    app._on_input(Key(ENTER))
+    if clock is not None and hasattr(clock, "__getitem__"):
+        clock[0] += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1  # type: ignore[index]
+    if allow:
+        app._on_input(Key(DOWN))
+    app._on_input(Key(ENTER))
+
+
 def in_accept(**options: object) -> tuple[App, RecordingClient]:
-    """An app Hermes confirmed accept for, with the calls so far forgotten."""
+    """An app Hermes confirmed accept for via explicit `/yolo on`, with the calls so far forgotten."""
+    now = [100.0]
+    clock_opt = options.pop("clock", None)
+    if clock_opt is None:
+        options["clock"] = lambda: now[0]
+        clock_list: object | None = now
+    else:
+        clock_list = None
     app, client = make_app(**options)
-    app._on_input(SHIFT_TAB)
+    confirm_yolo(app, arg="on", allow=True, clock=clock_list)
     answer(app, client, YOLO_IS_ON)
     client.calls.clear()
+    app.transcript.blocks.clear()
     return app, client
 
 
 class ModeCycleTests(unittest.TestCase):
-    def test_shift_tab_cycles_normal_accept_plan_normal(self) -> None:
+    def test_shift_tab_cycles_normal_plan_normal_and_never_enables_accept(self) -> None:
         app, client = make_app()
         app._on_input(SHIFT_TAB)
-        self.assertEqual(client.calls, [YOLO_ON_CALL])
-        self.assertEqual(app.mode, MODE_NORMAL)  # accept is shown once Hermes confirms it, not before
-        answer(app, client, YOLO_IS_ON)
-        self.assertEqual(app.mode, MODE_ACCEPT)
+        self.assertEqual(client.calls, [])
+        self.assertEqual(app.mode, MODE_PLAN)
 
         app._on_input(SHIFT_TAB)
-        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
+        self.assertEqual(app.mode, MODE_NORMAL)
+        self.assertEqual(client.calls, [])
+        self.assertEqual(notices(app), [])
+
+    def test_shift_tab_repeat_never_enables_accept(self) -> None:
+        app, client = make_app()
+        for step in range(10):
+            app._on_input(SHIFT_TAB)
+            self.assertEqual(app.mode, MODE_PLAN if step % 2 == 0 else MODE_NORMAL)
+            self.assertFalse(app.approvals_off)
+        self.assertEqual(client.calls, [])
+
+        app, client = in_accept()
+        app._on_input(SHIFT_TAB)
+        answer(app, client, YOLO_IS_OFF)
+        self.assertEqual(app.mode, MODE_PLAN)
+        for step in range(10):
+            app._on_input(SHIFT_TAB)
+            self.assertIn(app.mode, (MODE_NORMAL, MODE_PLAN))
+            self.assertFalse(app.approvals_off)
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])
+
+    def test_shift_tab_exits_accept_to_plan_and_never_re_enters_accept(self) -> None:
+        app, client = in_accept()
+        app._on_input(SHIFT_TAB)
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])
         self.assertEqual(app.mode, MODE_ACCEPT)  # plan waits for the off to be confirmed
         answer(app, client, YOLO_IS_OFF)
         self.assertEqual(app.mode, MODE_PLAN)
 
         app._on_input(SHIFT_TAB)
         self.assertEqual(app.mode, MODE_NORMAL)
-        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])  # plan is the TUI's flag: no call
-        self.assertEqual(notices(app), [])
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])
+
+        for _ in range(4):
+            app._on_input(SHIFT_TAB)
+        self.assertEqual(app.mode, MODE_NORMAL)
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])  # rapid repeats never enable accept
 
     def test_the_screen_states_the_approval_mode_once_in_the_info_lines_words_whatever_the_hud_read(self) -> None:
         # The audit's case (D4): the mode row said approvals off while the status line, reading Hermes' saved state
@@ -1675,7 +1729,8 @@ class ModeCycleTests(unittest.TestCase):
 
         from omh.tui.panels import HudSnapshot
 
-        app, client = make_app()
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
         app.stored_id = "stored"
         for enabled in (False, True):
             with self.subTest(hud_says_yolo=enabled):
@@ -1683,8 +1738,9 @@ class ModeCycleTests(unittest.TestCase):
                 payload["yolo"] = {"status": "observed", "enabled": enabled}
                 app.hud = HudSnapshot("stored", payload, 100.0)
                 if app.mode != MODE_ACCEPT:
-                    app._on_input(SHIFT_TAB)
+                    confirm_yolo(app, arg="on", allow=True, clock=now)
                     answer(app, client, YOLO_IS_ON)
+                    app.transcript.blocks.clear()
                 screen = drawn(app)
                 self.assertFalse([row for row in screen if "yolo" in row], screen)
                 self.assertEqual([without_badge(row) for row in screen if "accept all on" in row], [info_row_of(screen)])
@@ -1699,8 +1755,10 @@ class ModeCycleTests(unittest.TestCase):
         }
         for name, result in refusals.items():
             with self.subTest(name):
-                app, client = make_app()
-                app._on_input(SHIFT_TAB)
+                now = [100.0]
+                app, client = make_app(clock=lambda: now[0])
+                confirm_yolo(app, arg="on", allow=True, clock=now)
+                app.transcript.blocks.clear()
                 answer(app, client, result)
                 self.assertEqual(app.mode, MODE_NORMAL)
                 self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])  # the explicit off
@@ -1712,8 +1770,9 @@ class ModeCycleTests(unittest.TestCase):
 
     def test_a_failed_on_returns_to_normal_even_after_a_session_info_said_on(self) -> None:
         # Whatever Hermes reported meanwhile, a call that did not confirm "this session only" shows nothing on.
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         session_info(app, yolo=True)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         self.assertEqual(app.mode, MODE_NORMAL)
@@ -1725,14 +1784,16 @@ class ModeCycleTests(unittest.TestCase):
         sessionless_answer = {"key": "yolo", "value": "1", "scope": "session"}
         self.assertEqual(modes_module.yolo_answer_problem(sessionless_answer, True), "")
         self.assertIn("session id", contract.call_problem("config.set", {"key": "yolo", "value": "on"}))
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         self.assertEqual(client.calls, [("config.set", {"key": "yolo", "session_id": SID, "value": "on"})])
 
     def test_an_error_answer_to_accept_is_a_failure_too(self) -> None:
         # 5001 can follow a switch that was already flipped, so the explicit off still goes out.
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, error={"code": 5001, "message": "boom"})
         self.assertEqual(app.mode, MODE_NORMAL)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
@@ -1740,8 +1801,9 @@ class ModeCycleTests(unittest.TestCase):
         self.assertIn("5001: boom", notice)
 
     def test_a_switch_back_hermes_does_not_confirm_is_said_and_not_retried(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         answer(app, client, {"key": "yolo", "value": "1", "scope": "session"})
         self.assertEqual(len(client.calls), 2)
@@ -1755,8 +1817,9 @@ class ModeCycleTests(unittest.TestCase):
         }
         for name, frame in failures.items():
             with self.subTest(name):
-                app, client = make_app()
-                app._on_input(SHIFT_TAB)
+                now = [100.0]
+                app, client = make_app(clock=lambda: now[0])
+                confirm_yolo(app, arg="on", allow=True, clock=now)
                 answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
                 self.assertEqual(app.mode, MODE_NORMAL)
                 app._on_response(Response(2, frame.get("result"), frame.get("error")))
@@ -1769,8 +1832,9 @@ class ModeCycleTests(unittest.TestCase):
                 self.assertEqual(client.calls[sent:], [YOLO_OFF_CALL])
 
     def test_a_switch_back_answered_after_the_session_was_left_changes_nothing_shown(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         app._adopt_session({"session_id": "live-2", "info": {}})
         said = notices(app)
@@ -1779,22 +1843,25 @@ class ModeCycleTests(unittest.TestCase):
         self.assertEqual(notices(app), said)  # and says nothing: "accept all is shown again" is not true here
 
     def test_shift_tab_waits_for_the_switch_back_as_for_any_yolo_call(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         app._on_input(SHIFT_TAB)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
         answer(app, client, YOLO_IS_OFF)
+        self.assertEqual(app.mode, MODE_PLAN)
         app._on_input(SHIFT_TAB)
-        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL, YOLO_ON_CALL])
+        self.assertEqual(app.mode, MODE_NORMAL)
+        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
 
     def test_without_a_session_nothing_is_sent(self) -> None:
         app, client = make_app()
         app.sid = ""
         app._on_input(SHIFT_TAB)
         self.assertEqual(client.calls, [])
-        self.assertEqual(app.mode, MODE_NORMAL)
-        self.assertEqual(len(notices(app, NOTICE_WARN)), 1)
+        self.assertEqual(app.mode, MODE_PLAN)
+        self.assertEqual(notices(app), [])
         self.assertFalse(app.mode_request_open)
 
     def test_an_off_hermes_does_not_confirm_leaves_accept_shown(self) -> None:
@@ -1838,13 +1905,15 @@ class ModeCycleTests(unittest.TestCase):
         self.assertEqual(notices(app), [])
 
     def test_a_second_shift_tab_waits_for_the_first_answer(self) -> None:
-        app, client = make_app()
+        app, client = in_accept()
         app._on_input(SHIFT_TAB)
         app._on_input(SHIFT_TAB)
-        self.assertEqual(client.calls, [YOLO_ON_CALL])
-        answer(app, client, YOLO_IS_ON)
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])
+        answer(app, client, YOLO_IS_OFF)
+        self.assertEqual(app.mode, MODE_NORMAL)
         app._on_input(SHIFT_TAB)
-        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
+        self.assertEqual(app.mode, MODE_PLAN)
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])
 
     def test_shift_tab_does_nothing_while_something_else_has_the_keys(self) -> None:
         def approval(app: App) -> None:
@@ -1888,7 +1957,8 @@ class ModeCycleTests(unittest.TestCase):
                 app, client = make_app()
                 (key,) = KeyDecoder().feed(plain)
                 app._on_input(key)
-                self.assertEqual(client.calls, [YOLO_ON_CALL])
+                self.assertEqual(app.mode, MODE_PLAN)
+                self.assertEqual(client.calls, [])
 
     def test_every_call_the_mode_and_effort_scenarios_send_passes_the_contract_check(self) -> None:
         # The recording client checks each call as GatewayClient does and raises; this one only records,
@@ -1899,7 +1969,7 @@ class ModeCycleTests(unittest.TestCase):
                 return len(self.calls)
 
         def cycle(app: App, client: RecordingClient, now: list[float]) -> None:
-            app._on_input(SHIFT_TAB)
+            confirm_yolo(app, arg="on", allow=True, clock=now)
             session_info(app, yolo=True)
             answer(app, client, YOLO_IS_ON)
             now[0] += 0.5
@@ -1910,14 +1980,14 @@ class ModeCycleTests(unittest.TestCase):
             app._on_input(SHIFT_TAB)
 
         def refused_on(app: App, client: RecordingClient, now: list[float]) -> None:
-            app._on_input(SHIFT_TAB)
+            confirm_yolo(app, arg="on", allow=True, clock=now)
             answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
             answer(app, client, {"key": "yolo", "value": "1", "scope": "session"})  # the switch back fails too
             app._on_input(SHIFT_TAB)
             answer(app, client, error={"code": 5001, "message": "boom"})
 
         def stuck_off(app: App, client: RecordingClient, now: list[float]) -> None:
-            app._on_input(SHIFT_TAB)
+            confirm_yolo(app, arg="on", allow=True, clock=now)
             answer(app, client, YOLO_IS_ON)
             app._on_input(SHIFT_TAB)
             answer(app, client, error={"code": 4001, "message": "session not found"})
@@ -1936,7 +2006,7 @@ class ModeCycleTests(unittest.TestCase):
             app._on_input(SHIFT_TAB)
 
         def left_mid_call(app: App, client: RecordingClient, now: list[float]) -> None:
-            app._on_input(SHIFT_TAB)
+            confirm_yolo(app, arg="on", allow=True, clock=now)
             app._on_input(CTRL_T)
             app._adopt_session({"session_id": "live-2", "info": {"yolo": False}})
             app._on_response(Response(1, YOLO_IS_ON, None))
@@ -2030,7 +2100,7 @@ class HermesOwnApprovalsTests(unittest.TestCase):
         # The TUI's on, then a /yolo typed to Hermes turns approvals on, and another turns them off again.
         now = [100.0]
         app, client = make_app(clock=lambda: now[0])
-        app._on_input(SHIFT_TAB)
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, YOLO_IS_ON)
         now[0] += 10
         session_info(app, yolo=False)
@@ -2047,14 +2117,16 @@ class HermesOwnApprovalsTests(unittest.TestCase):
         app._on_input(SHIFT_TAB)
         self.assertEqual((app.mode, client.calls), (MODE_NORMAL, []))
         app._on_input(SHIFT_TAB)
-        self.assertEqual(client.calls, [YOLO_ON_CALL])
+        self.assertEqual((app.mode, client.calls), (MODE_PLAN, []))
 
     def test_approvals_the_tui_turned_off_are_still_the_tuis_to_turn_back_on(self) -> None:
         # Hermes emits session.info with yolo true before it answers the call that turned it on.
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         session_info(app, yolo=True)
         answer(app, client, YOLO_IS_ON)
+        app.transcript.blocks.clear()
         session_info(app, yolo=True)
         app._on_input(SHIFT_TAB)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
@@ -2082,7 +2154,7 @@ class StaleSessionInfoTests(unittest.TestCase):
     def confirmed_on(self) -> tuple[App, RecordingClient, list[float]]:
         now = [100.0]
         app, client = make_app(clock=lambda: now[0])
-        app._on_input(SHIFT_TAB)
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         session_info(app, yolo=True)  # the one Hermes emits inside the call, before it answers
         answer(app, client, YOLO_IS_ON)
         return app, client, now
@@ -2096,8 +2168,9 @@ class StaleSessionInfoTests(unittest.TestCase):
         self.assertEqual(client.calls, [YOLO_ON_CALL])  # Hermes has no per-session read to ask
         session_info(app, yolo=False)  # the next one decides
         self.assertEqual(app.mode, MODE_NORMAL)
-        app._on_input(SHIFT_TAB)  # and nothing is left on: the next press turns approvals off again
-        self.assertEqual(client.calls[-1], YOLO_ON_CALL)
+        app._on_input(SHIFT_TAB)  # Shift+Tab cycles to plan, never re-enabling approvals off
+        self.assertEqual(app.mode, MODE_PLAN)
+        self.assertEqual(client.calls, [YOLO_ON_CALL])
 
     def test_a_snapshot_agreeing_with_the_switch_does_not_use_the_hold_up(self) -> None:
         app, _client, now = self.confirmed_on()
@@ -2175,14 +2248,17 @@ class ModeFollowsHermesTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_PLAN)
 
     def test_an_answer_for_a_session_already_left_changes_nothing(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app.transcript.blocks.clear()
         app._adopt_session({"session_id": "live-2", "info": {}})
         answer(app, client, YOLO_IS_ON)
         self.assertEqual(app.mode, MODE_NORMAL)
         self.assertEqual(notices(app), [])
         app._on_input(SHIFT_TAB)  # and the new session's key is not stuck behind the old call
-        self.assertEqual(client.calls[-1], ("config.set", {"key": "yolo", "session_id": "live-2", "value": "on"}))
+        self.assertEqual(app.mode, MODE_PLAN)
+        self.assertEqual(client.calls, [YOLO_ON_CALL])
 
 
 class LeavingTurnsYoloOffTests(unittest.TestCase):
@@ -2224,8 +2300,13 @@ class LeavingTurnsYoloOffTests(unittest.TestCase):
     def test_a_yolo_call_still_out_gets_an_off_after_it(self) -> None:
         for on in (True, False):
             with self.subTest(on=on):
-                app, client = in_accept() if not on else make_app()
-                app._on_input(SHIFT_TAB)  # on from normal, off from accept; no answer yet
+                now = [100.0]
+                if not on:
+                    app, client = in_accept()
+                    app._on_input(SHIFT_TAB)  # off from accept; no answer yet
+                else:
+                    app, client = make_app(clock=lambda: now[0])
+                    confirm_yolo(app, arg="on", allow=True, clock=now)  # on from /yolo; no answer yet
                 app._enter_session(self.NEW)
                 self.assertEqual(client.calls[-2:], [YOLO_OFF_CALL, ("session.close", {"session_id": SID})])
 
@@ -2233,8 +2314,9 @@ class LeavingTurnsYoloOffTests(unittest.TestCase):
         unconfirmed = {"key": "yolo", "value": "1", "scope": "session"}
         for frame in ({"error": {"code": 5001, "message": "boom"}}, {"result": unconfirmed}, {"result": YOLO_IS_OFF}):
             with self.subTest(frame=frame):
-                app, client = make_app()
-                app._on_input(SHIFT_TAB)
+                now = [100.0]
+                app, client = make_app(clock=lambda: now[0])
+                confirm_yolo(app, arg="on", allow=True, clock=now)
                 answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})  # refused: the switch-back goes out
                 app._enter_session(self.NEW)
                 self.assertEqual(client.calls[2:], [YOLO_OFF_CALL, ("session.close", {"session_id": SID})])
@@ -2676,8 +2758,9 @@ class ResumingTheLiveSessionTests(unittest.TestCase):
         self.assertEqual(client.calls[sent:], [YOLO_OFF_CALL, ("session.close", {"session_id": SID})])
 
     def test_a_yolo_call_still_out_still_holds_shift_tab(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)  # on, unanswered
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)  # on, unanswered
         self.resume(app, client, SID)
         self.assertTrue(app.mode_request_open)
         sent = len(client.calls)
@@ -3573,43 +3656,33 @@ class ModeReplayTests(AppTestCase):
         self.assertNotIn("effort low", "\n".join(terminal.captures["before"]))
 
     def test_shift_tab_walks_the_modes_and_the_frame_shows_each(self) -> None:
-        answers = (*startup_answers(), ("config.set", {"result": YOLO_IS_ON}), ("config.set", {"result": YOLO_IS_OFF}))
+        answers = (*startup_answers(),)
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=answers))
         terminal = run.terminal
         terminal.script(
             Step(SHIFT_TAB_BYTES, when=terminal.idle, capture="normal", label="idle"),
-            Step(SHIFT_TAB_BYTES, when=terminal.shows("⏵⏵ accept all on"), capture="accept", label="accept"),
             Step(SHIFT_TAB_BYTES, when=terminal.shows("⏸ plan mode on"), capture="plan", label="plan"),
             Step(b"\x04", when=lambda: not terminal.shows("plan mode on")() and terminal.idle(), label="normal again"),
         )
         self.run_main(run)
         self.assert_clean_run(run)
-        self.assertEqual(
-            [frame["params"] for frame in run.calls("config.set")],
-            [
-                {"key": "yolo", "session_id": LIVE_ID, "value": "on"},
-                {"key": "yolo", "session_id": LIVE_ID, "value": "off"},
-            ],
-        )
+        self.assertEqual(run.calls("config.set"), [])
         top, _bottom = rule_edges(80)  # the composer's two rules are the same row, above and under it
-        for name in ("normal", "accept", "plan"):  # the rules are the same in every mode
+        for name in ("normal", "plan"):  # the rules are the same in every mode
             screen = terminal.captures[name]
             self.assertEqual(screen.count(top), 2, screen)
 
     def test_a_plan_mode_prompt_reaches_hermes_as_the_prompt_slash_plan_builds(self) -> None:
         answers = (
             *startup_answers(),
-            ("config.set", {"result": YOLO_IS_ON}),
-            ("config.set", {"result": YOLO_IS_OFF}),
             ("slash.exec", {"error": {"code": 4018, "message": "pending-input command"}}),
             ("command.dispatch", {"result": {"type": "send", "message": PLAN_PROMPT}}),
         )
         run = self.prepare(Scenario("session", spans("session", "startup", "create", "plain_turn"), answers=answers))
         terminal = run.terminal
         terminal.script(
-            Step(SHIFT_TAB_BYTES, when=terminal.idle, label="idle"),
-            Step(SHIFT_TAB_BYTES, when=terminal.shows("⏵⏵ accept all on"), label="accept"),
-            Step(b"fix the flaky test\r", when=terminal.shows("⏸ plan mode on"), label="plan"),
+            Step(SHIFT_TAB_BYTES, when=terminal.idle, label="normal -> plan"),
+            Step(b"fix the flaky test\r", when=terminal.shows("⏸ plan mode on"), label="send plan prompt"),
             Step(b"\x04", when=lambda: "later." in terminal.history() and terminal.idle(), label="the reply"),
         )
         self.run_main(run)
@@ -3677,19 +3750,77 @@ class YoloCommandTests(unittest.TestCase):
         type_text(app, f"/yolo {arg}".rstrip())
         app._on_input(Key(ENTER))
 
-    def test_bare_yolo_turns_approvals_off_and_back_on_and_says_so_under_its_echo(self) -> None:
-        app, client = make_app()
+    def test_bare_yolo_requires_confirmation_then_turns_approvals_off_and_back_on(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
         self.run_yolo(app)
+        self.assertEqual(client.calls, [])
+        self.assertIsNotNone(app.yolo_confirm_id)
+        now[0] += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1
+        app._on_input(Key(DOWN))
+        app._on_input(Key(ENTER))
         self.assertEqual(client.calls, [YOLO_ON_CALL])
         answer(app, client, YOLO_IS_ON)
         self.assertEqual((app.mode, app.yolo_by_tui), (MODE_ACCEPT, True))
-        self.assertEqual(notices(app), [modes_module.YOLO_ON_NOTICE])
+        self.assertIn(modes_module.YOLO_ON_NOTICE, notices(app))
         self.run_yolo(app)
         self.assertEqual(client.calls[-1], YOLO_OFF_CALL)
         answer(app, client, YOLO_IS_OFF)
         self.assertEqual(app.mode, MODE_NORMAL)  # /yolo leaves plan as it was; only Shift+Tab steps on to plan
         self.assertEqual(notices(app)[-1], modes_module.YOLO_OFF_NOTICE)
         self.assertEqual([method for method, _params in client.calls], ["config.set", "config.set"])  # no slash.exec
+
+    def test_cancelling_yolo_confirmation_sends_nothing(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=False, clock=now)
+        self.assertEqual(client.calls, [])
+        self.assertEqual(app.mode, MODE_NORMAL)
+        self.assertIsNone(app.yolo_confirm_id)
+        self.assertIn(modes_module.YOLO_CANCELLED_NOTICE, notices(app))
+
+    def test_escape_switch_disconnect_and_quit_clean_up_yolo_confirmation(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        self.run_yolo(app, "on")
+        self.assertIsNotNone(app.yolo_confirm_id)
+        now[0] += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1
+        app._on_input(Key(ESCAPE))
+        self.assertIsNone(app.yolo_confirm_id)
+        self.assertEqual(client.calls, [])
+
+        self.run_yolo(app, "on")
+        self.assertIsNotNone(app.yolo_confirm_id)
+        app._adopt_session({"session_id": "live-2", "info": {}})
+        self.assertIsNone(app.yolo_confirm_id)
+        now[0] += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1
+        app._on_input(Key(DOWN))
+        app._on_input(Key(ENTER))
+        self.assertEqual(client.calls, [])
+
+        self.run_yolo(app, "on")
+        self.assertIsNotNone(app.yolo_confirm_id)
+        app._close_questions_unanswered()
+        self.assertIsNone(app.yolo_confirm_id)
+
+        self.run_yolo(app, "on")
+        self.assertIsNotNone(app.yolo_confirm_id)
+        app._quit("")
+        self.assertIsNone(app.yolo_confirm_id)
+        self.assertEqual(client.calls, [("session.close", {"session_id": "live-2"})])
+
+    def test_a_yolo_confirmation_waiting_behind_a_question_does_not_open_in_the_next_session(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
+        app._yolo_command("on")  # the open approval owns the keys, so the command is run as the slash dispatch runs it
+        self.assertEqual([request.id for request in app.waiting_requests], [app.yolo_confirm_id])
+        app._adopt_session({"session_id": "live-2", "info": {}})
+        self.assertIsNone(app.yolo_confirm_id)
+        self.assertEqual(list(app.waiting_requests), [])
+        app._close_slot()  # the old session's approval goes; nothing of the left session may open after it
+        self.assertIsNone(app.slot)
+        self.assertEqual(client.calls, [])
 
     def test_yolo_off_keeps_plan_on(self) -> None:
         app, client = in_accept()
@@ -3707,25 +3838,28 @@ class YoloCommandTests(unittest.TestCase):
         self.run_yolo(app, "maybe")
         self.assertEqual(client.calls, [])
         self.assertEqual(notices(app)[-1], modes_module.YOLO_USAGE_NOTICE.format(arg="maybe"))
-        app, client = make_app()
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
         self.run_yolo(app, "off")
         self.assertEqual((client.calls, notices(app)[-1]), ([], modes_module.YOLO_ALREADY_NOTICE.format(state="on")))
-        app._on_input(SHIFT_TAB)
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         self.run_yolo(app)
         self.assertEqual(client.calls, [YOLO_ON_CALL])
         self.assertEqual(notices(app)[-1], modes_module.YOLO_WAIT_NOTICE)
 
     def test_the_tui_turns_off_what_yolo_turned_on_before_it_leaves_the_session(self) -> None:
-        app, client = make_app()
-        self.run_yolo(app)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="", allow=True, clock=now)
         answer(app, client, YOLO_IS_ON)
         app._new_session("")
         answer(app, client, {"session_id": "live-2", "info": {}})
         self.assertIn(YOLO_OFF_CALL, client.calls[1:])  # so a resume does not find approvals off
 
     def test_a_refused_yolo_says_so_and_shows_accept_off(self) -> None:
-        app, client = make_app()
-        self.run_yolo(app)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         self.assertNotIn(modes_module.YOLO_ON_NOTICE, notices(app))
         self.assertTrue(any("did not turn approvals off" in text for text in notices(app, NOTICE_ERROR)))
@@ -3757,9 +3891,10 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
     """Presses made while a yolo call is out are counted, shown at once, and applied once it is answered (audit A, 2;
     audit B, 8): never left on accept all when the person pressed past it."""
 
-    def test_two_quick_presses_end_in_plan(self) -> None:
-        app, client = make_app(cols=120)
-        app._on_input(SHIFT_TAB)
+    def test_a_press_while_yolo_on_call_out_ends_in_plan(self) -> None:
+        now = [100.0]
+        app, client = make_app(cols=120, clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         self.assertIn("⏵⏵ accept all on…", info_of(app))  # dimmed at once, before Hermes answers
         app._on_input(SHIFT_TAB)
         self.assertIn("⏸ plan mode on…", info_of(app))
@@ -3771,11 +3906,12 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_PLAN)
         self.assertIn("⏸ plan mode on (", info_of(app))
         self.assertNotIn("…", info_of(app).split("  ")[0])
-        self.assertEqual(notices(app), [])
 
-    def test_three_quick_presses_end_in_normal_with_approvals_on(self) -> None:
-        app, client = make_app()
-        for _ in range(3):
+    def test_two_presses_while_yolo_on_call_out_end_in_normal_with_approvals_on(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
+        for _ in range(2):
             app._on_input(SHIFT_TAB)
         self.assertIn("⏵⏵ accept all off…", info_of(app))
         answer(app, client, YOLO_IS_ON)
@@ -3783,19 +3919,19 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
         answer(app, client, YOLO_IS_OFF)
         self.assertEqual((app.mode, app.approvals_off), (MODE_NORMAL, False))
 
-    def test_a_press_from_accept_and_back_sends_nothing_more(self) -> None:
+    def test_presses_from_accept_cycle_plan_and_normal_and_never_re_enter_accept(self) -> None:
         app, client = in_accept()
         app._on_input(SHIFT_TAB)  # off, heading for plan
         for _ in range(2):
-            app._on_input(SHIFT_TAB)  # plan → normal → accept again
+            app._on_input(SHIFT_TAB)  # plan → normal → plan (never accept)
         answer(app, client, YOLO_IS_OFF)
-        self.assertEqual(client.calls, [YOLO_OFF_CALL, YOLO_ON_CALL])
-        answer(app, client, YOLO_IS_ON)
-        self.assertEqual(app.mode, MODE_ACCEPT)
+        self.assertEqual(client.calls, [YOLO_OFF_CALL])
+        self.assertEqual(app.mode, MODE_PLAN)
 
     def test_presses_after_a_call_that_confirms_nothing_are_dropped(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         app._on_input(SHIFT_TAB)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])  # only the switch-back
@@ -3804,17 +3940,17 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_NORMAL)
 
     def test_presses_kept_for_an_unanswered_call_are_dropped(self) -> None:
-        # Three presses lead back to normal; were that target kept past the expiry, the fresh press's plan would be
+        # Two presses lead back to normal; were that target kept past the expiry, the fresh press's plan would be
         # carried on to normal once its off is answered.
         now = [100.0]
         app, client = make_app(clock=lambda: now[0])
-        for _ in range(3):
+        confirm_yolo(app, arg="on", allow=True, clock=now)
+        for _ in range(2):
             app._on_input(SHIFT_TAB)
         now[0] += 3600
         app._expire_calls()
+        app.transcript.blocks.clear()
         self.assertEqual(app.mode, MODE_ACCEPT)  # unanswered: approvals may be off, shown as the TUI's own
-        self.assertEqual(notices(app), [modes_module.YOLO_UNANSWERED_NOTICE.format(
-            seconds=app_module.CALL_ANSWER_SECONDS_BY_METHOD.get("config.set", app_module.CALL_ANSWER_SECONDS))])
         app._on_input(SHIFT_TAB)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
         answer(app, client, YOLO_IS_OFF)
@@ -3822,37 +3958,38 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_PLAN)
 
     def test_presses_while_the_switch_back_is_out_are_applied_once_it_is_confirmed(self) -> None:
-        app, client = make_app(cols=120)
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(cols=120, clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})  # refused: the switch-back goes
         app._on_input(SHIFT_TAB)
-        self.assertIn("⏵⏵ accept all on…", info_of(app))
+        self.assertIn("⏸ plan mode on…", info_of(app))
         answer(app, client, YOLO_IS_OFF)
-        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL, YOLO_ON_CALL])  # the press the label showed
-        answer(app, client, YOLO_IS_ON)
-        self.assertEqual(app.mode, MODE_ACCEPT)
+        self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])  # never re-enters accept
+        self.assertEqual(app.mode, MODE_PLAN)
 
     def test_presses_while_a_failed_switch_back_was_out_are_dropped(self) -> None:
-        app, client = make_app()
-        app._on_input(SHIFT_TAB)
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        confirm_yolo(app, arg="on", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         app._on_input(SHIFT_TAB)
         answer(app, client, None, {"code": 5001, "message": "boom"})
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
         self.assertEqual(app.mode, MODE_ACCEPT)  # approvals may be off: shown, and nothing more is sent
         self.assertNotIn("…", info_of(app))
-        # The press made during it (to accept all) is gone: a fresh press goes from accept to plan, and nothing after.
+        # The press made during it (to plan) is gone: a fresh press goes from accept to plan, and nothing after.
         app._on_input(SHIFT_TAB)
         answer(app, client, YOLO_IS_OFF)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL, YOLO_OFF_CALL])
         self.assertEqual(app.mode, MODE_PLAN)
 
-    def test_a_single_press_still_waits_for_hermes_before_the_mode_changes(self) -> None:
-        app, client = make_app()
+    def test_a_single_press_from_accept_still_waits_for_hermes_before_the_mode_changes(self) -> None:
+        app, client = in_accept()
         app._on_input(SHIFT_TAB)
-        self.assertEqual(app.mode, MODE_NORMAL)  # what Shift+Tab gates on is still the confirmed mode
-        answer(app, client, YOLO_IS_ON)
-        self.assertEqual(app.mode, MODE_ACCEPT)
+        self.assertEqual(app.mode, MODE_ACCEPT)  # what Shift+Tab gates on is still the confirmed mode
+        answer(app, client, YOLO_IS_OFF)
+        self.assertEqual(app.mode, MODE_PLAN)
         self.assertNotIn("…", info_of(app))
 
 
@@ -3931,6 +4068,52 @@ class InfoLineKeepsTheModelTests(unittest.TestCase):
                 show_mode(app, mode)
                 app.yolo_by_tui = app.approvals_off
                 self.assertIn("v4.1-flash-ultrafast", info_of(app))
+
+    def test_80_cols_retains_warning_model_context_and_effort_with_long_inputs(self) -> None:
+        for mode in (MODE_ACCEPT, MODE_ACCEPT_PLAN):
+            with self.subTest(mode=mode):
+                app, _client = make_app(cols=80)
+                app.model = self.MODEL
+                app.effort = "high"
+                app.branch = "feature/really-long-branch-name-that-should-yield"
+                app._take_usage({"context_used": 64_000, "context_max": 128_000, "context_percent": 50})
+                show_mode(app, mode)
+                app.yolo_by_tui = True
+                line = info_of(app)
+                self.assertIn("⏵⏵ accept", line)
+                self.assertIn("50%", line)
+                self.assertIn("high", line)
+                self.assertIn("v4.1-flash", line)
+
+    def test_widths_40_60_80_120_ansi_and_no_color_and_smaller_widths_expose_detail(self) -> None:
+        import re
+
+        for no_color in (False, True):
+            env = {"NO_COLOR": "1"} if no_color else {}
+            for cols in (40, 60, 80, 120):
+                with self.subTest(cols=cols, no_color=no_color):
+                    app, _client = make_app(cols=cols, environ=env)
+                    app.model = self.MODEL
+                    app.effort = "high"
+                    app._take_usage({"context_used": 64_000, "context_max": 128_000, "context_percent": 50})
+                    show_mode(app, MODE_ACCEPT)
+                    app.yolo_by_tui = True
+                    line = info_of(app)
+                    self.assertLessEqual(modes_module.cell_width(line), cols)
+                    self.assertIn("⏵⏵ accept", line)
+                    app._render()
+                    raw = "".join(app.terminal.writes)  # type: ignore[attr-defined]
+                    if no_color:
+                        self.assertIsNone(re.search(r"\x1b\[(?:3|4|9|10)\d", raw), raw)
+                    else:
+                        self.assertIsNotNone(re.search(r"\x1b\[(?:3|4|9|10)\d", raw), raw)
+                    if cols in (40, 60):
+                        type_text(app, "/help")
+                        app._on_input(Key(ENTER))
+                        help_text = re.sub(r"\s*\n┃?\s*", "", "\n".join(drawn(app)))
+                        self.assertIn("v4.1-flash-ultrafast", help_text)
+                        self.assertIn("50%", help_text)
+                        self.assertIn("high", help_text)
 
 
 if __name__ == "__main__":

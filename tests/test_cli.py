@@ -1741,6 +1741,50 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     self.assertTrue(starter["next_action"])
                     self.assertIn("not", starter["claim_boundary"])
 
+    def test_quickstart_localizes_english_and_korean_examples_without_mutating_machine_fields(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+
+            doctor_status, _, doctor_err = run_cli(base + ["doctor"], output_json=False)
+            self.assertEqual(doctor_status, 1, doctor_err)
+
+            en_status, en_stdout, en_err = run_cli(base + ["quickstart", "--language", "en"], output_json=False)
+            self.assertEqual(en_status, 0, en_err)
+            self.assertEqual(en_err, "")
+            self.assertIn("OMH quickstart", en_stdout)
+            self.assertIn("Next step: Run `omh setup`", en_stdout)
+            self.assertNotRegex(en_stdout, r"[\uac00-\ud7a3]")
+
+            ko_status, ko_stdout, ko_err = run_cli(base + ["quickstart", "--language", "ko"], output_json=False)
+            self.assertEqual(ko_status, 0, ko_err)
+            self.assertEqual(ko_err, "")
+            self.assertIn("OMH 빠른 시작", ko_stdout)
+            self.assertIn("다음 실행 단계", ko_stdout)
+            self.assertIn("`omh setup`", ko_stdout)
+            ko_starters = ko_stdout.split("자연어 시작 예시", 1)[1].split("\n")
+            self.assertIn("제품 피드백 분류", ko_starters[1])
+            self.assertIn("릴리즈 준비 점검", ko_starters[2])
+
+            with patch.dict(os.environ, {"OMH_LANG": "ko"}, clear=False):
+                env_status, env_stdout, env_err = run_cli(base + ["quickstart"], output_json=False)
+            self.assertEqual(env_status, 0, env_err)
+            self.assertIn("OMH 빠른 시작", env_stdout)
+
+            _, en_json_out, _ = run_cli(base + ["quickstart", "--language", "en", "--json"], output_json=False)
+            with patch.dict(os.environ, {"OMH_LANG": "ko"}, clear=False):
+                json_status, ko_json_out, json_err = run_cli(base + ["quickstart", "--json"], output_json=False)
+            self.assertEqual(json_status, 0, json_err)
+            en_payload = json.loads(en_json_out)
+            ko_payload = json.loads(ko_json_out)
+            self.assertEqual(en_payload["schema_version"], "omh_quickstart_card/v1")
+            self.assertEqual(en_payload["status"], "needs_attention")
+            self.assertEqual(en_payload, ko_payload)
+            self.assertEqual(
+                [starter["id"] for starter in en_payload["natural_language_starters"][:4]],
+                ["feedback-triage", "release-readiness-review", "web-research", "report-package"],
+            )
+
     def test_setup_recovers_bare_null_external_dirs_shape(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1852,7 +1896,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertIn("identity_conflicts:", stdout)
             self.assertIn(collision_name, stdout)
-            self.assertIn("Hermes runtime precedence is not observed", stdout)
+            self.assertIn("Hermes runtime precedence is not observed", " ".join(stdout.split()))
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)

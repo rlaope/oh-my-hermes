@@ -111,7 +111,16 @@ from ..plugin_bundle.omh.todo_store import (
     todo_path,
     write_todo,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import (
+    _paths,
+    _print_json,
+    _print_label_value,
+    _print_wrapped,
+    _terminal_columns,
+    _wants_json,
+    _wants_legacy_pipe_json,
+    add_text_or_json_arguments,
+)
 from .decision_gate import add_runtime_decision_gate_commands
 
 
@@ -150,23 +159,58 @@ def _validate_runtime_names(skill: str, harness: str) -> None:
         raise OmhError(f"unknown harness for runtime record: {harness}")
 
 
+def _print_runtime_status_text(payload: dict[str, object]) -> None:
+    width = _terminal_columns()
+    state = payload.get("state")
+    state_error = payload.get("state_error")
+    journal_errors = payload.get("journal_errors") or []
+    _print_wrapped("OMH runtime status (local runtime store)", width=width)
+    if state_error:
+        _print_label_value("State", f"unreadable ({state_error})", width=width)
+    elif isinstance(state, dict):
+        active_run = state.get("active_run_id") or state.get("run_id") or ""
+        runs = state.get("runs")
+        run_count = len(runs) if isinstance(runs, list) else None
+        summary = "observed"
+        if active_run:
+            summary = f"observed (active run: {active_run})"
+        elif run_count is not None:
+            summary = f"observed ({run_count} run(s) in state)"
+        _print_label_value("State", summary, width=width)
+    else:
+        _print_label_value("State", "not initialized (no state.json recorded)", width=width)
+    _print_label_value("Runtime dir", str(payload.get("runtime_dir", "")), width=width)
+    _print_label_value("State path", str(payload.get("state_path", "")), width=width)
+    _print_label_value("Runs dir", str(payload.get("runs_dir", "")), width=width)
+    _print_label_value("Journal path", str(payload.get("journal_path", "")), width=width)
+    if isinstance(journal_errors, list) and journal_errors:
+        _print_label_value("Journal errors", str(len(journal_errors)), width=width)
+    _print_wrapped(
+        "Next: run `omh runtime runs` (read-only) to list recorded runs, or `--json` for machine output.",
+        width=width,
+        indent="  ",
+    )
+
+
 def cmd_runtime_status(args: argparse.Namespace) -> int:
     paths = _paths(args)
     state, state_error = read_state_result(paths)
     journal_events, journal_errors = paths.runtime_journal_events_path, []
-    _print_json(
-        {
-            "schema_version": 1,
-            "runtime_dir": str(paths.runtime_dir),
-            "state_path": str(paths.runtime_state_path),
-            "runs_dir": str(paths.runtime_runs_dir),
-            "wrapper_sessions_dir": str(paths.runtime_wrapper_sessions_dir),
-            "journal_path": str(journal_events),
-            "journal_errors": journal_errors,
-            "state": state,
-            "state_error": state_error,
-        }
-    )
+    payload = {
+        "schema_version": 1,
+        "runtime_dir": str(paths.runtime_dir),
+        "state_path": str(paths.runtime_state_path),
+        "runs_dir": str(paths.runtime_runs_dir),
+        "wrapper_sessions_dir": str(paths.runtime_wrapper_sessions_dir),
+        "journal_path": str(journal_events),
+        "journal_errors": journal_errors,
+        "state": state,
+        "state_error": state_error,
+    }
+    if _wants_legacy_pipe_json(args):
+        _print_json(payload)
+    else:
+        _print_runtime_status_text(payload)
     return 0
 
 
@@ -1411,7 +1455,8 @@ def _add_runtime_commands(sub) -> None:
     runtime = sub.add_parser("runtime", help="Read and record local prepared-vs-observed runtime evidence.")
     runtime_sub = runtime.add_subparsers(dest="runtime_command", required=True)
 
-    runtime_status = runtime_sub.add_parser("status")
+    runtime_status = runtime_sub.add_parser("status", help="Inspect local runtime store paths and state.")
+    add_text_or_json_arguments(runtime_status)
     runtime_status.set_defaults(func=cmd_runtime_status)
 
     egress_attempts = runtime_sub.add_parser("egress-attempts", help="Read bounded write-ahead egress attempt metadata.")

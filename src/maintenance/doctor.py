@@ -937,28 +937,31 @@ def _tui_own_runtime_check(paths: OmhPaths) -> Check:
     if not status.built:
         return Check(
             name, True, f"the TUI's own runtime home at {status.home} is not built yet", severity="warning",
-            next_action="run `omh` (bare) once, or `omh update`; either builds it from the root Hermes home",
+            next_action=(
+                "run `omh` (bare) once (launches the TUI and builds its runtime home), "
+                "or `omh update` (mutates/builds its runtime home without launching)"
+            ),
             detail=detail,
         )
     problems: list[str] = []
     actions: list[str] = []
     if Path(status.built_from).resolve() != Path(paths.hermes_home).resolve():
         problems.append(f"built from {status.built_from}, not {paths.hermes_home}")
-        actions.append("run `omh update` to rebuild it from this Hermes home")
+        actions.append("run `omh update` (mutates TUI runtime home) to rebuild it from this Hermes home")
     if status.broken_links:
         problems.append(f"{len(status.broken_links)} skill link(s) point at skills that went ({', '.join(status.broken_links[:3])})")
-        actions.append("run `omh update` or `omh` to drop them")
+        actions.append("run `omh update` (mutates TUI runtime home) or `omh` (launches TUI and updates links) to drop them")
     credentials: list[str] = []
     if status.messaging_names:
         credentials.append(f"its .env carries messaging credentials ({', '.join(status.messaging_names[:3])})")
-        actions.append("run `omh update` to rebuild .env without them")
+        actions.append("run `omh update` (mutates TUI runtime home) to rebuild .env without them")
     if status.config_platform_credentials:
         credentials.append(f"the root config.yaml connects a platform ({', '.join(status.config_platform_credentials[:3])}), "
                            "so bare `omh` opens on the shared gateway")
-        actions.append("move that platform's credentials out of the root config.yaml (a profile's config, or .env)")
+        actions.append("move that platform's credentials out of the root config.yaml (mutates Hermes config; use a profile's config or .env)")
     if status.platforms:
         credentials.append(f"its gateway reports messaging adapters connected ({', '.join(status.platforms)})")
-        actions.append("remove those credentials from the root .env or config, then `omh update`")
+        actions.append("remove those credentials from the root .env or config (mutates Hermes config), then `omh update` (mutates TUI runtime home)")
     gateway = f"gateway running (pid {status.gateway_pid})" if status.gateway_live else "gateway not running (the next `omh` starts it)"
     if credentials:
         return Check(
@@ -3923,33 +3926,33 @@ def _plugin_bridge_next_action(plugin: dict) -> str:
 
 def _default_remediation(name: str) -> str:
     if name == "external_dir" or name == "runtime_context":
-        return "Run `omh setup` or `omh apply` with the same --hermes-home used by the Hermes or wrapper runtime."
+        return "Run `omh setup` or `omh apply` (mutates OMH/Hermes config) with the same --hermes-home used by the Hermes or wrapper runtime."
     if name.startswith("skill:") or name in {"manifest", "manifest_skills_dir", "skills_dir"}:
-        return "Run `omh setup` to install the managed skill pack, or reinstall with `omh install --force` if managed files drifted."
+        return "Run `omh setup` (mutates OMH state) to install the managed skill pack, or reinstall with `omh install --force` (mutates managed files) if managed files drifted."
     if name == "local_modifications":
-        return "Review local edits under the managed skill directory, then run `omh install --force` only if replacing managed files is intended."
+        return "Review local edits under the managed skill directory (read-only), then run `omh install --force` (mutates managed files) only if replacing managed files is intended."
     if name in {"runtime_artifacts", "workflow_state", "runtime_state"}:
-        return "Repair the local OMH runtime directory or rerun with an --omh-home path that can store metadata-only artifacts."
+        return "Repair the local OMH runtime directory (mutates OMH state) or rerun with an --omh-home path that can store metadata-only artifacts."
     if name.startswith("plugin_"):
-        return "Run `omh setup` to reinstall the managed plugin bridge, or `omh setup --force` if replacing local plugin edits is intended."
+        return "Run `omh setup` (mutates OMH/Hermes config) to reinstall the managed plugin bridge, or `omh setup --force` (mutates managed files) if replacing local plugin edits is intended."
     if name.startswith("target_"):
-        return "Repair the OMH target registry or rerun `omh setup` with the Hermes home used by the wrapper runtime."
+        return "Repair the OMH target registry (mutates OMH state) or rerun `omh setup` (mutates OMH/Hermes config) with the Hermes home used by the wrapper runtime."
     if name == "hermes_config":
-        return "Run `omh setup` to create or update the Hermes configuration for managed skill discovery."
-    return "Run `omh doctor` after repairing the reported path or configuration."
+        return "Run `omh setup` (mutates Hermes config) to create or update the Hermes configuration for managed skill discovery."
+    return "Run `omh doctor` (read-only) after repairing the reported path or configuration."
 
 
 def _default_next_action(name: str) -> str:
     if name == "external_dir" or name == "runtime_context":
-        return "Run `omh setup`, then restart or refresh Hermes Agent so it can reload the registered skill directory."
+        return "Run `omh setup` (mutates OMH/Hermes config), then restart or refresh Hermes Agent so it can reload the registered skill directory."
     if name == "local_modifications":
-        return "Inspect changed managed skill files; use `omh install --force` only when replacing those edits is acceptable."
+        return "Inspect changed managed skill files (read-only); use `omh install --force` (mutates managed files) only when replacing those edits is acceptable."
     if name.startswith("skill:") or name in {"manifest", "manifest_skills_dir", "skills_dir", "hermes_config"}:
-        return "Run `omh setup`, then `omh doctor` again."
+        return "Run `omh setup` (mutates OMH/Hermes config), then `omh doctor` again."
     if name.startswith("plugin_"):
-        return "Run `omh setup --force`, then `omh doctor` again."
+        return "Run `omh setup --force` (mutates managed files), then `omh doctor` again."
     if name.startswith("target_"):
-        return "Run `omh setup` for the current Hermes target, then rerun `omh doctor`."
+        return "Run `omh setup` (mutates OMH/Hermes config) for the current Hermes target, then rerun `omh doctor`."
     if name in {"runtime_artifacts", "workflow_state", "runtime_state"}:
-        return "Fix the OMH runtime path or choose a writable --omh-home, then rerun `omh doctor`."
-    return "Fix the reported check and rerun `omh doctor`."
+        return "Fix the OMH runtime path or choose a writable --omh-home (mutates OMH state), then rerun `omh doctor`."
+    return "Fix the reported check and rerun `omh doctor` (read-only)."
