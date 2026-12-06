@@ -18,7 +18,7 @@ from .data_handling_policy import (
     VERDICT_UNKNOWN as DATA_HANDLING_VERDICT_UNKNOWN,
     model_data_handling_verdict,
 )
-from .model_contracts import contract_model_id, model_contract, model_contract_projection
+from .model_contracts import LOCAL_SERVICE_TIER, contract_model_id, model_contract, model_contract_projection
 from .model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
 from .model_routing import model_family
 from .unit_prompt_protocol import (
@@ -380,6 +380,10 @@ def _price_dimension(contract: Mapping[str, object] | None, projection: Mapping[
     if not isinstance(raw_price, Mapping):
         return {"status": "absent"}
     tier = str(projection.get("service_tier", "standard"))
+    if tier == LOCAL_SERVICE_TIER:
+        # A local spelling runs on the operator's machine; the vendor's list
+        # price is not its price, so none is reported.
+        return {"service_tier": tier, "status": "absent"}
     multiplier = _SERVICE_TIER_MULTIPLIERS.get(tier, 1.0)
     prices: dict[str, object] = {}
     for key, value in raw_price.items():

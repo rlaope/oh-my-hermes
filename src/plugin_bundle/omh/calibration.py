@@ -8,6 +8,7 @@ fanout retains its high-effort gate in ``unit_prompt_protocol``. The historical
 
 from __future__ import annotations
 
+import re
 from typing import Final
 
 from .hermes_delegation import _projected_model_alias, _unqualified_model_alias
@@ -443,6 +444,21 @@ MODEL_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
 }
 
 
+# Standalone mirror of coding.model_routing.OLLAMA_LIBRARY_FAMILIES: an
+# Ollama `name:tag` classifies by its library name, and only these names in
+# only that shape. The parity test pins both tables.
+OLLAMA_LIBRARY_FAMILIES: Final[dict[str, str]] = {
+    "qwen3": "qwen",
+    "qwen4": "qwen",
+    "llama3": "llama",
+    "llama3.1": "llama",
+    "llama3.2": "llama",
+    "llama3.3": "llama",
+    "llama4": "llama",
+}
+_OLLAMA_TAG: Final = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+
 def _calibration_family(model: str) -> str:
     """Classify only families with a calibration, not provider/catalog brands."""
     key = _unqualified_model_alias(model)
@@ -453,6 +469,9 @@ def _calibration_family(model: str) -> str:
         return "claude"
     if key.startswith("openai-gpt-image-"):
         return "generic"
+    name, colon, tag = key.partition(":")
+    if colon and name in OLLAMA_LIBRARY_FAMILIES and _OLLAMA_TAG.fullmatch(tag):
+        return OLLAMA_LIBRARY_FAMILIES[name]
     for prefix, family in (("openai-gpt-", "gpt"), ("anthropic-claude-", "claude"),
                            ("qwen3-", "qwen"), ("qwen3.", "qwen"),
                            ("qwen4-", "qwen"), ("qwen4.", "qwen")):

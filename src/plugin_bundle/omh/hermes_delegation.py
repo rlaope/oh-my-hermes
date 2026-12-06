@@ -671,7 +671,42 @@ DECLARED_MODEL_ALIAS_PROJECTIONS: dict[str, tuple[str, str, str]] = {
     # release, so each is a declared projection with a read date.
     "jev-latest": ("jev-1.13.0", "none", "standard"),
     "jev-preview": ("jev-1.13.0", "none", "standard"),
+    # Local spellings of Qwen4-35B-A3B's open weights, written out as in
+    # coding.model_contracts.QWEN4_35B_A3B_LOCAL_SPELLINGS (parity-tested);
+    # the `local` tier carries no price.
+    **{spelling: ("qwen4-35b-a3b", "thinking", "local") for spelling in (
+        "qwen4:latest",
+        "qwen4:35b-a3b",
+        "qwen4:35b-a3b-q4_k_m",
+        "qwen4:35b-a3b-bf16",
+        "qwen4:35b-a3b-gguf-bf16",
+        "qwen4:35b-a3b-mlx-bf16",
+        "qwen4:35b-a3b-nvfp4",
+        "qwen4-35b-a3b-4bit",
+        "qwen4-35b-a3b-8bit",
+        "qwen4-35b-a3b-q4_k_m",
+        "qwen4-35b-a3b-q6_k",
+        "qwen4-35b-a3b-q8_0",
+        "qwen4-35b-a3b-fp8",
+        "qwen4-35b-a3b-bf16",
+        "qwen4-35b-a3b-gguf",
+        "qwen4-35b-a3b-mlx",
+        "qwen4-35b-a3b.gguf",
+        "qwen4-35b-a3b-q4_k_m.gguf",
+        "qwen4-35b-a3b-q6_k.gguf",
+        "qwen4-35b-a3b-q8_0.gguf",
+        "qwen4-35b-a3b-bf16.gguf",
+        "qwen4-35b-a3b-gguf:q4_k_m",
+        "qwen4-35b-a3b-gguf:q6_k",
+        "qwen4-35b-a3b-gguf:q8_0",
+        "qwen4-35b-a3b-gguf:bf16",
+    )},
 }
+
+# Standalone mirror of coding.model_contracts.LOCAL_SERVICE_TIER: a declared
+# local spelling (an Ollama tag, a GGUF or MLX quant of open weights) runs on
+# the operator's own machine, so the vendor's list price never applies to it.
+LOCAL_SERVICE_TIER = "local"
 
 # Standalone mirror of coding.model_contracts.EXACT_CONTRACT_POINTER_ALIASES:
 # the declared aliases that are the same model at the contract's own mode
@@ -2317,6 +2352,10 @@ def _approximate_cost_usd(
             + cache_read_tokens * input_price * cache_ratio
             + output_tokens * output_price
         ) / 1_000_000
+    # A local spelling inherits the contract, never the vendor's list price:
+    # an unpriced local run reports no estimate rather than a guessed one.
+    if service_tier == LOCAL_SERVICE_TIER and canonical_key not in APPROX_PRICE_PER_MTOK:
+        return None
     price_key = canonical_key if canonical_key in APPROX_PRICE_PER_MTOK else base_key
     prices = APPROX_PRICE_PER_MTOK.get(price_key)
     if not prices:

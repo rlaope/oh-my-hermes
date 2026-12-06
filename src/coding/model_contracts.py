@@ -2421,6 +2421,49 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "jev-1.13.0": _JEV_1_13,
 }
 
+# The service tier of a declared local spelling: the same weights run on the
+# operator's own machine (Ollama, llama.cpp, MLX). It carries the contract's
+# ladder and calibration but never the vendor's list price -- a local run
+# costs what the host recorded, and OMH does not guess one.
+LOCAL_SERVICE_TIER: Final[str] = "local"
+
+# Local spellings of Qwen4-35B-A3B's open weights, written out one by one
+# (casefolded, provider path stripped) rather than produced by a suffix
+# stripper, so a quant suffix can never turn an unknown id into this model.
+# Ollama rows are the tags ollama.com/library/qwen4/tags listed on
+# 2026-12-06; `qwen4:latest` shared the `qwen4:35b-a3b` digest that day and
+# moves with the next release, like `jev-latest`. No `qwen4:35b` tag was
+# listed, so that spelling gets the family only. The remaining rows are the
+# packaging shapes the card's runtimes use (MLX `-4bit`/`-8bit`, GGUF quant
+# names and file names, the `-GGUF:<quant>` Hugging Face pull form, FP8/BF16).
+QWEN4_35B_A3B_LOCAL_SPELLINGS: Final[tuple[str, ...]] = (
+    "qwen4:latest",
+    "qwen4:35b-a3b",
+    "qwen4:35b-a3b-q4_k_m",
+    "qwen4:35b-a3b-bf16",
+    "qwen4:35b-a3b-gguf-bf16",
+    "qwen4:35b-a3b-mlx-bf16",
+    "qwen4:35b-a3b-nvfp4",
+    "qwen4-35b-a3b-4bit",
+    "qwen4-35b-a3b-8bit",
+    "qwen4-35b-a3b-q4_k_m",
+    "qwen4-35b-a3b-q6_k",
+    "qwen4-35b-a3b-q8_0",
+    "qwen4-35b-a3b-fp8",
+    "qwen4-35b-a3b-bf16",
+    "qwen4-35b-a3b-gguf",
+    "qwen4-35b-a3b-mlx",
+    "qwen4-35b-a3b.gguf",
+    "qwen4-35b-a3b-q4_k_m.gguf",
+    "qwen4-35b-a3b-q6_k.gguf",
+    "qwen4-35b-a3b-q8_0.gguf",
+    "qwen4-35b-a3b-bf16.gguf",
+    "qwen4-35b-a3b-gguf:q4_k_m",
+    "qwen4-35b-a3b-gguf:q6_k",
+    "qwen4-35b-a3b-gguf:q8_0",
+    "qwen4-35b-a3b-gguf:bf16",
+)
+
 # Catalog aliases whose relationship to an exact contract is explicitly
 # declared. The spelling and composition order are part of the contract: a
 # future suffix does not inherit until it gets its own row and evidence.
@@ -2574,6 +2617,16 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
         "contract_model_id": "jev-1.13.0",
         "reasoning_mode": "none",
         "service_tier": "standard",
+    },
+    # Local spellings of Qwen4-35B-A3B's open weights, each written out (see
+    # QWEN4_35B_A3B_LOCAL_SPELLINGS); never produced by stripping a suffix.
+    **{
+        spelling: {
+            "contract_model_id": "qwen4-35b-a3b",
+            "reasoning_mode": "thinking",
+            "service_tier": LOCAL_SERVICE_TIER,
+        }
+        for spelling in QWEN4_35B_A3B_LOCAL_SPELLINGS
     },
 }
 

@@ -2747,6 +2747,42 @@ class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
             for push in ("to completion", "keep going", "keep working", "instead of pausing", "finish the whole"):
                 self.assertNotIn(push, lowered, push)
 
+    def test_declared_local_spellings_reach_the_contract_without_a_price(self) -> None:
+        from omh.coding.model_contracts import LOCAL_SERVICE_TIER, QWEN4_35B_A3B_LOCAL_SPELLINGS
+        from omh.plugin_bundle.omh import hermes_delegation
+        from omh.plugin_bundle.omh.calibration import calibration_entry_for_model
+
+        cost = hermes_delegation._approximate_cost_usd
+        served = (
+            *QWEN4_35B_A3B_LOCAL_SPELLINGS,
+            "qwen4:35b-a3b-q4_K_M",
+            "hf.co/Qwen/Qwen4-35B-A3B-GGUF:Q4_K_M",
+            "mlx-community/Qwen4-35B-A3B-4bit",
+            "unsloth/Qwen4-35B-A3B-GGUF:Q8_0",
+        )
+        for model in served:
+            with self.subTest(model=model):
+                projection = model_contract_projection(model)
+                assert projection is not None
+                self.assertEqual(projection["contract_model_id"], "qwen4-35b-a3b")
+                self.assertEqual(projection["service_tier"], LOCAL_SERVICE_TIER)
+                self.assertEqual(projection["provenance"], "declared_inheritance")
+                self.assertEqual(model_family(model), "qwen")
+                self.assertEqual(calibration_entry_for_model(model)[0], "qwen4-35b-a3b")
+                # A local run costs what the host recorded; OMH guesses none.
+                self.assertIsNone(cost(model, 1_000_000, 1_000_000, 0))
+        # The QwenCloud id itself keeps its list price.
+        self.assertAlmostEqual(cost("qwen/qwen4-35b-a3b", 1_000_000, 1_000_000, 0), 0.42)
+        # Negative controls: no suffix stripping, so an unlisted quant, a near
+        # miss, another model's quant, a tag Ollama does not list, and an
+        # unrelated `name:tag` never reach this contract.
+        for model in ("qwen4-35b-a3b-q5_k_m", "qwen4-35b-a3bx", "qwen4-35b-a3bx-4bit", "qwen3.6-35b-a3b-4bit",
+                      "qwen4:35b", "qwen4x:35b", "qwen4", "foo:35b"):
+            with self.subTest(model=model):
+                self.assertIsNone(model_contract_projection(model))
+                self.assertNotEqual(calibration_entry_for_model(model)[0], "qwen4-35b-a3b")
+                self.assertIsNone(cost(model, 1_000_000, 1_000_000, 0))
+
     def test_the_cli_prints_the_ladder(self) -> None:
         status, stdout, _stderr = run_cli(["coding", "model-contract", "--model", "qwen4-35b-a3b"], output_json=False)
         self.assertEqual(status, 0)

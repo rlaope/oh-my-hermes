@@ -257,6 +257,48 @@ class FamilyPrefixParityTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertEqual(model_family(model), "unknown")
 
+    def test_ollama_name_tag_classifies_by_its_library_name(self) -> None:
+        # Ollama spells a local model `name:tag`. Only library names read on
+        # ollama.com, only in that shape, and only onto families the prefix
+        # tables already know.
+        expected = {
+            "qwen4:35b": "qwen",
+            "qwen4:35b-a3b": "qwen",
+            "qwen4:35b-a3b-q4_K_M": "qwen",
+            "qwen4:latest": "qwen",
+            "qwen3:8b": "qwen",
+            "llama3.3:70b": "llama",
+            "llama4:scout": "llama",
+            "ollama/qwen4:35b-a3b": "qwen",
+            # Shapes that already classified keep their answer.
+            "qwen3-coder:30b": "qwen",
+            "gpt-oss:20b": "gpt",
+            "deepseek-r1:14b": "deepseek",
+        }
+        for model, family in expected.items():
+            with self.subTest(model=model):
+                self.assertEqual(model_family(model), family)
+        # Negative controls: a bare generation word, an empty or malformed
+        # tag, a near-miss name, an unrelated name, and a family OMH does not
+        # recognize (gemma) all stay unknown.
+        for model in ("qwen4", "qwen4:", "qwen4::35b", "qwen4: 35b", "qwen4x:35b", "foo:35b", "gemma3:27b", "custom:mine"):
+            with self.subTest(model=model):
+                self.assertEqual(model_family(model), "unknown")
+
+    def test_ollama_library_table_matches_the_plugin_mirror(self) -> None:
+        from omh.coding.model_routing import OLLAMA_LIBRARY_FAMILIES, _MODEL_FAMILY_PREFIXES
+        from omh.plugin_bundle.omh import calibration
+
+        self.assertEqual(dict(OLLAMA_LIBRARY_FAMILIES), calibration.OLLAMA_LIBRARY_FAMILIES)
+        families = {family for _prefix, family in _MODEL_FAMILY_PREFIXES}
+        for name, family in OLLAMA_LIBRARY_FAMILIES.items():
+            with self.subTest(name=name):
+                self.assertIn(family, families)
+                self.assertEqual(calibration._calibration_family(f"{name}:tag"), model_family(f"{name}:tag"))
+        for model in ("qwen4", "qwen4x:35b", "foo:35b", "gemma3:27b"):
+            with self.subTest(model=model):
+                self.assertEqual(calibration._calibration_family(model), "generic")
+
     def test_vendor_prefixed_model_ids_alias_to_design_families(self) -> None:
         self.assertEqual(model_family("digitalocean/openai-gpt-5.6-sol"), "gpt")
         self.assertEqual(model_family("digitalocean/anthropic-claude-opus-5"), "claude")
