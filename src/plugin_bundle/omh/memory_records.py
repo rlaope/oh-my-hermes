@@ -27,7 +27,7 @@ to beside the control plane's handoff attachments.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -37,9 +37,18 @@ import re
 from typing import Any
 
 from .awareness_delivery import _awareness_delivery_lock
-from .hermes_memory import RECORDS_DIRECTORY_LABEL, REVIEWS_DIRECTORY_LABEL, _read_reviews, _reviewed_records, read_reviewed_records
+from .hermes_memory import (
+    PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+    PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+    RECORDS_DIRECTORY_LABEL,
+    REVIEWS_DIRECTORY_LABEL,
+    _read_reviews as _direct_read_reviews,
+    _reviewed_records as _direct_reviewed_records,
+    read_reviewed_records,
+)
 from .memory_recall_selector import MemoryRecallSelection, select_memory_recall
 from .memory_recall_support import PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION, point_in_time_cue, query_names_record_topic
+from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, load_cached_json_dir
 from .memory_store_io import atomic_write_json, guard_store_write
 
 DEFAULT_RECORD_RENDER_BUDGET_CHARS = 2400
@@ -113,6 +122,65 @@ class RecordStoreSnapshot:
     # True when a records or reviews directory could not be listed at all: the
     # store may be full, and this snapshot cannot say.
     store_read_error: bool = False
+    # Resolved `<home>/memory` directories backing this snapshot (for optional
+    # sidecar embedding lookup).
+    memory_dirs: tuple[Path, ...] = ()
+
+
+def _read_reviews(
+    directory: Path,
+    *,
+    unreadable: list[str] | None = None,
+    write_cache: bool = True,
+) -> dict[str, dict[str, object]]:
+    """Read reviews incrementally via ``index.sqlite``, falling back to direct JSON scan."""
+    cached = load_cached_json_dir(
+        directory.parent,
+        "reviews",
+        directory,
+        unreadable=unreadable,
+        directory_label=REVIEWS_DIRECTORY_LABEL,
+        write_cache=write_cache,
+    )
+    if cached is None:
+        return _direct_read_reviews(directory, unreadable=unreadable)
+    reviews: dict[str, dict[str, object]] = {}
+    for review in cached:
+        if isinstance(review, dict) and isinstance(review.get("review_id"), str):
+            reviews[review["review_id"]] = review
+    return reviews
+
+
+def _reviewed_records(
+    home: Path,
+    reviews: dict[str, dict[str, object]],
+    *,
+    unreadable: list[str] | None = None,
+    write_cache: bool = True,
+) -> list[dict[str, Any]]:
+    """Read v2/v3 reviewed records incrementally via ``index.sqlite``, falling back to JSON scan."""
+    cached = load_cached_json_dir(
+        home,
+        "records",
+        home / "records",
+        unreadable=unreadable,
+        directory_label=RECORDS_DIRECTORY_LABEL,
+        write_cache=write_cache,
+    )
+    if cached is None:
+        return _direct_reviewed_records(home, reviews, unreadable=unreadable)
+    records: list[dict[str, Any]] = []
+    for data in cached:
+        if not isinstance(data, dict) or data.get("schema_version") not in {
+            PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+            PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+        }:
+            continue
+        admission = data.get("admission") if isinstance(data.get("admission"), dict) else {}
+        review_id = admission.get("review_id") if isinstance(admission, dict) else None
+        if isinstance(review_id, str) and review_id in reviews:
+            records.append(data)
+    return records
 
 
 @dataclass(frozen=True)
@@ -160,7 +228,11 @@ def read_project_memory_records(
     return records
 
 
-def read_record_store_snapshot(homes: list[Path] | tuple[Path, ...]) -> RecordStoreSnapshot:
+def read_record_store_snapshot(
+    homes: list[Path] | tuple[Path, ...],
+    *,
+    write_cache: bool = True,
+) -> RecordStoreSnapshot:
     """Records, reviews, operation states, usage and pins from every home.
 
     First home wins on a shared record id, review id or usage entry, matching
@@ -176,10 +248,12 @@ def read_record_store_snapshot(homes: list[Path] | tuple[Path, ...]) -> RecordSt
     reviews: dict[str, dict[str, object]] = {}
     usage: dict[str, dict[str, object]] = {}
     pins: set[str] = set()
+    memory_dirs: list[Path] = []
     for home in homes:
         memory_dir = Path(home).expanduser() / "memory"
-        home_reviews = _read_reviews(memory_dir / "reviews", unreadable=unreadable)
-        for record in _reviewed_records(memory_dir, home_reviews, unreadable=unreadable):
+        memory_dirs.append(memory_dir)
+        home_reviews = _read_reviews(memory_dir / "reviews", unreadable=unreadable, write_cache=write_cache)
+        for record in _reviewed_records(memory_dir, home_reviews, unreadable=unreadable, write_cache=write_cache):
             record_id = str(record.get("record_id", "") or "")
             if record_id and record_id not in seen:
                 seen.add(record_id)
@@ -198,6 +272,7 @@ def read_record_store_snapshot(homes: list[Path] | tuple[Path, ...]) -> RecordSt
         home_digests=tuple(_sha256(str(Path(home).expanduser().resolve())) for home in homes),
         unreadable=tuple(unreadable),
         store_read_error=any(name in (RECORDS_DIRECTORY_LABEL, REVIEWS_DIRECTORY_LABEL) for name in unreadable),
+        memory_dirs=tuple(memory_dirs),
     )
 
 
@@ -265,6 +340,9 @@ def select_prefetch_records(
     required_scope_kinds: tuple[str, ...] = ("project",),
     query_fallback: bool = True,
     session_served: Mapping[str, str] | None = None,
+    semantic_scores: Mapping[str, float] | None = None,
+    embed_fn: Callable[[str], Sequence[float] | None] | None = None,
+    semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
 ) -> MemoryRecallSelection:
     """The canonical selection for a live prefetch: delivery mode, never inspection."""
     return select_memory_recall(
@@ -288,6 +366,10 @@ def select_prefetch_records(
         shared_surface=shared_surface,
         query_fallback=query_fallback,
         session_served=session_served,
+        semantic_scores=semantic_scores,
+        embed_fn=embed_fn,
+        semantic_threshold=semantic_threshold,
+        memory_dirs=snapshot.memory_dirs,
     )
 
 
@@ -312,6 +394,9 @@ def prepare_prefetch_records(
     index_fallback: bool = False,
     full_text_ids: frozenset[str] | set[str] = frozenset(),
     index_unqueried: bool = False,
+    semantic_scores: Mapping[str, float] | None = None,
+    embed_fn: Callable[[str], Sequence[float] | None] | None = None,
+    semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
 ) -> PreparedPrefetch:
     """Select, then render, under one clock. The receipt is built from this."""
     clock = now if now is not None else _utc_now()
@@ -331,6 +416,9 @@ def prepare_prefetch_records(
         required_scope_kinds=required_scope_kinds,
         query_fallback=query_fallback,
         session_served=session_served,
+        semantic_scores=semantic_scores,
+        embed_fn=embed_fn,
+        semantic_threshold=semantic_threshold,
     )
     shown = frozenset(full_text_ids)
     if index_fallback and "query_fallback" in selection.pack:

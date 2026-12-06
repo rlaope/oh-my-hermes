@@ -716,7 +716,7 @@ def _recallable_ids(lens: "_SessionLens") -> set[str]:
     attention tier, subject collapse -- so a hint's "recalls" or "does not
     recall" is computed by the same code a turn runs, never assumed.
     """
-    snapshot = read_record_store_snapshot(lens.homes)
+    snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
     selection = select_prefetch_records(
         snapshot,
         "",
@@ -1351,7 +1351,7 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             "recall", "refused", reason="recall_disabled",
             next_action="Recall is turned off for this profile; nothing was searched.",
         )
-    snapshot = read_record_store_snapshot(lens.homes)
+    snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
     # A record label ("decision mem_...", "deploy-branch") must read a
     # record, and the selector never matches a
     # subject. A query made only of record ids looks those records up and
