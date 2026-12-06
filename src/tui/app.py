@@ -3517,10 +3517,12 @@ class App(ModesMixin, AgentViewMixin):
         self.mode_request_open = False
         self.mode_target = None
         if self.yolo_confirm_id is not None:
-            self.local_questions.pop(self.yolo_confirm_id, None)
-            if self.slot is not None and self.slot.request_id == self.yolo_confirm_id:
+            confirm_id, self.yolo_confirm_id = self.yolo_confirm_id, None
+            self.local_questions.pop(confirm_id, None)
+            # It may still wait behind a question Hermes asked; it must not open in the session switched to.
+            self.waiting_requests = deque(request for request in self.waiting_requests if request.id != confirm_id)
+            if self.slot is not None and self.slot.request_id == confirm_id:
                 self._close_slot()
-            self.yolo_confirm_id = None
         self.yolo_reported = None
         self.notification = None  # Hermes' notices are the session's
         self.session_title = ""

@@ -3809,6 +3809,19 @@ class YoloCommandTests(unittest.TestCase):
         self.assertIsNone(app.yolo_confirm_id)
         self.assertEqual(client.calls, [("session.close", {"session_id": "live-2"})])
 
+    def test_a_yolo_confirmation_waiting_behind_a_question_does_not_open_in_the_next_session(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
+        app._yolo_command("on")  # the open approval owns the keys, so the command is run as the slash dispatch runs it
+        self.assertEqual([request.id for request in app.waiting_requests], [app.yolo_confirm_id])
+        app._adopt_session({"session_id": "live-2", "info": {}})
+        self.assertIsNone(app.yolo_confirm_id)
+        self.assertEqual(list(app.waiting_requests), [])
+        app._close_slot()  # the old session's approval goes; nothing of the left session may open after it
+        self.assertIsNone(app.slot)
+        self.assertEqual(client.calls, [])
+
     def test_yolo_off_keeps_plan_on(self) -> None:
         app, client = in_accept()
         app.plan_mode = True

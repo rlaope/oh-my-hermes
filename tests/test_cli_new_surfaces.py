@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from argparse import Namespace
 from contextlib import redirect_stdout
 from io import StringIO
@@ -561,8 +562,11 @@ class CliOutputAndFormatTests(unittest.TestCase):
         finally:
             os.close(slave)
         chunks: list[bytes] = []
+        deadline = time.monotonic() + 60.0
         try:
             while True:
+                if time.monotonic() > deadline:
+                    self.fail(f"omh {' '.join(argv)} did not finish on the pty within 60 s")
                 ready, _, _ = select.select([master], [], [], 5.0)
                 if not ready:
                     if proc.poll() is not None:
@@ -577,6 +581,9 @@ class CliOutputAndFormatTests(unittest.TestCase):
                 chunks.append(data)
             code = proc.wait(timeout=15)
         finally:
+            if proc.poll() is None:  # a hung child must not outlive the test
+                proc.kill()
+                proc.wait(timeout=15)
             os.close(master)
         return code, b"".join(chunks).decode("utf-8", errors="replace").replace("\r\n", "\n")
 
@@ -749,11 +756,15 @@ class CliOutputAndFormatTests(unittest.TestCase):
         )
         assert proc.stdout is not None
         assert proc.stderr is not None
-        proc.stdout.read(16)
-        proc.stdout.close()
-        stderr_bytes = proc.stderr.read()
-        proc.stderr.close()
-        code = proc.wait(timeout=15)
+        try:
+            proc.stdout.read(16)
+            proc.stdout.close()
+            _out, stderr_bytes = proc.communicate(timeout=30)
+            code = proc.returncode
+        finally:
+            if proc.poll() is None:  # a hung child must not outlive the test
+                proc.kill()
+                proc.wait(timeout=15)
         stderr_text = stderr_bytes.decode("utf-8", errors="replace")
         self.assertNotIn("BrokenPipeError", stderr_text)
         self.assertNotIn("Traceback", stderr_text)
