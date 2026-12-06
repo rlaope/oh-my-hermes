@@ -79,8 +79,9 @@ button.ui-pill:hover {
 }
 
 /* Answer in progress: the ring around a face or mark, typing dots, the one-line ticker (Live.tsx).
-   The ring is the one brand-gradient "live" point, so it uses the accent set; it sits outside the
-   wrapped element and never takes layout space. */
+   The ring is the one moving "live" mark, in omher's running violet: the sidebar's running colour (--term-run,
+   sessions.css: the wordmark lavender on dark, the logo violet on light), never the pink-coral accent; it sits
+   outside the wrapped element and never takes layout space. */
 .ui-ring-w {
   position: relative;
   display: inline-block;
@@ -91,18 +92,19 @@ button.ui-pill:hover {
   /* arc length and thickness; the tail fades in from transparent over the first 25% of the arc */
   --ring-arc: 140deg;
   --ring-w: 2.5px;
-  --ring1: color-mix(in srgb, var(--a1) 70%, #fff);
-  --ring2: color-mix(in srgb, var(--a2) 88%, #fff);
-  --ring3: color-mix(in srgb, var(--a3) 92%, #fff);
+  --ring-c: var(--term-run, var(--w1));
+  --ring1: color-mix(in srgb, var(--l1) 80%, #fff);
+  --ring2: var(--ring-c);
+  --ring3: color-mix(in srgb, var(--ring-c) 85%, #fff);
   /* the head is the brightest point of the arc */
-  --ring-head: color-mix(in srgb, var(--a3) 62%, #fff);
+  --ring-head: color-mix(in srgb, var(--ring-c) 62%, #fff);
   --ring-track: color-mix(in srgb, var(--ink) 16%, transparent);
   position: absolute;
   border-radius: 50%;
   pointer-events: none;
-  /* dark only: a faint brand-pink glow. It sits on this unmasked box so the band's mask does not clip it;
+  /* dark only: a faint violet glow. It sits on this unmasked box so the band's mask does not clip it;
      the arc and the head are its two pseudo-elements. */
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--a2) 35%, transparent));
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--ring-c) 35%, transparent));
   animation: ui-ring-turn 1.2s linear infinite;
 }
 .ui-ring::before {
@@ -138,10 +140,11 @@ button.ui-pill:hover {
 /* on light the stops go a shade deeper and the track lighter, so the arc, not the circle, is what you see;
    no glow (a halo on white reads as blur), and the head is the undarkened accent */
 [data-theme="light"] .ui-ring {
-  --ring1: color-mix(in srgb, var(--a1) 82%, #000);
-  --ring2: color-mix(in srgb, var(--a2) 84%, #000);
-  --ring3: color-mix(in srgb, var(--a3) 86%, #000);
-  --ring-head: var(--a3);
+  --ring-c: var(--term-run, var(--l1));
+  --ring1: color-mix(in srgb, var(--ring-c) 60%, #fff);
+  --ring2: var(--ring-c);
+  --ring3: color-mix(in srgb, var(--ring-c) 86%, #000);
+  --ring-head: var(--ring-c);
   --ring-track: color-mix(in srgb, var(--ink) 7%, transparent);
   filter: none;
 }
