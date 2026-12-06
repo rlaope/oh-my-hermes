@@ -136,6 +136,18 @@ describe("terminal settings", () => {
     expect(parseTermSettings({ shellIntegration: 0 }).shellIntegration).toBe(dflt);
   });
 
+  it("built-in preview & Design Mode: off by default; only a boolean turns it on", () => {
+    expect(TERM_DEFAULTS.preview).toBe(false);
+    expect(parseTermSettings({}).preview).toBe(false);
+    expect(parseTermSettings({ preview: true }).preview).toBe(true);
+    expect(parseTermSettings({ preview: false }).preview).toBe(false);
+    for (const bad of ["yes", 1, null, [], {}]) expect(parseTermSettings({ preview: bad }).preview).toBe(false);
+    expect(parseTermSettings(JSON.stringify({ ports: true })).preview).toBe(false);
+    expect(writeTermSettings({ preview: true }).preview).toBe(true);
+    expect(readTermSettings().preview).toBe(true);
+    expect(writeTermSettings({ preview: false }).preview).toBe(false);
+  });
+
   it("a change is saved, read back after a restart, and handed to listeners until they leave", () => {
     const seen: number[] = [];
     const off = onTermSettings((s) => seen.push(s.fontSize));
@@ -146,5 +158,13 @@ describe("terminal settings", () => {
     resetTermSettings();
     expect(JSON.parse(localStorage.getItem(TERM_KEY) ?? "{}")).toMatchObject({ fontSize: 15, gpu: "off" });
     expect(readTermSettings()).toMatchObject({ fontSize: 15, gpu: "off" });
+  });
+
+  it("agent CLI control & local PTY daemon defaults to off and parses booleans only", () => {
+    expect(TERM_DEFAULTS.agentCli).toBe(false);
+    expect(parseTermSettings({}).agentCli).toBe(false);
+    expect(parseTermSettings({ agentCli: true }).agentCli).toBe(true);
+    expect(parseTermSettings({ agentCli: false }).agentCli).toBe(false);
+    for (const bad of ["yes", 1, null, {}]) expect(parseTermSettings({ agentCli: bad }).agentCli).toBe(false);
   });
 });
