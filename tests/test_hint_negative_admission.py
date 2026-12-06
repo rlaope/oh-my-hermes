@@ -135,6 +135,19 @@ class HintNegativeAdmissionTest(unittest.TestCase):
                 candidates = skill_candidates_for_turn(message)
                 self.assertIn("omh-build-failure-triage", [name for name, _ in candidates])
 
+    def test_indefinite_article_does_not_make_a_state_query_a_definition(self) -> None:
+        for message, workflow in (
+            ("What is a CI worker waiting for when the release stalls?", "ulw-work"),
+            ("What is a CI runner reporting about the failed deployment?", "ulw-work"),
+            ("What is a code review missing before the payment release?", "ulw-work"),
+            ("What is a code review using as the acceptance criterion for checkout?", "ulw-work"),
+            ("What is an incident commander saying in the active outage war room?", "live-incident-response"),
+            ("What is an exchange rate for USD KRW at market close?", "live-info-operator"),
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(definition_question(message))
+                self.assertIn(workflow, [h["workflow"] for h in awareness_route_hint(message)["hints"]])
+
     def test_bare_named_concepts_are_not_setup_or_delivery_requests(self) -> None:
         for message in (
             "claude code가 뭐야",

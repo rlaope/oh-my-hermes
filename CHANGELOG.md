@@ -219,8 +219,9 @@ All notable changes will be documented here.
   (`src/plugin_bundle/omh/installed_skills.py`, `src/plugin_bundle/omh/hooks/llm_hooks.py`,
   `tests/test_skill_line_needs_skill_view.py`)
 
-- **Explicit concept questions no longer prepare a workflow just because its cue phrase matches.** The per-turn
-  plain-question reader now recognizes bounded bare-noun definitions, including tool names and task nouns; awareness
+- **Recognized concept definitions no longer prepare a workflow just because its cue phrase matches.** The per-turn
+  plain-question reader admits a closed set of concept subjects and domain qualifiers, including tool names and
+  task nouns; an article or a question prefix alone is not evidence of a definition. Awareness
   withholds phrase hints as well as token hints for explicit definitions and comparisons. "What is threat modeling?"
   no longer prepares a threat model, and "claude code가 뭐야" no longer prepares coding delivery. On the shipped
   1,632-case negative corpus, turns with preparation hints fall from 292 to 280; this is not a claim that all remaining

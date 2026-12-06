@@ -139,15 +139,25 @@ _HANGUL_CONCRETE_RE = re.compile(
 _BARE_DEFINITION_TERMS = frozenset({
     "ci", "claude code", "codex", "code review", "cron job", "threat modeling",
     "threat model", "stride analysis", "trust boundary", "incident commander",
-    "war room", "design system", "media input", "empty catch",
+    "war room", "design system", "media input", "empty catch", "risk analysis", "exchange rate",
+})
+
+
+_DEFINITION_DOMAINS = frozenset({
+    "domain-driven design", "project management", "an old vcr", "baseball",
+    "interface design", "a wildfire",
+})
+_HANGUL_DEFINITION_TERMS = frozenset({
+    "디자인 시스템", "클로드 코드", "위협 모델", "보안 위협 모델", "배포 파이프라인",
 })
 
 
 def _definition_subject(subject: str) -> bool:
-    """A generic indefinite noun or a closed bare term, optionally in a domain."""
-    if re.fullmatch(r"(?:a|an) [\w -]+", subject):
-        return True
-    term = re.split(r" (?:in|on|during) ", subject, maxsplit=1)[0]
+    """Only known concept subjects; an article is not evidence of noun-phrase intent."""
+    parts = re.split(r" (?:in|on|during) ", subject, maxsplit=1)
+    if len(parts) == 2 and parts[1] not in _DEFINITION_DOMAINS:
+        return False
+    term = re.sub(r"^(?:a|an) ", "", parts[0])
     return term in _BARE_DEFINITION_TERMS
 
 
@@ -159,14 +169,14 @@ def _english_definition_shape(text: str) -> bool:
     match = re.fullmatch(r"explain what ([\w -]+) (?:is|does)", text)
     if match:
         return _definition_subject(match[1])
-    match = re.fullmatch(r"what does ([\w -]+?) do(?: (?:in|on|during) [\w -]+)?", text)
+    match = re.fullmatch(r"what does ([\w -]+?) do( (?:in|on|during) [\w -]+)?", text)
     if match:
-        return _definition_subject(match[1])
+        return _definition_subject(match[1] + (match[2] or ""))
     match = re.fullmatch(r"(?:explain|describe) the meaning of ([\w -]+)", text)
     if match:
         return _definition_subject(match[1])
     match = re.fullmatch(r"(?:explain|describe) the difference between ([\w -]+) and ([\w -]+)", text)
-    return bool(match)
+    return bool(match and _definition_subject(match[1]) and _definition_subject(match[2]))
 
 
 def plain_question(message: str) -> bool:
@@ -207,9 +217,10 @@ def _bare_concept_definition(text: str, words: list[str]) -> bool:
             return False
         if any(cue in text for cue in _HANGUL_STATUS_CUES):
             return False
-        return bool(re.fullmatch(
-            r"[\w -]+(?:이|가|은|는)\s*(?:뭐야|뭐예요|뭐에요|뭔가요|무엇인가요)[?？.!]*", text
-        ))
+        match = re.fullmatch(
+            r"([\w -]+?)(?:이|가|은|는)\s*(?:뭐야|뭐예요|뭐에요|뭔가요|무엇인가요)[?？.!]*", text
+        )
+        return bool(match and match[1].strip() in (_BARE_DEFINITION_TERMS | _HANGUL_DEFINITION_TERMS))
     return _english_definition_shape(text)
 
 
