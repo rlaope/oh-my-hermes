@@ -26,7 +26,7 @@ load_local_package()
 from project_identity_fixture import memory_paths as resolve_paths  # noqa: E402
 from test_memory_prefetch_canonical import approve, provider, rendered_ids  # noqa: E402
 from omh.plugin_bundle.omh.memory_dreaming import consolidation_path, read_dreaming_state  # noqa: E402
-from omh.plugin_bundle.omh.memory_provider import RecallStatus  # noqa: E402
+from omh.plugin_bundle.omh.memory_provider import DEFAULT_RECALL_GLYPH, RecallStatus  # noqa: E402
 from omh.workflows.memory import build_project_memory_status  # noqa: E402
 
 
@@ -45,7 +45,7 @@ class HermesHookOrderTests(unittest.TestCase):
             live = provider(root)
             pack = hermes_turn(live, 1, "how does omh recall memory packs")
             self.assertEqual(rendered_ids(pack), [record["record_id"]])
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
             self.assertIsNotNone(live.latest_prefetch_receipt(), "a served pack leaves its receipt")
 
     def test_an_unmatched_first_turn_withholds_old_memory_but_shows_this_conversation(self) -> None:
@@ -59,7 +59,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertNotIn(old["record_id"], pack)
             self.assertNotIn(old["summary"], pack)
             self.assertEqual(rendered_ids(pack), [current["record_id"]])
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
             receipt = live.latest_prefetch_receipt()
             self.assertEqual(receipt["rendering"]["indexed_records"], [old["record_id"]])
             self.assertEqual(receipt["selection"]["query_fallback"]["readmitted_count"], 2)
@@ -77,7 +77,7 @@ class HermesHookOrderTests(unittest.TestCase):
             # the record new to the conversation is served and counted.
             pack = hermes_turn(live, 2, "and the memory packs again")
             self.assertEqual(rendered_ids(pack), [record["record_id"]])
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_the_pack_is_ranked_for_the_current_message_not_the_previous_turn(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -130,7 +130,7 @@ class HermesHookOrderTests(unittest.TestCase):
             }
             pack = live.prefetch("how does omh recall memory packs", principal_context=other)
             self.assertEqual(rendered_ids(pack), [record["record_id"]], "an unscoped record is visible to the arriving lens")
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_status_says_whether_a_pack_was_ever_served(self) -> None:
         # The store counts say what could be recalled; `last_prefetch` says

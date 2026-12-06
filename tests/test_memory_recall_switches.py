@@ -581,6 +581,232 @@ class RecallSettingAdvisoryTests(_Switches):
                 self.assertIn(said, entry.observed)
 
 
+class RecallGlyphSettingsAndCliTests(_Switches):
+    def cli(self, *args: str) -> tuple[int, dict]:
+        status, stdout, stderr = run_cli(["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", *args])
+        self.assertEqual(stderr, "")
+        return status, json.loads(stdout)
+
+    def test_live_provider_recall_status_uses_platform_glyph_on_discord_and_slack(self) -> None:
+        self.seed()
+        self.settings(recall_line="all", recall_glyph_discord="<:omh_book:999>", recall_glyph_slack=":omh_book:")
+        discord_live, _ = self.served("discord", "discord-glyph")
+        slack_live, _ = self.served("slack", "slack-glyph")
+        tui_live, _ = self.served("tui", "tui-glyph")
+        self.assertEqual(discord_live.recall_status().glyph, "<:omh_book:999>")
+        self.assertEqual(slack_live.recall_status().glyph, ":omh_book:")
+        self.assertEqual(tui_live.recall_status().glyph, "◫")
+
+    def test_default_and_per_platform_glyph_resolution(self) -> None:
+        from omh.plugin_bundle.omh.memory_recall_settings import (
+            DEFAULT_RECALL_GLYPH,
+            configured_recall_glyph,
+            read_recall_glyph_setting,
+        )
+
+        self.assertEqual(DEFAULT_RECALL_GLYPH, "◫")
+        self.assertEqual(configured_recall_glyph(self.hermes, "cli"), "◫")
+        self.assertEqual(configured_recall_glyph(self.hermes, "discord"), "◫")
+        self.assertEqual(read_recall_glyph_setting(self.hermes, "slack")["source"], "builtin")
+
+        # Scalar default + flat per-platform override
+        self.hermes.mkdir(parents=True, exist_ok=True)
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n"
+            "        recall_glyph: '◈'\n"
+            "        recall_glyph_console: '◫'\n"
+            "        recall_glyph_discord: '<:omh_book:1234567890>'\n"
+            "        recall_glyph_slack: ':omh_book:'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertEqual(configured_recall_glyph(self.hermes, "discord"), "<:omh_book:1234567890>")
+        self.assertEqual(configured_recall_glyph(self.hermes, "slack"), ":omh_book:")
+        self.assertEqual(configured_recall_glyph(self.hermes, "tui"), "◫")
+        self.assertEqual(configured_recall_glyph(self.hermes, "cli"), "◫")
+        self.assertEqual(configured_recall_glyph(self.hermes, "desktop"), "◫")
+        self.assertEqual(configured_recall_glyph(self.hermes, "telegram"), "◈")
+
+        # Block mapping shape under `recall_glyph:`
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n"
+            "        recall_glyph:\n"
+            "          default: '◫'\n"
+            "          discord: '<:omh_book:222>'\n"
+            "          slack: ':omh_codex:'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertEqual(configured_recall_glyph(self.hermes, "discord"), "<:omh_book:222>")
+        self.assertEqual(configured_recall_glyph(self.hermes, "slack"), ":omh_codex:")
+        self.assertEqual(configured_recall_glyph(self.hermes, "telegram"), "◫")
+
+        # Inline flow mapping shape under `recall_glyph:`
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n"
+            "        recall_glyph: {default: '◫', discord: '<:omh_book:333>', slack: ':omh_inline:'}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertEqual(configured_recall_glyph(self.hermes, "discord"), "<:omh_book:333>")
+        self.assertEqual(configured_recall_glyph(self.hermes, "slack"), ":omh_inline:")
+        self.assertEqual(configured_recall_glyph(self.hermes, "cli"), "◫")
+
+    def test_cli_recall_glyph_show_set_dry_run_and_export(self) -> None:
+        from pathlib import Path as _Path
+
+        self.home.mkdir(parents=True, exist_ok=True)
+        # Default status view
+        status, shown = self.cli("recall-glyph")
+        self.assertEqual(status, 0)
+        self.assertEqual(shown["value"], "◫")
+        self.assertEqual(shown["surfaces"]["discord"]["value"], "◫")
+        self.assertTrue(_Path(shown["assets"]["svg"]).is_file())
+        self.assertTrue(_Path(shown["assets"]["png"]).is_file())
+
+        # Dry run writes nothing
+        status, dry = self.cli("recall-glyph", "--platform", "discord", "--set", "<:omh_book:777>", "--dry-run")
+        self.assertEqual((status, dry["changed"], dry["refused"], dry["dry_run"]), (0, True, False, True))
+        self.assertFalse((self.hermes / "config.yaml").exists())
+
+        # Persist Discord and Slack custom emojis
+        status, disc = self.cli("recall-glyph", "--platform", "discord", "--set", "<:omh_book:777>")
+        self.assertEqual((status, disc["value"], disc["changed"], disc["refused"]), (0, "<:omh_book:777>", True, False))
+        status, slk = self.cli("recall-glyph", "--platform", "slack", "--set", ":omh_book:")
+        self.assertEqual((status, slk["value"], slk["changed"], slk["refused"]), (0, ":omh_book:", True, False))
+        status, check = self.cli("recall-glyph")
+        self.assertEqual(status, 0)
+        self.assertEqual(check["surfaces"]["discord"]["value"], "<:omh_book:777>")
+        self.assertEqual(check["surfaces"]["slack"]["value"], ":omh_book:")
+        self.assertEqual(check["surfaces"]["default"]["value"], "◫")
+
+        # Export icon assets + upload instructions
+        export_dir = self.home.parent / "exported-icons"
+        status, exported = self.cli("recall-glyph", "--export-icon", str(export_dir))
+        self.assertEqual(status, 0)
+        svg_out = export_dir / "omh-memory-book.svg"
+        png_out = export_dir / "omh-memory-book.png"
+        self.assertTrue(svg_out.is_file())
+        self.assertTrue(png_out.is_file())
+        self.assertIn("<svg", svg_out.read_text(encoding="utf-8"))
+        self.assertTrue(png_out.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIn("<:omh_book:", exported["upload_instructions"]["discord"])
+        self.assertIn(":omh_book:", exported["upload_instructions"]["slack"])
+
+        # Master assets/ and packaged src/omh/assets/ stay byte-identical
+        repo_root = _Path(__file__).resolve().parents[1]
+        for filename in ("omh-memory-book.svg", "omh-memory-book.png"):
+            self.assertEqual(
+                (repo_root / "assets" / filename).read_bytes(),
+                (repo_root / "src" / "omh" / "assets" / filename).read_bytes(),
+            )
+
+    def test_yaml_hardening_and_quoted_braces_round_trip(self) -> None:
+        from omh.plugin_bundle.omh.memory_recall_settings import (
+            RECALL_SETTING_UNRECOGNIZED,
+            read_recall_glyph_setting,
+        )
+
+        self.hermes.mkdir(parents=True, exist_ok=True)
+        # Unquoted YAML indicator syntax and malformed flow maps must be flagged config_unreadable
+        bad_configs = (
+            "recall_glyph: |\n          ◫\n",
+            "recall_glyph: >\n          ◫\n",
+            "recall_glyph: *alias\n",
+            "recall_glyph: &anchor ◈\n",
+            "recall_glyph: !tag ◈\n",
+            "recall_glyph: [a, b]\n",
+            "recall_glyph: {unclosed\n",
+            "recall_glyph: {default: '◫' trailing}\n",
+            "recall_glyph_discord: {discord: x}\n",
+        )
+        for snippet in bad_configs:
+            with self.subTest(snippet=snippet):
+                (self.hermes / "config.yaml").write_text(
+                    f"plugins:\n  entries:\n    omh:\n      settings:\n        {snippet}",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                read = read_recall_glyph_setting(self.hermes, "discord")
+                self.assertEqual(read["value"], "◫")
+                self.assertFalse(read["recognized"])
+                self.assertEqual(read["issue"], RECALL_SETTING_UNRECOGNIZED)
+                self.assertEqual(read["reason"], "config_unreadable")
+
+        # Quoted brace-shaped strings are literal scalars, never parsed as inline maps
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        recall_glyph: '{default: x}'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        quoted_read = read_recall_glyph_setting(self.hermes, "discord")
+        self.assertTrue(quoted_read["recognized"])
+        self.assertEqual(quoted_read["value"], "{default: x}")
+
+        # settings.recall_glyph: null does not fall through to legacy config or block mapping
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        recall_glyph: null\n      config:\n        recall_glyph:\n          discord: '<:legacy:1>'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        null_read = read_recall_glyph_setting(self.hermes, "discord")
+        self.assertTrue(null_read["recognized"])
+        self.assertEqual(null_read["value"], "◫")
+        self.assertEqual(null_read["source"], "builtin")
+
+        # CLI --set '{foo}' round-trips cleanly without corrupting config.yaml
+        (self.hermes / "config.yaml").unlink(missing_ok=True)
+        self.home.mkdir(parents=True, exist_ok=True)
+        status, written = self.cli("recall-glyph", "--set", "{foo}")
+        self.assertEqual((status, written["value"], written["changed"], written["refused"]), (0, "{foo}", True, False))
+        status, shown = self.cli("recall-glyph")
+        self.assertEqual((status, shown["value"]), (0, "{foo}"))
+        self.assertTrue(shown["surfaces"]["default"]["recognized"])
+
+    def test_export_icon_rejects_bad_paths_symlinks_and_refused_combined_set(self) -> None:
+        self.home.mkdir(parents=True, exist_ok=True)
+        # Blank, whitespace, and NUL-byte --export-icon paths fail cleanly with non-zero exit
+        for bad in ("", "   ", "bad\x00dir"):
+            with self.subTest(bad=bad):
+                status, _out, err = run_cli(
+                    ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", bad]
+                )
+                self.assertNotEqual(status, 0)
+                self.assertTrue(err.strip())
+
+        # Symlink target directory is refused
+        real_dir = self.home.parent / "real-export"
+        real_dir.mkdir()
+        link_dir = self.home.parent / "link-export"
+        link_dir.symlink_to(real_dir, target_is_directory=True)
+        status, _out, err = run_cli(
+            ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(link_dir)]
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn("symlink", err.lower())
+        self.assertEqual(list(real_dir.iterdir()), [])
+
+        # Symlink destination file inside target directory is refused
+        victim = self.home.parent / "victim.txt"
+        victim.write_text("untouched", encoding="utf-8")
+        (real_dir / "omh-memory-book.png").symlink_to(victim)
+        status, _out, err = run_cli(
+            ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(real_dir)]
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn("symlink", err.lower())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "untouched")
+
+        # Combined refused --set + --export-icon writes no exported files
+        self.hermes.mkdir(parents=True, exist_ok=True)
+        (self.hermes / "config.yaml").write_text("plugins:\n  entries: {omh: {settings: {}}}\n", encoding="utf-8", newline="\n")
+        refused_dir = self.home.parent / "refused-export"
+        status, payload = self.cli("recall-glyph", "--platform", "discord", "--set", "<:omh_book:1>", "--export-icon", str(refused_dir))
+        self.assertEqual((status, payload["refused"]), (1, True))
+        self.assertNotIn("exported", payload)
+        self.assertFalse(refused_dir.exists())
+
+
 if __name__ == "__main__":
     import unittest
 
