@@ -51,7 +51,12 @@ from ..host_context import record_active_main_agent_model
 from ..host_observation import observe_plugin_hook_call
 from ..capability_off import read_disabled_family_ids, skill_families_for
 from ..owner_preference_record import setup_profile_owner
-from ..installed_skills import hermes_loadable_skill_names, routable_skill_names
+from ..installed_skills import (
+    hermes_loadable_skill_names,
+    hermes_session_tool_names,
+    routable_skill_names,
+    session_can_load_skills,
+)
 from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read_kanban_lanes
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
@@ -1108,7 +1113,13 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # The person asked for work whose family this home turned off: the
         # turn says so, and lists no other skill in its place.
         context_parts.append(capability_off_context)
-    elif include_awareness and not capability_verdict:
+    elif include_awareness and not capability_verdict and session_can_load_skills(
+        hermes_session_tool_names(kwargs.get("tool_names"))
+    ):
+        # The line tells the model to load a skill with `skill_view`. A session
+        # without that tool (`-t file,terminal`, a narrowed child) spent its
+        # first model call looking for it through `tool_search` and found
+        # nothing, on every task of a 33-task run.
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills
         )
