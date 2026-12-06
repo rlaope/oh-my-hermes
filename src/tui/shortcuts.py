@@ -137,10 +137,11 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                              "row (switch to that session, put that prompt in the composer to send "
                                              "again, or switch this session to that model), or close it; typing "
                                              "filters the list"),
-    ("Ctrl+R, Ctrl+D", "In the /sessions list, rename or delete the highlighted session: Ctrl+R makes the search box "
-                       "(the list's last row on a short terminal) its title (Enter renames it, Esc cancels, an empty title is refused); Ctrl+D asks on the "
-                       "row and a second Ctrl+D deletes it, any other key keeps it; the session you are in is not "
-                       "deleted, and what Hermes refuses is said on the row"),
+    ("Ctrl+R, Ctrl+D", "In /sessions, Ctrl+R edits the highlighted title (Enter renames, Esc cancels). Ctrl+D asks "
+                       "on the row and a second Ctrl+D confirms deletion. If the row then offers to discard a lost "
+                       "turn, a third Ctrl+D discards it and any queued inputs counted on the row, then deletes "
+                       "the session without switching to it. Another picker key cancels a confirmation. Hermes' "
+                       "refusals appear on the row. The current session is not deleted."),
     ("↑ / ↓, Enter, Esc, ←, q, Ctrl+C", "In the agent list, move, show the highlighted agent's session on the "
                                         "main screen (its log where Hermes cannot show it; on main, back to main's "
                                         "session), or go back; any other key does nothing there"),

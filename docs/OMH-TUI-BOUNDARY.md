@@ -116,7 +116,8 @@ conversations through the shared-gateway child when a continuation is offered),
 16 other profiles with rows on shared gateways with a profile-scoped listing;
 only confirmed `waiting` rows get `needs you` and move first),
 `session.title` (the highlighted session's new title, after Ctrl+R and Enter),
-`session.delete` (after a second Ctrl+D; never the session it is in) and
+`session.delete` (after a second Ctrl+D, and again on a third press if the row
+asks to discard a lost turn and any counted queued inputs; never the current session) and
 `session.transcript` (after Enter on a row Hermes lists as not resumable, a read
 that writes nothing). The gateway child sends `session.title` and `session.delete`
 to a shared gateway as the owner's revision-fenced `session.mutate rename` and
@@ -134,9 +135,23 @@ input, and the TUI then says the change was not confirmed. Discarding
 a lost turn never replays it, but Hermes may run another input already queued
 behind it. OMH keeps new prompts in the composer while a lost turn holds the
 queue and does not auto-continue a session with recoverable pending inputs. The
-session picker and model switch tell the person to use `/queue` if a lost turn
-blocks the operation; recovery does not delete a session, retry the model
-switch, or bypass Hermes' mutation checks. The local queue and Hermes' list are
+session picker can offer a third Ctrl+D when Hermes refuses to delete an idle
+session with one identifiable lost turn at the head of its queue. If visible
+inputs are queued behind it, the warning includes their count. The confirmation
+binds the lost admission and generation and the exact queued admission IDs.
+Another picker key cancels it. The shared-gateway child rereads the session
+without switching to it. If the snapshot matches, it cancels the confirmed
+queued inputs from the tail with `prompt.cancel`, requiring a cancellation
+receipt and rechecking the remaining queue each time. Only then does it send
+`prompt.resolve_unknown` for the lost head, reread, and request the fenced
+delete if that session and generation are still idle with no pending inputs.
+These are separate owner operations: the row is kept if a check or write fails,
+and any cancellations that already committed are not rolled back. The shortcut
+does not submit or replay a prompt. Concurrent ingress can still add work after
+the last check before resolution; Hermes can start that work, and the follow-up
+delete refuses a changed generation or pending work. If Hermes cannot identify
+a supported paused queue, the row points to `/queue` instead. A blocked model
+switch still points to `/queue` and is not retried automatically. The local queue and Hermes' list are
 numbered separately, each from 1; a number in `/queue cancel N` or
 `/queue discard N` is always Hermes' list. When no turn runs,
 it sends a steer Hermes refused as an ordinary prompt. It also immediately sends

@@ -522,3 +522,9 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     )
     recall_glyph.add_argument("--dry-run", action="store_true", help="Report the change without writing Hermes config.")
     recall_glyph.set_defaults(func=memory.cmd_memory_recall_glyph)
+
+    reindex = memory_sub.add_parser(
+        "reindex",
+        help="Rebuild the disposable SQLite sidecar index (FTS5 + file cache) from canonical JSON files.",
+    )
+    reindex.set_defaults(func=memory.cmd_memory_reindex)

@@ -111,6 +111,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import os
+import sys
 
 from .nudge_budget import MAX_TRACKED_SESSIONS, session_is_delegated
 
@@ -125,17 +126,34 @@ UNATTENDED_APPROVAL_PLATFORMS = frozenset({"webhook", "msgraph_webhook", "api_se
 # platform string can express (`_is_single_query_approval_context`).
 # Its cron sibling is deliberately absent: see the module docstring.
 SINGLE_QUERY_SESSION_ENV = "HERMES_SINGLE_QUERY_SESSION"
+SESSION_SOURCE_ENV = "HERMES_SESSION_SOURCE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 _SESSION_PLATFORMS: "OrderedDict[str, str]" = OrderedDict()
+_SINGLE_QUERY_SESSIONS: "OrderedDict[str, bool]" = OrderedDict()
 
 
 def _session_key(session_id: object) -> str:
     return str(session_id or "").strip()
 
 
+def _host_session_env(name: str) -> str:
+    """Read a session var from an already-loaded Hermes `gateway.session_context`, else `os.environ`.
+
+    Reads `sys.modules` rather than importing Hermes so the standalone plugin
+    bundle never imports host packages outside an active Hermes process.
+    """
+    mod = sys.modules.get("gateway.session_context")
+    getter = getattr(mod, "get_session_env", None) if mod is not None else None
+    if callable(getter):
+        value = getter(name, "")
+        if isinstance(value, str):
+            return value
+    return str(os.environ.get(name, "") or "")
+
+
 def _env_marker_set(name: str) -> bool:
-    return str(os.environ.get(name, "") or "").strip().lower() in _TRUTHY
+    return _host_session_env(name).strip().lower() in _TRUTHY
 
 
 def note_session_platform(session_id: object, platform: object) -> None:
@@ -148,6 +166,15 @@ def note_session_platform(session_id: object, platform: object) -> None:
     """
     key = _session_key(session_id)
     value = str(platform or "").strip().lower()
+    if key and (
+        value == "oneshot"
+        or _env_marker_set(SINGLE_QUERY_SESSION_ENV)
+        or _host_session_env(SESSION_SOURCE_ENV).strip().lower() == "oneshot"
+    ):
+        _ = _SINGLE_QUERY_SESSIONS.pop(key, None)
+        _SINGLE_QUERY_SESSIONS[key] = True
+        while len(_SINGLE_QUERY_SESSIONS) > MAX_TRACKED_SESSIONS:
+            _ = _SINGLE_QUERY_SESSIONS.popitem(last=False)
     if not key or not value:
         return
     _ = _SESSION_PLATFORMS.pop(key, None)
@@ -168,10 +195,18 @@ def session_platform(session_id: object) -> str:
 def is_single_query_session(session_id: object) -> bool:
     """Whether this session is a one-turn headless/single-query run (`hermes chat -q`, `oneshot`).
 
-    In a single-query session there is no live HUD viewer and no second turn to
-    reconcile a plan or receive background `delegate_task` completions.
+    Checks process/ContextVar `HERMES_SINGLE_QUERY_SESSION`, `HERMES_SESSION_SOURCE == "oneshot"`
+    (bound by the Hermes gateway daemon on `chat -q` turns where `platform` is `"cli"`),
+    the session-scoped latch captured during `pre_llm_call` (so worker threads without
+    the turn's ContextVar still observe it), and the recorded session platform.
     """
-    return _env_marker_set(SINGLE_QUERY_SESSION_ENV) or session_platform(session_id) == "oneshot"
+    key = _session_key(session_id)
+    return (
+        (bool(key) and _SINGLE_QUERY_SESSIONS.get(key, False))
+        or _env_marker_set(SINGLE_QUERY_SESSION_ENV)
+        or _host_session_env(SESSION_SOURCE_ENV).strip().lower() == "oneshot"
+        or session_platform(session_id) == "oneshot"
+    )
 
 
 def escalation_can_reach_a_person(session_id: object) -> bool:
@@ -198,3 +233,4 @@ def reset_session_attendance() -> None:
     both, and grepping for either name finds the other through this line.
     """
     _SESSION_PLATFORMS.clear()
+    _SINGLE_QUERY_SESSIONS.clear()

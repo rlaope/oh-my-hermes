@@ -90,8 +90,9 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # The session picker's Ctrl+R and second Ctrl+D, on the person's keys only (docs/OMH-TUI-BOUNDARY.md). The
     # stdio entry renames a session by its live id and deletes a stored one it does not hold open; attached to a
     # shared gateway the gateway child sends either as the owner's revision-fenced `session.mutate`.
+    # Only that child takes `discard_lost_turn`: the lost head and any queued inputs the third Ctrl+D confirmed.
     "session.title": frozenset({"session_id", "title"}),
-    "session.delete": frozenset({"session_id"}),
+    "session.delete": frozenset({"session_id", "discard_lost_turn"}),
     # Bare `/model`: the providers and models Hermes offers this session, for the picker (`refresh` for
     # `/model --refresh`: Hermes asks the providers again). The pick goes back as `config.set model`. Asked
     # without a session, the answer's `model` and `provider` are the profile's configured default.
@@ -492,6 +493,20 @@ def call_problem(method: str, params: dict[str, object]) -> str:
         generation = params.get("execution_generation")
         if method == "prompt.resolve_unknown" and (type(generation) is not int or generation < 1):
             return "prompt.resolve_unknown needs the lost turn's execution_generation"
+        return ""
+    if method == "session.delete" and "discard_lost_turn" in params:
+        session_id, lost = params.get("session_id"), params["discard_lost_turn"]
+        if not isinstance(session_id, str) or not session_id.strip() or not isinstance(lost, dict):
+            return "session.delete needs a session_id and the exact lost admission to discard"
+        head = {key: value for key, value in lost.items() if key != "queued_admission_ids"}
+        if call_problem("prompt.resolve_unknown", head):
+            return "session.delete needs a session_id and the exact lost admission to discard"
+        if "queued_admission_ids" in lost:
+            queued = lost["queued_admission_ids"]
+            if (not isinstance(queued, list) or not queued
+                    or any(not isinstance(aid, str) or not aid.strip() for aid in queued)
+                    or len(set(queued)) != len(queued) or head["admission_id"] in queued):
+                return "session.delete needs distinct queued admission IDs, separate from the lost admission"
         return ""
     if method == "session.resume" and "lazy" in params:
         session_id = params.get("session_id")

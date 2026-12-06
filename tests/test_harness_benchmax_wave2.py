@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -444,8 +445,37 @@ class SingleQueryEngagementNudgeTests(unittest.TestCase):
                         )
                     )
 
+            # 2b. Gateway daemon ContextVar bound during `pre_llm_call` (`note_session_platform`),
+            # then tool hook runs on a worker thread where the ContextVar is NOT bound.
+            fake_ctx = type("FakeSessionCtx", (), {
+                "get_session_env": staticmethod(lambda name, default="": "oneshot" if name == "HERMES_SESSION_SOURCE" else default)
+            })()
+            with patch_modules({"gateway.session_context": fake_ctx}), mock.patch.dict(
+                os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "", session_attendance.SESSION_SOURCE_ENV: ""}
+            ):
+                session_attendance.note_session_platform("s-daemon-oneshot", "cli")
+            # Outside the ContextVar (simulating ThreadPoolExecutor tool worker): latch MUST hold!
+            with mock.patch.dict(
+                os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "", session_attendance.SESSION_SOURCE_ENV: ""}
+            ):
+                for i in range(4):
+                    self.assertIsNone(
+                        engagement_nudges.annotate_engagement_nudge(
+                            tool_name="patch",
+                            result='{"success": true}',
+                            args={"path": f"d{i}.py"},
+                            session_id="s-daemon-oneshot",
+                            tool_call_id=f"dm-m-{i}",
+                            turn_id="t1",
+                            omh_home=tmp,
+                            hermes_home=tmp,
+                        )
+                    )
+
             session_attendance.note_session_platform("s-cli", "cli")
-            with mock.patch.dict(os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: ""}):
+            with mock.patch.dict(
+                os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "", session_attendance.SESSION_SOURCE_ENV: ""}
+            ):
                 results = [
                     engagement_nudges.annotate_engagement_nudge(
                         tool_name="patch",

@@ -4,6 +4,27 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: pictures the bot sends show sooner, and Open and Show in Finder wait for hover.** The bridge checked each file
+  against the whole message history before serving it; on a long history (a 1.5 GB `state.db`) that took about
+  110 ms per file, every tile, every time a chat opened. It now looks at the newest rows first (about 11 ms) and
+  reads the whole history only for an older file. The app keeps the files it already read, so a picture shown
+  again (the chat re-opened, a thread switched, the same file in two answers) appears at once without a new read.
+  Under a picture only its name and size show now; Open, Show in Finder and Copy path appear over the picture's top
+  right corner while the pointer is on it (or a button has keyboard focus), instead of a second row of buttons that
+  wrapped when two pictures sat side by side. A file row's Open waits for the pointer the same way.
+
+- **omher: a streamed answer no longer shows twice after the chat is read again.** When Hermes streamed an answer, the
+  app kept the streamed words as a local bubble at the end of the turn. The next read of the chat (a reconnect, a
+  gateway restart notice, a thread switch) brought the saved row under its own id, and the local copy stayed next to
+  it, so the same answer drew as two bubbles until the person sent another message. The local copy now goes as soon as
+  the history has a saved answer with the same words; an answer Hermes has not saved yet still stays.
+
+- **TUI: delete a session blocked by a lost turn without opening it.** If `/sessions` cannot delete the
+  highlighted session because a lost turn holds its queue, a third Ctrl+D confirms discarding that turn
+  and the queued inputs counted on the row. Ordinary deletion still takes two presses, any other key (Esc and
+  Enter included) only takes the offer back, and the current session cannot be deleted from the picker.
+  (#3411 by @TyphooN-)
+
 - **github-event-ops: read back a push or PR claim before repeating it.** `toolkit/scripts/verify_landed.py REPO
   BRANCH [--claimed-sha] [--pr] [--pr-repo] [--base]` compares the local head, the fetched remote head, worktree
   cleanliness and the PR's state and head, and answers verified (0), mismatch (1) or not checked (2), with

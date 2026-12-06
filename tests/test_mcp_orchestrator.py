@@ -25,7 +25,7 @@ from omh.plugin_bundle.omh.capability_off import SETUP_PROFILE_NAME
 from omh.plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
 
 
-ALL_SEVEN_TOOLS = [
+ALL_ALLOWLISTED_TOOLS = [
     "omh_status",
     "omh_recommend",
     "omh_probe",
@@ -33,6 +33,10 @@ ALL_SEVEN_TOOLS = [
     "omh_dag_status",
     "omh_worktree_list",
     "omh_evidence_summary",
+    "omh_memory_recall",
+    "omh_memory_read",
+    "omh_memory_status",
+    "omh_memory_capture",
 ]
 
 
@@ -82,7 +86,7 @@ def _write_dag_record(
 
 
 class McpOrchestratorToolsTests(unittest.TestCase):
-    def test_tools_list_exposes_all_seven_allowlisted_tools(self) -> None:
+    def test_tools_list_exposes_all_allowlisted_tools(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _make_paths(Path(tmp))
             response = handle_mcp_request(
@@ -91,8 +95,8 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             )
             assert response is not None
             tools = response["result"]["tools"]
-            self.assertEqual([tool["name"] for tool in tools], ALL_SEVEN_TOOLS)
-            self.assertEqual([tool["name"] for tool in mcp_tool_definitions()], ALL_SEVEN_TOOLS)
+            self.assertEqual([tool["name"] for tool in tools], ALL_ALLOWLISTED_TOOLS)
+            self.assertEqual([tool["name"] for tool in mcp_tool_definitions()], ALL_ALLOWLISTED_TOOLS)
             for tool in tools:
                 self.assertEqual(tool["inputSchema"]["type"], "object")
                 self.assertIs(tool["inputSchema"]["additionalProperties"], False)
@@ -478,6 +482,21 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                 ("omh_worktree_list", {"limit": 100}),
                 ("omh_evidence_summary", {"limit": -1}),
                 ("omh_evidence_summary", "not-an-object"),
+                ("omh_memory_recall", {"limit": 0}),
+                ("omh_memory_recall", {"limit": 21}),
+                ("omh_memory_recall", {"query_intent": "recent"}),
+                ("omh_memory_recall", {"include_archived": "yes"}),
+                ("omh_memory_recall", {"extra": True}),
+                ("omh_memory_read", {"include_history": "yes"}),
+                ("omh_memory_read", {"record_id": "mem_a", "block_label": "ops"}),
+                ("omh_memory_read", {"extra": 1}),
+                ("omh_memory_status", {"extra": 1}),
+                ("omh_memory_capture", {}),
+                ("omh_memory_capture", {"summary": "   "}),
+                ("omh_memory_capture", {"summary": "valid fact", "record_type": "invalid"}),
+                ("omh_memory_capture", {"summary": "valid fact", "tags": "not-a-list"}),
+                ("omh_memory_capture", {"summary": "valid fact", "tags": [123]}),
+                ("omh_memory_capture", {"summary": "valid fact", "extra": 1}),
             ]
             for idx, (tool_name, args) in enumerate(invalid_calls, start=1):
                 with self.subTest(tool=tool_name, args=args):
@@ -525,7 +544,7 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertEqual(dry["status"], "dry_run_would_write")
             self.assertTrue(dry["dry_run"])
             self.assertFalse(dry["written"])
-            self.assertEqual(dry["tools"], ALL_SEVEN_TOOLS)
+            self.assertEqual(dry["tools"], ALL_ALLOWLISTED_TOOLS)
             self.assertFalse(config_file.exists())
 
             # Actual write
@@ -594,7 +613,7 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertTrue(json.loads(stdout)["written"])
             self.assertIn("omh", json.loads(claude_path.read_text(encoding="utf-8"))["mcpServers"])
 
-            # codex (TOML with all 7 enabled_tools)
+            # codex (TOML with all allowlisted enabled_tools)
             codex_path = root / "config.toml"
             status, stdout, stderr = run_cli(
                 base + ["mcp", "install", "--host", "codex", "--config-path", str(codex_path)]
@@ -602,7 +621,7 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
             parsed_toml = tomllib.loads(codex_path.read_text(encoding="utf-8"))
-            self.assertEqual(parsed_toml["mcp_servers"]["omh"]["enabled_tools"], ALL_SEVEN_TOOLS)
+            self.assertEqual(parsed_toml["mcp_servers"]["omh"]["enabled_tools"], ALL_ALLOWLISTED_TOOLS)
 
             # opencode
             opencode_path = root / "opencode.json"
