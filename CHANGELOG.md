@@ -9,8 +9,9 @@ All notable changes will be documented here.
   110 ms per file, every tile, every time a chat opened. It now looks at the newest rows first (about 11 ms) and
   reads the whole history only for an older file. The app keeps the files it already read, so a picture shown
   again (the chat re-opened, a thread switched, the same file in two answers) appears at once without a new read.
-  Under a picture, Open, Show in Finder and Copy path are now three small icons beside the name and size (their
-  words show on hover and to a screen reader) instead of a second row of text buttons.
+  Under a picture only its name and size show now; Open, Show in Finder and Copy path appear over the picture's top
+  right corner while the pointer is on it (or a button has keyboard focus), instead of a second row of buttons that
+  wrapped when two pictures sat side by side. A file row's Open waits for the pointer the same way.
 
 - **TUI: delete a session blocked by a lost turn without opening it.** If `/sessions` cannot delete the
   highlighted session because a lost turn holds its queue, a third Ctrl+D confirms discarding that turn

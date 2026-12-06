@@ -119,32 +119,6 @@
 .media-acts button:hover {
   background: var(--raise);
 }
-/* Open and Show in Finder: quiet icons (their words in the tooltip), as the copy icon beside them */
-.media-acts .media-act {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  padding: 0;
-  border: 0;
-  color: var(--quiet);
-  transition: color 0.12s, background-color 0.12s;
-}
-.media-acts .media-act:hover,
-.media-acts .media-act:focus-visible {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-}
-.media-acts .media-act:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .media-acts .media-act {
-    transition: none;
-  }
-}
-
 .media-skel {
   border-radius: 8px;
   background: var(--raise);
@@ -228,11 +202,55 @@
 /* a picture or video the bot sent, in the desktop app: the tile, then one quiet row under it (name, size, Open,
    Show in Finder, Copy path), as Codex shows a file it made. The box is as wide as its tile. */
 .media-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
   max-width: min(420px, 100%);
   min-width: 0;
+}
+/* Open, Show in Finder, Copy path: over the picture's top right corner, only while the pointer is on the file (or a
+   button has keyboard focus); they take no room in the row, so nothing moves when they show */
+.media-box .media-meta .media-acts {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin: 0;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 0.14s ease-out, transform 0.14s ease-out;
+}
+.media-box:hover .media-meta .media-acts,
+.media-box:focus-within .media-meta .media-acts {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.media-box .media-meta .media-acts button {
+  border-color: transparent;
+}
+/* a file row: its buttons wait for the pointer too, in their place at the row's end */
+.media-file .media-acts {
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.media-file:hover .media-acts,
+.media-file:focus-within .media-acts {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .media-box .media-meta .media-acts,
+  .media-file .media-acts {
+    transition: none;
+    transform: none;
+  }
 }
 .media-box > .media-img,
 .media-box > .media-video {
@@ -249,15 +267,11 @@
 .media-meta .media-name {
   color: var(--body);
 }
-.media-meta .media-acts {
-  margin-left: auto;
-}
 .media-meta .media-copy {
   height: 24px;
   width: 24px;
   padding: 0;
   border: 0;
-  color: var(--quiet);
   opacity: 1; /* a bubble's copy icon waits for hover; this row is the file's own controls and always shows */
 }
 /* the next file sits clearly apart from the row above it, so each row reads as its own tile's */

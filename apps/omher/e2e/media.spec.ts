@@ -67,6 +67,12 @@ test("MEDIA lines become an image tile, a video and a file card, never literal t
   await expect(card.getByTestId("media-file-size")).toHaveText("136 B");
   await expect(card.getByTestId("media-open")).toBeVisible();
   await expect(card.getByTestId("media-reveal")).toHaveCount(0); // desktop app only
+  // Open waits for the pointer: hidden until the row is hovered, then shown in its place
+  const acts = card.locator(".media-acts");
+  await page.mouse.move(1, 1);
+  await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
+  await card.hover();
+  await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("1");
   const parts = await Promise.all(
     [card.locator("svg.media-ic"), card.getByTestId("media-file-name"), card.getByTestId("media-file-size"), card.getByTestId("media-open")].map(
       async (l) => (await l.boundingBox())!,

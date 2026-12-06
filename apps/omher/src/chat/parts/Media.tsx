@@ -167,27 +167,16 @@ async function openFile(path: string, reveal: boolean): Promise<void> {
 /** Whether a picture or video the bot sent gets its actions row: in the desktop app, for a file on this computer. */
 export const showsActions = (file: MediaFile, desktop: boolean = canOpenFiles()): boolean => desktop && !file.remote && !remoteOnly();
 
-const OpenIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" />
-  </svg>
-);
-const FolderIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4.2l2 2.2H19A1.5 1.5 0 0 1 20.5 9.2v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />
-  </svg>
-);
-
-/** Open and Show in Finder as quiet icon buttons (their words in the tooltip and for a screen reader). */
+/** Open and Show in Finder (and Copy path under a picture). They show on hover or keyboard focus of their file. */
 function FileActs({ path, reveal, copy }: { path: string; reveal: boolean; copy?: boolean }) {
   return (
     <span className="media-acts">
-      <button type="button" className="media-act" data-testid="media-open" aria-label={t("md.open")} title={t("md.open")} onClick={() => void openFile(path, false)}>
-        <OpenIcon />
+      <button type="button" data-testid="media-open" onClick={() => void openFile(path, false)}>
+        {t("md.open")}
       </button>
       {reveal && (
-        <button type="button" className="media-act" data-testid="media-reveal" aria-label={revealLabel()} title={revealLabel()} onClick={() => void openFile(path, true)}>
-          <FolderIcon />
+        <button type="button" data-testid="media-reveal" onClick={() => void openFile(path, true)}>
+          {revealLabel()}
         </button>
       )}
       {copy && <CopyButton className="media-copy" testId="media-copy" text={() => path} />}
@@ -195,8 +184,9 @@ function FileActs({ path, reveal, copy }: { path: string; reveal: boolean; copy?
   );
 }
 
-/** The row under a picture or a video the bot sent: name and size, then Open, Show in Finder and Copy path as quiet
- *  icons. One short line, so a few pictures in a row read as pictures, not as rows of buttons. */
+/** The row under a picture or a video the bot sent: its name and size. Open, Show in Finder and Copy path show over
+ *  the picture's top right corner while the pointer is on it (or a button has keyboard focus), so a few pictures in a
+ *  row read as pictures, not as rows of buttons. */
 export function MediaActions({ file }: { file: MediaFile }) {
   return (
     <div className="media-meta" data-testid="media-actions" title={file.path}>
