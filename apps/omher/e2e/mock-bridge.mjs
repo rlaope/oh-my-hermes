@@ -818,6 +818,7 @@ let appState, appsNext, appsDelay, appsHold;
 let pluginsListMode; // mock.pluginsList: { ms, code, line }
 let catalogFail; // mock.catalogFail: how many plugins.catalog reads fail next (unavailable)
 let mediaFail; // mock.mediaFail: how many media.read reads fail next (unavailable)
+let mediaNamed; // mock.mediaNamed: `bot\u0000path` a test's mock.emit answer named (emit adds no history row)
 const APPS_RUN_MS = 300;
 const APP_CATALOG = [
   { name: "asana", description: "Asana tasks, projects and goals.", auth: "oauth", asks: ["ASANA_CLIENT_ID", "ASANA_CLIENT_SECRET"], terminal: true, device: false },
@@ -1234,6 +1235,7 @@ function reset() {
   pluginsListMode = { ms: 0, code: "", line: "" };
   catalogFail = 0;
   mediaFail = 0;
+  mediaNamed = new Set();
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
@@ -2349,7 +2351,8 @@ const OPS = {
     }
     // the bot's main chat and its threads (as the bridge's media_named reads them)
     const said = (rows) => (rows ?? []).some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
-    const named = said(history[b.name]) || [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
+    const named = said(history[b.name]) || mediaNamed.has(`${b.name}\u0000${path}`) ||
+      [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
     const name = path.split("/").pop();
     const file = join(MEDIA_DIR, name);
     let size;
@@ -3002,6 +3005,11 @@ const OPS = {
     appsHold.delete(b.name);
     hold?.release();
     return { arrived: !!hold?.arrived };
+  },
+  "mock.mediaNamed": (p) => {
+    const b = needBot(p);
+    mediaNamed.add(`${b.name}\u0000${needStr(p, "path")}`);
+    return { ok: true };
   },
   "mock.mediaFail": (p) => {
     mediaFail = Number(p.n) || 0;

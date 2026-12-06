@@ -119,7 +119,6 @@
 .media-acts button:hover {
   background: var(--raise);
 }
-
 .media-skel {
   border-radius: 8px;
   background: var(--raise);
@@ -203,11 +202,55 @@
 /* a picture or video the bot sent, in the desktop app: the tile, then one quiet row under it (name, size, Open,
    Show in Finder, Copy path), as Codex shows a file it made. The box is as wide as its tile. */
 .media-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
   max-width: min(420px, 100%);
   min-width: 0;
+}
+/* Open, Show in Finder, Copy path: over the picture's top right corner, only while the pointer is on the file (or a
+   button has keyboard focus); they take no room in the row, so nothing moves when they show */
+.media-box .media-meta .media-acts {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin: 0;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 0.14s ease-out, transform 0.14s ease-out;
+}
+.media-box:hover .media-meta .media-acts,
+.media-box:focus-within .media-meta .media-acts {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.media-box .media-meta .media-acts button {
+  border-color: transparent;
+}
+/* a file row: its buttons wait for the pointer too, in their place at the row's end */
+.media-file .media-acts {
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.media-file:hover .media-acts,
+.media-file:focus-within .media-acts {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .media-box .media-meta .media-acts,
+  .media-file .media-acts {
+    transition: none;
+    transform: none;
+  }
 }
 .media-box > .media-img,
 .media-box > .media-video {
@@ -223,9 +266,6 @@
 }
 .media-meta .media-name {
   color: var(--body);
-}
-.media-meta .media-acts {
-  margin-left: auto;
 }
 .media-meta .media-copy {
   height: 24px;
@@ -256,15 +296,8 @@
   max-height: none;
   object-fit: cover;
 }
-/* in a narrow cell the name takes its own line and the buttons the next, so neither is cut to nothing */
-.media[data-grid="2"] > .media-box-image .media-meta {
-  flex-wrap: wrap;
-  height: auto;
-  row-gap: 2px;
-}
+/* in a narrow cell the row stays one line: the three icons keep their room and the name shortens with an ellipsis
+   (the whole path is the row's tooltip) */
 .media[data-grid="2"] > .media-box-image .media-name {
-  flex: 1 1 60%;
-}
-.media[data-grid="2"] > .media-box-image .media-acts {
-  margin-left: 0;
+  flex: 1 1 auto;
 }

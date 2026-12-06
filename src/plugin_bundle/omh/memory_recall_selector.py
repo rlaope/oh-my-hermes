@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -50,6 +51,7 @@ from .memory_recall_support import (
     _attach_recall_ranking,
     _attention_disclosure,
     _cadence_value,
+    _competition_ranks,
     _empty_recall_pack,
     _freshness_warnings,
     _memory_query_split,
@@ -72,6 +74,11 @@ from .memory_recall_support import (
     normalized_summary_key,
     recall_pack_policy,
     record_subject,
+)
+from .memory_sqlite_index import (
+    DEFAULT_SEMANTIC_THRESHOLD,
+    compute_semantic_scores,
+    embedding_configured,
 )
 
 
@@ -128,6 +135,7 @@ def _selection_result(
     inspection: bool, include_stale: bool, include_archived: bool,
     principal_decision: dict[str, object], audience_digest: str,
     query_fallback: bool = True,
+    hybrid_semantic: bool = False,
 ) -> MemoryRecallSelection:
     counts = hidden_exclusions.copy()
     counts.update(str(item["reason"]) for item in pack["excluded_records"])
@@ -153,6 +161,7 @@ def _selection_result(
         # Replaces the fallback's rule name only when it is off, so every
         # configuration built with the fallback keeps its earlier identity.
         **({"query_fallback": "off"} if not query_fallback else {}),
+        **({"hybrid_semantic": True} if hybrid_semantic else {}),
     }
     configuration_id = hashlib.sha256(json.dumps(configuration, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return MemoryRecallSelection(
@@ -373,6 +382,83 @@ def _evaluate_memory_artifact(
     return _replay_evaluation(artifact, result)
 
 
+def _apply_hybrid_rrf_ranking(
+    items: list[dict[str, object]],
+    *,
+    lexical_coverage: Mapping[str, int],
+    lexical_scores: Mapping[str, int],
+    semantic_scores: Mapping[str, float],
+    semantic_threshold: float,
+    recency_weight: float,
+    temporal: bool,
+) -> None:
+    """Fuse lexical and above-threshold semantic ranks via RRF when hybrid retrieval is active."""
+    if not items:
+        return
+    lex_items = [item for item in items if int(lexical_scores.get(str(item.get("record_id", "")), 0)) > 0]
+    lex_ranks = _competition_ranks(
+        lex_items,
+        lambda item: (
+            int(lexical_coverage.get(str(item.get("record_id", "")), 0)),
+            int(lexical_scores.get(str(item.get("record_id", "")), 0)),
+        ),
+    )
+    sem_map = {
+        str(item.get("record_id", "")): float(semantic_scores[str(item.get("record_id", ""))])
+        for item in items
+        if str(item.get("record_id", "")) in semantic_scores
+        and float(semantic_scores[str(item.get("record_id", ""))]) >= semantic_threshold
+    }
+    sem_items = [item for item in items if str(item.get("record_id", "")) in sem_map]
+    sem_ranks = _competition_ranks(
+        sem_items,
+        lambda item: round(sem_map[str(item.get("record_id", ""))], 6),
+    )
+    hybrid_micro: dict[str, int] = {}
+    for item in items:
+        rid = str(item.get("record_id", ""))
+        total = 0.0
+        if rid in lex_ranks:
+            total += 1.0 / (_RECALL_RRF_K + lex_ranks[rid])
+        if rid in sem_ranks:
+            total += 1.0 / (_RECALL_RRF_K + sem_ranks[rid])
+        hybrid_micro[rid] = round(total * 1_000_000)
+
+    best_hybrid = max(hybrid_micro.values(), default=0)
+
+    def _hybrid_key(item: dict[str, object]) -> int:
+        score = hybrid_micro[str(item.get("record_id", ""))]
+        if temporal and best_hybrid > 0:
+            return -(((best_hybrid - score) * _TEMPORAL_RELEVANCE_BANDS) // best_hybrid)
+        return score
+
+    hybrid_rel_ranks = _competition_ranks(items, _hybrid_key)
+    for item in items:
+        rid = str(item.get("record_id", ""))
+        ranking = item.get("ranking")
+        if not isinstance(ranking, dict):
+            continue
+        rel_rank = hybrid_rel_ranks[rid]
+        rec_rank = int(ranking.get("recency_rank", 1))
+        use_rank = int(ranking.get("usage_rank", 1))
+        age_tier = int(ranking.get("age_tier", 0))
+        veracity_pct = int(ranking.get("veracity_weight_pct", _ADMISSION_VERACITY_DEFAULT_PCT))
+        fused = (
+            _RECALL_RRF_WEIGHTS["relevance"] / (_RECALL_RRF_K + rel_rank)
+            + recency_weight / (_RECALL_RRF_K + rec_rank)
+            + _RECALL_RRF_WEIGHTS["usage"] / (_RECALL_RRF_K + use_rank)
+        )
+        age_weight = _AGE_TIER_WEIGHTS[age_tier] if 0 <= age_tier < len(_AGE_TIER_WEIGHTS) else 1.0
+        ranking["relevance_rank"] = rel_rank
+        ranking["rrf_score_micro"] = round(fused * 1_000_000)
+        ranking["decayed_score_micro"] = round(fused * age_weight * (veracity_pct / 100) * 1_000_000)
+        ranking["hybrid_rrf_micro"] = hybrid_micro[rid]
+        if rid in semantic_scores:
+            ranking["semantic_score"] = round(float(semantic_scores[rid]), 4)
+        if int(item.get("score", 0) or 0) <= 0 and rid in sem_map:
+            item["score"] = max(1, round(sem_map[rid] * _RECALL_SCORE_SCALE))
+
+
 def select_memory_recall(
     records: list[dict[str, Any]],
     query: str = "",
@@ -402,6 +488,12 @@ def select_memory_recall(
     shared_surface: bool = False,
     query_fallback: bool = True,
     session_served: Mapping[str, str] | None = None,
+    semantic_scores: Mapping[str, float] | None = None,
+    embed_fn: Callable[[str], Sequence[float] | None] | None = None,
+    semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
+    memory_dirs: Sequence[Any] = (),
+    record_memory_dirs: Mapping[str, Any] | None = None,
+    write_cache: bool = True,
 ) -> MemoryRecallSelection:
     """One read-only eligibility/ranking/budget contract for every recall surface.
 
@@ -640,14 +732,54 @@ def select_memory_recall(
     # keeps its unstemmed flag, so one that writes such a word as the query
     # does counts here.
     unstemmed_somewhere = any(unstemmed[index] for index in range(len(candidates)) if live[index])
+    resolved_semantic: dict[str, float] = {}
+    if query and str(query).strip():
+        if semantic_scores is not None:
+            for rid, val in semantic_scores.items():
+                if not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val)):
+                    resolved_semantic[str(rid)] = max(-1.0, min(1.0, float(val)))
+        elif embed_fn is not None or embedding_configured():
+            eligible_records = [
+                candidates[index][0]
+                for index in range(len(candidates))
+                if index not in replaced_by
+            ]
+            resolved_semantic = compute_semantic_scores(
+                eligible_records,
+                query,
+                memory_dirs=memory_dirs,
+                record_memory_dirs=record_memory_dirs,
+                embed_fn=embed_fn,
+                write_cache=write_cache,
+            )
+
+    def semantic_match(index: int) -> bool:
+        if not resolved_semantic:
+            return False
+        rid = str(candidates[index][0].get("record_id", ""))
+        return resolved_semantic.get(rid, -1.0) >= semantic_threshold
+
+    raw_unqueried = not _memory_query_split(query)[0]
+    any_semantic_match = bool(str(query or "").strip()) and any(
+        semantic_match(index) for index in range(len(candidates)) if index not in replaced_by
+    )
+    if raw_unqueried and any_semantic_match:
+        # Non-empty query whose lexical terms were all stopwords or non-indexed
+        # script, but semantic retrieval found high-confidence hits: clear the
+        # uniform unqueried lexical score of 1 so only genuine semantic hits
+        # (and pins) pass overlaps(), and do not mark the turn as unqueried.
+        scores = [0] * len(candidates)
+        unstemmed = [False] * len(candidates)
+        unstemmed_somewhere = False
 
     def overlaps(index: int) -> bool:
-        return scores[index] > 0 and (unstemmed[index] or unstemmed_somewhere)
+        return (scores[index] > 0 and (unstemmed[index] or unstemmed_somewhere)) or semantic_match(index)
 
     # No query, or one with no indexable terms ("야", an empty turn), scores
     # every record 1 above, so it serves the whole active and reference set
     # unranked: tool recall cuts it to pins, the live turn withholds it.
-    unqueried = not _memory_query_split(query)[0]
+    # A non-empty query rescued by semantic retrieval counts as queried.
+    unqueried = raw_unqueried and not any_semantic_match
 
     for kind, value in steps:
         if kind == "excluded":
@@ -671,7 +803,7 @@ def select_memory_recall(
             continue
         # A pinned anchor is always in context: it skips only the
         # no_query_overlap cut, never an eligibility check above.
-        if not query_fallback and unqueried and str(record.get("record_id", "")) not in pins:
+        if not query_fallback and unqueried and not semantic_match(value) and str(record.get("record_id", "")) not in pins:
             excluded.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
             continue
         if query and not overlaps(value) and str(record.get("record_id", "")) not in pins:
@@ -749,15 +881,32 @@ def select_memory_recall(
         # replaced by an unrelated one, and before the budget cut, so the
         # slot goes to the next record the query answers.
         included = without_held(included)
+    recency_weight = 2.0 if query_intent == "temporal" else _RECALL_RRF_WEIGHTS["recency"]
+    lexical_coverage_by_id = {str(candidate[0].get("record_id", "")): coverage[index] for index, candidate in enumerate(candidates)}
+    lexical_scores_by_id = {str(candidate[0].get("record_id", "")): scores[index] for index, candidate in enumerate(candidates)}
     _attach_recall_ranking(
         included,
         usage,
         pins=pins,
         now=now,
-        recency_weight=2.0 if query_intent == "temporal" else _RECALL_RRF_WEIGHTS["recency"],
+        recency_weight=recency_weight,
         temporal=query_intent == "temporal",
-        coverage={str(candidate[0].get("record_id", "")): coverage[index] for index, candidate in enumerate(candidates)},
+        coverage=lexical_coverage_by_id,
     )
+    hybrid_active = bool(resolved_semantic) and any(
+        resolved_semantic.get(str(item.get("record_id", "")), -1.0) >= semantic_threshold
+        for item in included
+    )
+    if hybrid_active:
+        _apply_hybrid_rrf_ranking(
+            included,
+            lexical_coverage=lexical_coverage_by_id,
+            lexical_scores=lexical_scores_by_id,
+            semantic_scores=resolved_semantic,
+            semantic_threshold=semantic_threshold,
+            recency_weight=recency_weight,
+            temporal=query_intent == "temporal",
+        )
     # Pinned anchors lead, then attention tier, then relevance; the decayed
     # fused score orders records only within an equal relevance rank. A weaker
     # keyword match can therefore never displace a stronger unpinned one of
@@ -867,4 +1016,5 @@ def select_memory_recall(
         },
         audience_digest=audience_digest,
         query_fallback=query_fallback,
+        hybrid_semantic=hybrid_active,
     )
