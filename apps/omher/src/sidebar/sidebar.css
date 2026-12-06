@@ -2083,7 +2083,7 @@ body.row-dragging .bot-w .bot-new {
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: var(--r);
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   display: grid;
@@ -2100,17 +2100,17 @@ body.row-dragging .bot-w .bot-new {
   color: var(--ink);
 }
 .sr-item.active {
-  background: var(--active-row);
+  background: transparent;
   color: var(--ink);
 }
 .sr-item.active::before {
   content: "";
   position: absolute;
   left: -4px;
-  top: 5px;
-  bottom: 5px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 0 3px 3px 0;
   background: var(--accent);
 }
 .sr-item:focus-visible,
@@ -2120,19 +2120,32 @@ body.row-dragging .bot-w .bot-new {
 }
 .sr-badge {
   --sp-tone: var(--sp-0);
-  width: 22px;
-  height: 22px;
-  border-radius: var(--r-sm);
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   display: grid;
   place-items: center;
-  font-family: var(--mono);
-  font-size: 10px;
+  font-family: var(--sans);
+  font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
-  letter-spacing: -0.02em;
-  color: var(--sp-tone);
-  background: color-mix(in srgb, var(--sp-tone) 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 30%, transparent);
+  color: color-mix(in srgb, var(--sp-tone) 74%, var(--ink));
+  background: color-mix(in srgb, var(--sp-tone) 9%, var(--raise));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 20%, var(--line-soft));
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    box-shadow var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint);
+}
+.sr-item:hover .sr-badge {
+  background: color-mix(in srgb, var(--sp-tone) 15%, var(--raise2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 34%, var(--line));
+  color: var(--ink);
+}
+.sr-item.active .sr-badge {
+  background: color-mix(in srgb, var(--sp-tone) 18%, var(--raise2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 46%, var(--line));
+  color: var(--ink);
 }
 .sr-badge[data-tone="0"],
 .sr-item[data-tone="0"] .sr-badge {
@@ -2158,21 +2171,32 @@ body.row-dragging .bot-w .bot-new {
 .sr-item[data-tone="5"] .sr-badge {
   --sp-tone: var(--sp-5);
 }
+/* Shortcut index appears cleanly on hover/focus as a micro pill, never colliding with the badge glyph at rest */
 .sr-num {
   position: absolute;
-  top: 0;
-  left: 1px;
+  right: -2px;
+  top: -2px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  place-items: center;
   font-family: var(--mono);
   font-size: 8px;
   font-weight: 600;
   line-height: 1;
-  color: var(--quiet);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-.sr-item.active .sr-num,
-.sr-item:hover .sr-num {
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-focus) var(--ease-out-quint);
+}
+.sr-item:hover .sr-num,
+.sr-item:focus-visible .sr-num {
+  opacity: 1;
 }
 .sr-dot {
   position: absolute;

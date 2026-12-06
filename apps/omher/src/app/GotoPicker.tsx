@@ -360,7 +360,11 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
                     >
                       {item.badge ? (
                         <span className={`goto-badge tone-${item.badge.tone}`} aria-hidden="true">
-                          {item.badge.initials}
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2.5" />
+                            <path d="M2.25 6.25h11.5" />
+                            <path d="M6.25 6.25v7" />
+                          </svg>
                         </span>
                       ) : item.status ? (
                         <span className={`goto-dot st-${item.status}`} aria-hidden="true" />
