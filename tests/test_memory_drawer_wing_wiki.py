@@ -137,7 +137,7 @@ class MemoryDrawerStorageTests(unittest.TestCase):
             write_drawer(self.omh_home, "mem_nul", "hello\x00world")
 
     def test_record_id_traversal_rejected_on_all_operations(self) -> None:
-        for bad_id in ("../escape", "..", ".", "a/b", "a\\b", "mem\x00bad", AWS_ACCESS_KEY_ID, ""):
+        for bad_id in ("../escape", "..", ".", "a/b", "a\\b", "mem:ads", "mem_1:stream", "mem\x00bad", AWS_ACCESS_KEY_ID, ""):
             with self.subTest(bad_id=bad_id):
                 with self.assertRaises(ValueError) as raised:
                     write_drawer(self.omh_home, bad_id, "clean text")
@@ -242,11 +242,33 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
         self.assertEqual(normalize_memory_wing(None), "")
         self.assertEqual(normalize_memory_room(""), "")
 
-        for bad in ("../escape", "bad/slash", "-leading", ".leading", "a" * 49, "has space", AWS_ACCESS_KEY_ID):
+        for bad in (
+            "../escape",
+            "bad/slash",
+            "-leading",
+            ".leading",
+            "trailing.",
+            "index",
+            "index.md",
+            "con",
+            "con.v1",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9.note",
+            "a" * 49,
+            "has space",
+            AWS_ACCESS_KEY_ID,
+        ):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError) as raised:
                     normalize_memory_wing(bad)
                 self.assertNotIn(AWS_ACCESS_KEY_ID, str(raised.exception))
+                with self.assertRaises(ValueError):
+                    normalize_memory_room(bad)
 
     def test_validate_project_memory_record_accepts_optional_spatial_fields_and_legacy_records(self) -> None:
         captured = self.call(
@@ -415,10 +437,11 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
         design_recall = self.call("recall", query="theme", room="design-mode")
         self.assertEqual([row["record_id"] for row in design_recall["records"]], [r3])
 
-        # Non-matching wing returns nothing_found.
+        # Non-matching wing returns nothing_found with a clear spatial-filter message.
         empty_recall = self.call("recall", wing="ops")
         self.assertEqual(empty_recall["status"], "nothing_found")
         self.assertEqual(empty_recall["records"], [])
+        self.assertIn("wing='ops'", empty_recall["next_action"])
 
         # Status reports wing/room spatial map.
         tool_status = self.call("status")
@@ -434,6 +457,55 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
 
         # Direct helper sanity.
         self.assertEqual(build_spatial_map([{"room": "orphan"}])["wings"], {"general": {"record_count": 1, "rooms": {"orphan": 1}}})
+
+    def test_wing_filter_does_not_resurrect_record_superseded_in_another_wing(self) -> None:
+        old_id = str(
+            self.call(
+                "capture",
+                summary="Releases deploy from the legacy release-v1 branch.",
+                subject="deploy-branch",
+                wing="ops",
+                room="deploy",
+            )["record_id"]
+        )
+        new_id = str(
+            self.call(
+                "capture",
+                summary="Releases deploy from the main branch with tag promotion.",
+                subject="deploy-branch",
+                wing="platform",
+                room="deploy",
+            )["record_id"]
+        )
+        # Ensure deterministic ordering: new_id strictly newer than old_id.
+        for rec_id, stamp in ((old_id, "2026-01-01T00:00:00Z"), (new_id, "2026-06-01T00:00:00Z")):
+            path = memory_record_path(self.store, rec_id)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["approved_at"] = stamp
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+        # Filtering to wing="ops" MUST NOT resurrect old_id, because new_id in wing="platform" holds the subject!
+        ops_res = self.call("recall", wing="ops")
+        self.assertEqual(ops_res["status"], "nothing_found", ops_res)
+        self.assertEqual(ops_res["records"], [])
+        self.assertIn("wing='ops'", ops_res["next_action"])
+
+        ops_queried = self.call("recall", query="release-v1", wing="ops")
+        self.assertEqual(ops_queried["status"], "nothing_found", ops_queried)
+        self.assertEqual(ops_queried["records"], [])
+
+        # Filtering to wing="platform" returns the current holder.
+        plat_res = self.call("recall", wing="platform")
+        self.assertEqual(plat_res["status"], "found", plat_res)
+        self.assertEqual([row["record_id"] for row in plat_res["records"]], [new_id])
+
+    def test_read_record_returns_structured_error_when_locate_raises(self) -> None:
+        with patch("omh.plugin_bundle.omh.tools.memory_tool._locate_in_session", side_effect=OSError("disk fault")):
+            res = self.call("read", record_id="mem_any123", verbatim=True)
+        self.assertEqual(res["status"], "error")
+        self.assertFalse(res["found"])
+        self.assertEqual(res["reason"], "OSError")
+        self.assertNotIn("disk fault", json.dumps(res))
 
 
 class MemoryWikiExportTests(unittest.TestCase):
@@ -623,6 +695,42 @@ class MemoryWikiExportTests(unittest.TestCase):
         with self.assertRaises(OSError):
             export_memory_wiki(self.paths, real_out)
         self.assertEqual(victim.read_text(encoding="utf-8"), "untouched")
+
+    def test_export_escapes_html_in_drawer_label_and_rejects_unsafe_planned_paths(self) -> None:
+        from omh.workflows.memory_wiki_export import _validate_planned_paths
+
+        rec_id = self._seed(
+            "Webhook retries log structured audit events.",
+            scope_kind="project",
+            scope_ref=self.repo_id,
+            wing="payments",
+            room="audit",
+        )
+        write_drawer(
+            self.omh_home,
+            rec_id,
+            "Audit event verbatim sample.",
+            source_label='adr </summary><script>alert("x")</script> & note',
+        )
+        vault = self.root / "escaped-vault"
+        export_memory_wiki(self.paths, vault, repo_root=self.repo, include_drawers=True)
+        md = (vault / "payments" / "audit.md").read_text(encoding="utf-8")
+        self.assertNotIn("<script>", md)
+        self.assertNotIn("</summary><script>", md)
+        self.assertIn("&lt;/summary&gt;&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; note", md)
+
+        for bad_map in (
+            {"con/note.md": "x"},
+            {"payments/nul.md": "x"},
+            {"payments/com1.md": "x"},
+            {"payments/lpt9.md": "x"},
+            {"payments./note.md": "x"},
+            {"payments/index.md": "x"},
+            {"payments/A.md": "x", "payments/a.md": "y"},
+        ):
+            with self.subTest(bad_map=bad_map):
+                with self.assertRaises(ValueError):
+                    _validate_planned_paths(bad_map)
 
     def test_cli_export_wiki_command(self) -> None:
         rec_id = self._seed(

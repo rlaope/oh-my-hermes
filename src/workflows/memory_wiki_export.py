@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import errno
+import html
 import os
 from pathlib import Path
 import secrets
@@ -39,6 +40,7 @@ from ..plugin_bundle.omh.memory_principals import principal_recall_decision
 from ..plugin_bundle.omh.memory_recall_selector import _evaluate_memory_artifact
 from ..plugin_bundle.omh.memory_recall_support import (
     PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+    WINDOWS_RESERVED_DEVICE_STEMS,
     _record_staleness,
     record_room,
     record_subject,
@@ -130,6 +132,7 @@ def export_memory_wiki(
         include_drawers=bool(include_drawers),
         project_identity=project_identity,
     )
+    _validate_planned_paths(rendered_files)
 
     if output_path.exists():
         _preflight_existing_targets(output_path, rendered_files)
@@ -466,11 +469,12 @@ def _render_room_markdown(
             drawer = drawers_by_id[record_id]
             drawer_text = str(drawer.get("text", ""))
             drawer_sha = str(drawer.get("content_sha256", ""))[:16]
-            drawer_label = str(drawer.get("source_label", "") or "")
+            drawer_label = " ".join(str(drawer.get("source_label", "") or "").split())
             fence = _safe_code_fence(drawer_text)
             heading = f"Verbatim evidence drawer (`{drawer_sha}`)"
             if drawer_label:
-                heading = f"Verbatim evidence drawer — {drawer_label} (`{drawer_sha}`)"
+                safe_label = html.escape(drawer_label, quote=True)
+                heading = f"Verbatim evidence drawer — {safe_label} (`{drawer_sha}`)"
             lines.append("")
             lines.append("<details>")
             lines.append(f"<summary>{heading}</summary>")
@@ -496,6 +500,28 @@ def _safe_code_fence(text: str) -> str:
         else:
             current = 0
     return "`" * max(3, longest + 1)
+
+
+def _validate_planned_paths(rendered_files: dict[str, str]) -> None:
+    """Reject trailing dots, Windows reserved device stems, and case-insensitive collisions."""
+    seen_folded: set[str] = set()
+    for rel_path in sorted(rendered_files):
+        folded = rel_path.casefold()
+        if folded in seen_folded:
+            raise ValueError(f"wiki export path collision on case-insensitive filesystems: {rel_path}")
+        seen_folded.add(folded)
+        parts = Path(rel_path).parts
+        if not parts or any(part in {".", ".."} for part in parts):
+            raise ValueError(f"unsafe wiki export relative path: {rel_path}")
+        for idx, part in enumerate(parts):
+            if part.endswith(".") or part.endswith(" "):
+                raise ValueError(f"cross-platform unsafe trailing character in wiki path: {rel_path}")
+            stem = part.split(".", 1)[0].casefold()
+            if stem in WINDOWS_RESERVED_DEVICE_STEMS:
+                raise ValueError(f"Windows reserved device name in wiki path: {rel_path}")
+            # Reserve top-level INDEX.md exclusively for the MOC; no wing/room may collide with index.md.
+            if idx > 0 and part.casefold() == "index.md":
+                raise ValueError(f"wiki export path collides with reserved index.md: {rel_path}")
 
 
 def _preflight_existing_targets(output_path: Path, rendered_files: dict[str, str]) -> None:

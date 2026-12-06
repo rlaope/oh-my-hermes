@@ -152,7 +152,6 @@ from ..memory_recall_support import (
 from ..memory_records import (
     DEFAULT_RECORD_LIMIT,
     PREFETCH_EXECUTOR_TARGET,
-    RecordStoreSnapshot,
     SNAPSHOT_RULE,
     prefetch_required_scope_kinds,
     prefetch_scope_allowlist,
@@ -571,7 +570,17 @@ def _read_record(args: dict, kwargs: dict) -> dict[str, object]:
             reason="recall_disabled",
             next_action="Recall is turned off for this profile; nothing was read.",
         )
-    located = _locate_in_session("read", record_id, lens)
+    try:
+        located = _locate_in_session("read", record_id, lens)
+    except (OSError, ValueError) as exc:
+        return _lifecycle_result(
+            "read",
+            "error",
+            found=False,
+            record_id=record_id or None,
+            reason=_safe_error_type(type(exc).__name__),
+            next_action="Nothing was read; the memory store could not be read safely.",
+        )
     if isinstance(located, dict):
         return {**located, "found": False}
     home, record = located
@@ -1659,23 +1668,15 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             next_action="Recall is turned off for this profile; nothing was searched.",
         )
     snapshot = read_record_store_snapshot(lens.homes)
-    if wing_filter or room_filter:
-        filtered_records = tuple(
-            record
-            for record in snapshot.records
-            if (not wing_filter or record_wing(record) == wing_filter)
-            and (not room_filter or record_room(record) == room_filter)
-        )
-        snapshot = RecordStoreSnapshot(
-            records=filtered_records,
-            reviews=snapshot.reviews,
-            operation_states=snapshot.operation_states,
-            usage=snapshot.usage,
-            pins=snapshot.pins,
-            home_digests=snapshot.home_digests,
-            unreadable=snapshot.unreadable,
-            store_read_error=snapshot.store_read_error,
-        )
+    spatial_filtered = bool(wing_filter or room_filter)
+
+    def _matches_spatial(item: dict[str, object]) -> bool:
+        if wing_filter and str(item.get("wing", "") or "") != wing_filter:
+            return False
+        if room_filter and str(item.get("room", "") or "") != room_filter:
+            return False
+        return True
+
     # A record label ("decision mem_...", "deploy-branch") must read a
     # record, and the selector never matches a
     # subject. A query made only of record ids looks those records up and
@@ -1690,6 +1691,11 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
     # record can still reach one by its label. An empty query only lists.
     # This is a result the model asked for, not the per-turn pack, which
     # names nothing it withholds.
+    #
+    # Spatial (`wing`/`room`) filtering runs AFTER `select_prefetch_records`
+    # over the full session-scoped snapshot so `_current_subject_holders` and
+    # store-wide common-term statistics always see newer records in other wings
+    # and can never resurrect a superseded record in the filtered wing.
     record_types = {str(record.get("record_type", "")) for record in snapshot.records}
     named = {token for token in query.replace(",", " ").split() if token not in record_types}
     record_ids = {str(record.get("record_id", "")) for record in snapshot.records}
@@ -1707,7 +1713,7 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             allowed_scopes=lens.scopes,
             session_id=lens.session_id,
             executor_target=lens.executor_target,
-            limit=max(len(snapshot.records), 1) if unqueried else limit,
+            limit=max(len(snapshot.records), 1) if (unqueried or spatial_filtered) else limit,
             policy=policy,
             principal_context=lens.principal_context,
             shared_surface=lens.shared_surface,
@@ -1715,10 +1721,13 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             query_fallback=unqueried,
         )
         scope_status = selection.scope_status
-        return list(selection.pack.get("included_records", []))
+        selected_items = list(selection.pack.get("included_records", []))
+        if spatial_filtered:
+            return [item for item in selected_items if _matches_spatial(item)]
+        return selected_items
 
     if not query:
-        included = select("", unqueried=True) if (wing_filter or room_filter) else []
+        included = select("", unqueried=True) if spatial_filtered else []
     elif by_id:
         included = [item for item in select("", unqueried=True) if str(item.get("record_id", "")) in named]
     else:
@@ -1776,7 +1785,17 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             label["room"] = item["room"]
         labels.append(label)
     if not labels:
-        next_action = "This session can recall no OMH record; nothing was counted."
+        if spatial_filtered:
+            filter_parts = [
+                *(f"wing='{wing_filter}'" for _ in (1,) if wing_filter),
+                *(f"room='{room_filter}'" for _ in (1,) if room_filter),
+            ]
+            next_action = (
+                f"No recallable OMH record matches {' and '.join(filter_parts)}; nothing was counted. "
+                "Call action='status' to inspect available wings and rooms, or retry without wing/room."
+            )
+        else:
+            next_action = "This session can recall no OMH record; nothing was counted."
     else:
         next_action = (
             ("No recallable OMH record matches; nothing was counted. Recall matches words, not meaning. "

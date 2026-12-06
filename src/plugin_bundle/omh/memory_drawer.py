@@ -80,6 +80,7 @@ def validate_drawer_record_id(record_id: object) -> str:
         "\x00" in record_id
         or "/" in record_id
         or "\\" in record_id
+        or ":" in record_id
         or ".." in record_id
         or record_id in {".", ".."}
         or not _SAFE_REF.fullmatch(record_id)

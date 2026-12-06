@@ -33,10 +33,10 @@ from .memory_governance import PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION, c
 from ._memory_principal_validation import memory_identity_errors
 from .memory_recall_support import (
     LEGACY_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
-    MEMORY_SPATIAL_SLUG_PATTERN,
     MEMORY_SUBJECT_PATTERN,
     PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
     _redact_admitted_text,
+    is_safe_spatial_slug,
 )
 
 MEMORY_INDEX_SCHEMA_VERSION = "omh_memory_index/v1"
@@ -531,14 +531,8 @@ def validate_project_memory_record(value: Any, *, label: str = "project_memory_r
         errors.append(f"{label}.subject must match [a-z0-9][a-z0-9-]{{0,47}}")
     for spatial_key in ("wing", "room"):
         if spatial_key in value and value[spatial_key] is not None:
-            slug = value[spatial_key]
-            if not (
-                isinstance(slug, str)
-                and ".." not in slug
-                and MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(slug)
-                and not contains_credential_like_material(slug)
-            ):
-                errors.append(f"{label}.{spatial_key} must match [a-z0-9][a-z0-9._-]{{0,47}}")
+            if not is_safe_spatial_slug(value[spatial_key]):
+                errors.append(f"{label}.{spatial_key} must be a safe cross-platform slug matching [a-z0-9][a-z0-9._-]{{0,47}}")
     if "has_drawer" in value and not isinstance(value["has_drawer"], bool):
         errors.append(f"{label}.has_drawer must be a boolean")
     if value.get("redaction_policy") != "metadata_only":

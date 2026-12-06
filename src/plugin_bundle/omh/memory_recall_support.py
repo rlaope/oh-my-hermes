@@ -88,8 +88,20 @@ MEMORY_SUBJECT_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 
 # Optional spatial hierarchy slugs (`wing` = top-level project/person/domain,
 # `room` = sub-topic/module). Strictly bounded lowercase slugs with no path
-# traversal, so they serve both recall filtering and Obsidian wiki paths safely.
+# traversal, trailing dots, index.md collision, or Windows reserved device
+# stems, so they serve both recall filtering and Obsidian wiki paths safely.
 MEMORY_SPATIAL_SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+WINDOWS_RESERVED_DEVICE_STEMS = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{n}" for n in range(1, 10)),
+        *(f"lpt{n}" for n in range(1, 10)),
+    }
+)
+_RESERVED_SPATIAL_SLUGS = frozenset({"index", "index.md"})
 
 _SOURCE_EVIDENCE_MAX_BYTES = 4 * 1024 * 1024
 
@@ -745,12 +757,29 @@ def normalize_memory_subject(value: object) -> str:
     raise ValueError("subject must match [a-z0-9][a-z0-9-]{0,47}")
 
 
+def is_safe_spatial_slug(value: object) -> bool:
+    """Return True when ``value`` is a safe cross-platform spatial slug."""
+    if not isinstance(value, str) or not value:
+        return False
+    if (
+        ".." in value
+        or value.endswith(".")
+        or value in _RESERVED_SPATIAL_SLUGS
+        or value.split(".", 1)[0] in WINDOWS_RESERVED_DEVICE_STEMS
+        or not MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(value)
+        or contains_credential_like_material(value)
+    ):
+        return False
+    return True
+
+
 def _normalize_spatial_slug(value: object, *, field: str) -> str:
     """Normalize an optional spatial hierarchy slug (`wing` or `room`).
 
     Allows absent/None/empty (returning ""), strips whitespace, lowercases, and
-    enforces `[a-z0-9][a-z0-9._-]{0,47}` with no `..` and no credential-like
-    material. Never echoes raw values in error messages.
+    enforces `[a-z0-9][a-z0-9._-]{0,47}` with no `..`, no trailing dots, no
+    `index`/`index.md` collision, no Windows reserved device stems, and no
+    credential-like material. Never echoes raw values in error messages.
     """
     if value is None or value == "":
         return ""
@@ -761,8 +790,8 @@ def _normalize_spatial_slug(value: object, *, field: str) -> str:
     cleaned = value.strip().lower()
     if not cleaned:
         return ""
-    if ".." in cleaned or not MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(cleaned) or contains_credential_like_material(cleaned):
-        raise ValueError(f"{field} must match [a-z0-9][a-z0-9._-]{{0,47}}")
+    if not is_safe_spatial_slug(cleaned):
+        raise ValueError(f"{field} must be a safe cross-platform slug matching [a-z0-9][a-z0-9._-]{{0,47}}")
     return cleaned
 
 
@@ -777,14 +806,7 @@ def normalize_memory_room(value: object) -> str:
 
 
 def _valid_spatial_slug(value: object) -> str:
-    if (
-        isinstance(value, str)
-        and ".." not in value
-        and MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(value)
-        and not contains_credential_like_material(value)
-    ):
-        return value
-    return ""
+    return value if isinstance(value, str) and is_safe_spatial_slug(value) else ""
 
 
 def record_wing(record: Mapping[str, object]) -> str:
