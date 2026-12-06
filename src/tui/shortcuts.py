@@ -170,9 +170,44 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
 )
 
 TITLE = "OMH TUI keys"
-OVERVIEW_SUBTITLE = "Overview (press f for full reference)"
+VIM_SUBTITLE = "Vim mode (press v for the overview, f for all keys)"
 _COLUMN_GAP = 2
 _MIN_TEXT_CELLS = 24  # under this the description goes on the rows below its keys
+
+VIM_SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Modes & pending", (
+        ("Esc", "INSERT -> NORMAL; in NORMAL drops pending command or Space leader"),
+        ("i, a, I, A, o, O", "Enter INSERT at/after cursor, line start/end, or new line below/above"),
+        ("v, V, gv", "Character VISUAL, linewise VISUAL LINE, or restore last selection"),
+        ("r <char>", "REPLACE one character (steady underline); non-char cancels, no R"),
+        ("Pending (2di, f, g)", "Info line shows active count/operator/prefix before target"),
+    )),
+    ("Motions & text objects", (
+        ("h/j/k/l, 0/^/$, gg/G", "Move by char/line (j/k clamp to draft), line edges, or ends"),
+        ("w/W, b/B, e/E, ge/gE", "Move by word or WORD start/end"),
+        ("f/F/t/T <c>, ; / ,", "Find/till char on line; repeat same or opposite direction"),
+        ("iw/aw, i/a quote/bracket", "Inner/around word, quote (\" ' `), or balanced () [] {}"),
+    )),
+    ("Edit, repeat & undo", (
+        ("d/c/y + motion, dd/D/C/cc/S/s/x/X", "Delete, change, or yank into local register"),
+        ("p / P, .", "Put after/before; repeat last local change ([n]. overrides count)"),
+        ("u, Ctrl+R", "Undo or redo edit (INSERT/change session is one undo step)"),
+    )),
+    ("Space leader (NORMAL)", (
+        ("Space s, b, r / /", "Open sessions, bot board, or search history"),
+        ("Space m, t, p", "Cycle input mode (normal/accept all/plan), effort, or fold/expand plan"),
+        ("Space Enter", "Send or steer typed text, or send oldest eligible queued prompt"),
+        ("Space c", "Interrupt running turn, or clear draft into history"),
+        ("Space Esc", "Cancel Space leader (Ctrl+C/O/L/Z also cancel and run)"),
+    )),
+    ("Send, focus & cancel", (
+        ("Enter", "Send or steer in any mode; Space is not a leader in VISUAL"),
+        ("Esc Esc", "Between turns clears draft or opens /rewind; 2x Esc interrupts"),
+        ("Pickers & menus", "Waiting session picker keeps Vim keys until ↑/↓/Ctrl+N/P/Esc"),
+    )),
+)
+
+OVERVIEW_SUBTITLE = "Overview (press f for full reference)"
 
 OVERVIEW_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Send, steer & queue", (
@@ -233,6 +268,17 @@ def shortcut_lines(width: int, theme: Theme) -> list[Line]:
     return lines
 
 
+def vim_shortcut_lines(width: int, theme: Theme) -> list[Line]:
+    """Grouped Vim mode reference at `width`: modes, pending, motions, edits, and Space leader."""
+    column = max(cell_width(keys) for _cat, rows in VIM_SHORTCUT_GROUPS for keys, _does in rows) + _COLUMN_GAP
+    lines: list[Line] = list(wrap_line((Span(f"{TITLE} — {VIM_SUBTITLE}", theme.heading),), max(width, 1)))
+    for category, rows in VIM_SHORTCUT_GROUPS:
+        lines.append(())
+        lines.extend(wrap_line((Span(category, theme.heading),), max(width, 1)))
+        lines.extend(_render_table(rows, width, theme, column))
+    return lines
+
+
 def shortcut_overview_lines(width: int, theme: Theme) -> list[Line]:
     """Grouped overview of `SHORTCUTS` at `width`: category headings and essentials, <=40 rows at 80x24."""
     column = max(cell_width(keys) for _cat, rows in OVERVIEW_GROUPS for keys, _does in rows) + _COLUMN_GAP
@@ -245,21 +291,34 @@ def shortcut_overview_lines(width: int, theme: Theme) -> list[Line]:
 
 
 class KeysPager(Pager):
-    """Pager for `?` and `/keys`: starts on the grouped overview and toggles full reference with `f`."""
+    """Pager for `?` and `/keys`: starts on the grouped overview; `f` toggles the full reference, `v` Vim help."""
 
-    def __init__(self, cols: int, theme: Theme, *, full: bool = False) -> None:
+    def __init__(self, cols: int, theme: Theme, *, full: bool = False, vim: bool = False) -> None:
         self._cols = cols
         self._theme = theme
-        self.full = full
-        super().__init__(title="keys (full)" if full else "keys (overview)", lines=self._build_lines(cols))
+        self.full = full and not vim
+        self.vim = vim
+        super().__init__(title=self._title(), lines=self._build_lines(cols))
+
+    def _title(self) -> str:
+        if self.vim:
+            return "keys (vim)"
+        return "keys (full)" if self.full else "keys (overview)"
 
     def _build_lines(self, cols: int) -> list[Line]:
+        if self.vim:
+            return vim_shortcut_lines(cols, self._theme)
         return shortcut_lines(cols, self._theme) if self.full else shortcut_overview_lines(cols, self._theme)
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
-        if isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt and event.char == "f":
-            self.full = not self.full
-            self.title = "keys (full)" if self.full else "keys (overview)"
+        plain = isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt
+        if plain and event.char in ("f", "v"):
+            if event.char == "v":
+                self.vim = not self.vim
+            else:  # f from Vim help goes to the full reference
+                self.full = True if self.vim else not self.full
+                self.vim = False
+            self.title = self._title()
             self.lines = self._build_lines(self._cols)
             self.top = 0
             self.invalidate()
@@ -274,5 +333,8 @@ class KeysPager(Pager):
         return super().frame(cols, rows, theme, ground)
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
-        toggle = "f overview" if self.full else "f full"
+        if self.vim:
+            toggle = "v keys · f full"
+        else:
+            toggle = ("f overview" if self.full else "f full") + " · v vim"
         return [(Span(f" {self.title} · {position} · {toggle} · {FOOTER_KEYS} ", theme.status),)]

@@ -1505,8 +1505,8 @@ wake pipe on real Windows pipes.
   one another process holds) leaves you where you were.
 
 Keys (`?` on an empty composer, or `/keys`, opens a grouped overview in the TUI;
-`f` toggles this full reference, `/keys full` opens it directly, and `q` or
-`Esc` closes it):
+`f` toggles this full reference, `/keys full` opens it directly, `v` toggles
+Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 
 | Key | Does |
 | --- | --- |
