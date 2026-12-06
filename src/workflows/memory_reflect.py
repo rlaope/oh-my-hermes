@@ -32,7 +32,7 @@ import re
 from typing import Any
 
 from ..paths import OmhPaths
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
+from ..plugin_bundle.omh.hermes_memory import _parse_expires_at
 from ..plugin_bundle.omh.memory_dreaming import (
     REFLECT_REPORT_SCHEMA_VERSION,
     read_dreaming_mode_setting,
@@ -90,14 +90,8 @@ def _iso_utc(moment: datetime) -> str:
 
 
 def _parse_iso(raw: object) -> datetime | None:
-    text = str(raw or "").strip()
-    if not text:
-        return None
-    try:
-        dt = strict_fromisoformat(text)
-    except ValueError:
-        return None
-    return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    dt, _reason = _parse_expires_at(raw)
+    return dt
 
 
 def _summary_tokens(summary: str) -> frozenset[str]:

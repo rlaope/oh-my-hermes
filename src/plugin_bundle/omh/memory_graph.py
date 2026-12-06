@@ -41,7 +41,7 @@ import sqlite3
 import stat
 from typing import Any
 
-from .iso_datetime import strict_fromisoformat
+from .hermes_memory import _parse_expires_at
 from .memory_governance import contains_credential_like_material
 from .memory_store_io import (
     _is_link_stat,
@@ -350,7 +350,9 @@ def _format_utc_microseconds(dt: datetime) -> str:
 def parse_timestamp(value: str | datetime | None) -> str | None:
     """Parse an ISO timestamp or datetime into canonical fixed-width UTC ``YYYY-MM-DDTHH:MM:SS.ffffffZ``.
 
-    Returns ``None`` when ``value`` is missing or malformed (never falls back to ``utc_now()``).
+    Delegates string parsing to ``hermes_memory._parse_expires_at`` (which enforces
+    ``strict_fromisoformat`` hour-24 refusal and naive-as-UTC semantics). Returns
+    ``None`` when ``value`` is missing or malformed (never falls back to ``utc_now()``).
     Fixed-width 6-digit microseconds guarantee exact lexicographical ordering in SQLite
     and preserve subsecond transitions without collapsing into ``[T, T)`` intervals.
     """
@@ -358,12 +360,8 @@ def parse_timestamp(value: str | datetime | None) -> str | None:
         return _format_utc_microseconds(value)
     if value is None:
         return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        dt = strict_fromisoformat(text)
-    except ValueError:
+    dt, _reason = _parse_expires_at(value)
+    if dt is None:
         return None
     return _format_utc_microseconds(dt)
 
