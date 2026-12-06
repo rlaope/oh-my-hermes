@@ -297,6 +297,192 @@ def bench_static_checks() -> dict[str, Any]:
     }
 
 
+def bench_hot_ledgers() -> dict[str, Any]:
+    """60-read burst across `awareness_delivery`, `nudge_budget`, and `delegation_ledger`."""
+    from omh.plugin_bundle.omh import awareness_delivery, delegation_ledger
+    from omh.plugin_bundle.omh.hooks import nudge_budget
+
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        awareness_delivery.record_awareness_delivery(
+            delivered=True,
+            route_hint=True,
+            context_chars=1200,
+            observed_at="2026-12-06T00:00:00Z",
+            omh_home=tmp,
+            session_id="bench-hot",
+            route_fingerprint="fp-1",
+        )
+        nudge_budget.bump_engagement_count("bench-hot", nudge_budget.PLAN_NUDGES_FIELD, omh_home=tmp)
+        delegation_ledger.observe_subagent_start(
+            {
+                "parent_session_id": "bench-hot",
+                "child_session_id": "bench-child-1",
+                "child_subagent_id": "sub-1",
+                "omh_home": tmp,
+            },
+            now=1000.0,
+        )
+        latencies_ms: list[float] = []
+        for _ in range(60):
+            t0 = time.perf_counter()
+            awareness_delivery.read_awareness_delivery(tmp)
+            nudge_budget._read_engagement_store(tmp)
+            delegation_ledger.read_ledger(home, "bench-hot")
+            latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+        return {
+            "reads": len(latencies_ms) * 3,
+            "p50_ms": round(statistics.median(latencies_ms), 3),
+            "total_ms": round(sum(latencies_ms), 2),
+        }
+
+
+def bench_output_compaction() -> dict[str, Any]:
+    """Compaction ratio and latency on a realistic 30KB failing pytest log + 25KB grep dump."""
+    from omh.plugin_bundle.omh.hooks import result_transforms
+
+    pytest_lines = [f"tests/test_mod_{i:03d}.py::test_ok_{i} PASSED" for i in range(420)]
+    pytest_lines += [
+        "=================================== FAILURES ===================================",
+        "____________________________ test_quota_calculation ____________________________",
+        "    def test_quota_calculation():",
+        ">       assert compute_quota(10) == 25",
+        "E       AssertionError: assert 20 == 25",
+        "tests/test_quota.py:14: AssertionError",
+        "=========================== short test summary info ============================",
+        "FAILED tests/test_quota.py::test_quota_calculation - AssertionError: assert 20 == 25",
+        "1 failed, 420 passed in 2.41s",
+    ]
+    raw_pytest = json.dumps({"output": "\n".join(pytest_lines), "exit_code": 1})
+    grep_lines = [f"src/pkg_{i // 10}/mod_{i % 10}.py:{(i * 7) % 200 + 1}:    val = compute_quota({i})" for i in range(450)]
+    raw_grep = "\n".join(grep_lines)
+    raw_total = len(raw_pytest) + len(raw_grep)
+    with tempfile.TemporaryDirectory() as tmp:
+        t0 = time.perf_counter()
+        out_pytest = result_transforms.transform_tool_result(
+            tool_name="terminal",
+            result=raw_pytest,
+            session_id="bench-compact",
+            tool_call_id="tc-pytest",
+            omh_home=tmp,
+        )
+        out_grep = result_transforms.transform_tool_result(
+            tool_name="search_files",
+            result=raw_grep,
+            session_id="bench-compact",
+            tool_call_id="tc-grep",
+            omh_home=tmp,
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    final_pytest = out_pytest if out_pytest is not None else raw_pytest
+    final_grep = out_grep if out_grep is not None else raw_grep
+    compacted_total = len(final_pytest) + len(final_grep)
+    return {
+        "raw_chars": raw_total,
+        "compacted_chars": compacted_total,
+        "latency_ms": round(elapsed_ms, 3),
+        "preserved_failure": "AssertionError: assert 20 == 25" in final_pytest,
+    }
+
+
+def bench_oneshot_nudges() -> dict[str, Any]:
+    """Count wasted engagement nudges in a single-query `oneshot` session."""
+    from omh.plugin_bundle.omh import engagement_nudges
+    from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance
+
+    nudge_budget.reset_nudge_budget()
+    session_attendance.reset_session_attendance()
+    sid = "bench-oneshot"
+    fired = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        session_attendance.note_session_platform(sid, "oneshot")
+        for i in range(5):
+            res = engagement_nudges.annotate_engagement_nudge(
+                tool_name="patch",
+                result='{"success": true}',
+                args={"path": f"src/f{i}.py"},
+                session_id=sid,
+                tool_call_id=f"m-{i}",
+                turn_id="t1",
+                omh_home=tmp,
+                hermes_home=tmp,
+            )
+            if res is not None:
+                fired += 1
+        for i in range(7):
+            res = engagement_nudges.annotate_engagement_nudge(
+                tool_name="read_file",
+                result="file content",
+                args={"path": f"src/r{i}.py"},
+                session_id=sid,
+                tool_call_id=f"r-{i}",
+                turn_id="t1",
+                omh_home=tmp,
+                hermes_home=tmp,
+            )
+            if res is not None:
+                fired += 1
+    nudge_budget.reset_nudge_budget()
+    session_attendance.reset_session_attendance()
+    return {"oneshot_nudges_fired": fired}
+
+
+def bench_lang_caller_arity() -> dict[str, Any]:
+    """TS, Go, and Rust caller-arity mismatch detection."""
+    from omh.plugin_bundle.omh import consistency_trigger as ct
+
+    try:
+        from omh.plugin_bundle.omh import lang_check
+    except ImportError:
+        return {"passed": 0, "total": 3}
+
+    ct.reset()
+    old_cwd = os.environ.get("TERMINAL_CWD")
+    ts_hit = go_hit = rs_hit = False
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            os.environ["TERMINAL_CWD"] = str(root)
+            src = root / "src"
+            src.mkdir()
+            fee = src / "fee.ts"
+            use_ts = src / "app.ts"
+            fee.write_text("export function computeFee(cents: number): number {\n  return cents;\n}\n", encoding="utf-8")
+            use_ts.write_text("import { computeFee } from './fee';\nexport const x = computeFee(10);\n", encoding="utf-8")
+
+            pkg = root / "billing"
+            cmd = root / "cmd"
+            pkg.mkdir()
+            cmd.mkdir()
+            calc = pkg / "calc.go"
+            main_go = cmd / "main.go"
+            calc.write_text("package billing\n\nfunc ComputeFee(n int) int {\n\treturn n\n}\n", encoding="utf-8")
+            main_go.write_text('package main\n\nimport "acme/billing"\n\nfunc main() { _ = billing.ComputeFee(1) }\n', encoding="utf-8")
+
+            pricing = src / "pricing.rs"
+            main_rs = src / "main.rs"
+            pricing.write_text("pub fn compute_fee(n: i64) -> i64 {\n    n\n}\n", encoding="utf-8")
+            main_rs.write_text("use crate::pricing::compute_fee;\nfn main() { compute_fee(1); }\n", encoding="utf-8")
+
+            for p in (fee, calc, pricing):
+                ct.snapshot_before_edit({"session_id": "s-arity", "turn_id": "t1", "tool_name": "patch"}, {"path": str(p)})
+            fee.write_text("export function computeFee(cents: number, tax: number): number {\n  return cents + tax;\n}\n", encoding="utf-8")
+            calc.write_text("package billing\n\nfunc ComputeFee(n, tax int) int {\n\treturn n + tax\n}\n", encoding="utf-8")
+            pricing.write_text("pub fn compute_fee(n: i64, tax: i64) -> i64 {\n    n + tax\n}\n", encoding="utf-8")
+
+            note = lang_check.round_end_note("s-arity", [str(fee), str(calc), str(pricing)], ct.turn_lang_snapshots("s-arity"), "", ct.turn_root("s-arity"))
+            ts_hit = "src/app.ts:2" in note
+            go_hit = "cmd/main.go:5" in note
+            rs_hit = "src/main.rs:2" in note
+    finally:
+        if old_cwd is None:
+            os.environ.pop("TERMINAL_CWD", None)
+        else:
+            os.environ["TERMINAL_CWD"] = old_cwd
+        ct.reset()
+    return {"passed": int(ts_hit) + int(go_hit) + int(rs_hit), "total": 3}
+
+
 def run_once(repo: Path) -> dict[str, Any]:
     _bootstrap(repo)
     return {
@@ -306,6 +492,10 @@ def run_once(repo: Path) -> dict[str, Any]:
         "shell_round_end": bench_shell_round_end(),
         "memory_prefetch": bench_memory_prefetch(),
         "static_checks": bench_static_checks(),
+        "hot_ledgers": bench_hot_ledgers(),
+        "output_compaction": bench_output_compaction(),
+        "oneshot_nudges": bench_oneshot_nudges(),
+        "lang_caller_arity": bench_lang_caller_arity(),
     }
 
 
@@ -366,6 +556,10 @@ def main(argv: list[str] | None = None) -> int:
                 "baseline": _med(base_runs, "tool_bursts", "p50_ms"),
                 "candidate": _med(cand_runs, "tool_bursts", "p50_ms"),
             },
+            "hot_ledgers_180read_total_ms": {
+                "baseline": _med(base_runs, "hot_ledgers", "total_ms"),
+                "candidate": _med(cand_runs, "hot_ledgers", "total_ms"),
+            },
             "shell_round_end_ro_p50_ms": {
                 "baseline": _med(base_runs, "shell_round_end", "p50_ms"),
                 "candidate": _med(cand_runs, "shell_round_end", "p50_ms"),
@@ -378,9 +572,23 @@ def main(argv: list[str] | None = None) -> int:
                 "baseline": base_runs[-1]["memory_prefetch"]["total_chars"],
                 "candidate": cand_runs[-1]["memory_prefetch"]["total_chars"],
             },
+            "output_compaction_chars": {
+                "baseline": base_runs[-1]["output_compaction"]["compacted_chars"],
+                "candidate": cand_runs[-1]["output_compaction"]["compacted_chars"],
+                "latency_ms_candidate": _med(cand_runs, "output_compaction", "latency_ms"),
+                "preserved_failure_candidate": cand_runs[-1]["output_compaction"]["preserved_failure"],
+            },
+            "oneshot_nudges_fired": {
+                "baseline": base_runs[-1]["oneshot_nudges"]["oneshot_nudges_fired"],
+                "candidate": cand_runs[-1]["oneshot_nudges"]["oneshot_nudges_fired"],
+            },
             "static_checks_passed": {
                 "baseline": f"{base_runs[-1]['static_checks']['passed']}/{base_runs[-1]['static_checks']['total']}",
                 "candidate": f"{cand_runs[-1]['static_checks']['passed']}/{cand_runs[-1]['static_checks']['total']}",
+            },
+            "lang_caller_arity_passed": {
+                "baseline": f"{base_runs[-1]['lang_caller_arity']['passed']}/{base_runs[-1]['lang_caller_arity']['total']}",
+                "candidate": f"{cand_runs[-1]['lang_caller_arity']['passed']}/{cand_runs[-1]['lang_caller_arity']['total']}",
             },
         },
     }

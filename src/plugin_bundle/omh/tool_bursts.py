@@ -74,8 +74,6 @@ from . import runtime_paths
 
 import hashlib
 import json
-import os
-import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,7 +81,7 @@ from typing import Any
 
 # Reuse the awareness ledger's portable lock and atomic-write primitives so
 # there is exactly one file-locking implementation in the plugin.
-from .awareness_delivery import _awareness_delivery_lock, _write_delivery_record
+from .awareness_delivery import FstatJsonCache, _awareness_delivery_lock, _write_delivery_record
 from .jev_sidekick import is_jev_tool_name
 
 TOOL_BURSTS_SCHEMA_VERSION = "omh_tool_bursts/v1"
@@ -385,63 +383,22 @@ _PENDING_WRITE_FAILURES: dict[str, int] = {kind: 0 for kind in WRITE_FAILURE_KIN
 # `(st_dev, st_ino, st_mtime_ns, st_size)`: atomic rename writes rotate `st_ino`,
 # in-place edits bump `st_mtime_ns` or `st_size`, and mutating writers copy the
 # single row they touch rather than mutating cached dicts in place.
-_RAW_CACHE_LOCK = threading.Lock()
 _RAW_CACHE_MAX = 8
-_RAW_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
-
-
-def _stat_sig(path: Path) -> tuple[int, int, int, int] | None:
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+_RAW_CACHE_STORE = FstatJsonCache(max_entries=_RAW_CACHE_MAX)
+_RAW_CACHE_LOCK = _RAW_CACHE_STORE._lock
+_RAW_CACHE = _RAW_CACHE_STORE._entries
 
 
 def _read_raw_cached(path: Path) -> dict[str, Any] | None:
     """Stat-cached parse of ``path``; returns ``None`` when missing or corrupt."""
-    key = str(path)
-    sig = _stat_sig(path)
-    if sig is None:
-        with _RAW_CACHE_LOCK:
-            _RAW_CACHE.pop(key, None)
-        return None
-    with _RAW_CACHE_LOCK:
-        cached = _RAW_CACHE.get(key)
-        if cached is not None and cached[0] == sig:
-            return cached[1]
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            st = os.fstat(handle.fileno())
-            read_sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
-            raw = json.loads(handle.read())
-    except (OSError, ValueError):
-        with _RAW_CACHE_LOCK:
-            _RAW_CACHE.pop(key, None)
-        return None
-    if not isinstance(raw, dict):
-        with _RAW_CACHE_LOCK:
-            _RAW_CACHE.pop(key, None)
-        return None
-    with _RAW_CACHE_LOCK:
-        if len(_RAW_CACHE) >= _RAW_CACHE_MAX and key not in _RAW_CACHE:
-            _RAW_CACHE.pop(next(iter(_RAW_CACHE)))
-        _RAW_CACHE[key] = (read_sig, raw)
-    return raw
+    return _RAW_CACHE_STORE.read_dict(path)
 
 
 def _cache_written_record(
     path: Path, payload: dict[str, Any], sig: tuple[int, int, int, int] | None = None
 ) -> None:
     """Cache ``payload`` under the exact inode signature written by `_write_delivery_record`."""
-    key = str(path)
-    with _RAW_CACHE_LOCK:
-        if not (isinstance(sig, tuple) and len(sig) == 4):
-            _RAW_CACHE.pop(key, None)
-            return
-        if len(_RAW_CACHE) >= _RAW_CACHE_MAX and key not in _RAW_CACHE:
-            _RAW_CACHE.pop(next(iter(_RAW_CACHE)))
-        _RAW_CACHE[key] = (sig, payload)
+    _RAW_CACHE_STORE.put(path, payload, sig)
 
 
 def _note_write_failure(exc: BaseException) -> None:

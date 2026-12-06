@@ -165,6 +165,15 @@ def session_platform(session_id: object) -> str:
     return _SESSION_PLATFORMS.get(key, "") if key else ""
 
 
+def is_single_query_session(session_id: object) -> bool:
+    """Whether this session is a one-turn headless/single-query run (`hermes chat -q`, `oneshot`).
+
+    In a single-query session there is no live HUD viewer and no second turn to
+    reconcile a plan or receive background `delegate_task` completions.
+    """
+    return _env_marker_set(SINGLE_QUERY_SESSION_ENV) or session_platform(session_id) == "oneshot"
+
+
 def escalation_can_reach_a_person(session_id: object) -> bool:
     """Whether a human-approval prompt raised here has somebody to answer it.
 

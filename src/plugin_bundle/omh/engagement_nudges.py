@@ -65,6 +65,7 @@ from .hooks.nudge_budget import (
     record_distinct_direct_read,
     session_is_delegated,
 )
+from .hooks.session_attendance import is_single_query_session
 # The one canonicalization of a tool call's arguments in this bundle. The
 # repeat guard computes this same digest for the same call at
 # `pre_tool_call`; a second hashing path here would be a second answer to
@@ -379,6 +380,9 @@ def _annotate(
     # transformer's string. There is no output-acceptance receipt on this hook.
     event["rendered"] = True
     if event["kind"] not in ("mutation", "read"):
+        return None
+    if is_single_query_session(session_id):
+        _declines["single_query_session"] += 1
         return None
     home = str(runtime_paths.plugin_home(omh_home or None))
     host_home = str(runtime_paths.plugin_home(hermes_home or None, hermes=True))

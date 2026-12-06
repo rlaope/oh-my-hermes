@@ -41,7 +41,6 @@ from __future__ import annotations
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
-import json
 import time
 from threading import RLock
 
@@ -49,7 +48,7 @@ from .. import runtime_paths
 # The one file-locking and atomic-write implementation in this bundle, reused
 # here for the same reason `approval_bypass` reuses it: a second one would be
 # a second thing to get right on Windows.
-from ..awareness_delivery import _awareness_delivery_lock, _write_delivery_record
+from ..awareness_delivery import FstatJsonCache, _awareness_delivery_lock, _write_delivery_record
 # The plan record's stamp is written by `todo_store` and read back by
 # `dispatch_outcomes`, which already owns the one tolerant parse of it (a naive
 # string gets UTC, anything unparseable is `None`). Importing it is deliberate:
@@ -65,6 +64,7 @@ from ..todo_store import MAX_TODO_SESSION_REF_CHARS
 # bearing; the bound is.
 MAX_TRACKED_SESSIONS = 64
 
+_ENGAGEMENT_STORE_CACHE = FstatJsonCache(max_entries=8)
 _LAST_NUDGE_STAMPS: "OrderedDict[str, str]" = OrderedDict()
 
 
@@ -360,9 +360,8 @@ def _engagement_row(key: str, omh_home: str) -> dict[str, int]:
 
 def _read_engagement_store(omh_home: str) -> dict[str, dict[str, int]]:
     """Every stored session's durable counters, or {} when none can be read."""
-    try:
-        raw: Any = json.loads(engagement_nudge_store_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    raw = _ENGAGEMENT_STORE_CACHE.read_dict(engagement_nudge_store_path(omh_home))
+    if raw is None:
         return {}
     sessions = raw.get("sessions") if isinstance(raw, dict) else None
     rows: dict[str, dict[str, int]] = {}
@@ -404,14 +403,13 @@ def _persist_engagement_row(key: str, row: dict[str, int], omh_home: str) -> Non
             if len(stored) > MAX_TRACKED_SESSIONS:
                 newest = sorted(stored.items(), key=lambda item: item[1].get("ts", 0), reverse=True)
                 stored = dict(newest[:MAX_TRACKED_SESSIONS])
-            _write_delivery_record(
-                path,
-                {
-                    "schema_version": ENGAGEMENT_NUDGE_SCHEMA_VERSION,
-                    "sessions": stored,
-                    "privacy": "metadata_only",
-                },
-            )
+            payload = {
+                "schema_version": ENGAGEMENT_NUDGE_SCHEMA_VERSION,
+                "sessions": stored,
+                "privacy": "metadata_only",
+            }
+            written_sig = _write_delivery_record(path, payload)
+            _ENGAGEMENT_STORE_CACHE.put(path, payload, written_sig)
     except (OSError, ValueError, TypeError):
         return
 

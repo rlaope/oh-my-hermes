@@ -63,7 +63,7 @@ import time
 from typing import Any, Final
 
 from . import runtime_paths
-from .awareness_delivery import _awareness_delivery_lock
+from .awareness_delivery import FstatJsonCache, _awareness_delivery_lock
 from .hermes_delegation import load_delegation_route_provenance
 from .host_process import recorded_process, this_process
 from .sqlite_readonly import connect_readonly
@@ -74,6 +74,7 @@ from .sqlite_readonly import connect_readonly
 from . import kanban_board_reader as _kanban_board_reader  # noqa: E402
 
 LEDGER_SCHEMA_VERSION: Final = "delegation_ledger/v1"
+_LEDGER_CACHE = FstatJsonCache(max_entries=32)
 LEDGER_DIRNAME: Final = "delegation"
 LEDGER_CALL_LIMIT: Final = 32
 LEDGER_CHILD_LIMIT: Final = 128
@@ -472,11 +473,8 @@ def read_ledger(omh_home: Path, session_id: str) -> dict[str, Any] | None:
     if not session_id:
         return None
     path = ledger_path(omh_home, session_id)
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > LEDGER_MAX_BYTES:
-            return None
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raw = _LEDGER_CACHE.read_dict(path, max_bytes=LEDGER_MAX_BYTES, no_symlink=True)
+    if raw is None:
         return None
     record = parse_ledger(raw)
     return record if record is not None and record["session_id"] == _text(session_id) else None
@@ -557,15 +555,19 @@ def _update(omh_home: Path, session_id: str, change: Any, *, now: float) -> bool
             _prune(record, now)
             record["updated_at"] = now
             data = json.dumps(record, sort_keys=True).encode("utf-8")
-            if len(data) > LEDGER_MAX_BYTES:
+            if len(data) + 1 > LEDGER_MAX_BYTES:
                 ledger_declines["ledger_too_large"] += 1
                 return False
             temporary = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(6)}.tmp")
             try:
                 with temporary.open("xb") as handle:
                     handle.write(data + b"\n")
+                    handle.flush()
+                    fst = os.fstat(handle.fileno())
+                    written_sig = (fst.st_dev, fst.st_ino, fst.st_mtime_ns, fst.st_size)
                 os.chmod(temporary, 0o600)
                 os.replace(temporary, path)
+                _LEDGER_CACHE.put(path, record, written_sig)
             finally:
                 if temporary.exists() and not temporary.is_symlink():
                     temporary.unlink()
