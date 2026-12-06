@@ -20,12 +20,18 @@ The other eight pages reuse the English shell and replace exactly one main.
   Arbitrary prose changes, modified own regions and unsupported syntax fail.
   Guide models are NOT masked out of the current input: only the trusted pinned
   reference's category-list entries and two fallback model spans are refreshed
-  from `render_site_guide.render_region()`. Prose, category containers and other
-  contracts stay pinned. An extra sentence/node, unshipped value, changed label
-  or markup in the current model region is a `LocaleError` / semantic source
-  drift, not an approved producer update. A separate build uses the same narrow
-  rebinding against the validated root page; it never rewrites the input being
-  checked. Producer order/value/effort/list-length updates need no source repin.
+  from canonical recommendation data and display labels, using a closed approved
+  `li` / rank / model-name / optional-effort shape and provider-logo mapping.
+  Neither `render_site_guide.render_region()` nor `_model()` supplies comparison
+  HTML. Changing producer markup alongside English input does not authorize a
+  new child, nested label/effort node, plaintext claim or model attribute.
+  Prose, category containers and other contracts stay pinned. Such changes,
+  unshipped values and altered asset URLs fail with a `LocaleError` / semantic
+  source drift, not a parser error or an approved producer update. A separate
+  build uses the same narrow rebinding against the validated root page; it
+  never rewrites the input being checked. Canonical order/value/effort/display-
+  label/list-length updates and existing provider assets need no source repin.
+  A new structural shape or provider-asset mapping requires explicit review.
 - Dictionaries contain quoted keys with en/ko/ja/zh string values. No JS
   evaluation occurs. Overrides must reference existing keys and are supplied
   before app/guide runtime initialization.

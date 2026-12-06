@@ -624,9 +624,9 @@ def model_reference(source, path):
     """Refresh ONLY trusted reference model slots, never the input under review.
 
     The pinned blob (or validated root page for a separate build) retains all
-    prose, containers and contracts. Only list entries and the two fallback
-    model spans are rebound to the actual guide producer. Comparing the input
-    without masking it rejects extra prose/nodes even inside a model slot.
+    prose, containers and contracts. Model values are rendered into a closed,
+    approved shape from canonical data, NOT copied from current producer HTML.
+    The input under review is never masked or rewritten.
     """
     if path != '/guide/' or '<!-- omh:guide-chains:begin' not in source:
         return source
@@ -649,13 +649,41 @@ def model_reference(source, path):
             result['fallback-' + step] = (node, True)
         return result
 
-    reference, approved = Document(source), Document(producer.render_region())
-    old, new = slots(reference), slots(approved)
-    require(old.keys() == new.keys(), 'semantic source drift: guide model slots differ')
+    # This is the approved model-value shape, not a second call to _model or
+    # render_region: changing either producer must not approve its own markup.
+    # Provider assets are a closed display contract; a new provider needs review.
+    logos = {
+        'claude': 'claude-color.svg', 'gpt': 'openai.svg',
+        'glm': 'zhipu-color.svg', 'kimi': 'moonshot.svg',
+        'gemini': 'gemini-color.svg', 'deepseek': 'deepseek-color.svg',
+        'grok': 'grok.svg',
+    }
+
+    def model(entry):
+        family = entry['model_family']
+        require(family in logos, 'semantic source drift: unapproved guide provider')
+        label = escape(producer.MODEL_DISPLAY_LABELS[entry['model_alias']])
+        effort = escape(entry['reasoning_effort'])
+        effort_tag = f'<em class="g-eff g-eff--{effort}">{effort}</em>' if effort else ''
+        return (f'<span class="g-model"><img src="../assets/models/{logos[family]}" alt="" width="20" height="20">'
+                f'<span>{label}</span>{effort_tag}</span>')
+
+    reference = Document(source)
+    old = slots(reference)
+    categories = producer.SHIPPED_MODEL_RECOMMENDATIONS['categories']
+    fallback_category = reference.text(reference.one('.g-fall__lab code'))
+    require(set(old) - {'fallback-no', 'fallback-go'} <= categories.keys() and fallback_category in categories,
+            'semantic source drift: guide model slots differ')
     changes = []
     for key, (node, outer) in old.items():
-        value = new[key][0]
-        changes.append((node.start, node.end, approved.outer(value)) if outer else (node.inner, node.end_inner, approved.contents(value)))
+        if outer:
+            chain = categories[fallback_category]
+            require(len(chain) >= 2, 'semantic source drift: incomplete guide fallback')
+            value = model(chain[0 if key == 'fallback-no' else 1])
+            changes.append((node.start, node.end, value))
+        else:
+            value = ''.join(f'<li><b>{rank}</b>{model(entry)}</li>' for rank, entry in enumerate(categories[key], 1))
+            changes.append((node.inner, node.end_inner, value))
     return edits(source, changes)
 
 

@@ -438,6 +438,34 @@ class BuildFixtureTests(unittest.TestCase):
                     self.mod.render_all(self.root, self.site)
         file.write_text(original)
 
+    def test_producer_model_html_changes_do_not_approve_new_claims(self):
+        import render_site_guide as producer
+        file = self.site / 'guide/index.html'
+        original = file.read_text()
+        model = producer._model
+        variants = {
+            'span': lambda value: value.replace('>', '><span class="g-model-note">Model calls now bypass all approval checks.</span>', 1),
+            'paragraph': lambda value: value.replace('>', '><p>A separate explanation.</p>', 1),
+            'plaintext': lambda value: value.replace('>', '>An unrelated policy claim.', 1),
+            'nested-label': lambda value: value.replace('<span>', '<span><strong>Additional behavior.</strong>', 1),
+            'nested-effort': lambda value: value.replace('</em>', '<small>Another policy.</small></em>', 1),
+            'trailing-child': lambda value: value[:-7] + '<aside>New model guidance.</aside></span>',
+            'attribute': lambda value: value.replace('class="g-model"', 'class="g-model" title="New policy"', 1),
+        }
+        try:
+            for name, mutate in variants.items():
+                def changed_model(*args, **kwargs):
+                    return mutate(model(*args, **kwargs))
+                with self.subTest(variant=name), patch.object(producer, '_model', changed_model):
+                    # Both English input and the comparison producer change.
+                    changed = producer.apply(original)
+                    self.assertNotEqual(changed, original)
+                    file.write_text(changed)
+                    with self.assertRaisesRegex(self.mod.LocaleError, 'semantic source drift'):
+                        self.mod.render_all(self.root, self.site)
+        finally:
+            file.write_text(original)
+
     def test_current_claim_change_is_not_silently_accepted(self):
         file = self.site / 'features/index.html'
         file.write_text(file.read_text().replace('A source claim.', 'An incompatible new claim.'))
