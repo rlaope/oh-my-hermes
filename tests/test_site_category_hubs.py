@@ -14,8 +14,6 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import subprocess
-import sys
 import unittest
 
 
@@ -79,15 +77,27 @@ class SiteCategoryHubTests(unittest.TestCase):
         for path in self.lane_pages:
             self.assertIn(f'href="{path.parent.name}/"', guide)
 
-    def test_committed_pages_match_both_renderers(self) -> None:
+    def test_rendered_pages_have_unique_paths_and_canonicals(self) -> None:
+        paths = list(self.skill_pages) + list(self.case_pages)
+        self.assertEqual(len(paths), len(set(paths)))
+        canonicals = []
+        for path, text in [*self.skill_pages.items(), *self.case_pages.items()]:
+            with self.subTest(page=path.relative_to(SITE).as_posix()):
+                found = re.findall(r'<link rel="canonical" href="([^"]+)">', text)
+                self.assertEqual(found, [_url_for(path)])
+                canonicals.extend(found)
+        self.assertEqual(len(canonicals), len(set(canonicals)))
+
+    def test_pages_refreshes_both_renderers_before_preparing_the_site(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
         for tool in ("render_site_skills", "render_site_use_cases"):
             with self.subTest(tool=tool):
-                run = subprocess.run(
-                    [sys.executable, str(ROOT / "tools" / f"{tool}.py"), "--check"],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                command = f"python tools/{tool}.py --write"
+                self.assertIn(command, workflow)
+                self.assertLess(workflow.index(command), workflow.index("name: Prepare static site"))
+                self.assertIn(f'"tools/{tool}.py"', workflow)
+                self.assertNotIn(f"python tools/{tool}.py --check", workflow)
+        self.assertIn('"skills/**"', workflow)
 
     def test_every_new_page_is_in_the_sitemap(self) -> None:
         listed = _sitemap()
@@ -160,7 +170,7 @@ class SiteCategoryHubTests(unittest.TestCase):
     def test_docs_hub_links_use_cases_and_dag_ulw(self) -> None:
         docs = (SITE / "docs" / "index.html").read_text(encoding="utf-8")
         self.assertIn('class="reference-link" href="/use-cases/"', docs)
-        self.assertIn('class="reference-link" href="dag-ulw/"', docs)
+        self.assertIn('class="reference-link" href="/docs/dag-ulw/"', docs)
 
     def test_pages_workflow_refreshes_the_use_cases(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")

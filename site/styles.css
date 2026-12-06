@@ -1272,6 +1272,63 @@ a.reference-link:hover,
   min-width: 0;
 }
 
+.model-chain-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 24px 0 12px;
+  border: 1px solid var(--line);
+}
+
+.model-chain-table {
+  width: 100%;
+  min-width: 48rem;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.model-chain-table caption {
+  padding: 14px 16px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.model-chain-table th,
+.model-chain-table td {
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.model-chain-table thead {
+  background: var(--soft);
+}
+
+.model-chain-table th {
+  font-weight: 600;
+}
+
+.model-chain-order {
+  min-width: 17rem;
+  margin: 0;
+  padding-left: 1.5em;
+}
+
+.model-chain-order li + li {
+  margin-top: 6px;
+}
+
+.model-chain-effort {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-chain-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .docs-hero,
 .feature-hero,
 .architecture-article-hero {

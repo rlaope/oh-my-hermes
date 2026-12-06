@@ -151,6 +151,213 @@
             <a class="reference-link" href="#missing"><span>forensics</span><h3>Root-causing a live symptom or a captured trace</h3><p>GPT-6.2 Astra → Claude Opus 5.5 → Kimi K3.1 Pro.</p></a>
             <a class="reference-link" href="#missing"><span>synthesize</span><h3>Merging many results into one answer</h3><p>Claude Opus 5.5 → GPT-6.2 Sol → Gemini 4 Argon.</p></a>
           </div>
+<!-- omh:site-model-chains:begin (generated: uv run python tools/render_site_model_chains.py --write; source: src/catalogs/model_chain_table.py) -->
+<div class="model-chain-table-scroll" role="region" aria-label="Shipped model chains" tabindex="0">
+  <table class="model-chain-table">
+    <caption>Shipped editable model order and per-model reasoning effort</caption>
+    <thead><tr><th scope="col">Surface / category</th><th scope="col">What it is for</th><th scope="col">Ordered chain and effort</th></tr></thead>
+    <tbody>
+      <tr data-chain-surface="role.main">
+        <th scope="row">Hermes <code>main</code> suggestion</th>
+        <td>The session&#x27;s own model</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="high"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort=""><span class="model-chain-label">Claude Opus 5.5</span></li>
+          <li data-model-alias="claude-fable-5-2" data-reasoning-effort=""><span class="model-chain-label">Claude Fable 5.2</span></li>
+          <li data-model-alias="gpt-6.2-astra" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Astra</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort=""><span class="model-chain-label">Kimi K3.1 Pro</span></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="ultrabrain">
+        <th scope="row"><code>ultrabrain</code></th>
+        <td>Deepest reasoning</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-fable-5-2" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Fable 5.2</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="gpt-6.2-astra" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Astra</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">xhigh</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="deep">
+        <th scope="row"><code>deep</code></th>
+        <td>Strong default tier</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="high"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="high"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="high"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">high</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="architect">
+        <th scope="row"><code>architect</code></th>
+        <td>Architecture and system design</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="gpt-6.2-astra" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Astra</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="claude-fable-5-2" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Fable 5.2</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="xhigh"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">xhigh</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="unspecified-high">
+        <th scope="row"><code>unspecified-high</code></th>
+        <td>Default working model</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="medium"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="medium"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="medium"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">medium</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="unspecified-low">
+        <th scope="row"><code>unspecified-low</code></th>
+        <td>Cheaper fallback</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="glm-5.3" data-reasoning-effort="low"><span class="model-chain-label">GLM 5.3</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="deepseek-flash" data-reasoning-effort="low"><span class="model-chain-label">DeepSeek V4.1 Flash</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="low"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="claude-sonnet-5-5" data-reasoning-effort="low"><span class="model-chain-label">Claude Sonnet 5.5</span> <code class="model-chain-effort">low</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="quick">
+        <th scope="row"><code>quick</code></th>
+        <td>Short tasks</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="glm-5.3-flash" data-reasoning-effort="low"><span class="model-chain-label">GLM 5.3 Flash</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="gpt-6-luna" data-reasoning-effort="low"><span class="model-chain-label">GPT-6 Luna</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="claude-haiku-5-5" data-reasoning-effort="low"><span class="model-chain-label">Claude Haiku 5.5</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="low"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">low</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="writing">
+        <th scope="row"><code>writing</code></th>
+        <td>Prose and docs</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="medium"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="claude-sonnet-5-5" data-reasoning-effort="medium"><span class="model-chain-label">Claude Sonnet 5.5</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="medium"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort="medium"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">medium</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="visual-engineering">
+        <th scope="row"><code>visual-engineering</code></th>
+        <td>Frontend and visual</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-fable-5-2" data-reasoning-effort="high"><span class="model-chain-label">Claude Fable 5.2</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="high"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="high"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">high</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="artistry">
+        <th scope="row"><code>artistry</code></th>
+        <td>Unconventional work</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="high"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="claude-fable-5-2" data-reasoning-effort="high"><span class="model-chain-label">Claude Fable 5.2</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="high"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">high</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="capable">
+        <th scope="row"><code>capable</code></th>
+        <td>Strong general work</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="medium"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="medium"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="claude-fable-5-2" data-reasoning-effort="medium"><span class="model-chain-label">Claude Fable 5.2</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="medium"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">medium</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="simple-work">
+        <th scope="row"><code>simple-work</code></th>
+        <td>Small everyday tasks</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gpt-6-luna" data-reasoning-effort="low"><span class="model-chain-label">GPT-6 Luna</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="claude-haiku-5-5" data-reasoning-effort="low"><span class="model-chain-label">Claude Haiku 5.5</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="deepseek-flash" data-reasoning-effort="low"><span class="model-chain-label">DeepSeek V4.1 Flash</span> <code class="model-chain-effort">low</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="deep-work">
+        <th scope="row"><code>deep-work</code></th>
+        <td>Long tasks at frontier depth</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="max"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">max</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="max"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">max</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="google-search">
+        <th scope="row"><code>google-search</code></th>
+        <td>Research grounded in Google Search</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort="medium"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="medium"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="medium"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">medium</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="x-search">
+        <th scope="row"><code>x-search</code></th>
+        <td>Live search on X</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="grok-4.7" data-reasoning-effort="high"><span class="model-chain-label">Grok 4.7</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="high"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">high</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="review">
+        <th scope="row"><code>review</code></th>
+        <td>A different model tries to break the diff</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="xhigh"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">xhigh</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="swarm">
+        <th scope="row"><code>swarm</code></th>
+        <td>Many parallel workers on separate slices</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="deepseek-flash" data-reasoning-effort="low"><span class="model-chain-label">DeepSeek V4.1 Flash</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="glm-5.3-flash" data-reasoning-effort="low"><span class="model-chain-label">GLM 5.3 Flash</span> <code class="model-chain-effort">low</code></li>
+          <li data-model-alias="gpt-6-luna" data-reasoning-effort="low"><span class="model-chain-label">GPT-6 Luna</span> <code class="model-chain-effort">low</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="forensics">
+        <th scope="row"><code>forensics</code></th>
+        <td>Root-causing a live symptom or a captured trace</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gpt-6.2-astra" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Astra</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="xhigh"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">xhigh</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="synthesize">
+        <th scope="row"><code>synthesize</code></th>
+        <td>Merging many results into one answer</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">xhigh</code></li>
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">high</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="domain.x_platform_data">
+        <th scope="row"><code>x_platform_data</code> affinity</th>
+        <td>X-platform data affinity</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="grok-build-0.1" data-reasoning-effort=""><span class="model-chain-label">Grok Build 0.1</span></li>
+          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort=""><span class="model-chain-label">Kimi K3.1 Pro</span></li>
+          <li data-model-alias="gemini-4-argon" data-reasoning-effort=""><span class="model-chain-label">Gemini 4 Argon</span></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="last_resort.any">
+        <th scope="row">Shared final order (<code>last_resort.any</code>)</th>
+        <td>Last resort when a chain is exhausted</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="medium"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">medium</code></li>
+          <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="medium"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">medium</code></li>
+        </ol></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p class="model-chain-note">Numbers show editable candidate order, not a quality ranking. Effort is shown only where the catalog declares it; an unlabelled entry inherits the owner's setting. These are editorial recommendations, not measured capability or runtime retries.</p>
+<!-- omh:site-model-chains:end -->
           <p>
             Setup skips unavailable candidates, selects the first active model,
             and preserves the remaining active candidates as fallbacks. Only
