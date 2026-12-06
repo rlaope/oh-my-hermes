@@ -34,6 +34,7 @@ import hmac
 import inspect
 import json
 import logging
+import math
 import ntpath
 import os
 import re
@@ -46,7 +47,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
-from datetime import datetime
+from datetime import date, datetime, time as datetime_time, timezone
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -1876,6 +1877,12 @@ def read_commands(profile_dir: Path | None = None) -> list[dict]:
 
 USAGE_FILES = 5               # newest session files read per CLI
 USAGE_TAIL = 512 * 1024       # bytes read from the end of each file
+AGY_USAGE_FILES = 32          # newest Antigravity transcripts scanned
+AGY_USAGE_DAYS = 7            # window for Antigravity local activity
+AGY_MODEL_MAX = 80
+AGY_TRANSCRIPT_REL = Path(".system_generated/logs/transcript.jsonl")
+API_USAGE_DAYS = 30
+API_PROVIDER_SLUG = re.compile(r"[^a-z0-9._-]+")
 _CLAUDE_WINDOWS = {"five_hour": "5 hours", "seven_day": "Weekly", "seven_day_opus": "Weekly (Opus)",
                    "seven_day_sonnet": "Weekly (Sonnet)"}
 # The Claude windows that hold for one model only, by the model's family name as it appears in a model id
@@ -2091,21 +2098,440 @@ def _claude_usage(user_home: Path, now: float, root: Path | None = None, account
     return _finish(max(found, key=lambda r: r[0])[1], now)
 
 
+def _tail_lines_nofollow(path: Path, needle: str, limit: int = USAGE_TAIL) -> list[str]:
+    """Read up to `limit` bytes from the end of regular file `path` without following symlinks."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return []
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return []
+        size = st.st_size
+        start = max(0, size - limit)
+        os.lseek(fd, start, os.SEEK_SET)
+        chunks: list[bytes] = []
+        remaining = size - start
+        while remaining > 0:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+    except OSError:
+        return []
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+    lines = data.decode("utf-8", errors="replace").split("\n")
+    if size > limit:
+        lines = lines[1:]
+    return [ln for ln in reversed(lines) if needle in ln]
+
+
+def _iso_date_spellings(day: date) -> tuple[str, ...]:
+    """Every way `datetime.fromisoformat` accepts `day` written at the start of a text."""
+    week_year, week, weekday = day.isocalendar()
+    spellings = (
+        f"{day.year:04d}-{day.month:02d}-{day.day:02d}",
+        f"{day.year:04d}{day.month:02d}{day.day:02d}",
+        f"{week_year:04d}-W{week:02d}-{weekday}",
+        f"{week_year:04d}W{week:02d}{weekday}",
+    )
+    if weekday == 1:
+        spellings += (f"{week_year:04d}-W{week:02d}", f"{week_year:04d}W{week:02d}")
+    return spellings
+
+
+def _parse_agy_ts(value) -> float | None:
+    """Parse an ISO-8601 UTC timestamp (or finite epoch number) safely; return None on malformed input."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            f = float(value)
+        except OverflowError:
+            return None
+        return f if math.isfinite(f) else None
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s:
+        return None
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    # Mirror iso_datetime.strict_fromisoformat: refuse hour 24 on Python 3.14+.
+    if dt.time() == datetime_time(0) and not s.startswith(_iso_date_spellings(dt.date())):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        ts = dt.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return None
+    return ts if math.isfinite(ts) else None
+
+
+def _nonneg_int(value) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value if value >= 0 else 0
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value >= 0 else 0
+    return 0
+
+
+def _clean_short_model(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    s = " ".join(value.split()).strip()
+    return s[:AGY_MODEL_MAX] if s else None
+
+
+def _agy_usage(user_home: Path, now: float, root: Path | None = None) -> dict | None:
+    """Antigravity (`agy`) local activity from newest transcript.jsonl files (read-only, bounded, no symlinks).
+    Never fabricates a quota percentage (`windows` is always empty)."""
+    if root is None:
+        gemini_dir = user_home / ".gemini"
+        cli_dir = gemini_dir / "antigravity-cli"
+        brain_dir = cli_dir / "brain"
+        if gemini_dir.is_symlink() or cli_dir.is_symlink() or brain_dir.is_symlink():
+            return None
+        root = brain_dir
+    elif root.is_symlink():
+        return None
+    if not root.is_dir():
+        return None
+
+    cutoff_week = now - AGY_USAGE_DAYS * 86400
+    cutoff_day = now - 86400
+    candidates: list[tuple[float, Path]] = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return None
+    for conv_dir in entries:
+        try:
+            if conv_dir.is_symlink() or not conv_dir.is_dir():
+                continue
+            cur = conv_dir
+            safe = True
+            for part in AGY_TRANSCRIPT_REL.parts[:-1]:
+                cur = cur / part
+                if cur.is_symlink() or not cur.is_dir():
+                    safe = False
+                    break
+            if not safe:
+                continue
+            path = cur / AGY_TRANSCRIPT_REL.name
+            if path.is_symlink():
+                continue
+            st = path.lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_mtime < cutoff_week:
+                continue
+            candidates.append((st.st_mtime, path))
+        except OSError:
+            continue
+
+    candidates.sort(key=lambda item: -item[0])
+    day = {"tokens": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "calls": 0}
+    week = {"tokens": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "calls": 0}
+    latest_model: str | None = None
+    latest_model_ts: float | None = None
+    newest_mtime: float | None = None
+
+    for mtime, path in candidates[:AGY_USAGE_FILES]:
+        file_used = False
+        for line in _tail_lines_nofollow(path, "_tokens", limit=USAGE_TAIL):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            has_numeric = any(
+                isinstance(ev.get(k), (int, float)) and not isinstance(ev.get(k), bool)
+                for k in ("input_tokens", "output_tokens", "cache_read_tokens")
+            )
+            if not has_numeric:
+                continue
+            ts = _parse_agy_ts(ev.get("created_at"))
+            if ts is None or ts < cutoff_week:
+                continue
+            inp = _nonneg_int(ev.get("input_tokens"))
+            out = _nonneg_int(ev.get("output_tokens"))
+            cache = _nonneg_int(ev.get("cache_read_tokens"))
+            total = inp + out + cache
+            if total <= 0:
+                continue
+            file_used = True
+            week["input_tokens"] += inp
+            week["output_tokens"] += out
+            week["cache_read_tokens"] += cache
+            week["tokens"] += total
+            week["calls"] += 1
+            if ts >= cutoff_day:
+                day["input_tokens"] += inp
+                day["output_tokens"] += out
+                day["cache_read_tokens"] += cache
+                day["tokens"] += total
+                day["calls"] += 1
+            model = _clean_short_model(ev.get("model"))
+            if model and (latest_model_ts is None or ts > latest_model_ts):
+                latest_model = model
+                latest_model_ts = ts
+        if file_used and (newest_mtime is None or mtime > newest_mtime):
+            newest_mtime = mtime
+
+    if week["calls"] == 0:
+        return None
+    return {
+        "id": "agy",
+        "windows": [],
+        "state": "ok",
+        "source_mtime": newest_mtime,
+        "activity": {
+            "day": day,
+            "week": week,
+            "model": latest_model,
+        },
+    }
+
+
+def _clean_api_provider(raw) -> str:
+    if not isinstance(raw, str):
+        return ""
+    s = " ".join(raw.split()).strip().lower()
+    if not s or "://" in s or "@" in s:
+        return ""
+    return API_PROVIDER_SLUG.sub("", s)[:48]
+
+
+def _api_db_paths(hermes_home: Path) -> list[Path]:
+    """Candidate `state.db` files under `hermes_home` and `hermes_home/profiles/*`, skipping symlinks."""
+    if hermes_home.is_symlink() or not hermes_home.is_dir():
+        return []
+    candidates: list[Path] = [hermes_home / "state.db"]
+    profiles_dir = hermes_home / "profiles"
+    if not profiles_dir.is_symlink() and profiles_dir.is_dir():
+        try:
+            profile_entries = sorted(profiles_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            profile_entries = []
+        for entry in profile_entries:
+            try:
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                candidates.append(entry / "state.db")
+            except OSError:
+                continue
+    out: list[Path] = []
+    seen_ids: set[tuple[int, int]] = set()
+    for db in candidates:
+        try:
+            if db.is_symlink():
+                continue
+            st = db.lstat()
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            key = (st.st_dev, st.st_ino)
+            if key in seen_ids:
+                continue
+            seen_ids.add(key)
+            out.append(db)
+        except OSError:
+            continue
+    return out
+
+
+def _format_cost_usd(total: float, has_cost: bool) -> float | None:
+    if not has_cost or not math.isfinite(total) or total <= 0:
+        return None
+    rounded = round(total, 6)
+    return rounded if rounded > 0 else total
+
+
+def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None) -> list[dict]:
+    """Read-only API-key usage aggregates from Hermes' local `state.db` `session_model_usage` tables
+    (`~/.hermes/state.db` and `~/.hermes/profiles/*/state.db`). Excludes `subscription_included` rows,
+    skips symlinks, never exposes base URLs or secrets, and omits USD cost (`None`) when not recorded."""
+    import sqlite3
+
+    home = Path(hermes_home) if hermes_home is not None else default_hermes_home()
+    now_ts = time.time() if now is None else float(now)
+    cutoff_month = now_ts - API_USAGE_DAYS * 86400
+    cutoff_day = now_ts - 86400
+
+    # Deduplicate identical session_model_usage primary-key rows across scanned DBs (when session_id is present).
+    deduped: dict[tuple, tuple[float, int, str, str, int, int, int, int, float | None]] = {}
+    anonymous_rows: list[tuple[float, int, str, str, int, int, int, int, float | None]] = []
+
+    for db in _api_db_paths(home):
+        sidecars = [Path(f"{db}{sfx}") for sfx in ("-wal", "-shm", "-journal")]
+        try:
+            if any(p.is_symlink() for p in sidecars):
+                continue
+            has_sidecar = any(p.exists() for p in sidecars)
+        except OSError:
+            continue
+        uri = ro_uri(db) if has_sidecar else f"{ro_uri(db)}&immutable=1"
+        try:
+            con = sqlite3.connect(uri, uri=True, timeout=1.0)
+        except sqlite3.Error:
+            continue
+        try:
+            cols = {str(r[1]) for r in con.execute('PRAGMA table_info("session_model_usage")')}
+            if not cols or "billing_provider" not in cols or "last_seen" not in cols:
+                continue
+            sel = [
+                "session_id" if "session_id" in cols else "''",
+                "model" if "model" in cols else "''",
+                "billing_provider",
+                "billing_base_url" if "billing_base_url" in cols else "''",
+                "billing_mode" if "billing_mode" in cols else "''",
+                "task" if "task" in cols else "''",
+                "api_call_count" if "api_call_count" in cols else "0",
+                "input_tokens" if "input_tokens" in cols else "0",
+                "output_tokens" if "output_tokens" in cols else "0",
+                "cache_read_tokens" if "cache_read_tokens" in cols else "0",
+                "actual_cost_usd" if "actual_cost_usd" in cols else "NULL",
+                "estimated_cost_usd" if "estimated_cost_usd" in cols else "NULL",
+                "last_seen",
+            ]
+            rows = con.execute(
+                f"SELECT {', '.join(sel)} FROM session_model_usage WHERE last_seen >= ?",
+                (cutoff_month,),
+            ).fetchall()
+        except sqlite3.Error:
+            continue
+        finally:
+            con.close()
+
+        for row in rows:
+            sid, raw_model, raw_prov, raw_url, raw_mode, raw_task, raw_calls, raw_in, raw_out, raw_cache, raw_actual, raw_est, raw_seen = row
+            mode = str(raw_mode or "").strip().lower()
+            if mode == "subscription_included":
+                continue
+            provider = _clean_api_provider(raw_prov)
+            if not provider:
+                continue
+            seen = _num(raw_seen)
+            if seen is None or not math.isfinite(seen) or seen < cutoff_month:
+                continue
+            calls = _nonneg_int(raw_calls)
+            inp = _nonneg_int(raw_in)
+            out = _nonneg_int(raw_out)
+            cache = _nonneg_int(raw_cache)
+            total_tok = inp + out + cache
+            actual = _num(raw_actual)
+            est = _num(raw_est)
+            row_cost: float | None = None
+            if actual is not None and math.isfinite(actual) and actual > 0:
+                row_cost = actual
+            elif est is not None and math.isfinite(est) and est > 0:
+                row_cost = est
+            if total_tok <= 0 and calls <= 0 and row_cost is None:
+                continue
+            model = _clean_short_model(raw_model) or ""
+            entry = (seen, total_tok, provider, model, calls, inp, out, cache, row_cost)
+            sid_text = str(sid or "").strip()
+            if sid_text:
+                pk = (sid_text, str(raw_model or ""), str(raw_prov or ""), str(raw_url or ""), mode, str(raw_task or ""))
+                prev = deduped.get(pk)
+                if prev is None or (seen, total_tok) > (prev[0], prev[1]):
+                    deduped[pk] = entry
+            else:
+                anonymous_rows.append(entry)
+
+    by_provider: dict[str, dict] = {}
+    for seen, total_tok, provider, model, calls, inp, out, cache, row_cost in (*deduped.values(), *anonymous_rows):
+        bucket = by_provider.get(provider)
+        if bucket is None:
+            bucket = {
+                "day": {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "_cost": 0.0, "_has_cost": False},
+                "month": {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "_cost": 0.0, "_has_cost": False},
+                "models": {},
+            }
+            by_provider[provider] = bucket
+        m = bucket["month"]
+        m["calls"] += calls
+        m["input_tokens"] += inp
+        m["output_tokens"] += out
+        m["cache_read_tokens"] += cache
+        if row_cost is not None:
+            m["_cost"] += row_cost
+            m["_has_cost"] = True
+        if seen >= cutoff_day:
+            d = bucket["day"]
+            d["calls"] += calls
+            d["input_tokens"] += inp
+            d["output_tokens"] += out
+            d["cache_read_tokens"] += cache
+            if row_cost is not None:
+                d["_cost"] += row_cost
+                d["_has_cost"] = True
+        if model:
+            bucket["models"][model] = bucket["models"].get(model, 0) + total_tok
+
+    result: list[dict] = []
+    for provider, bucket in by_provider.items():
+        day = bucket["day"]
+        month = bucket["month"]
+        top_models = [name for name, _ in sorted(bucket["models"].items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
+        result.append({
+            "provider": provider,
+            "day": {
+                "calls": day["calls"],
+                "input_tokens": day["input_tokens"],
+                "output_tokens": day["output_tokens"],
+                "cache_read_tokens": day["cache_read_tokens"],
+                "cost_usd": _format_cost_usd(day["_cost"], day["_has_cost"]),
+            },
+            "month": {
+                "calls": month["calls"],
+                "input_tokens": month["input_tokens"],
+                "output_tokens": month["output_tokens"],
+                "cache_read_tokens": month["cache_read_tokens"],
+                "cost_usd": _format_cost_usd(month["_cost"], month["_has_cost"]),
+            },
+            "models": top_models,
+        })
+    result.sort(
+        key=lambda r: (
+            -(r["month"]["cost_usd"] or 0.0),
+            -(r["month"]["input_tokens"] + r["month"]["output_tokens"] + r["month"]["cache_read_tokens"]),
+            r["provider"],
+        )
+    )
+    return result
+
+
 def read_usage(user_home: Path | None = None, *, now: float | None = None, which=None,
-               with_accounts: bool = True) -> dict:
+               with_accounts: bool = True, hermes_home: Path | None = None,
+               with_api: bool = True) -> dict:
     """Subscription usage per CLI, from the CLIs' own local session files only (read-only, tail reads, no
-    network, no tokens). Codex gives percentages in its session files. Claude Code's percentages come from omher's own
+    network, no keys). Codex gives percentages in its session files. Claude Code's percentages come from omher's own
     record of what it reported live (`_claude_record`), or a state and a reset time from a refused request.
+    Antigravity (`agy`) gives local 24h and 7d token/turn activity from its newest transcripts with no percentage.
     A CLI with no usage record shows as `connected` when it is on PATH, and not at all otherwise.
     With two or more Claude logins (Claude Code's own, omher accounts, a local CLIProxyAPI's auth file names),
-    the Claude meter also lists them, each with only its own usage record (see `claude_accounts`)."""
+    the Claude meter also lists them, each with only its own usage record (see `claude_accounts`).
+    Also returns read-only API-key usage aggregates (`api_providers`) from Hermes' local `state.db` files."""
     import shutil
-    user_home = Path(user_home) if user_home else Path.home()
+    explicit_home = user_home is not None
+    user_home = Path(user_home) if explicit_home else Path.home()
     now = time.time() if now is None else now
     which = which or shutil.which
     providers = []
     for pid, reader, cli in (("codex", _codex_usage, "codex"), ("claude", _claude_usage, "claude"),
-                             ("grok", None, "grok"), ("gemini", None, "gemini")):
+                             ("grok", None, "grok"), ("gemini", None, "gemini"),
+                             ("agy", _agy_usage, "agy")):
         found = reader(user_home, now) if reader else None
         if pid == "claude" and with_accounts:
             accounts = claude_accounts(user_home, now, found)
@@ -2117,7 +2543,12 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
             found = {"id": pid, "windows": [], "state": "connected", "source_mtime": None}
         if found is not None:
             providers.append(found)
-    return {"providers": providers}
+    if with_api:
+        api_home = Path(hermes_home) if hermes_home is not None else (user_home / ".hermes" if explicit_home else default_hermes_home())
+        api_rows = read_api_usage(api_home, now=now)
+    else:
+        api_rows = []
+    return {"providers": providers, "api_providers": api_rows}
 
 
 def claude_accounts(user_home: Path, now: float, default_usage: dict | None) -> list[dict]:
@@ -8144,7 +8575,7 @@ def read_accounts(user_home: Path | None = None, *, now: float | None = None, wh
     user_home = Path(user_home) if user_home else Path.home()
     now = time.time() if now is None else now
     which = which or shutil.which
-    usage = {p["id"]: p for p in read_usage(user_home, now=now, which=lambda _: None, with_accounts=False)["providers"]}
+    usage = {p["id"]: p for p in read_usage(user_home, now=now, which=lambda _: None, with_accounts=False, with_api=False)["providers"]}
     root = omher_accounts_root(user_home)
     active = _read_active(root)
     labels = _read_json(root / "labels.json")
@@ -13862,7 +14293,7 @@ class Bridge:
         return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
 
     async def op_usage_read(self, p) -> dict:
-        return await asyncio.to_thread(read_usage)
+        return await asyncio.to_thread(read_usage, hermes_home=self.home)
 
     async def op_accounts_list(self, p) -> dict:
         return await asyncio.to_thread(read_accounts)

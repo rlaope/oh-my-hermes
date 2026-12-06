@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { UsageProvider } from "../lib/protocol";
-import { accountRow, duration, limitName, meterDot, meterLabel, ringLevel, stateText, topPercent, windowRow } from "./usageFormat";
+import type { ApiUsageProvider, UsageProvider } from "../lib/protocol";
+import {
+  PROVIDER_NAME,
+  accountRow,
+  activityRows,
+  apiProviderRows,
+  apiSummary,
+  duration,
+  formatTokens,
+  formatUsd,
+  limitName,
+  meterDot,
+  meterLabel,
+  ringLevel,
+  stateText,
+  topPercent,
+  windowRow,
+} from "./usageFormat";
 
 const NOW = 1_794_200_000;
 const codex: UsageProvider = {
@@ -98,5 +114,70 @@ describe("one line per Claude login", () => {
       "CLIProxyAPI login",
       "Limited",
     ]);
+  });
+});
+
+describe("Antigravity local activity and API-key usage formatting", () => {
+  it("formats Antigravity local 24h/7d tokens and turns with no fabricated percentage ring", () => {
+    expect(PROVIDER_NAME.agy).toBe("Antigravity");
+    const agy: UsageProvider = {
+      id: "agy",
+      state: "ok",
+      source_mtime: NOW - 30,
+      windows: [],
+      activity: {
+        day: { tokens: 1_200_000, input_tokens: 400_000, output_tokens: 100_000, cache_read_tokens: 700_000, calls: 18 },
+        week: { tokens: 8_400_000, input_tokens: 2_400_000, output_tokens: 600_000, cache_read_tokens: 5_400_000, calls: 94 },
+        model: "gemini-4-neon-high",
+      },
+    };
+    expect(topPercent(agy)).toBeNull();
+    expect(meterDot(agy)).toBeNull();
+    expect(meterLabel(agy)).toBe("Antigravity usage: 1.2M tok");
+    expect(activityRows(agy.activity!)).toEqual([
+      ["Last 24 hours", "1.2M tokens · 18 turns"],
+      ["Last 7 days", "8.4M tokens · 94 turns"],
+    ]);
+    expect([formatTokens(420), formatTokens(1500), formatTokens(12_000_000), formatTokens(6_600_000_000)]).toEqual([
+      "420",
+      "1.5K",
+      "12M",
+      "6.6B",
+    ]);
+  });
+
+  it("formats API-key usage rows honestly: USD spend when recorded, tokens only when unpriced", () => {
+    expect([formatUsd(null), formatUsd(0), formatUsd(0.002), formatUsd(12.4)]).toEqual(["", "", "<$0.01", "$12.40"]);
+    const api: ApiUsageProvider[] = [
+      {
+        provider: "og",
+        day: { calls: 12, input_tokens: 100_000, output_tokens: 40_000, cache_read_tokens: 0, cost_usd: 1.2 },
+        month: { calls: 120, input_tokens: 1_000_000, output_tokens: 400_000, cache_read_tokens: 0, cost_usd: 12.4 },
+        models: ["deepseek-v4"],
+      },
+      {
+        provider: "custom",
+        day: { calls: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cost_usd: null },
+        month: { calls: 40, input_tokens: 300_000, output_tokens: 50_000, cache_read_tokens: 350_000, cost_usd: null },
+        models: ["qwen-max"],
+      },
+    ];
+    expect(apiSummary(api)).toEqual({
+      totalUsd: 12.4,
+      totalTokens30d: 2_100_000,
+      headerTotal: "$12.40 · 30d",
+      meterLabel: "API usage: $12.40",
+    });
+    expect(apiProviderRows(api)).toEqual([
+      { provider: "og", name: "OpenGateway", primary: "$12.40 · 1.4M tok", note: "24h: $1.20 · 140K tok", barPct: 100 },
+      { provider: "custom", name: "Custom", primary: "700K tok", note: "24h: none", barPct: 50 },
+    ]);
+    // When no provider recorded USD cost, summary falls back to 30d tokens (never "$0.00")
+    expect(apiSummary([api[1]])).toEqual({
+      totalUsd: null,
+      totalTokens30d: 700_000,
+      headerTotal: "700K tok · 30d",
+      meterLabel: "API usage: 700K tok",
+    });
   });
 });
