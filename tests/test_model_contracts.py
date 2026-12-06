@@ -2718,6 +2718,35 @@ class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
                 with self.subTest(section=section, slot=slot):
                     self.assertNotIn("qwen4-35b-a3b", [candidate["model_alias"] for candidate in chain])
 
+    def test_calibration_is_version_aware_and_never_pushes(self) -> None:
+        # The `qwen` family block is Qwen3-Coder's non-thinking rule and stays
+        # byte-stable; this hybrid-thinking model resolves its own override.
+        family = HIGH_EFFORT_CALIBRATIONS["qwen"]
+        subagent = MODEL_HIGH_EFFORT_CALIBRATIONS["qwen4-35b-a3b"]
+        composer = MODEL_COMPOSITION_CALIBRATIONS["qwen4-35b-a3b"]
+        self.assertIn("current Qwen3-Coder is a non-thinking coding-agent model", family)
+        for model in (*_QWEN4_35B_FORMS, "qwen4-35b-a3b-2026-12-04"):
+            route = {"selected_model": model, "model_family": "qwen", "selected_reasoning_effort": "high"}
+            with self.subTest(model=model):
+                self.assertEqual(calibration_for_route(route), subagent)
+                self.assertEqual(calibration_for_route(route, family_only=True), family)
+                self.assertEqual(composition_calibration_for_model(model), composer)
+        self.assertNotEqual(subagent, MODEL_HIGH_EFFORT_CALIBRATIONS["qwen4-max"])
+        self.assertIn("hybrid thinking on by default", subagent)
+        self.assertIn("needs no fresh deliberation", subagent)
+        self.assertIn("stop after one passing verification run", subagent)
+        self.assertIn("off, low, high, or xhigh", composer)
+        self.assertIn("Reserve xhigh for genuinely ambiguous work", composer)
+        self.assertIn("lower effort can cost more through retries", composer)
+        for text in (subagent, composer):
+            lowered = text.casefold()
+            self.assertNotIn("non-thinking", lowered)
+            self.assertNotIn("do not ask it to emit reasoning", lowered)
+            for word in _MONITORING_WORDS:
+                self.assertNotIn(word, lowered, word)
+            for push in ("to completion", "keep going", "keep working", "instead of pausing", "finish the whole"):
+                self.assertNotIn(push, lowered, push)
+
     def test_the_cli_prints_the_ladder(self) -> None:
         status, stdout, _stderr = run_cli(["coding", "model-contract", "--model", "qwen4-35b-a3b"], output_json=False)
         self.assertEqual(status, 0)
