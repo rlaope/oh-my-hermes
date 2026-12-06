@@ -34,6 +34,28 @@ _TEMPORAL_QUERY_CUES = frozenset({"yesterday", "today", "recent", "recently", "a
 
 _TEMPORAL_QUERY_PHRASES = ("most recent", "right now", "as of now", "last week", "last month", "up to date")
 
+# Korean / Japanese / Chinese unambiguous temporal query cues. Korean single-word
+# cues anchor at the start of a Hangul run so attached particles/endings match
+# ("최근에", "지난주에", "변경된") without mid-word collisions; Japanese and
+# Chinese cues match directly because those scripts do not separate words with spaces.
+_KOREAN_TEMPORAL_QUERY_CUES = (
+    "어제", "오늘", "최근", "지난주", "이번주", "방금", "아까",
+    "최신", "마지막", "변경된",
+)
+_KOREAN_TEMPORAL_QUERY_PHRASES = ("며칠 전", "얼마 전", "지난 주", "이번 주")
+_KOREAN_TEMPORAL_CUE_RE = re.compile(
+    r"(?:^|[^가-힣])(?:"
+    + "|".join(_KOREAN_TEMPORAL_QUERY_CUES)
+    + r"|언제(?![나든])|바뀐(?!다))"
+)
+_CJK_TEMPORAL_QUERY_CUES = (
+    # Japanese
+    "昨日", "今日", "最近", "先週", "今週", "最新", "変更された",
+    # Chinese
+    "昨天", "今天", "上周", "本周", "什么时候", "刚才",
+)
+_JAPANESE_ITSU_RE = re.compile(r"(?<![こあそどいおもつ落追思])いつ(?![もでかまつくけ])")
+
 _AGE_TIER_BOUNDS_DAYS = (30, 180)
 
 _AGE_TIER_WEIGHTS = (1.0, 0.5, 0.25)
@@ -291,35 +313,35 @@ def _usage_bucket(times_recalled: int) -> int:
 def _recall_query_intent(query: str) -> str:
     """Return "temporal" for an unambiguous time cue, else "default".
 
-    Token cues use the recall tokenizer, so matching is exact token overlap,
-    never substring guessing ("nowhere" and "knownHosts" stay default).
-    Known limitation: hyphenated compounds tokenize whole ("recently-requested"),
-    so a cue inside one does not fire. Phrase cues match on whitespace-
-    normalized lowercase text.
+    English token cues use the recall tokenizer, so matching is exact token
+    overlap, never substring guessing ("nowhere" and "knownHosts" stay default).
+    English phrase cues match on whitespace-normalized lowercase text.
+    Korean, Japanese, and Chinese temporal cues match on NFC-normalized text
+    with Hangul run-start guards for Korean and non-demonstrative guards for
+    Japanese ``いつ``.
     """
     if not query.strip():
         return "default"
     if _memory_tokens(query) & _TEMPORAL_QUERY_CUES:
         return "temporal"
-    normalized = f" {' '.join(query.lower().split())} "
-    return "temporal" if any(f" {phrase} " in normalized for phrase in _TEMPORAL_QUERY_PHRASES) else "default"
+    nfc = unicodedata.normalize("NFC", query)
+    normalized = f" {' '.join(nfc.lower().split())} "
+    if any(f" {phrase} " in normalized for phrase in _TEMPORAL_QUERY_PHRASES):
+        return "temporal"
+    if _KOREAN_TEMPORAL_CUE_RE.search(nfc):
+        return "temporal"
+    if any(phrase in normalized for phrase in _KOREAN_TEMPORAL_QUERY_PHRASES):
+        return "temporal"
+    if any(cue in nfc for cue in _CJK_TEMPORAL_QUERY_CUES) or _JAPANESE_ITSU_RE.search(nfc):
+        return "temporal"
+    return "default"
 
 def _resolve_query_intent(query: str, supplied: str | None) -> str:
-    """The caller's stated intent when there is one, else the English cues.
+    """The caller's stated intent when there is one, else the cue detector.
 
-    The cue table is English-only and stays that way. Per the routing-language
-    policy (`tests/test_routing_language_policy.py`, `src/routing/input_language.py`)
-    per-language trigger tables do not scale to a global product, and non-English
-    intent resolution belongs to model selection over supplied candidates rather
-    than to more tokens. Measured before this existed: every Korean and Japanese
-    phrasing of "recently" -- `어제 뭐 정했지`, `최근 배포 결정`, `3일 전에 정한 거`,
-    `最近の変更` -- resolved to `default`, so recency weighting never engaged for
-    them while `recent changes` got it.
-
-    Adding those words to the table would have fixed five languages and left the
-    rest, which is the habit the policy exists to stop. So the caller states it
-    instead: Hermes read the message and already knows whether the user asked
-    for the latest, in any language, and now has somewhere to say so.
+    The caller can always state ``temporal`` or ``default`` explicitly (e.g.
+    for languages beyond the built-in English/CJK cue set, or to override a
+    cue when recency is not the point).
 
     An unrecognized value is refused rather than ignored. A caller that
     misspells its intent should learn that, not silently get the default.
@@ -752,9 +774,28 @@ _POINT_IN_TIME_CUES = (
     re.compile(r"\bin v\d+\.\d+(?:\.\d+)*\b", re.IGNORECASE),
     re.compile(r"(?<![\w.])v\d+\.\d+(?:\.\d+)* (?:added|adds|removed|removes|introduced|introduces|ships|shipped)\b", re.IGNORECASE),
     re.compile(r"^[\w.-]+ v\d+\.\d+(?:\.\d+)*:", re.IGNORECASE),
+    # Korean point-in-time snapshot cues: exclude bare "현재" (same discipline
+    # as English excluding bare "current"); require snapshot qualifiers or
+    # date/version/time-anchored "기준으로".
+    re.compile(r"(?:^|[^가-힣])(?:현재\s*(?:상태|시점|기준|버전|설정)|지금\s*기준|오늘\s*기준)"),
+    re.compile(
+        r"(?:\d{4}(?:-\d{2}-\d{2}|년(?:\s*\d{1,2}월(?:\s*\d{1,2}일)?)?)|\d{1,2}월(?:\s*\d{1,2}일)?|v\d+\.\d+(?:\.\d+)*|지금|오늘|현재|현\s*시점|이\s*시점|이번\s*주|이번\s*달)\s*기준으로",
+        re.IGNORECASE,
+    ),
+    # Japanese point-in-time snapshot cues: exclude bare "現在"; require
+    # "現時点", qualified "現在(時点|の(状態|バージョン|設定))", or
+    # time/version-anchored "時点(で|の)".
+    re.compile(r"(?:現時点|現在(?:時点|の(?:状態|バージョン|設定)))"),
+    re.compile(
+        r"(?:\d{4}[年/-]\d{1,2}(?:[月/-]\d{1,2}日?)?|\d{1,2}月(?:\d{1,2}日)?|v\d+\.\d+(?:\.\d+)*|この|現|今)\s*時点(?:で|の|$|[\s、。,:])",
+        re.IGNORECASE,
+    ),
+    # Chinese point-in-time snapshot cues ("目前", "截至", "当前状态").
+    re.compile(r"(?:目前|截至|当前状态)"),
 )
 _CONSTRAINT_WORDS = re.compile(
-    r"\b(?:requires?|required|minimum|at least|or newer|or later|pin|pinned|must|never|stay|frozen|compatible|below|above|prefers?)\b",
+    r"\b(?:requires?|required|minimum|at least|or newer|or later|pin|pinned|must|never|stay|frozen|compatible|below|above|prefers?)\b"
+    r"|(?:반드시|필수|절대|고정한다|선호한다|必須|固定する|必须|严禁)",
     re.IGNORECASE,
 )
 # Statements of what is or was decided: three of the owner's eight snapshots
@@ -764,10 +805,11 @@ _POINT_IN_TIME_RECORD_TYPES = ("fact", "episode", "decision")
 
 def point_in_time_cue(summary: str, record_type: str) -> bool:
     """Whether a capture states a point-in-time state that a later save should replace."""
+    normalized = unicodedata.normalize("NFC", str(summary or ""))
     return (
         record_type in _POINT_IN_TIME_RECORD_TYPES
-        and not _CONSTRAINT_WORDS.search(summary)
-        and any(pattern.search(summary) for pattern in _POINT_IN_TIME_CUES)
+        and not _CONSTRAINT_WORDS.search(normalized)
+        and any(pattern.search(normalized) for pattern in _POINT_IN_TIME_CUES)
     )
 
 def memory_summary_terms(summary: str) -> frozenset[str]:
