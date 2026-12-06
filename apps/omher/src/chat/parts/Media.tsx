@@ -15,31 +15,102 @@ type Loaded =
   | { state: "error" }
   | { state: "ready"; file: MediaFile; url: string | null };
 
-/** Reads one file through `media.read`: bytes as a blob URL for images, video and audio; name and size
- * only for a file card. The blob URL is dropped when the tile goes away. A new `nonce` (the error row's Retry)
- * reads it again. */
+type Read = (bot: string, path: string, info?: boolean) => Promise<MediaFile>;
+type Got = { file: MediaFile; url: string | null };
+
+/** Files already read, by bot + path + info: a tile that mounts again (the chat re-opened, a thread switched, a long
+ *  history scrolled) shows its picture at once instead of asking the bridge for the bytes again. The newest
+ *  MEDIA_KEEP stay; an older one's blob URL is dropped. A failed read is not kept, so Retry reads again. */
+const MEDIA_KEEP = 48;
+const pending = new Map<string, Promise<Got>>();
+const done = new Map<string, Got>();
+const shown = new Map<string, number>(); // tiles on screen per key: their blob URL is never dropped under them
+const keyOf = (bot: string, path: string, info: boolean) => `${bot}\u0000${path}\u0000${info ? 1 : 0}`;
+
+export function loadMedia(read: Read, bot: string, path: string, info: boolean): Promise<Got> {
+  const key = keyOf(bot, path, info);
+  const hit = done.get(key);
+  if (hit) {
+    done.delete(key); // newest last
+    done.set(key, hit);
+    return Promise.resolve(hit);
+  }
+  const inflight = pending.get(key);
+  if (inflight) return inflight; // two tiles of the same file (a grid, the chat and a thread) share one read
+  const p = read(bot, path, info)
+    .then(async (file): Promise<Got> => {
+      let url: string | null = null;
+      if (file.data_base64 && !file.too_big) {
+        const blob = await (await fetch(`data:${file.mime};base64,${file.data_base64}`)).blob();
+        url = URL.createObjectURL(blob);
+      }
+      const got = { file: { ...file, data_base64: undefined }, url };
+      done.set(key, got);
+      trimMedia();
+      return got;
+    })
+    .finally(() => pending.delete(key));
+  pending.set(key, p);
+  return p;
+}
+
+function trimMedia(): void {
+  for (const [old, v] of done) {
+    if (done.size <= MEDIA_KEEP) break;
+    if (shown.get(old)) continue;
+    done.delete(old);
+    if (v.url) URL.revokeObjectURL(v.url);
+  }
+}
+
+/** A tile showing the file (`on`) or gone: a file nobody shows can be dropped once more than MEDIA_KEEP are kept. */
+export function showMedia(bot: string, path: string, info: boolean, on: boolean): void {
+  const key = keyOf(bot, path, info);
+  const n = (shown.get(key) ?? 0) + (on ? 1 : -1);
+  if (n > 0) shown.set(key, n);
+  else shown.delete(key);
+  if (!on) trimMedia();
+}
+
+/** A file already read, or nothing (the first frame of a tile that mounts again). */
+export const loadedMedia = (bot: string, path: string, info: boolean): Got | undefined => done.get(keyOf(bot, path, info));
+
+/** For tests: forget every file read. */
+export function forgetMedia(): void {
+  for (const v of done.values()) if (v.url) URL.revokeObjectURL(v.url);
+  done.clear();
+  pending.clear();
+  shown.clear();
+}
+
+/** Reads one file through `media.read` (once: see loadMedia): bytes as a blob URL for images, video and audio; name
+ *  and size only for a file card. A new `nonce` (the error row's Retry) reads it again. */
 function useMedia(bot: string, path: string, kind: MediaKind, nonce = 0): Loaded {
   const { readMedia } = useStore();
-  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const info = kind === "file";
+  const [loaded, setLoaded] = useState<Loaded>(() => {
+    const got = loadedMedia(bot, path, info);
+    return got ? { state: "ready", ...got } : { state: "loading" };
+  });
+  useEffect(() => {
+    showMedia(bot, path, info, true);
+    return () => showMedia(bot, path, info, false);
+  }, [bot, path, info]);
   useEffect(() => {
     let alive = true;
-    let url: string | null = null;
+    const got = loadedMedia(bot, path, info);
+    if (got) {
+      setLoaded((l) => (l.state === "ready" && l.url === got.url && l.file === got.file ? l : { state: "ready", ...got }));
+      return;
+    }
     setLoaded({ state: "loading" });
-    readMedia(bot, path, kind === "file")
-      .then(async (file) => {
-        if (file.data_base64 && !file.too_big) {
-          const blob = await (await fetch(`data:${file.mime};base64,${file.data_base64}`)).blob();
-          url = URL.createObjectURL(blob);
-        }
-        if (alive) setLoaded({ state: "ready", file, url });
-        else if (url) URL.revokeObjectURL(url);
-      })
+    loadMedia(readMedia, bot, path, info)
+      .then((g) => alive && setLoaded({ state: "ready", ...g }))
       .catch(() => alive && setLoaded({ state: "error" }));
     return () => {
       alive = false;
-      if (url) URL.revokeObjectURL(url);
     };
-  }, [bot, path, kind, readMedia, nonce]);
+  }, [bot, path, info, readMedia, nonce]);
   return loaded;
 }
 
@@ -96,8 +167,36 @@ async function openFile(path: string, reveal: boolean): Promise<void> {
 /** Whether a picture or video the bot sent gets its actions row: in the desktop app, for a file on this computer. */
 export const showsActions = (file: MediaFile, desktop: boolean = canOpenFiles()): boolean => desktop && !file.remote && !remoteOnly();
 
-/** The row under a picture or a video the bot sent, as Codex shows a file it made: name, size, Open, Show in Finder
- *  and Copy path. */
+const OpenIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" />
+  </svg>
+);
+const FolderIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4.2l2 2.2H19A1.5 1.5 0 0 1 20.5 9.2v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />
+  </svg>
+);
+
+/** Open and Show in Finder as quiet icon buttons (their words in the tooltip and for a screen reader). */
+function FileActs({ path, reveal, copy }: { path: string; reveal: boolean; copy?: boolean }) {
+  return (
+    <span className="media-acts">
+      <button type="button" className="media-act" data-testid="media-open" aria-label={t("md.open")} title={t("md.open")} onClick={() => void openFile(path, false)}>
+        <OpenIcon />
+      </button>
+      {reveal && (
+        <button type="button" className="media-act" data-testid="media-reveal" aria-label={revealLabel()} title={revealLabel()} onClick={() => void openFile(path, true)}>
+          <FolderIcon />
+        </button>
+      )}
+      {copy && <CopyButton className="media-copy" testId="media-copy" text={() => path} />}
+    </span>
+  );
+}
+
+/** The row under a picture or a video the bot sent: name and size, then Open, Show in Finder and Copy path as quiet
+ *  icons. One short line, so a few pictures in a row read as pictures, not as rows of buttons. */
 export function MediaActions({ file }: { file: MediaFile }) {
   return (
     <div className="media-meta" data-testid="media-actions" title={file.path}>
@@ -107,15 +206,7 @@ export function MediaActions({ file }: { file: MediaFile }) {
       <span className="media-size" data-testid="media-file-size">
         {fileSize(file.size)}
       </span>
-      <span className="media-acts">
-        <button type="button" data-testid="media-open" onClick={() => void openFile(file.path, false)}>
-          {t("md.open")}
-        </button>
-        <button type="button" data-testid="media-reveal" onClick={() => void openFile(file.path, true)}>
-          {revealLabel()}
-        </button>
-        <CopyButton className="media-copy" testId="media-copy" text={() => file.path} />
-      </span>
+      <FileActs path={file.path} reveal copy />
     </div>
   );
 }
@@ -198,16 +289,7 @@ function FileCard({ file }: { file: MediaFile }) {
   if (file.remote || remoteOnly()) return <FileRow name={file.name} size={file.size} title={t("peer.fileThere")} testId="media-file" />;
   return (
     <FileRow name={file.name} size={file.size} title={file.path} testId="media-file">
-      <span className="media-acts">
-        <button type="button" data-testid="media-open" onClick={() => void openMedia(file.path).catch(() => {})}>
-          {t("md.open")}
-        </button>
-        {canOpenFiles() && (
-          <button type="button" data-testid="media-reveal" onClick={() => void openMedia(file.path, true).catch(() => {})}>
-            {revealLabel()}
-          </button>
-        )}
-      </span>
+      <FileActs path={file.path} reveal={canOpenFiles()} />
     </FileRow>
   );
 }
