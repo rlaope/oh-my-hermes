@@ -75,6 +75,7 @@ from omh.plugin_bundle.omh.memory_dreaming import (
 from omh.plugin_bundle.omh.memory_eviction import build_eviction_plan, eviction_plan_summary
 from omh.plugin_bundle.omh.memory_provider import (
     CONSOLIDATION_RENDER_BUDGET_CHARS,
+    DEFAULT_RECALL_GLYPH,
     PROVIDER_LABEL,
     PROVIDER_NAME,
     OmhMemoryProvider,
@@ -3082,9 +3083,27 @@ class RecallIndicatorTests(unittest.TestCase):
         return provider
 
     def test_the_status_matches_the_hermes_contract_field_for_field(self) -> None:
+        # Upstream Hermes `agent.memory_provider.RecallStatus` defaults `glyph` to "🧠";
+        # OMH's `recall_status()` explicitly overrides it with `DEFAULT_RECALL_GLYPH` ("◫").
         status = RecallStatus(provider_label="OMH", count=2)
         self.assertEqual((status.provider_label, status.count, status.glyph), ("OMH", 2, "🧠"))
+        self.assertEqual(DEFAULT_RECALL_GLYPH, "◫")
         self.assertEqual(PROVIDER_LABEL, "OMH")
+
+    def test_recall_status_passes_configured_glyph_explicitly(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hermes = root / ".hermes"
+            hermes.mkdir(parents=True)
+            (hermes / "config.yaml").write_text(
+                "plugins:\n  entries:\n    omh:\n      settings:\n        recall_glyph_cli: '◈'\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes.")))
+            provider = self._provider(root)
+            provider.prefetch("hello")
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph="◈"))
 
     def test_nothing_served_means_no_indicator(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3105,7 +3124,7 @@ class RecallIndicatorTests(unittest.TestCase):
             # The query is what Hermes passes for the CURRENT message; the
             # record is counted when that message reaches it.
             provider.prefetch("why do tests need PYTHONPATH")
-            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=2))
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=2, glyph=DEFAULT_RECALL_GLYPH))
 
             # A reference block reaches the pack as a label only, which is
             # content without a discrete count -- Hermes renders that generically.
@@ -3118,7 +3137,7 @@ class RecallIndicatorTests(unittest.TestCase):
             )
             provider.queue_prefetch("")
             provider.prefetch("hello")
-            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=0))
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=0, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_stale_count_is_never_reported(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3175,7 +3194,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             pack = provider.prefetch("next turn")
             # The same brief is not served a second time in this session.
             self.assertNotIn("<memory_consolidation", pack)
-            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
             # A fresh brief beside the memory is served and still not counted.
             brief_path = consolidation_path(root / ".omh", root / ".hermes")
             fresh = json.loads(brief_path.read_text(encoding="utf-8"))
@@ -3188,7 +3207,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             self.assertIn("<memory_consolidation", pack)
             self.assertIn("ships tools", pack)
             # The brief never counts: only the changed block does.
-            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_new_conversation_is_served_a_still_due_brief_but_a_rebind_is_not(self) -> None:
         with TemporaryDirectory() as tmp:

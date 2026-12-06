@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,10 +32,16 @@ from ..plugin_bundle.omh.memory_dreaming import read_dreaming_mode_setting, read
 from ..plugin_bundle.omh.memory_principals import parse_principal_context
 from ..plugin_bundle.omh.memory_provider import OmhMemoryProvider
 from ..plugin_bundle.omh.memory_recall_settings import (
+    DEFAULT_RECALL_GLYPH,
+    RECALL_GLYPH_SURFACES,
     RECALL_LINE_SETTING,
     RECALL_MODE_SETTING,
+    normalize_recall_glyph_platform,
+    read_recall_glyph_setting,
     read_recall_line_setting,
     read_recall_mode_setting,
+    recall_glyph_setting_name,
+    validate_recall_glyph,
 )
 from ..plugin_bundle.omh.project_identity import mint_explicit_project_identity, project_identity_root, require_project_identity, resolve_project_identity
 from ..plugin_bundle.omh.memory_records import prefetch_required_scope_kinds, prefetch_scope_allowlist
@@ -1020,6 +1028,166 @@ def cmd_memory_export_wiki(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
+
+
+def _recall_icon_assets() -> dict[str, Path]:
+    """Locate the master open-book SVG and 128x128 PNG icon files (packaged or repo checkout)."""
+    here = Path(__file__).resolve()
+    candidates = (
+        here.parents[1] / "assets",          # installed wheel: site-packages/omh/assets
+        here.parents[1] / "omh" / "assets",  # source checkout: src/omh/assets
+        here.parents[2] / "assets",          # repo root: assets/
+    )
+    resolved: dict[str, Path] = {}
+    for key, filename in (("svg", "omh-memory-book.svg"), ("png", "omh-memory-book.png")):
+        for directory in candidates:
+            candidate = directory / filename
+            if candidate.is_file():
+                resolved[key] = candidate
+                break
+        else:
+            raise OmhError(f"OMH memory book icon asset is missing: {filename}")
+    return resolved
+
+
+def _write_bytes_no_symlink(dest: Path, data: bytes) -> None:
+    """Atomically write `data` to `dest`, refusing symlinks and directories."""
+    if dest.is_symlink():
+        raise OmhError(f"refusing to write through symlink: {dest}")
+    if dest.exists() and dest.is_dir():
+        raise OmhError(f"refusing to overwrite directory: {dest}")
+    tmp_path = dest.parent / f".{dest.name}.omh-tmp-{os.getpid()}-{secrets.token_hex(6)}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(str(tmp_path), flags, 0o644)
+    replaced = False
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+        if dest.is_symlink():
+            raise OmhError(f"refusing to write through symlink: {dest}")
+        os.replace(tmp_path, dest)
+        replaced = True
+    finally:
+        if not replaced and (tmp_path.exists() or tmp_path.is_symlink()):
+            tmp_path.unlink(missing_ok=True)
+
+
+def _validate_export_dir(raw_dir: str) -> Path:
+    if not isinstance(raw_dir, str) or "\x00" in raw_dir or not raw_dir.strip():
+        raise OmhError("--export-icon requires a non-empty directory path without NUL bytes")
+    try:
+        target_dir = Path(raw_dir.strip()).expanduser()
+    except (OSError, ValueError) as exc:
+        raise OmhError(f"invalid --export-icon path: {exc}") from exc
+    if target_dir.is_symlink():
+        raise OmhError(f"refusing to export icon assets through symlink directory: {target_dir}")
+    if target_dir.exists() and not target_dir.is_dir():
+        raise OmhError(f"--export-icon target is not a directory: {target_dir}")
+    for filename in ("omh-memory-book.svg", "omh-memory-book.png"):
+        dest = target_dir / filename
+        if dest.is_symlink():
+            raise OmhError(f"refusing to overwrite symlink: {dest}")
+        if dest.exists() and dest.is_dir():
+            raise OmhError(f"refusing to overwrite directory: {dest}")
+    return target_dir
+
+
+def cmd_memory_recall_glyph(args: argparse.Namespace) -> int:
+    """Show or set the recall glyph per surface, or export the open-book icon assets."""
+    paths = _paths(args)
+    path = paths.hermes_config_path
+    raw_platform = getattr(args, "platform", "default")
+    platform = normalize_recall_glyph_platform(raw_platform)
+    if not platform:
+        raise OmhError(f"invalid platform name: {raw_platform!r}")
+    setting_name = recall_glyph_setting_name(platform)
+    wanted_raw = getattr(args, "glyph_value", None)
+    wanted: str | None = None
+    if wanted_raw is not None:
+        try:
+            wanted = validate_recall_glyph(wanted_raw)
+        except ValueError as exc:
+            raise OmhError(str(exc)) from exc
+
+    export_dir_raw = getattr(args, "export_icon", None)
+    target_dir = _validate_export_dir(export_dir_raw) if export_dir_raw is not None else None
+
+    change = None
+    if wanted is not None:
+        try:
+            change = update_config(
+                path,
+                lambda text: set_plugin_setting(text, setting_name, wanted),
+                omh_home=paths.omh_home,
+                dry_run=bool(args.dry_run),
+            )
+        except OSError as exc:
+            raise OmhError(str(exc)) from exc
+
+    assets = _recall_icon_assets()
+    surface_keys = list(RECALL_GLYPH_SURFACES)
+    if platform not in surface_keys:
+        surface_keys.append(platform)
+    surfaces = {
+        surface: read_recall_glyph_setting(paths.hermes_home, "" if surface == "default" else surface)
+        for surface in surface_keys
+    }
+    selected = surfaces[platform]
+    value = selected["value"]
+    refused = wanted is not None and value != wanted and not (args.dry_run and change is not None and change.changed)
+
+    exported: dict[str, str] | None = None
+    upload_instructions: dict[str, str] | None = None
+    if target_dir is not None and not refused:
+        svg_dest = target_dir / "omh-memory-book.svg"
+        png_dest = target_dir / "omh-memory-book.png"
+        if not args.dry_run:
+            try:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                if target_dir.is_symlink():
+                    raise OmhError(f"refusing to export icon assets through symlink directory: {target_dir}")
+                _write_bytes_no_symlink(svg_dest, assets["svg"].read_bytes())
+                _write_bytes_no_symlink(png_dest, assets["png"].read_bytes())
+            except (OSError, ValueError) as exc:
+                raise OmhError(str(exc)) from exc
+        exported = {"dir": str(target_dir), "svg": str(svg_dest), "png": str(png_dest)}
+        upload_instructions = {
+            "discord": (
+                "Upload omh-memory-book.png in Discord Developer Portal -> Application -> Emojis as `omh_book`, "
+                "then run: omh memory recall-glyph --platform discord --set '<:omh_book:EMOJI_ID>'"
+            ),
+            "slack": (
+                "Upload omh-memory-book.png in Slack -> Customize Workspace -> Emoji as `omh_book`, "
+                "then run: omh memory recall-glyph --platform slack --set ':omh_book:'"
+            ),
+        }
+
+    payload: dict[str, Any] = {
+        "schema_version": "omh_memory_recall_glyph/v1",
+        "default_glyph": DEFAULT_RECALL_GLYPH,
+        "platform": platform,
+        "setting": setting_name,
+        "value": value,
+        "surfaces": surfaces,
+        "assets": {"svg": str(assets["svg"]), "png": str(assets["png"])},
+        "requested": wanted,
+        "changed": bool(change.changed) if change is not None else False,
+        "refused": refused,
+        "reason": change.message if change is not None else ("exported icon assets" if exported else "status only"),
+        "dry_run": bool(args.dry_run),
+        "config_path": str(path),
+        "next_action": "Applies from the next turn; no restart is needed.",
+        "claim_boundary": (
+            "This reports and edits OMH recall glyph settings in this profile's config.yaml "
+            "and exports bundled open-book icon assets. It is not evidence that Hermes ran a turn under them."
+        ),
+    }
+    if exported is not None:
+        payload["exported"] = exported
+        payload["upload_instructions"] = upload_instructions
+    _print_json(payload)
+    return 1 if refused else 0
 
 
 def _cmd_memory_recall_setting(args: argparse.Namespace, name: str, read_setting) -> int:

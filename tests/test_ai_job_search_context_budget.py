@@ -301,7 +301,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 496 -> 341: the lane line drops its sample of member names, which did not load.
         self.assertEqual(len(sections['Workflow Lane']), 341)
         # 1130 -> 1406: the one reply line takes back the turn-ending rule.
-        self.assertEqual(len(sections['Runtime Evidence']), 1406)
+        # 1406 -> 1180: the tail drops its second skill-common-rail pointer; the
+        # Workflow Lane line already names the rail (measured).
+        self.assertEqual(len(sections['Runtime Evidence']), 1180)
         self.assertLessEqual(len(feature[0].content.encode()), 5735)
         legacy_templates = [t for t in templates if t.name != FEATURE]
         legacy_hashes = {}
@@ -615,7 +617,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 04d155fc...7362. Re-derived from the producer.
         # dag-ulw's handed-back wait (the `PARKED:` settle step) and its call grouping line move dag-ulw's body
         # alone; the body before them reproduces 2fc7ddea...17f1. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), 'fcde1164c996837dfe594a39c7cc4a66097587139b289e8ec2e61f15b9359da8')
+        # Then the family-rail split: every generated tail loses its second rail pointer, and
+        # the operator-surface bodies point at `skill-rail-operator-surface.md` for their
+        # shared quality bar; 134 bodies move. Main's
+        # producer gives the previous pin fcde1164c996837dfe594a39c7cc4a66097587139b289e8ec2e61f15b9359da8.
+        self.assertEqual(_digest(legacy_hashes), '5d3ad62b9b12989e0e08c5357386ba754ec251613342da4ae3f3e959b242d48d')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -646,7 +652,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # `Do Not Use When` defaults (-879).
         # 92654 -> 92996: merged with the bot-template branch, bot-template's Workflow Lane rail adds 342;
         # dropping only that body reproduces 92654.
-        self.assertEqual(legacy['repeated']['bytes'], 92996)
+        # 92996 -> 87572: the family-rail split drops the second skill-common-rail pointer from every
+        # Runtime Evidence tail and the three shared operator-surface quality-bar lines; measured.
+        self.assertEqual(legacy['repeated']['bytes'], 87572)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

@@ -5,8 +5,7 @@ import logo from "../assets/omher-mark.png";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { slots } from "../features";
 import { CalendarIcon, GearIcon, GridIcon, IconButton, PlugIcon, PlusIcon, SearchIcon } from "../ui";
-import { BotRow, threadsLatest } from "./BotRow";
-import { threadKey } from "../threads/types";
+import { BotRow } from "./BotRow";
 import { useRowDrag } from "./useRowDrag";
 import { AttachCard } from "../peers/AttachCard";
 import { Usage } from "./Usage";
@@ -183,7 +182,6 @@ export function Sidebar() {
               }}
               drag={drag.row(b.name)}
               groupId={hasThreads ? groupId : undefined}
-              latest={hasThreads ? threadsLatest(s.threads[b.name]!, (th) => s.chats[threadKey(b.name, th)]) : null}
               platforms={s.platforms}
               menu={{
                 onNewThread: onNew,

@@ -139,7 +139,10 @@ class SkillContextCostTests(unittest.TestCase):
         # Do-Not-Use lines, and verbose I/O lists to references/full-contract.md (web-research
         # 12,369 -> 10,885 pre-search baseline; source-finder 9,651 -> 7,869 pre-search baseline;
         # research stays non-PD engine). The search-guidance increment stays <= 320 bytes on all three.
-        baseline = {'research': 20_862, 'web-research': 10_885, 'source-finder': 7_869}
+        # Each baseline -226: the common Runtime Evidence tail drops its second
+        # skill-common-rail pointer; the Workflow Lane line already names the rail
+        # (measured base vs HEAD bodies, not search guidance).
+        baseline = {'research': 20_636, 'web-research': 10_659, 'source-finder': 7_643}
         for name, before in baseline.items():
             record = skill_record(name)
             body = record.body().content

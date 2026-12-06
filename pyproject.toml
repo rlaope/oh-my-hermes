@@ -108,7 +108,7 @@ packages = [
 [tool.setuptools.package-data]
 # `git archive` (and so every GitHub archive) writes the commit into this
 # file through `.gitattributes` export-subst; `omh --version` reads it.
-"omh" = ["_archive_commit.txt"]
+"omh" = ["_archive_commit.txt", "assets/omh-memory-book.svg", "assets/omh-memory-book.png"]
 "omh.workflows.repro_audit" = ["data/contract.json"]
 # Closed optional companion data, not packages/imported production modules.
 "omh.skills" = [

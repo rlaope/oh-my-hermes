@@ -1571,6 +1571,22 @@ _CODING_INTENT_BY_SKILL.update(
 )
 
 
+# The operator-surface family: every skill built by `_feature_surface_skill`
+# carries these quality-bar lines and this safety rule. The Hermes body renders
+# them once in `omh-routing/references/skill-rail-operator-surface.md` and keeps
+# a one-line pointer; the definition (capability rows, portable projection,
+# full contract) still holds them verbatim.
+OPERATOR_SURFACE_QUALITY_BAR = (
+    "Name the user-facing workflow objective, required context, next action, and stop condition.",
+    "Separate prepared guidance from observed platform, runtime, connector, file, memory, or delivery evidence.",
+    "Expose missing tools, credentials, targets, or observations as user-visible gaps.",
+)
+OPERATOR_SURFACE_SAFETY_RULE = (
+    "Do not claim connector, gateway, runtime, file generation, memory mutation, or host automation evidence "
+    "from prepared guidance."
+)
+
+
 def _feature_surface_skill(
     name: str,
     description: str,
@@ -1625,14 +1641,12 @@ def _feature_surface_skill(
         or (f"{name}/v1 metadata-only runtime or wrapper card when recorded",),
         safety_rules=(
             boundary,
-            "Do not claim connector, gateway, runtime, file generation, memory mutation, or host automation evidence from prepared guidance.",
+            OPERATOR_SURFACE_SAFETY_RULE,
             *extra_safety_rules,
         ),
         quality_tier="workflow-surface-gated",
         quality_bar=(
-            "Name the user-facing workflow objective, required context, next action, and stop condition.",
-            "Separate prepared guidance from observed platform, runtime, connector, file, memory, or delivery evidence.",
-            "Expose missing tools, credentials, targets, or observations as user-visible gaps.",
+            *OPERATOR_SURFACE_QUALITY_BAR,
             *extra_quality_bar,
         ),
         why_this_exists=why_this_exists
