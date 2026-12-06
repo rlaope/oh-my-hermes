@@ -83,8 +83,20 @@ class CjkTemporalQueryIntentTests(unittest.TestCase):
             "현재 배포 상태 어때",
             "배포 방식 알려줘",
             "데이터베이스 백업 규칙",
+            "언제나 main에서 배포한다",
+            "언제든 롤백할 수 있다",
+            "언제든지 재실행 가능",
+            "설정이 바뀐다",
+            "요구사항이 바뀐다면 어떻게 해",
             "デプロイ手順を教えて",
             "こいつの設定はどこ",
+            "いつも通りデプロイする",
+            "いつでも実行できる",
+            "いつかリファクタしたい",
+            "いつまで待つのか",
+            "おもいつくアイデア",
+            "思いつく限り挙げて",
+            "言いつつ進める",
             "数据库备份规范",
             "缓存失效策略",
         ):
@@ -142,19 +154,24 @@ class CjkTemporalQueryIntentTests(unittest.TestCase):
 class CjkPointInTimeSnapshotCueTests(unittest.TestCase):
     def test_cjk_point_in_time_snapshot_phrasings_match(self) -> None:
         for summary, record_type in (
-            # Korean
-            ("현재 프로덕션 DB는 Postgres 16을 사용한다.", "fact"),
+            # Korean (qualified snapshot phrasings, never bare 현재)
             ("현재 상태는 베타 테스트 단계이다.", "fact"),
             ("현재 시점에서 배포는 수동 승인으로 진행한다.", "decision"),
+            ("현재 기준 배포 브랜치는 main이다.", "fact"),
+            ("현재 버전은 v0.1.7이다.", "fact"),
+            ("현재 설정은 Redis 7을 사용한다.", "fact"),
             ("지금 기준 배포 브랜치는 release-v2이다.", "fact"),
             ("오늘 기준 팀은 Linear를 이슈 트래커로 쓴다.", "decision"),
             ("2026-10-30 기준으로 사이드바가 폴더 그룹핑을 지원한다.", "fact"),
             ("v0.2.0 기준으로 API 응답이 JSON으로 통일되었다.", "episode"),
-            # Japanese
-            ("現在デプロイ先はstaging環境を使用している。", "fact"),
+            # Japanese (qualified snapshot phrasings, never bare 現在)
             ("現時点ではv2 APIのみ公開されている。", "decision"),
+            ("現在の状態はベータテスト中。", "fact"),
+            ("現在のバージョンはv0.1.7。", "fact"),
+            ("現在の設定ではstaging環境を使用している。", "fact"),
+            ("現在時点でアクティブユーザーは500名。", "fact"),
             ("2026年10月時点でアクティブユーザーは500名。", "fact"),
-            ("v1.4時点でサイドバーにフォルダ機能が追加された。", "episode"),
+            ("v1.4時点の仕様ではサイドバーにフォルダ機能がある。", "episode"),
             # Chinese
             ("目前生产环境使用Redis 7作为缓存。", "fact"),
             ("截至2026年10月团队使用Linear管理需求。", "decision"),
@@ -166,19 +183,23 @@ class CjkPointInTimeSnapshotCueTests(unittest.TestCase):
     def test_ordinary_cjk_technical_facts_and_constraints_do_not_false_positive(self) -> None:
         for summary, record_type in (
             ("배포는 블루그린 방식으로 적용한다.", "fact"),
+            ("현재 디렉토리에서 pytest를 실행한다.", "fact"),
+            ("현재 작업 브랜치 이름을 로그에 남긴다.", "fact"),
             ("UTC 기준으로 타임스탬프를 저장한다.", "fact"),
             ("알파벳 기준으로 키를 정렬한다.", "fact"),
             ("2026-10-30 기준 nanran은 영어/한국어 병렬 보기만 지원한다", "fact"),
             ("현재 버전은 반드시 Python 3.11 이상이 필요하다.", "fact"),
-            ("현재 정책상 main 브랜치 직접 푸시는 절대 금지한다.", "decision"),
+            ("현재 시점에서 main 브랜치 직접 푸시는 절대 금지한다.", "decision"),
             ("사용자는 Python v3.12 를 선호한다", "fact"),
             ("デプロイはmainブランチから行う。", "fact"),
+            ("現在のディレクトリでテストを実行する。", "fact"),
+            ("現在時刻をUTCで記録する。", "fact"),
             ("開始時点でロックを取得する。", "fact"),
             ("現在はTLS 1.3が必須である。", "fact"),
             ("生产环境使用Postgres 16数据库。", "fact"),
             ("目前版本必须保持Node 20兼容。", "fact"),
             # Lessons and procedures never trigger snapshot cue.
-            ("현재 배포 체크리스트를 따른다.", "procedure"),
+            ("현재 상태 체크리스트를 따른다.", "procedure"),
             ("目前发布前执行全量测试。", "lesson"),
             ("現時点のビルド手順。", "procedure"),
         ):

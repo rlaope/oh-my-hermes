@@ -40,11 +40,13 @@ _TEMPORAL_QUERY_PHRASES = ("most recent", "right now", "as of now", "last week",
 # Chinese cues match directly because those scripts do not separate words with spaces.
 _KOREAN_TEMPORAL_QUERY_CUES = (
     "어제", "오늘", "최근", "지난주", "이번주", "방금", "아까",
-    "최신", "마지막", "언제", "바뀐", "변경된",
+    "최신", "마지막", "변경된",
 )
 _KOREAN_TEMPORAL_QUERY_PHRASES = ("며칠 전", "얼마 전", "지난 주", "이번 주")
 _KOREAN_TEMPORAL_CUE_RE = re.compile(
-    r"(?:^|[^가-힣])(?:" + "|".join(_KOREAN_TEMPORAL_QUERY_CUES) + r")"
+    r"(?:^|[^가-힣])(?:"
+    + "|".join(_KOREAN_TEMPORAL_QUERY_CUES)
+    + r"|언제(?![나든])|바뀐(?!다))"
 )
 _CJK_TEMPORAL_QUERY_CUES = (
     # Japanese
@@ -52,7 +54,7 @@ _CJK_TEMPORAL_QUERY_CUES = (
     # Chinese
     "昨天", "今天", "上周", "本周", "什么时候", "刚才",
 )
-_JAPANESE_ITSU_RE = re.compile(r"(?<![こあそど])いつ")
+_JAPANESE_ITSU_RE = re.compile(r"(?<![こあそどいおもつ落追思])いつ(?![もでかまつくけ])")
 
 _AGE_TIER_BOUNDS_DAYS = (30, 180)
 
@@ -772,18 +774,20 @@ _POINT_IN_TIME_CUES = (
     re.compile(r"\bin v\d+\.\d+(?:\.\d+)*\b", re.IGNORECASE),
     re.compile(r"(?<![\w.])v\d+\.\d+(?:\.\d+)* (?:added|adds|removed|removes|introduced|introduces|ships|shipped)\b", re.IGNORECASE),
     re.compile(r"^[\w.-]+ v\d+\.\d+(?:\.\d+)*:", re.IGNORECASE),
-    # Korean point-in-time snapshot cues ("현재", "현재 상태", "현재 시점",
-    # "지금 기준", "오늘 기준", and time/version-anchored "기준으로").
-    re.compile(r"(?:^|[^가-힣])(?:현재(?:\s*(?:상태|시점))?|지금\s*기준|오늘\s*기준)"),
+    # Korean point-in-time snapshot cues: exclude bare "현재" (same discipline
+    # as English excluding bare "current"); require snapshot qualifiers or
+    # date/version/time-anchored "기준으로".
+    re.compile(r"(?:^|[^가-힣])(?:현재\s*(?:상태|시점|기준|버전|설정)|지금\s*기준|오늘\s*기준)"),
     re.compile(
         r"(?:\d{4}(?:-\d{2}-\d{2}|년(?:\s*\d{1,2}월(?:\s*\d{1,2}일)?)?)|\d{1,2}월(?:\s*\d{1,2}일)?|v\d+\.\d+(?:\.\d+)*|지금|오늘|현재|현\s*시점|이\s*시점|이번\s*주|이번\s*달)\s*기준으로",
         re.IGNORECASE,
     ),
-    # Japanese point-in-time snapshot cues ("現在", "現時点", and
-    # time/version-anchored "時点").
-    re.compile(r"(?:現在|現時点)"),
+    # Japanese point-in-time snapshot cues: exclude bare "現在"; require
+    # "現時点", qualified "現在(時点|の(状態|バージョン|設定))", or
+    # time/version-anchored "時点(で|の)".
+    re.compile(r"(?:現時点|現在(?:時点|の(?:状態|バージョン|設定)))"),
     re.compile(
-        r"(?:\d{4}[年/-]\d{1,2}(?:[月/-]\d{1,2}日?)?|\d{1,2}月(?:\d{1,2}日)?|v\d+\.\d+(?:\.\d+)*|この|現|今)\s*時点",
+        r"(?:\d{4}[年/-]\d{1,2}(?:[月/-]\d{1,2}日?)?|\d{1,2}月(?:\d{1,2}日)?|v\d+\.\d+(?:\.\d+)*|この|現|今)\s*時点(?:で|の|$|[\s、。,:])",
         re.IGNORECASE,
     ),
     # Chinese point-in-time snapshot cues ("目前", "截至", "当前状态").

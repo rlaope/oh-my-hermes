@@ -283,6 +283,8 @@ class FlushHookTests(unittest.TestCase):
         self.assertIsNone(extract({}, {"prompt_tokens": 100, "context_window": 0}))
         self.assertIsNone(extract({"context_ratio": float("nan")}, {}))
         self.assertIsNone(extract({"context_ratio": True}, {}))
+        self.assertIsNone(extract({"context_ratio": 10**400}, {}))
+        self.assertIsNone(extract({}, {"context_tokens": 10**400, "max_context_tokens": 100_000}))
 
     def test_off_switch_never_forks(self) -> None:
         (self.home / "config.yaml").write_text(

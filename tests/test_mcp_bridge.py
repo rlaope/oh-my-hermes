@@ -5,6 +5,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -12,6 +13,7 @@ from _local_package import load_local_package
 from project_identity_fixture import seed_project_identity
 
 load_local_package()
+from omh.mcp import bridge as mcp_bridge
 from omh.mcp.bridge import (
     MEMORY_CAPTURE_CLAIM_BOUNDARY,
     MEMORY_READ_CLAIM_BOUNDARY,
@@ -21,6 +23,7 @@ from omh.mcp.bridge import (
 )
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh.memory_blocks import approve_memory_block, build_memory_block, write_memory_block
+from omh.plugin_bundle.omh.memory_principals import build_principal_context
 from omh.profiles.setup import write_setup_profile
 from omh.workflows.memory import (
     apply_memory_attention_change,
@@ -499,27 +502,28 @@ class McpMemoryToolsTests(unittest.TestCase):
             new_id = replaced["record_id"]
             self.assertNotEqual(new_id, old_id)
 
-            # Reading the new record with include_history=True includes the superseded revision.
+            # Reading the new record with matching repo_root and include_history=True includes the superseded revision.
             read_new = _call_mcp_tool(
                 paths,
                 "omh_memory_read",
-                {"record_id": new_id, "include_history": True},
+                {"record_id": new_id, "include_history": True, "repo_root": str(repo_root)},
             )
             self.assertFalse(read_new["result"]["isError"])
             read_payload = read_new["result"]["structuredContent"]["payload"]
             self.assertEqual(read_payload["mode"], "record")
             self.assertTrue(read_payload["found"])
+            self.assertTrue(read_payload["eligible"])
             self.assertEqual(read_payload["record"]["record_id"], new_id)
             self.assertEqual(read_payload["record"]["subject"], "sidebar-layout")
             self.assertEqual(read_payload["history_count"], 1)
             self.assertEqual(read_payload["history"][0]["record_id"], old_id)
             self.assertEqual(read_payload["claim_boundary"], MEMORY_READ_CLAIM_BOUNDARY)
 
-            # Reading the old record reports found=False, while include_history still shows it.
+            # Reading the old record with matching repo_root reports found=False, while include_history shows it.
             read_old = _call_mcp_tool(
                 paths,
                 "omh_memory_read",
-                {"record_id": old_id, "include_history": True},
+                {"record_id": old_id, "include_history": True, "repo_root": str(repo_root)},
             )["result"]["structuredContent"]["payload"]
             self.assertFalse(read_old["found"])
             self.assertEqual(read_old["history_count"], 1)
@@ -611,6 +615,218 @@ class McpMemoryToolsTests(unittest.TestCase):
 
             # Recall is strictly read-only: usage.json is never created by recall.
             self.assertFalse((paths.memory_dir / "usage.json").exists())
+
+    def test_memory_tools_fail_closed_across_repos_principals_tampering_and_credentials(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo_a = root / "repo-a"
+            repo_b = root / "repo-b"
+            repo_a.mkdir()
+            repo_b.mkdir()
+            seed_project_identity(repo_a, identity="prj:" + "a" * 64)
+            seed_project_identity(repo_b, identity="prj:" + "b" * 64)
+            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+            paths.hermes_home.mkdir(parents=True, exist_ok=True)
+            write_setup_profile(paths, memory_mode="auto-safe")
+
+            # Seed one record in repo A, one user-global record, and one principal-bound v3 record.
+            rec_a = _call_mcp_tool(
+                paths,
+                "omh_memory_capture",
+                {
+                    "summary": "Repo A uses CockroachDB in staging.",
+                    "record_type": "fact",
+                    "scope": "project",
+                    "repo_root": str(repo_a),
+                },
+            )["result"]["structuredContent"]["payload"]["record_id"]
+            rec_global = _call_mcp_tool(
+                paths,
+                "omh_memory_capture",
+                {
+                    "summary": "Global style prefers short commit subjects.",
+                    "record_type": "fact",
+                    "scope": "user-global",
+                },
+            )["result"]["structuredContent"]["payload"]["record_id"]
+            principal_ctx = build_principal_context(
+                paths.omh_home,
+                profile_ref="slack-default",
+                surface_ref="slack",
+                session_ref="sess-alice-1",
+                turn_ref="turn-1",
+                actor_kind="human",
+                host_identity="alice",
+                identity_evidence_refs=["slack:dm:alice"],
+            )
+            rec_v3 = capture_project_memory_candidate(
+                paths,
+                "Alice private credential-free preference for dark mode.",
+                record_type="fact",
+                scope_kind="user",
+                principal_context=principal_ctx,
+            )["record"]["record_id"]
+
+            # 1. omh_memory_recall without repo_root NEVER leaks project or v3 records (user-global only).
+            no_repo_recall = _call_mcp_tool(paths, "omh_memory_recall", {"query": ""})["result"]["structuredContent"]["payload"]
+            no_repo_ids = [item["record_id"] for item in no_repo_recall["items"]]
+            self.assertEqual(no_repo_ids, [rec_global])
+            self.assertNotIn(rec_a, no_repo_ids)
+            self.assertNotIn(rec_v3, no_repo_ids)
+
+            # 2. omh_memory_recall with repo_b NEVER returns repo_a records (nor v3 records).
+            repo_b_recall = _call_mcp_tool(
+                paths, "omh_memory_recall", {"query": "CockroachDB", "repo_root": str(repo_b)}
+            )["result"]["structuredContent"]["payload"]
+            repo_b_ids = [item["record_id"] for item in repo_b_recall["items"]]
+            self.assertNotIn(rec_a, repo_b_ids)
+            self.assertNotIn(rec_v3, repo_b_ids)
+            repo_b_proj_only = _call_mcp_tool(
+                paths, "omh_memory_recall", {"query": "CockroachDB", "scope": "project", "repo_root": str(repo_b)}
+            )["result"]["structuredContent"]["payload"]
+            self.assertEqual(repo_b_proj_only["items"], [])
+
+            # 3. Caller-supplied foreign scope cannot widen beyond resolved allowlist.
+            for bad_scope in ("project:repo:foreign-other", "channel:chan-999"):
+                with self.subTest(bad_scope=bad_scope):
+                    resp = _call_mcp_tool(
+                        paths,
+                        "omh_memory_recall",
+                        {"query": "", "scope": bad_scope, "repo_root": str(repo_b)},
+                    )
+                    self.assertTrue(resp["result"]["isError"])
+                    self.assertIn("outside the resolved allowlist", resp["result"]["structuredContent"]["error"])
+
+            # 4. omh_memory_recall respects recall_mode: off.
+            (paths.hermes_home / "config.yaml").write_text(
+                "plugins:\n  entries:\n    omh:\n      settings:\n        recall_mode: off\n",
+                encoding="utf-8",
+            )
+            recall_off = _call_mcp_tool(
+                paths, "omh_memory_recall", {"query": "", "repo_root": str(repo_a)}
+            )["result"]["structuredContent"]["payload"]
+            self.assertFalse(recall_off["enabled"])
+            self.assertEqual(recall_off["reason"], "recall_disabled")
+            self.assertEqual(recall_off["items"], [])
+            (paths.hermes_home / "config.yaml").unlink()
+
+            # 5. omh_memory_read enforces repo_root scope and principal_recall_decision.
+            read_no_repo = _call_mcp_tool(paths, "omh_memory_read", {"record_id": rec_a})["result"]["structuredContent"]["payload"]
+            self.assertFalse(read_no_repo["found"])
+            self.assertEqual(read_no_repo["reason"], "record_not_in_scope")
+            self.assertNotIn("CockroachDB", json.dumps(read_no_repo))
+
+            read_wrong_repo = _call_mcp_tool(
+                paths, "omh_memory_read", {"record_id": rec_a, "repo_root": str(repo_b)}
+            )["result"]["structuredContent"]["payload"]
+            self.assertFalse(read_wrong_repo["found"])
+            self.assertEqual(read_wrong_repo["reason"], "record_not_in_scope")
+            self.assertNotIn("CockroachDB", json.dumps(read_wrong_repo))
+
+            read_v3 = _call_mcp_tool(
+                paths, "omh_memory_read", {"record_id": rec_v3, "repo_root": str(repo_a)}
+            )["result"]["structuredContent"]["payload"]
+            self.assertFalse(read_v3["found"])
+            self.assertEqual(read_v3["reason"], "record_not_in_scope")
+            self.assertNotIn("Alice", json.dumps(read_v3))
+
+            # 6. Tampered/ineligible record withholds summary on omh_memory_read.
+            rec_a_path = paths.memory_dir / "records" / f"{rec_a}.json"
+            tampered = json.loads(rec_a_path.read_text(encoding="utf-8"))
+            tampered["summary"] = "TAMPERED_SECRET_PAYLOAD_SHOULD_NOT_LEAK"
+            rec_a_path.write_text(json.dumps(tampered, sort_keys=True), encoding="utf-8")
+            read_tampered = _call_mcp_tool(
+                paths, "omh_memory_read", {"record_id": rec_a, "repo_root": str(repo_a)}
+            )["result"]["structuredContent"]["payload"]
+            self.assertTrue(read_tampered["found"])
+            self.assertFalse(read_tampered["eligible"])
+            self.assertTrue(read_tampered["record"]["summary_withheld"])
+            self.assertNotIn("summary", read_tampered["record"])
+            self.assertNotIn("TAMPERED_SECRET_PAYLOAD_SHOULD_NOT_LEAK", json.dumps(read_tampered))
+
+            # 7. Cross-repo, cross-scope, and cross-principal `replaces` are blocked in omh_memory_capture.
+            rec_a_clean = _call_mcp_tool(
+                paths,
+                "omh_memory_capture",
+                {
+                    "summary": "Repo A uses Redis 7 for session cache.",
+                    "record_type": "fact",
+                    "scope": "project",
+                    "repo_root": str(repo_a),
+                },
+            )["result"]["structuredContent"]["payload"]["record_id"]
+
+            cross_repo_replace = _call_mcp_tool(
+                paths,
+                "omh_memory_capture",
+                {
+                    "summary": "Repo B trying to replace Repo A record.",
+                    "scope": "project",
+                    "replaces": rec_a_clean,
+                    "repo_root": str(repo_b),
+                },
+            )
+            self.assertTrue(cross_repo_replace["result"]["isError"])
+            self.assertIn("does not match capture scope", cross_repo_replace["result"]["structuredContent"]["error"])
+            self.assertTrue((paths.memory_dir / "records" / f"{rec_a_clean}.json").exists())
+
+            cross_scope_replace = _call_mcp_tool(
+                paths,
+                "omh_memory_capture",
+                {
+                    "summary": "User-global trying to replace Repo A record.",
+                    "scope": "user-global",
+                    "replaces": rec_a_clean,
+                    "repo_root": str(repo_a),
+                },
+            )
+            self.assertTrue(cross_scope_replace["result"]["isError"])
+
+            cross_principal_replace = _call_mcp_tool(
+                paths,
+                "omh_memory_capture",
+                {
+                    "summary": "Trying to replace Alice v3 record.",
+                    "scope": "user-global",
+                    "replaces": rec_v3,
+                },
+            )
+            self.assertTrue(cross_principal_replace["result"]["isError"])
+            self.assertIn("outside caller principal scope", cross_principal_replace["result"]["structuredContent"]["error"])
+
+            # 8. Credentials in record_id and replaces are rejected without echoing the secret.
+            for secret_ref in (AWS_ACCESS_KEY_ID, f"mem_{AWS_ACCESS_KEY_ID}"):
+                with self.subTest(secret_ref=secret_ref):
+                    cred_read = _call_mcp_tool(paths, "omh_memory_read", {"record_id": secret_ref})
+                    self.assertTrue(cred_read["result"]["isError"])
+                    self.assertEqual(cred_read["result"]["structuredContent"]["error"], "invalid record_id")
+                    self.assertNotIn(AWS_ACCESS_KEY_ID, json.dumps(cred_read))
+
+                    cred_replace = _call_mcp_tool(
+                        paths,
+                        "omh_memory_capture",
+                        {"summary": "Safe fact", "scope": "user-global", "replaces": secret_ref},
+                    )
+                    self.assertTrue(cred_replace["result"]["isError"])
+                    self.assertEqual(cred_replace["result"]["structuredContent"]["error"], "invalid replaces reference")
+                    self.assertNotIn(AWS_ACCESS_KEY_ID, json.dumps(cred_replace))
+
+            # 9. Path escape ValueError and repo_root OSError are sanitized without leaking raw paths.
+            with patch.object(
+                mcp_bridge,
+                "assert_under_memory_root",
+                side_effect=ValueError("memory write path escapes .omh/memory: /secret/internal/path"),
+            ):
+                escaped = _call_mcp_tool(paths, "omh_memory_read", {"record_id": rec_global})
+            self.assertTrue(escaped["result"]["isError"])
+            self.assertEqual(escaped["result"]["structuredContent"]["error"], "invalid memory path")
+            self.assertNotIn("/secret/internal/path", json.dumps(escaped))
+
+            with patch.object(Path, "resolve", side_effect=OSError("permission denied: /private/host/dir")):
+                bad_root = _call_mcp_tool(paths, "omh_memory_status", {"repo_root": str(repo_a)})
+            self.assertTrue(bad_root["result"]["isError"])
+            self.assertEqual(bad_root["result"]["structuredContent"]["error"], "invalid repo_root")
+            self.assertNotIn("/private/host/dir", json.dumps(bad_root))
 
     def test_memory_read_lists_and_reads_blocks_and_status_reports_counts(self) -> None:
         with TemporaryDirectory() as tmp:

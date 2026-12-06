@@ -120,7 +120,10 @@ _MAX_CONTEXT_RATIO = 1.5
 def _finite_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    numeric = float(value)
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
     return numeric if math.isfinite(numeric) else None
 
 
