@@ -7,8 +7,20 @@ import type { Key } from "../i18n";
 import type { Op } from "./protocol";
 import type { ThreadOps } from "../threads/types";
 
-/** Every op name the page sends: the protocol's, the threads lane's, and the node-session read's. */
-export type PageOp = Op | keyof ThreadOps | "runs.node_session" | "kanban.list" | "kanban.show" | "kanban.comment" | "kanban.unblock";
+/** Every op name the page sends: the protocol's, the threads lane's, the node-session read's, Kanban's, and memory's. */
+export type PageOp =
+  | Op
+  | keyof ThreadOps
+  | "runs.node_session"
+  | "kanban.list"
+  | "kanban.show"
+  | "kanban.comment"
+  | "kanban.unblock"
+  | "memory.summary"
+  | "memory.reflect"
+  | "memory.export_wiki"
+  | "memory.export_icons"
+  | "memory.sync_discord_emoji";
 
 export type OpRule =
   /** Sent on a server too: what it carries is the person's own typing, a name, or an id or path the server named. */
@@ -132,6 +144,12 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "kanban.show": ok("a task id the server listed"),
   "kanban.comment": ok("a task id the server listed and the text the person typed"),
   "kanban.unblock": ok("a task id the server listed"),
+  // OMH memory settings: summary/reflect/discord sync take a bot name only; exports write to a folder picked on this computer
+  "memory.summary": ok("bot name only"),
+  "memory.reflect": ok("bot name only"),
+  "memory.export_wiki": { send: "never", key: HERE, why: "output_dir is a folder of this computer" },
+  "memory.export_icons": { send: "never", key: HERE, why: "output_dir is a folder of this computer" },
+  "memory.sync_discord_emoji": ok("bot name only"),
 };
 
 const given = (v: unknown) => v !== undefined && v !== null && v !== "";

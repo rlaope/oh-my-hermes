@@ -5148,6 +5148,510 @@ def _strip_fences(text: str) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- OMH memory & Discord emoji sync
+
+DISCORD_API_HOST = "discord.com"
+DISCORD_API_PORT = 443
+DISCORD_EMOJI_NAME = "omh_book"
+DISCORD_EMOJI_ME_PATH = "/api/v10/applications/@me"
+DISCORD_EMOJI_LIST_PATH = re.compile(r"^/api/v10/applications/[0-9]{15,22}/emojis$")
+DISCORD_SNOWFLAKE = re.compile(r"^[0-9]{15,22}$")
+DISCORD_CUSTOM_EMOJI = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:[0-9]{15,22}>$")
+DISCORD_EMOJI_TIMEOUT = 15.0
+DISCORD_EMOJI_ANSWER_MAX = 1_048_576
+_MEMORY_APPROVED_STATES = frozenset({"approved_auto_safe", "approved_manual"})
+
+
+def _ensure_omh_importable() -> None:
+    """Ensure the stdlib-only `omh` package is importable (installed venv, repo checkout, or omh data venv)."""
+    try:
+        import omh  # noqa: F401
+        return
+    except ImportError:
+        pass
+    candidates: list[Path] = []
+    here = Path(__file__).resolve()
+    if len(here.parents) >= 4:
+        repo_src = here.parents[3] / "src"
+        if (repo_src / "omh" / "__init__.py").is_file():
+            candidates.append(repo_src)
+    home = Path.home()
+    data = Path(os.environ["XDG_DATA_HOME"]) if os.path.isabs(os.environ.get("XDG_DATA_HOME") or "") else home / ".local" / "share"
+    venv_roots = [data / "omh" / "current" / "venv", data / "omh" / "venv"]
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA") or ""
+        if local:
+            venv_roots = [Path(local, "omh", "current", "venv"), Path(local, "omh", "venv"), *venv_roots]
+    for venv in venv_roots:
+        if os.name == "nt":
+            sp = venv / "Lib" / "site-packages"
+            if sp.is_dir():
+                candidates.append(sp)
+        else:
+            lib = venv / "lib"
+            if lib.is_dir():
+                for py_dir in sorted(lib.glob("python*"), reverse=True):
+                    sp = py_dir / "site-packages"
+                    if sp.is_dir():
+                        candidates.append(sp)
+    for cand in candidates:
+        s = str(cand)
+        if s not in sys.path:
+            sys.path.append(s)
+
+
+def _memory_icon_assets() -> dict[str, Path]:
+    """Locate the bundled Star Codex SVG and 128x128 PNG icon files."""
+    candidates: list[Path] = []
+    here = Path(__file__).resolve()
+    if len(here.parents) >= 4:
+        repo = here.parents[3]
+        candidates.extend([repo / "src" / "omh" / "assets", repo / "assets"])
+    _ensure_omh_importable()
+    try:
+        import omh
+        omh_dir = Path(omh.__file__).resolve().parent
+        candidates.extend([omh_dir / "assets", omh_dir.parent / "assets"])
+    except ImportError:
+        pass
+    resolved: dict[str, Path] = {}
+    for key, filename in (("svg", "omh-memory-book.svg"), ("png", "omh-memory-book.png")):
+        for directory in candidates:
+            candidate = directory / filename
+            if candidate.is_file() and not candidate.is_symlink():
+                resolved[key] = candidate
+                break
+        else:
+            raise BridgeError("missing_asset", f"OMH memory book icon asset is missing: {filename}")
+    return resolved
+
+
+def _is_link_info(info: os.stat_result) -> bool:
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse and (getattr(info, "st_file_attributes", 0) & reparse))
+
+
+def _read_env_file_no_follow(env_path: Path) -> str | None:
+    """Read a regular, non-symlink `.env` file up to ENV_MAX bytes, else None."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(str(env_path), flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read(ENV_MAX).decode("utf-8", "replace")
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _read_discord_bot_token(profile_dir: Path, hermes_home: Path | None = None) -> str | None:
+    """Read `DISCORD_BOT_TOKEN` from `<profile_dir>/.env` (falling back to `<hermes_home>/.env`).
+    The returned token must never be logged, persisted in bridge state, or echoed in any error."""
+    search = [profile_dir / ".env"]
+    if hermes_home is not None and Path(hermes_home) != Path(profile_dir):
+        search.append(Path(hermes_home) / ".env")
+    for env_path in search:
+        text = _read_env_file_no_follow(env_path)
+        if not text:
+            continue
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            name, sep, rest = line.partition("=")
+            if not sep or name.strip() != "DISCORD_BOT_TOKEN":
+                continue
+            val = rest.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            val = val.strip()
+            if val and not any(ch in val for ch in ("\r", "\n", "\x00")):
+                return val
+    return None
+
+
+def _validate_memory_export_dir(raw_dir: object, *, label: str) -> Path:
+    """Validate an output directory path: non-empty, NUL-free, no symlinked ancestors or target."""
+    if not isinstance(raw_dir, str) or not raw_dir.strip() or "\x00" in raw_dir:
+        raise BridgeError("bad_request", f"{label} requires a non-empty folder path.")
+    try:
+        expanded = Path(os.path.abspath(Path(raw_dir.strip()).expanduser()))
+    except (OSError, ValueError):
+        raise BridgeError("bad_request", f"{label} folder path is not valid.")
+    darwin_compat = {"var", "tmp", "etc"} if sys.platform == "darwin" else set()
+    for ancestor in reversed((expanded, *expanded.parents)):
+        if len(ancestor.parts) == 2 and ancestor.name in darwin_compat:
+            continue
+        try:
+            info = os.lstat(ancestor)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise BridgeError("bad_request", f"{label} folder path could not be checked.")
+        if _is_link_info(info):
+            raise BridgeError("unsafe_path", f"{label} refuses a symlinked folder.")
+        if not stat.S_ISDIR(info.st_mode):
+            raise BridgeError("bad_request", f"{label} target must be a folder.")
+    return expanded
+
+
+def _atomic_write_icon_file(dest: Path, data: bytes) -> None:
+    """Atomically write icon bytes to `dest` with `O_NOFOLLOW | O_BINARY`, refusing symlinks and directories."""
+    try:
+        info = os.lstat(dest)
+    except FileNotFoundError:
+        info = None
+    if info is not None:
+        if _is_link_info(info):
+            raise BridgeError("unsafe_path", f"refusing to write through symlink: {dest.name}")
+        if not stat.S_ISREG(info.st_mode):
+            raise BridgeError("unsafe_path", f"refusing to overwrite non-regular file: {dest.name}")
+    tmp = dest.parent / f".{dest.name}.omher-{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(str(tmp), flags, 0o644)
+    replaced = False
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+        try:
+            post = os.lstat(dest)
+        except FileNotFoundError:
+            post = None
+        if post is not None and (_is_link_info(post) or not stat.S_ISREG(post.st_mode)):
+            raise BridgeError("unsafe_path", f"refusing to write through symlink: {dest.name}")
+        os.replace(tmp, dest)
+        replaced = True
+    finally:
+        if not replaced:
+            with contextlib.suppress(OSError):
+                tmp_info = os.lstat(tmp)
+                if not _is_link_info(tmp_info):
+                    tmp.unlink()
+
+
+def export_memory_icons(output_dir: object, *, assets_fn=None) -> dict:
+    """Safely export Star Codex SVG and PNG icons to `output_dir`."""
+    target_dir = _validate_memory_export_dir(output_dir, label="export_icons")
+    assets = (assets_fn or _memory_icon_assets)()
+    svg_dest = target_dir / "omh-memory-book.svg"
+    png_dest = target_dir / "omh-memory-book.png"
+    for dest in (svg_dest, png_dest):
+        try:
+            info = os.lstat(dest)
+        except FileNotFoundError:
+            continue
+        if _is_link_info(info):
+            raise BridgeError("unsafe_path", f"refusing to overwrite symlink: {dest.name}")
+        if not stat.S_ISREG(info.st_mode):
+            raise BridgeError("unsafe_path", f"refusing to overwrite non-regular file: {dest.name}")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dir_info = os.lstat(target_dir)
+    if _is_link_info(dir_info) or not stat.S_ISDIR(dir_info.st_mode):
+        raise BridgeError("unsafe_path", "export_icons refuses a symlinked folder.")
+    _atomic_write_icon_file(svg_dest, assets["svg"].read_bytes())
+    _atomic_write_icon_file(png_dest, assets["png"].read_bytes())
+    return {"ok": True, "dir": str(target_dir), "svg": str(svg_dest), "png": str(png_dest)}
+
+
+def discord_emoji_request(method: str, path: str, token: str, payload: dict | None = None, *,
+                          timeout: float = DISCORD_EMOJI_TIMEOUT) -> tuple[int, object]:
+    """One HTTPS request strictly to Discord's application emoji endpoints (`/api/v10/applications/@me` or
+    `/api/v10/applications/<id>/emojis`). Never posts messages, never follows redirects, and never echoes `token`."""
+    import http.client
+    if method == "GET" and path == DISCORD_EMOJI_ME_PATH:
+        pass
+    elif method in ("GET", "POST") and DISCORD_EMOJI_LIST_PATH.fullmatch(path):
+        pass
+    else:
+        raise BridgeError("discord_sync_refused", "omher allows only Discord application emoji endpoints.")
+    if not isinstance(token, str) or not token.strip() or any(ch in token for ch in ("\r", "\n", "\x00")):
+        raise BridgeError("discord_sync_failed", "Discord bot token is invalid.")
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else None
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Accept": "application/json",
+        "User-Agent": f"omher/{VERSION}",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    conn = http.client.HTTPSConnection(DISCORD_API_HOST, DISCORD_API_PORT, timeout=timeout)
+    expired = threading.Event()
+    held: list = []
+    watchdog = threading.Timer(timeout, _voice_cut, (held, expired))
+    watchdog.daemon = True
+    watchdog.start()
+    late = BridgeError("discord_timeout", "Discord API did not answer in time.")
+    try:
+        conn.connect()
+        held.append(conn.sock)
+        if expired.is_set():
+            raise late
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+        status, raw = resp.status, bytearray()
+        while len(raw) <= DISCORD_EMOJI_ANSWER_MAX and not expired.is_set():
+            chunk = resp.read(min(65536, DISCORD_EMOJI_ANSWER_MAX + 1 - len(raw)))
+            if not chunk:
+                break
+            raw += chunk
+    except (TimeoutError, OSError) as e:
+        if expired.is_set() or isinstance(e, TimeoutError) or "timed out" in str(e):
+            raise late
+        raise BridgeError("discord_unreachable", "omher could not reach Discord API.")
+    except http.client.HTTPException:
+        raise late if expired.is_set() else BridgeError("discord_sync_failed", "Discord API answer could not be read.")
+    except ValueError:  # http.client refusing a header value: its message could hold the token, so it is dropped
+        raise BridgeError("discord_sync_failed", "omher could not build the request to Discord.")
+    finally:
+        watchdog.cancel()
+        conn.close()
+    if expired.is_set():
+        raise late
+    if len(raw) > DISCORD_EMOJI_ANSWER_MAX:
+        raise BridgeError("discord_sync_failed", "Discord API answer was larger than expected.")
+    try:
+        data = json.loads(raw.decode("utf-8")) if raw else None
+    except ValueError:
+        data = None
+    return status, data
+
+
+def _extract_discord_emoji_id(data: object, name: str) -> str | None:
+    items = data.get("items") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("name") == name:
+            eid = str(item.get("id") or "")
+            if DISCORD_SNOWFLAKE.fullmatch(eid):
+                return eid
+    return None
+
+
+def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
+                       hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict:
+    """Ensure Discord Application Emoji `omh_book` exists and persist `recall_glyph_discord` in `config.yaml`."""
+    token = _read_discord_bot_token(profile_dir, hermes_home)
+    if not token:
+        raise BridgeError("no_discord_token", "Discord bot token is not configured for this profile.")
+    req = request_fn or discord_emoji_request
+    status, app_data = req("GET", DISCORD_EMOJI_ME_PATH, token, None)
+    if status in (401, 403):
+        raise BridgeError("discord_auth_failed", "Discord rejected the configured bot token.")
+    if status != 200 or not isinstance(app_data, dict):
+        raise BridgeError("discord_sync_failed", f"Discord API returned HTTP {status}.")
+    app_id = str(app_data.get("id") or "")
+    if not DISCORD_SNOWFLAKE.fullmatch(app_id):
+        raise BridgeError("discord_sync_failed", "Discord API did not return a valid application id.")
+    emojis_path = f"/api/v10/applications/{app_id}/emojis"
+    status, emojis_data = req("GET", emojis_path, token, None)
+    if status in (401, 403):
+        raise BridgeError("discord_auth_failed", "Discord rejected the configured bot token.")
+    if status != 200:
+        raise BridgeError("discord_sync_failed", f"Discord emoji list returned HTTP {status}.")
+    emoji_id = _extract_discord_emoji_id(emojis_data, DISCORD_EMOJI_NAME)
+    created = False
+    if emoji_id is None:
+        assets = (assets_fn or _memory_icon_assets)()
+        png_bytes = assets["png"].read_bytes()
+        data_uri = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+        status, created_data = req("POST", emojis_path, token, {"name": DISCORD_EMOJI_NAME, "image": data_uri})
+        if status in (401, 403):
+            raise BridgeError("discord_auth_failed", "Discord rejected uploading the application emoji.")
+        if status not in (200, 201) or not isinstance(created_data, dict):
+            raise BridgeError("discord_sync_failed", f"Discord emoji upload returned HTTP {status}.")
+        emoji_id = str(created_data.get("id") or "")
+        if not DISCORD_SNOWFLAKE.fullmatch(emoji_id):
+            raise BridgeError("discord_sync_failed", "Discord API did not return a valid emoji id.")
+        created = True
+    glyph = f"<:{DISCORD_EMOJI_NAME}:{emoji_id}>"
+    _ensure_omh_importable()
+    from omh.install.config_adapter import set_plugin_setting, update_config
+    config_path = profile_dir / "config.yaml"
+    try:
+        update_config(
+            config_path,
+            lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+            omh_home=omh_home,
+        )
+    except (OSError, ValueError) as e:
+        raise BridgeError("config_write_failed", f"Could not save recall_glyph_discord: {type(e).__name__}")
+    return {
+        "ok": True,
+        "bot": bot_name,
+        "emoji_name": DISCORD_EMOJI_NAME,
+        "emoji_id": emoji_id,
+        "glyph": glyph,
+        "created": created,
+    }
+
+
+def _discord_glyph_configured(profile_dir: Path) -> bool:
+    """True when `recall_glyph_discord` (or `recall_glyph.discord`) is explicitly set in `config.yaml`."""
+    _ensure_omh_importable()
+    from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
+    setting = read_recall_glyph_setting(profile_dir, "discord")
+    return setting.get("source") in ("recall_glyph_discord", "recall_glyph.discord")
+
+
+def auto_sync_discord_emoji_if_needed(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
+                                      hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict | None:
+    """Best-effort one-shot Discord emoji sync when Discord token is present and `recall_glyph_discord` is unset."""
+    if not _read_discord_bot_token(profile_dir, hermes_home):
+        return None
+    if _discord_glyph_configured(profile_dir):
+        return None
+    return sync_discord_emoji(
+        profile_dir,
+        omh_home,
+        bot_name=bot_name,
+        hermes_home=hermes_home,
+        request_fn=request_fn,
+        assets_fn=assets_fn,
+    )
+
+
+def _memory_omh_home_for(profile_dir: Path) -> Path:
+    """Resolve `omh_home` for `profile_dir` using OMH's stdlib `plugin_setting_text` before env/default fallback,
+    so it works identically whether or not PyYAML / ruamel.yaml is installed."""
+    cfg_path = profile_dir / "config.yaml"
+    if cfg_path.is_file():
+        _ensure_omh_importable()
+        try:
+            from omh.plugin_bundle.omh import runtime_paths
+            text = cfg_path.read_text(encoding="utf-8")
+            raw = runtime_paths.plugin_setting_text(text, "omh_home")
+            if isinstance(raw, str) and raw.strip():
+                path = Path(os.path.expanduser(raw.strip()))
+                return path if path.is_absolute() else profile_dir / path
+        except (OSError, ValueError, ImportError):
+            pass
+    return omh_home_for(profile_dir)
+
+
+def read_memory_summary(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
+                        hermes_home: Path | None = None) -> dict:
+    """Live OMH memory stats and recall glyph state for `profile_dir` (read-only)."""
+    _ensure_omh_importable()
+    from omh.plugin_bundle.omh.memory_drawer import memory_drawers_dir
+    from omh.plugin_bundle.omh.memory_graph import _open_readonly_graph
+    from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES, read_recall_glyph_setting
+    from omh.plugin_bundle.omh.memory_recall_support import record_wing
+    from omh.plugin_bundle.omh.memory_store_io import read_project_memory_records
+
+    records = read_project_memory_records(omh_home)
+    approved = [
+        rec for rec in records
+        if isinstance(rec, dict)
+        and isinstance(rec.get("admission"), dict)
+        and rec["admission"].get("state") in _MEMORY_APPROVED_STATES
+        and not rec.get("superseded_by")
+    ]
+    wings = {(record_wing(rec) or "general") for rec in approved}
+
+    drawer_count = 0
+    drawers_dir = memory_drawers_dir(omh_home)
+    if drawers_dir.is_dir() and not drawers_dir.is_symlink():
+        try:
+            for entry in os.scandir(drawers_dir):
+                if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False):
+                    drawer_count += 1
+        except OSError:
+            drawer_count = 0
+
+    graph_entities = 0
+    graph_edges = 0
+    conn = _open_readonly_graph(omh_home / "memory", no_disk_writes=True)
+    if conn is not None:
+        try:
+            row_e = conn.execute("SELECT COUNT(*) FROM entities").fetchone()
+            row_l = conn.execute("SELECT COUNT(*) FROM edges").fetchone()
+            graph_entities = int(row_e[0]) if row_e else 0
+            graph_edges = int(row_l[0]) if row_l else 0
+        except Exception:
+            graph_entities, graph_edges = 0, 0
+        finally:
+            conn.close()
+
+    recall_glyphs = {
+        surface: str(read_recall_glyph_setting(profile_dir, "" if surface == "default" else surface)["value"])
+        for surface in RECALL_GLYPH_SURFACES
+    }
+    discord_connected = bool(_read_discord_bot_token(profile_dir, hermes_home))
+    discord_emoji_synced = bool(DISCORD_CUSTOM_EMOJI.fullmatch(recall_glyphs.get("discord", "")))
+    return {
+        "bot": bot_name,
+        "approved_count": len(approved),
+        "drawer_count": drawer_count,
+        "graph_entities": graph_entities,
+        "graph_edges": graph_edges,
+        "wing_count": len(wings),
+        "recall_glyphs": recall_glyphs,
+        "discord_connected": discord_connected,
+        "discord_emoji_synced": discord_emoji_synced,
+    }
+
+
+def run_bridge_memory_reflect(profile_dir: Path, omh_home: Path) -> dict:
+    """Run deterministic offline OMH memory reflection (`dry_run=False`) in a worker thread."""
+    import sqlite3
+    _ensure_omh_importable()
+    from omh.system.paths import OmhPaths
+    from omh.workflows.memory_reflect import run_memory_reflect
+
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    try:
+        report = run_memory_reflect(paths, dry_run=False)
+    except (OSError, ValueError, sqlite3.Error) as e:
+        raise BridgeError("memory_reflect_failed", f"Memory reflection failed: {e}")
+    graph = report.get("graph") if isinstance(report.get("graph"), dict) else {}
+    return {
+        "ok": True,
+        "entities": int(graph.get("entity_count", 0)),
+        "edges": int(graph.get("edge_count", 0)),
+        "duplicate_clusters": len(report.get("duplicate_clusters") or []),
+        "contradiction_candidates": len(report.get("contradiction_candidates") or []),
+    }
+
+
+def run_bridge_memory_export_wiki(profile_dir: Path, omh_home: Path, output_dir: object, *,
+                                  include_drawers: bool = True) -> dict:
+    """Validate `output_dir` and export approved OMH memory records as an Obsidian Markdown wiki."""
+    target_dir = _validate_memory_export_dir(output_dir, label="export_wiki")
+    _ensure_omh_importable()
+    from omh.system.paths import OmhPaths
+    from omh.workflows.memory_wiki_export import export_memory_wiki
+
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    try:
+        result = export_memory_wiki(paths, target_dir, include_drawers=bool(include_drawers), dry_run=False)
+    except (OSError, ValueError) as e:
+        raise BridgeError("memory_export_failed", f"Wiki export failed: {e}")
+    files = result.get("files") if isinstance(result.get("files"), list) else []
+    return {
+        "ok": True,
+        "output_dir": str(result.get("output_dir") or target_dir),
+        "files_written": len(files),
+        "record_count": int(result.get("record_count", 0)),
+    }
+
+
 def speak_parts(text: str) -> tuple[list[str], bool]:
     """An answer's text as the parts read aloud in order, each at most SPEAK_PART_MAX characters, and whether it was
     cut at SPEAK_TEXT_MAX. Lines stay lines (Hermes' cleaner reads a list item or a heading by its line); a long line
@@ -10471,7 +10975,8 @@ class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
                  brief_setup: bool = False, omher_home: Path | None = None, brief_runner=None, gateway_probe=None,
-                 voice_ticket=None, connect_timeout: float = CONNECT_TIMEOUT,
+                 voice_ticket=None, discord_emoji_request=None, memory_icon_assets=None,
+                 connect_timeout: float = CONNECT_TIMEOUT,
                  read_rpc_timeout: float = READ_RPC_TIMEOUT, read_post_timeout: float = READ_POST_TIMEOUT,
                  peer_call_timeout: float = PEER_CALL_TIMEOUT):
         self.token = token
@@ -10479,6 +10984,7 @@ class Bridge:
         self.brief_setup = brief_setup
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
         self._split_lock = asyncio.Lock()  # one write of omher's split thread record at a time (`_record_split`)
+        self._memory_lock = asyncio.Lock()
         self.brief_runner = brief_runner
         self._brief_started = False
         self.home = Path(hermes_home) if hermes_home else default_hermes_home()
@@ -10486,6 +10992,9 @@ class Bridge:
         self.gateway_probe = gateway_probe or self._default_probe
         # rule 54: (api_origin, one-use native-http ticket) for one voice request to the bot's own gateway
         self.voice_ticket = voice_ticket or voice_ticket_for
+        self._discord_emoji_request = discord_emoji_request
+        self._memory_icon_assets = memory_icon_assets
+        self._discord_emoji_sync_attempted: set[str] = set()
         self.eager = eager
         self.clock = clock
         self.poll_s = poll_s
@@ -10563,6 +11072,9 @@ class Bridge:
             "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
             "peers.probe": self.op_peers_probe, "peers.attach": self.op_peers_attach, "peers.detach": self.op_peers_detach,
+            "memory.summary": self.op_memory_summary, "memory.reflect": self.op_memory_reflect,
+            "memory.export_wiki": self.op_memory_export_wiki, "memory.export_icons": self.op_memory_export_icons,
+            "memory.sync_discord_emoji": self.op_memory_sync_discord_emoji,
         }
         self.peers: dict[str, PeerLink] = {}
         self._peers_seen: set[str] = set()  # peer ids attached before: a later attach is the same bots coming back
@@ -10776,6 +11288,7 @@ class Bridge:
             if back:
                 conn.lost = False
         await self.emit("bot.status", name, status="online", running=conn.in_turn)
+        self._maybe_schedule_discord_emoji_sync(conn.bot)
         if back:  # attached again after its gateway went away: its open chats re-read, as after omher's own restart
             await self.emit("bot.restarted", name, ok=True)
         return conn
@@ -14534,6 +15047,91 @@ class Bridge:
     async def op_elsewhere_list(self, p) -> dict:
         conn = await self._conn(p.get("bot"))
         return {"sessions": await self._elsewhere(conn)}
+
+    # ------------------------------------------------------------ OMH memory operations
+
+    def _memory_profile(self, p: dict) -> tuple[str, Path, Path]:
+        raw_bot = p.get("bot")
+        if raw_bot is None or raw_bot == "":
+            bots = discover_bots(self.home)
+            bot = next((b for b in bots if b["name"] == "default"), None)
+            if bot is None:
+                bot = {"name": "default", "path": self.home}
+        else:
+            bot = self._bot(raw_bot)
+        profile_dir = Path(bot["path"])
+        return str(bot["name"]), profile_dir, _memory_omh_home_for(profile_dir)
+
+    def _maybe_schedule_discord_emoji_sync(self, bot: dict) -> None:
+        name = str(bot.get("name") or "")
+        if not name or name in self._discord_emoji_sync_attempted:
+            return
+        self._discord_emoji_sync_attempted.add(name)
+        self._spawn(self._auto_sync_discord_emoji(dict(bot)))
+
+    async def _auto_sync_discord_emoji(self, bot: dict) -> None:
+        name = str(bot.get("name") or "default")
+        profile_dir = Path(bot["path"])
+        omh_home = _memory_omh_home_for(profile_dir)
+        req_fn = self._discord_emoji_request or discord_emoji_request
+        assets_fn = self._memory_icon_assets or _memory_icon_assets
+        try:
+            await asyncio.to_thread(
+                auto_sync_discord_emoji_if_needed,
+                profile_dir,
+                omh_home,
+                bot_name=name,
+                hermes_home=self.home,
+                request_fn=req_fn,
+                assets_fn=assets_fn,
+            )
+        except BridgeError as e:
+            log.debug("background discord emoji sync skipped for %s: %s", name, e.code)
+        except (OSError, ValueError) as e:
+            log.debug("background discord emoji sync skipped for %s: %s", name, type(e).__name__)
+
+    async def op_memory_summary(self, p) -> dict:
+        name, profile_dir, omh_home = self._memory_profile(p)
+        return await asyncio.to_thread(
+            read_memory_summary, profile_dir, omh_home, bot_name=name, hermes_home=self.home
+        )
+
+    async def op_memory_reflect(self, p) -> dict:
+        _name, profile_dir, omh_home = self._memory_profile(p)
+        async with self._memory_lock:
+            return await asyncio.to_thread(run_bridge_memory_reflect, profile_dir, omh_home)
+
+    async def op_memory_export_wiki(self, p) -> dict:
+        _name, profile_dir, omh_home = self._memory_profile(p)
+        include_drawers = p.get("include_drawers", True)
+        if not isinstance(include_drawers, bool):
+            raise BridgeError("bad_request", "include_drawers must be a boolean")
+        return await asyncio.to_thread(
+            run_bridge_memory_export_wiki,
+            profile_dir,
+            omh_home,
+            p.get("output_dir"),
+            include_drawers=include_drawers,
+        )
+
+    async def op_memory_export_icons(self, p) -> dict:
+        assets_fn = self._memory_icon_assets or _memory_icon_assets
+        return await asyncio.to_thread(export_memory_icons, p.get("output_dir"), assets_fn=assets_fn)
+
+    async def op_memory_sync_discord_emoji(self, p) -> dict:
+        name, profile_dir, omh_home = self._memory_profile(p)
+        req_fn = self._discord_emoji_request or discord_emoji_request
+        assets_fn = self._memory_icon_assets or _memory_icon_assets
+        async with self._memory_lock:
+            return await asyncio.to_thread(
+                sync_discord_emoji,
+                profile_dir,
+                omh_home,
+                bot_name=name,
+                hermes_home=self.home,
+                request_fn=req_fn,
+                assets_fn=assets_fn,
+            )
 
 
 # ---------------------------------------------------------------- entry point

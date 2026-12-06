@@ -1,0 +1,112 @@
+/* Settings › Memory: Star Codex header, compact live stats bar, and 1-click actions. */
+.mem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.mem-head-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mem-head-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--grp-bg);
+  color: var(--a2);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mem-head-id b {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.mem-head-id span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--quiet);
+}
+.mem-bot-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--ink);
+  font-size: 12px;
+  flex: none;
+}
+
+.mem-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--grp-bg);
+  padding: 10px 12px;
+  min-height: 52px;
+}
+.mem-stat b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.mem-stat span {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mem-stats-msg {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--muted);
+  align-self: center;
+}
+.mem-stats-msg.err {
+  color: var(--danger);
+}
+
+.mem-row-wrap + .mem-row-wrap {
+  border-top: 1px solid var(--line);
+}
+.mem-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.mem-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mem-badge.ok {
+  color: var(--ok);
+}
+.mem-status {
+  margin: 0;
+  padding: 0 12px 9px;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.mem-status.ok {
+  color: var(--ok);
+}
+.mem-status.err {
+  color: var(--danger);
+}

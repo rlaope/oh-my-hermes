@@ -41,7 +41,7 @@ export type RowDef = { title: Key; alias: Key; when?: When };
 const KEYBOARD = "keyboard";
 
 /** The labelled rows and headings of each page, in the order the page shows them. */
-export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | "agents" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
+export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "memory" | "terminal" | "agents" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
   accounts: [{ title: "acc.gh.title", alias: "acc.gh.titleAlias" }],
   bot: [
     { title: "bp.persona", alias: "bp.personaAlias" },
@@ -100,6 +100,14 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "peer.machines", alias: "peer.machinesAlias" },
     { title: "peer.add", alias: "peer.addAlias", when: "local" },
   ],
+  memory: [
+    { title: "mem.sectionStore", alias: "mem.sectionStoreAlias" },
+    { title: "mem.reflectTitle", alias: "mem.reflectTitleAlias" },
+    { title: "mem.wikiTitle", alias: "mem.wikiTitleAlias" },
+    { title: "mem.sectionIcons", alias: "mem.sectionIconsAlias" },
+    { title: "mem.discordTitle", alias: "mem.discordTitleAlias" },
+    { title: "mem.slackTitle", alias: "mem.slackTitleAlias" },
+  ],
   terminal: [
     { title: "term.theme", alias: "term.themeAlias" },
     { title: "term.text", alias: "term.textAlias" },
@@ -155,6 +163,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
 /** The App pages, in the Settings list's order (Accounts and the bots come before them). */
 const APP_PAGES = [
   { id: "general", title: "set.general", alias: "set.generalAlias" },
+  { id: "memory", title: "set.memory", alias: "set.memoryAlias" },
   { id: "terminal", title: "set.terminal", alias: "set.terminalAlias" },
   { id: "agents", title: "set.agents", alias: "set.agentsAlias" },
   { id: "providers", title: "set.providers", alias: "set.providersAlias" },

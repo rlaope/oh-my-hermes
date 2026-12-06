@@ -1,0 +1,314 @@
+"""Unit tests for the bridge's OMH memory RPCs and Discord application emoji sync.
+
+Zero live network calls: every Discord API interaction is mocked via an injected request stub,
+and all store/config/export operations run inside isolated temporary directories.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+import omher_bridge as ob  # noqa: E402
+
+ob._ensure_omh_importable()
+from omh.memory import approve_project_memory_candidate, capture_project_memory_candidate  # noqa: E402
+from omh.plugin_bundle.omh.memory_drawer import write_drawer  # noqa: E402
+from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting  # noqa: E402
+from omh.system.paths import OmhPaths  # noqa: E402
+
+FAKE_TOKEN = "MTIzNDU2Nzg5MDEyMzQ1Njc4.FAKE_SECRET_TOKEN_NEVER_ECHO.abcdefgh1234567890"
+APP_ID = "123456789012345678"
+EMOJI_ID = "987654321098765432"
+
+
+def _capture_approved(paths: OmhPaths, summary: str, *, wing: str, room: str) -> str:
+    captured = capture_project_memory_candidate(
+        paths,
+        summary,
+        record_type="fact",
+        scope_kind="user-global",
+        scope_ref="default",
+        wing=wing,
+        room=room,
+    )
+    if isinstance(captured.get("record"), dict) and captured["record"].get("record_id"):
+        return str(captured["record"]["record_id"])
+    approved = approve_project_memory_candidate(
+        paths,
+        captured["candidate"]["candidate_id"],
+        approved_by="test",
+    )
+    return str(approved["record"]["record_id"])
+
+
+def _seed_memory_store(hermes_home: Path, omh_home: Path) -> list[str]:
+    paths = OmhPaths(omh_home=omh_home, hermes_home=hermes_home)
+    r1_id = _capture_approved(
+        paths,
+        "omher uses SQLite for local memory indexing",
+        wing="architecture",
+        room="storage",
+    )
+    r2_id = _capture_approved(
+        paths,
+        "omher uses SQLite for local memory index queries",
+        wing="architecture",
+        room="storage",
+    )
+    write_drawer(omh_home, r1_id, "SQLite WAL mode keeps local reads fast and atomic.", source_label="design-note")
+    return [r1_id, r2_id]
+
+
+class MemoryBridgeOpsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.hermes_home = self.root / "hermes"
+        self.omh_home = self.root / "omh"
+        self.hermes_home.mkdir()
+        self.omh_home.mkdir()
+        (self.hermes_home / "config.yaml").write_text(
+            f"model: test-model\nplugins:\n  entries:\n    omh:\n      enabled: true\n      settings:\n        omh_home: {self.omh_home}\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _make_bridge(self, *, discord_req=None) -> ob.Bridge:
+        return ob.Bridge(
+            token="test-token",
+            hermes_home=self.hermes_home,
+            discord_emoji_request=discord_req,
+        )
+
+    def test_memory_summary_and_reflect_end_to_end(self) -> None:
+        _seed_memory_store(self.hermes_home, self.omh_home)
+        bridge = self._make_bridge()
+
+        before = asyncio.run(bridge.op_memory_summary({}))
+        self.assertEqual(before["bot"], "default")
+        self.assertEqual(before["approved_count"], 2)
+        self.assertEqual(before["drawer_count"], 1)
+        self.assertEqual(before["wing_count"], 1)
+        self.assertEqual(before["graph_entities"], 0)
+        self.assertEqual(before["graph_edges"], 0)
+        self.assertFalse(before["discord_connected"])
+        self.assertFalse(before["discord_emoji_synced"])
+        self.assertEqual(before["recall_glyphs"]["discord"], "◫")
+
+        reflected = asyncio.run(bridge.op_memory_reflect({}))
+        self.assertTrue(reflected["ok"])
+        self.assertGreater(reflected["entities"], 0)
+        self.assertGreaterEqual(reflected["edges"], 1)
+        self.assertIsInstance(reflected["duplicate_clusters"], int)
+        self.assertIsInstance(reflected["contradiction_candidates"], int)
+
+        after = asyncio.run(bridge.op_memory_summary({}))
+        self.assertEqual(after["graph_entities"], reflected["entities"])
+        self.assertEqual(after["graph_edges"], reflected["edges"])
+
+    def test_memory_export_wiki_and_path_safety(self) -> None:
+        _seed_memory_store(self.hermes_home, self.omh_home)
+        bridge = self._make_bridge()
+        vault = self.root / "obsidian-vault"
+
+        res = asyncio.run(bridge.op_memory_export_wiki({"output_dir": str(vault), "include_drawers": True}))
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["record_count"], 2)
+        self.assertGreaterEqual(res["files_written"], 3)
+        self.assertTrue((vault / "INDEX.md").is_file())
+        storage_md = (vault / "architecture" / "storage.md").read_text(encoding="utf-8")
+        self.assertIn("SQLite WAL mode keeps local reads fast and atomic.", storage_md)
+
+        # Refuses blank, NUL, and symlinked output_dir
+        for bad in ("", "   ", f"{vault}\x00evil"):
+            with self.assertRaises(ob.BridgeError) as ctx:
+                asyncio.run(bridge.op_memory_export_wiki({"output_dir": bad}))
+            self.assertEqual(ctx.exception.code, "bad_request")
+
+        real_dir = self.root / "real-vault"
+        real_dir.mkdir()
+        link_dir = self.root / "link-vault"
+        link_dir.symlink_to(real_dir)
+        with self.assertRaises(ob.BridgeError) as ctx:
+            asyncio.run(bridge.op_memory_export_wiki({"output_dir": str(link_dir)}))
+        self.assertEqual(ctx.exception.code, "unsafe_path")
+
+    def test_memory_export_icons_atomic_and_symlink_safe(self) -> None:
+        bridge = self._make_bridge()
+        out_dir = self.root / "icons-out"
+
+        res = asyncio.run(bridge.op_memory_export_icons({"output_dir": str(out_dir)}))
+        self.assertTrue(res["ok"])
+        svg_path = Path(res["svg"])
+        png_path = Path(res["png"])
+        self.assertTrue(svg_path.is_file())
+        self.assertTrue(png_path.is_file())
+
+        assets = ob._memory_icon_assets()
+        self.assertEqual(svg_path.read_bytes(), assets["svg"].read_bytes())
+        self.assertEqual(png_path.read_bytes(), assets["png"].read_bytes())
+        self.assertTrue(png_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+        # Refuses symlinked target file
+        victim = self.root / "victim.png"
+        victim.write_bytes(b"original")
+        bad_dir = self.root / "bad-icons"
+        bad_dir.mkdir()
+        (bad_dir / "omh-memory-book.png").symlink_to(victim)
+        with self.assertRaises(ob.BridgeError) as ctx:
+            asyncio.run(bridge.op_memory_export_icons({"output_dir": str(bad_dir)}))
+        self.assertEqual(ctx.exception.code, "unsafe_path")
+        self.assertEqual(victim.read_bytes(), b"original")
+
+        # Refuses symlinked directory
+        link_dir = self.root / "icons-link"
+        link_dir.symlink_to(out_dir)
+        with self.assertRaises(ob.BridgeError) as ctx:
+            asyncio.run(bridge.op_memory_export_icons({"output_dir": str(link_dir)}))
+        self.assertEqual(ctx.exception.code, "unsafe_path")
+
+    def test_sync_discord_emoji_uploads_new_and_writes_config(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN='{FAKE_TOKEN}'\n", encoding="utf-8")
+        calls: list[tuple[str, str, dict | None]] = []
+
+        def fake_discord(method: str, path: str, token: str, payload: dict | None = None):
+            self.assertEqual(token, FAKE_TOKEN)
+            calls.append((method, path, payload))
+            if method == "GET" and path == "/api/v10/applications/@me":
+                return 200, {"id": APP_ID, "name": "Hermes"}
+            if method == "GET" and path == f"/api/v10/applications/{APP_ID}/emojis":
+                return 200, {"items": [{"id": "111111111111111111", "name": "other_icon"}]}
+            if method == "POST" and path == f"/api/v10/applications/{APP_ID}/emojis":
+                self.assertEqual(payload["name"], "omh_book")
+                self.assertTrue(payload["image"].startswith("data:image/png;base64,"))
+                decoded = base64.b64decode(payload["image"].split(",", 1)[1])
+                self.assertEqual(decoded, ob._memory_icon_assets()["png"].read_bytes())
+                return 201, {"id": EMOJI_ID, "name": "omh_book"}
+            raise AssertionError(f"unexpected call: {method} {path}")
+
+        bridge = self._make_bridge(discord_req=fake_discord)
+        res = asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["created"])
+        self.assertEqual(res["emoji_name"], "omh_book")
+        self.assertEqual(res["emoji_id"], EMOJI_ID)
+        self.assertEqual(res["glyph"], f"<:omh_book:{EMOJI_ID}>")
+        self.assertEqual([c[:2] for c in calls], [
+            ("GET", "/api/v10/applications/@me"),
+            ("GET", f"/api/v10/applications/{APP_ID}/emojis"),
+            ("POST", f"/api/v10/applications/{APP_ID}/emojis"),
+        ])
+
+        # Config persisted and summary now reports synced
+        read = read_recall_glyph_setting(self.hermes_home, "discord")
+        self.assertEqual(read["value"], f"<:omh_book:{EMOJI_ID}>")
+        self.assertEqual(read["source"], "recall_glyph_discord")
+        summary = asyncio.run(bridge.op_memory_summary({}))
+        self.assertTrue(summary["discord_connected"])
+        self.assertTrue(summary["discord_emoji_synced"])
+        self.assertEqual(summary["recall_glyphs"]["discord"], f"<:omh_book:{EMOJI_ID}>")
+
+    def test_sync_discord_emoji_reuses_existing_idempotently(self) -> None:
+        (self.hermes_home / ".env").write_text(f"export DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        calls: list[tuple[str, str]] = []
+
+        def fake_discord(method: str, path: str, token: str, payload: dict | None = None):
+            calls.append((method, path))
+            if method == "GET" and path == "/api/v10/applications/@me":
+                return 200, {"id": APP_ID}
+            if method == "GET" and path == f"/api/v10/applications/{APP_ID}/emojis":
+                return 200, {"items": [{"id": EMOJI_ID, "name": "omh_book"}]}
+            raise AssertionError(f"POST must not be called when omh_book exists: {method} {path}")
+
+        bridge = self._make_bridge(discord_req=fake_discord)
+        res = asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["created"])
+        self.assertEqual(res["glyph"], f"<:omh_book:{EMOJI_ID}>")
+        self.assertEqual(calls, [
+            ("GET", "/api/v10/applications/@me"),
+            ("GET", f"/api/v10/applications/{APP_ID}/emojis"),
+        ])
+        self.assertEqual(read_recall_glyph_setting(self.hermes_home, "discord")["value"], f"<:omh_book:{EMOJI_ID}>")
+
+    def test_sync_discord_emoji_never_echoes_token_on_error(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+
+        def fake_unauthorized(method: str, path: str, token: str, payload: dict | None = None):
+            return 401, {"message": f"401: Unauthorized for {token}"}
+
+        bridge = self._make_bridge(discord_req=fake_unauthorized)
+        with self.assertRaises(ob.BridgeError) as ctx:
+            asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertEqual(ctx.exception.code, "discord_auth_failed")
+        self.assertNotIn(FAKE_TOKEN, ctx.exception.message)
+        self.assertNotIn("FAKE_SECRET_TOKEN", ctx.exception.message)
+
+    def test_discord_emoji_request_refuses_non_emoji_endpoints(self) -> None:
+        for method, path in (
+            ("POST", "/api/v10/channels/123456789012345678/messages"),
+            ("POST", "/api/v10/applications/@me"),
+            ("DELETE", f"/api/v10/applications/{APP_ID}/emojis"),
+            ("GET", "/api/v10/users/@me/guilds"),
+        ):
+            with self.assertRaises(ob.BridgeError) as ctx:
+                ob.discord_emoji_request(method, path, FAKE_TOKEN)
+            self.assertEqual(ctx.exception.code, "discord_sync_refused")
+            self.assertNotIn(FAKE_TOKEN, ctx.exception.message)
+
+        # Invalid token containing CR/LF is refused before opening any connection and never echoed
+        bad_token = f"{FAKE_TOKEN}\r\nX-Injected: 1"
+        with self.assertRaises(ob.BridgeError) as ctx:
+            ob.discord_emoji_request("GET", "/api/v10/applications/@me", bad_token)
+        self.assertEqual(ctx.exception.code, "discord_sync_failed")
+        self.assertNotIn(FAKE_TOKEN, ctx.exception.message)
+
+    def test_background_auto_sync_runs_once_per_profile_when_unset(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        calls: list[tuple[str, str]] = []
+
+        def fake_discord(method: str, path: str, token: str, payload: dict | None = None):
+            calls.append((method, path))
+            if method == "GET" and path == "/api/v10/applications/@me":
+                return 200, {"id": APP_ID}
+            if method == "GET" and path == f"/api/v10/applications/{APP_ID}/emojis":
+                return 200, {"items": [{"id": EMOJI_ID, "name": "omh_book"}]}
+            raise AssertionError(f"unexpected: {method} {path}")
+
+        bridge = self._make_bridge(discord_req=fake_discord)
+
+        async def _run():
+            bot = {"name": "default", "path": self.hermes_home}
+            bridge._maybe_schedule_discord_emoji_sync(bot)
+            bridge._maybe_schedule_discord_emoji_sync(bot)  # second call must be a no-op
+            if bridge._tasks:
+                await asyncio.gather(*list(bridge._tasks))
+
+        asyncio.run(_run())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(read_recall_glyph_setting(self.hermes_home, "discord")["value"], f"<:omh_book:{EMOJI_ID}>")
+
+        # Fresh bridge with recall_glyph_discord already configured makes zero API calls
+        calls.clear()
+        bridge2 = self._make_bridge(discord_req=fake_discord)
+
+        async def _run2():
+            bridge2._maybe_schedule_discord_emoji_sync({"name": "default", "path": self.hermes_home})
+            if bridge2._tasks:
+                await asyncio.gather(*list(bridge2._tasks))
+
+        asyncio.run(_run2())
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
