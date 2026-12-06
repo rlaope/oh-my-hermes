@@ -166,14 +166,58 @@ class SiteGeoTests(unittest.TestCase):
             '<header><nav>Site navigation</nav></header>'
             '<main><header><h1>Desktop app</h1><p>omher is a desktop app for Hermes Agent.</p></header>'
             '<section><p>Readable body <span aria-hidden="true">Hidden decoration</span> still readable.</p>'
-            '<button>Copy noise</button></section></main><footer>Site footer</footer>'
+            '<button>Copy noise</button><script>Script noise</script></section></main><footer>Site footer</footer>'
         )
         text = page.text()
         self.assertIn('Desktop app', text)
         self.assertIn('omher is a desktop app for Hermes Agent.', text)
         self.assertIn('still readable.', text)
-        for noise in ('Site navigation', 'Hidden decoration', 'Copy noise', 'Site footer'):
+        for noise in ('Site navigation', 'Hidden decoration', 'Copy noise', 'Script noise', 'Site footer'):
             self.assertNotIn(noise, text)
+
+    def test_full_text_separates_table_cells(self) -> None:
+        page = self.mod._Page()
+        page.feed(
+            '<main><table><tr><th>Model</th><th>Effort</th></tr>'
+            '<tr><td>GPT</td><td>high</td></tr></table></main>'
+        )
+        self.assertEqual(page.text(), 'Model Effort\n\nGPT high')
+
+    def test_full_text_separates_table_labels_without_rewriting_words_or_code(self) -> None:
+        page = self.mod._Page()
+        page.feed(
+            '<main><table><tr><td><span class="label">Model A</span>'
+            '<span aria-hidden="true">→</span><span class="label">Model B</span></td>'
+            '<td><span>high</span><span>low</span></td>'
+            '<td><code>pkg.<span>module</span>()</code></td>'
+            '<td>un<em>break</em>able</td></tr></table>'
+            '<p>out<span>side</span> <code>pkg.<span>module</span>()</code></p></main>'
+        )
+        self.assertEqual(
+            page.text(),
+            'Model A Model B high low pkg.module() unbreakable\n\noutside pkg.module()',
+        )
+
+    def test_home_table_cells_and_labels_stay_separate_in_full_text(self) -> None:
+        home = (SITE / 'index.html').read_text(encoding='utf-8')
+        table = re.search(r'<table class="chain-table">(.*?)</table>', home, re.S)
+        self.assertIsNotNone(table)
+        full = self.mod.render_llms_full(SITE)
+        home_text = full.split(f'URL: {ORIGIN}/\n\n', 1)[1].split('\n---\n', 1)[0]
+        home_text = ' '.join(home_text.split())
+        rows = re.findall(r'<tr>(.*?)</tr>', table.group(1) if table else '', re.S)
+        self.assertTrue(rows)
+        for row in rows:
+            with self.subTest(row=row):
+                # Derive visible labels from this markup, not a model catalog.
+                visible = re.sub(r'<span\b[^>]*aria-hidden="true"[^>]*>.*?</span>', '', row)
+                labels = re.findall(r'>([^<>]+)<', visible)
+                labels = [' '.join(label.split()) for label in labels if label.strip()]
+                self.assertGreaterEqual(len(labels), 4)
+                expected = ' '.join(labels)
+                self.assertTrue(expected in home_text, expected)
+                for left, right in zip(labels, labels[1:]):
+                    self.assertFalse(left + right in home_text, left + right)
 
     def test_pages_workflow_runs_both_steps_in_order(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
