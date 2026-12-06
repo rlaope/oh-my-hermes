@@ -43,6 +43,7 @@ from typing import Any
 
 from .hermes_memory import _parse_expires_at
 from .memory_governance import contains_credential_like_material
+from .memory_principals import principal_recall_decision
 from .memory_store_io import (
     _is_link_stat,
     _store_refusal,
@@ -890,6 +891,59 @@ def _record_entities_and_triples(
     entities = extract_entities_from_text(summary, tags=tags, subject=subject)
     triples = extract_relations_from_text(summary, subject=subject, triples=extra_triples)
     return entities, triples
+
+
+def is_graph_eligible_record(record: Mapping[str, Any]) -> bool:
+    """Return True when ``record`` may be indexed into the shared ``graph.sqlite`` store.
+
+    Enforces:
+    - approved admission state (``approved_auto_safe`` or ``approved_manual``)
+    - valid non-empty ``record_id``, ``scope_key``, and canonical timestamp
+    - not superseded and not in the ``archive`` attention tier
+    - strict principal isolation: ``principal_recall_decision(record, None, shared_surface=False)``
+      must allow the record (v3 principal-bound records never enter shared ``graph.sqlite``)
+    - full-text credential exclusion on ``summary``
+    """
+    if not isinstance(record, Mapping):
+        return False
+    record_id = str(record.get("record_id", "") or "").strip()
+    if not record_id or not scope_key_for_record(record):
+        return False
+    if _record_valid_from(record) is None:
+        return False
+    admission = record.get("admission")
+    state = str(admission.get("state", "") or "") if isinstance(admission, Mapping) else ""
+    if state not in {"approved_auto_safe", "approved_manual"}:
+        return False
+    if str(record.get("superseded_by", "") or "").strip():
+        return False
+    attention = record.get("attention")
+    tier = str(attention.get("tier", "") or "").strip().lower() if isinstance(attention, Mapping) else ""
+    if tier == "archive":
+        return False
+    if not bool(principal_recall_decision(dict(record), None, shared_surface=False).get("allowed")):
+        return False
+    if contains_credential_like_material(str(record.get("summary", "") or "")):
+        return False
+    return True
+
+
+def index_record_into_graph(
+    memory_dir: Path | str,
+    record: Mapping[str, Any],
+    *,
+    triples: Sequence[tuple[str, str, str]] | None = None,
+    recorded_at: str | datetime | None = None,
+) -> dict[str, Any]:
+    """Incrementally index one approved, eligible, non-principal-restricted record into ``graph.sqlite``."""
+    if not is_graph_eligible_record(record):
+        return {"ingested": False, "entity_count": 0, "edge_count": 0}
+    return ingest_record_to_graph(
+        memory_dir,
+        record,
+        triples=triples,
+        recorded_at=recorded_at,
+    )
 
 
 def ingest_record_to_graph(

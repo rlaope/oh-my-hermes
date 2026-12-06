@@ -1144,8 +1144,23 @@ function kanbanCheck(p, needTask = true) {
   return task;
 }
 
+let memoryState = {};
+function memoryReset() {
+  memoryState = {
+    approved_count: 14,
+    drawer_count: 6,
+    graph_entities: 19,
+    graph_edges: 11,
+    wing_count: 3,
+    recall_glyphs: { default: "◫", console: "◫", discord: "◫", slack: "◫", telegram: "◫" },
+    discord_connected: true,
+    discord_emoji_synced: false,
+  };
+}
+
 function reset() {
   kanbanReset();
+  memoryReset();
   goneTrees.clear();
   usageFixture = "default";
   gitFolders = {};
@@ -2290,6 +2305,36 @@ const OPS = {
     task.waiting = null;
     task.events.push({ kind: "unblocked", line: "", at: Math.floor(now()) });
     return { task: p.task };
+  },
+  "memory.summary": (p) => ({
+    bot: typeof p.bot === "string" && p.bot ? p.bot : "default",
+    ...structuredClone(memoryState),
+  }),
+  "memory.reflect": () => {
+    memoryState.graph_entities = Math.max(memoryState.graph_entities, 21);
+    memoryState.graph_edges = Math.max(memoryState.graph_edges, 13);
+    return { ok: true, entities: memoryState.graph_entities, edges: memoryState.graph_edges, duplicate_clusters: 1, contradiction_candidates: 0 };
+  },
+  "memory.export_wiki": (p) => {
+    if (typeof p.output_dir !== "string" || !p.output_dir.trim() || p.output_dir.includes("\0")) {
+      throw new OpError("bad_request", "export_wiki requires a non-empty folder path.");
+    }
+    return { ok: true, output_dir: p.output_dir.trim(), files_written: 5, record_count: memoryState.approved_count };
+  },
+  "memory.export_icons": (p) => {
+    if (typeof p.output_dir !== "string" || !p.output_dir.trim() || p.output_dir.includes("\0")) {
+      throw new OpError("bad_request", "export_icons requires a non-empty folder path.");
+    }
+    const dir = p.output_dir.trim().replace(/\/+$/, "");
+    return { ok: true, dir, svg: `${dir}/omh-memory-book.svg`, png: `${dir}/omh-memory-book.png` };
+  },
+  "memory.sync_discord_emoji": (p) => {
+    if (!memoryState.discord_connected) throw new OpError("no_discord_token", "Discord bot token is not configured for this profile.");
+    const glyph = "<:omh_book:123456789012345678>";
+    const created = !memoryState.discord_emoji_synced;
+    memoryState.discord_emoji_synced = true;
+    memoryState.recall_glyphs.discord = glyph;
+    return { ok: true, bot: typeof p.bot === "string" && p.bot ? p.bot : "default", emoji_name: "omh_book", emoji_id: "123456789012345678", glyph, created };
   },
   "fallback.set": (p) => {
     const b = fallbackBot(p);

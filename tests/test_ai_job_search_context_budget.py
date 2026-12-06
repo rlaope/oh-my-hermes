@@ -621,7 +621,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # the operator-surface bodies point at `skill-rail-operator-surface.md` for their
         # shared quality bar; 134 bodies move. Main's
         # producer gives the previous pin fcde1164c996837dfe594a39c7cc4a66097587139b289e8ec2e61f15b9359da8.
-        self.assertEqual(_digest(legacy_hashes), '5d3ad62b9b12989e0e08c5357386ba754ec251613342da4ae3f3e959b242d48d')
+        # Natural-language memory workflow guidance (verbatim/wing/room capture & read, reflect --apply,
+        # export-wiki) then updates memory-new and memory-sync only; the pin before it was
+        # 5d3ad62b9b12989e0e08c5357386ba754ec251613342da4ae3f3e959b242d48d.
+        self.assertEqual(_digest(legacy_hashes), 'f43650fa033e399b50b9a44d02a721c6730209db5643ff77b7d52d36474efda5')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

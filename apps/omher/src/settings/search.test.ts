@@ -152,6 +152,7 @@ const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
   accounts: [read("settings/accounts/AccountsPage.tsx"), read("settings/accounts/GithubAccounts.tsx")],
   bot: [read("settings/BotSections.tsx"), between(slot, "function BotPage(", "function BotsPage(")],
   general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx")],
+  memory: [read("settings/memory/MemoryPage.tsx")],
   terminal: [read("settings/terminal/TerminalPage.tsx")],
   agents: [read("settings/agents/AgentsPage.tsx")],
   providers: [read("settings/providers/ProvidersPage.tsx")],

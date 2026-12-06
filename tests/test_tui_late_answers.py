@@ -165,7 +165,7 @@ class DuplicateModelListTests(unittest.TestCase):
         app._on_input(Key(ESCAPE))  # the loading picker closes; its list is still out
         run(app, "/model")
         self.assertTrue(app.model_picker.loading)
-        self.assertEqual(client.named("model.options"), [{"session_id": app.sid}])
+        self.assertEqual(client.named("model.options"), [{"session_id": app.sid, "include_unconfigured": True}])
         app._on_response(Response(rid, OPTIONS, None))
         app._on_input(Key(DOWN))
         app._on_input(Key(DOWN))
@@ -185,7 +185,12 @@ class ListPerSessionTests(unittest.TestCase):
                 app._on_input(Key(ESCAPE))  # /model's loading picker would take the switch's text as its filter
                 switch_to_b(app)
                 run(app, command)
-                self.assertEqual(client.named(method), [{"session_id": SID}, {"session_id": "live-b"}])
+                expected = (
+                    [{"session_id": SID, "include_unconfigured": True}, {"session_id": "live-b", "include_unconfigured": True}]
+                    if command == "/model"
+                    else [{"session_id": SID}, {"session_id": "live-b"}]
+                )
+                self.assertEqual(client.named(method), expected)
                 app._on_response(Response(rid, OPTIONS if command == "/model" else HISTORY, None))  # A's, late
                 self.assertIsNone(app.rewind_picker)
                 self.assertTrue(app.model_picker is None or app.model_picker.loading)  # B's still waits for B's list
@@ -207,7 +212,7 @@ class ListPerSessionTests(unittest.TestCase):
         run(app, "/model")
         app._on_input(Key(ESCAPE))
         run(app, "/model --refresh")
-        self.assertEqual(client.named("model.options"), [{"session_id": SID}])
+        self.assertEqual(client.named("model.options"), [{"session_id": SID, "include_unconfigured": True}])
         self.assertIn(app_module.LIST_LOADING_NOTICE.format(command="/model --refresh"), said(app))
 
     def test_a_second_answer_for_the_open_picker_says_nothing(self) -> None:

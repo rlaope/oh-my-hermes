@@ -1685,7 +1685,10 @@ class DocPins(unittest.TestCase):
         # files, O_NOFOLLOW | O_NONBLOCK, 64 KiB cap, validated URLs/accent/width, 0600 atomic writes, no exec/network/kanban.db).
         # 84: rule 84 (opt-in built-in localhost preview & Design Mode: off by default, loopback-only authenticated proxy
         # refusing omher's bridge port, strict CSP frame-ancestors + external bridge script, strict postMessage origins).
-        self.assertTrue(6 <= len(rules) <= 84, len(rules))
+        # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
+        # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
+        # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
+        self.assertTrue(6 <= len(rules) <= 85, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2479,9 +2482,10 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             self.assertEqual(users, [] if name == "image.attach" else ["op_chat_attach"], name)
 
     def test_bridge_has_no_http_or_llm_client(self) -> None:
-        """Rule 5 and rule 54: no LLM client and no HTTP library; the bridge's one HTTP use is `voice_request`, the one
-        `http.client` import and the one connection, plain HTTP to the bot's own gateway's loopback origin, on Hermes'
-        two audio routes only, with no proxy and no redirect (http.client reads no proxy and follows no redirect)."""
+        """Rule 5 and rule 54: no LLM client and no HTTP library; the bridge's HTTP uses are `voice_request` (plain
+        HTTP to the bot's own gateway's loopback origin, on Hermes' two audio routes only) and `discord_emoji_request`
+        (HTTPS strictly to Discord's application emoji endpoints, never messages/channels), both with no proxy and no
+        redirect (http.client reads no proxy and follows no redirect)."""
         banned = {"requests", "httpx", "aiohttp", "urllib3", "openai", "anthropic", "urllib.request", "http.client"}
         imported: list[tuple[str, str]] = []
         fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -2491,14 +2495,15 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             for name in names:
                 if name in banned or name.split(".")[0] in banned:
                     imported.append((name, owner.get(id(node), "<module>")))
-        self.assertEqual(imported, [("http.client", "voice_request")])
+        self.assertEqual(sorted(imported), [("http.client", "discord_emoji_request"), ("http.client", "voice_request")])
         conns = [(owner.get(id(c), "<module>"), ast.unparse(c.func)) for c in ast.walk(self.tree) if isinstance(c, ast.Call)
                  and ast.unparse(c.func).split(".")[-1] in ("HTTPConnection", "HTTPSConnection", "urlopen", "build_opener", "Request")]
-        self.assertEqual(conns, [("voice_request", "http.client.HTTPConnection")])
-        for word in ("HTTPSConnection", "ProxyHandler", "set_tunnel", "urlopen", "HTTPRedirectHandler", "voice-config",
+        self.assertEqual(sorted(conns), [("discord_emoji_request", "http.client.HTTPSConnection"), ("voice_request", "http.client.HTTPConnection")])
+        for word in ("ProxyHandler", "set_tunnel", "urlopen", "HTTPRedirectHandler", "voice-config",
                      "transcribe-stream", "speak-stream", "voice-live"):
             self.assertNotIn(word, self.source, word)
         body = ast.unparse(ast.Module(body=fns["voice_request"].body[1:], type_ignores=[]))  # the code, without its docstring
+        self.assertNotIn("HTTPSConnection", body)
         self.assertIn("path = VOICE_PATHS[which]", body)
         self.assertIn("host, port = voice_target(origin)", body)
         self.assertIn("conn.request('POST', f'{path}?profile={profile}', body=body, headers={'Content-Type': 'application/json',"
@@ -2522,6 +2527,19 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # the one caller hands it the origin and ticket from Hermes' own discovery and mint, never from the page
         callers = sorted(n for n, f in fns.items() if n != "voice_request" and any(isinstance(c, ast.Name) and c.id == "voice_request" for c in ast.walk(f)))
         self.assertEqual(callers, ["_voice_send", "exchange"])  # `exchange` is the worker-thread step inside _voice_send
+        # discord_emoji_request: strictly pinned to discord.com:443 and Discord Application Emoji endpoints only
+        discord_body = ast.unparse(ast.Module(body=fns["discord_emoji_request"].body[1:], type_ignores=[]))
+        self.assertIn("http.client.HTTPSConnection(DISCORD_API_HOST, DISCORD_API_PORT, timeout=timeout)", discord_body)
+        self.assertIn("DISCORD_EMOJI_ME_PATH", discord_body)
+        self.assertIn("DISCORD_EMOJI_LIST_PATH.fullmatch(path)", discord_body)
+        self.assertNotIn("/channels/", discord_body)
+        self.assertNotIn("/messages", discord_body)
+        self.assertNotIn("/webhooks", discord_body)
+        self.assertIn("except ValueError:\n    raise BridgeError('discord_sync_failed', 'omher could not build the request to Discord.')", discord_body)
+        discord_host = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DISCORD_API_HOST")
+        self.assertEqual(ast.literal_eval(discord_host), "discord.com")
+        discord_me = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DISCORD_EMOJI_ME_PATH")
+        self.assertEqual(ast.literal_eval(discord_me), "/api/v10/applications/@me")
 
     def test_git_reads_take_no_inherited_redirection_and_never_fetch(self) -> None:
         """Rule 10: _git builds its child's environment from os.environ minus every name _GIT_REDIRECT matches, and
