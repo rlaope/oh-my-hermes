@@ -160,7 +160,7 @@ describe("terminal settings", () => {
     expect(readTermSettings()).toMatchObject({ fontSize: 15, gpu: "off" });
   });
 
-  it("agent CLI control & local PTY daemon defaults to off and parses booleans only", () => {
+  it("local PTY daemon opt-in defaults to off and parses booleans only", () => {
     expect(TERM_DEFAULTS.agentCli).toBe(false);
     expect(parseTermSettings({}).agentCli).toBe(false);
     expect(parseTermSettings({ agentCli: true }).agentCli).toBe(true);

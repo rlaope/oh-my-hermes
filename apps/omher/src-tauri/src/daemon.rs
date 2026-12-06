@@ -23,16 +23,22 @@ use serde::{Deserialize, Serialize};
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Default ring buffer scrollback capacity per daemon session (256 KiB).
+#[allow(dead_code)]
 pub const RING_CAP: usize = 256 * 1024;
 /// Default number of lines returned by `read`.
+#[allow(dead_code)]
 pub const DEFAULT_READ_LINES: usize = 80;
 /// Maximum number of lines returned by `read`.
+#[allow(dead_code)]
 pub const MAX_READ_LINES: usize = 1000;
 /// Maximum concurrent sessions held by one daemon.
+#[allow(dead_code)]
 pub const MAX_SESSIONS: usize = 64;
 /// Maximum JSON request line length accepted over the socket.
+#[allow(dead_code)]
 pub const MAX_REQ_BYTES: usize = 128 * 1024;
 /// Default wait timeout (5 minutes).
+#[allow(dead_code)]
 pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 300_000;
 
 /// `~/.omher/daemon.sock`.
@@ -93,7 +99,7 @@ pub fn is_agent_cli_enabled_in_file(home: &Path) -> bool {
     serde_json::from_slice::<AgentCliConfig>(&bytes).map(|c| c.enabled).unwrap_or(false)
 }
 
-/// Whether opt-in bidirectional agent CLI control is enabled (`~/.omher/agent-cli.json`).
+/// Whether opt-in local PTY daemon control is enabled (`~/.omher/agent-cli.json`).
 /// In unit tests (`cfg!(test)`), `OMHER_AGENT_CLI=1` is also accepted.
 pub fn is_agent_cli_enabled(home: Option<&Path>) -> bool {
     if cfg!(test) && std::env::var("OMHER_AGENT_CLI").ok().as_deref() == Some("1") {
@@ -171,6 +177,7 @@ pub struct PingReply {
 }
 
 /// Reply from `read`.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReadReply {
     pub ok: bool,
@@ -182,6 +189,7 @@ pub struct ReadReply {
 }
 
 /// Reply from `send`.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SendReply {
     pub ok: bool,
@@ -190,6 +198,7 @@ pub struct SendReply {
 }
 
 /// Reply from `wait`.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WaitReply {
     pub ok: bool,
@@ -1045,7 +1054,7 @@ mod imp {
         if privileged && !reg.opt_in_enabled() {
             let _ = write_json_line(
                 &mut writer,
-                &json!({ "ok": false, "error": "agent CLI control is disabled (opt-in off)" }),
+                &json!({ "ok": false, "error": "local PTY daemon is disabled (opt-in off)" }),
             );
             return;
         }
@@ -1186,7 +1195,7 @@ mod imp {
     /// Run the daemon in the foreground until a `shutdown` request arrives.
     pub fn serve(socket: &Path, home: Option<&Path>) -> Result<(), String> {
         if !home.is_some_and(is_agent_cli_enabled_in_file) {
-            return Err("agent CLI control is disabled (opt-in off)".into());
+            return Err("local PTY daemon is disabled (opt-in off)".into());
         }
         let listener = bind_listener(socket)?;
         let reg = Registry::new(home.map(Path::to_path_buf));
@@ -1276,6 +1285,7 @@ mod imp {
         serde_json::from_value(arr).map_err(|e| e.to_string())
     }
 
+    #[allow(dead_code)]
     pub fn spawn(
         socket: &Path,
         name: Option<String>,
@@ -1292,6 +1302,7 @@ mod imp {
         serde_json::from_value(v["session"].clone()).map_err(|e| e.to_string())
     }
 
+    #[allow(dead_code)]
     pub fn read(socket: &Path, target: &str, lines: Option<usize>) -> Result<ReadReply, String> {
         let v = rpc(
             socket,
@@ -1301,6 +1312,7 @@ mod imp {
         serde_json::from_value(v).map_err(|e| e.to_string())
     }
 
+    #[allow(dead_code)]
     pub fn send(socket: &Path, target: &str, text: &str, enter: bool) -> Result<SendReply, String> {
         let v = rpc(
             socket,
@@ -1310,6 +1322,7 @@ mod imp {
         serde_json::from_value(v).map_err(|e| e.to_string())
     }
 
+    #[allow(dead_code)]
     pub fn wait(socket: &Path, target: &str, until: &str, timeout_ms: u64) -> Result<WaitReply, String> {
         let read_timeout = Duration::from_millis(timeout_ms.saturating_add(5_000));
         let v = rpc(
@@ -1339,7 +1352,7 @@ mod imp {
     pub fn ensure_running(socket: &Path, home: Option<&Path>) -> Result<PingReply, String> {
         crate::session_end::may_start()?;
         if !home.is_some_and(is_agent_cli_enabled_in_file) {
-            return Err("agent CLI control is disabled (opt-in off)".into());
+            return Err("local PTY daemon is disabled (opt-in off)".into());
         }
         if let Ok(p) = ping(socket) {
             return Ok(p);
@@ -1519,6 +1532,7 @@ mod imp {
     pub fn list(_socket: &Path) -> Result<Vec<DaemonSessionInfo>, String> {
         Err(UNSUPPORTED.into())
     }
+    #[allow(dead_code)]
     pub fn spawn(
         _socket: &Path,
         _name: Option<String>,
@@ -1529,12 +1543,15 @@ mod imp {
     ) -> Result<DaemonSessionInfo, String> {
         Err(UNSUPPORTED.into())
     }
+    #[allow(dead_code)]
     pub fn read(_socket: &Path, _target: &str, _lines: Option<usize>) -> Result<ReadReply, String> {
         Err(UNSUPPORTED.into())
     }
+    #[allow(dead_code)]
     pub fn send(_socket: &Path, _target: &str, _text: &str, _enter: bool) -> Result<SendReply, String> {
         Err(UNSUPPORTED.into())
     }
+    #[allow(dead_code)]
     pub fn wait(_socket: &Path, _target: &str, _until: &str, _timeout_ms: u64) -> Result<WaitReply, String> {
         Err(UNSUPPORTED.into())
     }

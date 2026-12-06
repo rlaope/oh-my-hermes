@@ -1297,7 +1297,7 @@ async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         if !daemon::is_agent_cli_enabled_in_file(&home) {
-            return Err("agent CLI control is disabled (opt-in off)".into());
+            return Err("local PTY daemon is disabled (opt-in off)".into());
         }
         let sock = daemon::default_socket_path(&home);
         daemon::ensure_running(&sock, Some(&home))?;
@@ -1307,7 +1307,7 @@ async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Read the opt-in state of bidirectional agent CLI control (`~/.omher/agent-cli.json`, default OFF).
+/// Read the opt-in state of the local persistent PTY daemon (`~/.omher/agent-cli.json`, default OFF).
 #[tauri::command]
 async fn get_agent_cli_enabled() -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || Ok(daemon::is_agent_cli_enabled_in_file(&user_home()?)))
