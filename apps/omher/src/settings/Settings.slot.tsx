@@ -48,8 +48,8 @@ export const slot = "settings";
 
 const APP_PAGES: { id: string; label: Key }[] = [
   { id: "general", label: "set.general" },
-  { id: "memory", label: "set.memory" },
   { id: "terminal", label: "set.terminal" },
+  { id: "memory", label: "set.memory" },
   { id: "agents", label: "set.agents" },
   { id: "providers", label: "set.providers" },
   { id: "computer", label: "set.computer" },
