@@ -73,10 +73,20 @@ changed source.
 | `skills/*/SKILL.md` (minus `ulw-*` and `dag-ulw`) via `tools/render_site_skills.py` | `site/docs/skills/index.html` (the public skill guide) and `site/docs/skills/<lane-slug>/index.html` (one page per workflow lane); Pages re-renders them on every deploy | `uv run python tools/render_site_skills.py --write` | `tools/render_site_skills.py --check`; `tests/test_site_skills_guide.py` |
 | `skills/*/SKILL.md` and `skills/*/references/full-contract.md` (lane, category, Good example prompts) plus the `USE_CASES` table in `tools/render_site_use_cases.py` | `site/use-cases/index.html` and `site/use-cases/<case>/index.html` (Pages re-renders them on every deploy) | `uv run python tools/render_site_use_cases.py --write` | `tools/render_site_use_cases.py --check`; `tests/test_site_category_hubs.py` |
 | `skills/*/SKILL.md` (count, ULW excluded) via `tools/render_site_geo.py` | stamped skill counts in `site/index.html` and `site/docs/index.html`; at Pages build time `_site/llms.txt`, `_site/llms-full.txt`, sitemap `<lastmod>`, page breadcrumbs | `uv run python tools/render_site_geo.py --write` (Pages runs it, then `--build _site`) | `tests/test_site_geo.py` |
+| `tools/site_locales/{ko,ja,zh}/catalog.json` + eight `pages/**/main.html` partials each, current English producers and existing i18n dictionaries, via `tools/render_site_locales.py` | `site/{ko,ja,zh}/**`, English alternate/picker regions, sitemap alternates; locale llms files (Pages re-renders after star stamping) | Refresh English producers first, then `uv run python tools/render_site_locales.py --write`; Pages: `--build _site` before GEO `--build _site` | `--check` validates source hashes/semantic contracts (not a generated-byte gate); `--verify-build _site` after GEO; `tests/test_site_locales.py` uses temporary catalogs only |
 | `src/coding/model_recommendations.py` (three categories) via `tools/render_site_guide.py` | `site/guide/index.html` region `omh:guide-chains` (the Start Guide's model lists; Pages re-renders it on every deploy) | `uv run python tools/render_site_guide.py --write` | `tools/render_site_guide.py --check`; `tests/test_site_guide.py` |
 | `chain_table_rows()` / `MODEL_DISPLAY_LABELS` in `src/catalogs/model_chain_table.py` and `SHIPPED_MODEL_RECOMMENDATIONS` via `tools/render_site_model_chains.py` | `site/docs/model-routing/index.html` region `omh:site-model-chains` (Pages re-renders it on every deploy) | `uv run python tools/render_site_model_chains.py --write` | local `tools/render_site_model_chains.py --check`; renderer/catalog invariants in `tests/test_site_model_chains.py` (no committed-byte CI gate) |
 | `SHIPPED_MODEL_RECOMMENDATIONS` in `src/coding/model_recommendations.py` via `src/catalogs/model_chain_table.py` | marked chain-table region of `docs/INSTALLATION.md` (the public chain table; the READMEs link to it) | `uv run python -m omh.cli docs chain-table` | `docs chain-table --check`; round-trip equality in `tests/test_model_chain_table.py` |
 
+- Static locale catalogs are all-or-nothing: missing/invalid inputs are errors,
+  not an English-body fallback. During phase A, `render_site_locales.py --check`
+  is expected to fail until the three reviewed catalogs are integrated. Do not
+  commit placeholder catalogs or publish fixture translations. `--root` and
+  `--build` accept temporary fixture roots/site copies for unit tests.
+- Locale source hashes authenticate pinned git blobs, separately from current
+  English semantic drift. Own SEO/picker regions and closed producer-owned
+  counts/version/model values are not a committed-byte freshness gate. Unknown
+  prose, unsupported patches and missing dictionary/runtime translations fail.
 - A skill's read path is `skill_record(name)`; new per-skill metadata is a
   field on the record, not a new module.
 - The drift gates do not notice a skill BODY change; the pinned sha256 per
