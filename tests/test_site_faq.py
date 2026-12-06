@@ -1,8 +1,9 @@
 """The /faq/ page on omher.app and its structured data.
 
-Search and answer engines quote the FAQPage JSON-LD, so every Question and
-Answer in it must match the visible <h2> and <p> word for word, and the
-install commands it quotes must be the ones the home page serves.
+These tests check that FAQPage semantic metadata matches the visible
+questions and answers word for word, and that its install commands match
+those served by the home page. They do not guarantee quotation or ranking
+by any search or answer engine.
 """
 
 from __future__ import annotations
