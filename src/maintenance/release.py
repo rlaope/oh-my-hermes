@@ -511,7 +511,9 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # per_turn_context.plugin_tool_schema_chars_by_tool() against the schema before this change. No headroom.
 # 65447 -> 65537: omh_ui advertises its standalone Chart (+90 to the existing tool description). Filtering is
 # local; no second tool or action schema. Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65537
+# 65537 -> 64892: omh_memory adds verbatim/source_label/wing/room while tightening existing omh_memory descriptions (-645).
+# Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64892
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain

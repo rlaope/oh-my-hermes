@@ -75,9 +75,13 @@ from .memory_recall_support import (
     _string_list,
     memory_summary_terms,
     newest_record,
+    normalize_memory_room,
     normalize_memory_subject,
+    normalize_memory_wing,
     normalized_summary_key,
+    record_room,
     record_subject,
+    record_wing,
 )
 from .awareness_delivery import _with_windows_retry
 from .memory_store_io import (
@@ -255,6 +259,8 @@ def capture_project_memory_candidate(
     correction_of: str = "",
     correction_revision: int | None = None,
     subject: str = "",
+    wing: str = "",
+    room: str = "",
     hint_admits: Callable[[dict[str, Any]], bool] | None = None,
     clock: Clock = utc_now,
     lock: StoreLock = memory_store_lock,
@@ -287,6 +293,8 @@ def capture_project_memory_candidate(
         str(observer or ""),
         str(observed or ""),
         subject,
+        str(wing or ""),
+        str(room or ""),
     ]
     if isinstance(derived_from, (list, tuple)):
         structural_values.extend(str(ref) for ref in derived_from)
@@ -310,6 +318,8 @@ def capture_project_memory_candidate(
             "redaction_policy": "metadata_only",
             "claim_boundary": "Credential-like structural metadata is rejected before project-memory persistence.",
         }
+    wing = normalize_memory_wing(wing)
+    room = normalize_memory_room(room)
     # The model's own capture path replays into later sessions as context, so
     # a summary written as an order to its reader would come back carrying a
     # user turn's authority. Only that source is screened. Rollup, design
@@ -419,6 +429,10 @@ def capture_project_memory_candidate(
         candidate["correction_of_revision"] = correction_revision
     if subject:
         candidate["subject"] = subject
+    if wing:
+        candidate["wing"] = wing
+    if room:
+        candidate["room"] = room
     if parsed_principal is not None and (scope_kind == "user" or audience_principals):
         candidate["schema_version"] = "project_memory_candidate/v2"
         candidate["identity"] = build_memory_identity(
@@ -687,6 +701,8 @@ def _project_memory_review_card_projection(candidate: dict[str, Any]) -> dict[st
         # Approval stores it and recall groups by it, so a reviewer sees it
         # and the review revision binds it.
         **({"subject": subject} if (subject := record_subject(candidate)) else {}),
+        **({"wing": wing} if (wing := record_wing(candidate)) else {}),
+        **({"room": room} if (room := record_room(candidate)) else {}),
         **({"duplicate_of": str(candidate["duplicate_of"])} if candidate.get("duplicate_of") else {}),
         **(
             {"time_sensitivity": candidate["time_sensitivity"]}
@@ -1404,6 +1420,8 @@ def _record_from_candidate(
         "scope": scope,
         "tags": _normalize_tags(candidate.get("tags", [])),
         **({"subject": subject} if (subject := record_subject(candidate)) else {}),
+        **({"wing": wing} if (wing := record_wing(candidate)) else {}),
+        **({"room": room} if (room := record_room(candidate)) else {}),
         "source": _redact_admitted_text(str(candidate.get("source", "cli"))),
         "source_class": "omh_local",
         "source_ref": _redact_admitted_text(str(candidate.get("source_ref", "")))[:160],
