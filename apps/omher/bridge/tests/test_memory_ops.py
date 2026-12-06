@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -308,6 +311,102 @@ class MemoryBridgeOpsTest(unittest.TestCase):
 
         asyncio.run(_run2())
         self.assertEqual(calls, [])
+
+    def test_sync_discord_emoji_catches_omh_error_and_unpersisted_update(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+
+        def fake_discord(method: str, path: str, token: str, payload: dict | None = None):
+            if method == "GET" and path == "/api/v10/applications/@me":
+                return 200, {"id": APP_ID}
+            if method == "GET" and path == f"/api/v10/applications/{APP_ID}/emojis":
+                return 200, {"items": [{"id": EMOJI_ID, "name": "omh_book"}]}
+            raise AssertionError(f"unexpected: {method} {path}")
+
+        bridge = self._make_bridge(discord_req=fake_discord)
+        from omh.install import config_adapter
+        from omh.installer import OmhError
+
+        # 1) ConfigWriteRefused / OmhError -> BridgeError("config_write_failed") without leaking token
+        with mock.patch.object(config_adapter, "update_config", side_effect=OmhError("refused")):
+            with self.assertRaises(ob.BridgeError) as ctx:
+                asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+            self.assertEqual(ctx.exception.code, "config_write_failed")
+            self.assertNotIn(FAKE_TOKEN, ctx.exception.message)
+
+        # 2) written=False when config readback does NOT have the glyph -> BridgeError("config_write_failed")
+        unwritten = config_adapter.ConfigUpdate(
+            changed=False, written=False, message="unchanged", text="", attempts=1, lock_enforced=True
+        )
+        with mock.patch.object(config_adapter, "update_config", return_value=unwritten):
+            with self.assertRaises(ob.BridgeError) as ctx:
+                asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+            self.assertEqual(ctx.exception.code, "config_write_failed")
+
+    def test_auto_sync_serializes_under_memory_lock_and_catches_import_error(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        active = 0
+        max_active = 0
+        guard = threading.Lock()
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_discord(method: str, path: str, token: str, payload: dict | None = None):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            try:
+                if method == "GET" and path == "/api/v10/applications/@me":
+                    entered.set()
+                    release.wait(timeout=2.0)
+                    return 200, {"id": APP_ID}
+                if method == "GET" and path == f"/api/v10/applications/{APP_ID}/emojis":
+                    return 200, {"items": [{"id": EMOJI_ID, "name": "omh_book"}]}
+                raise AssertionError(f"unexpected: {method} {path}")
+            finally:
+                with guard:
+                    active -= 1
+
+        bridge = self._make_bridge(discord_req=slow_discord)
+
+        async def _run_serialized():
+            bot = {"name": "default", "path": self.hermes_home}
+            t_auto = asyncio.create_task(bridge._auto_sync_discord_emoji(bot))
+            await asyncio.to_thread(entered.wait, 2.0)
+            t_manual = asyncio.create_task(bridge.op_memory_sync_discord_emoji({}))
+            await asyncio.sleep(0.05)
+            self.assertFalse(t_manual.done())
+            release.set()
+            await asyncio.gather(t_auto, t_manual)
+
+        asyncio.run(_run_serialized())
+        self.assertEqual(max_active, 1)
+
+        # ImportError in background auto-sync must not escape as an unhandled exception
+        with mock.patch.object(ob, "auto_sync_discord_emoji_if_needed", side_effect=ImportError("no omh")):
+            asyncio.run(bridge._auto_sync_discord_emoji({"name": "default", "path": self.hermes_home}))
+
+    def test_env_reader_refuses_symlink_and_fifo_and_export_icons_wraps_oserror(self) -> None:
+        secret_file = self.root / "real-secret.env"
+        secret_file.write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        env_link = self.hermes_home / ".env"
+        env_link.symlink_to(secret_file)
+        self.assertIsNone(ob._read_discord_bot_token(self.hermes_home))
+        env_link.unlink()
+
+        if hasattr(os, "mkfifo"):
+            fifo_path = self.hermes_home / ".env"
+            os.mkfifo(fifo_path)
+            try:
+                self.assertIsNone(ob._read_env_file_no_follow(fifo_path))
+            finally:
+                fifo_path.unlink()
+
+        out_dir = self.root / "icons-oserror"
+        with mock.patch.object(ob, "_atomic_write_icon_file", side_effect=PermissionError("denied")):
+            with self.assertRaises(ob.BridgeError) as ctx:
+                ob.export_memory_icons(str(out_dir))
+            self.assertEqual(ctx.exception.code, "memory_export_failed")
 
 
 if __name__ == "__main__":

@@ -57,6 +57,48 @@ export async function runSlackIconsAction(api: MemoryApi, folder: string, bot: s
   }
 }
 
+/** True only when an async memory response still matches the mounted component, latest request, and selected bot. */
+export function isCurrentMemoryReply(
+  seq: number,
+  latestSeq: number,
+  targetBot: string,
+  activeBot: string,
+  alive: boolean,
+): boolean {
+  return alive && seq === latestSeq && targetBot === activeBot;
+}
+
+/** Run a folder-picker + export flow with pre-picker busy guard, try/finally cleanup, and stale-bot drop. */
+export async function runGuardedFolderExport(opts: {
+  kind: "wiki" | "slack";
+  targetBot: string;
+  getBusy: () => BusyKey;
+  setBusy: (next: BusyKey) => void;
+  chooseFolder: () => Promise<string | null>;
+  run: (folder: string, targetBot: string) => Promise<ActionNote>;
+  isStillActive: () => boolean;
+  onNote: (note: ActionNote | null) => void;
+  onPickError: (err: unknown) => ActionNote;
+}): Promise<void> {
+  if (opts.getBusy() !== null) return;
+  opts.setBusy(opts.kind);
+  opts.onNote(null);
+  try {
+    let folder: string | null;
+    try {
+      folder = await opts.chooseFolder();
+    } catch (e) {
+      if (opts.isStillActive()) opts.onNote(opts.onPickError(e));
+      return;
+    }
+    if (!folder || !opts.isStillActive()) return;
+    const note = await opts.run(folder, opts.targetBot);
+    if (opts.isStillActive()) opts.onNote(note);
+  } finally {
+    opts.setBusy(null);
+  }
+}
+
 export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null }: MemoryPageProps = {}) {
   const s = useStore();
   const localBots = s.bots.filter((b) => !b.host);
@@ -64,13 +106,22 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
   const [bot, setBot] = useState(initialBot);
   const [summary, setSummary] = useState<MemorySummary | null>(initialSummary);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState<BusyKey>(null);
+  const [busy, setBusyState] = useState<BusyKey>(null);
   const [reflectNote, setReflectNote] = useState<ActionNote | null>(null);
   const [wikiNote, setWikiNote] = useState<ActionNote | null>(null);
   const [discordNote, setDiscordNote] = useState<ActionNote | null>(null);
   const [slackNote, setSlackNote] = useState<ActionNote | null>(null);
 
   const alive = useRef(true);
+  const reqSeq = useRef(0);
+  const activeBotRef = useRef(bot);
+  activeBotRef.current = bot;
+  const busyRef = useRef<BusyKey>(null);
+  const setBusy = (next: BusyKey) => {
+    busyRef.current = next;
+    if (alive.current) setBusyState(next);
+  };
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -85,14 +136,15 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
     }
   }, [localBots, bot]);
 
-  const refresh = async (targetBot = bot) => {
+  const refresh = async (targetBot = activeBotRef.current) => {
+    const seq = ++reqSeq.current;
     try {
       const next = await api.summary(targetBot);
-      if (!alive.current) return;
+      if (!isCurrentMemoryReply(seq, reqSeq.current, targetBot, activeBotRef.current, alive.current)) return;
       setSummary(next);
       setLoadErr(null);
     } catch (e) {
-      if (!alive.current) return;
+      if (!isCurrentMemoryReply(seq, reqSeq.current, targetBot, activeBotRef.current, alive.current)) return;
       setLoadErr(t("mem.loadFailed", { error: errorLine(e, "OMH") }));
     }
   };
@@ -114,45 +166,63 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
   };
 
   const onReflect = async () => {
+    if (busyRef.current !== null) return;
+    const targetBot = activeBotRef.current;
     setBusy("reflect");
     setReflectNote(null);
-    const note = await runReflectAction(api, bot);
-    if (!alive.current) return;
-    setReflectNote(note);
-    if (note.ok) await refresh(bot);
-    if (alive.current) setBusy(null);
+    try {
+      const note = await runReflectAction(api, targetBot);
+      if (!alive.current || targetBot !== activeBotRef.current) return;
+      setReflectNote(note);
+      if (note.ok) await refresh(targetBot);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const onExportWiki = async () => {
-    const folder = await chooseFolder();
-    if (!folder || !alive.current) return;
-    setBusy("wiki");
-    setWikiNote(null);
-    const note = await runWikiExportAction(api, folder, bot);
-    if (!alive.current) return;
-    setWikiNote(note);
-    if (alive.current) setBusy(null);
+    const targetBot = activeBotRef.current;
+    await runGuardedFolderExport({
+      kind: "wiki",
+      targetBot,
+      getBusy: () => busyRef.current,
+      setBusy,
+      chooseFolder,
+      run: (folder, b) => runWikiExportAction(api, folder, b),
+      isStillActive: () => alive.current && targetBot === activeBotRef.current,
+      onNote: setWikiNote,
+      onPickError: (e) => ({ ok: false, text: t("mem.wikiFailed", { error: errorLine(e, "OMH") }) }),
+    });
   };
 
   const onSyncDiscord = async () => {
+    if (busyRef.current !== null) return;
+    const targetBot = activeBotRef.current;
     setBusy("discord");
     setDiscordNote(null);
-    const note = await runDiscordSyncAction(api, bot);
-    if (!alive.current) return;
-    setDiscordNote(note);
-    if (note.ok) await refresh(bot);
-    if (alive.current) setBusy(null);
+    try {
+      const note = await runDiscordSyncAction(api, targetBot);
+      if (!alive.current || targetBot !== activeBotRef.current) return;
+      setDiscordNote(note);
+      if (note.ok) await refresh(targetBot);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const onExportIcons = async () => {
-    const folder = await chooseFolder();
-    if (!folder || !alive.current) return;
-    setBusy("slack");
-    setSlackNote(null);
-    const note = await runSlackIconsAction(api, folder, bot);
-    if (!alive.current) return;
-    setSlackNote(note);
-    if (alive.current) setBusy(null);
+    const targetBot = activeBotRef.current;
+    await runGuardedFolderExport({
+      kind: "slack",
+      targetBot,
+      getBusy: () => busyRef.current,
+      setBusy,
+      chooseFolder,
+      run: (folder, b) => runSlackIconsAction(api, folder, b),
+      isStillActive: () => alive.current && targetBot === activeBotRef.current,
+      onNote: setSlackNote,
+      onPickError: (e) => ({ ok: false, text: t("mem.slackFailed", { error: errorLine(e, "OMH") }) }),
+    });
   };
 
   const discordSynced = !!summary?.discord_emoji_synced;

@@ -1685,7 +1685,10 @@ class DocPins(unittest.TestCase):
         # files, O_NOFOLLOW | O_NONBLOCK, 64 KiB cap, validated URLs/accent/width, 0600 atomic writes, no exec/network/kanban.db).
         # 84: rule 84 (opt-in built-in localhost preview & Design Mode: off by default, loopback-only authenticated proxy
         # refusing omher's bridge port, strict CSP frame-ancestors + external bridge script, strict postMessage origins).
-        self.assertTrue(6 <= len(rules) <= 84, len(rules))
+        # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
+        # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
+        # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
+        self.assertTrue(6 <= len(rules) <= 85, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:

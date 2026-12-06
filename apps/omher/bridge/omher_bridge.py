@@ -5235,7 +5235,18 @@ def _is_link_info(info: os.stat_result) -> bool:
 
 def _read_env_file_no_follow(env_path: Path) -> str | None:
     """Read a regular, non-symlink `.env` file up to ENV_MAX bytes, else None."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        st = os.lstat(env_path)
+    except OSError:
+        return None
+    if _is_link_info(st) or not stat.S_ISREG(st.st_mode):
+        return None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
         fd = os.open(str(env_path), flags)
     except OSError:
@@ -5349,21 +5360,26 @@ def export_memory_icons(output_dir: object, *, assets_fn=None) -> dict:
     assets = (assets_fn or _memory_icon_assets)()
     svg_dest = target_dir / "omh-memory-book.svg"
     png_dest = target_dir / "omh-memory-book.png"
-    for dest in (svg_dest, png_dest):
-        try:
-            info = os.lstat(dest)
-        except FileNotFoundError:
-            continue
-        if _is_link_info(info):
-            raise BridgeError("unsafe_path", f"refusing to overwrite symlink: {dest.name}")
-        if not stat.S_ISREG(info.st_mode):
-            raise BridgeError("unsafe_path", f"refusing to overwrite non-regular file: {dest.name}")
-    target_dir.mkdir(parents=True, exist_ok=True)
-    dir_info = os.lstat(target_dir)
-    if _is_link_info(dir_info) or not stat.S_ISDIR(dir_info.st_mode):
-        raise BridgeError("unsafe_path", "export_icons refuses a symlinked folder.")
-    _atomic_write_icon_file(svg_dest, assets["svg"].read_bytes())
-    _atomic_write_icon_file(png_dest, assets["png"].read_bytes())
+    try:
+        for dest in (svg_dest, png_dest):
+            try:
+                info = os.lstat(dest)
+            except FileNotFoundError:
+                continue
+            if _is_link_info(info):
+                raise BridgeError("unsafe_path", f"refusing to overwrite symlink: {dest.name}")
+            if not stat.S_ISREG(info.st_mode):
+                raise BridgeError("unsafe_path", f"refusing to overwrite non-regular file: {dest.name}")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dir_info = os.lstat(target_dir)
+        if _is_link_info(dir_info) or not stat.S_ISDIR(dir_info.st_mode):
+            raise BridgeError("unsafe_path", "export_icons refuses a symlinked folder.")
+        _atomic_write_icon_file(svg_dest, assets["svg"].read_bytes())
+        _atomic_write_icon_file(png_dest, assets["png"].read_bytes())
+    except BridgeError:
+        raise
+    except OSError as e:
+        raise BridgeError("memory_export_failed", f"Icon export failed: {e}")
     return {"ok": True, "dir": str(target_dir), "svg": str(svg_dest), "png": str(png_dest)}
 
 
@@ -5483,15 +5499,21 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
     glyph = f"<:{DISCORD_EMOJI_NAME}:{emoji_id}>"
     _ensure_omh_importable()
     from omh.install.config_adapter import set_plugin_setting, update_config
+    from omh.installer import OmhError
+    from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
     config_path = profile_dir / "config.yaml"
     try:
-        update_config(
+        result = update_config(
             config_path,
             lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
             omh_home=omh_home,
         )
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RuntimeError, OmhError) as e:
         raise BridgeError("config_write_failed", f"Could not save recall_glyph_discord: {type(e).__name__}")
+    if not result.written:
+        verify = read_recall_glyph_setting(profile_dir, "discord")
+        if verify.get("value") != glyph:
+            raise BridgeError("config_write_failed", "Could not persist recall_glyph_discord in config.yaml.")
     return {
         "ok": True,
         "bot": bot_name,
@@ -5548,6 +5570,7 @@ def _memory_omh_home_for(profile_dir: Path) -> Path:
 def read_memory_summary(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
                         hermes_home: Path | None = None) -> dict:
     """Live OMH memory stats and recall glyph state for `profile_dir` (read-only)."""
+    import sqlite3
     _ensure_omh_importable()
     from omh.plugin_bundle.omh.memory_drawer import memory_drawers_dir
     from omh.plugin_bundle.omh.memory_graph import _open_readonly_graph
@@ -5584,7 +5607,7 @@ def read_memory_summary(profile_dir: Path, omh_home: Path, *, bot_name: str = "d
             row_l = conn.execute("SELECT COUNT(*) FROM edges").fetchone()
             graph_entities = int(row_e[0]) if row_e else 0
             graph_edges = int(row_l[0]) if row_l else 0
-        except Exception:
+        except sqlite3.Error:
             graph_entities, graph_edges = 0, 0
         finally:
             conn.close()
@@ -15072,22 +15095,23 @@ class Bridge:
     async def _auto_sync_discord_emoji(self, bot: dict) -> None:
         name = str(bot.get("name") or "default")
         profile_dir = Path(bot["path"])
-        omh_home = _memory_omh_home_for(profile_dir)
         req_fn = self._discord_emoji_request or discord_emoji_request
         assets_fn = self._memory_icon_assets or _memory_icon_assets
         try:
-            await asyncio.to_thread(
-                auto_sync_discord_emoji_if_needed,
-                profile_dir,
-                omh_home,
-                bot_name=name,
-                hermes_home=self.home,
-                request_fn=req_fn,
-                assets_fn=assets_fn,
-            )
+            async with self._memory_lock:
+                omh_home = _memory_omh_home_for(profile_dir)
+                await asyncio.to_thread(
+                    auto_sync_discord_emoji_if_needed,
+                    profile_dir,
+                    omh_home,
+                    bot_name=name,
+                    hermes_home=self.home,
+                    request_fn=req_fn,
+                    assets_fn=assets_fn,
+                )
         except BridgeError as e:
             log.debug("background discord emoji sync skipped for %s: %s", name, e.code)
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, ImportError) as e:
             log.debug("background discord emoji sync skipped for %s: %s", name, type(e).__name__)
 
     async def op_memory_summary(self, p) -> dict:

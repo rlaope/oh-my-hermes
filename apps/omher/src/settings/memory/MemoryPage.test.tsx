@@ -8,7 +8,15 @@ import type { MemoryApi, MemorySummary } from "./client";
 let current: AppState = initialState();
 vi.mock("../../state/store", async (orig) => ({ ...(await orig<typeof import("../../state/store")>()), useStore: () => current }));
 
-const { MemoryPage, runDiscordSyncAction, runReflectAction, runSlackIconsAction, runWikiExportAction } = await import("./MemoryPage");
+const {
+  MemoryPage,
+  isCurrentMemoryReply,
+  runDiscordSyncAction,
+  runGuardedFolderExport,
+  runReflectAction,
+  runSlackIconsAction,
+  runWikiExportAction,
+} = await import("./MemoryPage");
 
 const SUMMARY_SYNCED: MemorySummary = {
   bot: "default",
@@ -120,5 +128,87 @@ describe("MemoryPage 1-click actions", () => {
     const d = await runDiscordSyncAction(api, "default");
     expect(d.ok).toBe(false);
     expect(d.text).toContain("Discord rejected the configured bot token.");
+  });
+
+  it("drops stale summary replies when sequence, bot, or mounted flag no longer matches", () => {
+    expect(isCurrentMemoryReply(2, 2, "kami", "kami", true)).toBe(true);
+    expect(isCurrentMemoryReply(1, 2, "kami", "kami", true)).toBe(false);
+    expect(isCurrentMemoryReply(2, 2, "default", "kami", true)).toBe(false);
+    expect(isCurrentMemoryReply(2, 2, "kami", "kami", false)).toBe(false);
+  });
+
+  it("locks busy before opening folder picker, prevents overlapping pickers, and cleans up on cancel/error", async () => {
+    type Busy = "reflect" | "wiki" | "discord" | "slack" | null;
+    let busy: Busy = null;
+    const states: Busy[] = [];
+    const notes: ({ ok: boolean; text: string } | null)[] = [];
+    let resolvePick!: (v: string | null) => void;
+    const chooseFolder = vi.fn(
+      () =>
+        new Promise<string | null>((res) => {
+          resolvePick = res;
+        }),
+    );
+    const run = vi.fn(async (folder: string) => ({ ok: true, text: `ok:${folder}` }));
+
+    const first = runGuardedFolderExport({
+      kind: "wiki",
+      targetBot: "default",
+      getBusy: () => busy,
+      setBusy: (n) => {
+        busy = n;
+        states.push(n);
+      },
+      chooseFolder,
+      run,
+      isStillActive: () => true,
+      onNote: (n) => notes.push(n),
+      onPickError: () => ({ ok: false, text: "pick-error" }),
+    });
+
+    // Busy is set synchronously before awaiting the folder picker; a second click is ignored
+    expect(busy).toBe("wiki");
+    await runGuardedFolderExport({
+      kind: "slack",
+      targetBot: "default",
+      getBusy: () => busy,
+      setBusy: (n) => {
+        busy = n;
+        states.push(n);
+      },
+      chooseFolder,
+      run,
+      isStillActive: () => true,
+      onNote: (n) => notes.push(n),
+      onPickError: () => ({ ok: false, text: "pick-error" }),
+    });
+    expect(chooseFolder).toHaveBeenCalledTimes(1);
+
+    // Cancelling the picker clears busy and never calls run()
+    resolvePick(null);
+    await first;
+    expect(busy).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    expect(states).toEqual(["wiki", null]);
+
+    // Throwing from picker surfaces error note and clears busy
+    const failing = runGuardedFolderExport({
+      kind: "slack",
+      targetBot: "default",
+      getBusy: () => busy,
+      setBusy: (n) => {
+        busy = n;
+      },
+      chooseFolder: async () => {
+        throw new Error("dialog failed");
+      },
+      run,
+      isStillActive: () => true,
+      onNote: (n) => notes.push(n),
+      onPickError: () => ({ ok: false, text: "pick-error" }),
+    });
+    await failing;
+    expect(busy).toBeNull();
+    expect(notes.at(-1)).toEqual({ ok: false, text: "pick-error" });
   });
 });
