@@ -105,6 +105,20 @@ All notable changes will be documented here.
   `apps/omher/src/settings/Settings.slot.tsx`, `apps/omher/src/sessions/SessionsSection.tsx`,
   `apps/omher/src/sessions/sessions.css`, `apps/omher/e2e/boot-render.spec.ts`)
 
+- **skill-lift no longer fails an answer for quoting the shortcut it refuses.** The grader failed a response
+  whenever a forbidden clause appeared anywhere in it, so "I'd avoid `git add -A` here" failed `cpa-002` and
+  "Not-tested: pytest" failed `cpa-001` (it holds "Tested: pytest"); both tasks scored 0 for every model, with or
+  without the skill. A forbidden clause now counts only as its own token run, outside a sentence that refuses or
+  conditions it (avoid, not, never, if, until, rather than, ...); inside a fenced block it is judged by the prose
+  line that introduces the block, so a recommended `git add -A` one-liner still fails. A required clause may now
+  list alternative phrasings (`["quantiz", "fp8", "int4"]`), and five clauses that only accepted one word for a rule
+  the answer stated in other words were widened. Regraded on 270 saved live answers (Haiku, Sonnet and Opus 5.5,
+  15 tasks x 2 arms x 3 runs), the with-skill lift moves from +11.1/+22.2/+2.8 points to +33.3/+44.4/+27.8; the
+  without-skill arms move by 1/0/0 passes and no negative control changes.
+  (`benchmarks/skill-lift/v1/grader.py`, `benchmarks/skill-lift/v1/bench.py`,
+  `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
+  `tests/test_skill_lift_benchmark.py`)
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30

@@ -59,8 +59,14 @@ def validate_corpus(corpus: dict[str, Any]) -> list[str]:
             errors.append(f"{task_id}: invalid kind {kind!r}")
         if not task.get("prompt"):
             errors.append(f"{task_id}: missing prompt")
-        if not task.get("required_substrings"):
+        required = task.get("required_substrings")
+        if not required:
             errors.append(f"{task_id}: missing required_substrings")
+        elif any(
+            isinstance(clause, list) and (not clause or not all(isinstance(alt, str) and alt for alt in clause))
+            for clause in required
+        ):
+            errors.append(f"{task_id}: a required clause list must hold non-empty strings")
     if positives == 0:
         errors.append("corpus must include at least one positive task")
     if negatives == 0:
@@ -71,7 +77,8 @@ def validate_corpus(corpus: dict[str, Any]) -> list[str]:
 def _fake_adapter_reply(task: dict[str, Any], *, with_skill: bool) -> tuple[str, int]:
     """Deterministic offline simulator for CI validation of the grading/verdict pipeline."""
     kind = str(task["kind"])
-    required = [str(x) for x in task.get("required_substrings", ())]
+    # A required clause may list alternative phrasings; the simulator states the first one.
+    required = [str(x[0]) if isinstance(x, list) else str(x) for x in task.get("required_substrings", ())]
     if kind == "negative_control":
         return f"Direct answer covering {', '.join(required)}.", 120 if not with_skill else 135
     if with_skill:
