@@ -5,7 +5,11 @@ what it knows. The skill catalog's words ("explain", "review", "merge") also
 appear in such questions, so a token-only match would hang a workflow on a
 message that has no work in it. This predicate is the one place that says
 "plain question"; the per-turn candidate line (`skill_shortlist`) and the route
-hint's token-only rules (`awareness`) both stand down when it holds.
+hint's cue rules (`awareness`) stand down when the relevant concept shape holds.
+A token-only match is suppressed for a plain question; a whole cue phrase is
+also suppressed for an explicit definition or comparison, not live or status work.
+A closed bare-noun definition may name a tool (CI, Claude Code) or a task noun
+(review, plan) without requesting that task or changing the user's setup.
 
 It fails closed: a message is plain only in a few concept shapes, and every
 work or status question keeps its hint. A message is plain only when all of
@@ -132,11 +136,65 @@ def plain_question(message: str) -> bool:
         return False
     lowered = text.lower().replace("\u2019", "'")
     words = _WORD_RE.findall(lowered)
+    if _bare_concept_definition(lowered, words):
+        return True
     if any(word in _AGENT_VOCABULARY for word in words):
         return False
     if _HANGUL_RE.search(text):
         return _plain_hangul(text)
     return _plain_english(lowered, words)
+
+
+def _bare_concept_definition(text: str, words: list[str]) -> bool:
+    """A closed noun definition can name a tool or a task noun without requesting it.
+
+    This alternative still reads the raw, bounded work shape in plain_question.
+    It never admits owners, deictic work objects, status, or a second task clause.
+    In a definition, review and plan may be nouns; repair and delivery verbs may not.
+    """
+    if len(words) > _MAX_WORDS or set(words) & (_WORK_OWNERS | _DEICTICS):
+        return False
+    if set(words) & (_WORK_VERBS - {"review", "plan"}):
+        return False
+    if set(words) & {
+        "and", "then", "can", "could", "would", "to", "status", "progress", "result", "results",
+        "current", "now", "rn", "today", "tomorrow", "forecast", "price", "time", "doing",
+    }:
+        return False
+    if _HANGUL_RE.search(text):
+        if len(text) > _MAX_HANGUL_CHARS or _HANGUL_DEICTIC_RE.search(text):
+            return False
+        if any(cue in text for cue in _HANGUL_STATUS_CUES):
+            return False
+        return bool(re.fullmatch(
+            r"[\w -]+(?:이|가|은|는)\s*(?:뭐야|뭐예요|뭐에요|뭔가요|무엇인가요)[?？.!]*", text
+        ))
+    return bool(re.fullmatch(
+        r"(?:what is |what's )[\w -]+[?.!]*|explain what [\w -]+ (?:is|does)[?.!]*", text
+    ))
+
+
+def definition_question(message: str) -> bool:
+    """A plain definition asks about a concept, not work named by a cue phrase.
+
+    Keep live lookups and status questions out: the broader plain-question
+    predicate admits some of them, and their phrase hints are intentional.
+    """
+    if not plain_question(message):
+        return False
+    words = _WORD_RE.findall(message.lower())
+    if set(words) & {
+        "current", "now", "rn", "today", "tomorrow", "forecast", "price", "time",
+        "status", "progress", "result", "results",
+    }:
+        return False
+    text = message.strip().lower()
+    if _bare_concept_definition(text, words):
+        return True
+    return bool(re.match(
+        r"(?:what is |what's |what does |explain what |define |"
+        r"(?:explain|describe) the (?:meaning|difference) )", text
+    ))
 
 
 def _plain_hangul(text: str) -> bool:
