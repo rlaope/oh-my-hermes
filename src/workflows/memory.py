@@ -138,8 +138,13 @@ from ..plugin_bundle.omh.memory_recall_support import (
     _usage_bucket as _usage_bucket,
     freshness_reason_detail as freshness_reason_detail,
     normalize_memory_attention_tier as normalize_memory_attention_tier,
+    normalize_memory_room as normalize_memory_room,
+    normalize_memory_wing as normalize_memory_wing,
     open_resolution_marker as open_resolution_marker,
     record_attention_tier as record_attention_tier,
+    record_room as record_room,
+    record_wing as record_wing,
+    build_spatial_map as build_spatial_map,
 )
 # Memory admission and the store files it writes are owned by the bundle; this
 # module keeps every public name as a control-plane adapter that resolves
@@ -300,6 +305,9 @@ _PROJECT_MEMORY_RECALL_ITEM_KEYS = {
     "perspective",
     # Present only on a record that declares a subject (closed slug shape).
     "subject",
+    "wing",
+    "room",
+    "has_drawer",
     "revision",
     "admission_mode",
     "source_class",
@@ -564,6 +572,8 @@ def capture_project_memory_candidate(
     executor_perspective: str = "hermes",
     unresolved: bool = False,
     on_duplicate: str = "candidate",
+    wing: str = "",
+    room: str = "",
 ) -> dict[str, object]:
     return _admission.capture_project_memory_candidate(
         paths.omh_home,
@@ -589,6 +599,8 @@ def capture_project_memory_candidate(
         executor_perspective=executor_perspective,
         unresolved=unresolved,
         on_duplicate=on_duplicate,
+        wing=wing,
+        room=room,
         clock=_clock,
         lock=_store_lock,
     )
@@ -1059,6 +1071,13 @@ def build_project_memory_status(paths: OmhPaths) -> dict[str, object]:
             "recall_line": read_recall_line_setting(paths.hermes_home),
             "recall_mode": read_recall_mode_setting(paths.hermes_home),
         },
+        "spatial_map": build_spatial_map(
+            [
+                record
+                for record in records
+                if record.get("schema_version") in {PROJECT_MEMORY_RECORD_SCHEMA_VERSION, PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION}
+            ]
+        ),
         "hermes_memory": build_hermes_memory_bridge(paths),
         "redaction_policy": "metadata_only",
         "claim_boundary": "Project memory status is prepared local context only; it is not execution, review, CI, merge, or Hermes internal-memory evidence.",

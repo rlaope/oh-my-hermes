@@ -4,6 +4,8 @@ import argparse
 import json
 import os
 import secrets
+import sqlite3
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +31,7 @@ from ..plugin_bundle.omh.memory_blocks import (
     write_memory_block,
 )
 from ..plugin_bundle.omh.memory_dreaming import read_dreaming_mode_setting, read_dreaming_state
+from ..plugin_bundle.omh.memory_store_io import _is_link_stat
 from ..plugin_bundle.omh.memory_principals import parse_principal_context
 from ..plugin_bundle.omh.memory_provider import OmhMemoryProvider
 from ..plugin_bundle.omh.memory_recall_settings import (
@@ -83,6 +86,8 @@ from ..memory import (
 )
 from ..system.local_store import read_json_object_result
 from ..workflows.memory_evaluation import run_memory_evaluation, run_memory_retrieval_evaluation
+from ..workflows.memory_multisession_bench import run_multisession_benchmark
+from ..workflows.memory_reflect import run_memory_reflect
 from ..workflows.memory_recall_incident import (
     RecallIncidentRequest,
     build_memory_recall_incident,
@@ -111,6 +116,7 @@ from ..workflows.memory_migration import (
     reactivate_memory_artifact,
     write_memory_migration_ledger,
 )
+from ..workflows.memory_wiki_export import export_memory_wiki
 from .common import _paths, _print_json
 
 
@@ -176,6 +182,8 @@ def cmd_memory_capture(args: argparse.Namespace) -> int:
             audience_principals=args.audience_principal or [],
             unresolved=bool(getattr(args, "unresolved", False)),
             on_duplicate=str(getattr(args, "on_duplicate", "") or "candidate"),
+            wing=str(getattr(args, "wing", "") or ""),
+            room=str(getattr(args, "room", "") or ""),
         )
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
@@ -882,6 +890,115 @@ def cmd_memory_dream(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_safe_output_json(raw_path: str, payload: dict[str, Any]) -> None:
+    """Write compact UTF-8 LF JSON atomically while refusing blank/NUL/symlink targets."""
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+        raise ValueError("output path must be a non-empty path without NUL bytes")
+    target = Path(os.path.abspath(Path(raw_path).expanduser()))
+    parent = target.parent
+
+    # Refuse symlinked ancestor directories (ignoring macOS top-level /var, /tmp, /etc compat links).
+    darwin_compat = {"var", "tmp", "etc"} if sys.platform == "darwin" else set()
+    for ancestor in reversed((parent, *parent.parents)):
+        if len(ancestor.parts) == 2 and ancestor.name in darwin_compat:
+            continue
+        try:
+            anc_info = os.lstat(ancestor)
+        except FileNotFoundError:
+            continue
+        if _is_link_stat(anc_info):
+            raise ValueError(f"output path refuses symlinked parent directory: {ancestor}")
+        if not stat.S_ISDIR(anc_info.st_mode):
+            raise ValueError(f"output path parent is not a directory: {ancestor}")
+
+    # Create missing real directories cleanly without following symlinks.
+    missing: list[Path] = []
+    probe = parent
+    while not probe.exists():
+        missing.append(probe)
+        if probe == probe.parent:
+            break
+        probe = probe.parent
+    for directory in reversed(missing):
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            pass
+        dir_info = os.lstat(directory)
+        if _is_link_stat(dir_info) or not stat.S_ISDIR(dir_info.st_mode):
+            raise ValueError(f"output path refuses non-directory or symlinked parent: {directory}")
+
+    # Refuse symlink or non-regular output target.
+    try:
+        target_info = os.lstat(target)
+    except FileNotFoundError:
+        target_info = None
+    if target_info is not None and (_is_link_stat(target_info) or not stat.S_ISREG(target_info.st_mode)):
+        raise ValueError(f"output path refuses symlink or non-regular target: {target}")
+
+    data = (json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}-{secrets.token_hex(8)}.tmp")
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(tmp_path, flags, 0o600)
+    created_tmp = True
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+        # Re-check target immediately before atomic replace.
+        try:
+            post_info = os.lstat(target)
+        except FileNotFoundError:
+            post_info = None
+        if post_info is not None and (_is_link_stat(post_info) or not stat.S_ISREG(post_info.st_mode)):
+            raise ValueError(f"output path refuses symlink or non-regular target: {target}")
+        os.replace(tmp_path, target)
+        created_tmp = False
+    finally:
+        if created_tmp:
+            try:
+                tmp_info = os.lstat(tmp_path)
+                if not _is_link_stat(tmp_info):
+                    tmp_path.unlink()
+            except FileNotFoundError:
+                pass
+
+
+def cmd_memory_reflect(args: argparse.Namespace) -> int:
+    """Run an offline deterministic reflection pass (dry-run by default; --apply persists graph + report)."""
+    paths = _paths(args)
+    try:
+        payload = run_memory_reflect(
+            paths,
+            repo_root=project_identity_root(),
+            dry_run=not bool(getattr(args, "apply", False)),
+            apply_graph=True,
+        )
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0
+
+
+def cmd_memory_benchmark(args: argparse.Namespace) -> int:
+    """Run the offline multi-session 3-axis memory benchmark (accuracy, latency, token cost)."""
+    try:
+        payload = run_multisession_benchmark()
+        output_arg = getattr(args, "output", None)
+        if output_arg is not None:
+            _write_safe_output_json(str(output_arg), payload)
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0 if bool(payload.get("passed")) else 1
+
+
 def cmd_memory_retire(args: argparse.Namespace) -> int:
     """Report expired records, or move them into the archive with --apply. Never deletes."""
     paths = _paths(args)
@@ -1009,6 +1126,22 @@ def cmd_memory_recall_line(args: argparse.Namespace) -> int:
 def cmd_memory_recall_mode(args: argparse.Namespace) -> int:
     """Show or set whether this profile recalls memory every turn: auto, on_demand, or off."""
     return _cmd_memory_recall_setting(args, RECALL_MODE_SETTING, read_recall_mode_setting)
+
+
+def cmd_memory_export_wiki(args: argparse.Namespace) -> int:
+    """Export approved, eligible OMH memory records as an Obsidian-compatible Markdown wiki."""
+    try:
+        payload = export_memory_wiki(
+            _paths(args),
+            args.output_dir,
+            repo_root=Path.cwd(),
+            include_drawers=bool(args.include_drawers),
+            dry_run=bool(args.dry_run),
+        )
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0
 
 
 def _recall_icon_assets() -> dict[str, Path]:

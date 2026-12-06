@@ -47,6 +47,7 @@ from .memory_store_io import guard_store_write
 
 DREAMING_STATE_SCHEMA_VERSION = "omh_memory_dreaming_state/v1"
 DREAMING_HANDOFF_SCHEMA_VERSION = "omh_memory_consolidation_handoff/v1"
+REFLECT_REPORT_SCHEMA_VERSION = "reflect_report/v1"
 
 # Letta's server-side sleeptime default is every 5 steps; matched so the cadence
 # has a stated origin rather than being picked here.
@@ -68,9 +69,14 @@ def headroom_floor_for_cap(cap: int) -> int:
     """
     return min(DEFAULT_HEADROOM_FLOOR_CHARS, max(cap, 0) * DEFAULT_HEADROOM_FLOOR_CHARS // _FLOOR_REFERENCE_CAP_CHARS)
 
-# Modes. There is no auto-launch: OMH cannot start Hermes' consolidation, so
-# offering the word would claim a capability the wrapper does not have.
-DREAMING_MODES = ("off", "reminder")
+# Modes:
+# - ``off``: no consolidation triggers or briefs.
+# - ``reminder`` (default): evaluates triggers and writes a consolidation brief
+#   served into attended turns.
+# - ``background`` (opt-in): evaluates triggers for offline/background reflect
+#   passes (``omh memory reflect``) without injecting reminder briefs into
+#   attended user turns. Zero model calls are ever initiated automatically.
+DREAMING_MODES = ("off", "reminder", "background")
 DEFAULT_DREAMING_MODE = "reminder"
 # The profile setting that chooses one: `plugins.entries.omh.settings.dreaming_mode`.
 DREAMING_MODE_SETTING = "dreaming_mode"
@@ -792,6 +798,25 @@ def consolidation_path(omh_home: str | Path, hermes_home: str | Path) -> Path:
     return profile_dreaming_dir(omh_home, hermes_home) / "consolidation.json"
 
 
+def reflect_report_path(omh_home: str | Path, hermes_home: str | Path) -> Path:
+    """One profile's background reflection artifact: ``<memory_root>/profiles/<slot>/reflect.json``."""
+    return profile_dreaming_dir(omh_home, hermes_home) / "reflect.json"
+
+
+def read_latest_reflect_report(omh_home: str | Path, hermes_home: str | Path) -> dict[str, Any] | None:
+    """Read this profile's latest ``reflect_report/v1`` artifact, or None when absent or unreadable."""
+    path = reflect_report_path(omh_home, hermes_home)
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema_version") != REFLECT_REPORT_SCHEMA_VERSION:
+        return None
+    return data
+
+
 def read_latest_consolidation(
     omh_home: str | Path,
     hermes_home: str | Path,
@@ -808,12 +833,14 @@ def read_latest_consolidation(
     down every reply on every messenger. Fields are normalized here, once,
     for every consumer.
 
-    A profile whose mode is `off` has no brief to read, including one written
-    before it chose `off`: the pack, the chat notice, the tool and doctor all
-    read through here, so none of them serves or reports it. ``mode`` is the
-    mode a caller already read in this render or evaluation; None reads it.
+    A profile whose mode is `off` or `background` has no attended-turn reminder
+    brief to read, including one written before it changed mode: the pack, the
+    chat notice, the tool and doctor all read through here, so none of them
+    serves or reports it on attended turns. ``mode`` is the mode a caller
+    already read in this render or evaluation; None reads it.
     """
-    if (configured_dreaming_mode(hermes_home) if mode is None else mode) == "off":
+    effective_mode = configured_dreaming_mode(hermes_home) if mode is None else mode
+    if effective_mode in ("off", "background"):
         return None
     path = consolidation_path(omh_home, hermes_home)
     try:

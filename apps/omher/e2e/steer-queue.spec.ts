@@ -196,16 +196,18 @@ test("live line: a long path is cut to a glance with the full text on hover, and
   const cmd = "cd /Users/you/work/api-server && pnpm -s exec vitest run src/state/store.test.ts --reporter verbose";
   await mock("mock.emit", { events: [{ event: "tool.start", bot: "kami", tool_id: "ll0", name: "terminal", detail: cmd }] });
   const line = page.locator("[data-testid=activity][data-state=live]");
-  const text = line.getByTestId("activity-text");
+  const text = line.getByTestId("activity-now-text");
   await expect(text).toHaveText("Running a command");
+  // the line itself says only that the bot works; the step is its hover tip
+  await expect(line.getByTestId("activity-text")).toHaveText("Working");
   const long = "/Users/you/work/api-server/src/state/store.test.ts.snapshots/reporter-verbose.txt";
   await mock("mock.emit", { events: [
     { event: "tool.end", bot: "kami", tool_id: "ll0", name: "terminal", ok: true, ms: 5 },
     { event: "tool.start", bot: "kami", tool_id: "ll1", name: "read_file", detail: long },
   ] });
-  await expect(text).toContainText("/Users/you/work");
-  expect(((await text.textContent()) ?? "").length).toBeLessThanOrEqual("Reading ".length + 24);
-  await expect(line.locator(".act-live")).toHaveAttribute("title", `Reading ${long}`);
+  // the tip carries the whole path (cut by an ellipsis on screen); the line never grows with it
+  await expect(text).toHaveText(`Reading ${long}`);
+  await expect(line.getByTestId("activity-text")).toHaveText("Working");
   const [h, tl] = await Promise.all([line.getByTestId("activity-toggle").boundingBox(), page.getByTestId("timeline").boundingBox()]);
   expect(h!.width).toBeLessThanOrEqual(Math.min(0.4 * tl!.width, 340) + 1);
   // the line alone says the bot works: no typing dots beside it, and it carries the one ringed face

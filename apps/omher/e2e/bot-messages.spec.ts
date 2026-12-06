@@ -98,8 +98,9 @@ test("the sender's card: sent, working, answered, then one quiet line and no bub
   await expect(page.getByTestId("bubble-user")).toHaveCount(mine);
   const all = await page.getByTestId("timeline").innerText();
   for (const leak of ["IMPORTANT", "bot_mode_dm", "--run-delivery", "Message from", "INTERNAL NOTIFICATION"]) expect(all).not.toContain(leak);
-  // the follow-up turn the wake started has ended
-  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(2);
+  // the follow-up turn the wake started has ended; it ran no tool, so it leaves no line of its own
+  await expect(page.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
+  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(1);
   await shot(page, "sender-card-answered");
 });
 
@@ -146,7 +147,9 @@ test("an ordinary background process that finished is one quiet line, live and f
   await expect(line).toHaveAttribute("data-state", "failed");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText(/The build did not finish/);
   await expect(page.getByTestId("bubble-user")).toHaveCount(mine);
-  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(1);
+  // the turn that answered ran no tool: it has ended and leaves no line
+  await expect(page.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
+  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(0);
   await shot(page, "background-process-line");
   await page.reload();
   await openBot(page, "default");
@@ -206,7 +209,9 @@ test("a batch of background processes is one line of how many ended and how many
   const line = page.getByTestId("process-done-line");
   await expect(line).toHaveText("3 background processes ended, 1 of them failed");
   await expect(line).toHaveAttribute("data-count", "3");
-  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(1);
+  // the turn that answered ran no tool: it has ended and leaves no line
+  await expect(page.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
+  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(0);
   await page.reload();
   await openBot(page, "default");
   await expect(page.getByTestId("process-done-line")).toHaveCount(1);

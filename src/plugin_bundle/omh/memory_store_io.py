@@ -36,6 +36,7 @@ from .memory_recall_support import (
     MEMORY_SUBJECT_PATTERN,
     PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
     _redact_admitted_text,
+    is_safe_spatial_slug,
 )
 
 MEMORY_INDEX_SCHEMA_VERSION = "omh_memory_index/v1"
@@ -73,6 +74,9 @@ _PROJECT_MEMORY_RECORD_KEYS = {
     "claim_boundary",
     "identity",
     "subject",
+    "wing",
+    "room",
+    "has_drawer",
 }
 _HANDOFF_CONTEXT_SCOPE_KEYS = {"kind", "ref"}
 # Perspective is honcho's peer paradigm reinterpreted deterministically: an
@@ -525,6 +529,12 @@ def validate_project_memory_record(value: Any, *, label: str = "project_memory_r
         _validate_perspective(value.get("perspective"), errors, f"{label}.perspective", require_observed=True)
     if "subject" in value and not (isinstance(value["subject"], str) and MEMORY_SUBJECT_PATTERN.fullmatch(value["subject"])):
         errors.append(f"{label}.subject must match [a-z0-9][a-z0-9-]{{0,47}}")
+    for spatial_key in ("wing", "room"):
+        if spatial_key in value and value[spatial_key] is not None:
+            if not is_safe_spatial_slug(value[spatial_key]):
+                errors.append(f"{label}.{spatial_key} must be a safe cross-platform slug matching [a-z0-9][a-z0-9._-]{{0,47}}")
+    if "has_drawer" in value and not isinstance(value["has_drawer"], bool):
+        errors.append(f"{label}.has_drawer must be a boolean")
     if value.get("redaction_policy") != "metadata_only":
         errors.append(f"{label}.redaction_policy must be metadata_only")
     if _contains_sensitive_text(value):
