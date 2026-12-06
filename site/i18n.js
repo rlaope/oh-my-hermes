@@ -887,6 +887,12 @@ window.OMH_I18N = {
       ja: "ライセンス",
       zh: "许可证"
     },
+    "footer.definition": {
+      en: "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
+      ko: "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 모델 체인을 두고, 서브에이전트를 병렬로 돌리고, 전문 스킬을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.",
+      ja: "Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果。omher はそのデスクトップアプリです。",
+      zh: "Oh My Hermes（OMH）是 Hermes Agent 的开源插件：按工作类型设置模型链、并行子代理、专业技能、只报告经过验证的结果。omher 是它的桌面应用。"
+    },
     "footer.legal": {
       en: "MIT licensed. Oh My Hermes is an independent open-source project, not affiliated with Anthropic or OpenAI. Product names and marks belong to their respective owners.",
       ko: "MIT 라이선스. Oh My Hermes는 독립 오픈소스 프로젝트이며 Anthropic·OpenAI와 무관합니다. 제품명과 마크는 각 소유자에게 귀속됩니다.",
