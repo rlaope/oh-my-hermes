@@ -1,0 +1,192 @@
+"""Answer-engine (GEO) surfaces of the omher.app site.
+
+`tools/render_site_geo.py` stamps the public skill count into site/ and, on
+the built copy, writes llms.txt / llms-full.txt, sitemap <lastmod> and
+BreadcrumbList blocks. These tests pin:
+- the committed counts match skills/*/SKILL.md (ULW engine excluded);
+- the home page states what OMH is in its description, not only the tagline;
+- every structured-data block parses;
+- no site link depends on the URL having a trailing slash;
+- the build step produces llms.txt that lists every sitemap page, a lastmod
+  on every sitemap entry, and breadcrumbs that end at each page's canonical.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SITE = ROOT / "site"
+ORIGIN = "https://omher.app"
+
+
+def _geo():
+    spec = importlib.util.spec_from_file_location("render_site_geo_under_test", ROOT / "tools" / "render_site_geo.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+def _pages() -> list[Path]:
+    return [p for p in sorted(SITE.rglob("*.html")) if "app-preview" not in p.relative_to(SITE).parts]
+
+
+class SiteGeoTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _geo()
+
+    def test_renderer_stamps_counts_from_current_skills(self) -> None:
+        # Pages re-renders these surfaces. Do not require committed HTML to
+        # equal today's catalog: that would break every unrelated skill PR.
+        names = self.mod.skill_names() + ['omh-test-added-skill', 'ulw-test-added-engine']
+        n = self.mod.public_skill_count(names)
+        self.assertEqual(n, sum(1 for x in names if not (x == 'dag-ulw' or x.startswith('ulw-'))))
+        pages = self.mod.stamp_counts(SITE, names)
+        home = pages['index.html']
+        self.assertIn(f'data-skn="{n}">{n}</b>', home)
+        self.assertIn(f'One front door for {n} skills.', pages['docs/index.html'])
+        self.assertIn('omh-test-added-skill', home)
+        for rel, text in pages.items():
+            for found in re.findall(r'\b(\d{2,3}) (?:OMH )?skills\b', text):
+                with self.subTest(page=rel, number=found):
+                    self.assertEqual(int(found), n)
+
+    def test_stamp_fails_loudly_when_a_phrase_disappears(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            shutil.copytree(SITE / "docs", site / "docs", ignore=shutil.ignore_patterns("*.png", "*.webp"))
+            home = (SITE / "index.html").read_text(encoding="utf-8").replace("One front door", "x")
+            (site / "index.html").write_text(home.replace("i know them all", "i know"), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.mod.stamp_counts(site, self.mod.skill_names())
+
+    def test_home_description_defines_omh_and_omher(self) -> None:
+        geo = (SITE / "index.html").read_text(encoding="utf-8")
+        for key in ('name="description"', 'property="og:description"', 'name="twitter:description"'):
+            with self.subTest(meta=key):
+                content = re.search(rf'<meta {re.escape(key)} content="([^"]+)"', geo).group(1)
+                self.assertNotIn("⚚", content)
+                self.assertIn("Oh My Hermes (OMH)", content)
+                self.assertIn("Hermes Agent", content)
+                self.assertIn("omher", content)
+        self.assertIn('data-i18n="footer.definition"', geo)
+        translations = (SITE / "i18n.js").read_text(encoding="utf-8")
+        block = translations.split('"footer.definition": {', 1)[1].split("}", 1)[0]
+        for lang in ("en", "ko", "ja", "zh"):
+            self.assertRegex(block, rf'\b{lang}: "[^"]+"')
+
+    def test_structured_data_parses_and_names_both_products(self) -> None:
+        for path in _pages():
+            text = path.read_text(encoding="utf-8")
+            for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S):
+                with self.subTest(page=path.relative_to(SITE).as_posix()):
+                    json.loads(block)
+        home = (SITE / "index.html").read_text(encoding="utf-8")
+        graph = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', home, re.S).group(1))["@graph"]
+        apps = {n["name"]: n for n in graph if n["@type"] == "SoftwareApplication"}
+        self.assertEqual(set(apps), {"Oh My Hermes", "omher"})
+        self.assertEqual(apps["omher"]["isPartOf"], {"@id": apps["Oh My Hermes"]["@id"]})
+        self.assertIn("https://hermes-agent.nousresearch.com/marketplace/omh", apps["Oh My Hermes"]["sameAs"])
+        author = next(n for n in graph if n["@type"] == "Person")
+        for app in apps.values():
+            self.assertEqual(app["author"], {"@id": author["@id"]})
+
+    def test_links_below_the_root_do_not_need_a_trailing_slash(self) -> None:
+        # /docs (no slash) once resolved "skills/" to /skills/, a 404 that
+        # search engines then quoted. Only root-level pages, generated pages
+        # and the noindex baseline may keep relative links.
+        allowed = {"docs/skills/index.html", "guide/index.html"}
+        for path in _pages():
+            rel = path.relative_to(SITE).as_posix()
+            if "/" not in rel or rel in allowed:
+                continue
+            text = path.read_text(encoding="utf-8")
+            hrefs = re.findall(r'<a\b[^>]*\bhref="([^"]*)"', text)
+            relative = [h for h in hrefs if h and not re.match(r"(?:[a-z][a-z0-9+.-]*:|#|/)", h, re.I)]
+            with self.subTest(page=rel):
+                self.assertEqual(relative, [])
+            for href in hrefs:
+                if href.startswith("/") and not href.startswith("//"):
+                    target = href.split("#", 1)[0].split("?", 1)[0]
+                    local = SITE / target.lstrip("/")
+                    if target.endswith("/") or target == "":
+                        local = local / "index.html"
+                    with self.subTest(page=rel, href=href):
+                        self.assertTrue(local.exists(), href)
+
+    def test_build_writes_llms_lastmod_and_breadcrumbs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "_site"
+            shutil.copytree(SITE, site, ignore=shutil.ignore_patterns("*.mp4", "*.webm", "app-preview"))
+            self.mod.build(site)
+            urls = self.mod.sitemap_urls(site)
+            llms = (site / "llms.txt").read_text(encoding="utf-8")
+            self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
+            self.assertIn("curl -fsSL https://omher.app/install | sh", llms)
+            self.assertIn("curl -fsSL https://omher.app/omher | sh", llms)
+            for url in urls:
+                with self.subTest(llms=url):
+                    self.assertIn(f"]({url})", llms)
+            full = (site / "llms-full.txt").read_text(encoding="utf-8")
+            self.assertLess(len(full.encode("utf-8")), 400_000)
+            for name in self.mod.skill_names():
+                if not self.mod.is_ulw(name):
+                    self.assertIn(f"\n- {name}: ", full)
+            sitemap = (site / "sitemap.xml").read_text(encoding="utf-8")
+            self.assertEqual(sitemap.count("<lastmod>"), len(urls))
+            self.assertNotRegex(sitemap, r"<lastmod>(?!\d{4}-\d{2}-\d{2}</lastmod>)")
+            for url in urls:
+                if url == f"{ORIGIN}/":
+                    continue
+                page = self.mod.parse(self.mod.local(site, url))
+                crumbs = [json.loads(b) for b in page.jsonld]
+                lists = [c for c in crumbs if c.get("@type") == "BreadcrumbList"]
+                lists += [n for c in crumbs for n in c.get("@graph", []) if n.get("@type") == "BreadcrumbList"]
+                with self.subTest(breadcrumbs=url):
+                    self.assertEqual(len(lists), 1)
+                    items = lists[0]["itemListElement"]
+                    self.assertEqual(items[0]["item"], f"{ORIGIN}/")
+                    self.assertEqual(items[-1]["item"], url)
+                    self.assertEqual([i["position"] for i in items], list(range(1, len(items) + 1)))
+            # Running the build twice must not stack a second block or lastmod.
+            self.mod.build(site)
+            self.assertEqual((site / "sitemap.xml").read_text(encoding="utf-8").count("<lastmod>"), len(urls))
+
+    def test_full_text_keeps_definitions_in_content_headers(self) -> None:
+        page = self.mod._Page()
+        page.feed(
+            '<header><nav>Site navigation</nav></header>'
+            '<main><header><h1>Desktop app</h1><p>omher is a desktop app for Hermes Agent.</p></header>'
+            '<section><p>Readable body <span aria-hidden="true">Hidden decoration</span> still readable.</p>'
+            '<button>Copy noise</button></section></main><footer>Site footer</footer>'
+        )
+        text = page.text()
+        self.assertIn('Desktop app', text)
+        self.assertIn('omher is a desktop app for Hermes Agent.', text)
+        self.assertIn('still readable.', text)
+        for noise in ('Site navigation', 'Hidden decoration', 'Copy noise', 'Site footer'):
+            self.assertNotIn(noise, text)
+
+    def test_pages_workflow_runs_both_steps_in_order(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+        self.assertIn('- "tools/render_site_geo.py"', workflow)
+        self.assertIn("fetch-depth: 0", workflow)
+        write = workflow.index("render_site_geo.py --write")
+        copy = workflow.index("cp -R site/. _site/")
+        build = workflow.index("render_site_geo.py --build _site")
+        upload = workflow.index("upload-pages-artifact")
+        self.assertLess(write, copy)
+        self.assertLess(copy, build)
+        self.assertLess(build, upload)
+
+
+if __name__ == "__main__":
+    unittest.main()

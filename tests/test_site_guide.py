@@ -102,8 +102,14 @@ class SiteGuideTests(unittest.TestCase):
         for page in sorted((SITE / "docs").rglob("index.html")):
             with self.subTest(page=page.relative_to(SITE).as_posix()):
                 header = page.read_text(encoding="utf-8").split("</header>", 1)[0]
+                # Hand-written docs pages link root-absolute (a URL without its
+                # trailing slash broke relative links); the generated skill guide
+                # keeps its depth-relative path.
                 depth = len(page.relative_to(SITE / "docs").parts) - 1
-                self.assertIn(f'href="{"../" * (depth + 1)}guide/">Start Guide</a>', header)
+                self.assertTrue(
+                    'href="/guide/">Start Guide</a>' in header
+                    or f'href="{"../" * (depth + 1)}guide/">Start Guide</a>' in header
+                )
         guide_header = self.page.split("</header>", 1)[0]
         self.assertIn('href="../docs/" data-i18n="nav.docs"', guide_header)
         self.assertIn('href="./" aria-current="page" data-i18n="nav.guide"', guide_header)
