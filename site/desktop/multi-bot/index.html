@@ -72,7 +72,7 @@
               "name": "Does renaming a bot in omher rename the Hermes profile?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "No. Renaming writes only the profile's display_name, and a new picture writes only its avatar asset. The profile id and folder never change."
+                "text": "No. Renaming writes only the profile's display_name, and a new picture writes only its avatar asset. Neither identity edit changes the profile id or folder."
               }
             }
           ]
@@ -142,7 +142,7 @@
           <figure class="desktop-shot">
             <img src="/assets/omher-faces.webp" width="1920" height="1080" loading="lazy" alt="omher's built-in bot faces: soft 3D shapes such as a ghost, a blob, a star and a heart, each with only eyes">
           </figure>
-          <p>Every bot starts with a built-in face, a simple shape with eyes only, in its own colour. Settings › All bots shows one card per bot with its status, model and sessions per place. A bot's page lets you click or drop a new picture and rename the bot with the pencil. These are the only two things omher writes to a profile: Hermes' <code>display_name</code> and avatar asset, so Hermes' own desktop shows the same. The profile id, folder, config and sessions never change.</p>
+          <p>Every bot starts with a built-in face, a simple shape with eyes only, in its own colour. Settings › All bots shows one card per bot with its status, model and sessions per place. A bot's page lets you click or drop a new picture and rename the bot with the pencil. Changing the name writes only Hermes' <code>display_name</code>, and changing the picture writes only its avatar asset, so Hermes' own desktop shows the same. These identity edits leave the profile id, folder, unrelated configuration and sessions unchanged. Other supported operations and their approvals are described in <a href="/desktop/security/">What omher touches</a>.</p>
         </section>
 
         <section class="docs-section desktop-faq" id="faq">
@@ -150,7 +150,7 @@
           <h3>How does omher decide what counts as a bot?</h3>
           <p>Each Hermes profile is one bot. omher lists the profiles of the Hermes it finds and gives each one a sidebar row and one main chat.</p>
           <h3>Does renaming a bot in omher rename the Hermes profile?</h3>
-          <p>No. Renaming writes only the profile's <code>display_name</code>, and a new picture writes only its avatar asset. The profile id and folder never change.</p>
+          <p>No. Renaming writes only the profile's <code>display_name</code>, and a new picture writes only its avatar asset. Neither identity edit changes the profile id or folder.</p>
         </section>
       </article>
     </main>
