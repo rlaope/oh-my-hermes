@@ -75,6 +75,8 @@ from ..memory import (
 )
 from ..system.local_store import read_json_object_result
 from ..workflows.memory_evaluation import run_memory_evaluation, run_memory_retrieval_evaluation
+from ..workflows.memory_multisession_bench import run_multisession_benchmark
+from ..workflows.memory_reflect import run_memory_reflect
 from ..workflows.memory_recall_incident import (
     RecallIncidentRequest,
     build_memory_recall_incident,
@@ -872,6 +874,37 @@ def cmd_memory_dream(args: argparse.Namespace) -> int:
     payload["evaluated"] = bool(args.evaluate)
     _print_json(payload)
     return 0
+
+
+def cmd_memory_reflect(args: argparse.Namespace) -> int:
+    """Run an offline deterministic reflection pass (dry-run by default; --apply persists graph + report)."""
+    paths = _paths(args)
+    try:
+        payload = run_memory_reflect(
+            paths,
+            repo_root=project_identity_root(),
+            dry_run=not bool(getattr(args, "apply", False)),
+            apply_graph=True,
+        )
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0
+
+
+def cmd_memory_benchmark(args: argparse.Namespace) -> int:
+    """Run the offline multi-session 3-axis memory benchmark (accuracy, latency, token cost)."""
+    try:
+        payload = run_multisession_benchmark()
+        output_arg = getattr(args, "output", None)
+        if output_arg:
+            output = Path(output_arg).expanduser()
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0 if bool(payload.get("passed")) else 1
 
 
 def cmd_memory_retire(args: argparse.Namespace) -> int:

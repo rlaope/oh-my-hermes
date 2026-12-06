@@ -460,6 +460,29 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     dream.add_argument("--evaluate", action="store_true", help="Weigh the triggers now and write the consolidation handoff when they fire.")
     dream.set_defaults(func=memory.cmd_memory_dream)
 
+    reflect = memory_sub.add_parser(
+        "reflect",
+        help=(
+            "Run an offline, deterministic reflection pass (entity graph, duplicates, contradictions, "
+            "and structured insights). Dry-run by default; --apply updates graph.sqlite and reflect.json."
+        ),
+    )
+    reflect.add_argument(
+        "--apply",
+        action="store_true",
+        help="Refresh <memory_root>/graph.sqlite and write <memory_root>/profiles/<slot>/reflect.json (default is dry-run).",
+    )
+    reflect.add_argument("--json", action="store_true", help="Emit the reflect_report/v1 JSON payload.")
+    reflect.set_defaults(func=memory.cmd_memory_reflect)
+
+    benchmark = memory_sub.add_parser(
+        "benchmark",
+        help="Run the offline multi-session 3-axis memory benchmark (accuracy, latency, token cost).",
+    )
+    benchmark.add_argument("--json", action="store_true", help="Emit the omh_memory_multisession_benchmark/v1 JSON payload.")
+    benchmark.add_argument("--output", default=None, help="Optional path to write the benchmark JSON report.")
+    benchmark.set_defaults(func=memory.cmd_memory_benchmark)
+
     migration = memory_sub.add_parser("principal-migration", help="Report, apply, or roll back reviewed acting-principal assignments.")
     migration_mode = migration.add_mutually_exclusive_group(required=True)
     migration_mode.add_argument("--report", action="store_true", help="List bounded identity-unbound revisions without content or writes.")
