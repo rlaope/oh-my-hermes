@@ -167,4 +167,27 @@ describe("terminal settings", () => {
     expect(parseTermSettings({ agentCli: false }).agentCli).toBe(false);
     for (const bad of ["yes", 1, null, {}]) expect(parseTermSettings({ agentCli: bad }).agentCli).toBe(false);
   });
+
+  it("tiling & pane shortcut settings: defaults, persistence round-trip, and malformed fallback", () => {
+    expect(TERM_DEFAULTS).toMatchObject({ autoTileSplit: false, vimPaneKeys: false, focusBorder: true });
+    // old stored JSON without these fields reads defaults
+    const old = JSON.stringify({ themeDark: "dracula", fontSize: 14 });
+    expect(parseTermSettings(old)).toMatchObject({ autoTileSplit: false, vimPaneKeys: false, focusBorder: true });
+    // valid booleans
+    expect(parseTermSettings({ autoTileSplit: true, vimPaneKeys: true, focusBorder: false })).toMatchObject({
+      autoTileSplit: true,
+      vimPaneKeys: true,
+      focusBorder: false,
+    });
+    // malformed values fall back to defaults
+    for (const bad of ["yes", "no", 1, 0, null, [], {}]) {
+      expect(parseTermSettings({ autoTileSplit: bad }).autoTileSplit).toBe(false);
+      expect(parseTermSettings({ vimPaneKeys: bad }).vimPaneKeys).toBe(false);
+      expect(parseTermSettings({ focusBorder: bad }).focusBorder).toBe(true);
+    }
+    // persistence round-trip
+    writeTermSettings({ autoTileSplit: true, vimPaneKeys: true, focusBorder: false });
+    resetTermSettings();
+    expect(readTermSettings()).toMatchObject({ autoTileSplit: true, vimPaneKeys: true, focusBorder: false });
+  });
 });

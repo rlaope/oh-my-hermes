@@ -9,7 +9,7 @@
 // when the session list says so (SplitView prunes), and a split left with one pane ends.
 import { useSyncExternalStore } from "react";
 import { clampCardHeight } from "./splitCard";
-import { equalize, MAX_PANES, moveToEdge, neighbor, panesOf, parseLayout, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout, type PaneKey } from "../terminal/layout";
+import { equalize, MAX_PANES, moveToEdge, neighbor, panesOf, parseLayout, removePane, resizePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout, type PaneKey } from "../terminal/layout";
 
 export interface SplitGroup {
   layout: Layout;
@@ -49,7 +49,7 @@ export const sessionOf = (n: number): string => `s${n}`;
 export const groupSessions = (g: SplitGroup): string[] => panesOf(g.layout).map(sessionOf);
 
 /** The split session `id` is in (two panes or more), or null. */
-export function groupOf(groups: SplitGroup[], id: string): SplitGroup | null {
+export function groupOf(groups: readonly SplitGroup[], id: string): SplitGroup | null {
   const n = paneOf(id);
   if (n === null) return null;
   return groups.find((g) => panesOf(g.layout).length > 1 && panesOf(g.layout).includes(n)) ?? null;
@@ -110,6 +110,15 @@ export function edgeIn(groups: SplitGroup[], id: string, side: FocusDir): SplitG
   const g = groupOf(groups, id);
   if (!g) return groups;
   const layout = moveToEdge(g.layout, paneOf(id)!, side);
+  return layout === g.layout ? groups : groups.map((x) => (x === g ? { layout, ...keepH(x) } : x));
+}
+
+/** `id`'s split resized in direction `dir` (layout.ts resizePane). A zoomed split shows every pane again so the
+ *  resize is visible; the same list when `id` is in no split or nothing changed. */
+export function resizeIn(groups: SplitGroup[], id: string, dir: FocusDir, delta?: number): SplitGroup[] {
+  const g = groupOf(groups, id);
+  if (!g) return groups;
+  const layout = resizePane(g.layout, paneOf(id)!, dir, delta);
   return layout === g.layout ? groups : groups.map((x) => (x === g ? { layout, ...keepH(x) } : x));
 }
 
@@ -223,6 +232,8 @@ export function paneKeyIn(groups: SplitGroup[], id: string, k: PaneKey): { group
     }
     case "move":
       return { groups: moveIn(groups, id, k.dir), focus: null, took: true };
+    case "resize":
+      return { groups: resizeIn(groups, id, k.dir), focus: null, took: true };
     case "zoom":
       return { groups: zoomIn(groups, id), focus: null, took: true };
     case "equalize":
@@ -230,4 +241,27 @@ export function paneKeyIn(groups: SplitGroup[], id: string, k: PaneKey): { group
     default:
       return none;
   }
+}
+
+/** Step between workspace units (each split group counts once at the position of its first member in `orderedIds`,
+ *  represented by `current` if `current` is in that group else its first member; lone sessions are single units),
+ *  wrapping. Skips sibling panes already visible together in the same split. */
+export function stepWorkspaceSession(orderedIds: readonly string[], groups: readonly SplitGroup[], current: string | null, step: 1 | -1): string | null {
+  const curGroup = current ? groupOf(groups, current) : null;
+  const seen = new Set<SplitGroup>();
+  const units: string[] = [];
+  for (const id of orderedIds) {
+    const g = groupOf(groups, id);
+    if (g) {
+      if (seen.has(g)) continue;
+      seen.add(g);
+      units.push(g === curGroup && current !== null ? current : id);
+    } else {
+      units.push(id);
+    }
+  }
+  if (!units.length) return null;
+  const at = current ? units.indexOf(current) : -1;
+  if (at < 0) return step === 1 ? units[0] : units[units.length - 1];
+  return units[(at + step + units.length) % units.length];
 }

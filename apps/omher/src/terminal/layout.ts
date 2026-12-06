@@ -12,6 +12,8 @@ export const MAX_PANES = 4;
 /** The least a pane keeps across a divider: 120 px wide, 4 rows tall. */
 export const PANE_MIN_W = 120;
 export const PANE_MIN_ROWS = 4;
+/** Width-to-height ratio at or above which auto-tiling splits side by side (`row`) instead of top over bottom (`col`). */
+export const AUTO_SPLIT_ASPECT = 1.25;
 
 export const isPane = (l: Layout): l is { pane: number } => "pane" in l;
 
@@ -66,6 +68,45 @@ export interface Rect {
   y: number;
   w: number;
   h: number;
+}
+
+/** Auto-tiling split direction for a pane of size `rect`: side-by-side (`row`) when wide enough, else top-bottom
+ *  (`col`). Invalid or non-positive dimensions fall back to `"row"`. */
+export function autoSplitDir(rect: Pick<Rect, "w" | "h">): SplitDir {
+  if (!Number.isFinite(rect.w) || !Number.isFinite(rect.h) || rect.w <= 0 || rect.h <= 0) return "row";
+  return rect.w >= rect.h * AUTO_SPLIT_ASPECT ? "row" : "col";
+}
+
+/** Keyboard-driven resize: finds the nearest ancestor split holding `target` whose axis matches `dir` (`row` for
+ *  left/right, `col` for up/down) and nudges its divider in `dir` by `delta` (clamped to [0.15, 0.85]). Returns `l`
+ *  unchanged when `target` is missing, `delta` is zero/non-finite, or no matching-axis ancestor exists. */
+export function resizePane(l: Layout, target: number, dir: FocusDir, delta = 0.06): Layout {
+  if (!Number.isFinite(delta) || delta === 0) return l;
+  const axis: SplitDir = dir === "left" || dir === "right" ? "row" : "col";
+  const step = dir === "right" || dir === "down" ? delta : -delta;
+  const go = (n: Layout): { layout: Layout; found: boolean; done: boolean } => {
+    if (isPane(n)) return { layout: n, found: n.pane === target, done: false };
+    const a = go(n.a);
+    if (a.found) {
+      if (a.done) return { layout: a.layout === n.a ? n : { ...n, a: a.layout }, found: true, done: true };
+      if (n.dir === axis) {
+        const ratio = Math.min(0.85, Math.max(0.15, n.ratio + step));
+        return { layout: ratio === n.ratio ? n : { ...n, ratio }, found: true, done: true };
+      }
+      return { layout: n, found: true, done: false };
+    }
+    const b = go(n.b);
+    if (b.found) {
+      if (b.done) return { layout: b.layout === n.b ? n : { ...n, b: b.layout }, found: true, done: true };
+      if (n.dir === axis) {
+        const ratio = Math.min(0.85, Math.max(0.15, n.ratio + step));
+        return { layout: ratio === n.ratio ? n : { ...n, ratio }, found: true, done: true };
+      }
+      return { layout: n, found: true, done: false };
+    }
+    return { layout: n, found: false, done: false };
+  };
+  return go(l).layout;
 }
 
 /** Where each pane sits in a unit square. */
@@ -186,31 +227,50 @@ type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean;
 
 const isKey = (e: KeyLike, letter: string) => e.code === `Key${letter.toUpperCase()}` || e.key.toLowerCase() === letter;
 const ARROWS: Record<string, FocusDir> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+const VIM_DIRS: readonly [string, FocusDir][] = [
+  ["h", "left"],
+  ["j", "down"],
+  ["k", "up"],
+  ["l", "right"],
+];
+const vimDir = (e: KeyLike): FocusDir | undefined => VIM_DIRS.find(([letter]) => isKey(e, letter))?.[1];
 const isBracket = (e: KeyLike, side: "[" | "]") => e.code === (side === "]" ? "BracketRight" : "BracketLeft") || (!e.code && e.key === side);
 const isEqual = (e: KeyLike) => e.code === "Equal" || (!e.code && (e.key === "=" || e.key === "+"));
+const isBackslash = (e: KeyLike) => e.code === "Backslash" || (!e.code && (e.key === "\\" || e.key === "|"));
 
 export type PaneKey =
   | { kind: "split"; dir: "right" | "down" }
+  | { kind: "auto-split" }
   | { kind: "close" }
   | { kind: "focus"; dir: FocusDir }
   | { kind: "move"; dir: FocusDir }
+  | { kind: "resize"; dir: FocusDir }
   | { kind: "step"; step: 1 | -1 }
   | { kind: "zoom" }
   | { kind: "equalize" };
 
-/** A pane key, or null. macOS: ⌘D split right, ⌘⇧D split down, ⌘W close the pane, ⌘⌥arrows move between panes,
- *  ⌘⇧⌥arrows move the pane itself, ⌘] / ⌘[ the next / previous pane, ⌘⇧↩ zoom the pane (again: back), ⌘⌃= even
- *  them out. Elsewhere Ctrl+<key> in a terminal is the program's (Ctrl+D, Ctrl+W), so: Ctrl+Shift+D right,
- *  Alt+Shift+D down (Orca's), Ctrl+Shift+W close, Ctrl+Alt+arrows move between, Ctrl+Alt+Shift+arrows move the pane,
- *  Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+Shift+Enter zoom, Ctrl+Alt+= even out (not AltGr, which types a character there). */
-export function paneKey(e: KeyLike, mac: boolean): PaneKey | null {
+/** A pane key, or null. macOS: ⌘D split right, ⌘⇧D split down, ⌘⇧\ auto-split, ⌘W close the pane, ⌘⌥arrows move
+ *  between panes, ⌘⇧⌥arrows move the pane itself, ⌘⌃arrows resize the pane, ⌘] / ⌘[ the next / previous pane,
+ *  ⌘⇧↩ zoom the pane (again: back), ⌘⌃= even them out. Elsewhere Ctrl+<key> in a terminal is the program's (Ctrl+D,
+ *  Ctrl+W), so: Ctrl+Shift+D right, Alt+Shift+D down (Orca's), Ctrl+Shift+\ auto-split, Ctrl+Shift+W close,
+ *  Ctrl+Alt+arrows move between, Ctrl+Alt+Shift+arrows move the pane, Alt+Shift+arrows resize the pane, Ctrl+Tab /
+ *  Ctrl+Shift+Tab next / previous, Ctrl+Shift+Enter zoom, Ctrl+Alt+= even out (not AltGr, which types a character
+ *  there). With `opts.vimKeys`, H/J/K/L also focus/move panes alongside arrows (⌘⌥ / ⌘⇧⌥ on macOS, Ctrl+Alt /
+ *  Ctrl+Alt+Shift elsewhere, skipping AltGr). */
+export function paneKey(e: KeyLike, mac: boolean, opts?: { vimKeys?: boolean }): PaneKey | null {
   const dir = ARROWS[e.key];
+  const vdir = opts?.vimKeys ? vimDir(e) : undefined;
   if (mac) {
     if (!e.metaKey) return null;
-    if (e.ctrlKey) return !e.altKey && !e.shiftKey && isEqual(e) ? { kind: "equalize" } : null;
-    if (dir && e.altKey) return { kind: e.shiftKey ? "move" : "focus", dir };
+    if (e.ctrlKey) {
+      if (!e.altKey && !e.shiftKey && dir) return { kind: "resize", dir };
+      return !e.altKey && !e.shiftKey && isEqual(e) ? { kind: "equalize" } : null;
+    }
+    const moveDir = dir ?? vdir;
+    if (moveDir && e.altKey) return { kind: e.shiftKey ? "move" : "focus", dir: moveDir };
     if (e.altKey) return null;
     if (isKey(e, "d")) return { kind: "split", dir: e.shiftKey ? "down" : "right" };
+    if (e.shiftKey && isBackslash(e)) return { kind: "auto-split" };
     if (e.shiftKey && e.key === "Enter") return { kind: "zoom" };
     if (e.shiftKey) return null;
     if (isKey(e, "w")) return { kind: "close" };
@@ -219,13 +279,17 @@ export function paneKey(e: KeyLike, mac: boolean): PaneKey | null {
     return null;
   }
   if (e.metaKey) return null;
+  const altGr = !!e.getModifierState?.("AltGraph");
   if (dir && e.ctrlKey && e.altKey) return { kind: e.shiftKey ? "move" : "focus", dir };
+  if (vdir && e.ctrlKey && e.altKey && !altGr) return { kind: e.shiftKey ? "move" : "focus", dir: vdir };
   // AltGr reads as Ctrl+Alt: AltGr+= types } on French AZERTY (~ Swiss, | Danish), so only a key that still says = or
   // + evens the panes out, and never with AltGr held
-  if (e.ctrlKey && e.altKey && !e.shiftKey && isEqual(e) && (e.key === "=" || e.key === "+") && !e.getModifierState?.("AltGraph")) return { kind: "equalize" };
+  if (e.ctrlKey && e.altKey && !e.shiftKey && isEqual(e) && (e.key === "=" || e.key === "+") && !altGr) return { kind: "equalize" };
   if (e.key === "Tab" && e.ctrlKey && !e.altKey) return { kind: "step", step: e.shiftKey ? -1 : 1 };
   if (!e.shiftKey) return null;
+  if (dir && e.altKey && !e.ctrlKey && !altGr) return { kind: "resize", dir };
   if (e.key === "Enter" && e.ctrlKey && !e.altKey) return { kind: "zoom" };
+  if (isBackslash(e) && e.ctrlKey && !e.altKey) return { kind: "auto-split" };
   if (isKey(e, "d") && e.ctrlKey && !e.altKey) return { kind: "split", dir: "right" };
   if (isKey(e, "d") && e.altKey && !e.ctrlKey) return { kind: "split", dir: "down" };
   if (isKey(e, "w") && e.ctrlKey && !e.altKey) return { kind: "close" };

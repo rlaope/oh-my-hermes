@@ -10,7 +10,7 @@
 // written back first (term/history.ts, key `panel-<n>`).
 import { useSyncExternalStore } from "react";
 import { windowWatched } from "../lib/notify";
-import { MAX_PANES, equalize, neighbor, panesOf, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout } from "./layout";
+import { MAX_PANES, equalize, neighbor, panesOf, removePane, resizePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout } from "./layout";
 
 /** One pane of a tab: one login shell. */
 export interface TermPane {
@@ -272,6 +272,16 @@ export function movePane(dir: FocusDir): boolean {
   const to = neighbor(tab.layout, tab.focus, dir);
   if (to === null) return false;
   putTab({ ...tab, layout: swapPanes(tab.layout, tab.focus, to) }, { focus: state.focus + 1 });
+  return true;
+}
+
+/** Resize the active tab's focused pane along `dir` (⌘⌃arrows / Alt+Shift+arrows). False when nothing changed. */
+export function resizePaneInPanel(dir: FocusDir, delta?: number): boolean {
+  const tab = state.tabs.find((t) => t.key === state.active);
+  if (!tab || tab.panes.length < 2) return false;
+  const layout = resizePane(tab.layout, tab.focus, dir, delta);
+  if (layout === tab.layout) return false;
+  putTab({ ...tab, layout, zoom: false });
   return true;
 }
 

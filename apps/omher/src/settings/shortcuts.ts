@@ -3,25 +3,36 @@
 // only there.
 import type { Key } from "../i18n";
 
-const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD = MAC ? "⌘" : "Ctrl+";
 const WIN = typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
 export const SHORTCUTS: [string, Key][] = [
   [`${MOD}1 … ${MOD}9`, "key.openBot"],
   [`${MOD}K`, "key.search"],
+  [MAC ? "⌘P" : "Ctrl+Shift+P", "key.gotoPicker"],
+  [MAC ? "⌘`" : "Ctrl+Shift+`", "key.prevTarget"],
+  [MAC ? "⌘B" : "Ctrl+Shift+B", "key.toggleSidebar"],
   [`${MOD}.`, "key.details"],
   [`${MOD},`, "key.settings"],
-  [`${MOD}J`, "key.nextAsk"],
-  [MOD === "⌘" ? "⌥↑ · ⌥↓" : "Alt+↑ · Alt+↓", "key.ownMessages"],
-  [MOD === "⌘" ? `${MOD}N · ${MOD}T` : `${MOD}N`, "key.newSession"],
-  [MOD === "⌘" ? "⌘D · ⌘⇧D" : "Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"],
-  [MOD === "⌘" ? "⌘W" : "Ctrl+Shift+W", "key.closePane"],
-  [MOD === "⌘" ? "⌘⌥ ←↑↓→" : "Ctrl+Alt+ ←↑↓→", "key.focusPane"],
-  [MOD === "⌘" ? "⌘] · ⌘[" : "Ctrl+Tab · Ctrl+Shift+Tab", "key.stepPane"],
-  [MOD === "⌘" ? "⌘⇧⌥ ←↑↓→" : "Ctrl+Alt+Shift+ ←↑↓→", "key.movePane"],
-  [MOD === "⌘" ? "⌘⇧↩" : "Ctrl+Shift+Enter", "key.zoomPane"],
-  [MOD === "⌘" ? "⌘⌃=" : "Ctrl+Alt+=", "key.equalizePanes"],
-  [MOD === "⌘" ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.termFont"],
-  ...(MOD === "⌘"
+  [MAC ? "⌘J" : "Ctrl+J · Ctrl+Shift+J", "key.nextAsk"],
+  [MAC ? "⌥↑ · ⌥↓" : "Alt+↑ · Alt+↓", "key.ownMessages"],
+  [`${MOD}N`, "key.newSession"],
+  [MAC ? "⌘T" : "Ctrl+Shift+T", "key.newShell"],
+  [MAC ? "⌘⇧] · ⌘⇧[" : "Ctrl+Shift+] · Ctrl+Shift+[", "key.stepSession"],
+  [MAC ? "⌘⌥1 … ⌘⌥9" : "Ctrl+Alt+1 … Ctrl+Alt+9", "key.jumpSpace"],
+  ["Ctrl+`", "key.termPanel"],
+  [MAC ? "⌘⇧G" : "Ctrl+Shift+G", "key.maxPanel"],
+  [MAC ? "⌘D · ⌘⇧D" : "Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"],
+  [MAC ? "⌘⇧\\" : "Ctrl+Shift+\\", "key.autoSplit"],
+  [MAC ? "⌘⌃ ←↑↓→" : "Alt+Shift+ ←↑↓→", "key.resizePane"],
+  [MAC ? "⌘W" : "Ctrl+Shift+W", "key.closePane"],
+  [MAC ? "⌘⌥ ←↑↓→" : "Ctrl+Alt+ ←↑↓→", "key.focusPane"],
+  [MAC ? "⌘] · ⌘[" : "Ctrl+Tab · Ctrl+Shift+Tab", "key.stepPane"],
+  [MAC ? "⌘⇧⌥ ←↑↓→" : "Ctrl+Alt+Shift+ ←↑↓→", "key.movePane"],
+  [MAC ? "⌘⇧↩" : "Ctrl+Shift+Enter", "key.zoomPane"],
+  [MAC ? "⌘⌃=" : "Ctrl+Alt+=", "key.equalizePanes"],
+  [MAC ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.termFont"],
+  ...(MAC
     ? ([
         ["⌘← · ⌘→ · ⌘⌫ · ⌘⌦", "key.termLine"],
         ["⌥← · ⌥→", "key.termWord"],
@@ -30,10 +41,10 @@ export const SHORTCUTS: [string, Key][] = [
         [WIN ? "Ctrl+C · Ctrl+V · Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert" : "Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert", "key.termCopyPaste"],
         ["Ctrl+Shift+A", "key.termSelectAll"],
       ] as [string, Key][])),
-  [MOD === "⌘" ? "⌘K" : "Ctrl+Shift+K", "key.termClear"],
-  [MOD === "⌘" ? "⌘Home · ⌘End" : "Ctrl+Home · Ctrl+End", "key.termScroll"],
-  [MOD === "⌘" ? "⌘↑ · ⌘↓" : "Ctrl+↑ · Ctrl+↓", "key.termPrompt"],
-  [MOD === "⌘" ? "⌘⇧C" : "Alt+Shift+C", "key.copyLink"],
+  [MAC ? "⌘K" : "Ctrl+Shift+K", "key.termClear"],
+  [MAC ? "⌘Home · ⌘End" : "Ctrl+Home · Ctrl+End", "key.termScroll"],
+  [MAC ? "⌘↑ · ⌘↓" : "Ctrl+↑ · Ctrl+↓", "key.termPrompt"],
+  [MAC ? "⌘⇧C" : "Alt+Shift+C", "key.copyLink"],
   ["1 · 2 · 3", "key.cardKeys"],
   ["Esc", "key.stop"],
 ];

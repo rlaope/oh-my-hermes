@@ -36,7 +36,7 @@ import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, st
 import type { TermPort } from "./termPorts";
 import { countRender, flowingShown, useAnyFlowing, useTermFace } from "./termActivity";
 import { agentWorking, gitFace, useFolderGit } from "./folderGit";
-import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
+import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, groupSpaces, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, spaceBadge, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost } from "./host";
@@ -964,12 +964,18 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   useAgentStatesVersion();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [refocus, setRefocus] = useState<string | null>(null);
-  // the header's x asks here (askCloseRow): its row's folder opens so the question shows
+  // the header's x asks here (askCloseRow): its row's folder (and parent Space if nested worktree) opens so the question shows
   useEffect(() => {
     const ask = (id: string) => {
-      const rec = getSessions().getState().list.find((r) => r.id === id);
+      const now = getSessions().getState();
+      const rec = now.list.find((r) => r.id === id);
       if (!rec) return;
       openFolder(rec.cwd);
+      const local = now.list.filter((r) => isTerminalRec(now.agents, r) && !isRemote(r));
+      const parent = groupSpaces(withAdded(folderGroups(local), addedFolders(getFolderPrefs()))).find((sp) =>
+        sp.worktrees.some((wt) => pathKey(wt.cwd) === pathKey(rec.cwd)),
+      );
+      if (parent) openFolder(parent.cwd);
       setConfirm(id);
     };
     closeAskers.add(ask);
@@ -992,9 +998,18 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const folders = useFolderPrefs();
   const currentRec = current ? ss.list.find((r) => r.id === current) : undefined;
   const currentGroupKey = currentRec ? (isRemote(currentRec) ? `remote:${currentRec.on}` : currentRec.cwd) : undefined;
-  // the open terminal's folder or remote computer group opens (reveal)
+  // the open terminal's folder (and parent Space if nested in a git worktree) or remote computer group opens (reveal)
   useEffect(() => {
-    if (currentGroupKey !== undefined) openFolder(currentGroupKey);
+    if (currentGroupKey === undefined) return;
+    openFolder(currentGroupKey);
+    if (!currentGroupKey.startsWith("remote:")) {
+      const now = getSessions().getState();
+      const local = now.list.filter((r) => isTerminalRec(now.agents, r) && !isRemote(r));
+      const parent = groupSpaces(withAdded(folderGroups(local), addedFolders(getFolderPrefs()))).find((sp) =>
+        sp.worktrees.some((wt) => pathKey(wt.cwd) === pathKey(currentGroupKey)),
+      );
+      if (parent) openFolder(parent.cwd);
+    }
   }, [current, currentGroupKey]);
   // ...and stays in view when the region changes size (the dock gains a row, the window shrinks) or rows land above
   // it (a newer folder lists first): only then, never against the person's own scrolling
@@ -1074,6 +1089,8 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const firsts = new Set(cards.map((g) => cardFirst(g).id));
   const ordered = folderGroups(localTerms.filter((r) => firsts.has(r.id) || shown.includes(r))).map((g) => ({ cwd: g.cwd, rows: g.rows.filter((r) => !inCard.has(r.id)) }));
   const groups = orderFolders(withAdded(ordered, needle ? added.filter((c) => matchesSearch(needle, c)) : added), folders.order);
+  // nest git worktree folders under their parent Space; flatten during search so matching worktrees show directly
+  const spaces = needle ? groups.map((g) => ({ cwd: g.cwd, rows: g.rows, worktrees: [] as { cwd: string; label: string; rows: SessionRec[] }[] })) : groupSpaces(groups);
   // remote computer groups, ordered by newest session on each computer
   const remoteGroupMap = new Map<string, { on: string; label: string; rows: SessionRec[] }>();
   for (const r of remoteTerms) {
@@ -1129,11 +1146,16 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
           {t("side.noSession", { q: query })}
         </div>
       )}
-      {groups.map((g, gi, all) => {
+      {spaces.map((g, gi, all) => {
         // a search shows every match, collapsed or not
         const shut = !needle && isCollapsed(folders, g.cwd);
         const mine = cards.filter((c) => !isRemote(cardFirst(c)) && cardFolder(c) === pathKey(g.cwd));
-        const members = [...mine.flatMap(cardRecs), ...g.rows];
+        const wtCards = g.worktrees.map((wt) => cards.filter((c) => !isRemote(cardFirst(c)) && cardFolder(c) === pathKey(wt.cwd)));
+        const members = [
+          ...mine.flatMap(cardRecs),
+          ...g.rows,
+          ...g.worktrees.flatMap((wt, wi) => [...wtCards[wi].flatMap(cardRecs), ...wt.rows]),
+        ];
         return (
         <div key={g.cwd} className={`tg${shut ? " shut" : ""}`} role="group" aria-label={folderName(g.cwd)} data-testid="term-group" data-cwd={g.cwd} data-collapsed={shut ? "true" : undefined}>
           <FolderHead
@@ -1165,6 +1187,45 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
               <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
             ),
           )}
+          {!shut &&
+            g.worktrees.map((wt, wi) => {
+              const wMine = wtCards[wi];
+              return (
+                <div key={wt.cwd} className="tg-wt" data-testid="term-worktree-group" data-cwd={wt.cwd}>
+                  <div className="tg-wt-h" title={tildePath(wt.cwd, ss.home)}>
+                    <span className="tg-wt-tag" aria-hidden="true">{t("space.worktree")}</span>
+                    <span className="tg-wt-label" data-testid="term-worktree-label">{wt.label}</span>
+                    <button
+                      type="button"
+                      className="tg-wt-plus"
+                      aria-label={t("term.newIn", { name: wt.label })}
+                      title={t("term.newIn", { name: wt.label })}
+                      onClick={() => openNewSessionMenu(wt.cwd)}
+                      data-testid="term-worktree-new"
+                    >
+                      <PlusIcon size={11} />
+                    </button>
+                  </div>
+                  {wMine.map((c) => {
+                    const ids = groupSessions(c);
+                    const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
+                    return (
+                      <Fragment key={ids.join("+")}>
+                        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={s.ui.lang} onClose={ask} kit={ROW_MENU} />
+                        {asking && confirmRow(asking)}
+                      </Fragment>
+                    );
+                  })}
+                  {wt.rows.map((rec) =>
+                    confirm === rec.id ? (
+                      confirmRow(rec)
+                    ) : (
+                      <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+                    ),
+                  )}
+                </div>
+              );
+            })}
         </div>
         );
       })}
@@ -1370,6 +1431,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
     };
   }, [cwd]);
   const name = folderName(cwd);
+  const badge = spaceBadge(cwd);
   // a shell asked to start here ran in another folder: this one is no longer on disk (Remove from list still works)
   const gone = useGoneFolders().includes(pathKey(cwd));
   const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), cwd));
@@ -1390,7 +1452,9 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
       <button type="button" className="tg-open" aria-expanded={!shut} aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name })} onClick={toggle} data-testid="term-group-toggle">
         <span className="tg-chev" aria-hidden="true">{shut ? <ChevronRight size={9} /> : <ChevronDown size={9} />}</span>
         <span className="tg-ic">
-          <FolderGlyph />
+          <span className="tg-space-badge" data-tone={badge.tone} aria-hidden="true">
+            {badge.initials}
+          </span>
         </span>
         <span className="tg-n">{name}</span>
         {shut && (
@@ -1410,6 +1474,23 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
             </span>
             {summary.needs && <span className="tg-dot needs" title={t("row.needsAnswer")} />}
             {summary.news && <span className="tg-dot news" title={t("ss.mark.news")} />}
+            {summary.failed && <span className="tg-dot err" title={t("ss.mark.error")} />}
+          </span>
+        )}
+        {!shut && (summary.needs || summary.running > 0 || summary.failed) && (
+          <span
+            className="tg-rollup"
+            data-testid="term-group-rollup"
+            data-running={summary.running > 0 ? summary.running : undefined}
+            data-needs={summary.needs ? "true" : undefined}
+            data-failed={summary.failed ? "true" : undefined}
+          >
+            {summary.running > 0 && (
+              <span className="tg-run" title={t("space.rollupRun", { n: summary.running })}>
+                {t("space.rollupRun", { n: summary.running })}
+              </span>
+            )}
+            {summary.needs && <span className="tg-dot needs" title={t("space.rollupWait")} />}
             {summary.failed && <span className="tg-dot err" title={t("ss.mark.error")} />}
           </span>
         )}

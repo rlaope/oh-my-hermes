@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 export type LayoutView = "default" | "kanban" | "focus-terminals";
 export type KanbanColumn = "working" | "needs_you" | "done";
+export type SidebarMode = "classic" | "spaces-agents";
 
 export interface QuickLink {
   label: string;
@@ -23,6 +24,8 @@ export interface SidebarConfig {
   hidden: boolean;
   compact: boolean;
   width?: number;
+  mode: SidebarMode;
+  rail: boolean;
 }
 
 export interface KanbanConfig {
@@ -54,6 +57,7 @@ export const MAX_TITLE_LEN = 80;
 
 const VALID_VIEWS = new Set<LayoutView>(["default", "kanban", "focus-terminals"]);
 const VALID_COLUMNS = new Set<KanbanColumn>(["working", "needs_you", "done"]);
+const VALID_SIDEBAR_MODES = new Set<SidebarMode>(["classic", "spaces-agents"]);
 const DEFAULT_COLUMNS: readonly KanbanColumn[] = ["working", "needs_you", "done"];
 const ACCENT_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -71,6 +75,8 @@ export function defaultLayoutConfig(): LayoutConfig {
     sidebar: {
       hidden: false,
       compact: false,
+      mode: "classic",
+      rail: false,
     },
     kanban: {
       columns: [...DEFAULT_COLUMNS],
@@ -209,9 +215,18 @@ export function normalizeLayoutConfig(raw: unknown): { config: LayoutConfig; err
   if (!sideObj) {
     return { config: defaultLayoutConfig(), error: "sidebar must be an object" };
   }
+  let sidebarMode: SidebarMode = "classic";
+  if (sideObj.mode !== undefined) {
+    if (typeof sideObj.mode !== "string" || !VALID_SIDEBAR_MODES.has(sideObj.mode as SidebarMode)) {
+      return { config: defaultLayoutConfig(), error: `invalid sidebar.mode '${String(sideObj.mode)}'` };
+    }
+    sidebarMode = sideObj.mode as SidebarMode;
+  }
   const sidebar: SidebarConfig = {
     hidden: typeof sideObj.hidden === "boolean" ? sideObj.hidden : false,
     compact: typeof sideObj.compact === "boolean" ? sideObj.compact : false,
+    mode: sidebarMode,
+    rail: typeof sideObj.rail === "boolean" ? sideObj.rail : false,
   };
   if (sideObj.width !== undefined && sideObj.width !== null) {
     if (typeof sideObj.width !== "number" || !Number.isFinite(sideObj.width)) {
