@@ -167,7 +167,7 @@ class ModelCommandTests(unittest.TestCase):
     def opened(self) -> tuple[App, object]:
         app, client = make_app()
         send(app, "/model")
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID})])  # the keys the recording sent
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True})])  # includes unconfigured for explorer sidebar
         answer(app, client, OPTIONS)
         self.assertIsNotNone(app.model_picker)
         screen = drawn(app)
@@ -223,7 +223,7 @@ class ModelCommandTests(unittest.TestCase):
     def test_model_refresh_opens_the_picker_over_a_list_hermes_asks_for_again(self) -> None:
         app, client = make_app()
         send(app, "/model --refresh")
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "refresh": True})])
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True, "refresh": True})])
         self.assertEqual(contract.call_problem(*client.calls[0]), "")
         answer(app, client, OPTIONS)
         self.assertIsNotNone(app.model_picker)
@@ -308,7 +308,7 @@ class ModelCommandTests(unittest.TestCase):
         app, client = make_app(busy=True)
         send(app, "/model")
         self.assertEqual(app.queued, deque())
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID})])
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True})])
         answer(app, client, OPTIONS)
         self.assertIsNotNone(app.model_picker)
         for char in "opus-5-5":
@@ -392,7 +392,7 @@ class ModelCommandTests(unittest.TestCase):
         self.assertIsNone(app.model_picker)
 
     def test_the_contract_declares_model_options_with_the_session_and_refresh(self) -> None:
-        self.assertEqual(contract.CLIENT_METHODS["model.options"], {"session_id", "refresh"})
+        self.assertEqual(contract.CLIENT_METHODS["model.options"], {"session_id", "refresh", "include_unconfigured"})
         self.assertEqual(set(OPTIONS_PARAMS), {"session_id"})
         self.assertEqual(contract.call_problem("model.options", OPTIONS_PARAMS), "")
         self.assertIn("model.options", contract.OPTIONAL_METHODS)
@@ -791,7 +791,7 @@ class ModelPickerLoadingTests(unittest.TestCase):
         self.assertTrue(any(app_module.LIST_WAIT_LINE in line for line in drawn(app)))
         type_text(app, "opus-5-5")
         app._on_input(Key(ENTER))  # before the list: nothing is sent, nothing goes as a prompt
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID})])
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True})])
         self.assertEqual(app.composer.text, "")
         answer(app, client, OPTIONS)
         self.assertFalse(app.model_picker.loading)
@@ -823,7 +823,7 @@ class ModelPickerLoadingTests(unittest.TestCase):
         answer(app, client, OPTIONS)
         self.assertTrue(app.model_picker.visible()[app.model_picker.index].current)
         app._on_input(Key(ENTER))
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID})])
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True})])
         self.assertIsNone(app.model_picker)
         self.assertEqual(notices(app), [app_module.MODEL_ALREADY_NOTICE.format(model=OPTIONS["model"])])
         self.assertEqual(commands(app), [])

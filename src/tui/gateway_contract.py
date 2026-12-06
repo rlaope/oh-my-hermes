@@ -94,9 +94,11 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     "session.title": frozenset({"session_id", "title"}),
     "session.delete": frozenset({"session_id", "discard_lost_turn"}),
     # Bare `/model`: the providers and models Hermes offers this session, for the picker (`refresh` for
-    # `/model --refresh`: Hermes asks the providers again). The pick goes back as `config.set model`. Asked
-    # without a session, the answer's `model` and `provider` are the profile's configured default.
-    "model.options": frozenset({"session_id", "refresh"}),
+    # `/model --refresh`: Hermes asks the providers again; `include_unconfigured` includes unconfigured
+    # providers for the explorer sidebar, with fallback if an older Hermes rejects it). The pick goes back
+    # as `config.set model`. Asked without a session, the answer's `model` and `provider` are the profile's
+    # configured default.
+    "model.options": frozenset({"session_id", "refresh", "include_unconfigured"}),
     # Read-only: the last 16 KB of one child's live transcript, for the agent log view. See `call_problem`.
     "subagent.tail": frozenset({"session_id", "subagent_id"}),
     # The two actions on one subagent, each on the person's keypress in the agent list

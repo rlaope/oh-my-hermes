@@ -80,7 +80,7 @@ class OpenedPickerTests(unittest.TestCase):
         app, client = make_app()
         type_text(app, "/model")
         app._on_input(Key(ENTER))
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID})])
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True})])
         answer(app, client, OPTIONS)
         screen = drawn(app)
         header = next(index for index, line in enumerate(screen) if line.startswith(" Model ("))
