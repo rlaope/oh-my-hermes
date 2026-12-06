@@ -109,15 +109,26 @@ def _theme_report(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _reject_list_flag(args: argparse.Namespace) -> None:
+    if getattr(args, "list_themes", False):
+        subcommand = getattr(args, "theme_command", None) or "subcommand"
+        raise OmhError(f"--list cannot be combined with `omh theme {subcommand}`.")
+
+
 def cmd_theme_list(args: argparse.Namespace) -> int:
-    """Bare `omh theme` picks interactively; `omh theme list` always prints.
+    """Bare `omh theme` picks interactively; `omh theme list` (or `--list`) always prints.
 
     The split is deliberate: `list` is the scriptable surface and must stay
     byte-predictable, while the bare form is the one a person types when they
     want to SEE the palettes. `--json` and any non-terminal end degrade the
     bare form back to the same plain listing.
     """
-    if getattr(args, "theme_command", None) is None and not _wants_json(args) and picker_available():
+    if (
+        getattr(args, "theme_command", None) is None
+        and not getattr(args, "list_themes", False)
+        and not _wants_json(args)
+        and picker_available()
+    ):
         return _pick_theme(args)
     payload = {"schema_version": THEME_LIST_SCHEMA_VERSION, **_theme_report(args)}
     if _wants_json(args):
@@ -142,6 +153,7 @@ def _pick_theme(args: argparse.Namespace) -> int:
 
 
 def cmd_theme_status(args: argparse.Namespace) -> int:
+    _reject_list_flag(args)
     language = _language(args)
     payload = {
         "schema_version": THEME_STATUS_SCHEMA_VERSION,
@@ -157,6 +169,7 @@ def cmd_theme_status(args: argparse.Namespace) -> int:
 
 
 def cmd_theme_use(args: argparse.Namespace) -> int:
+    _reject_list_flag(args)
     requested = str(getattr(args, "name", "") or "")
     theme = theme_for_name(requested)
     if theme is None:
@@ -214,6 +227,7 @@ def cmd_theme_update_check(args: argparse.Namespace) -> int:
 
 
 def cmd_theme_runtime(args: argparse.Namespace) -> int:
+    _reject_list_flag(args)
     """`omh theme runtime own|shared` saves where bare `omh` opens its sessions; alone, reports it.
 
     `own` (the default) is a TUI-only Hermes profile, `<root>/profiles/omh-tui`,
@@ -317,6 +331,7 @@ UPDATE_CHECK_SWITCH = _Switch(
 
 
 def _theme_switch(args: argparse.Namespace, switch: _Switch) -> int:
+    _reject_list_flag(args)
     requested = str(getattr(args, "state", "") or "").strip().lower()
     if requested not in ("", "on", "off"):
         print(f"omh: {switch.noun} is on or off, not {requested!r}: "
@@ -371,6 +386,7 @@ def _print_switch(payload: dict[str, object], requested: str, switch: _Switch) -
 
 
 def cmd_theme_repair(args: argparse.Namespace) -> int:
+    _reject_list_flag(args)
     """Retired with the skin files it reinstalled; scripts that still call it exit 0, as retired flags do.
 
     The old name, `--all` and `--dry-run` are still accepted and ignored.
@@ -440,6 +456,12 @@ def _add_theme_commands(sub) -> None:
     theme = sub.add_parser(
         "theme",
         help="List, select, or report the OMH TUI colour theme.",
+    )
+    theme.add_argument(
+        "--list",
+        dest="list_themes",
+        action="store_true",
+        help="Show every shipped theme and mark the active one (alias for `list`).",
     )
     theme.add_argument("--json", action="store_true", help="Print the full machine-readable theme listing.")
     theme.add_argument("--language", default=None, help=f"Human output language ({', '.join(LANGUAGE_CODES)}).")

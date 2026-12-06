@@ -6,7 +6,7 @@
 // evens them out. A tab whose shell rang while it was not in front carries a dot. The top edge drags to
 // resize, the height is saved on this computer. Hiding it stops nothing: shells keep running and keep their
 // scrollback. Esc stays the shell's.
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import "./panel.css";
 import { useStore } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
@@ -14,11 +14,11 @@ import { CloseIcon, PlusIcon, ChevronDown } from "../ui";
 import { t } from "../i18n";
 import { FindBar } from "../sessions/term/find-bar";
 import { FIND_EVENT, type FindRequest } from "../sessions/term/engine-find";
-import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
+import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, resizePaneInPanel, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
 import { beginResizeDrag } from "./resizeHold";
-import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
-import { readTermSettings } from "../sessions/term/settings";
+import { autoSplitDir, clampRatio, isPane, MAX_PANES, paneKey, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
+import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 import { useDimStyle } from "../sessions/SplitView";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
@@ -67,10 +67,10 @@ const paneMinH = () => {
 /** The split key named for this platform, for a button's tooltip. */
 const splitKeys = () => (isMac() ? "⌘D" : "Ctrl+Shift+D");
 
-type NodeProps = { tab: TermTab; front: boolean; shown: boolean; split: boolean; mode: "dark" | "light"; focus: number };
+type NodeProps = { tab: TermTab; front: boolean; shown: boolean; split: boolean; mode: "dark" | "light"; focus: number; pulsePane: number | null };
 
 /** One pane: `front`, its tab is the one in front; `shown`, and the panel shows. */
-function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & { pane: TermPane }) {
+function PaneBody({ pane, tab, front, shown, split, mode, focus, pulsePane }: NodeProps & { pane: TermPane }) {
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [find, setFind] = useState<FindRequest | null>(null);
@@ -102,7 +102,7 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
   }, [shown, focus, focused, pane.id]);
   return (
     <div
-      className={`term-wrap termpanel-body${split && focused ? " focused" : ""}${split && !focused ? " dim" : ""}`}
+      className={`term-wrap termpanel-body${split && focused ? " focused" : ""}${split && !focused ? " dim" : ""}${split && focused && pulsePane === pane.id ? " focus-pulse" : ""}`}
       ref={wrap}
       hidden={!front}
       data-testid="termpanel-terminal"
@@ -193,9 +193,34 @@ function LayoutNode({ l, path, ...props }: NodeProps & { l: Layout; path: string
 
 function TabBody({ tab, active, open, mode, focus }: { tab: TermTab; active: boolean; open: boolean; mode: "dark" | "light"; focus: number }) {
   const dim = useDimStyle();
+  const focusBorder = useSyncExternalStore(
+    onTermSettings,
+    () => readTermSettings().focusBorder,
+    () => readTermSettings().focusBorder,
+  );
+  const prevFocus = useRef(tab.focus);
+  const [pulsePane, setPulsePane] = useState<number | null>(null);
+  useEffect(() => {
+    const prev = prevFocus.current;
+    prevFocus.current = tab.focus;
+    if (tab.panes.length < 2 || prev === tab.focus) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    setPulsePane(tab.focus);
+    const id = setTimeout(() => setPulsePane(null), 140);
+    return () => clearTimeout(id);
+  }, [tab.focus, tab.panes.length]);
   return (
-    <div className="termpanel-layout" hidden={!active} style={dim} data-testid="termpanel-layout" data-tab={tab.key} data-panes={tab.panes.length} data-zoom={tab.zoom ? "true" : "false"}>
-      <LayoutNode l={tab.layout} path="" tab={tab} front={active} shown={open && active} split={tab.panes.length > 1} mode={mode} focus={focus} />
+    <div
+      className="termpanel-layout"
+      hidden={!active}
+      style={dim}
+      data-testid="termpanel-layout"
+      data-tab={tab.key}
+      data-panes={tab.panes.length}
+      data-zoom={tab.zoom ? "true" : "false"}
+      data-focus-border={focusBorder ? "true" : "false"}
+    >
+      <LayoutNode l={tab.layout} path="" tab={tab} front={active} shown={open && active} split={tab.panes.length > 1} mode={mode} focus={focus} pulsePane={pulsePane} />
     </div>
   );
 }
@@ -213,23 +238,29 @@ function giveBackFocus(last: HTMLElement | null): void {
 /** The pane keys, taken on the way down inside the panel (before xterm, which would send ⌘D/Ctrl+Shift+D on). */
 function onPaneKey(e: globalThis.KeyboardEvent): void {
   if (composing(e)) return;
-  const k = paneKey(e, isMac());
+  const k = paneKey(e, isMac(), { vimKeys: readTermSettings().vimPaneKeys });
   if (!k) return;
   const s = getTermPanel();
   const tab = s.tabs.find((x) => x.key === s.active);
   // one pane: only splitting and closing mean anything; the other keys stay the program's
-  if (!tab || (tab.panes.length < 2 && k.kind !== "split" && k.kind !== "close")) return;
+  if (!tab || (tab.panes.length < 2 && k.kind !== "split" && k.kind !== "auto-split" && k.kind !== "close")) return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.repeat) return;
+  if (e.repeat && k.kind !== "focus" && k.kind !== "step" && k.kind !== "resize") return;
   if (k.kind === "split") splitPane(k.dir);
-  else if (k.kind === "close") {
+  else if (k.kind === "auto-split") {
+    const el = document.querySelector<HTMLElement>(`[data-testid="termpanel-terminal"][data-tab="${tab.key}"][data-pane="${tab.focus}"]`);
+    const r = el?.getBoundingClientRect();
+    const dir = autoSplitDir(r ? { w: r.width, h: r.height } : { w: 1, h: 0 });
+    splitPane(dir === "row" ? "right" : "down");
+  } else if (k.kind === "close") {
     markPaneClosed();
     closePane(tab.focus);
   }
   else if (k.kind === "focus") movePaneFocus(k.dir);
   else if (k.kind === "step") stepPaneFocus(k.step);
   else if (k.kind === "move") movePane(k.dir);
+  else if (k.kind === "resize") resizePaneInPanel(k.dir);
   else if (k.kind === "zoom") zoomPane();
   else equalizePanes(tab.key);
 }

@@ -4,21 +4,36 @@ import argparse
 import os
 import sys
 
+from ..core.errors import OmhError
 from ..quickstart import build_quickstart_card
-from .common import _paths, _print_json, _wants_json
+from ..surfaces.natural_language_starters import natural_language_starters
+from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json
+from .language import LANGUAGE_CODES, language_from_env, normalize_language, tr
+
+
+def _resolve_language(args: argparse.Namespace) -> str:
+    raw = getattr(args, "language", None)
+    try:
+        return normalize_language(raw) if raw else language_from_env()
+    except ValueError as exc:
+        raise OmhError(str(exc)) from exc
 
 
 def cmd_quickstart(args: argparse.Namespace) -> int:
+    as_json = _wants_json(args)
+    language = None if as_json else _resolve_language(args)
     card = build_quickstart_card(_paths(args), source=str(getattr(args, "source", "hermes") or "hermes"))
-    if _wants_json(args):
+    if language is None:
         _print_json(card)
     else:
-        _print_quickstart_card(card)
+        _print_quickstart_card(card, language=language)
     return 0
 
 
-def _print_quickstart_card(card: dict[str, object]) -> None:
+def _print_quickstart_card(card: dict[str, object], *, language: str = "en") -> None:
+    code = normalize_language(language)
     use_color = _use_color()
+    width = _terminal_columns()
     status = str(card.get("status", "unknown"))
     local_status = card.get("local_status", {})
     if not isinstance(local_status, dict):
@@ -36,50 +51,133 @@ def _print_quickstart_card(card: dict[str, object]) -> None:
     if not isinstance(target_topology, dict):
         target_topology = {}
 
-    print(_color("OMH quickstart", "1;36", use_color))
-    print(_color("Summary", "1;32", use_color))
-    print(f"  Status: {_status_label(status, use_color)}")
-    print(f"  OMH version: {card.get('omh_version', '')}")
-    print(f"  Local install: {doctor.get('status', 'unknown')} ({doctor.get('passing', 0)}/{doctor.get('total', 0)} checks)")
-    print(f"  Plugin bridge: {_plugin_bridge_label(str(plugin_bridge.get('status', 'unknown')))}")
-    print(f"  Live Hermes plugin use: {_observed_label(bool(local_status.get('plugin_runtime_active')), positive='observed', negative='not observed yet')}")
-    print(f"  Wrapper usage: {_wrapper_usage_label(str(wrapper_usage.get('status', 'missing')))}")
-    print(
-        "  Target topology: "
-        f"{target_topology.get('mode', 'unknown')} "
-        f"({target_topology.get('known_target_count', 0)} known target(s))"
+    _print_wrapped(tr(code, "quickstart_title"), width=width, color_code="1;36", use_color=use_color)
+    _print_wrapped(tr(code, "quickstart_summary"), width=width, color_code="1;32", use_color=use_color)
+    status_plain = _status_label(status, False, language=code)
+    status_line = f"{tr(code, 'quickstart_status')}: {status_plain}"
+    if use_color and len(status_line) + 2 <= width:
+        print(f"  {tr(code, 'quickstart_status')}: {_status_label(status, True, language=code)}")
+    else:
+        _print_wrapped(status_line, width=width, indent="  ", subsequent_indent="    ")
+    _print_wrapped(
+        f"{tr(code, 'quickstart_version')}: {card.get('omh_version', '')}",
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
+    )
+    local_install_status = _status_label(str(doctor.get("status", "unknown")), False, language=code) if code == "ko" else str(doctor.get("status", "unknown"))
+    _print_wrapped(
+        f"{tr(code, 'quickstart_local_install')}: "
+        + tr(
+            code,
+            "quickstart_local_install_value",
+            status=local_install_status,
+            passing=doctor.get("passing", 0),
+            total=doctor.get("total", 0),
+        ),
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
+    )
+    _print_wrapped(
+        f"{tr(code, 'quickstart_plugin_bridge')}: {_plugin_bridge_label(str(plugin_bridge.get('status', 'unknown')), language=code)}",
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
+    )
+    _print_wrapped(
+        f"{tr(code, 'quickstart_live_plugin')}: "
+        + _observed_label(
+            bool(local_status.get("plugin_runtime_active")),
+            positive=tr(code, "quickstart_observed"),
+            negative=tr(code, "quickstart_not_observed"),
+        ),
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
+    )
+    _print_wrapped(
+        f"{tr(code, 'quickstart_wrapper_usage')}: {_wrapper_usage_label(str(wrapper_usage.get('status', 'missing')), language=code)}",
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
+    )
+    _print_wrapped(
+        f"{tr(code, 'quickstart_target_topology')}: "
+        + tr(
+            code,
+            "quickstart_target_topology_value",
+            mode=target_topology.get("mode", "unknown"),
+            count=target_topology.get("known_target_count", 0),
+        ),
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
     )
 
-    print(_color("Do this in Hermes", "1;32", use_color))
-    for line in _string_list(card.get("first_five_minutes", [])):
-        print(f"  - {line}")
+    _print_wrapped(tr(code, "quickstart_do_in_hermes"), width=width, color_code="1;32", use_color=use_color)
+    if code == "ko":
+        first_five = [
+            tr(code, "quickstart_first_five_1"),
+            tr(code, "quickstart_first_five_2"),
+            tr(code, "quickstart_first_five_3"),
+        ]
+    else:
+        first_five = _string_list(card.get("first_five_minutes", []))
+    for line in first_five:
+        _print_wrapped(f"- {line}", width=width, indent="  ", subsequent_indent="    ")
 
-    print(_color("First-value packs", "1;32", use_color))
+    _print_wrapped(tr(code, "quickstart_first_value_packs"), width=width, color_code="1;32", use_color=use_color)
     for pack in _dict_list(card.get("first_value_packs", [])):
         label = str(pack.get("label", "pack")).strip()
         outcome = str(pack.get("outcome", "")).strip()
         workflows = ", ".join(_string_list(pack.get("primary_workflows", []))[:3])
         suffix = f" ({workflows})" if workflows else ""
-        print(f"  - {label}: {outcome}{suffix}")
+        _print_wrapped(f"- {label}: {outcome}{suffix}", width=width, indent="  ", subsequent_indent="    ")
 
-    print(_color("Natural-language starters", "1;32", use_color))
-    for starter in _dict_list(card.get("natural_language_starters", []))[:4]:
-        print(f"  - {starter.get('label', 'starter')}: {starter.get('prompt', '')}")
+    _print_wrapped(tr(code, "quickstart_starters"), width=width, color_code="1;32", use_color=use_color)
+    for starter in natural_language_starters(language=code)[:4]:
+        _print_wrapped(
+            f"- {starter.get('label', 'starter')}: {starter.get('prompt', '')}",
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
 
-    print(_color("Optional explicit prompts", "1;32", use_color))
+    _print_wrapped(tr(code, "quickstart_explicit_prompts"), width=width, color_code="1;32", use_color=use_color)
     for prompt in _dict_list(card.get("chat_prompts", []))[:3]:
-        print(f"  - {prompt.get('label', 'prompt')}: {prompt.get('prompt', '')}")
+        _print_wrapped(
+            f"- {prompt.get('label', 'prompt')}: {prompt.get('prompt', '')}",
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
 
-    print(_color("Still not evidence", "1;32", use_color))
-    for line in _string_list(card.get("not_evidence_yet", [])):
-        print(f"  - {line}")
+    _print_wrapped(tr(code, "quickstart_not_evidence"), width=width, color_code="1;32", use_color=use_color)
+    if code == "ko":
+        not_evidence = [
+            tr(code, "quickstart_not_evidence_1"),
+            tr(code, "quickstart_not_evidence_2"),
+            tr(code, "quickstart_not_evidence_3"),
+        ]
+    else:
+        not_evidence = _string_list(card.get("not_evidence_yet", []))
+    for line in not_evidence:
+        _print_wrapped(f"- {line}", width=width, indent="  ", subsequent_indent="    ")
 
     actions = _dict_list(card.get("operator_next_actions", []))
-    if actions:
-        print(_color("Operator next actions", "1;32", use_color))
+    _print_wrapped(tr(code, "quickstart_next_actions"), width=width, color_code="1;32", use_color=use_color)
+    concrete_next = tr(code, "quickstart_next_setup") if status == "needs_attention" else tr(code, "quickstart_next_ready")
+    _print_wrapped(f"- {concrete_next}", width=width, indent="  ", subsequent_indent="    ")
+    if code != "ko":
         for action in actions[:4]:
-            print(f"  - {action.get('label', 'Next')}: {action.get('next', '')}")
-    print("  For machine-readable output, rerun with `--json`.")
+            _print_wrapped(
+                f"- {action.get('label', 'Next')}: {action.get('next', '')}",
+                width=width,
+                indent="  ",
+                subsequent_indent="    ",
+            )
+    _print_wrapped(tr(code, "quickstart_json_hint"), width=width, indent="  ", subsequent_indent="    ")
 
 
 def _string_list(value: object) -> list[str]:
@@ -94,25 +192,29 @@ def _dict_list(value: object) -> list[dict[str, object]]:
     return [item for item in value if isinstance(item, dict)]
 
 
-def _status_label(status: str, use_color: bool) -> str:
+def _status_label(status: str, use_color: bool, *, language: str = "en") -> str:
     if status == "ready":
-        return _color("ready", "1;32", use_color)
+        return _color(tr(language, "quickstart_status_ready"), "1;32", use_color)
     if status == "needs_attention":
-        return _color("needs attention", "1;33", use_color)
+        return _color(tr(language, "quickstart_status_needs_attention"), "1;33", use_color)
     return status
 
 
-def _plugin_bridge_label(status: str) -> str:
+def _plugin_bridge_label(status: str, *, language: str = "en") -> str:
     if status == "ready_locally":
-        return "ready locally"
+        return tr(language, "quickstart_plugin_bridge_ready")
+    if status == "missing":
+        return tr(language, "quickstart_plugin_bridge_missing")
+    if status == "needs_attention":
+        return tr(language, "quickstart_plugin_bridge_needs_attention")
     return status.replace("_", " ")
 
 
-def _wrapper_usage_label(status: str) -> str:
+def _wrapper_usage_label(status: str, *, language: str = "en") -> str:
     if status == "available":
-        return "recorded"
+        return tr(language, "quickstart_recorded")
     if status == "missing":
-        return "not recorded yet"
+        return tr(language, "quickstart_not_recorded")
     return status
 
 
@@ -141,5 +243,10 @@ def _add_quickstart_commands(sub) -> None:
         default="hermes",
         choices=("hermes", "discord", "slack", "telegram", "terminal", "wrapper"),
         help="Surface that will render the card.",
+    )
+    quickstart.add_argument(
+        "--language",
+        default=None,
+        help=f"Human output language ({', '.join(LANGUAGE_CODES)}).",
     )
     quickstart.set_defaults(func=cmd_quickstart)

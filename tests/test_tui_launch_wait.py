@@ -369,5 +369,31 @@ class LaunchWaitTests(LaunchWaitCase):
 
         return drop
 
+    def test_narrow_tty_progress_line_never_wraps_past_terminal_width(self) -> None:
+        from unittest.mock import patch
+        from omh.tui.app import LAUNCH_DRAINING, _LaunchWait
+        from omh.tui.width import cell_width
+
+        class TtyStringIO(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        stream = TtyStringIO()
+        now = [0.0]
+        wait = _LaunchWait(stream, clock=lambda: now[0])
+        wait.phase = LAUNCH_DRAINING.format(work="2 running turns", cap="30 min", seconds="{seconds}")
+        with patch.object(wait, "_tty_columns", return_value=40):
+            for seconds in (2, 3):
+                now[0] = float(seconds)
+                wait()
+        rows = stream.getvalue().split("\r\x1b[2K")
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0], "")
+        for seconds, row in zip((2, 3), rows[1:], strict=True):
+            self.assertLess(cell_width(row), 40)
+            self.assertTrue(row.startswith(f"{seconds}s · the Hermes gateway"))
+            self.assertTrue(row.endswith("…"))
+
+
 if __name__ == "__main__":
     unittest.main()

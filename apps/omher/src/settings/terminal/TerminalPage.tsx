@@ -379,6 +379,15 @@ export function TerminalPage() {
         <Row title={t("term.agentCli")} hints={[t("term.agentCliHint")]} testId="term-agent-cli-row">
           <Seg small label={t("term.agentCli")} value={term.agentCli ? "on" : "off"} options={ON_OFF()} onChange={(v) => setAgentCli(v === "on")} testId="term-agent-cli" />
         </Row>
+        <Row title={t("term.autoTileSplit")} hints={[t("term.autoTileSplitDesc")]} testId="term-auto-tile-row">
+          <Seg small label={t("term.autoTileSplit")} value={term.autoTileSplit ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ autoTileSplit: v === "on" })} testId="term-auto-tile" />
+        </Row>
+        <Row title={t("term.vimPaneKeys")} hints={[t("term.vimPaneKeysDesc")]} testId="term-vim-keys-row">
+          <Seg small label={t("term.vimPaneKeys")} value={term.vimPaneKeys ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ vimPaneKeys: v === "on" })} testId="term-vim-keys" />
+        </Row>
+        <Row title={t("term.focusBorder")} hints={[t("term.focusBorderDesc")]} testId="term-focus-border-row">
+          <Seg small label={t("term.focusBorder")} value={term.focusBorder ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ focusBorder: v === "on" })} testId="term-focus-border" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.clipboard")}</div>

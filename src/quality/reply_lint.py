@@ -308,6 +308,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH Code-Mode Discipline]",
     "[OMH Console Choices]",
     "[OMH Context Budget]",
+    "[OMH context digest]",
     "[OMH continuation claim]",
     "[OMH dag]",
     "[OMH Debugging Method]",
@@ -326,6 +327,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH Route Hint]",
     "[OMH Rule]",
     "[OMH Search]",
+    "[OMH syntax check]",
     "[OMH truncated read]",
     "[OMH unarmed wait]",
 )

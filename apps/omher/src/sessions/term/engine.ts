@@ -4,10 +4,13 @@
 // Renderer: the GPU (WebGL) add-on, lazily loaded, by `settings.gpu`. A terminal that cannot or should not use it
 // keeps xterm's standard renderer and shows nothing about it. A lost context drops back to the standard renderer at
 // once and is tried again later (three losses in 60 s stop it for that terminal). A terminal that leaves the page
-// gives its GPU context back (its program keeps running and its output keeps being parsed) and takes one again when
-// it returns, so many open sessions never run into the browser's cap on live contexts. While it is away it draws no
-// rows at all (engine-hidden.ts); shown, it draws its screen and selection once. One that stays away and quiet long
-// enough is parked (park.ts): kept as a snapshot, its xterm disposed, and made again when it is shown or prints.
+// keeps its GPU context warm in a small MRU pool (`WEBGL_WARM_MAX`, `WEBGL_WARM_GRACE_MS`, capped at `WEBGL_TOTAL_CAP`
+// total contexts) so switching back between recent sessions repaints synchronously with zero flash; once the grace
+// period expires or capacity is needed it gives its context back (its program keeps running and its output keeps being
+// parsed) and takes one again when it returns, so many open sessions never run into the browser's cap on live contexts.
+// While it is away it draws no rows at all (engine-hidden.ts); shown, it draws its screen and selection once. One that
+// stays away and quiet long enough is parked (park.ts): kept as a snapshot, its xterm disposed, and made again when it
+// is shown or prints.
 import type { Terminal } from "@xterm/xterm";
 import type { WebglAddon } from "@xterm/addon-webgl";
 import { canRetry, probeWebgl, recordLoss } from "./engine-policy";
@@ -44,6 +47,20 @@ const loadUnicode = () => (unicodeLoad ??= import("@xterm/addon-unicode-grapheme
 /** Pause before a terminal tries the GPU renderer again after losing its context. */
 const RETRY_AFTER_MS = 2000;
 
+/** Max hidden terminals keeping their WebGL context warm for 0-flash switching back. */
+export const WEBGL_WARM_MAX = 4;
+/** Auto-release a hidden terminal's warm WebGL context after this long off the page. */
+export const WEBGL_WARM_GRACE_MS = 20_000;
+/** Hard cap on `visible + warm` active WebGL contexts to stay well under browser/WebKit limits. */
+export const WEBGL_TOTAL_CAP = 6;
+
+/** Active warm-pool limits. Tests and dev tools may adjust these; release builds keep the defaults. */
+export const webglWarmLimits = {
+  max: WEBGL_WARM_MAX,
+  graceMs: WEBGL_WARM_GRACE_MS,
+  totalCap: WEBGL_TOTAL_CAP,
+};
+
 interface State {
   term: Terminal;
   gpu: TermSettings["gpu"];
@@ -59,6 +76,8 @@ interface State {
   /** three losses in a window: no more tries until the setting changes */
   gaveUp: boolean;
   retry: ReturnType<typeof setTimeout> | null;
+  /** warm grace timer releasing a hidden terminal's kept WebGL context once it expires */
+  warmTimer: ReturnType<typeof setTimeout> | null;
   gone: boolean;
   /** drops the listeners of the attached add-on */
   unwatch: (() => void) | null;
@@ -114,14 +133,71 @@ const restoring = new WeakMap<Terminal, boolean>();
 let carry: Parked | null = null;
 
 const states = new Map<Terminal, State>();
+/** Hidden terminals keeping a live WebGL context warm, ordered oldest (LRU) to newest (MRU). */
+const warmWebgl = new Set<State>();
 let stopSettings: (() => void) | null = null;
 /** the GPU setting as the engine last read it (a parked terminal has no state to keep it in) */
 let gpuSetting: TermSettings["gpu"] = "auto";
 
 const wants = (s: State) => !s.gone && s.shown && !s.gaveUp && !s.addon && s.gpu !== "off" && (s.gpu === "on" || probeWebgl().allow);
 
+/** Number of hidden terminals currently keeping a WebGL context warm. */
+export function webglWarmCount(): number {
+  return warmWebgl.size;
+}
+
+function visibleWebglCount(): number {
+  let n = 0;
+  for (const s of states.values()) if (!s.gone && s.shown && s.addon) n++;
+  return n;
+}
+
+function clearWarm(s: State): void {
+  if (s.warmTimer) {
+    clearTimeout(s.warmTimer);
+    s.warmTimer = null;
+  }
+  warmWebgl.delete(s);
+}
+
+/** Evict oldest warm hidden WebGL contexts until within `max` and `totalCap` (reserving `reserve` slots for a
+ *  visible terminal about to attach). */
+function trimWarm(reserve = 0): void {
+  const maxWarm = Math.max(0, webglWarmLimits.max);
+  const cap = Math.max(0, webglWarmLimits.totalCap);
+  while (warmWebgl.size > 0 && (warmWebgl.size > maxWarm || visibleWebglCount() + warmWebgl.size + reserve > cap)) {
+    const oldest = warmWebgl.values().next().value;
+    if (!oldest) break;
+    detach(oldest, true);
+  }
+}
+
+/** Immediately release every warm hidden WebGL context (e.g. on GPU context loss). */
+function evictAllWarm(): void {
+  for (const s of [...warmWebgl]) detach(s, true);
+}
+
+/** Keep a hidden terminal's active WebGL context warm in the MRU pool until the grace timer expires or capacity
+ *  requires evicting it. */
+function keepWarm(s: State): void {
+  if (!s.addon || s.gone || s.shown) return;
+  if (webglWarmLimits.max <= 0 || webglWarmLimits.graceMs <= 0) {
+    detach(s, true);
+    return;
+  }
+  clearWarm(s);
+  warmWebgl.add(s);
+  s.warmTimer = setTimeout(() => {
+    s.warmTimer = null;
+    if (!s.gone && !s.shown) detach(s, true);
+    else warmWebgl.delete(s);
+  }, webglWarmLimits.graceMs);
+  trimWarm();
+}
+
 /** `release`: the terminal left the page, so its context goes but it would take one again on its return. */
 function detach(s: State, release = false): void {
+  clearWarm(s);
   if (!release) s.gpuLast = false;
   s.unwatch?.();
   s.unwatch = null;
@@ -168,11 +244,13 @@ function repaint(s: State): void {
 
 function attach(s: State): void {
   if (!wants(s) || s.loading) return;
+  trimWarm(1);
   s.loading = true;
   void loadWebgl().then(
     (Ctor) => {
       s.loading = false;
       if (!wants(s)) return cellsChanged(s); // hidden, switched off or closed while the chunk came
+      trimWarm(1);
       const addon = new Ctor(GPU_OPTIONS);
       const before = new Set(s.term.element?.querySelectorAll("canvas") ?? []);
       try {
@@ -221,6 +299,12 @@ function attach(s: State): void {
 
 function lost(s: State, addon: WebglAddon): void {
   if (s.addon !== addon) return; // a loss already handled
+  const hidden = !s.shown;
+  evictAllWarm();
+  if (hidden) {
+    if (s.addon === addon) detach(s, true);
+    return;
+  }
   detach(s);
   cellsChanged(s);
   repaint(s);
@@ -285,6 +369,7 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
     losses: c?.losses ?? [],
     gaveUp: c?.gaveUp ?? false,
     retry: null,
+    warmTimer: null,
     gone: false,
     unwatch: null,
     held: [],
@@ -575,10 +660,14 @@ export function onVisible(term: Terminal, shown: boolean): void {
       clearTimeout(s.retry);
       s.retry = null;
     }
-    detach(s, true); // gives the GPU context back
-    hideRows(term); // and draws nothing until it is back
+    hideRows(term); // draws nothing while away
+    if (s.addon) {
+      if (!warmWebgl.has(s)) keepWarm(s);
+      else trimWarm();
+    }
     return;
   }
+  clearWarm(s);
   showRows(term);
   if (s.addon) repaint(s);
   else attach(s);

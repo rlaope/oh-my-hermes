@@ -1,0 +1,229 @@
+/* Goto quick switcher (⌘P / Ctrl+Shift+P): quiet omher-style modal with snappy pop-in. */
+.goto-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: min(14vh, 112px);
+  background: rgba(0, 0, 0, 0.42);
+  animation: goto-fade 120ms ease-out both;
+}
+
+.goto-dlg {
+  width: min(540px, calc(100vw - 32px));
+  max-height: min(68vh, 520px);
+  display: flex;
+  flex-direction: column;
+  background: var(--pop);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--pop-shadow);
+  overflow: hidden;
+  transform-origin: 50% 0%;
+  animation: goto-pop 150ms var(--ease-snappy, cubic-bezier(0.05, 0.9, 0.1, 1)) both;
+}
+
+@keyframes goto-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes goto-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.goto-head {
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.goto-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 4px;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.goto-input::placeholder {
+  color: var(--quiet);
+}
+
+.goto-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.goto-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--quiet);
+}
+
+.goto-sec + .goto-sec {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.goto-sec-h {
+  padding: 2px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--quiet);
+  user-select: none;
+}
+
+.goto-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r);
+  text-align: left;
+  color: var(--body);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.goto-row.active,
+.goto-row:hover {
+  background: var(--raise2);
+  color: var(--ink);
+}
+
+.goto-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 0 5px;
+}
+
+.goto-dot.st-needs {
+  background: var(--accent);
+}
+
+.goto-dot.st-busy {
+  background: var(--spin, var(--accent));
+}
+
+.goto-dot.st-ok {
+  background: var(--ok);
+}
+
+.goto-dot.st-err {
+  background: var(--danger);
+}
+
+.goto-dot.st-idle {
+  background: var(--line-strong);
+}
+
+.goto-dot.st-none {
+  background: transparent;
+}
+
+.goto-badge {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  background: var(--raise2);
+  border: 1px solid var(--line);
+}
+
+.goto-badge.tone-0 {
+  background: color-mix(in srgb, var(--ansi-4, #7aa7f5) 18%, var(--raise));
+}
+.goto-badge.tone-1 {
+  background: color-mix(in srgb, var(--ansi-6, #6fd0d8) 18%, var(--raise));
+}
+.goto-badge.tone-2 {
+  background: color-mix(in srgb, var(--ansi-5, #d68ae0) 18%, var(--raise));
+}
+.goto-badge.tone-3 {
+  background: color-mix(in srgb, var(--ansi-2, #7fd6a4) 18%, var(--raise));
+}
+.goto-badge.tone-4 {
+  background: color-mix(in srgb, var(--link, #b9b0ff) 18%, var(--raise));
+}
+.goto-badge.tone-5 {
+  background: var(--raise2);
+}
+
+.goto-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.goto-title {
+  color: var(--ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goto-sub {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--quiet);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goto-kbd {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goto-veil,
+  .goto-dlg {
+    animation: none;
+  }
+}

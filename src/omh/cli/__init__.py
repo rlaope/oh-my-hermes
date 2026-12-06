@@ -16,21 +16,26 @@ from typing import Any
 
 def main(argv: list[str] | None = None) -> int:
     from ..commands.bare_launch import bare_launch_args, run_bare_launch
+    from ..commands.common import _silence_broken_pipe
 
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    args = bare_launch_args(raw_argv)
-    if args is not None:
-        return run_bare_launch(args)
-    # A subcommand imports only the module that registers it; anything else
-    # (help, version, an unknown word) reads the full parser (`fast_dispatch`).
-    from ..commands.fast_dispatch import fast_main
+    try:
+        args = bare_launch_args(raw_argv)
+        if args is not None:
+            return run_bare_launch(args)
+        # A subcommand imports only the module that registers it; anything else
+        # (help, version, an unknown word) reads the full parser (`fast_dispatch`).
+        from ..commands.fast_dispatch import fast_main
 
-    ran = fast_main(raw_argv)
-    if ran is not None:
-        return ran
-    from ..commands.main import main as command_main
+        ran = fast_main(raw_argv)
+        if ran is not None:
+            return ran
+        from ..commands.main import main as command_main
 
-    return command_main(raw_argv)
+        return command_main(raw_argv)
+    except BrokenPipeError:
+        _silence_broken_pipe()
+        return 0
 
 
 def __getattr__(name: str) -> Any:

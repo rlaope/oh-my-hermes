@@ -8,6 +8,10 @@
   min-height: 0;
   border-top: 1px solid var(--line);
   background: var(--term-bg, var(--bg));
+  transition: height var(--dur-panel) var(--ease-snappy), opacity var(--dur-focus) var(--ease-out-quint);
+}
+.termpanel.dragging {
+  transition: none;
 }
 .termpanel[hidden] {
   display: none;
@@ -105,6 +109,7 @@
 }
 .termpanel .term-wrap {
   --term-pad: 12px;
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -142,6 +147,7 @@
   position: relative;
   background: var(--term-border, var(--line-soft));
   z-index: 2;
+  transition: background var(--dur-focus) var(--ease-out-quint);
 }
 .termpanel-split.row > .termpanel-divider {
   width: 1px;
@@ -170,6 +176,39 @@
 .termpanel .term-wrap.dim > .term-box {
   opacity: var(--pane-dim);
   transition: opacity 0.12s ease;
+}
+/* Active focus border & 140ms GPU-composited opacity focus pulse on bottom terminal splits */
+.termpanel-layout[data-focus-border="true"] .termpanel-body.focused::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.72;
+  box-shadow:
+    inset 0 2px 0 0 var(--accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+.termpanel-layout[data-focus-border="true"] .termpanel-body.focus-pulse::after {
+  animation: termpanel-focus-pulse var(--dur-focus) var(--ease-out-quint) both;
+}
+@keyframes termpanel-focus-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.72;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .termpanel,
+  .termpanel-divider,
+  .termpanel .term-wrap.dim > .term-box {
+    transition: none;
+  }
+  .termpanel-layout[data-focus-border="true"] .termpanel-body.focus-pulse::after {
+    animation: none;
+  }
 }
 .termpanel-tab-n {
   margin-left: 4px;

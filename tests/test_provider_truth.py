@@ -396,9 +396,10 @@ class DoctorProviderCheckTests(unittest.TestCase):
                 status, stdout, stderr = run_cli(base + ["doctor"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
+            normalized = " ".join(stdout.split())
             self.assertIn("Model routing: warning (3/3)", stdout)
-            self.assertIn("- provider_entitlements: chain entries routed to a provider neither recorded nor linked: glm-5.3 -> work-relay", stdout)
-            self.assertIn("Fix: Repair the named routing document", stdout)
+            self.assertIn("- provider_entitlements: chain entries routed to a provider neither recorded nor linked: glm-5.3 -> work-relay", normalized)
+            self.assertIn("Fix: Repair the named routing document", normalized)
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)

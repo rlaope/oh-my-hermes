@@ -29,9 +29,9 @@ import { getSessions, useSessions } from "./sessions";
 import { SHELL, termFallbackName, tildePath, type SessionRec } from "./agents";
 import { pickTitle } from "./titles";
 import { termActs } from "./termActivity";
-import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
+import { autoSplitDir, clampRatio, isPane, MAX_PANES, paneKey, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
 import { onTermSettings, readTermSettings } from "./term/settings";
-import { beginResizeDrag } from "../terminal/resizeHold";
+import { beginResizeDrag, beginTransitionHold, resizeHold } from "../terminal/resizeHold";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
 import { markPaneClosed } from "../app/menuClose";
@@ -105,6 +105,18 @@ export function splitNewShell(at: string, dir: SplitDirName): void {
   if (id) splitWith(at, id, dir);
 }
 
+/** Auto-tile a new Shell into `at`'s split along its wider axis (`autoSplitDir`). */
+export function splitAutoShell(at: string): void {
+  const g = groupOf(getSplit().groups, at);
+  if (g && panesOf(g.layout).length >= MAX_PANES) return;
+  const el =
+    document.querySelector<HTMLElement>(`[data-testid="split-pane"][data-session="${at}"]`) ??
+    document.querySelector<HTMLElement>(`[data-testid="terminal"][data-session="${at}"]`);
+  const r = el?.getBoundingClientRect();
+  const dir = autoSplitDir(r ? { w: r.width, h: r.height } : { w: 1, h: 0 });
+  splitNewShell(at, dir === "row" ? "right" : "down");
+}
+
 /** Take session `id`'s pane out of its split (its session keeps running in TERMINALS); the pane nearest takes the
  *  keyboard when it had it. */
 export function leaveSplit(id: string): void {
@@ -119,6 +131,11 @@ export function onSplitKey(id: string, k: PaneKey): boolean {
   if (k.kind === "split") {
     const g = groupOf(getSplit().groups, id);
     if (!g || panesOf(g.layout).length < MAX_PANES) splitNewShell(id, k.dir);
+    return true;
+  }
+  if (k.kind === "auto-split") {
+    const g = groupOf(getSplit().groups, id);
+    if (!g || panesOf(g.layout).length < MAX_PANES) splitAutoShell(id);
     return true;
   }
   const before = getSplit().groups;
@@ -149,12 +166,12 @@ export function useSplitKeys(wrap: RefObject<HTMLElement | null>, id: string, on
     if (!el || !on) return;
     const handle = (e: globalThis.KeyboardEvent) => {
       if (composing(e)) return;
-      const k = paneKey(e, isMac());
+      const k = paneKey(e, isMac(), { vimKeys: readTermSettings().vimPaneKeys });
       if (!k) return;
       const inSplit = !!groupOf(getSplit().groups, id);
-      // a held key repeats only the moves between panes; the others happen once per press
-      if (e.repeat && k.kind !== "focus" && k.kind !== "step") {
-        if (inSplit || k.kind === "split") {
+      // a held key repeats only the moves and resizes between panes; the others happen once per press
+      if (e.repeat && k.kind !== "focus" && k.kind !== "step" && k.kind !== "resize") {
+        if (inSplit || k.kind === "split" || k.kind === "auto-split") {
           e.preventDefault();
           e.stopPropagation();
         }
@@ -266,7 +283,7 @@ function Divider({ at, path, dir, ratio }: { at: string; path: string; dir: "row
   );
 }
 
-type NodeProps = { focus: string; zoom: boolean; list: SessionRec[]; pane: (rec: SessionRec) => ReactNode };
+type NodeProps = { focus: string; zoom: boolean; list: SessionRec[]; pulseId: string | null; pane: (rec: SessionRec) => ReactNode };
 
 /** The shortcut of a pane menu item, named for this platform (layout.ts paneKey). */
 const paneShortcut = (k: "zoom" | "equalize" | "close"): string => {
@@ -373,14 +390,14 @@ function PaneGrip({ rec }: { rec: SessionRec }) {
   );
 }
 
-function Pane({ rec, focus, pane }: NodeProps & { rec: SessionRec }) {
+function Pane({ rec, focus, pulseId, pane }: NodeProps & { rec: SessionRec }) {
   const focused = rec.id === focus;
   const take = () => {
     if (!focused) getStore().actions.openSession(rec.id);
   };
   return (
     <div
-      className={`ss-split-side${focused ? " focused" : " dim"}`}
+      className={`ss-split-side${focused ? " focused" : " dim"}${focused && pulseId === rec.id ? " focus-pulse" : ""}`}
       data-side={focused ? "main" : "beside"}
       data-session={rec.id}
       data-testid="split-pane"
@@ -425,8 +442,19 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
   const sp = useSplit();
   const ss = useSessions();
   const dim = useDimStyle();
+  const focusBorder = useSyncExternalStore(
+    onTermSettings,
+    () => readTermSettings().focusBorder,
+    () => readTermSettings().focusBorder,
+  );
   const g = groupOf(sp.groups, main.id);
   const ids = g ? groupSessions(g) : [];
+  const splitRef = useRef<HTMLDivElement>(null);
+  const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
+  const releaseRef = useRef<(() => void) | null>(null);
+  const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevFocusRef = useRef<string>(main.id);
+  const [pulseId, setPulseId] = useState<string | null>(null);
   // the other panes are on the page too: what their rows carried (they rang, they finished) is seen
   const unseen = ids.filter((id) => id !== main.id && ss.unseen[id]).join(",");
   useEffect(() => {
@@ -436,11 +464,135 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
   // keyboard is in a field, a menu or a dialog
   const inSplit = !!g;
   const zoomed = !!g?.zoom;
+  const layoutKey = g ? JSON.stringify(g.layout) : "";
+  // 140ms focus pulse when switching focus between panes inside a split
+  useEffect(() => {
+    const prev = prevFocusRef.current;
+    prevFocusRef.current = main.id;
+    if (!inSplit) {
+      setPulseId(null);
+      return;
+    }
+    if (prev === main.id) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    setPulseId(main.id);
+    const timer = setTimeout(() => setPulseId(null), 140);
+    return () => clearTimeout(timer);
+  }, [main.id, inSplit]);
+  // Clear cached FLIP rects on OS window resize so subsequent split transitions never animate from stale geometry
+  useEffect(() => {
+    const onResize = () => prevRectsRef.current.clear();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  // Hyprland-style FLIP animation on split layout / zoom / pane-count changes, holding PTY SIGWINCH until settled
+  useLayoutEffect(() => {
+    const cancelFlip = () => {
+      if (flipTimerRef.current !== null) {
+        clearTimeout(flipTimerRef.current);
+        flipTimerRef.current = null;
+      }
+      if (releaseRef.current) {
+        const fn = releaseRef.current;
+        releaseRef.current = null;
+        fn();
+      }
+    };
+    cancelFlip();
+
+    const root = splitRef.current;
+    if (!inSplit || !root) {
+      prevRectsRef.current.clear();
+      return cancelFlip;
+    }
+
+    const paneEls = [...root.querySelectorAll<HTMLElement>('[data-testid="split-pane"]')];
+    const nextRects = new Map<string, DOMRect>();
+    for (const el of paneEls) {
+      const sid = el.getAttribute("data-session");
+      if (!sid) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) nextRects.set(sid, r);
+    }
+
+    const prevRects = prevRectsRef.current;
+    const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const dragging = resizeHold.held();
+
+    if (reduced || dragging || prevRects.size === 0) {
+      prevRectsRef.current = nextRects;
+      return cancelFlip;
+    }
+
+    const animated: HTMLElement[] = [];
+    for (const el of paneEls) {
+      const sid = el.getAttribute("data-session");
+      if (!sid) continue;
+      const next = nextRects.get(sid);
+      if (!next) continue;
+      const prev = prevRects.get(sid);
+      if (prev) {
+        const dx = prev.left - next.left;
+        const dy = prev.top - next.top;
+        const sx = next.width > 0 ? prev.width / next.width : 1;
+        const sy = next.height > 0 ? prev.height / next.height : 1;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1 || Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01) {
+          el.style.transition = "none";
+          el.style.transformOrigin = "0 0";
+          el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+          animated.push(el);
+        }
+      } else {
+        el.style.transition = "none";
+        el.style.transformOrigin = "50% 50%";
+        el.style.transform = "scale(0.97)";
+        el.style.opacity = "0";
+        animated.push(el);
+      }
+    }
+
+    prevRectsRef.current = nextRects;
+    if (!animated.length) return cancelFlip;
+
+    const release = beginTransitionHold();
+    releaseRef.current = release;
+    // Commit inverted styles before starting transition
+    void root.getBoundingClientRect();
+    for (const el of animated) {
+      el.style.transition = "transform 160ms cubic-bezier(0.05, 0.9, 0.1, 1.0), opacity 160ms cubic-bezier(0.05, 0.9, 0.1, 1.0)";
+      el.style.transform = "none";
+      el.style.opacity = "";
+    }
+
+    const clearStyles = () => {
+      for (const el of animated) {
+        el.style.transition = "";
+        el.style.transform = "";
+        el.style.transformOrigin = "";
+        el.style.opacity = "";
+      }
+    };
+
+    flipTimerRef.current = setTimeout(() => {
+      flipTimerRef.current = null;
+      clearStyles();
+      if (releaseRef.current) {
+        const fn = releaseRef.current;
+        releaseRef.current = null;
+        fn();
+      }
+    }, 170);
+
+    return () => {
+      clearStyles();
+      cancelFlip();
+    };
+  }, [layoutKey, zoomed, ids.length, inSplit]);
   useEffect(() => {
     if (!inSplit) return;
     const r = requestAnimationFrame(() => {
       const el = document.activeElement as HTMLElement | null;
-      if (el?.closest(`[data-session="${main.id}"]`) || el?.closest("input, [contenteditable], [role=menu], [role=dialog]") || (el?.tagName === "TEXTAREA" && !el.classList.contains("xterm-helper-textarea"))) return;
+      if (el?.closest(`[data-session="${main.id}"]`) || el?.closest("input, [contenteditable], [role=menu], [role=dialog], [role=separator]") || (el?.tagName === "TEXTAREA" && !el.classList.contains("xterm-helper-textarea"))) return;
       textareaOf(main.id)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(r);
@@ -458,8 +610,16 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
   }, [zoomed, ids.length]);
   if (!g) return <>{pane(main)}</>;
   return (
-    <div className={`ss-split${g.zoom ? " zoomed" : ""}`} style={dim} data-testid="session-split" data-panes={ids.length} data-zoom={g.zoom ? "true" : "false"}>
-      <LayoutNode l={g.layout} path="" focus={main.id} zoom={!!g.zoom} list={ss.list} pane={pane} />
+    <div
+      ref={splitRef}
+      className={`ss-split${g.zoom ? " zoomed" : ""}`}
+      style={dim}
+      data-testid="session-split"
+      data-panes={ids.length}
+      data-zoom={g.zoom ? "true" : "false"}
+      data-focus-border={focusBorder ? "true" : "false"}
+    >
+      <LayoutNode l={g.layout} path="" focus={main.id} zoom={!!g.zoom} list={ss.list} pulseId={pulseId} pane={pane} />
       {g.zoom && (
         <div className="ss-split-zoomed" data-testid="split-zoomed">
           {t("split.zoomed", { n: ids.length })}

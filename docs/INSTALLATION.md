@@ -1504,8 +1504,9 @@ wake pipe on real Windows pipes.
   after the new one opened, so a session that cannot be opened (for example
   one another process holds) leaves you where you were.
 
-Keys (`?` on an empty composer, or `/keys`, shows this list in the TUI; q or
-Esc closes it):
+Keys (`?` on an empty composer, or `/keys`, opens a grouped overview in the TUI;
+`f` toggles this full reference, `/keys full` opens it directly, and `q` or
+`Esc` closes it):
 
 | Key | Does |
 | --- | --- |
@@ -1514,7 +1515,7 @@ Esc closes it):
 | Ctrl+Enter | While a turn runs, sends the composer's text into it now as a steer (`/steer <text>` too); with images, stops the turn and sends the prompt with them as soon as it ends; idle, sends as Enter does |
 | Ctrl+Enter, Ctrl+J | While a turn runs, on an empty composer, send the oldest queued prompt into it now as a steer, or, with images, stop the turn and send it with them as soon as it ends; the row under the queue names the key (Ctrl+J where the terminal has not shown it tells Ctrl+Enter from Enter). A queued `!` line, slash command, skill prompt or plan prompt waits its turn |
 | Tab | Completes the slash command or skill at the start of the input, a skill typed as `/name` after a space, or the `@` reference being typed; on an open menu, Enter takes the highlighted row too, and sends a command already typed in full; a menu opened after a space leaves Enter and ↑ to the line until ↓ moves into it |
-| Shift+Tab | Cycles the input mode: normal, accept all (Hermes asks no approvals in this session), plan (prompts go as /plan); while Hermes itself has approvals off, turns plan on and off |
+| Shift+Tab | Cycles the input mode: normal and plan (prompts go as `/plan`); while accept all is on, exits it (use `/yolo on` to turn approvals off) |
 | Ctrl+T | Steps the reasoning effort: low, medium, high, xhigh, max; the info line shows it as effort medium |
 | `@` | Starts a file or folder reference; Hermes offers matches above the composer |
 | `!` | At the start of a line, makes it a shell command Hermes runs when you send it (30 s at most); it and its output are not sent to the model |
@@ -1552,7 +1553,7 @@ Esc closes it):
 | Ctrl+R, Ctrl+D | In `/sessions`, Ctrl+R edits the highlighted title (Enter renames, Esc cancels). Ctrl+D asks on the row and a second Ctrl+D confirms deletion. If the row then offers to discard a lost turn, a third Ctrl+D discards it and any queued inputs counted on the row, then deletes the session without switching to it. Another picker key cancels a confirmation. Hermes' refusals appear on the row. The current session is not deleted. |
 | ↑ / ↓, Enter, Esc, ←, q, Ctrl+C | In the agent list, move, show the highlighted agent's session on the main screen (its log where Hermes cannot show it; on main, back to main's session), or go back; any other key does nothing there |
 | x, s | In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send (Esc cancels) |
-| ↑ / ↓ or a click, Enter, Esc | In the `/theme` picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, keep it, or put the one in use back; `/theme <look>` keeps one at once |
+| ↑ / ↓ or a click, d / ?, Enter, Esc | In the `/theme` picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, toggle full description (d or ?), keep it, or put the one in use back; `/theme <look>` keeps one at once |
 | Click | On a row of the agent list, shows that agent's session as Enter does (on main, leaves the list and goes back to main's session) |
 | Enter, Esc | In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer while it runs; after it ended, a turn that continues it where Hermes can); Esc goes back to main; slash commands, `!` lines and images stay in the composer |
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
@@ -1604,6 +1605,7 @@ request (its answer to the query, or a first key in one of those reports),
 and `ctrl+enter` from then on. `OMH_TUI_KEYBOARD=legacy` stops the request
 and the query on any terminal.
 
+<!-- tui-vim-guide:start -->
 Vim mode: with Hermes' `display.vim_mode` on, the composer edits modally, as
 `hermes --cli` does with that setting. Turn it on with
 `hermes config set display.vim_mode true` and start `omh` again. The OMH TUI
@@ -1791,31 +1793,31 @@ rest of this page says.
   `j` and `k` move a row on the screen, as ↑ and ↓ do, while operator `j`/`k`
   select hard lines. Hermes keeps the cursor a steady block in both modes,
   where OMH changes its shape with the mode (see the first item above).
+<!-- tui-vim-guide:end -->
 
-Shift+Tab cycles three input modes, and the info line shows the one that is
-on. Accept all turns off Hermes' approval prompts for that
-session only. The OMH TUI sets Hermes' per-session switch, the one Shift+Tab
-sets in Hermes' own terminal, and never `approvals.mode`; it shows the mode
-only once Hermes confirms the switch for this session (or, when Hermes confirms
-neither a switch on nor the switch back off after it, shows accept all, since
-approvals may then be off), and switches it back off when you leave the mode,
-and before it leaves the session (`/new`, a switch, `/quit`, any exit), since
-Hermes keeps it through closing a session a messaging gateway started. A new
-or resumed session starts from what Hermes
-reports for it, and when Hermes reports approvals off for its own reasons
-(`approvals.mode` is off, it was started with `--yolo`, or `/yolo` turned them
-off) the info line shows accept all as well. Those approvals are not the OMH
-TUI's to turn back on: Shift+Tab then sends nothing and turns plan mode on and
-off beside accept all, and the transcript says so once per session. A typed
-`/yolo` (or `/yolo on`, `/yolo off`) sends the same per-session switch and
-leaves plan mode as it is, and says the outcome under the command. Shift+Tab
-presses made before Hermes answers are kept: the info line shows the mode they
-lead to at once, dimmed with `…`, and the TUI goes there once Hermes answers.
-In plan
-mode each prompt you send goes to Hermes as `/plan <text>`, its prompt for a
-written plan instead of the work; that is an
-instruction to the model, not a restriction on its tools. An answer to a
-question Hermes asked is sent as typed in every mode.
+Shift+Tab cycles between normal and plan modes, and the info line shows the
+mode that is on (while accept all is on, Shift+Tab exits it; use `/yolo` or
+`/yolo on` with explicit confirmation to turn Hermes' approval prompts off for
+that session only). The OMH TUI sets Hermes' per-session switch, and never
+`approvals.mode`; it shows accept all once Hermes confirms the switch for this
+session (or, when Hermes confirms neither a switch on nor the switch back off
+after it, shows accept all, since approvals may then be off), and switches it
+back off when you leave accept all with Shift+Tab or `/yolo off`, and before it
+leaves the session (`/new`, a switch, `/quit`, any exit), since Hermes keeps it
+through closing a session a messaging gateway started. A new or resumed session
+starts from what Hermes reports for it, and when Hermes reports approvals off
+for its own reasons (`approvals.mode` is off, it was started with `--yolo`, or
+`/yolo` turned them off) the info line shows accept all as well. Those approvals
+are not the OMH TUI's to turn back on: Shift+Tab then sends nothing and turns
+plan mode on and off beside accept all, and the transcript says so once per
+session. A typed `/yolo` (or `/yolo on`, `/yolo off`) sends the same per-session
+switch (asking to confirm before turning approvals off) and leaves plan mode as
+it is, and says the outcome under the command. Shift+Tab presses made before
+Hermes answers are kept: the info line shows the mode they lead to at once,
+dimmed with `…`, and the TUI goes there once Hermes answers. In plan mode each
+prompt you send goes to Hermes as `/plan <text>`, its prompt for a written plan
+instead of the work; that is an instruction to the model, not a restriction on
+its tools. An answer to a question Hermes asked is sent as typed in every mode.
 
 Ctrl+T steps this session's reasoning effort, and `/effort <level>` sets any
 level Hermes takes (`none`, `minimal` and `ultra` as well). The info line shows
@@ -2675,6 +2677,12 @@ is the same card that `omh chat interact` returns as
 ```sh
 omh quickstart --json
 ```
+
+Use `omh quickstart --language en` or `omh quickstart --language ko` to select
+English or Korean starter examples in the terminal. You can also set `OMH_LANG`.
+The JSON card is not localized. `omh quickstart` exits 0 when it prints a card,
+even if setup needs attention. Run `omh doctor` for a diagnostic exit status:
+it exits 1 when a blocking check fails.
 
 If the user asks what OMH is or how to use it, wrappers can answer with
 `chat_response.kind == context_brief` and `[omh] context` before opening the
