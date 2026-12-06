@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>See a Hermes Agent bot&#x27;s Slack and Discord sessions | omher</title>
+    <meta name="description" content="omher lists the sessions a Hermes Agent bot runs in Slack, Discord, Telegram and cron, read-only, with a link that opens each thread in its own app.">
+    <link rel="canonical" href="https://omher.app/desktop/slack-discord/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="See a Hermes Agent bot&#x27;s Slack and Discord sessions">
+    <meta property="og:description" content="omher lists the sessions a Hermes Agent bot runs in Slack, Discord, Telegram and cron, read-only, with a link that opens each thread in its own app.">
+    <meta property="og:url" content="https://omher.app/desktop/slack-discord/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="See a Hermes Agent bot&#x27;s Slack and Discord sessions">
+    <meta name="twitter:description" content="omher lists the sessions a Hermes Agent bot runs in Slack, Discord, Telegram and cron, read-only, with a link that opens each thread in its own app.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://omher.app/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "omher desktop app",
+              "item": "https://omher.app/desktop/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "name": "Slack and Discord",
+              "item": "https://omher.app/desktop/slack-discord/"
+            }
+          ]
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "Can I reply to a Slack thread from omher?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Not directly. Reply there points your next message at the thread, and the bot posts with its own tools and Hermes' approvals. omher never writes to Slack, Discord or any other place itself."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Why are Slack and Discord answers not in the main chat?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "So the main chat reads as one conversation. The other places are listed in the header chip and the Details panel, each with a link to its thread."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Which places does omher list?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "The sessions a bot runs in Slack, Discord, Telegram and cron, each marked with its app's official mark or a clock for cron."
+              }
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+  </head>
+  <body class="docs-page desktop-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/">Product</a>
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/desktop/">Desktop</a>
+        <a aria-current="page" href="/desktop/slack-discord/">Slack and Discord</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="omher pages">
+        <a href="/desktop/">Overview</a>
+        <a href="/desktop/download/">Download</a>
+        <a href="/desktop/multi-bot/">Several bots</a>
+        <a aria-current="page" href="/desktop/slack-discord/">Slack and Discord</a>
+        <a href="/desktop/subagents/">Subagents and runs</a>
+        <a href="/desktop/security/">What omher touches</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean">
+          <h1>See a Hermes Agent bot&#x27;s Slack, Discord, Telegram and cron sessions</h1>
+          <p>omher is the open-source desktop app for Hermes Agent bots, from the Oh My Hermes (OMH) project. A Hermes bot often works in more places than its main chat: Slack threads, Discord channels, Telegram and cron jobs. omher identifies those sessions and links to them, read-only.</p>
+        </header>
+
+        <nav class="docs-toc docs-toc--mobile" aria-label="omher pages">
+          <a href="/desktop/">Overview</a>
+          <a href="/desktop/download/">Download</a>
+          <a href="/desktop/multi-bot/">Several bots</a>
+          <a aria-current="page" href="/desktop/slack-discord/">Slack and Discord</a>
+          <a href="/desktop/subagents/">Subagents and runs</a>
+          <a href="/desktop/security/">What omher touches</a>
+        </nav>
+
+        <section class="docs-section" id="places">
+          <h2>Where the other sessions show up</h2>
+          <p>The bot's chat header carries a chip such as <em>2 other places</em>, with one official mark per place: Slack, Discord, Telegram, or a clock for cron. The chip and the right-hand Details panel list those sessions. Each row shows the session's title, the place (for example <code>#cron</code> on Discord), the time, and a link.</p>
+          <p>These sessions stay out of the chat timeline. Answers the bot gave in Slack, Discord or cron never sit between the messages of its main chat, so the main chat reads as one conversation.</p>
+        </section>
+
+        <section class="docs-section" id="links">
+          <h2>Thread links open in the messenger's own app</h2>
+          <p>The link on a row opens that thread in its own app, Slack or Discord, rather than replaying its history inside omher. omher builds each link from the bot's own Hermes <code>state.db</code>, opened read-only. A Slack or Discord link pasted into a message also shows as a chip named after its channel, read from the address and the bot's own sessions; nothing is fetched from the link.</p>
+        </section>
+
+        <section class="docs-section" id="read-only">
+          <h2>Read-only: omher never posts to Slack or Discord</h2>
+          <p>Other sessions are listed and their history read, never resumed, answered, interrupted or written to. There is no input box on them. To have the bot answer in a thread, use <strong>Reply there</strong> on its row: it points your next message at that thread, the turn carries the thread as context, and the bot posts with its own tools under Hermes' approvals. omher itself never posts.</p>
+          <p>For a bot whose Hermes profile has Slack connected, omher can also set up one automation, <code>omher-brief</code>, that checks the Slack channels the bot shares with you every 15 minutes and tells you one thing in the bot's chat only when something needs you. A line in that chat says so once, with Turn off.</p>
+        </section>
+
+        <section class="docs-section desktop-faq" id="faq">
+          <h2>Questions about other places</h2>
+          <h3>Can I reply to a Slack thread from omher?</h3>
+          <p>Not directly. Reply there points your next message at the thread, and the bot posts with its own tools and Hermes' approvals. omher never writes to Slack, Discord or any other place itself.</p>
+          <h3>Why are Slack and Discord answers not in the main chat?</h3>
+          <p>So the main chat reads as one conversation. The other places are listed in the header chip and the Details panel, each with a link to its thread.</p>
+          <h3>Which places does omher list?</h3>
+          <p>The sessions a bot runs in Slack, Discord, Telegram and cron, each marked with its app's official mark or a clock for cron.</p>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>omher is part of Oh My Hermes and runs on Hermes Agent.</span><span><a href="/desktop/">omher desktop app</a> · <a href="/docs/">Docs</a></span></footer>
+  </body>
+</html>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Watch Hermes Agent subagents and dag-ulw runs live | omher</title>
+    <meta name="description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH dag-ulw runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
+    <link rel="canonical" href="https://omher.app/desktop/subagents/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Watch Hermes Agent subagents and dag-ulw runs live">
+    <meta property="og:description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH dag-ulw runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
+    <meta property="og:url" content="https://omher.app/desktop/subagents/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Watch Hermes Agent subagents and dag-ulw runs live">
+    <meta name="twitter:description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH dag-ulw runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://omher.app/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "omher desktop app",
+              "item": "https://omher.app/desktop/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "name": "Subagents and runs",
+              "item": "https://omher.app/desktop/subagents/"
+            }
+          ]
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "Can omher stop or steer a subagent?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. omher only shows the subagent events Hermes sends and the run records OMH writes. Stopping or changing a run stays with Hermes and OMH."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "What is the difference between threads and TERMINALS?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Threads are work you hand a bot, run by Hermes. TERMINALS are terminal sessions you start yourself, with your shell or an allow-listed coding CLI, in a folder you pick."
+              }
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+  </head>
+  <body class="docs-page desktop-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/">Product</a>
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/desktop/">Desktop</a>
+        <a aria-current="page" href="/desktop/subagents/">Subagents and runs</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="omher pages">
+        <a href="/desktop/">Overview</a>
+        <a href="/desktop/download/">Download</a>
+        <a href="/desktop/multi-bot/">Several bots</a>
+        <a href="/desktop/slack-discord/">Slack and Discord</a>
+        <a aria-current="page" href="/desktop/subagents/">Subagents and runs</a>
+        <a href="/desktop/security/">What omher touches</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean">
+          <h1>Watch Hermes Agent subagents and dag-ulw runs live</h1>
+          <p>omher is the open-source desktop app for Hermes Agent bots, from the Oh My Hermes (OMH) project. When a bot splits work across subagents, or runs an OMH dag-ulw plan, omher draws the run as a graph and updates it while the run goes, read-only.</p>
+        </header>
+
+        <nav class="docs-toc docs-toc--mobile" aria-label="omher pages">
+          <a href="/desktop/">Overview</a>
+          <a href="/desktop/download/">Download</a>
+          <a href="/desktop/multi-bot/">Several bots</a>
+          <a href="/desktop/slack-discord/">Slack and Discord</a>
+          <a aria-current="page" href="/desktop/subagents/">Subagents and runs</a>
+          <a href="/desktop/security/">What omher touches</a>
+        </nav>
+
+        <section class="docs-section" id="plans">
+          <h2>The Plans graph for dag-ulw runs</h2>
+          <figure class="desktop-shot">
+            <img src="/assets/omher-terminals.webp" width="1280" height="720" loading="lazy" alt="omher with a Claude Code terminal running a search audit with five subagents on the left and a dag-ulw graph of five lanes on the right, two lanes running and three waiting">
+          </figure>
+          <p>A dag-ulw run and a coding agent's sub-runs open as a plan. The graph shows each part with the model, effort and category it ran on, the parts it waits on, and the latest lines of the part you pick; there is a full view (⌘⇧G). A part that names a pull request shows its state and checks, read through your own <code>gh</code>.</p>
+          <p>omher reads the run records and handoff files only for runs whose session belongs to the bot, and never settles, retries or cancels a run. A helper whose log has not moved for 10 minutes is shown as quiet with the time of its last log, never as failed.</p>
+        </section>
+
+        <section class="docs-section" id="subagents">
+          <h2>Subagents of the bot's own turns</h2>
+          <p>While a bot answers, omher passes on the subagent events Hermes sends on that chat: who the subagent is, its goal, model, state, current step, result line and time. A subagent's thinking text is never passed on, and omher never assigns, steers or stops a subagent. Claude Code, Codex and OmO subagents show as one card per fan-out, with a row per subagent that opens to its own steps and answer.</p>
+        </section>
+
+        <section class="docs-section" id="terminals">
+          <h2>TERMINALS: coding-agent sessions you start</h2>
+          <p>Below the bots, TERMINALS (called SESSIONS in earlier versions) lists terminal sessions you start yourself: your login shell, or an allow-listed coding CLI such as Claude Code, Codex, OmO, <code>omh</code>, pi, Gemini CLI or OpenCode, in a folder you pick. Rows are grouped by folder under its git branch, carry the official mark of the CLI running inside, and show whether it is working, waiting for you, done or failed. Up to four sessions share the view as a split.</p>
+          <p>The app sends only an agent id; the shell refuses anything else and never takes a command line. Closing a session or quitting omher stops the program.</p>
+        </section>
+
+        <section class="docs-section desktop-faq" id="faq">
+          <h2>Questions about plans and subagents</h2>
+          <h3>Can omher stop or steer a subagent?</h3>
+          <p>No. omher only shows the subagent events Hermes sends and the run records OMH writes. Stopping or changing a run stays with Hermes and OMH.</p>
+          <h3>What is the difference between threads and TERMINALS?</h3>
+          <p>Threads are work you hand a bot, run by Hermes. TERMINALS are terminal sessions you start yourself, with your shell or an allow-listed coding CLI, in a folder you pick.</p>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>omher is part of Oh My Hermes and runs on Hermes Agent.</span><span><a href="/desktop/">omher desktop app</a> · <a href="/docs/">Docs</a></span></footer>
+  </body>
+</html>
