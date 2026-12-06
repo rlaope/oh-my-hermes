@@ -243,3 +243,154 @@ export function accountRow(a: UsageAccount, now: number): [string, string] {
   }
   return [who, stateText({ id: "claude", windows: [], state: a.state, source_mtime: null })];
 }
+
+export const API_METER_ID = "__api__";
+export const MORE_METER_ID = "__more__";
+/** Keep the footer bar calm: at most three marks total (inline meters plus optional +N overflow pill). */
+export const MAX_INLINE_SLOTS = 3;
+
+const MARK_WIDTH = 26;
+const MARK_GAP = 4;
+const NAV_BREATHING_GAP = 8;
+
+export type UsageMeter =
+  | { kind: "provider"; id: string; provider: UsageProvider }
+  | { kind: "api"; id: typeof API_METER_ID; providers: ApiUsageProvider[] };
+
+export interface OverflowRowData {
+  id: string;
+  name: string;
+  value: string;
+  sub: string;
+  tone: "normal" | "muted" | "near" | "limited";
+  pct: number | null;
+  level: "gray" | "amber" | "red" | null;
+}
+
+/** How many 26px usage marks fit cleanly in `.foot-row` without crowding the nav icons or overflowing the sidebar. */
+export function availableUsageSlots(rowClientWidth: number, navRightEdge: number, padRight: number): number {
+  if (!Number.isFinite(rowClientWidth) || rowClientWidth <= 0) return MAX_INLINE_SLOTS;
+  const safeNav = Number.isFinite(navRightEdge) ? Math.max(0, navRightEdge) : 0;
+  const safePad = Number.isFinite(padRight) ? Math.max(0, padRight) : 0;
+  const available = rowClientWidth - safePad - safeNav - NAV_BREATHING_GAP;
+  const raw = Math.floor((available + MARK_GAP) / (MARK_WIDTH + MARK_GAP));
+  return Math.max(1, Math.min(MAX_INLINE_SLOTS, raw));
+}
+
+function meterPriority(m: UsageMeter): [number, number] {
+  if (m.kind === "api") return [4, apiSummary(m.providers).totalTokens30d];
+  const p = m.provider;
+  const pct = topPercent(p);
+  if (p.state === "limited") return [0, pct ?? -1];
+  if (p.state === "near" || (pct !== null && pct >= 70)) return [1, pct ?? -1];
+  if (pct !== null) return [2, pct];
+  if (p.activity && (p.activity.day.tokens > 0 || p.activity.week.tokens > 0)) {
+    return [3, p.activity.day.tokens > 0 ? p.activity.day.tokens : p.activity.week.tokens];
+  }
+  if (p.state === "ok" || p.state === "stale") return [5, 0];
+  return [6, 0];
+}
+
+/** Split meters into inline marks and overflow items so `.foot-row` never overflows.
+ *  When every meter fits (`<= slots`), original order is kept untouched.
+ *  When overflow is needed, the highest-signal meters keep the inline slots (in their original relative order so marks
+ *  never jump left/right) and the rest collapse into the `+N` popover sorted by signal/activity. */
+export function partitionUsageMeters(
+  providers: readonly UsageProvider[],
+  apiProviders: readonly ApiUsageProvider[],
+  maxSlots: number = MAX_INLINE_SLOTS,
+): { inline: UsageMeter[]; overflow: UsageMeter[] } {
+  const all: UsageMeter[] = providers.map((provider) => ({ kind: "provider", id: provider.id, provider }));
+  if (apiProviders.length > 0) all.push({ kind: "api", id: API_METER_ID, providers: [...apiProviders] });
+  const slots = Math.max(1, Math.min(MAX_INLINE_SLOTS, Number.isFinite(maxSlots) ? Math.floor(maxSlots) : MAX_INLINE_SLOTS));
+  if (all.length <= slots) return { inline: all, overflow: [] };
+
+  const inlineCap = Math.max(0, slots - 1);
+  const ranked = all
+    .map((m, i) => ({ m, i, prio: meterPriority(m) }))
+    .sort((a, b) => a.prio[0] - b.prio[0] || b.prio[1] - a.prio[1] || a.i - b.i);
+  const inlineIdx = new Set(ranked.slice(0, inlineCap).map((x) => x.i));
+  return {
+    inline: all.filter((_, i) => inlineIdx.has(i)),
+    overflow: ranked.filter((x) => !inlineIdx.has(x.i)).map((x) => x.m),
+  };
+}
+
+/** Highest-severity status bar to show beneath the `+N` pill so urgent states in overflow stay visible at a glance.
+ *  Unlike an inline mark (where a ring carries amber/red %), overflow hides the ring so high % also surfaces here. */
+export function overflowDot(overflow: readonly UsageMeter[]): "limited" | "near" | "stale" | null {
+  let worst: "limited" | "near" | "stale" | null = null;
+  for (const m of overflow) {
+    if (m.kind !== "provider") continue;
+    const p = m.provider;
+    const pct = topPercent(p);
+    if (p.state === "limited" || (pct !== null && pct > 90)) return "limited";
+    if (p.state === "near" || (pct !== null && pct >= 70)) worst = "near";
+    else if (p.state === "stale" && worst === null) worst = "stale";
+  }
+  return worst;
+}
+
+/** One compact scannable row inside the `+N` overflow card. */
+export function overflowRow(m: UsageMeter): OverflowRowData {
+  if (m.kind === "api") {
+    const summary = apiSummary(m.providers);
+    return {
+      id: m.id,
+      name: t("use.apiTitle"),
+      value: summary.headerTotal,
+      sub: m.providers.length === 1 ? t("use.apiProviderOne") : t("use.apiProviders", { n: m.providers.length }),
+      tone: "normal",
+      pct: null,
+      level: null,
+    };
+  }
+  const p = m.provider;
+  const name = PROVIDER_NAME[p.id] ?? p.id;
+  const pct = topPercent(p);
+  if (pct !== null) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const level = ringLevel(pct);
+    return {
+      id: p.id,
+      name,
+      value: `${Math.round(pct)}%`,
+      sub: planText(p.plan),
+      tone: p.state === "limited" || level === "red" ? "limited" : level === "amber" ? "near" : "normal",
+      pct: clamped,
+      level,
+    };
+  }
+  if (p.activity && (p.activity.day.tokens > 0 || p.activity.week.tokens > 0)) {
+    const tok = p.activity.day.tokens > 0 ? p.activity.day.tokens : p.activity.week.tokens;
+    return {
+      id: p.id,
+      name,
+      value: t("use.tokShort", { tokens: formatTokens(tok) }),
+      sub: p.activity.model || (p.activity.day.tokens > 0 ? t("use.last24h") : t("use.last7d")),
+      tone: "normal",
+      pct: null,
+      level: null,
+    };
+  }
+  if (p.id === "claude" && p.state === "connected") {
+    return {
+      id: p.id,
+      name,
+      value: t("use.none"),
+      sub: noUsage("claude"),
+      tone: "muted",
+      pct: null,
+      level: null,
+    };
+  }
+  return {
+    id: p.id,
+    name,
+    value: stateText(p),
+    sub: planText(p.plan),
+    tone: p.state === "limited" ? "limited" : p.state === "near" ? "near" : "muted",
+    pct: null,
+    level: null,
+  };
+}

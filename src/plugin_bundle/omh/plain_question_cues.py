@@ -5,7 +5,11 @@ what it knows. The skill catalog's words ("explain", "review", "merge") also
 appear in such questions, so a token-only match would hang a workflow on a
 message that has no work in it. This predicate is the one place that says
 "plain question"; the per-turn candidate line (`skill_shortlist`) and the route
-hint's token-only rules (`awareness`) both stand down when it holds.
+hint's cue rules (`awareness`) stand down when the relevant concept shape holds.
+A token-only match is suppressed for a plain question; a whole cue phrase is
+also suppressed for an explicit definition or comparison, not live or status work.
+A closed bare-noun definition may name a tool (CI, Claude Code) or a task noun
+(review, plan) without requesting that task or changing the user's setup.
 
 It fails closed: a message is plain only in a few concept shapes, and every
 work or status question keeps its hint. A message is plain only when all of
@@ -105,6 +109,13 @@ _WORK_NOUNS = frozenset(
 )
 _DEICTIC_WINDOW = 3
 
+# These words ask for a changing state or work queue, not the meaning of a noun.
+_NON_DEFINITION_WORDS = frozenset({
+    "current", "now", "rn", "today", "tomorrow", "forecast", "price", "time",
+    "status", "progress", "result", "results", "doing", "next", "pending",
+    "deadline", "latest", "upcoming", "remaining", "outstanding", "queue",
+})
+
 _HANGUL_QUESTION_CUES = (
     "뭐야", "뭐예요", "뭐에요", "뭔가요", "뭐임", "무엇인가", "차이", "설명해줘", "설명해 줘", "알려줘", "방법",
 )
@@ -119,6 +130,53 @@ _HANGUL_WORK_NOUNS = (
     "서버", "빌드", "배포",
 )
 _HANGUL_DEICTIC_RE = re.compile(r"(?:^|\s)(?:이|저|그|우리|내|제)(?:\s|$)|(?:^|\s)(?:우리|내가|제가)")
+_HANGUL_CONCRETE_RE = re.compile(
+    r"첨부|진행\s*중|현재|오늘|(?:^|\s)(?:내|제|우리)(?:코드|파일|서버|레포|프로젝트)"
+)
+
+# A bare tool/term can be a definition without an article. Do not admit an
+# arbitrary remainder after "what is": "the CI pipeline outcome" is work.
+_BARE_DEFINITION_TERMS = frozenset({
+    "ci", "claude code", "codex", "code review", "cron job", "threat modeling",
+    "threat model", "stride analysis", "trust boundary", "incident commander",
+    "war room", "design system", "media input", "empty catch", "risk analysis", "exchange rate",
+})
+
+
+_DEFINITION_DOMAINS = frozenset({
+    "domain-driven design", "project management", "an old vcr", "baseball",
+    "interface design", "a wildfire",
+})
+_HANGUL_DEFINITION_TERMS = frozenset({
+    "디자인 시스템", "클로드 코드", "위협 모델", "보안 위협 모델", "배포 파이프라인",
+})
+
+
+def _definition_subject(subject: str) -> bool:
+    """Only known concept subjects; an article is not evidence of noun-phrase intent."""
+    parts = re.split(r" (?:in|on|during) ", subject, maxsplit=1)
+    if len(parts) == 2 and parts[1] not in _DEFINITION_DOMAINS:
+        return False
+    term = re.sub(r"^(?:a|an) ", "", parts[0])
+    return term in _BARE_DEFINITION_TERMS
+
+
+def _english_definition_shape(text: str) -> bool:
+    text = text.rstrip("?.!")
+    match = re.fullmatch(r"(?:what is |what's |define )([\w -]+)", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"explain what ([\w -]+) (?:is|does)", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"what does ([\w -]+?) do( (?:in|on|during) [\w -]+)?", text)
+    if match:
+        return _definition_subject(match[1] + (match[2] or ""))
+    match = re.fullmatch(r"(?:explain|describe) the meaning of ([\w -]+)", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"(?:explain|describe) the difference between ([\w -]+) and ([\w -]+)", text)
+    return bool(match and _definition_subject(match[1]) and _definition_subject(match[2]))
 
 
 def plain_question(message: str) -> bool:
@@ -132,6 +190,8 @@ def plain_question(message: str) -> bool:
         return False
     lowered = text.lower().replace("\u2019", "'")
     words = _WORD_RE.findall(lowered)
+    if _bare_concept_definition(lowered, words):
+        return True
     if any(word in _AGENT_VOCABULARY for word in words):
         return False
     if _HANGUL_RE.search(text):
@@ -139,12 +199,60 @@ def plain_question(message: str) -> bool:
     return _plain_english(lowered, words)
 
 
+def _bare_concept_definition(text: str, words: list[str]) -> bool:
+    """A closed noun definition can name a tool or a task noun without requesting it.
+
+    This alternative still reads the raw, bounded work shape in plain_question.
+    It never admits owners, deictic work objects, status, or a second task clause.
+    In a definition, review and plan may be nouns; repair and delivery verbs may not.
+    """
+    if len(words) > _MAX_WORDS or set(words) & (_WORK_OWNERS | _DEICTICS):
+        return False
+    if set(words) & (_WORK_VERBS - {"review", "plan"}):
+        return False
+    if set(words) & (_NON_DEFINITION_WORDS | {"and", "then", "can", "could", "would", "to"}):
+        return False
+    if _HANGUL_RE.search(text):
+        if len(text) > _MAX_HANGUL_CHARS or _HANGUL_DEICTIC_RE.search(text) or _HANGUL_CONCRETE_RE.search(text):
+            return False
+        if any(cue in text for cue in _HANGUL_STATUS_CUES):
+            return False
+        match = re.fullmatch(
+            r"([\w -]+?)(?:이|가|은|는)\s*(?:뭐야|뭐예요|뭐에요|뭔가요|무엇인가요)[?？.!]*", text
+        )
+        return bool(match and match[1].strip() in (_BARE_DEFINITION_TERMS | _HANGUL_DEFINITION_TERMS))
+    return _english_definition_shape(text)
+
+
+def definition_question(message: str) -> bool:
+    """A plain definition asks about a concept, not work named by a cue phrase.
+
+    Keep live lookups and status questions out: the broader plain-question
+    predicate admits some of them, and their phrase hints are intentional.
+    """
+    if not plain_question(message):
+        return False
+    text = message.strip().lower().replace("\u2019", "'")
+    words = _WORD_RE.findall(text)
+    if set(words) & (_NON_DEFINITION_WORDS | _DEICTICS | _WORK_OWNERS):
+        return False
+    if _HANGUL_CONCRETE_RE.search(text):
+        return False
+    # "Define a design system for the checkout page" names a deliverable.
+    # Ambiguous qualified definitions keep the existing phrase hint.
+    if words[:1] == ["define"] and set(words) & {"for", "in", "on", "with", "using", "to"}:
+        return False
+    if _bare_concept_definition(text, words):
+        return True
+    return _english_definition_shape(text)
+
+
 def _plain_hangul(text: str) -> bool:
     if len(text) > _MAX_HANGUL_CHARS:
         return False
     if any(noun in text for noun in _HANGUL_WORK_NOUNS) or any(cue in text for cue in _HANGUL_STATUS_CUES):
         return False
-    if _HANGUL_DEICTIC_RE.search(text):
+    if _HANGUL_DEICTIC_RE.search(text) or _HANGUL_CONCRETE_RE.search(text):
         return False
     return any(cue in text for cue in _HANGUL_QUESTION_CUES)
 

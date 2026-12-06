@@ -535,6 +535,19 @@ The card's `kind` says which of three cards it is:
   templates, and a loop on a timer (Hermes' own `/loop`) all get it, even when
   the hint named a workflow. The hint itself stays in `route_hint`.
 
+The plugin's per-turn injection is a separate path: `awareness_route_hint` and
+`skill_candidates_for_turn` do not consume that router card. A short, explicit
+concept definition or comparison is not a request to prepare the workflow named
+by its words: "what is threat modeling?" must not prepare a threat model, and
+"claude code가 뭐야" must not prepare coding delivery. The shared plain-question
+reader recognizes bounded bare-noun definitions (including tool names and task
+nouns); awareness also withholds cue-phrase hints for explicit definitions and
+comparisons. Work owners, deictic objects, paths, URLs, multiline input, and task
+clauses keep their existing handling. Live lookups, status questions, named
+invocations, and intentional token-only hints outside those concept shapes are
+not globally silenced; "Explain threat modeling and write a mitigation plan"
+still carries its task hints.
+
 ```text
 Hermes Agent  BOT
 [omh] no workflow needed.

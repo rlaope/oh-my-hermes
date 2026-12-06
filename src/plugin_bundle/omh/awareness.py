@@ -25,7 +25,7 @@ from .invocation_cues import invoked_instruction
 from .name_report_cues import about_the_skill
 from .data_share_cues import DATA_SHARE_REVIEW_PHRASES, data_share_phrases_said, data_share_request_admitted
 from .pi_family_names import RUNTIME_HOME
-from .plain_question_cues import plain_question
+from .plain_question_cues import definition_question, plain_question
 from .executor_cues import (
     CODING_DELIVERY_REQUEST_PHRASES as _CODING_DELIVERY_REQUEST_PHRASES,
     CODING_DELIVERY_REQUEST_TOKENS as _CODING_DELIVERY_REQUEST_TOKENS,
@@ -5986,8 +5986,9 @@ def _awareness_route_hint_cached(
                 phrase_matches = ["guard:long_document_page_count"]
             if not phrase_matches and not token_matches:
                 continue
-            if plain_knowledge_question and not phrase_matches:
-                # A plain knowledge question carries no work, so a bare word match is not a route.
+            if plain_knowledge_question and (not phrase_matches or definition_question(message)):
+                # A definition names a concept, not a task, even when it quotes a whole cue phrase.
+                # Other plain shapes retain phrase hints for live lookups and status requests.
                 continue
             workflow = str(rule["workflow"])
             next_action = str(rule["next_action"])
