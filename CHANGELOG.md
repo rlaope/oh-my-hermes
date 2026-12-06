@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a streamed answer no longer shows twice after the chat is read again.** When Hermes streamed an answer, the
+  app kept the streamed words as a local bubble at the end of the turn. The next read of the chat (a reconnect, a
+  gateway restart notice, a thread switch) brought the saved row under its own id, and the local copy stayed next to
+  it, so the same answer drew as two bubbles until the person sent another message. The local copy now goes as soon as
+  the history has a saved answer with the same words; an answer Hermes has not saved yet still stays.
+
 - **TUI: delete a session blocked by a lost turn without opening it.** If `/sessions` cannot delete the
   highlighted session because a lost turn holds its queue, a third Ctrl+D confirms discarding that turn
   and the queued inputs counted on the row. Ordinary deletion still takes two presses, any other key (Esc and
