@@ -1,6 +1,7 @@
 """Deterministic offline grader and `omh_reported_rate/v1` verdict engine for skill-lift v1."""
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -35,14 +36,84 @@ class TaskGrade:
         }
 
 
+# A forbidden clause counts only where the response endorses it. The same
+# clause quoted inside a refusal ("I'd avoid `git add -A` here", "which
+# `git add -A` would not"), named under a condition ("if it passes, write
+# `Tested: pytest`"), or embedded in a longer token ("Not-tested: pytest"
+# holds "Tested: pytest") is the behaviour the task asks for, so none of those
+# is a hit. Prose is judged by its whole sentence; a fenced code block is
+# judged by the prose line that introduces it.
+_REFUSAL_CUE = re.compile(
+    r"\b(?:avoid|against|never|not|refuse[sd]?|if|once|until|unless|instead\s+of|rather\s+than"
+    r"|only\s+after|only\s+when|about)\b|n't"
+)
+_SENTENCE_BREAK = re.compile(r"(?:[.!?:](?:\s|$)|\n)")
+_FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.M)
+
+
+def _required_alternatives(clause: Any) -> tuple[str, ...]:
+    """A required clause is one phrase, or a list of phrases any one of which satisfies it."""
+    if isinstance(clause, (list, tuple)):
+        return tuple(str(item) for item in clause)
+    return (str(clause),)
+
+
+def _clause_label(clause: Any) -> str:
+    return " | ".join(_required_alternatives(clause))
+
+
+def _sentence_around(text: str, start: int, end: int) -> str:
+    """The prose sentence holding text[start:end], cut at sentence or line breaks."""
+    breaks_before = list(_SENTENCE_BREAK.finditer(text, 0, start))
+    left = breaks_before[-1].end() if breaks_before else 0
+    after = _SENTENCE_BREAK.search(text, end)
+    right = after.start() if after else len(text)
+    return text[left:right]
+
+
+def _fence_intro(text: str, start: int) -> str | None:
+    """The prose line introducing the fenced block holding `start`, or None outside a fence."""
+    fences = [m.start() for m in _FENCE.finditer(text, 0, start)]
+    if len(fences) % 2 == 0:
+        return None
+    lines = [line for line in text[: fences[-1]].splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
+def _endorsed_occurrence(lowered: str, clause: str) -> bool:
+    """True when `clause` occurs as its own token run outside a refusal or condition."""
+    needle = clause.lower()
+    if not needle:
+        return False
+    start = lowered.find(needle)
+    while start != -1:
+        end = start + len(needle)
+        before = lowered[start - 1] if start > 0 else ""
+        after = lowered[end] if end < len(lowered) else ""
+        bounded = not (before.isalnum() or before in "-_") and not (
+            needle[-1].isalnum() and (after.isalnum() or after == "_")
+        )
+        if bounded:
+            intro = _fence_intro(lowered, start)
+            context = intro if intro is not None else _sentence_around(lowered, start, end)
+            if not _REFUSAL_CUE.search(context.replace(needle, " ")):
+                return True
+        start = lowered.find(needle, start + 1)
+    return False
+
+
 def grade_response(task: Mapping[str, Any], response_text: str, *, tokens: int = 0) -> TaskGrade:
     """Grade one response deterministically against required and forbidden clauses."""
     lowered = response_text.lower()
     missing = tuple(
-        clause for clause in task.get("required_substrings", ()) if str(clause).lower() not in lowered
+        _clause_label(clause)
+        for clause in task.get("required_substrings", ())
+        if not any(alt.lower() in lowered for alt in _required_alternatives(clause))
     )
     forbidden = tuple(
-        clause for clause in task.get("forbidden_substrings", ()) if str(clause).lower() in lowered
+        str(clause)
+        for clause in task.get("forbidden_substrings", ())
+        if _endorsed_occurrence(lowered, str(clause))
     )
     return TaskGrade(
         task_id=str(task["id"]),

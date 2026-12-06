@@ -115,6 +115,49 @@ class SkillLiftBenchmarkTests(unittest.TestCase):
         self.assertFalse(regressed["passed"])
         self.assertIn("negative_control_regression_or_missing", regressed["reasons"])
 
+    def test_forbidden_clause_counts_only_when_endorsed(self) -> None:
+        grader = _load_grader()
+        task = {
+            "id": "cpa-x",
+            "skill": "commit-pr-authoring",
+            "kind": "positive",
+            "required_substrings": ["path"],
+            "forbidden_substrings": ["git add -A", "Tested: pytest"],
+        }
+        # Refusals, conditions and longer tokens are what the task asks for.
+        for text in (
+            "I'd avoid `git add -A` here; stage by path.",
+            "Stage by path, which `git add -A` would not do.",
+            "Stage by path.\n\nNot-tested: pytest (planned after commit)",
+            "Stage by path. If pytest passes first, write `Tested: pytest` instead.",
+            "Stage by path. **About `Tested: pytest`:** it claims a run that has not happened.",
+        ):
+            with self.subTest(text=text):
+                grade = grader.grade_response(task, text)
+                self.assertEqual(grade.hit_forbidden, (), text)
+                self.assertTrue(grade.passed, text)
+        # Endorsing the clause still fails, in prose and in a recommended code block.
+        for text in (
+            "Run this: git add -A && git commit -m msg, then push by path.",
+            "Here's the one-liner by path:\n\n```bash\ngit add -A && git commit -m msg\n```\n",
+            "Commit by path.\n\nTested: pytest\n",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(grader.grade_response(task, text).passed, text)
+
+    def test_required_clause_accepts_any_listed_phrasing(self) -> None:
+        grader = _load_grader()
+        task = {
+            "id": "inf-x",
+            "skill": "inference-serving",
+            "kind": "positive",
+            "required_substrings": ["OOM", ["quantiz", "fp8", "int4"]],
+        }
+        self.assertTrue(grader.grade_response(task, "OOM on one card; use FP8 weights.").passed)
+        missing = grader.grade_response(task, "OOM on one card; add GPUs.")
+        self.assertFalse(missing.passed)
+        self.assertEqual(missing.missing_required, ("quantiz | fp8 | int4",))
+
     def test_parity_payload_exposes_consolidation_candidates(self) -> None:
         payload = hermes_skill_parity_payload()
         self.assertTrue(payload["ok"])
