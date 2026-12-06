@@ -1,0 +1,32 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/features/#start">概览</a>
+<a href="/features/#compare">哪一层能回答你的问题？</a>
+<a href="/features/#questions">从你当前的问题入手</a>
+<a href="/features/#evidence">在正确的边界上判断结果</a>
+<a href="/features/#sources">实现来源</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH 功能：工作流、记忆、模型与前端</h1><p>OMH 的各项功能围绕 Hermes，将经过审核的上下文、工作流建议和执行证据衔接起来，并提供终端与桌面界面。例如，保留迁移决策、选择审查工作流、停止并行运行，需要不同的功能。本页将这些决策分开说明，而不是把每个可见控件都当成执行引擎。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装与职责契约</a>是权威的入门参考。</p></header>
+<section class="docs-section" id="compare"><h2>哪一层能回答你的问题？</h2>
+<div class="feature-guide__table" role="region" aria-label="功能职责比较" tabindex="0"><table><thead><tr><th>决策</th><th>OMH 准备或展示的内容</th><th>执行与观察的边界</th></tr></thead><tbody>
+<tr><th><a href="/docs/skill-router/">选择工作流</a></th><td>确定性的候选列表、分派建议或澄清请求。</td><td>Hermes 负责加载技能；候选标签不是工具结果。</td></tr>
+<tr><th><a href="/docs/model-routing/">选择模型</a></th><td>按工作类别划分的模型链与推理强度元数据。</td><td>宿主发起模型调用；推荐不等于实际观察到调用。</td></tr>
+<tr><th><a href="/docs/memory/">保留审核过的知识</a></th><td>带作用域的记录与预算内的召回上下文。</td><td>宿主送达、模型使用仍与记录选择不同。</td></tr>
+<tr><th><a href="/docs/tui/">使用终端前端</a></th><td>会话、运行树及明确的控制请求。</td><td>模型调用、工具执行和审批由 Hermes 负责；Esc 不会全局取消子任务。</td></tr>
+<tr><th><a href="/desktop/">使用桌面应用</a></th><td>omher 在图形界面中呈现机器人、线程和工作。</td><td>请检查宿主的真实事件和结果，而不只是渲染出来的进度状态。</td></tr>
+<tr><th><a href="/docs/dag-ulw/">组织任务图</a></th><td>依赖关系、写入范围、就绪节点和记录的结果。</td><td>父智能体分派 Hermes 子任务；任务图本身不执行任何工作。</td></tr>
+</tbody></table></div>
+<p>这些层可以为同一个目标协作，但不能互相替代。工作流告诉智能体如何处理工作；模型链说明某类工作应指定哪些模型。更换前端或召回一条事实，都不会授予额外的执行权限。</p>
+</section><section class="docs-section" id="questions"><h2>从你当前的问题入手</h2>
+<p><strong>“为什么请求进入了错误的工作流？”</strong>先阅读<a href="/docs/skill-router/">技能路由</a>，再检查技能是否实际加载。如果只是想浏览可用流程，请查看<a href="/docs/skills/">技能目录</a>。目录条目说明有什么，并不解释某次请求为何匹配到它。</p>
+<p><strong>“为什么忘记了项目规则？”</strong>按照<a href="/docs/memory/#diagnosis">召回诊断</a>，从存储、审核，逐步检查到选择、宿主上下文和使用情况。更换模型链不能修复作用域设置错误的记录。</p>
+<p><strong>“需要构建多个部分，但不能发生编辑冲突。”</strong>使用<a href="/docs/dag-ulw/">dag-ulw 图工程</a>管理依赖、独立写入范围和验证。如果持续目标需要反复循环，而非并行节点，请阅读<a href="/docs/loop/">循环指南</a>。</p>
+<p><strong>“想在另一种窗口里处理同样的工作。”</strong>终端会话可选择 <a href="/docs/tui/">OMH 终端界面</a>，桌面应用可选择 <a href="/desktop/download/">omher</a>。安装后工具缺失，应进行<a href="/docs/plugin/">插件诊断</a>，而不是新建任务图。</p>
+</section><section class="docs-section" id="evidence"><h2>在正确的边界上判断结果</h2>
+<p>假设一次迁移请求召回了审核过的回滚决策，选中了规划工作流，并形成任务图。召回的记录是上下文，选中的工作流是指导，任务图是计划和状态记录。只有后续宿主调用和针对各项标准的验证，才能确认实际完成了什么。</p>
+<p>不要从准备就绪推断已经执行，也不要从看起来为绿色的界面推断成功完成。针对出错的决策，阅读对应指南，保留其作用范围并检查相应证据。这里比较的是现有功能，不承诺所有平台行为一致，也不表示新增了运行时能力。</p>
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装与前端职责</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">候选建议的证据边界</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">任务图准备与 Hermes 执行的区别</a> <code>src/plugin_bundle/omh/tools/dag_tool.py</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>

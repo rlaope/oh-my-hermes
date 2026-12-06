@@ -1,0 +1,38 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/docs/plugin/#start">概览</a>
+<a href="/docs/plugin/#install">安装、接入与检查</a>
+<a href="/docs/plugin/#settings">启用与选用是不同设置</a>
+<a href="/docs/plugin/#evidence">四个层次的兼容性证据</a>
+<a href="/docs/plugin/#repair">工具缺失与部分更新</a>
+<a href="/docs/plugin/#faq">常见问题</a>
+<a href="/docs/plugin/#sources">实现来源</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>面向 Hermes Agent 的 OMH 插件：安装与兼容性</h1><p>OMH 插件通过 Hermes 扩展 API 注册钩子、工具和记忆提供器，并将兼容性声明与实际观察到的加载、执行情况分开。若设置后缺少 OMH 工具，请使用本指南；若需要桌面安装程序，则应查看别处。插件扩展 Hermes，<a href="/desktop/download/">omher</a> 则是独立的图形界面。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装契约</a>是运维操作的权威参考。</p></header>
+<section class="docs-section" id="install"><h2>安装、接入与检查</h2>
+<p>通过 shell 安装时，受支持的单行入口是：</p>
+<pre><code>curl -fsSL https://omher.app/install | sh</code></pre>
+<p>然后接入托管安装，并检查本地健康状态：</p>
+<pre><code>omh setup
+omh doctor
+omh status</code></pre>
+<p>这些命令需要在目标机器上运行，并不是此处安装成功的实录。Setup 将托管技能和插件接入 Hermes；Doctor 检查安装与注册健康状态；Status 是精简 HUD 元数据的别名，不能证明每个钩子或工具都已执行。新安装的代码生效前，请按安装指南重启或重新加载相应的 Hermes 界面或进程。</p>
+<p>日常使用是在 Hermes 中用自然语言聊天。更广泛的 CLI 是运维控制入口。不要只为修复缺失的插件工具就再装一个桌面应用；应先确认宿主实际使用的是哪个配置档案、解释器和托管存储。</p>
+</section><section class="docs-section" id="settings"><h2>启用与选用是不同设置</h2>
+<p>启用插件和选用记忆提供器是两回事。Setup 会启用托管的 <code>omh</code> 插件，但仅在对应提供器槽位空闲时才选用 OMH 记忆提供器。它会保留其他提供器已有的占用，而不是替换对方来让 OMH 看起来处于活动状态。</p>
+<p>插件已启用时，即使选用的是其他记忆提供器，仍可提供工具和钩子。反过来，提供器设置中写着 OMH，也不足以证明所有工具已正确注册。注册入口会先检查宿主能否接入，再连接提供器和可选功能界面。有关选中的上下文能证明什么、不能证明什么，请参阅<a href="/docs/memory/">记忆指南</a>。</p>
+<p>Setup 保留 Hermes 原有的显示行为：直接运行 <code>hermes</code> 仍打开 Hermes 自己的终端，直接运行 <code>omh</code> 则打开 <a href="/docs/tui/">OMH 终端界面</a>。它不会给原生终端安装 OMH 皮肤，也不会修改 Hermes 核心。旧显示设置的托管迁移在安装契约中另有说明。</p>
+</section><section class="docs-section" id="evidence"><h2>四个层次的兼容性证据</h2>
+<ol><li><strong>契约声明。</strong>清单声明 Hermes 版本要求、钩子、工具和记忆提供器。兼容性清单属于发布契约证据，不是运行时观察。</li><li><strong>实际加载。</strong>真实的 Hermes 加载器必须接纳此插件包，并在选定运行时注册工具和钩子。磁盘上有目录或启用标志为真，都不能单独证明这一点。</li><li><strong>实际执行功能。</strong>调用相关功能并检查结果。注册成功不能证明回调已运行、遵守了超时限制，或产生了预期效果。</li><li><strong>实际平台行为。</strong>本地加载器检查不能证明原生 Windows、Linux 运行器、浏览器或完整启动流程中的行为。请准确说明实际测试了哪个界面或环境。</li></ol>
+<p>静态插件钩子审计只读取声明，不加载插件。它提供辅助性的风险分类，不是安全认证，也不是执行回执。加载、分派、权限和超时约束仍以 Hermes 为准。</p>
+</section><section class="docs-section" id="repair"><h2>工具缺失与部分更新</h2>
+<p>从目标配置档案及其存储绑定开始检查。确认宿主使用预期解释器而非遗留环境，加载器是否报告注册错误，以及所需可选功能是否启用。不同设置和宿主 API 可能暴露不同功能，不能仅凭清单列出某项能力就推断其全部可用。</p>
+<p>使用 <code>omh update</code> 进行托管刷新，并检查局部失败，不要把顶层摘要当作全部成功。明确指定源码或技能目录的更新可能只更新工作流内容，不代表替换命令包或刷新插件。已经运行的终端界面或网关可能继续使用之前加载的代次，直到适当重启。</p>
+<p>卸载有不同作用范围。尤其是 <code>omh uninstall --registration-only</code> 会保留插件目录，不会停用插件，也不会修改 <code>plugins.enabled</code>。操作前请阅读卸载选项，不要以为清理注册就会移除所有运行时功能或用户文件。保留受保护的本地修改，调查拒绝操作的原因，不要直接丢弃它们。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装、设置、更新与卸载范围</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/PLUGIN-HOOK-CONTRACT.md">静态声明与宿主执行的区别</a> <code>docs/PLUGIN-HOOK-CONTRACT.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/install/plugin_compat.py">发布契约兼容性清单</a> <code>src/install/plugin_compat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/plugin.yaml">扩展声明</a> <code>src/plugin_bundle/omh/plugin.yaml</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/__init__.py">实际宿主接入检查与注册</a> <code>src/plugin_bundle/omh/__init__.py</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
