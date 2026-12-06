@@ -290,9 +290,12 @@ test("thread rows: connector, spinner, pulse, idle dot, indent and size; bot row
   // (5) thread titles >= 20px past the bot name, and smaller than it
   expect(look.indent).toBeGreaterThanOrEqual(20);
   expect(look.titleSize).toBeLessThan(look.nameSize);
-  // (6) the bot row's time and line follow the newest activity, here in a thread
+  // (6) an answer in a thread shows on that thread's row only; the bot row keeps its main chat's line
+  const mainLine = await page.getByTestId("bot-kami").getByTestId("bot-sub").textContent();
   await mock("mock.emit", { events: [{ event: "message", bot: "kami", session: ids.slack, id: "m-slack-2", text: "새 문구 초안을 올렸어요." }] });
-  await expect(page.getByTestId("bot-kami").getByTestId("bot-sub")).toContainText("새 문구 초안을 올렸어요.");
+  await expect(page.getByTestId(`thread-row-${ids.slack}`).getByTestId("thread-sub")).toContainText("새 문구 초안을 올렸어요.");
+  await expect(page.getByTestId("bot-kami").getByTestId("bot-sub")).not.toContainText("새 문구 초안을 올렸어요.");
+  await expect(page.getByTestId("bot-kami").getByTestId("bot-sub")).toHaveText(mainLine ?? "");
 });
 
 test("split: link lines are a tight underlined list; Send there is primary; the quoted message is labelled", async ({ page }) => {
