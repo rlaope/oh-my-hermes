@@ -119,6 +119,15 @@ All notable changes will be documented here.
   `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
   `tests/test_skill_lift_benchmark.py`)
 
+- **The skill-candidate line is left out of sessions that cannot load skills.** The line tells the model to load a
+  skill with `skill_view`. A Hermes session without that tool (`-t file,terminal`, a narrowed child) spent its first
+  model call on `tool_search({"queries": ["skill_view"]})`, which matched nothing: on a 33-task coding run with
+  gpt-6.2-sol, all 33 tasks opened that way. The hook now reads the tools the running turn's agent sends the model
+  (`tool_names` when Hermes passes it, else the agent Hermes binds to the turn) and skips the line when `skill_view`
+  is not one of them; when the tools cannot be read, the line renders as before.
+  (`src/plugin_bundle/omh/installed_skills.py`, `src/plugin_bundle/omh/hooks/llm_hooks.py`,
+  `tests/test_skill_line_needs_skill_view.py`)
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
