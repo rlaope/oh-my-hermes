@@ -155,6 +155,18 @@ All notable changes will be documented here.
   `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
   `tests/test_skill_lift_benchmark.py`)
 
+- **omher.app has a page for each question about the omher desktop app, under `/desktop/`.** Six static pages answer
+  one question each: what omher is (`/desktop/`), where to download it (`/desktop/download/`), how several Hermes
+  profiles become bots (`/desktop/multi-bot/`), how Slack, Discord, Telegram and cron sessions show read-only
+  (`/desktop/slack-discord/`), how subagents and dag-ulw runs show live (`/desktop/subagents/`) and what omher reads,
+  writes and runs (`/desktop/security/`). Each opens with a quotable definition, ends with a short FAQ, and carries
+  `BreadcrumbList` and `FAQPage` JSON-LD (the overview also a `SoftwareApplication` for omher). Copy comes only from
+  `apps/omher/README.md`, `docs/OMHER-BOUNDARY.md` and the omher CHANGELOG entries. The download page resolves its
+  links with `site/omher-dl.js`, the same newest non-draft `omher-v*` lookup as the home page, falling back to
+  `releases?q=omher`; the home page and the `site/omher` install scripts are unchanged. The pages join
+  `sitemap.xml` and the docs focused-guides grid (`site/desktop/`, `site/omher-dl.js`, `site/styles.css`,
+  `site/sitemap.xml`, `site/docs/index.html`, `tests/test_site_desktop_pages.py`).
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
