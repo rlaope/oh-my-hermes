@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import type { Bot, PlatformsRead } from "../lib/protocol";
 import { RowPlatforms } from "../platforms/PlatformSection";
 import { askText, liveLabel, type Ask, type Chat } from "../state/store";
-import { Avatar, LiveRing, Ticker, TypingDots } from "../ui";
+import { Avatar, LiveRing, OmhBookIcon, Ticker, TypingDots } from "../ui";
+import { parseOmhRecallStatus } from "../chat/activity/recallStatus";
 import { AskLine } from "./Needs";
 import { elapsed, shortTime } from "../app/time";
 import { liveSpan } from "../lib/runs";
@@ -19,29 +20,6 @@ import type { RowDrag } from "./useRowDrag";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { termLinkText } from "../sessions/termShare";
 import { DeleteBotDialog, useDeleteBlock } from "../bots/DeleteBot";
-
-/** The newest thing said in a bot's threads: when, and the line. The bot row shows it when it is newer than the main
- *  chat's own last line. A thread with nothing said yet gives nothing: its title is listed right under the bot, so
- *  the bot row keeps its main chat's line (tidy, 2026-11-16). */
-export function threadsLatest(rows: { thread: string; title: string; preview?: string; last?: number; started_at: number }[], chatOf: (thread: string) => Chat | undefined): { text: string; ts: number } | null {
-  let best: { text: string; ts: number } | null = null;
-  for (const r of rows) {
-    const items = chatOf(r.thread)?.items ?? [];
-    let said: { text: string; ts: number } | null = null;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const it = items[i];
-      if (it.kind === "assistant" || it.kind === "user") {
-        said = { text: plain(it.text), ts: it.ts };
-        break;
-      }
-    }
-    if (!said?.text) continue;
-    const ts = Math.max(r.last ?? 0, said.ts);
-    if (!ts || (best && best.ts >= ts)) continue;
-    best = { text: said.text, ts };
-  }
-  return best;
-}
 
 /** The live step the activity line shows ("Reading gateway.log", "Running pnpm test"); "Thinking…" until there
  *  is one ("Working…" is only the placeholder of a turn found running on open). */
@@ -64,12 +42,18 @@ export function preview(bot: Bot, chat: Chat | undefined): { text: string; live:
 /** The live step as the activity line shows it: the command or path of the latest tool in a code span. */
 function LiveStep({ chat, text }: { chat: Chat | undefined; text: string }) {
   const l = chat?.turn ? liveLabel(chat.turn) : null;
+  const recall = !l?.code ? parseOmhRecallStatus(text) : null;
   return (
-    <Ticker text={text}>
+    <Ticker text={recall ? recall.text : text}>
       {l?.code ? (
         <>
           {l.verb} <code>{l.code}</code>
         </>
+      ) : recall ? (
+        <span className="omh-recall-status" data-testid="omh-recall-status">
+          <OmhBookIcon size={12} className="omh-recall-ic" />
+          <span className="omh-recall-t">{recall.text}</span>
+        </span>
       ) : (
         text
       )}
@@ -233,7 +217,6 @@ export function BotRow({
   drag,
   children,
   groupId,
-  latest,
   platforms = null,
 }: {
   bot: Bot;
@@ -251,8 +234,6 @@ export function BotRow({
   children?: ReactNode;
   /** The id of that group, when there is one (aria-owns / aria-expanded). */
   groupId?: string;
-  /** The newest activity in the bot's threads (threadsLatest): the row's time and line when newer than its chat's. */
-  latest?: { text: string; ts: number } | null;
   /** What OMH last said of every bot's messaging platforms (`bots.platforms`, rules 43 and 45); null shows nothing. */
   platforms?: PlatformsRead | null;
 }) {
@@ -269,8 +250,9 @@ export function BotRow({
     const right = (side?.right ?? window.innerWidth) - 6;
     setAt({ x: Math.max(6, Math.min(x, right - MENU_W)), y: Math.min(y, window.innerHeight - MENU_H - 6) });
   };
-  const own = preview(bot, chat);
-  const p = latest && !own.live && bot.status !== "offline" && latest.ts > (own.ts ?? 0) ? { text: latest.text, live: false, ts: latest.ts } : own;
+  // the main chat's own line only: what a thread said stays on that thread's row under the bot, so an answer given in
+  // a thread is never shown a second time as if the bot had said it in the main chat
+  const p = preview(bot, chat);
   const rs = useRestart(bot.name);
   const restarting = rs.step === "restarting";
   const running = bot.running || !!chat?.turn;
@@ -359,7 +341,23 @@ export function BotRow({
           </span>
           <span className="bot-r2">
             <span className={`bot-p${live ? " live" : ""}${needs ? " ask" : ""}`} data-testid="bot-sub">
-              {needs ? <AskLine text={text} /> : live ? <LiveStep chat={chat} text={text} /> : text}
+              {needs ? (
+                <AskLine text={text} />
+              ) : live ? (
+                <LiveStep chat={chat} text={text} />
+              ) : p.live ? (() => {
+                const recall = parseOmhRecallStatus(text);
+                return recall ? (
+                  <span className="omh-recall-status" data-testid="omh-recall-status">
+                    <OmhBookIcon size={12} className="omh-recall-ic" />
+                    <span className="omh-recall-t">{recall.text}</span>
+                  </span>
+                ) : (
+                  text
+                );
+              })() : (
+                text
+              )}
             </span>
             {live && <TypingDots size={3} testId="bot-typing" />}
             <RowPlatforms bot={bot.name} read={platforms} />

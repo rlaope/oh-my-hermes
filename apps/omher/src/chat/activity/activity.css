@@ -120,6 +120,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.act-tick-t .omh-recall-status {
+  height: 18px;
+}
 .act-tick-t.out {
   position: absolute;
   inset: 0 auto auto 0;

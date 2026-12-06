@@ -19,7 +19,7 @@ describe("liveFaceRow: one row of the live run holds the face", () => {
     const evs: BridgeEvent[] = [
       { event: "turn.start", bot: "kami" },
       { event: "thinking", bot: "kami" },
-      { event: "status", bot: "kami", text: "🧠 OMH — recalled 2 memories" },
+      { event: "status", bot: "kami", text: "◫ OMH — recalled 2 memories" },
       { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "ls" },
       { event: "tool.end", bot: "kami", tool_id: "t1", name: "terminal", ok: true, ms: 40 },
       { event: "thinking", bot: "kami" },

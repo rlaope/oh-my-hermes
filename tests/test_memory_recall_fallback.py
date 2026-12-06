@@ -17,7 +17,7 @@ from _local_package import load_local_package
 
 load_local_package()
 from memory_recall_fixture import Json, included_ids, mapping, payload, reviewed, selection, text  # noqa: E402
-from omh.plugin_bundle.omh.memory_provider import RecallStatus  # noqa: E402
+from omh.plugin_bundle.omh.memory_provider import DEFAULT_RECALL_GLYPH, RecallStatus  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_support import normalized_summary_key  # noqa: E402
 from omh.workflows import memory  # noqa: E402
 from test_memory_prefetch_canonical import SESSION, approve, provider, rendered_ids  # noqa: E402
@@ -214,7 +214,7 @@ class HermesOrderFallbackTests(unittest.TestCase):
             pack = live.prefetch("hello there")
             self.assertIn(record["summary"], pack)
             self.assertEqual(rendered_ids(pack), [record["record_id"]])
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
             receipt = live.latest_prefetch_receipt()
             assert isinstance(receipt, dict)
             self.assertEqual(receipt["selection"]["query_fallback"], {**_FALLBACK, "readmitted_count": 1})

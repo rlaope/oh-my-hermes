@@ -8,7 +8,8 @@ import { liveLabel, THINKING, useStore, WORKING, type Chat } from "../../state/s
 import { asksOpen, doneNow, isStalled, quietMinutes, runningStep } from "../../state/workStatus";
 import { useClock } from "../../app/clock";
 import { elapsed } from "../../app/time";
-import { LiveRing } from "../../ui";
+import { LiveRing, OmhBookIcon } from "../../ui";
+import { parseOmhRecallStatus } from "../activity/recallStatus";
 import { t } from "../../i18n";
 import "./nowline.css";
 
@@ -84,6 +85,7 @@ export function NowLine({ chatKey, scroller, onJump }: { chatKey: string; scroll
   const inView = useLiveInView(scroller, running);
   const view = nowView(chat, now, inView);
   if (!view) return <div className="now-anchor" aria-hidden />;
+  const liveRecall = view.kind === "live" && !view.code ? parseOmhRecallStatus(view.verb) : null;
   return (
     <div className="now-anchor">
       <button type="button" className={`now-line ${view.kind}`} data-testid="now-line" data-state={view.kind} data-waiting={(view.kind === "live" && view.waiting) || undefined} onClick={onJump} title={t("work.jump")}>
@@ -103,15 +105,22 @@ export function NowLine({ chatKey, scroller, onJump }: { chatKey: string; scroll
         )}
         <span className="now-t" data-testid="now-line-text">
           {view.kind === "live" ? (
-            <>
-              {view.verb}
-              {view.code && (
-                <>
-                  {" "}
-                  <code>{view.code}</code>
-                </>
-              )}
-            </>
+            liveRecall ? (
+              <span className="omh-recall-status" data-testid="omh-recall-status">
+                <OmhBookIcon size={12} className="omh-recall-ic" />
+                <span className="omh-recall-t">{liveRecall.text}</span>
+              </span>
+            ) : (
+              <>
+                {view.verb}
+                {view.code && (
+                  <>
+                    {" "}
+                    <code>{view.code}</code>
+                  </>
+                )}
+              </>
+            )
           ) : (
             view.text
           )}
