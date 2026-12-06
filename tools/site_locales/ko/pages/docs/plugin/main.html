@@ -1,0 +1,38 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="가이드 목차"><a href="/docs/plugin/#start">개요</a>
+<a href="/docs/plugin/#install">설치, 연결, 점검</a>
+<a href="/docs/plugin/#settings">활성화와 선택은 별도 설정입니다</a>
+<a href="/docs/plugin/#evidence">호환성 증거의 네 단계</a>
+<a href="/docs/plugin/#repair">도구 누락과 부분 업데이트</a>
+<a href="/docs/plugin/#faq">자주 묻는 질문</a>
+<a href="/docs/plugin/#sources">구현 소스</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>Hermes Agent용 OMH 플러그인: 설치와 호환성</h1><p>OMH 플러그인은 Hermes 확장 API로 hook, 도구, memory provider를 등록합니다. 호환성 선언은 로드·실행의 관측과 구분합니다. 데스크톱 설치 파일이 필요할 때가 아니라 setup 후 OMH 도구가 없을 때 이 가이드를 확인하세요. 플러그인은 Hermes를 확장하며, <a href="/desktop/download/">omher</a>는 별도 GUI입니다. 운영자의 기준 문서는 <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">설치 계약</a>입니다.</p></header>
+<section class="docs-section" id="install"><h2>설치, 연결, 점검</h2>
+<p>셸 설치 경로에서 지원하는 한 줄 진입 명령은 다음과 같습니다.</p>
+<pre><code>curl -fsSL https://omher.app/install | sh</code></pre>
+<p>그런 다음 관리 설치를 연결하고 로컬 상태를 점검하세요.</p>
+<pre><code>omh setup
+omh doctor
+omh status</code></pre>
+<p>대상 컴퓨터에서 실행할 명령이며, 여기서 설치가 성공했다는 기록이 아닙니다. setup은 관리 skill과 플러그인을 Hermes에 연결합니다. doctor는 설치·등록 상태를 검사합니다. status는 간결한 HUD 메타데이터의 별칭이지, 모든 hook이나 도구가 실행됐다는 증거가 아닙니다. 새로 설치한 코드가 반영되려면 설치 가이드에 따라 해당 Hermes 화면을 재시작하거나 다시 불러오세요.</p>
+<p>일반적인 사용 방식은 Hermes와의 자연어 채팅입니다. 그 밖의 CLI는 운영자용 제어 계층입니다. 플러그인 도구가 없다는 이유만으로 데스크톱 앱을 하나 더 설치하지 마세요. 먼저 host가 실제로 사용하는 profile, interpreter, 관리 저장소를 확인하세요.</p>
+</section><section class="docs-section" id="settings"><h2>활성화와 선택은 별도 설정입니다</h2>
+<p>플러그인 활성화와 memory provider 선택은 별개입니다. setup은 관리 대상인 <code>omh</code> 플러그인을 활성화합니다. OMH memory provider는 해당 provider 자리가 비어 있을 때만 선택합니다. OMH가 활성화된 것처럼 보이게 하려고 다른 provider를 대체하지 않고 기존 소유권을 보존합니다.</p>
+<p>다른 memory provider가 선택된 상태에서도 활성화된 플러그인이 도구와 hook을 제공할 수 있습니다. 반대로 provider 설정에 OMH가 적혀 있어도 모든 도구의 올바른 등록이 입증되지는 않습니다. 등록 진입점은 host 수용 여부를 확인한 뒤 provider와 선택 기능을 연결합니다. 선택된 맥락이 무엇을 입증하고 무엇을 입증하지 못하는지는 <a href="/docs/memory/">메모리 가이드</a>를 읽으세요.</p>
+<p>setup은 기본 Hermes 화면 동작을 유지합니다. <code>hermes</code>만 입력하면 Hermes 자체 터미널이 열리고, <code>omh</code>만 입력하면 <a href="/docs/tui/">OMH TUI</a>가 열립니다. 기본 터미널에 OMH 스킨을 설치하거나 Hermes core를 패치하지 않습니다. 이전 화면 설정의 관리 마이그레이션은 설치 계약에 별도로 설명되어 있습니다.</p>
+</section><section class="docs-section" id="evidence"><h2>호환성 증거의 네 단계</h2>
+<ol><li><strong>선언된 계약.</strong> manifest에는 Hermes 버전 요건, hook, 도구, memory provider가 명시됩니다. 호환성 목록은 릴리스 계약의 증거이지 runtime 관측이 아닙니다.</li><li><strong>로드 관측.</strong> 실제 Hermes loader가 번들을 받아들이고 선택한 runtime에 도구와 hook을 등록해야 합니다. 디스크의 디렉터리나 enabled flag만으로는 입증되지 않습니다.</li><li><strong>기능 실행 관측.</strong> 해당 기능을 호출하고 결과를 확인하세요. 등록만으로 callback의 실행, timeout 준수, 의도한 효과가 입증되지는 않습니다.</li><li><strong>플랫폼 동작 관측.</strong> 로컬 loader 검사는 native Windows, Linux runner, 브라우저, 전체 시작 동작을 입증하지 않습니다. 실제로 확인한 화면과 환경을 정확히 밝히세요.</li></ol>
+<p>정적 플러그인 hook 감사는 플러그인을 로드하지 않고 선언을 읽습니다. 이는 자문용 위험 분류이지 안전 인증서나 실행 확인서가 아닙니다. 로드, dispatch, 권한, timeout 적용의 최종 주체는 계속 Hermes입니다.</p>
+</section><section class="docs-section" id="repair"><h2>도구 누락과 부분 업데이트</h2>
+<p>대상 profile과 저장소 연결부터 확인하세요. host가 남아 있는 이전 환경이 아니라 예상한 interpreter를 쓰는지, loader가 등록 오류를 보고하는지, 원하는 선택 기능이 활성화되어 있는지 확인하세요. 설정과 host API에 따라 제공되는 기능 화면이 달라질 수 있습니다. manifest 목록만으로 모든 기능을 추정하지 마세요.</p>
+<p>관리 갱신에는 <code>omh update</code>를 사용하고 부분 실패를 확인하세요. 최상위 요약을 모든 항목의 성공으로 취급하지 마세요. source나 skill 디렉터리를 명시한 업데이트는 워크플로 내용만 갱신할 수 있습니다. 명령 패키지 교체나 플러그인 갱신까지 뜻하지는 않습니다. 이미 실행 중인 TUI나 gateway는 적절히 재시작하기 전까지 로드한 generation을 유지할 수 있습니다.</p>
+<p>제거 작업은 범위가 서로 다릅니다. 특히 <code>omh uninstall --registration-only</code>는 플러그인 디렉터리를 남기며, 플러그인을 비활성화하거나 <code>plugins.enabled</code>를 바꾸지 않습니다. 실행 전에 제거 옵션을 읽으세요. 등록 정리가 모든 runtime 기능이나 사용자 소유 파일을 없앤다고 가정하지 마세요. 보호된 로컬 수정은 버리지 말고 유지한 채 보고된 거부 사유를 조사하세요.</p>
+</section><section class="docs-section" id="faq"><h2>자주 묻는 질문</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>구현 소스</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">설치, setup, 업데이트와 제거 범위</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/PLUGIN-HOOK-CONTRACT.md">정적 선언과 host 실행의 구분</a> <code>docs/PLUGIN-HOOK-CONTRACT.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/install/plugin_compat.py">릴리스 계약 호환성 목록</a> <code>src/install/plugin_compat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/plugin.yaml">확장 선언</a> <code>src/plugin_bundle/omh/plugin.yaml</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/__init__.py">실제 host 수용과 등록</a> <code>src/plugin_bundle/omh/__init__.py</code></li></ul><p class="feature-guide__maintenance">유지 안내: 직접 작성한 이 가이드는 링크된 구현 스냅샷을 기준으로 합니다. 동작이 바뀌면 원문 계약을 다시 확인하고, 화면의 답변과 구조화 데이터를 일치시켜 주세요. 예시는 지원되는 경로를 설명하며, 사용자 컴퓨터에서 실행을 관측했다는 뜻이 아닙니다.</p>
+</section>
+      </article>
+    </main>
