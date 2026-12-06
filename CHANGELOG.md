@@ -223,13 +223,15 @@ All notable changes will be documented here.
   plain-question reader now recognizes bounded bare-noun definitions, including tool names and task nouns; awareness
   withholds phrase hints as well as token hints for explicit definitions and comparisons. "What is threat modeling?"
   no longer prepares a threat model, and "claude code가 뭐야" no longer prepares coding delivery. On the shipped
-  1,632-case negative corpus, turns with preparation hints fall from 292 to 279; this is not a claim that all remaining
+  1,632-case negative corpus, turns with preparation hints fall from 292 to 280; this is not a claim that all remaining
   hints are errors, since negatives forbid a particular candidate and may ask for other legitimate work. Both bundle
   import modes retain every hint and nonempty candidate line over 1,337 dispatch positives, 20 new task-shaped
   requests and 25 separate adversarial requests; the deterministic router's 3,128 verdicts are unchanged. Live/status
   questions, explicit invocations, work objects, and task clauses keep their existing handling. Parent probes also
   preserve pending/next/deadline/latest-release questions and a qualified request such as "Define a design system
-  for the checkout page"; their base workflow hints remain present.
+  for the checkout page"; their base workflow hints remain present. Closed subject forms also keep CI outcomes,
+  specific currency-pair lookups, deictic app targets and attached/possessive/in-progress Korean requests out of
+  definition quieting; no open-ended prefix fallback can re-admit those requests.
   (`src/plugin_bundle/omh/plain_question_cues.py`, `src/plugin_bundle/omh/awareness.py`,
   `tests/test_hint_negative_admission.py`)
 
