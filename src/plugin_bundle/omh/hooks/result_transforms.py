@@ -1,7 +1,7 @@
 """Composed ``transform_tool_result`` seam, and the ``transform_llm_output``
 half of unarmed remote waits.
 
-This is the single registered entry for the hook; it chains the seven OMH
+This is the single registered entry for the hook; it chains the eight OMH
 result transforms in a fixed order:
 
 1. Code-mode discipline annotation — the first ``execute_code`` result of a
@@ -100,6 +100,7 @@ from ..engagement_nudges import annotate_engagement_nudge
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
+from ..output_compactor import compact_large_tool_output
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..truncated_read_recovery import annotate_truncated_read_recovery
 from .diff_presentation import transform_tool_result as _pad_diff_result
@@ -182,6 +183,7 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     # it is handed and adds its own key. It reads the disk, not the result.
     round_end = annotate_shell_round_end(
         tool_name=kwargs.get("tool_name"),
+        args=kwargs.get("args"),
         result=kwargs.get("result"),
         session_id=session_id,
         turn_id=kwargs.get("turn_id"),
@@ -190,6 +192,18 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     if round_end is not None:
         annotated = round_end
         kwargs = {**kwargs, "result": round_end}
+    # After remote-wait and shell round-end passes so both read untouched host fields and
+    # any `omh_*` annotation keys survive alongside compacted `output`.
+    compacted = compact_large_tool_output(
+        tool_name=kwargs.get("tool_name"),
+        result=kwargs.get("result"),
+        session_id=session_id,
+        tool_call_id=kwargs.get("tool_call_id"),
+        omh_home=str(kwargs.get("omh_home", "") or ""),
+    )
+    if compacted is not None:
+        annotated = compacted
+        kwargs = {**kwargs, "result": compacted}
     # Board readbacks are serialized records, not presentation diffs. Python's
     # splitlines() also splits Unicode separators inside JSON strings; padding
     # that text could corrupt JSON and invalidate the final readback ceiling.

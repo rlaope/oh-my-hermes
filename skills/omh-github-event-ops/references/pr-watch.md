@@ -18,6 +18,9 @@ OMH creates no job and no route. The person or Hermes does, after the person
 confirms. A prepared recipe is not evidence that the job or the route exists or
 ran: read the job back from `cronjob_manage` list or `hermes cron list`,
 the route from `hermes webhook list`, and runs from `hermes cron runs`.
+After a push or PR update, use `toolkit/scripts/verify_landed.py` to read the
+local head, remote head, worktree state, and PR state back before repeating
+the claim.
 
 ## 1. Confirm in one line, then create
 

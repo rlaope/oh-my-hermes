@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import type { MessageItem } from "../../state/store";
 import type { Bot } from "../../lib/protocol";
 import { useReadAloud } from "../voice/ReadAloud";
@@ -17,6 +17,108 @@ import { t } from "../../i18n";
 import { hhmm } from "../../app/time";
 import type { Quote } from "./answers";
 import { koText } from "./textLang";
+import { extractDesignContexts, type ParsedDesignContext } from "../../preview/designPick";
+
+const DesignCrosshair = () => (
+  <svg className="bdc-ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="7" />
+    <line x1="12" y1="2" x2="12" y2="6" />
+    <line x1="12" y1="18" x2="12" y2="22" />
+    <line x1="2" y1="12" x2="6" y2="12" />
+    <line x1="18" y1="12" x2="22" y2="12" />
+  </svg>
+);
+
+/** Compact clickable chips for Design Mode `[UI Element from Preview]` blocks inside a user bubble.
+ *  Details (selector, source, text, bounds, styles) stay collapsed by default and toggle on click. */
+export function UserDesignChips({
+  elements,
+  defaultExpanded,
+}: {
+  elements: readonly ParsedDesignContext[];
+  defaultExpanded?: readonly number[];
+}) {
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set(defaultExpanded));
+  const toggle = (idx: number) => {
+    setOpen((cur) => {
+      const next = new Set(cur);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+  return (
+    <div className="b-design-wrap">
+      <div className="b-design-chips">
+        {elements.map((el, idx) => {
+          const expanded = open.has(idx);
+          return (
+            <button
+              key={`${el.selector ?? el.element}-${idx}`}
+              type="button"
+              className={`b-design-chip${expanded ? " open" : ""}`}
+              aria-expanded={expanded}
+              onClick={() => toggle(idx)}
+              title={el.selector || el.element}
+              data-testid="bubble-design-chip"
+            >
+              <DesignCrosshair />
+              <span className="bdc-el">&lt;{el.element}&gt;</span>
+              {el.source && <span className="bdc-src">{el.source}</span>}
+              <span className="bdc-chev" aria-hidden="true">
+                {expanded ? "▾" : "▸"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {elements.map((el, idx) => {
+        if (!open.has(idx)) return null;
+        const hasExtra = !!(el.selector || el.source || el.text || el.bounds || el.styles);
+        return (
+          <dl key={`d-${el.selector ?? el.element}-${idx}`} className="b-design-details" data-testid="bubble-design-details">
+            {!hasExtra && (
+              <div className="bdd-row">
+                <dt>{t("preview.fieldElement")}</dt>
+                <dd>&lt;{el.element}&gt;</dd>
+              </div>
+            )}
+            {el.selector && (
+              <div className="bdd-row">
+                <dt>{t("preview.fieldSelector")}</dt>
+                <dd>{el.selector}</dd>
+              </div>
+            )}
+            {el.source && (
+              <div className="bdd-row">
+                <dt>{t("preview.fieldSource")}</dt>
+                <dd>{el.source}</dd>
+              </div>
+            )}
+            {el.text && (
+              <div className="bdd-row">
+                <dt>{t("preview.fieldText")}</dt>
+                <dd>{el.text}</dd>
+              </div>
+            )}
+            {el.bounds && (
+              <div className="bdd-row">
+                <dt>{t("preview.fieldBounds")}</dt>
+                <dd>{el.bounds}</dd>
+              </div>
+            )}
+            {el.styles && (
+              <div className="bdd-row">
+                <dt>{t("preview.fieldStyles")}</dt>
+                <dd>{el.styles}</dd>
+              </div>
+            )}
+          </dl>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Messenger bubble, filled on both sides. Bot text renders markdown; user text stays plain. Files the bot
  * sent (`MEDIA:` lines) leave the text and show under it in the same column as the bubble, in order; while
@@ -80,6 +182,9 @@ export const Bubble = memo(function Bubble({
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
     const held = !!item.held && !item.autoSteer;
+    const design = extractDesignContexts(item.text);
+    const hasDesign = design.elements.length > 0;
+    const bodyText = hasDesign ? design.body : item.text;
     // copy the prompt, as typed (on hover; it takes no room). Not a held one: it is not sent yet; one whose steer
     // never answered may have reached the bot, so it has it (promptHistory.ts)
     const copy = item.text.trim() && !(held && !item.steerUnknown) && (
@@ -104,6 +209,18 @@ export const Bubble = memo(function Bubble({
         </svg>
       </span>
     );
+    const bubbleContent = hasDesign ? (
+      <>
+        <UserDesignChips elements={design.elements} />
+        {bodyText && (
+          <div className="b-design-body">
+            <SkillText text={bodyText} skills={item.skills} />
+          </div>
+        )}
+      </>
+    ) : (
+      <SkillText text={item.text} skills={item.skills} />
+    );
     return (
       <div
         className={`msg u${item.wait ? ` ${item.wait}` : ""}${held ? " held" : ""}`}
@@ -127,13 +244,13 @@ export const Bubble = memo(function Bubble({
                 {clock}
                 {read}
               </span>
-              <div className="b" lang={koText(item.text)}>
-                <SkillText text={item.text} skills={item.skills} />
+              <div className={`b${hasDesign ? " has-design" : ""}`} lang={koText(bodyText)}>
+                {bubbleContent}
               </div>
             </div>
           ) : (
-            <div className="b" lang={koText(item.text)}>
-              <SkillText text={item.text} skills={item.skills} />
+            <div className={`b${hasDesign ? " has-design" : ""}`} lang={koText(bodyText)}>
+              {bubbleContent}
               {copy}
             </div>
           ))}

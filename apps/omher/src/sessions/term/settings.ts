@@ -120,8 +120,8 @@ export interface TermSettings {
    *  hooks key and no hook record is read. Off by default: that Claude Code adds these hooks beside the person's own is
    *  from its documentation, not observed in a session (review S4). */
   claudeHooks: boolean;
-  /** Opt-in bidirectional agent CLI control and local persistent PTY daemon (`~/.omher/agent-cli.json`, mode 0600;
-   *  `omher run/wait/read/send/attach` over `~/.omher/daemon.sock`). Off by default. */
+  /** Opt-in local persistent PTY daemon (`~/.omher/agent-cli.json`, mode 0600;
+   *  `omher daemon/attach/kill` over `~/.omher/daemon.sock`). Off by default. */
   agentCli: boolean;
 }
 

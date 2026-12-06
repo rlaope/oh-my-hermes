@@ -18,9 +18,9 @@ use serde_json::json;
 use crate::term_share::{self, StatusFile};
 
 /// The first arguments this module takes; every other one goes to the app.
-pub const COMMANDS: [&str; 14] = [
+pub const COMMANDS: [&str; 10] = [
     "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",
-    "daemon", "run", "wait", "read", "send", "attach", "kill",
+    "daemon", "attach", "kill",
 ];
 
 /// Bytes of a status file read at most (as the OMH tool reads them, omher_terminal_tool.py STATUS_MAX).
@@ -58,40 +58,32 @@ stale: true when no omher app runs, so the file was left by a crash.
 Read-only: it reads omher's own owner-only files under ~/.omher, writes
 nothing, uses no network and starts no app process. Status files are
 kept on macOS and Linux only, so ls is empty on Windows.
-Typing into a terminal is not here: a bot asks through its
-omh_omher_terminal tool, and only the person's Allow on the card types it.
+Multi-agent dispatch belongs to OMH Maestro, and typing into a terminal is
+not here: a bot asks through its omh_omher_terminal tool, and only the
+person's Allow on the card types it.
 
-Opt-in local PTY daemon & agent control (macOS/Linux; OFF by default):
-Enable in Settings > Terminal (\"Agent CLI & PTY daemon\") or write
+Opt-in local PTY daemon (macOS/Linux; OFF by default):
+Enable in Settings > Terminal (\"Local PTY daemon\") or write
 {\"enabled\":true} to ~/.omher/agent-cli.json (mode 0600).
 Socket defaults to ~/.omher/daemon.sock (mode 0600).
 
 omher daemon [stop] [--socket PATH]
                         run the persistent local PTY daemon (survives closing
                         omher desktop or terminal clients), or stop it.
-omher run [--bg] [--name NAME] [--cwd DIR] [--socket PATH] [--] <cmd...>
-                        auto-start/connect to the local daemon, spawn <cmd...>
-                        directly by argv (no shell eval), and print session JSON.
-omher wait <id|name> [--until done|blocked|exit|any] [--timeout SEC] [--json]
-                        wait until the session matches an OSC 7501 state or exits.
-omher read <id|name> [--lines N] [--json]
-                        read the last N lines (default 80, max 1000) of scrollback.
-omher send <id|name> <text> [--no-enter]
-                        write bytes into the session's PTY stdin.
-omher attach <id|name>  attach interactively to a daemon PTY (Ctrl-] detaches).
-omher kill <id|name>    stop and remove a daemon session.
+omher attach <id|name> [--socket PATH]
+                        attach interactively to a daemon PTY (Ctrl-] detaches).
+omher kill <id|name> [--socket PATH]
+                        stop and remove a daemon session.
 
 OSC 7501 status reporting: any program may emit
   ESC ] 7501 ; state=<working|blocked|done|idle>[:app=<name>][:label=<text>] ST
-(ST = ESC \\ or BEL) to update omher badges and `omher wait` natively.
+(ST = ESC \\ or BEL) to update omher terminal badges natively.
 ";
 
 const HELP: &str = "\
 usage: omher ls [--json] | omher status [--json] | omher open <link id> | omher --skill | omher --layout-skill | omher help
-       omher daemon [stop] [--socket PATH] | omher run [--bg] [--name NAME] [--cwd DIR] -- <cmd...>
-       omher wait <id|name> [--until done|blocked|exit|any] [--timeout SEC]
-       omher read <id|name> [--lines N] | omher send <id|name> <text> [--no-enter] | omher attach <id|name> | omher kill <id|name>
-Read-only by default; daemon/agent control is opt-in. `omher --skill` prints the full manual for agents; `omher --layout-skill` prints the layout schema.
+       omher daemon [stop] [--socket PATH] | omher attach <id|name> [--socket PATH] | omher kill <id|name> [--socket PATH]
+Read-only by default; local PTY daemon is opt-in. `omher --skill` prints the full manual for agents; `omher --layout-skill` prints the layout schema.
 ";
 
 /// Opens one URL with the OS (a stub in tests, so tests never open anything).
@@ -136,10 +128,6 @@ pub fn run(args: &[OsString], home: Option<&Path>, running: fn() -> Option<bool>
         ["status"] | ["status", "--json"] => status(home, running, words.len() == 2, out, err),
         ["open", link] => open(link, opener, err),
         ["daemon", rest @ ..] => cmd_daemon(rest, home, out, err),
-        ["run", rest @ ..] => cmd_run(rest, home, out, err),
-        ["wait", rest @ ..] => cmd_wait(rest, home, out, err),
-        ["read", rest @ ..] => cmd_read(rest, home, out, err),
-        ["send", rest @ ..] => cmd_send(rest, home, out, err),
         ["attach", rest @ ..] => cmd_attach(rest, home, err),
         ["kill", rest @ ..] => cmd_kill(rest, home, out, err),
         _ => usage(err),
@@ -303,7 +291,7 @@ fn open(link: &str, opener: Opener, err: &mut dyn Write) -> i32 {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Opt-in local persistent PTY daemon & bidirectional agent CLI
+// Opt-in local persistent PTY daemon
 // ---------------------------------------------------------------------------------------------
 
 fn require_agent_cli_opt_in(home: Option<&Path>, err: &mut dyn Write) -> Result<(), i32> {
@@ -312,7 +300,7 @@ fn require_agent_cli_opt_in(home: Option<&Path>, err: &mut dyn Write) -> Result<
     }
     let _ = writeln!(
         err,
-        "omher: agent CLI control is disabled (opt-in off). Enable \"Agent CLI & PTY daemon\" in Settings > Terminal, or write {{\"enabled\":true}} to ~/.omher/agent-cli.json (mode 0600)."
+        "omher: local PTY daemon is disabled (opt-in off). Enable \"Local PTY daemon\" in Settings > Terminal, or write {{\"enabled\":true}} to ~/.omher/agent-cli.json (mode 0600)."
     );
     Err(READ_ERROR)
 }
@@ -361,291 +349,6 @@ fn cmd_daemon(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut
     }
     match crate::daemon::serve(&path, home) {
         Ok(()) => OK,
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            READ_ERROR
-        }
-    }
-}
-
-fn cmd_run(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let mut name: Option<String> = None;
-    let mut cwd: Option<String> = None;
-    let mut socket: Option<&str> = None;
-    let mut cols: Option<u16> = None;
-    let mut rows: Option<u16> = None;
-    let mut argv: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i];
-        if a == "--" {
-            argv.extend(args[i + 1..].iter().map(|s| (*s).to_string()));
-            break;
-        }
-        if !a.starts_with('-') {
-            argv.extend(args[i..].iter().map(|s| (*s).to_string()));
-            break;
-        }
-        match a {
-            "--bg" => i += 1,
-            "--name" if i + 1 < args.len() => {
-                name = Some(args[i + 1].to_string());
-                i += 2;
-            }
-            "--cwd" if i + 1 < args.len() => {
-                cwd = Some(args[i + 1].to_string());
-                i += 2;
-            }
-            "--socket" if i + 1 < args.len() => {
-                socket = Some(args[i + 1]);
-                i += 2;
-            }
-            "--cols" if i + 1 < args.len() => {
-                let Ok(v) = args[i + 1].parse::<u16>() else {
-                    let _ = writeln!(err, "omher: invalid --cols");
-                    return USAGE;
-                };
-                cols = Some(v);
-                i += 2;
-            }
-            "--rows" if i + 1 < args.len() => {
-                let Ok(v) = args[i + 1].parse::<u16>() else {
-                    let _ = writeln!(err, "omher: invalid --rows");
-                    return USAGE;
-                };
-                rows = Some(v);
-                i += 2;
-            }
-            _ => {
-                let _ = writeln!(err, "usage: omher run [--bg] [--name NAME] [--cwd DIR] [--socket PATH] [--] <cmd...>");
-                return USAGE;
-            }
-        }
-    }
-    if argv.is_empty() {
-        let _ = writeln!(err, "usage: omher run [--bg] [--name NAME] [--cwd DIR] [--socket PATH] [--] <cmd...>");
-        return USAGE;
-    }
-    if let Err(code) = require_agent_cli_opt_in(home, err) {
-        return code;
-    }
-    let sock = match crate::daemon::resolve_socket_path(socket.map(Path::new), home) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            return READ_ERROR;
-        }
-    };
-    if let Err(e) = crate::daemon::ensure_running(&sock, home) {
-        let _ = writeln!(err, "omher: {e}");
-        return READ_ERROR;
-    }
-    match crate::daemon::spawn(&sock, name, cwd, argv, cols, rows) {
-        Ok(session) => {
-            let _ = writeln!(out, "{}", serde_json::to_string(&session).unwrap_or_default());
-            OK
-        }
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            READ_ERROR
-        }
-    }
-}
-
-fn cmd_wait(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let mut target: Option<&str> = None;
-    let mut until = "done";
-    let mut timeout_ms = crate::daemon::DEFAULT_WAIT_TIMEOUT_MS;
-    let mut socket: Option<&str> = None;
-    let mut as_json = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i] {
-            "--until" if i + 1 < args.len() => {
-                until = args[i + 1];
-                i += 2;
-            }
-            "--timeout" if i + 1 < args.len() => {
-                let Ok(sec) = args[i + 1].parse::<u64>() else {
-                    let _ = writeln!(err, "omher: invalid --timeout (seconds)");
-                    return USAGE;
-                };
-                timeout_ms = sec.saturating_mul(1000);
-                i += 2;
-            }
-            "--socket" if i + 1 < args.len() => {
-                socket = Some(args[i + 1]);
-                i += 2;
-            }
-            "--json" => {
-                as_json = true;
-                i += 1;
-            }
-            a if !a.starts_with('-') && target.is_none() => {
-                target = Some(a);
-                i += 1;
-            }
-            _ => {
-                let _ = writeln!(err, "usage: omher wait <id|name> [--until done|blocked|exit|any] [--timeout SEC] [--json]");
-                return USAGE;
-            }
-        }
-    }
-    let Some(target) = target else {
-        let _ = writeln!(err, "usage: omher wait <id|name> [--until done|blocked|exit|any] [--timeout SEC] [--json]");
-        return USAGE;
-    };
-    if !matches!(until, "done" | "blocked" | "exit" | "any") {
-        let _ = writeln!(err, "omher: invalid --until value (expected done|blocked|exit|any)");
-        return USAGE;
-    }
-    if let Err(code) = require_agent_cli_opt_in(home, err) {
-        return code;
-    }
-    let sock = match crate::daemon::resolve_socket_path(socket.map(Path::new), home) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            return READ_ERROR;
-        }
-    };
-    match crate::daemon::wait(&sock, target, until, timeout_ms) {
-        Ok(rep) => {
-            if as_json {
-                let _ = writeln!(out, "{}", serde_json::to_string(&rep).unwrap_or_default());
-            } else {
-                let _ = writeln!(out, "{}\t{}\talive={}", rep.session.id, rep.session.state, rep.session.alive);
-            }
-            if rep.matched {
-                OK
-            } else {
-                READ_ERROR
-            }
-        }
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            READ_ERROR
-        }
-    }
-}
-
-fn cmd_read(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let mut target: Option<&str> = None;
-    let mut lines: Option<usize> = None;
-    let mut socket: Option<&str> = None;
-    let mut as_json = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i] {
-            "--lines" if i + 1 < args.len() => {
-                let Ok(n) = args[i + 1].parse::<usize>() else {
-                    let _ = writeln!(err, "omher: invalid --lines");
-                    return USAGE;
-                };
-                lines = Some(n);
-                i += 2;
-            }
-            "--socket" if i + 1 < args.len() => {
-                socket = Some(args[i + 1]);
-                i += 2;
-            }
-            "--json" => {
-                as_json = true;
-                i += 1;
-            }
-            a if !a.starts_with('-') && target.is_none() => {
-                target = Some(a);
-                i += 1;
-            }
-            _ => {
-                let _ = writeln!(err, "usage: omher read <id|name> [--lines N] [--json]");
-                return USAGE;
-            }
-        }
-    }
-    let Some(target) = target else {
-        let _ = writeln!(err, "usage: omher read <id|name> [--lines N] [--json]");
-        return USAGE;
-    };
-    if let Err(code) = require_agent_cli_opt_in(home, err) {
-        return code;
-    }
-    let sock = match crate::daemon::resolve_socket_path(socket.map(Path::new), home) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            return READ_ERROR;
-        }
-    };
-    match crate::daemon::read(&sock, target, lines) {
-        Ok(rep) => {
-            if as_json {
-                let _ = writeln!(out, "{}", serde_json::to_string(&rep).unwrap_or_default());
-            } else if !rep.output.is_empty() {
-                let _ = writeln!(out, "{}", rep.output);
-            }
-            OK
-        }
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            READ_ERROR
-        }
-    }
-}
-
-fn cmd_send(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let mut target: Option<&str> = None;
-    let mut text: Option<&str> = None;
-    let mut enter = true;
-    let mut socket: Option<&str> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i] {
-            "--no-enter" => {
-                enter = false;
-                i += 1;
-            }
-            "--socket" if i + 1 < args.len() => {
-                socket = Some(args[i + 1]);
-                i += 2;
-            }
-            a if a.starts_with('-') && target.is_none() => {
-                let _ = writeln!(err, "usage: omher send <id|name> <text> [--no-enter]");
-                return USAGE;
-            }
-            a if target.is_none() => {
-                target = Some(a);
-                i += 1;
-            }
-            a if text.is_none() => {
-                text = Some(a);
-                i += 1;
-            }
-            _ => {
-                let _ = writeln!(err, "usage: omher send <id|name> <text> [--no-enter]");
-                return USAGE;
-            }
-        }
-    }
-    let (Some(target), Some(text)) = (target, text) else {
-        let _ = writeln!(err, "usage: omher send <id|name> <text> [--no-enter]");
-        return USAGE;
-    };
-    if let Err(code) = require_agent_cli_opt_in(home, err) {
-        return code;
-    }
-    let sock = match crate::daemon::resolve_socket_path(socket.map(Path::new), home) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(err, "omher: {e}");
-            return READ_ERROR;
-        }
-    };
-    match crate::daemon::send(&sock, target, text, enter) {
-        Ok(rep) => {
-            let _ = writeln!(out, "{}", serde_json::to_string(&rep).unwrap_or_default());
-            OK
-        }
         Err(e) => {
             let _ = writeln!(err, "omher: {e}");
             READ_ERROR
@@ -881,6 +584,10 @@ mod tests {
             &["omher", "--resume-exec", "/tmp/x"],
             &["omher", "LS"],
             &["omher", "list"],
+            &["omher", "run"],
+            &["omher", "wait"],
+            &["omher", "read"],
+            &["omher", "send"],
             &["omher", "-h"],
             &["omher", "x", "ls"],
             &["omher", "--statusline-relayx"],
@@ -998,8 +705,11 @@ mod tests {
     fn cli_skill_names_every_subcommand_and_the_exit_codes() {
         let (code, out, _) = call(&["--skill"], None, unknown, never_open);
         assert_eq!(code, OK);
-        for word in ["omher ls", "omher status", "omher open", "omher --skill", "omher help", "--json", "0 ok", "1 read error", "2 usage error", "omh_omher_terminal", "Allow", "Read-only"] {
+        for word in ["omher ls", "omher status", "omher open", "omher --skill", "omher help", "omher daemon", "omher attach", "omher kill", "Maestro", "--json", "0 ok", "1 read error", "2 usage error", "omh_omher_terminal", "Allow", "Read-only"] {
             assert!(out.contains(word), "{word}");
+        }
+        for removed in ["omher run", "omher wait", "omher read", "omher send"] {
+            assert!(!out.contains(removed), "unexpected {removed}");
         }
         for field in ["id", "state", "cli", "title", "folder", "wait_kind", "written_at", "stale"] {
             assert!(out.contains(field), "{field}");
@@ -1015,16 +725,12 @@ mod tests {
         let sock_str = sock.to_string_lossy().into_owned();
         let daemon = crate::daemon::DaemonHandle::start(sock.clone(), Some(h.clone())).expect("start daemon");
 
-        // Default OFF: daemon, run, send, kill (and wait/read/attach) are blocked before touching the daemon.
+        // Default OFF: daemon, attach, kill are blocked before touching the daemon.
         let (code, _, err) = call(&["daemon", "--socket", &sock_str], Some(&h), unknown, never_open);
         assert_eq!(code, READ_ERROR);
         assert!(err.contains("disabled"), "{err}");
 
-        let (code, _, err) = call(&["run", "--socket", &sock_str, "--", "/bin/echo", "hi"], Some(&h), unknown, never_open);
-        assert_eq!(code, READ_ERROR);
-        assert!(err.contains("disabled"), "{err}");
-
-        let (code, _, err) = call(&["send", "--socket", &sock_str, "missing", "hi"], Some(&h), unknown, never_open);
+        let (code, _, err) = call(&["attach", "--socket", &sock_str, "missing"], Some(&h), unknown, never_open);
         assert_eq!(code, READ_ERROR);
         assert!(err.contains("disabled"), "{err}");
 
@@ -1035,70 +741,30 @@ mod tests {
         // Enable opt-in via owner-only ~/.omher/agent-cli.json.
         crate::daemon::set_agent_cli_enabled(&h, true).unwrap();
 
-        // `omher run` spawns a job emitting OSC 7501 done + "hello-cli".
-        let (code, out, err) = call(
-            &[
-                "run",
-                "--bg",
-                "--name",
-                "cli-job",
-                "--socket",
-                &sock_str,
-                "--",
-                "/bin/sh",
-                "-c",
-                "printf '\\033]7501;state=done:app=cli\\033\\\\hello-cli\\n'",
-            ],
-            Some(&h),
-            unknown,
-            never_open,
-        );
-        assert_eq!(code, OK, "err={err}");
-        let spawned: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
-        assert_eq!(spawned["name"], "cli-job");
+        // Spawn an interactive cat session on the daemon, then stop it via `omher kill`.
+        let cat = crate::daemon::spawn(
+            &sock,
+            Some("cli-cat".into()),
+            Some(h.to_string_lossy().into_owned()),
+            vec!["/bin/cat".into()],
+            Some(80),
+            Some(24),
+        )
+        .expect("spawn cat on daemon");
 
-        // `omher wait` waits until done.
-        let (code, out, err) = call(&["wait", "cli-job", "--until", "done", "--timeout", "5", "--socket", &sock_str, "--json"], Some(&h), unknown, never_open);
-        assert_eq!(code, OK, "err={err}");
-        let waited: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
-        assert_eq!(waited["matched"], true);
-        assert_eq!(waited["session"]["state"], "done");
-
-        // `omher read` reads "hello-cli".
-        let (code, out, err) = call(&["read", "cli-job", "--lines", "20", "--socket", &sock_str], Some(&h), unknown, never_open);
-        assert_eq!(code, OK, "err={err}");
-        assert!(out.contains("hello-cli"), "out={out:?}");
-
-        // `omher run` + `omher send` to an interactive cat session.
-        let (code, out, err) = call(&["run", "--name", "cli-cat", "--socket", &sock_str, "--", "/bin/cat"], Some(&h), unknown, never_open);
-        assert_eq!(code, OK, "err={err}");
-        let cat_v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
-        let cat_id = cat_v["id"].as_str().unwrap().to_string();
-
-        let (code, _, err) = call(&["send", &cat_id, "cli-echo-line", "--socket", &sock_str], Some(&h), unknown, never_open);
-        assert_eq!(code, OK, "err={err}");
-
-        let mut saw = false;
-        for _ in 0..40 {
-            let (rc, rout, _) = call(&["read", &cat_id, "--socket", &sock_str], Some(&h), unknown, never_open);
-            if rc == OK && rout.contains("cli-echo-line") {
-                saw = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        assert!(saw, "expected send output in read");
-
-        // `omher kill` stops and removes the session cleanly while enabled.
-        let (code, out, err) = call(&["kill", &cat_id, "--socket", &sock_str], Some(&h), unknown, never_open);
+        let (code, out, err) = call(&["kill", &cat.id, "--socket", &sock_str], Some(&h), unknown, never_open);
         assert_eq!(code, OK, "err={err}");
         let killed: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
         assert_eq!(killed["killed"], true);
-        assert_eq!(killed["id"], cat_id);
+        assert_eq!(killed["id"], cat.id);
 
         // Disabling opt-in blocks again immediately.
         crate::daemon::set_agent_cli_enabled(&h, false).unwrap();
-        let (code, _, err) = call(&["send", &cat_id, "blocked-now", "--socket", &sock_str], Some(&h), unknown, never_open);
+        let (code, _, err) = call(&["kill", &cat.id, "--socket", &sock_str], Some(&h), unknown, never_open);
+        assert_eq!(code, READ_ERROR);
+        assert!(err.contains("disabled"), "{err}");
+
+        let (code, _, err) = call(&["attach", &cat.id, "--socket", &sock_str], Some(&h), unknown, never_open);
         assert_eq!(code, READ_ERROR);
         assert!(err.contains("disabled"), "{err}");
 

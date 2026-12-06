@@ -198,6 +198,14 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "GH_INVOCATION_EXCEPTIONS), no shell, stdin closed, a 30 s timeout. Nothing in src/ imports it "
         "(test_core_never_imports_the_pr_watch_toolkit); stated in docs/IMPLEMENTATION-BOUNDARIES.md."
     ),
+    "src/skills/pr_watch_toolkit/scripts/verify_landed.py": (
+        "the landed-claim read-back -- inert package data the person runs by hand (`python3 "
+        "toolkit/scripts/verify_landed.py REPO BRANCH ...`) after a push or PR claim; spawns only the local "
+        "read-only git argv pinned in GIT_ARGV_ALLOWLIST (fsmonitor off, no remote named) and, with --pr, one "
+        "read-only `gh pr view` (argv pinned in GH_INVOCATION_EXCEPTIONS); no shell, stdin closed, a 30 s "
+        "timeout. Nothing in src/ imports it (test_core_never_imports_the_pr_watch_toolkit); stated in "
+        "docs/IMPLEMENTATION-BOUNDARIES.md."
+    ),
     "src/skills/monitor_watch_toolkit/scripts/google_watch.py": (
         "the Gmail and Calendar monitor -- inert package data that only a Hermes cron job runs, as the "
         "`--monitor-script` of a copy the person installed into `<profile>/scripts/`, on Hermes' interpreter; "
@@ -778,12 +786,13 @@ class NoHiddenProcessSpawn(unittest.TestCase):
         """The PR watch scripts are run by the person's Hermes, never by omh."""
         companion = "src/skills/pr_watch_toolkit/"
         self.assertEqual(
-            {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)}, {companion + "scripts/pr_watch.py"}
+            {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)},
+            {companion + "scripts/pr_watch.py", companion + "scripts/verify_landed.py"},
         )
         for relative_path, tree in _source_modules():
             if relative_path.startswith(companion):
                 continue
-            for stem in ("pr_watch", "pr_event_guard", "pr_watch_toolkit"):
+            for stem in ("pr_watch", "pr_event_guard", "verify_landed", "pr_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -1981,6 +1990,25 @@ FORGE_PROGRAMS = frozenset({"gh", "hub", "glab", "tea"})
 # The complete set of git argv literals in `src/`, keyed by file and by the run
 # of literal words that follow `git`. Every one is local; none names a remote.
 GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
+    ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "status")): (
+        "`git -c core.fsmonitor=false --no-optional-locks status --porcelain` in the checkout the person named, "
+        "to report whether the claimed work is all committed; read-only, local, names no remote"
+    ),
+    ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "rev-parse", "HEAD^{commit}")): (
+        "`git rev-parse --verify HEAD^{commit}` reads the local head the claim is checked against; read-only, local"
+    ),
+    ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "rev-parse")): (
+        "`git rev-parse --verify refs/remotes/origin/<branch>` reads the already-fetched tracking ref; it fetches "
+        "nothing and names no remote, so it is local and read-only"
+    ),
+    ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "merge-base")): (
+        "`git merge-base --is-ancestor <head> refs/remotes/origin/<base>` asks whether a merged base already "
+        "contains the local head; local object reads only"
+    ),
+    ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "config", "remote.origin.url")): (
+        "`git config --get remote.origin.url` reads the origin URL to name the GitHub repository for the PR read; "
+        "a config read, not a remote operation"
+    ),
     ("src/install/agent_skills_projection.py", ("core.fsmonitor=false", "rev-parse")): (
         "git -c core.fsmonitor=false --no-optional-locks rev-parse --show-toplevel finds the "
         "current repository for explicit Agent Skills repo installation; bounded, read-only, "
@@ -2359,11 +2387,11 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
     ),
 }
 
-# The executed forge invocations in `src/`. Neither is repository authority:
+# The executed forge invocations in `src/`. None is repository authority:
 # one stars the project on the operator's own account, from an interactive
-# prompt in `omh setup`; the other is the PR watch monitor's read-only
-# `gh pr view`, run only by the person's Hermes. Neither can push code or merge
-# anything. Each is pinned by exact argv so that widening it to any other `gh`
+# prompt in `omh setup`; the others are the PR watch monitor's and the
+# landed-claim read-back's read-only `gh pr view`, run only by the person or
+# their Hermes. None can push code or merge anything. Each is pinned by exact argv so that widening it to any other `gh`
 # call fails here.
 GH_INVOCATION_EXCEPTIONS: dict[tuple[str, tuple[str, ...]], str] = {
     (
@@ -2384,6 +2412,14 @@ GH_INVOCATION_EXCEPTIONS: dict[tuple[str, tuple[str, ...]], str] = {
         "runtime values between the literals): `gh pr view` with a fixed `--json` field list, a read that "
         "cannot push, comment, label, review, or merge. It runs only as a Hermes cron `--monitor-script` "
         "the person installed, never from omh, and uses the gh CLI's own sign-in"
+    ),
+    (
+        "src/skills/pr_watch_toolkit/scripts/verify_landed.py",
+        ("gh", "pr", "view", "--repo", "--json", "state,headRefOid,baseRefName"),
+    ): (
+        "the landed-claim read-back's optional read of the PR a claim names (number and owner/name validated "
+        "runtime values between the literals): `gh pr view` with a fixed `--json` field list, a read that cannot "
+        "push, comment, label, review, or merge. The person runs it by hand, never omh, with the gh CLI's own sign-in"
     ),
 }
 

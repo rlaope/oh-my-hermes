@@ -8755,16 +8755,19 @@ class ReadOnlyCommandLine(unittest.TestCase):
         doc = DOC.read_text(encoding="utf-8")
         rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
         for part in ("`ls`, `status`, `open`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
-                     "writes nothing, uses no network, starts no app process, bridge, daemon or socket"):
+                     "writes nothing, uses no network, starts no app process, bridge, daemon or socket",
+                     "`omher daemon`, `attach` and `kill`", 'Settings › Terminal "Local PTY daemon"'):
             self.assertIn(part, rule, part)
 
     def test_only_its_own_words_and_only_before_the_app(self) -> None:
         self.assertIn(
-            'pub const COMMANDS: [&str; 14] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "daemon", "run", "wait", "read", "send", "attach", "kill",\n];',
+            'pub const COMMANDS: [&str; 10] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "daemon", "attach", "kill",\n];',
             self.code,
         )
+        for removed in ("fn cmd_run(", "fn cmd_wait(", "fn cmd_read(", "fn cmd_send("):
+            self.assertNotIn(removed, self.code, removed)
         # Every opt-in daemon subcommand checks require_agent_cli_opt_in before acting.
-        for fn_name in ("cmd_daemon", "cmd_run", "cmd_wait", "cmd_read", "cmd_send", "cmd_attach", "cmd_kill"):
+        for fn_name in ("cmd_daemon", "cmd_attach", "cmd_kill"):
             body = self.code.split(f"fn {fn_name}(", 1)[1].split("\n}\n", 1)[0]
             self.assertIn("require_agent_cli_opt_in(home, err)", body, fn_name)
         # Inside daemon.rs, serve, ensure_running, and handle_client all enforce the owner-only file opt-in,

@@ -155,6 +155,44 @@ def analyze(
                 }
                 for field in ("tools", "tokens", "cost_usd")
             },
+            "efficiency": {
+                "wall_seconds_median": {
+                    condition: _observed_median(
+                        [pair[index].get("wall_seconds") for pair in pairs]
+                    )
+                    for condition, index in (("baseline", 0), ("optimized", 1))
+                },
+                "wall_seconds_mean": {
+                    condition: _observed_mean(
+                        [pair[index].get("wall_seconds") for pair in pairs]
+                    )
+                    for condition, index in (("baseline", 0), ("optimized", 1))
+                },
+                "cache_hit_rate_mean": {
+                    condition: _observed_mean(
+                        [_harness_metric(pair[index], "cache_hit_rate") for pair in pairs]
+                    )
+                    for condition, index in (("baseline", 0), ("optimized", 1))
+                },
+                "cache_read_tokens_mean": {
+                    condition: _observed_mean(
+                        [_harness_token_metric(pair[index], "cache_read") for pair in pairs]
+                    )
+                    for condition, index in (("baseline", 0), ("optimized", 1))
+                },
+                "turns_mean": {
+                    condition: _observed_mean(
+                        [_harness_metric(pair[index], "turns") for pair in pairs]
+                    )
+                    for condition, index in (("baseline", 0), ("optimized", 1))
+                },
+                "tool_calls_mean": {
+                    condition: _observed_mean(
+                        [_harness_metric(pair[index], "tool_calls") for pair in pairs]
+                    )
+                    for condition, index in (("baseline", 0), ("optimized", 1))
+                },
+            },
             "per_instance": {
                 pair[0]["instance_id"]: {
                     "baseline_pass": bool(pair[0]["grade"]["pass"]),
@@ -197,9 +235,29 @@ def _observed_mean(values: list[object]) -> float | None:
     observed = [
         float(value)
         for value in values
-        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     ]
     return sum(observed) / len(observed) if observed else None
+
+
+def _observed_median(values: list[object]) -> float | None:
+    observed = [
+        float(value)
+        for value in values
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    ]
+    return percentile(observed, 0.5) if observed else None
+
+
+def _harness_metric(row: dict[str, Any], field: str) -> object:
+    metrics = row.get("harness_metrics")
+    return metrics.get(field) if isinstance(metrics, dict) else None
+
+
+def _harness_token_metric(row: dict[str, Any], field: str) -> object:
+    metrics = row.get("harness_metrics")
+    tokens = metrics.get("tokens") if isinstance(metrics, dict) else None
+    return tokens.get(field) if isinstance(tokens, dict) else None
 
 
 def _require_manifest_evaluation_matrix(
