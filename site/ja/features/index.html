@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja" data-static-locale="ja" data-locale-page="/features/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+  <title>OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド</title><link rel="canonical" href="https://omher.app/ja/features/"><meta property="og:title" content="OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド"><meta name="twitter:title" content="OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド"><meta name="description" content="OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、dag-ulw の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。"><meta property="og:description" content="OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、dag-ulw の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。"><meta name="twitter:description" content="OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、dag-ulw の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/features/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/features/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/features/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/features/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/features/"><link rel="alternate" hreflang="x-default" href="https://omher.app/features/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"OMH の機能","item":"https://omher.app/ja/features/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide features-page">
+    <a class="skip-link" href="/ja/features/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ja/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/ja/guide/">スタートガイド</a>
+        <a href="/ja/features/">機能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">アーキテクチャ<span class="locale-fallback"> (英語の資料)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="言語を選択"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">日本語</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/features/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/features/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/features/" aria-current="page">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/features/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/ja/features/#start">概要</a>
+<a href="/ja/features/#compare">どのレイヤーが疑問に答えますか？</a>
+<a href="/ja/features/#questions">いま困っていることから始める</a>
+<a href="/ja/features/#evidence">適切な境界で結果を判断する</a>
+<a href="/ja/features/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">OMH の機能</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH の機能：ワークフロー・メモリ・モデル・フロントエンド</h1><p>OMH の各機能は、レビュー済みコンテキスト、ワークフローの指針、実行の証拠を Hermes の周囲につなぎ、ターミナルとデスクトップから利用できるようにします。たとえば、移行方針の保存、レビューワークフローの選択、並列実行の停止には、それぞれ異なる機能が必要です。このハブでは、画面上のすべての操作を実行エンジンと見なさず、判断を分けて整理します。最初の正式な参照先は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">インストールと責任範囲の契約（英語）</a>です。</p></header>
+<section class="docs-section" id="compare"><h2>どのレイヤーが疑問に答えますか？</h2>
+<div class="feature-guide__table" role="region" aria-label="機能の責任範囲の比較" tabindex="0"><table><thead><tr><th>判断すること</th><th>OMH が準備・表示するもの</th><th>実行と観測の境界</th></tr></thead><tbody>
+<tr><th><a href="/ja/docs/skill-router/">ワークフローを選ぶ</a></th><td>決定的に得られる候補、dispatch の指針、または確認質問です。</td><td>スキルを読み込むのは Hermes です。候補ラベルはツールの結果ではありません。</td></tr>
+<tr><th><a href="/docs/model-routing/" lang="en" hreflang="en">モデルを選ぶ<span class="locale-fallback"> (英語の資料)</span></a></th><td>カテゴリ別のチェーンと推論 effort のメタデータです。</td><td>モデル呼び出しはホストが行います。推薦は、呼び出しを観測した証拠ではありません。</td></tr>
+<tr><th><a href="/ja/docs/memory/">レビュー済みの知識を残す</a></th><td>スコープ付きの記録と予算内の想起コンテキストです。</td><td>ホストへの配信とモデルによる利用は、選択とは別に扱います。</td></tr>
+<tr><th><a href="/ja/docs/tui/">ターミナルのフロントエンドを使う</a></th><td>セッション、実行ツリー、明示的な制御リクエストです。</td><td>モデル呼び出し・ツール実行・承認は Hermes が管理します。Esc はすべての子を取り消す操作ではありません。</td></tr>
+<tr><th><a href="/ja/desktop/">デスクトップアプリを使う</a></th><td>omher がボット・スレッド・作業を GUI に表示します。</td><td>表示された進捗だけでなく、ホストの実際のイベントと結果を確認してください。</td></tr>
+<tr><th><a href="/ja/docs/dag-ulw/">タスクグラフを組む</a></th><td>依存関係、書き込み範囲、実行可能なノード、記録された成果です。</td><td>親が Hermes の子に作業を委譲します。グラフ単独では何も実行しません。</td></tr>
+</tbody></table></div>
+<p>これらのレイヤーは一つの目標に向けて連携できますが、互いに代替できるものではありません。ワークフローはエージェントに作業の進め方を伝え、モデルチェーンはカテゴリで指定すべきモデルを示します。別のフロントエンドを選んでも、事実を想起しても、実行権限が追加されるわけではありません。</p>
+</section><section class="docs-section" id="questions"><h2>いま困っていることから始める</h2>
+<p><strong>「依頼が誤ったワークフローに振り分けられたのはなぜですか？」</strong> <a href="/ja/docs/skill-router/">スキルルーティング</a>を読み、実際のスキル読み込みを確認します。利用できる手順を眺めたいだけなら、代わりに<a href="/docs/skills/" lang="en" hreflang="en">スキルカタログ<span class="locale-fallback"> (英語の資料)</span></a>を使います。カタログ項目は存在するものを示しますが、ある依頼が一致した理由は示しません。</p>
+<p><strong>「プロジェクトのルールを忘れたのはなぜですか？」</strong> <a href="/ja/docs/memory/#diagnosis">想起の診断手順</a>に従い、保存とレビューから、選択、ホストのコンテキスト、利用までを追います。モデルチェーンを変えても、スコープが誤った記録は修正できません。</p>
+<p><strong>「編集を競合させず、複数の部分を作りたいです。」</strong> 依存関係、独立した書き込み範囲、検証には<a href="/ja/docs/dag-ulw/">dag-ulw によるグラフエンジニアリング</a>を使います。並列ノードではなく反復サイクルが必要な継続的目標については、<a href="/docs/loop/" lang="en" hreflang="en">ループガイド<span class="locale-fallback"> (英語の資料)</span></a>を参照してください。</p>
+<p><strong>「同じ作業を別のウィンドウで使いたいです。」</strong> ターミナルセッションには<a href="/ja/docs/tui/">ターミナル UI</a>、デスクトップアプリには<a href="/desktop/download/" lang="en" hreflang="en">omher<span class="locale-fallback"> (英語の資料)</span></a> を選びます。導入後にツールが見つからない問題は、新しいタスクグラフではなく<a href="/ja/docs/plugin/">プラグインの診断</a>で扱います。</p>
+</section><section class="docs-section" id="evidence"><h2>適切な境界で結果を判断する</h2>
+<p>移行の依頼で、レビュー済みのロールバック判断を想起し、計画ワークフローを選び、グラフにまとめたとします。想起した記録はコンテキスト、選んだワークフローは指針、グラフは計画と状態の記録です。実際に何が行われたかを確定できるのは、その後のホスト呼び出しと、各基準に対応する検証だけです。</p>
+<p>準備から実行を推測したり、成功に見える表示から完了を推測したりしないでください。うまくいかなかった判断に対応する代表的なガイドを読み、そのスコープを保って該当する証拠を確認します。これは既存機能の比較であり、全プラットフォームでの動作の約束や、新しいランタイム機能の提供ではありません。</p>
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">インストールとフロントエンドの責任範囲（英語）</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">候補に関する証拠の境界（英語）</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">グラフの準備と Hermes による実行の違い（英語）</a> <code>src/plugin_bundle/omh/tools/dag_tool.py</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>実装に基づく OMH 機能ガイド。</span><a href="/ja/features/">機能を比較</a><a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a></footer>
+  </body>
+</html>

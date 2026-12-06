@@ -449,8 +449,7 @@
           },
           "attrs": {
             "aria-label": "주요 메뉴"
-          },
-          "inner_html": "\n      <span class=\"slider\" aria-hidden=\"true\"></span>\n      <a href=\"docs/\" data-i18n=\"nav.docs\">문서</a>\n      <a class=\"nav__guide\" href=\"guide/\" data-i18n=\"nav.guide\">시작 가이드</a>\n      <div class=\"langswitch\" data-lang-switch>\n        <button class=\"langswitch__button pill\" type=\"button\" id=\"lang-button\" aria-haspopup=\"listbox\" aria-expanded=\"false\" aria-controls=\"lang-menu\" data-i18n-attr=\"aria-label:nav.lang\" aria-label=\"Change language\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2.6a9.4 9.4 0 1 0 0 18.8 9.4 9.4 0 0 0 0-18.8Zm0 1.7c1.28 0 2.62 1.9 3.2 4.85H8.8C9.38 6.2 10.72 4.3 12 4.3ZM6.9 9.15A13.9 13.9 0 0 1 7.2 12c0 .98.07 1.93.2 2.85H4.7A7.7 7.7 0 0 1 4.3 12c0-.98.14-1.93.4-2.85h2.2Zm1.75 0h6.7c.13.9.2 1.86.2 2.85s-.07 1.94-.2 2.85h-6.7A20 20 0 0 1 8.45 12c0-.99.07-1.95.2-2.85Zm8.45 0h2.2c.26.92.4 1.87.4 2.85s-.14 1.93-.4 2.85h-2.2c.13-.92.2-1.87.2-2.85s-.07-1.94-.2-2.85ZM8.8 16.55h6.4C14.62 19.5 13.28 21.4 12 21.4s-2.62-1.9-3.2-4.85Z\"/></svg><b data-lang-current>EN</b></button>\n        <ul class=\"langswitch__menu\" id=\"lang-menu\" role=\"listbox\" aria-labelledby=\"lang-button\" hidden>\n          <li role=\"option\" aria-selected=\"true\"><button type=\"button\" data-lang=\"en\">English<span>EN</span></button></li>\n          <li role=\"option\" aria-selected=\"false\"><button type=\"button\" data-lang=\"ko\">한국어<span>KO</span></button></li>\n          <li role=\"option\" aria-selected=\"false\"><button type=\"button\" data-lang=\"ja\">日本語<span>JA</span></button></li>\n          <li role=\"option\" aria-selected=\"false\"><button type=\"button\" data-lang=\"zh\">中文<span>ZH</span></button></li>\n        </ul>\n      </div>\n      <a class=\"pill\" href=\"https://discord.gg/SuwJxE84j\" aria-label=\"Discord: Oh-My-Hermes 커뮤니티\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z\"/></svg></a>\n      <a class=\"nav__icon\" href=\"https://github.com/rlaope/oh-my-hermes\" aria-label=\"GitHub에서 oh-my-hermes에 Star 주기\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z\"/></svg><b data-stars=\"5311\">5.3k</b></a>\n      <a class=\"pill dlpill\" href=\"#omher\" data-dlpill><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span data-i18n=\"nav.download\">앱 다운로드</span></a>\n    "
+          }
         },
         {
           "selector": ".rail",
@@ -469,8 +468,7 @@
           },
           "attrs": {
             "aria-label": "omher: Kami에 릴리스 당일 작업 세 개를 요청하면 각각의 스레드를 직접 엽니다. 한 스레드는 수정을 Claude Code에 넘기고, 하나는 PR로 완료하고, 하나는 승인을 기다립니다. TERMINALS에서는 oh-my-hermes의 OMH 세션이 진행을 보고하고, 나란히 분할된 api-server의 Claude Code 칸이 작업을 시작합니다. 이어서 Kami가 후속 질문에 소요 시간이 표시된 세 단계와 스트리밍 답변으로 응답합니다."
-          },
-          "inner_html": "<source src=\"assets/omher-app.webm\" type=\"video/webm\"><source src=\"assets/omher-app.mp4\" type=\"video/mp4\">"
+          }
         },
         {
           "selector": "[src=\"assets/omher-app.webp\"]",
@@ -479,8 +477,7 @@
           },
           "attrs": {
             "alt": "omher: Kami가 릴리스 당일 요청을 자기 이름 아래 스레드 세 개로 나눴습니다. 하나는 Claude Code로 실행 중이고, 하나는 사용자 응답을 기다리며, 하나는 완료됐습니다. 아래 TERMINALS에는 이름, 경로, branch가 있는 폴더가 보입니다. api-server에는 나란히 배치한 Codex와 Claude Code, oh-my-hermes에는 /dag-ulw 계획을 실행하는 OMH 세션이 각 CLI 로고와 함께 있습니다. Tasks는 위에 있습니다."
-          },
-          "text": ""
+          }
         },
         {
           "selector": "[aria-label=\"Soft 3D characters in the style of omher's bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
@@ -489,8 +486,7 @@
           },
           "attrs": {
             "aria-label": "omher 봇 얼굴 스타일의 부드러운 3D 캐릭터가 분홍 하늘 아래 연보라 모래 언덕에서 통통 뛰며 눈을 깜박입니다. 클로버, 별, 하트, 유령, 구름, 둥근 캐릭터 네 개가 있습니다."
-          },
-          "inner_html": "<source src=\"assets/omher-faces.webm\" type=\"video/webm\"><source src=\"assets/omher-faces.mp4\" type=\"video/mp4\">"
+          }
         },
         {
           "selector": "[aria-label=\"omher with terminals side by side: Claude Code auditing with subagents, oh-my-hermes running a five-lane graph, a shell running tests, then a bot asked about a terminal and allowed to type into it.\"]",
@@ -499,8 +495,7 @@
           },
           "attrs": {
             "aria-label": "터미널이 나란히 열린 omher: Claude Code가 subagent로 감사하고, oh-my-hermes가 lane 다섯 개의 그래프를 실행하며, 셸이 테스트를 실행합니다. 이어서 봇이 터미널에 관한 질문을 받고 입력 권한을 얻습니다."
-          },
-          "inner_html": "<source src=\"assets/omher-terminals.mp4\" type=\"video/mp4\">"
+          }
         },
         {
           "selector": "[src=\"assets/omh-logo-pinklight.png\"]",
@@ -509,8 +504,7 @@
           },
           "attrs": {
             "alt": "Oh My Hermes 로고: Kami"
-          },
-          "text": ""
+          }
         },
         {
           "selector": "#run",
@@ -519,8 +513,7 @@
           },
           "attrs": {
             "aria-label": "실제 /dag-ulw 실행"
-          },
-          "inner_html": "\n  <div class=\"show__stick\">\n    <div class=\"show__panel\" data-panel>\n      <canvas id=\"showlanes\" aria-hidden=\"true\"></canvas>\n      <div class=\"show__glow\" data-sglow aria-hidden=\"true\"></div>\n      <div class=\"show__step caps\"><span>01 · /dag-ulw</span><span data-sstep>스크롤</span></div>\n      <div class=\"beat\" data-beat1><p class=\"statement\"><span data-stmt></span><span class=\"tw-caret\" aria-hidden=\"true\"></span></p></div>\n      <div class=\"beat off\" data-beat2>\n        <div class=\"demo\">\n          <div>\n            <div class=\"demo__vid\">\n              <video muted loop playsinline preload=\"metadata\" poster=\"assets/omh-dag-ulw-tui-poster.webp\" data-vid>\n                <source src=\"assets/omh-dag-ulw-tui.webm\" type=\"video/webm\">\n                <source src=\"assets/omh-dag-ulw-tui.mp4\" type=\"video/mp4\">\n              </video>\n            </div>\n            <div class=\"demo__cap\"><span class=\"illus\">OMH TUI 실제 녹화 · lane 7개 · 계층 4개 · 모든 lane accepted</span><button class=\"pp\" data-pp>일시정지</button></div>\n          </div>\n          <div class=\"gwrap\">\n            <div class=\"gstate\"><span class=\"illus\">데모 실행의 그래프</span><span class=\"live\" data-layer>계층 1/4</span></div>\n            <svg id=\"graph\" viewBox=\"0 0 420 396\" role=\"img\" aria-label=\"네 계층에 lane 일곱 개가 있으며, 모든 lane이 accepted로 끝났습니다.\">\n              <defs><linearGradient id=\"gEdge\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#d08cf2\"/><stop offset=\"1\" stop-color=\"#f4a462\"/></linearGradient></defs>\n              <g data-edges></g><g data-nodes></g>\n            </svg>\n          </div>\n        </div>\n      </div>\n      <div class=\"show__bar\" aria-hidden=\"true\"><i data-sbar></i></div>\n    </div>\n  </div>\n"
+          }
         },
         {
           "selector": ".tail",
@@ -549,8 +542,7 @@
           },
           "attrs": {
             "aria-label": "Kami의 GitHub: sionic-khope"
-          },
-          "inner_html": "\n        <svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z\"/></svg>\n        <img src=\"assets/kami-gh-avatar.png\" alt=\"\" width=\"22\" height=\"22\">\n        <span>sionic-khope</span>\n      "
+          }
         },
         {
           "selector": ".meet__kami",
@@ -559,13 +551,12 @@
           },
           "attrs": {
             "aria-label": "OH-MY-HERMES 워드마크 위로 얼굴을 내밀고 손을 흔드는 Kami"
-          },
-          "inner_html": ""
+          }
         },
         {
           "selector": "[class=\"skillcount mono\"]",
           "expect": {
-            "text": "148 skills · omh-plan"
+            "text": "{skill_count} skills · omh-plan"
           },
           "inner_html": "<b data-skn=\"{skill_count}\">{skill_count}</b>개 skill · <span data-skpick>omh-plan</span>"
         },
@@ -589,6 +580,33 @@
             "text": "ResourcesDocsFeaturesArchitectureModel routingFAQWorkflow referenceInstallation guide ProjectReleasesChangelogIssuesContributing"
           },
           "inner_html": "\n    <div><span class=\"caps\">자료</span><a href=\"docs/\">문서</a><a href=\"/features/\">기능</a><a href=\"docs/hermes-agent-architecture/\" title=\"Hermes와 OMH의 역할 경계를 확인하세요.\" data-i18n=\"footer.architecture\">Architecture</a><a href=\"docs/model-routing/\">model routing</a><a href=\"faq/\">자주 묻는 질문</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md\">워크플로 참고 문서</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md\">설치 가이드</a></div>\n    <div><span class=\"caps\">프로젝트</span><a href=\"https://github.com/rlaope/oh-my-hermes/releases\">릴리스</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md\">변경 이력</a><a href=\"https://github.com/rlaope/oh-my-hermes/issues\">issue</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md\">기여 안내</a></div>\n  "
+        },
+        {
+          "selector": ".nav [aria-label=\"Discord: Oh-My-Hermes Community\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Discord: Oh-My-Hermes 커뮤니티"
+          }
+        },
+        {
+          "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
+          "expect": {
+            "text": "5.3k"
+          },
+          "attrs": {
+            "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
+          }
+        },
+        {
+          "selector": "#graph",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "네 계층에 lane 일곱 개가 있으며, 모든 lane이 accepted로 끝났습니다."
+          }
         }
       ],
       "faq": [],
@@ -622,7 +640,25 @@
         "again?": "또요?",
         "you like that, huh.": "이게 마음에 드시나 봐요.",
         "okay, last time.": "좋아요. 이번이 마지막이에요.",
-        "phew.": "휴."
+        "phew.": "휴.",
+        "Copied": "복사했습니다",
+        "Pause": "일시정지",
+        "Play": "재생",
+        "scroll": "아래로 스크롤",
+        "the real run": "실제 실행",
+        "what OMH does": "OMH가 하는 일",
+        "Every lane accepted": "모든 lane이 수락되었습니다",
+        "Replaying": "다시 재생 중",
+        "Just say": "이렇게 말하세요",
+        "Workflows": "워크플로",
+        "You keep talking to Hermes. OMH picks the skill and a model for each lane, and runs the work in parallel.": "계속 Hermes와 대화하세요. OMH가 skill과 lane별 model을 고르고 작업을 병렬로 실행합니다.",
+        "Physics core": "물리 코어",
+        "Droid assets": "Droid 자산",
+        "URDF rig": "URDF 리그",
+        "3D sim viewer": "3D 시뮬레이션 뷰어",
+        "Gait controller": "보행 제어기",
+        "Sim UI": "시뮬레이션 UI",
+        "Integration": "통합"
       }
     },
     "/guide/": {
@@ -668,8 +704,7 @@
           },
           "attrs": {
             "aria-label": "주요 메뉴"
-          },
-          "inner_html": "\n      <a href=\"../docs/\" data-i18n=\"nav.docs\">문서</a>\n      <a class=\"nav__guide\" href=\"./\" aria-current=\"page\" data-i18n=\"nav.guide\">시작 가이드</a>\n      <div class=\"langswitch\" data-lang-switch>\n        <button class=\"langswitch__button pill\" type=\"button\" id=\"lang-button\" aria-haspopup=\"listbox\" aria-expanded=\"false\" aria-controls=\"lang-menu\" data-i18n-attr=\"aria-label:nav.lang\" aria-label=\"Change language\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2.6a9.4 9.4 0 1 0 0 18.8 9.4 9.4 0 0 0 0-18.8Zm0 1.7c1.28 0 2.62 1.9 3.2 4.85H8.8C9.38 6.2 10.72 4.3 12 4.3ZM6.9 9.15A13.9 13.9 0 0 1 7.2 12c0 .98.07 1.93.2 2.85H4.7A7.7 7.7 0 0 1 4.3 12c0-.98.14-1.93.4-2.85h2.2Zm1.75 0h6.7c.13.9.2 1.86.2 2.85s-.07 1.94-.2 2.85h-6.7A20 20 0 0 1 8.45 12c0-.99.07-1.95.2-2.85Zm8.45 0h2.2c.26.92.4 1.87.4 2.85s-.14 1.93-.4 2.85h-2.2c.13-.92.2-1.87.2-2.85s-.07-1.94-.2-2.85ZM8.8 16.55h6.4C14.62 19.5 13.28 21.4 12 21.4s-2.62-1.9-3.2-4.85Z\"/></svg><b data-lang-current>EN</b></button>\n        <ul class=\"langswitch__menu\" id=\"lang-menu\" role=\"listbox\" aria-labelledby=\"lang-button\" hidden>\n          <li role=\"option\" aria-selected=\"true\"><button type=\"button\" data-lang=\"en\">English<span>EN</span></button></li>\n          <li role=\"option\" aria-selected=\"false\"><button type=\"button\" data-lang=\"ko\">한국어<span>KO</span></button></li>\n          <li role=\"option\" aria-selected=\"false\"><button type=\"button\" data-lang=\"ja\">日本語<span>JA</span></button></li>\n          <li role=\"option\" aria-selected=\"false\"><button type=\"button\" data-lang=\"zh\">中文<span>ZH</span></button></li>\n        </ul>\n      </div>\n      <a class=\"pill\" href=\"https://discord.gg/SuwJxE84j\" aria-label=\"Discord: Oh-My-Hermes 커뮤니티\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z\"/></svg></a>\n      <a class=\"nav__icon\" href=\"https://github.com/rlaope/oh-my-hermes\" aria-label=\"GitHub에서 oh-my-hermes에 Star 주기\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z\"/></svg><b data-stars=\"5311\">5.3k</b></a>\n    "
+          }
         },
         {
           "selector": ".rail",
@@ -698,8 +733,7 @@
           },
           "attrs": {
             "aria-label": "dag-ulw 그래프: 코드 읽기와 재현을 동시에 진행한 뒤 수정하고 테스트를 작성합니다. 별도 단계가 목표를 확인하며, 실패하면 다시 수정합니다."
-          },
-          "inner_html": "\n  <defs>\n    <marker id=\"gArrV\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 0 10 5 0 10z\" fill=\"#a29bb0\"/></marker>\n    <marker id=\"gArrB\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 0 10 5 0 10z\" fill=\"#f4a462\"/></marker>\n  </defs>\n  <path class=\"g-par\" d=\"M12 32 V24 H322 V32\"/>\n  <text class=\"g-par__t\" x=\"167\" y=\"16\" text-anchor=\"middle\" data-i18n=\"guide.dag.same\">동시에</text>\n  <path class=\"e\" data-e=\"read-fix\" d=\"M83 122 C 83 162, 150 156, 160 192\" marker-end=\"url(#gArrV)\"/>\n  <path class=\"e\" data-e=\"repro-fix\" d=\"M251 122 C 251 162, 184 156, 174 192\" marker-end=\"url(#gArrV)\"/>\n  <path class=\"e\" data-e=\"fix-test\" d=\"M167 272 L 167 322\" marker-end=\"url(#gArrV)\"/>\n  <path class=\"e\" data-e=\"test-verify\" d=\"M167 402 L 167 452\" marker-end=\"url(#gArrV)\"/>\n  <path class=\"e e--back\" data-e=\"verify-fix\" d=\"M242 494 C 326 494, 326 234, 246 234\" marker-end=\"url(#gArrB)\"/>\n  <text class=\"g-back__t\" x=\"167\" y=\"566\" text-anchor=\"middle\" data-i18n=\"guide.dag.back\">확인이 실패하면 다시 고침</text>\n  <g class=\"n\" data-n=\"read\" transform=\"translate(8 46)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.read\">코드 읽기</text></g><g class=\"n\" data-n=\"repro\" transform=\"translate(176 46)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.repro\">재현하기</text></g><g class=\"n\" data-n=\"fix\" transform=\"translate(92 196)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.fix\">고치기</text></g><g class=\"n\" data-n=\"test\" transform=\"translate(92 326)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.test\">테스트 쓰기</text></g><g class=\"n verify\" data-n=\"verify\" transform=\"translate(92 456)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.verify\">목표 확인</text></g>\n"
+          }
         },
         {
           "selector": "[data-gvid=\"\"]",
@@ -708,8 +742,7 @@
           },
           "attrs": {
             "aria-label": "/dag-ulw를 실행하는 OMH TUI: 박스 그래프를 그린 뒤 각 lane이 해당 model로 실행되고 accepted로 끝납니다"
-          },
-          "inner_html": "\n        <source src=\"../assets/omh-dag-ulw-tui.webm\" type=\"video/webm\">\n        <source src=\"../assets/omh-dag-ulw-tui.mp4\" type=\"video/mp4\">\n      "
+          }
         },
         {
           "selector": "[src=\"../assets/omher-app-window.webp\"]",
@@ -718,8 +751,7 @@
           },
           "attrs": {
             "alt": "omher 데스크톱 앱: 봇 Kami의 작업 스레드 세 개 중 하나는 Claude Code로 실행 중이고, 하나는 사용자 응답을 기다리며, 하나는 완료됐습니다. 아래 TERMINALS에는 경로와 branch를 표시한 폴더가 있습니다. api-server의 Codex·Claude Code 분할 화면, oh-my-hermes에서 /dag-ulw 계획을 실행하는 OMH 세션, tern-web의 Claude Code가 보입니다. 가운데 Kami 채팅은 단계별 소요 시간과 함께 후속 질문에 답합니다."
-          },
-          "text": ""
+          }
         },
         {
           "selector": "[class=\"g-graph\"]",
@@ -728,8 +760,25 @@
           },
           "attrs": {
             "aria-label": "dag-ulw 그래프: 코드 읽기와 재현을 동시에 진행한 뒤 수정하고 테스트를 작성합니다. 별도 단계가 목표를 확인하며, 실패하면 다시 수정합니다."
+          }
+        },
+        {
+          "selector": ".nav [aria-label=\"Discord: Oh-My-Hermes Community\"]",
+          "expect": {
+            "text": ""
           },
-          "inner_html": "\n  <defs>\n    <linearGradient id=\"gEdge\" x1=\"0\" x2=\"1\"><stop offset=\"0\" stop-color=\"#d08cf2\"/><stop offset=\".5\" stop-color=\"#f27bb6\"/><stop offset=\"1\" stop-color=\"#f4a462\"/></linearGradient>\n    <marker id=\"gArr\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 0 10 5 0 10z\" fill=\"#a29bb0\"/></marker>\n    <marker id=\"gArrBack\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 0 10 5 0 10z\" fill=\"#f4a462\"/></marker>\n  </defs>\n  <path class=\"g-par\" d=\"M44 30 H36 V254 H44\"/>\n  <text class=\"g-par__t\" x=\"30\" y=\"146\" text-anchor=\"end\" data-i18n=\"guide.dag.same\">동시에</text>\n  <path class=\"e\" data-e=\"read-fix\" d=\"M202 68 C 238 68, 236 142, 268 142\" marker-end=\"url(#gArr)\"/>\n  <path class=\"e\" data-e=\"repro-fix\" d=\"M202 216 C 238 216, 236 142, 268 142\" marker-end=\"url(#gArr)\"/>\n  <path class=\"e\" data-e=\"fix-test\" d=\"M410 142 L 446 142\" marker-end=\"url(#gArr)\"/>\n  <path class=\"e\" data-e=\"test-verify\" d=\"M598 142 L 634 142\" marker-end=\"url(#gArr)\"/>\n  <path class=\"e e--back\" data-e=\"verify-fix\" d=\"M711 182 C 711 300, 340 300, 340 184\" marker-end=\"url(#gArrBack)\"/>\n  <text class=\"g-back__t\" x=\"525\" y=\"300\" text-anchor=\"middle\" data-i18n=\"guide.dag.back\">확인이 실패하면 다시 고침</text>\n  <g class=\"n\" data-n=\"read\" transform=\"translate(52 26)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.read\">코드 읽기</text></g><g class=\"n\" data-n=\"repro\" transform=\"translate(52 182)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.repro\">재현하기</text></g><g class=\"n\" data-n=\"fix\" transform=\"translate(270 104)\"><rect width=\"140\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.fix\">고치기</text></g><g class=\"n\" data-n=\"test\" transform=\"translate(448 104)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.test\">테스트 쓰기</text></g><g class=\"n verify\" data-n=\"verify\" transform=\"translate(636 104)\"><rect width=\"150\" height=\"76\" rx=\"14\"/><circle cx=\"20\" cy=\"24\" r=\"5.5\"/><text class=\"st\" x=\"34\" y=\"28.5\" data-i18n=\"guide.dag.wait\">대기</text><text x=\"18\" y=\"58\" data-i18n=\"guide.dag.n.verify\">목표 확인</text></g>\n"
+          "attrs": {
+            "aria-label": "Discord: Oh-My-Hermes 커뮤니티"
+          }
+        },
+        {
+          "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
+          "expect": {
+            "text": "5.3k"
+          },
+          "attrs": {
+            "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
+          }
         }
       ],
       "faq": []

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ja" data-static-locale="ja" data-locale-page="/docs/tui/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+    
+  <title>OMH ターミナル UI｜セッション・グラフ操作・復旧</title><link rel="canonical" href="https://omher.app/ja/docs/tui/"><meta property="og:title" content="OMH ターミナル UI｜セッション・グラフ操作・復旧"><meta name="twitter:title" content="OMH ターミナル UI｜セッション・グラフ操作・復旧"><meta name="description" content="OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。"><meta property="og:description" content="OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。"><meta name="twitter:description" content="OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/tui/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/tui/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/tui/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/tui/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/tui/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/tui/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/tui/","mainEntity":[{"@type":"Question","name":"Esc は dag-ulw のすべての子を停止しますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。停止キーとして使う場合、Esc が止めるのは親のターンだけで、実行中の子は続行する場合があります。その実行を止めるには、確認付きの実行一時停止操作を使ってください。"}},{"@type":"Question","name":"ゲートウェイの復旧時に、失われたターンは自動で再送されますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。復旧によりセッションを再開できても、失われた実行中のターンは自動で再送されません。明示的に再試行する前に、履歴と影響を確認してください。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"ターミナル UI","item":"https://omher.app/ja/docs/tui/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/ja/docs/tui/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ja/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/ja/guide/">スタートガイド</a>
+        <a href="/ja/features/">機能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">アーキテクチャ<span class="locale-fallback"> (英語の資料)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="言語を選択"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">日本語</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/tui/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/tui/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/tui/" aria-current="page">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/tui/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/ja/docs/tui/#start">概要</a>
+<a href="/ja/docs/tui/#launch">セッションを開く・再開する</a>
+<a href="/ja/docs/tui/#surfaces">エージェントエンジン・ターミナル UI・デスクトップアプリの違い</a>
+<a href="/ja/docs/tui/#controls">セッションとグラフの操作</a>
+<a href="/ja/docs/tui/#stop">Esc が止めるのは親のターンだけです</a>
+<a href="/ja/docs/tui/#recovery">ゲートウェイ切断とプラットフォームの制約</a>
+<a href="/ja/docs/tui/#faq">よくある質問</a>
+<a href="/ja/docs/tui/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">ターミナル UI</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH ターミナル UI：Hermes のセッション・グラフ操作・復旧</h1><p>OMH のターミナル UI は、Hermes 経由で起動するターミナルのフロントエンドです。セッション、グラフの実行、操作を表示し、モデル呼び出し・ツール実行・承認は Hermes が引き続き管理します。デスクトップアプリに切り替えずに、リポジトリのセッションを再開し、実行中のタスクグラフを確認するために使います。各操作が送る内容は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">ターミナル UI の境界契約（英語）</a>で厳密に定義されています。状態が表示されているだけでは、作業完了の独立した証拠にはなりません。</p></header>
+<section class="docs-section" id="launch"><h2>セッションを開く・再開する</h2>
+<pre><code>omh
+omh --resume
+omh --resume &lt;session-id&gt;
+omh --continue
+omh -p &lt;profile&gt;</code></pre>
+<p>引数なしの <code>omh</code> は、<code>HERMES_TUI_DIR</code> を使って Hermes のランチャーから OMH フロントエンドを選択します。プロファイル、作業ディレクトリ、セッションの所有は、引き続き Hermes が解決します。ID なしの resume はセッション選択画面を開き、ID を明示するとそのセッションを再度開きます。continue は最新のセッションを選びます。すべての会話がデフォルトホームに属すると考えず、名前付きプロファイルのフラグで、そのボット自身のホームを開いてください。</p>
+<p>これらのコマンドは CLI の契約を示すもので、このページのために実際のエージェントを実行した記録ではありません。フロントエンドが起動できない場合、起動経路が Hermes のターミナルにフォールバックすることがあります。それは OMH フロントエンドが有効である証拠ではありません。</p>
+</section><section class="docs-section" id="surfaces"><h2>エージェントエンジン・ターミナル UI・デスクトップアプリの違い</h2>
+<p>Hermes Agent が、モデル呼び出し、ツール、セッション状態、承認処理というエンジン部分を管理します。OMH のターミナル UI は端末のインターフェースを描画し、対応するリクエストを中継します。<a href="/desktop/download/" lang="en" hreflang="en">omher デスクトップ<span class="locale-fallback"> (英語の資料)</span></a>は、ボットとスレッド用の GUI です。別のフロントエンドを選んでも、Hermes が OMH 独自のモデル実行エンジンに置き換わるわけではありません。</p>
+<p>アダプターは、Hermes のネイティブ共有ゲートウェイ API があれば、それを通じて接続します。対応 API のないホストでは、Hermes の stdio ゲートウェイエントリーを使います。選択はエラー文字列からの推測ではなく、利用可能なホスト API に基づきます。接続に成功しても、すべてのホストリビジョンや端末がすべての操作をサポートするという約束にはなりません。</p>
+<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="dag-ulw のタスクグラフとレーンの状態を示す、既存の OMH ターミナルデモの一場面"><figcaption>サイトで使われている既存のターミナルデモの一場面を再利用しています。インターフェースの説明用であり、ライブ実行やプラットフォーム認証ではありません。</figcaption></figure>
+</section><section class="docs-section" id="controls"><h2>セッションとグラフの操作</h2>
+<p><code>/sessions</code> を開くと、アクセスを許可された会話を確認できます。選択画面では、再開可能なセッションと履歴閲覧のみの行を区別します。名前の変更や削除には明示的な操作が必要です。セッション一覧を閲覧しても、過去のプロンプトは実行されません。承認の選択はフロントエンドが自動で判断せず、Hermes に中継します。</p>
+<p>エージェント一覧と実行ツリーには、対象を指定した操作があります。選択中の子で <code>x</code> を 2 回押して確認すると、中断を要求します。<code>s</code> は、明示的に入力した方向修正のテキストを送ります。実行の最上位行で <code>x</code> を確認すると、一時停止を記録し、その実行の子と親のターンを中断するよう Hermes に要求します。無関係なエージェントを取り消したり、セッションを閉じたりはしません。</p>
+<p>一時停止した実行で <code>r</code> を押すと、停止したノードだけを新しい試行として開き直し、続行プロンプトを送ります。実行中のターンがあれば、その後ろにキューイングされます。応答確認の件数は、すべての子がすでに停止した証拠ではありません。グラフの依存関係と検証については、<a href="/ja/docs/dag-ulw/">dag-ulw によるグラフエンジニアリング</a>を参照してください。</p>
+</section><section class="docs-section" id="stop"><h2>Esc が止めるのは親のターンだけです</h2>
+<p>Esc が停止キーとして動作するとき、中断を要求するのは親のターンだけです。すでに実行中の dag-ulw の子は続行する場合があります。残っている子についての通知を読み、実行ツリーを確認し、実行全体を一時停止したい場合は確認付きの一時停止操作を使ってください。親の停止表示を、すべての取り消しを受け付けた証拠と解釈しないでください。</p>
+<p>キーの意味は状況によって変わります。Esc は選択画面を閉じたり、Vim の INSERT モードから NORMAL モードに移ったりする場合があり、常にターンを止めるわけではありません。対象を指定した中断や一時停止は、すでに発生したファイル変更、メッセージ送信、その他の外部への影響をロールバックしません。再試行や再開の前に、それらの影響を確認してください。</p>
+</section><section class="docs-section" id="recovery"><h2>ゲートウェイ切断とプラットフォームの制約</h2>
+<p>復旧対象となる失敗したゲートウェイの子では、上限付きの再試行範囲で接続を再起動し、開いていたセッションを再開できる場合があります。未回答の質問は回答なしで閉じられ、実行中のターンは失われたと報告されます。復旧処理は、その失われたターンを自動で再送しません。応答確認が不確かでも何も起きなかったとは言えないため、明示的に再送信する前に、履歴と外部への影響を確認してください。</p>
+<p>復旧を続けられない場合は、正しいプロファイルと resume コマンドで開き直します。ゲートウェイに古いプラグインコードが残っている場合は、<a href="/ja/docs/plugin/">プラグインの診断</a>を参照してください。Windows コンソールの経路に関する文書やソーステストだけでは、各プラットフォームの実コンソール動作を観測した証拠にはなりません。このガイドも、その保証はしません。</p>
+</section><section class="docs-section" id="faq"><h2>よくある質問</h2>
+<h3>Esc は dag-ulw のすべての子を停止しますか？</h3><p>いいえ。停止キーとして使う場合、Esc が止めるのは親のターンだけで、実行中の子は続行する場合があります。その実行を止めるには、確認付きの実行一時停止操作を使ってください。</p>
+<h3>ゲートウェイの復旧時に、失われたターンは自動で再送されますか？</h3><p>いいえ。復旧によりセッションを再開できても、失われた実行中のターンは自動で再送されません。明示的に再試行する前に、履歴と影響を確認してください。</p>
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">通信・操作・中断・復旧（英語）</a> <code>docs/OMH-TUI-BOUNDARY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/launch.py">Hermes ランチャーとフロントエンド環境（英語）</a> <code>src/tui/launch.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/attach/gateway_attach.py">ネイティブゲートウェイへの接続と stdio フォールバック（英語）</a> <code>src/tui/attach/gateway_attach.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/app.py">停止キーの実装（英語）</a> <code>src/tui/app.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">プロファイルと再開コマンドのリファレンス（英語）</a> <code>docs/INSTALLATION.md</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>実装に基づく OMH 機能ガイド。</span><a href="/ja/features/">機能を比較</a><a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a></footer>
+  </body>
+</html>

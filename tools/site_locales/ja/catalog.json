@@ -637,13 +637,12 @@
           "expect": {
             "text": ""
           },
-          "text": "",
           "attrs": {
             "alt": "omher：Kami がリリース日の依頼を自分の名前の下に 3 スレッドへ分けています。一つは Claude Code と作業中、一つはユーザー待ち、一つは完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の左右分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッションが、それぞれの CLI ロゴとともに表示されます。上部には Tasks があります。"
           }
         },
         {
-          "selector": "[aria-label=\"Soft 3D characters in the style of omher&#x27;s bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
+          "selector": "[aria-label=\"Soft 3D characters in the style of omher's bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
           "expect": {
             "text": ""
           },
@@ -665,7 +664,6 @@
           "expect": {
             "text": ""
           },
-          "text": "",
           "attrs": {
             "alt": "Oh My Hermes のロゴ：Kami"
           }
@@ -780,9 +778,7 @@
         "3D sim viewer": "3D シミュレーションビューアー",
         "Gait controller": "歩行コントローラー",
         "Sim UI": "シミュレーション UI",
-        "Integration": "統合",
-        "next model": "次のモデル",
-        "Layer ${LY} of 4": "全 4 階層の ${LY} 階層目"
+        "Integration": "統合"
       }
     },
     "/guide/": {
@@ -899,7 +895,6 @@
           "expect": {
             "text": ""
           },
-          "text": "",
           "attrs": {
             "alt": "omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"
           }

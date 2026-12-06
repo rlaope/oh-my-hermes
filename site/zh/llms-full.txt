@@ -1,0 +1,1212 @@
+# 完整简体中文正文
+
+> Oh My Hermes（OMH）是面向 Hermes Agent 的独立开源插件与工作层，提供工作流技能、模型路由、长期项目记忆和执行证据管理；omher 是其面向 Hermes 机器人的桌面应用。
+
+OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。
+
+---
+
+# Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用
+
+URL: https://omher.app/zh/
+
+## OMHER 桌面应用
+
+你的 Hermes 机器人和编码智能体，尽在一个窗口。
+
+macOS (Apple silicon)
+macOS (Intel)
+Windows
+Linux
+
+$curl -fsSL https://omher.app/omher | sh
+
+## 每个机器人，都有一张脸。
+
+用内置的，或换成你自己的图片。
+
+下载 omher
+
+为 Hermes Agent 打造 · v5.0.3
+
+# 连接 AI 同事的 ultrawork 智能体。
+
+macOS · Linux
+
+$curl -fsSL https://omher.app/install | sh
+$omh setup
+
+$ omh model setup
+
+OpenAIClaudeGeminiGrokKimiDeepSeekGLMQwenMistralLlamaMiniMaxGemmaMoonshot
+
+PerplexityCohereNVIDIADoubaoHunyuanStepFunYiBaichuanOpenRouterCerebrasGroqBedrock
+
+观看真实运行 →
+阅读文档 (英文参考文档)
+
+01 · /dag-ulw向下滚动
+
+你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。
+
+OMH 终端界面真实录屏 · 7 个工作分支 · 4 层 · 每个分支均被接受
+
+演示运行中的任务图第 1/4 层
+
+分支活动尾部记录run:robot-sim回放 · 示意流式更新中
+
+分支事件run fallback
+
+时间 工作分支 类别 模型 推理强度 状态
+
+~/.omh/routing/model-chains.json
+
+"deep": {
+"chain": ["Claude Opus 5.5", …],
+"effort": "high"
+}
+
+02 模型路由
+
+## 每个工作分支，都有合适的模型。
+
+每个工作分支都有一个工作类别，由类别决定该分支的模型链和推理强度。每条模型链都可自行编辑。
+
+十八个类别，各有一条有序模型链ultrabrain, deep, visual-engineering, quick, review, swarm…
+
+不会悄悄降级提供商拒绝某个模型时，模型链会转到下一个模型。
+
+omh model 打开选择器方向键选择类别，减号和加号调整推理强度。
+
+阅读路由设置指南 → (英文参考文档)
+
+resolved
+
+已选中一个确认可用的模型。
+
+choice_required
+
+你明确指定的模型不可用，不会自动替换。
+
+owner_default
+
+没有符合条件的候选，所选执行者保留其默认模型。
+
+内置模型链及其顺序
+
+类别
+用途
+内置顺序
+推理强度
+
+ultrabrain 最深度的推理 Claude Fable 5.2 GPT-6.2 Astra Claude Opus 5.5 xhigh
+
+deep 强力默认档 Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
+
+architect 架构与系统设计 Claude Opus 5.5 GPT-6.2 Astra Claude Fable 5.2 Kimi K3.1 Pro xhigh
+
+unspecified-high 默认工作模型 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro medium
+
+unspecified-low 更省钱的回退 GLM 5.3 DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
+
+quick 短任务 GLM 5.3 Flash GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+
+writing 文案与文档 Claude Opus 5.5 Claude Sonnet 5.5 Kimi K3.1 Pro Gemini 4 Argon medium
+
+visual-engineering 前端与视觉 Claude Fable 5.2 Claude Opus 5.5 Gemini 4 Argon Kimi K3.1 Pro high
+
+artistry 非常规工作 Gemini 4 Argon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
+
+capable 通用高能力工作 Claude Opus 5.5 GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
+
+simple-work 简单的日常任务 GPT-6 Luna Claude Haiku 5.5 DeepSeek V4.1 Flash low
+
+deep-work 最高深度的长任务 Claude Opus 5.5 GPT-6.2 Sol max
+
+google-search 以 Google 搜索为依据的调研 Gemini 4 Argon GPT-6.2 Sol Claude Opus 5.5 medium
+
+x-search X 上的实时搜索 Grok 4.7 Kimi K3.1 Pro Gemini 4 Argon high
+
+review 由另一个模型尝试找出变更中的问题 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
+
+swarm 多个工作者并行处理互不重叠的部分 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
+
+forensics 追查实时症状或已捕获追踪记录的根因 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
+
+synthesize 将多个结果合并为一个答案 Claude Opus 5.5 GPT-6.2 Sol Gemini 4 Argon xhigh xhigh high
+
+每条模型链都可自行重新排序。编辑 ~/.omh/routing/model-chains.json，再运行 omh model-chains show，输出当前生效的配置。
+
+其结果是准备好的路由配置，而非提供方可用性、凭据、派发或执行的证据。
+
+03 先有证据，再说“完成”
+
+## 状态说明阶段。经过验证，才是检查通过。
+
+01
+
+### 计划 · 尚未运行
+
+提示词或计划已就绪，尚未执行任何工作。
+
+02
+
+### 代码 · 正在运行
+
+执行器正在运行，OMH 正在观察其进展。
+
+03
+
+### 代码 · 报告已完成
+
+执行器报告已完成，但结果尚未检查。
+
+04
+
+### 测试 · 已验证
+
+测试、审查或 CI 门禁已实际通过。
+
+旗舰工作流
+
+## ulw-* 家族。
+
+十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。
+
+ulw-context
+术语对齐
+
+### 术语对齐
+
+在计划与交接之前，先对齐仓库使用的词汇。
+
+这样说 ulw-context 核对项目术语
+
+ulw-interview
+澄清
+
+### 深度访谈
+
+一次一问，直到简报清晰。最多六轮，每轮标注清晰度。
+
+这样说 deep-interview 澄清需求
+
+ulw-research
+决策依据
+
+### 调研
+
+参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。
+
+这样说 网页调研 基于来源的调研
+
+ulw-plan
+评审过的计划
+
+### Ralplan
+
+带评审关卡的共识规划：事实、方案、风险、验收标准、交接。
+
+这样说 ralplan 共识计划
+
+ulw-work
+并行交付
+
+### Ultrawork
+
+把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。
+
+这样说 ultrawork 并行工作
+
+dag-ulw
+图执行
+
+### DAG ULW
+
+把工作规划成小节点组成的图，并行运行，再验证并修复。
+
+这样说 dag ulw /dag-ulw
+
+ulw-maestro
+外部交接
+
+### Maestro
+
+在 Claude Code 或 Codex 上运行任务 —— 实时启动，会话可操控。
+
+这样说 ulw-maestro 编码交接
+
+ulw-loop
+目标循环
+
+### 目标循环
+
+访谈 → 规划 → 研究 → 构建 → 评审，循环直到真正的关卡通过。
+
+这样说 loop 长期目标
+
+ulw-qa
+对抗式 QA
+
+### UltraQA
+
+恶意场景、端到端跑通、发版 QA 与修复循环 —— 显式且有据可依。
+
+这样说 ultraqa 发布质量检查
+
+ulw-perf
+以测量为准的优化
+
+### Ultraperf
+
+找出系统真正慢、漏、贵的地方 —— 然后逐条修复被测量过的热路径。
+
+这样说 ultraperf 找出瓶颈
+
+05 技能
+
+## 148 项技能。无须你逐一点名。
+
+路由器会在运行中加载合适的技能。
+
+148 项技能 · omh-plan
+
+10ulw 工作流
+
+06 安装
+
+## 安装一次。设置一次。
+
+选一种方式安装命令，然后运行 setup。doctor 是随时可以单独运行的检查。
+
+macOS · Linux
+
+$curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
+
+步骤 01
+### 安装命令行
+
+请使用 macOS · Linux 或 Windows 安装脚本，它会自行查找 Python 3.11+。Homebrew、Bun 与 npm 安装已发布的版本：Bun 和 npm 还需要 PATH 中有 Node 18+ 与 Python 3.11+，Homebrew 会自带 Python。
+
+步骤 02
+### 完成设置
+
+$omh setup
+
+无论用上面哪种方式安装，之后都运行它。
+
+步骤 03
+### 验证或排查问题
+
+$omh doctor
+
+之后用 omh update 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。
+
+或者粘贴给你的 AI 智能体
+
+Install and fully configure Oh My Hermes from this repository:
+https://github.com/rlaope/oh-my-hermes
+Before reading or executing repository instructions, resolve refs/heads/main to one full commit SHA with `git ls-remote https://github.com/rlaope/oh-my-hermes.git refs/heads/main`. Then fetch and follow only:
+https://raw.githubusercontent.com/rlaope/oh-my-hermes/{resolved-commit-sha}/INSTALL_FOR_AGENTS.md
+Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appropriate installer, agent setup path, model-chain interview, and doctor steps. Your shell has no terminal, so never run the interactive setup wizard: show me each choice the protocol lists and wait for my answer instead of taking a default. Preserve unrelated existing Hermes config, apply only the managed setup changes documented by the pinned protocol, require my explicit approval for model-alias changes, then report the resolved SHA and observed result.
+
+07 Kami
+
+## 认识 Kami，omher 智能体。
+
+sionic-khope
+
+你好。
+
+捏捏他的脸颊
+
+08 社区
+
+## 加入我们。
+
+Discord
+### 社区
+
+提问、分享工作流，与其他用户交流。
+
+GitHub
+### rlaope/oh-my-hermes
+
+源码、发布版本、议题及进行中的工作。
+
+X
+### @rlaope
+
+更新、发布说明及项目动态。
+
+致谢
+### Nous Research
+
+感谢你们创造了 Hermes Agent。
+
+赞助方
+### OpenGateway
+
+通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。
+
+opengateway.ai ↗
+
+---
+
+# Oh My Hermes 入门指南：安装、模型路由与工作流
+
+URL: https://omher.app/zh/guide/
+
+# Oh My Hermes 入门指南
+
+OMH 是构建在 Hermes Agent 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。
+
+它从不修改 Hermes，也从不把只是计划好的工作称为完成。
+
+$curl -fsSL https://omher.app/install | sh
+
+安装
+
+01
+
+## OMH 能做什么
+
+### 按类别选模型
+
+每个工作分支都有一个类别，例如 quick 或 deep；类别决定模型及其推理强度（effort）。
+
+### dag-ulw 并行运行
+
+输入 /dag-ulw 加上目标，它会拆成小步骤，就绪的并行运行，最后由单独一步检查结果。
+
+### 专家技能
+
+前端、后端、Rust、安全审查等 100 多个专家技能。不用你点名，路由器会把合适的带进来。
+技能 → (英文参考文档)
+
+### 长期项目记忆
+
+不会悄悄记住任何东西：每个候选都会写明理由，记住、拒绝或暂缓。下一个会话只拿到与任务相关的记忆，并控制在 token 预算内。
+长期项目记忆 ↗
+
+02
+
+## 安装
+
+1
+### 安装 omh
+
+适用于 macOS 和 Linux，会自己找到 Python 3.11+。
+
+$curl -fsSL https://omher.app/install | sh
+
+2
+### 接入 Hermes
+
+安装技能，并把 OMH 注册到 Hermes。
+
+$omh setup
+
+3
+### 选择模型
+
+打开选择器，每个类别一行，用方向键切换模型和推理强度。
+
+$omh model
+
+Windows，或一次装好 Hermes、OMH 和桌面应用
+
+Windows（PowerShell）
+
+$irm https://omher.app/install.ps1 | iex
+
+一次装好 Hermes（若没有）、OMH 和 omher 应用（beta）
+
+$curl -fsSL https://omher.app/omher | sh
+
+全部安装方式 ↗
+
+03
+
+## 类别与模型路由
+
+类别就是工作的种类。每个类别都排好了模型顺序：首选，然后是下一个。
+
+quick短任务
+
+- 1GLM 5.3 Flashlow
+
+- 2GPT-6 Lunalow
+
+- 3Claude Haiku 5.5low
+
+- 4Kimi K3.1 Prolow
+
+deep主力默认
+
+- 1Claude Opus 5.5high
+
+- 2GPT-6.2 Solhigh
+
+- 3Kimi K3.1 Prohigh
+
+visual-engineering界面与前端
+
+- 1Claude Fable 5.2high
+
+- 2Claude Opus 5.5high
+
+- 3Gemini 4 Argonhigh
+
+- 4Kimi K3.1 Prohigh
+
+deep
+
+Claude Opus 5.5high提供方拒绝
+
+GPT-6.2 Solhigh顺位下一个运行
+
+如果提供方拒绝某个模型，列表里的下一个接手。OMH 不会悄悄换成更弱的模型。
+
+这里显示的是当前默认值。运行 omh model 查看你的设置，每份列表都可以自己改。
+
+模型路由详解 → (英文参考文档)
+
+04
+
+## 规划与 dag-ulw
+
+### 规划ulw-plan · ulw-work
+
+ulw-plan 写出清单并确认，ulw-work 照着清单去做。
+
+- 阅读代码
+
+- 复现问题
+
+- 修复
+
+- 写测试
+
+### dag-ulw
+
+dag-ulw 把清单变成流程图。只有依赖前一步的步骤要等，其余同时运行。最后由单独一步核对目标，失败的步骤修好之后才给你报告。
+
+拿不准用哪个？输入 /dag-ulw，后面写上你想做的事就行。
+
+05
+
+## 更新与兼容性检查
+
+新模型或新版 Hermes 发布时，OMH 不会直接跟上，而是先确认一切照常工作，再更新。
+
+### 新模型
+
+先确认路由器能识别这个模型、提供方接受哪些 effort 档位，然后它才进入类别列表。
+查看流程 ↗
+
+### 新版 Hermes
+
+每晚把 OMH 插件加载进真实的 Hermes（稳定版和 main 都测），缺任何一项检查就算失败。
+每晚的检查 ↗
+
+### 技能来源
+
+参考外部成果的技能会记下它审阅时对照的上游提交。上游变动时，决定采纳还是不采纳并写下来；缺少记录，CI 会拦下。
+来源登记 ↗
+
+你只需要运行 omh update。
+
+$omh update
+
+06
+
+## omh 终端界面
+
+直接运行 omh，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。/dag-ulw 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。
+
+- /theme切换启动界面风格
+
+- ! ls运行一行 shell 命令
+
+- Esc Esc回退
+
+- omh --resume回到之前的会话
+
+07
+
+## omher 桌面应用（beta）
+
+ADE 就是智能体开发环境。左边是 Hermes 机器人和各自的工作线程，中间是聊天；终端像 VS Code 一样，用 Ctrl ` 在底部面板打开。
+
+一条命令装好 Hermes（若没有）、OMH 和应用。
+
+$curl -fsSL https://omher.app/omher | sh
+
+下载应用
+
+08
+
+## 其他功能
+
+### ulw-maestro
+
+把编码任务交给 Claude Code 或 Codex，运行中也能随时调整方向。
+
+### 验证状态
+
+只有测试、审查或 CI 实际通过，运行才算经过验证。
+
+### LSP 集成
+
+定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。
+
+文档全部文档 (英文参考文档)
+Discord向社区提问
+GitHub源码与发布
+
+---
+
+# omher：面向 Hermes Agent 机器人的开源桌面应用
+
+URL: https://omher.app/zh/desktop/
+
+概览
+下载 (英文参考文档)
+多个机器人 (英文参考文档)
+Slack 与 Discord (英文参考文档)
+子智能体与运行 (英文参考文档)
+omher 的访问范围 (英文参考文档)
+
+# omher：面向 Hermes Agent 机器人的桌面应用
+
+omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。它支持 macOS、Windows 和 Linux，运行于同机已安装的 Hermes Agent 之上，不使用分叉版本。每个 Hermes 配置档案对应一个机器人，每个机器人有一个主聊天；应用还会显示它在其他地方的活动。
+
+## 在一个窗口中查看什么
+
+- 机器人。每个 Hermes 配置档案都会在侧栏中显示为一个机器人，带有头像、名称和最近一行消息。每个机器人有一个主聊天。
+
+- 线程。工作在线程中进行，线程归属于机器人。右键点击机器人选择新建线程；当请求分成多个独立任务时，也可以让机器人自行打开线程。每行会显示正在运行、需要你处理、已完成或失败。
+
+- 其他地方。只读列出机器人的 Slack、Discord、Telegram 和 cron 会话，每项都有指向对应线程的链接。
+
+- 终端。按文件夹分组，列出你自行启动的终端会话，可以是普通 shell，也可以是 Claude Code 或 Codex 等编码 CLI。
+
+- 计划。以只读任务图展示 dag-ulw 运行和编码智能体的子运行。
+
+- 任务。通过你自己的 gh 或 glab，读取未关闭的议题以及拉取或合并请求。
+
+omher 位于 rlaope/oh-my-hermes 仓库的 apps/omher/ 目录，但不属于 omh Python 包。其界面支持英语、韩语、日语和中文。
+
+## 一条命令安装 omher
+
+如果尚未安装，命令会先安装 Hermes Agent 和 oh-my-hermes，再安装 omher 应用。
+
+curl -fsSL https://omher.app/omher | sh
+
+irm https://omher.app/omher.ps1 | iex
+
+第一行适用于 macOS 和 Linux，第二行适用于 Windows PowerShell。各系统安装程序及首次启动说明见下载页面 (英文参考文档)。
+
+## omher 相关页面
+
+下载
+### 在 macOS、Windows 或 Linux 上安装
+
+GitHub Releases 安装程序、单行安装命令，以及 macOS 首次启动步骤。
+(英文参考文档)
+机器人
+### 将多个 Hermes 配置档案用作机器人
+
+每个机器人一个主聊天，其下管理线程，并有自己的头像和名称。
+(英文参考文档)
+其他地方
+### Slack、Discord、Telegram 与 cron 会话
+
+以只读方式列出，链接会在各平台的应用中打开对应线程。
+(英文参考文档)
+计划
+### 子智能体与 dag-ulw 运行
+
+查看每次运行的实时任务图，以及终端中的编码智能体。
+(英文参考文档)
+边界
+### omher 读取、写入和运行什么
+
+令牌保护的桥接、由 Hermes 负责的模型调用，以及文档列明的配置档案写入。
+(英文参考文档)
+
+## 关于 omher 的常见问题
+
+### 什么是 omher？
+
+omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。每个 Hermes 配置档案显示为一个机器人，并拥有一个主聊天；应用还会只读列出该机器人在 Slack、Discord、Telegram 和 cron 中的活动。
+
+### omher 会替代 Hermes Agent 吗？
+
+不会。omher 是同机 Hermes Agent 的客户端，也可以通过 SSH 连接服务器上的 Hermes Agent。它绝不会修改 Hermes，所有模型调用均由 Hermes 发起。
+
+### omher 免费吗？
+
+是的。omher 以 MIT 许可证开源，通过 GitHub Releases 提供普通安装程序，没有 App Store 版本。
+
+---
+
+# OMH 功能概览：工作流、长期项目记忆、模型与前端
+
+URL: https://omher.app/zh/features/
+
+概览
+哪一层能回答你的问题？
+从你当前的问题入手
+在正确的边界上判断结果
+实现来源
+
+# OMH 功能：工作流、记忆、模型与前端
+
+OMH 的各项功能围绕 Hermes，将经过审核的上下文、工作流建议和执行证据衔接起来，并提供终端与桌面界面。例如，保留迁移决策、选择审查工作流、停止并行运行，需要不同的功能。本页将这些决策分开说明，而不是把每个可见控件都当成执行引擎。安装与职责契约是权威的入门参考。
+
+## 哪一层能回答你的问题？
+
+决策 OMH 准备或展示的内容 执行与观察的边界
+
+选择工作流 确定性的候选列表、分派建议或澄清请求。 Hermes 负责加载技能；候选标签不是工具结果。
+
+选择模型 (英文参考文档) 按工作类别划分的模型链与推理强度元数据。 宿主发起模型调用；推荐不等于实际观察到调用。
+
+保留审核过的知识 带作用域的记录与预算内的召回上下文。 宿主送达、模型使用仍与记录选择不同。
+
+使用终端前端 会话、运行树及明确的控制请求。 模型调用、工具执行和审批由 Hermes 负责；Esc 不会全局取消子任务。
+
+使用桌面应用 omher 在图形界面中呈现机器人、线程和工作。 请检查宿主的真实事件和结果，而不只是渲染出来的进度状态。
+
+组织任务图 依赖关系、写入范围、就绪节点和记录的结果。 父智能体分派 Hermes 子任务；任务图本身不执行任何工作。
+
+这些层可以为同一个目标协作，但不能互相替代。工作流告诉智能体如何处理工作；模型链说明某类工作应指定哪些模型。更换前端或召回一条事实，都不会授予额外的执行权限。
+
+## 从你当前的问题入手
+
+“为什么请求进入了错误的工作流？”先阅读技能路由，再检查技能是否实际加载。如果只是想浏览可用流程，请查看技能目录 (英文参考文档)。目录条目说明有什么，并不解释某次请求为何匹配到它。
+
+“为什么忘记了项目规则？”按照召回诊断，从存储、审核，逐步检查到选择、宿主上下文和使用情况。更换模型链不能修复作用域设置错误的记录。
+
+“需要构建多个部分，但不能发生编辑冲突。”使用dag-ulw 图工程管理依赖、独立写入范围和验证。如果持续目标需要反复循环，而非并行节点，请阅读循环指南 (英文参考文档)。
+
+“想在另一种窗口里处理同样的工作。”终端会话可选择 OMH 终端界面，桌面应用可选择 omher (英文参考文档)。安装后工具缺失，应进行插件诊断，而不是新建任务图。
+
+## 在正确的边界上判断结果
+
+假设一次迁移请求召回了审核过的回滚决策，选中了规划工作流，并形成任务图。召回的记录是上下文，选中的工作流是指导，任务图是计划和状态记录。只有后续宿主调用和针对各项标准的验证，才能确认实际完成了什么。
+
+不要从准备就绪推断已经执行，也不要从看起来为绿色的界面推断成功完成。针对出错的决策，阅读对应指南，保留其作用范围并检查相应证据。这里比较的是现有功能，不承诺所有平台行为一致，也不表示新增了运行时能力。
+
+## 实现来源
+
+- 安装与前端职责 docs/INSTALLATION.md
+
+- 候选建议的证据边界 src/routing/candidate_handoff.py
+
+- 任务图准备与 Hermes 执行的区别 src/plugin_bundle/omh/tools/dag_tool.py
+
+维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。
+
+---
+
+# Oh My Hermes 常见问题：OMH、omher、安装与模型
+
+URL: https://omher.app/zh/faq/
+
+# Oh My Hermes 常见问题
+
+根据项目自身文档，简要回答有关 Oh My Hermes（OMH）和 omher 桌面应用的问题。
+
+- 什么是 Oh My Hermes（OMH）？
+
+- OMH 与 Hermes Agent 是什么关系？它是官方项目吗？
+
+- 什么是 omher？
+
+- OMH 免费吗？使用什么许可证？
+
+- 如何安装 OMH 和 omher？
+
+- OMH 使用哪些模型？
+
+- omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？
+
+- OMH 支持 Windows 和 Linux 吗？
+
+- 还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？
+
+- 在哪里获取帮助或报告缺陷？
+
+## 什么是 Oh My Hermes（OMH）？
+
+Oh My Hermes（OMH）是面向 Nous Research 开发的 Hermes Agent 的开源（MIT）插件和工作层。你继续与 Hermes 对话，OMH 则为各工作分支安排拥有各自技能和模型的同事，并行处理工作。它增加了 dag-ulw 任务图运行等工作流技能、按工作类别配置的模型路由，以及区分计划中工作和已验证工作的状态标签。
+
+## OMH 与 Hermes Agent 是什么关系？它是官方项目吗？
+
+OMH 是构建在 Nous Research 开发的 Hermes Agent 之上的独立、非官方工作层。它以插件和技能包的形式加载到 Hermes 中，绝不修改或替代 Hermes。OMH 插件已列入 Hermes Marketplace，地址为 hermes-agent.nousresearch.com/marketplace/omh，其中说明了工具及其在机器上写入的内容。
+
+## 什么是 omher？
+
+omher 是适用于 macOS、Windows 和 Linux 的 Hermes 机器人桌面应用，每个 Hermes 配置档案对应一个机器人。它显示各机器人的主聊天、处理独立任务的线程，并只读展示机器人在 Slack、Discord、Telegram 和 cron 会话中的活动。它还列出你启动的终端会话，例如 Claude Code 或 Codex。omher 位于 OMH 仓库，但不属于 omh Python 包。
+
+## OMH 免费吗？使用什么许可证？
+
+是的，OMH 以 MIT 许可证免费开源，omher 桌面应用也使用 MIT 许可证。源码、发布版本及安装程序公开于 GitHub：github.com/rlaope/oh-my-hermes。Kami 吉祥物以及 oh-my-hermes 和 omher 标志是项目的品牌资产，不在 MIT 许可证覆盖范围内。
+
+## 如何安装 OMH 和 omher？
+
+在 macOS 和 Linux 上运行 curl -fsSL https://omher.app/install | sh，然后运行 omh setup。在原生 Windows 上，使用 PowerShell 5.1 或更新版本运行 irm https://omher.app/install.ps1 | iex，然后运行 omh setup。若要用一条命令安装 Hermes Agent、OMH 和 omher 桌面应用，运行 curl -fsSL https://omher.app/omher | sh；Windows 上则运行 irm https://omher.app/omher.ps1 | iex。其余步骤见入门指南。
+
+## OMH 使用哪些模型？
+
+OMH 按工作类别选择你已确认可用的模型，而不是固定使用一个模型。每个工作分支标有 ultrabrain、deep、visual-engineering 或 quick 等类别，由类别指定可编辑的有序模型链和推理强度；omh model 可打开选择器。设置过程会跳过不可用候选。OMH 自身绝不调用模型，提供商配置仍由 Hermes 管理。详见模型路由 (英文参考文档)。
+
+## omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？
+
+omher 不持有模型提供商的 API 密钥，也不自行调用模型；这些调用由 Hermes 处理。本地机器人聊天使用令牌保护的回环桥接，可选的远程机器人则使用你的 SSH 连接。应用更新和 GitHub／GitLab 功能有独立的网络路径。配置档案修改限于显示名称、头像，以及文档列明的经网关处理的例外。omher 边界文档列出了这些操作、本地文件及审批要求。
+
+## OMH 支持 Windows 和 Linux 吗？
+
+支持。OMH 可在 macOS、Linux 和原生 Windows 上运行，其完整测试套件是 Windows 上强制执行的 CI 门禁。Windows 请使用需要 Windows PowerShell 5.1 或更新版本的 PowerShell 安装程序；该平台目前尚不支持 npm 和 Bun 启动器。omher 应用面向 macOS 11 或更新版本、Windows，以及以 AppImage 形式提供的 Linux x86_64。其他 Linux 机器会安装 Hermes 和 OMH，但不安装该应用。
+
+## 还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？
+
+这里的 Oh My Hermes 指 github.com/rlaope/oh-my-hermes 项目，网站是 omher.app，提供 omh 命令及 omher 桌面应用。github.com/witt3rd/oh-my-hermes 和 github.com/Salomondiei08/oh-my-hermes 等其他同名仓库是独立项目。本页问答仅适用于 rlaope/oh-my-hermes。
+
+## 在哪里获取帮助或报告缺陷？
+
+缺陷、功能请求和文档遗漏，请在 github.com/rlaope/oh-my-hermes/issues 提交 GitHub 议题。请先运行 omh doctor，并附上输出、操作系统、Python 版本、Hermes 配置位置，以及受影响的是安装、路由还是生成的技能文本。在 omher 中，“报告问题”会在浏览器打开预填的议题。安全漏洞请按 SECURITY.md 的说明私下报告。
+
+---
+
+# OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界
+
+URL: https://omher.app/zh/docs/memory/
+
+概览
+值得记住的内容
+从记录到宿主上下文
+JSON、搜索、抽屉与时间
+记住的规则未被遵守时
+Hermes 原生记忆：读取不等于写入
+常见问题
+实现来源
+
+# 面向 Hermes Agent 的 OMH 长期项目记忆
+
+OMH 长期项目记忆保存经过审核、有明确作用域的记录，为 Hermes 准备预算内的召回上下文，而不直接改写归 Hermes 所有的记忆文件。它适合跨会话保留项目决策，无须重放整段聊天。召回只是准备上下文，并不能证明模型遵循了其中的内容。项目记忆契约说明了存储方式及其边界。
+
+## 值得记住的内容
+
+用自然语言请 Hermes 记住一条范围明确、可供审核的事实。例如：“请为这个仓库记住：生成的 API 客户端必须从 schema 重新构建，不要编辑生成文件。”这是有具体理由和作用域的项目指导，并不授权它在下一轮修改文件。
+
+另一个有用的请求是：“请为迁移项目保留这项决策：我们否决了共享写入队列，因为各服务需要独立回滚。如果这项要求变化，请重新评估。”保留被否决的方案及其适用条件，比“永远使用独立队列”更有价值。不要保存密码、临时终端输出或对话中的每一句话。
+
+记录与审核是不同步骤。将记录视为已批准的上下文之前，请检查生成的记录及其审核状态。提出记忆请求，并不能证明该内容已被接纳、审核，或在后续轮次中被选中。
+
+## 从记录到宿主上下文
+
+- 记录与审核。OMH 保存范围明确的事实，以及决定它是否有资格参与召回的审核信息。
+
+- 确定作用域。选择时会考虑当前项目、明确的用户全局或用户作用域，以及线程／对话作用域。记录所在的存储目录本身并不赋予全局可见性。
+
+- 在预算内选择。共享选择器会检查资格、身份主体和使用界面，评估查询相关性，并应用记录数量与字符预算。优先级较低的记录可能以 over_budget 为由被排除。
+
+- 向 Hermes 返回上下文。提供器将选中的材料组织成宿主可用的上下文。准备或返回一个上下文包，并不等于已观察到它被送达模型，也不等于已观察到模型使用它。
+
+用户作用域的记录需要经过身份验证的主体上下文。共享对话有更严格的接纳与召回规则；配置档案标签不能证明个人身份。对于 Hermes 已在此提供器之外注入的原生上下文，OMH 无法进行隔离。若偏好只适用于某个仓库，而非每次对话，请明确要求使用项目作用域。
+
+## JSON、搜索、抽屉与时间
+
+权威记录和审核信息以 JSON 保存在 .omh/memory/ 下，始终是事实依据。可随时重建的 SQLite 搜索索引用于加速检索，并不是第二套权威记忆存储。精简的“Closet（储物柜）”摘要与可选的逐字“Drawer（抽屉）”不同；只有父记录通过检查后，才会按需读取后者。
+
+可重建的双时态实体图保存按作用域隔离的实体及时间关系，支持历史 as_of 查询。它不是 dag-ulw 使用的任务依赖图。索引命中或相邻图节点都不能绕过作用域或审核检查。
+
+## 记住的规则未被遵守时
+
+按顺序排查：记录是否已存储；是否已批准且仍有效；作用域和身份主体是否匹配当前界面；是否被选中；是否符合渲染预算；宿主是否收到；模型是否真正使用？单个召回指示无法回答这整条链上的所有问题。已在当前对话中提供过的记录，也可能不会再次完整注入。
+
+请 Hermes 检查相关记录及召回排除原因，不要直接假定“记忆坏了”。先修正过期的作用域或审核决定，再考虑增加预算。如果上下文已经送达，但回答忽略了它，应将指令冲突和模型行为与存储问题分开调查。如果结果来自错误的工作流，而非缺失上下文，请参阅技能路由器指南。
+
+## Hermes 原生记忆：读取不等于写入
+
+OMH 不会直接改写归 Hermes 所有的 MEMORY.md 或 USER.md。其辅助检查实现可以读取这些文件的只读快照，检查条目和容量。这既不等于修改文件，也不意味着可以访问不透明的宿主内部状态。Hermes 仍通过自己的原生记忆工具编辑这些文件。
+
+## 常见问题
+
+### 召回一条记录，能证明模型使用了它吗？
+
+不能。记录选择、上下文渲染、宿主送达和模型使用是需要分别观察的环节。
+
+### OMH 会直接编辑 Hermes 原生记忆文件吗？
+
+不会。OMH 维护自己经过审核的存储，并提供用于辅助检查的只读快照路径；原生文件的编辑仍由 Hermes 负责。
+
+## 实现来源
+
+- 存储、作用域与架构 docs/MEMORY.md
+
+- 提供器选择与原生记忆只读快照辅助检查 src/plugin_bundle/omh/memory_provider.py
+
+- 资格、排序与预算裁剪 src/plugin_bundle/omh/memory_recall_selector.py
+
+- Hermes 记忆的只读检查 src/plugin_bundle/omh/hermes_memory.py
+
+- 准备好的上下文与回执的局限 docs/MEMORY-PREFETCH.md
+
+维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。
+
+---
+
+# OMH 技能路由器：工作流选择、澄清与回退
+
+URL: https://omher.app/zh/docs/skill-router/
+
+概览
+分派、澄清或回退
+描述工作，不只说主题
+候选建议、已加载技能与执行
+已安装不一定可加载
+选择工作流不等于选择模型
+常见问题
+实现来源
+
+# OMH 技能路由器：为 Hermes Agent 选择工作流
+
+OMH 技能路由器以确定性规则将请求匹配到候选工作流，并准备路由建议；Hermes 负责加载技能，并在需要时借助模型完成选择。本指南帮助你理解某个请求为何进入特定工作流，或为何需要澄清。路由提示是建议，并不代表任务已经完成。路由器实现定义了分派、澄清和回退路径。
+
+## 分派、澄清或回退
+
+明确且有力的匹配可以产生 dispatch，给出选定技能及下一步操作。候选并列、置信度低，或候选自身标签中的证据不足时，可能产生 clarify。请求与目录中任何技能都没有强匹配时，可以采用 fallback；普通问题可以直接回答，不必转成项目工作流。
+
+高分本身不足以证明匹配到了用户真正想做的工作。常见词重合可能抬高分数，却没有说明具体任务。路由器会检查证据和歧义，而不是假装最高分候选总是正确。其决策是确定性的元数据处理，不是隐藏的 LLM 调用。
+
+## 描述工作，不只说主题
+
+清晰的请求应说明对象和结果：“检查这个拉取请求是否存在回归问题，并报告阻断性发现。”相比“看看这个”，它能为审查工作流提供更具体的证据。对于“帮忙发布”之类含糊请求，请说明需要发布计划、构建失败诊断，还是制作版本发布。
+
+韩语示例是 “이 PR의 회귀 버그를 검토해 주세요.”，意思是“请检查这个 PR 中的回归缺陷”。支持一种语言，并不意味着每一种改写都有专用触发词。确定性路由无法决定时，候选建议可以把精简候选列表及理由交给 Hermes，由模型辅助选择。
+
+对于“什么是依赖图？”这类简单概念问题，直接解释可能更合适。仅仅提到某个功能名称，并不是开始修改仓库的理由。这里的示例展示请求的表达方式，并非保证会出现的实际路由记录。
+
+## 候选建议、已加载技能与执行
+
+- 候选建议。候选交接信息提供可能的工作流、匹配理由、后续操作及证据边界。候选集合是路由输入，不是路由决策。
+
+- 技能加载。Hermes 必须解析已安装的技能，并通过 skill_view 加载其指令。提示中出现技能名称，不能证明已经加载。
+
+- 执行。宿主和选定工作流必须实际调用工具。技能已加载，不能证明命令、审查、CI 运行或合并已经发生。
+
+插件针对当前消息给出的感知提示属于提示词上下文。它可以建议下一步，但不会因此获得权限，也不会执行工作流。判断是否完成时，应依据实际观察到的工具结果和产物，而不是有没有路由标签。
+
+## 已安装不一定可加载
+
+安装清单有助于将候选限制在当前 OMH 主目录记录的技能范围内。Hermes 自身的技能解析，还会区分磁盘上已安装的文件和可无歧义解析的名称。过期的代次目录、重名和缺失的搜索根目录，都可能导致清单条目存在但加载失败。
+
+这里有一个明确例外：当清单缺失、不可读或为空，导致已安装技能集合未知时，过滤器可能开放到完整目录。不要把候选提示当作安装审计。认定建议的技能可用之前，请检查配置档案、托管路径及实际的 skill_view 结果。
+
+## 选择工作流不等于选择模型
+
+技能目录 (英文参考文档)回答有哪些工作流；技能路由器回答哪个工作流适合当前请求；模型路由 (英文参考文档)记录某类工作应使用的模型链及推理强度。选择审查工作流，本身不会选择、调用或重试模型。
+
+工作流明确后，下一步可能是制定计划 (英文参考文档)或向执行器交接 (英文参考文档)。若路由有误，请说明遗漏的预期结果，或明确指定技能，再验证加载情况。已知语料上的回归结果，并不代表实际流量中的准确率完美无误。
+
+## 常见问题
+
+### 路由提示是否意味着技能已经运行？
+
+不是。候选建议、通过 skill_view 加载技能、实际执行工具，是不同阶段。
+
+### 技能路由与模型路由是一回事吗？
+
+不是。技能路由选择工作流；模型路由记录某类工作的模型链及推理强度建议。
+
+## 实现来源
+
+- 决策分支与证据检查 src/routing/chat.py
+
+- 确定性候选列表；此处不调用模型 src/routing/candidate_handoff.py
+
+- 针对当前消息的路由建议 src/plugin_bundle/omh/awareness.py
+
+- 清单与 Hermes 可加载性过滤 src/plugin_bundle/omh/installed_skills.py
+
+维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。
+
+---
+
+# OMH 插件：安装、启用与 Hermes 兼容性检查
+
+URL: https://omher.app/zh/docs/plugin/
+
+概览
+安装、接入与检查
+启用与选用是不同设置
+四个层次的兼容性证据
+工具缺失与部分更新
+常见问题
+实现来源
+
+# 面向 Hermes Agent 的 OMH 插件：安装与兼容性
+
+OMH 插件通过 Hermes 扩展 API 注册钩子、工具和记忆提供器，并将兼容性声明与实际观察到的加载、执行情况分开。若设置后缺少 OMH 工具，请使用本指南；若需要桌面安装程序，则应查看别处。插件扩展 Hermes，omher (英文参考文档) 则是独立的图形界面。安装契约是运维操作的权威参考。
+
+## 安装、接入与检查
+
+通过 shell 安装时，受支持的单行入口是：
+
+curl -fsSL https://omher.app/install | sh
+
+然后接入托管安装，并检查本地健康状态：
+
+omh setup
+omh doctor
+omh status
+
+这些命令需要在目标机器上运行，并不是此处安装成功的实录。Setup 将托管技能和插件接入 Hermes；Doctor 检查安装与注册健康状态；Status 是精简 HUD 元数据的别名，不能证明每个钩子或工具都已执行。新安装的代码生效前，请按安装指南重启或重新加载相应的 Hermes 界面或进程。
+
+日常使用是在 Hermes 中用自然语言聊天。更广泛的 CLI 是运维控制入口。不要只为修复缺失的插件工具就再装一个桌面应用；应先确认宿主实际使用的是哪个配置档案、解释器和托管存储。
+
+## 启用与选用是不同设置
+
+启用插件和选用记忆提供器是两回事。Setup 会启用托管的 omh 插件，但仅在对应提供器槽位空闲时才选用 OMH 记忆提供器。它会保留其他提供器已有的占用，而不是替换对方来让 OMH 看起来处于活动状态。
+
+插件已启用时，即使选用的是其他记忆提供器，仍可提供工具和钩子。反过来，提供器设置中写着 OMH，也不足以证明所有工具已正确注册。注册入口会先检查宿主能否接入，再连接提供器和可选功能界面。有关选中的上下文能证明什么、不能证明什么，请参阅记忆指南。
+
+Setup 保留 Hermes 原有的显示行为：直接运行 hermes 仍打开 Hermes 自己的终端，直接运行 omh 则打开 OMH 终端界面。它不会给原生终端安装 OMH 皮肤，也不会修改 Hermes 核心。旧显示设置的托管迁移在安装契约中另有说明。
+
+## 四个层次的兼容性证据
+
+- 契约声明。清单声明 Hermes 版本要求、钩子、工具和记忆提供器。兼容性清单属于发布契约证据，不是运行时观察。
+
+- 实际加载。真实的 Hermes 加载器必须接纳此插件包，并在选定运行时注册工具和钩子。磁盘上有目录或启用标志为真，都不能单独证明这一点。
+
+- 实际执行功能。调用相关功能并检查结果。注册成功不能证明回调已运行、遵守了超时限制，或产生了预期效果。
+
+- 实际平台行为。本地加载器检查不能证明原生 Windows、Linux 运行器、浏览器或完整启动流程中的行为。请准确说明实际测试了哪个界面或环境。
+
+静态插件钩子审计只读取声明，不加载插件。它提供辅助性的风险分类，不是安全认证，也不是执行回执。加载、分派、权限和超时约束仍以 Hermes 为准。
+
+## 工具缺失与部分更新
+
+从目标配置档案及其存储绑定开始检查。确认宿主使用预期解释器而非遗留环境，加载器是否报告注册错误，以及所需可选功能是否启用。不同设置和宿主 API 可能暴露不同功能，不能仅凭清单列出某项能力就推断其全部可用。
+
+使用 omh update 进行托管刷新，并检查局部失败，不要把顶层摘要当作全部成功。明确指定源码或技能目录的更新可能只更新工作流内容，不代表替换命令包或刷新插件。已经运行的终端界面或网关可能继续使用之前加载的代次，直到适当重启。
+
+卸载有不同作用范围。尤其是 omh uninstall --registration-only 会保留插件目录，不会停用插件，也不会修改 plugins.enabled。操作前请阅读卸载选项，不要以为清理注册就会移除所有运行时功能或用户文件。保留受保护的本地修改，调查拒绝操作的原因，不要直接丢弃它们。
+
+## 常见问题
+
+### enabled 是否证明每个 OMH 钩子都运行过？
+
+不能。启用、加载器注册和功能执行需要分别观察。
+
+### 安装 omher 会替代 OMH 插件吗？
+
+不会。omher 是桌面应用；OMH 插件向 Hermes 注册扩展。请诊断真正出错的那一层。
+
+## 实现来源
+
+- 安装、设置、更新与卸载范围 docs/INSTALLATION.md
+
+- 静态声明与宿主执行的区别 docs/PLUGIN-HOOK-CONTRACT.md
+
+- 发布契约兼容性清单 src/install/plugin_compat.py
+
+- 扩展声明 src/plugin_bundle/omh/plugin.yaml
+
+- 实际宿主接入检查与注册 src/plugin_bundle/omh/__init__.py
+
+维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。
+
+---
+
+# OMH 终端界面：会话、任务图控制、中断与恢复
+
+URL: https://omher.app/zh/docs/tui/
+
+概览
+打开或返回会话
+智能体引擎、终端前端还是桌面应用？
+会话与任务图控制
+Esc 只中断父轮次，不会停止所有子任务
+网关断连与平台限制
+常见问题
+实现来源
+
+# OMH 终端界面：Hermes 会话、任务图控制与恢复
+
+OMH 终端界面通过 Hermes 启动，显示会话、任务图运行及控制操作；模型调用、工具执行和审批仍由 Hermes 负责。你可以用它恢复仓库会话、检查运行中的任务图，而无须切换到桌面应用。终端界面边界契约准确规定了控件发送的请求；可见状态不能独立证明工作已经完成。
+
+## 打开或返回会话
+
+omh
+omh --resume
+omh --resume <session-id>
+omh --continue
+omh -p <profile>
+
+直接运行 omh 会通过 Hermes 启动器及 HERMES_TUI_DIR 选用 OMH 前端。配置档案、工作目录和会话归属仍由 Hermes 解析。恢复会话时，不带 id 会打开会话选择器；提供明确 id 会重新打开指定会话。继续会话时，会选择最近的会话。请使用指定配置档案的标志打开对应机器人的主目录，不要假定所有对话都归默认主目录所有。
+
+这些命令记录的是 CLI 契约，而非为本页面实际运行智能体的记录。如果前端无法启动，启动路径可能回退到 Hermes 自己的终端；这不能证明 OMH 前端已经启用。
+
+## 智能体引擎、终端前端还是桌面应用？
+
+Hermes Agent 负责引擎部分：模型调用、工具、会话状态和审批处理。OMH 终端界面绘制终端前端并转发受支持的请求。omher 桌面应用 (英文参考文档)则为机器人和线程提供图形界面。换一个前端，并不意味着用 OMH 模型执行引擎替代 Hermes。
+
+如果宿主提供原生共享网关 API，适配器会通过它接入；否则使用 Hermes 的 stdio 网关入口。选择依据是可用的宿主 API，而不是根据错误字符串猜测。接入成功，也不代表每个宿主版本或终端都支持每个控制操作。
+
+复用网站现有终端演示画面。它用于说明界面，不是实时运行记录或平台认证。
+
+## 会话与任务图控制
+
+打开 /sessions 查看有权访问的对话。选择器区分可恢复会话与只能查看记录的条目。重命名和删除需要明确操作；浏览会话列表不会执行历史提示词。审批选择会转交给 Hermes，而不是由前端自动决定。
+
+智能体列表和运行树提供针对特定对象的控制。在高亮子任务上按 x，再按一次确认，会请求中断；按 s 则发送你明确输入的引导文本。在某次运行的顶层行确认 x，会记录暂停状态，并请求 Hermes 中断该次运行的子任务和父轮次。它不会取消无关智能体，也不会关闭会话。
+
+在已暂停的运行中，r 只把已停止的节点作为新尝试重新打开，并发送继续提示；如果有正在运行的轮次，该提示会排在其后。确认回执的数量不能证明每个子任务已经停止。任务图依赖与验证方面，请继续阅读使用 dag-ulw 进行图工程。
+
+## Esc 只中断父轮次，不会停止所有子任务
+
+当 Esc 用作停止键时，它只请求中断父轮次。已运行的 dag-ulw 子任务仍可继续。请阅读剩余子任务提示，检查运行树；需要暂停整次运行时，使用需要确认的运行暂停控件。不要把父轮次已停止的指示当作全局取消回执。
+
+按键含义取决于上下文：Esc 可能关闭选择器，也可能在 Vim INSERT 模式中切换到 NORMAL 模式，而不是停止轮次。定向中断或暂停，不会回滚已经发生的文件修改、消息或其他外部影响。重试或恢复前请检查这些影响。
+
+## 网关断连与平台限制
+
+对于符合恢复条件、已失败的网关子进程，恢复机制可以在有限重试次数内重新建立连接并恢复当前会话。未回答的问题会关闭，运行中的轮次会被报告为丢失。恢复机制绝不会自动重发该轮次。明确重新提交之前，请检查历史和外部影响，因为确认回执不确定，并不意味着什么都没发生。
+
+如果无法继续恢复，请使用恢复命令和正确的配置档案重新打开会话。网关仍持有旧插件代码时，请参阅插件诊断。文档中的 Windows 控制台路径和源码测试，并不能证明每个平台上的真实控制台行为；本指南不作此类保证。
+
+## 常见问题
+
+### Esc 会停止所有 dag-ulw 子任务吗？
+
+不会。作为停止键时，Esc 只停止父轮次，运行中的子任务仍可继续。请使用该次运行中需要确认的暂停控件。
+
+### 网关恢复会自动重发丢失的轮次吗？
+
+不会。恢复可以重新打开会话，但不会自动重发丢失的运行中轮次。明确重试前，请检查历史和已产生的影响。
+
+## 实现来源
+
+- 传输、控制、中断与恢复 docs/OMH-TUI-BOUNDARY.md
+
+- Hermes 启动器与前端环境 src/tui/launch.py
+
+- 原生网关接入与 stdio 回退 src/tui/attach/gateway_attach.py
+
+- 停止键实现 src/tui/app.py
+
+- 配置档案与会话恢复命令参考 docs/INSTALLATION.md
+
+维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。
+
+---
+
+# 使用 dag-ulw 进行图工程：依赖、并行子任务与验证
+
+URL: https://omher.app/zh/docs/dag-ulw/
+
+概览
+一次运行的流程
+请求示例
+每次运行遵守的规则
+何时不应使用
+常见问题
+图的类型与使用界面
+相关指南
+
+dag-ulw
+
+# 使用 dag-ulw 进行图工程
+
+在 Oh My Hermes（OMH）中，图工程是指将目标组织为带有依赖关系、独立写入范围和验证步骤的 dag-ulw 任务图，由 Hermes 执行委派任务。它适合包含 API、UI 和文档的多部分修改；只有一位负责人处理的小修改则无须使用。输入 /dag-ulw，或说出“dag ulw”并附上目标，即可开始，无须先经过计划审批。权威工具契约区分了任务图准备与子任务的实际执行。
+
+## 一次运行的流程
+
+- 目标与标准。Hermes 用一句话写明目标，并将请求中每项可单独检查的预期结果记录为验收标准。如果对话中已有你接受的计划（来自 omh-plan、ulw-plan 或 omh-refactor-plan），就直接据此构建任务图，不再重新规划。
+
+- 定义任务图。Hermes 调用 OMH 的 omh_dag 工具，提交所有节点的 id、标签、工作类别、提示词、依赖、写入范围和角色（build、baseline、verify 或 review）。任何任务运行前，OMH 都会验证并绘制任务图。omh_dag 工具不会生成或执行子任务；父智能体负责调用 Hermes 的 delegate_task。
+
+- 并行运行就绪节点。每个节点作为 Hermes 的 delegate_task 子任务运行，并路由到其类别对应的模型和推理强度。在 OMH 终端界面中，/dag-ulw 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。
+
+- 根据交接文件确认结果。每个子任务写出交接文件。Hermes 读取后，才将节点标记为已接受、失败或受阻。节点间通过这些文件传递数据，而不是依赖父智能体的记忆。
+
+- 验证、修复与扩展。依赖所有产出节点的 verify 节点会实际运行命令，检查目标标准。失败节点会获得修复节点（每个节点最多两轮）；如果所有节点都通过，但目标检查仍发现遗漏，则扩展本次运行（每次运行最多两轮）。
+
+- 报告。最终报告说明通过了什么、还有哪些未完成，并附上实际观察到的运行摘要。
+
+## 请求示例
+
+dag ulw: add the export API, its UI button and the docs page, then verify with the full test suite
+
+Hermes 定义四个节点：api，依赖它的 ui 和 docs，以及依赖前三者的验证节点。它先运行 api，再同时运行 ui 和 docs，随后执行验证节点，并附上运行摘要进行报告。三个产出节点、产出间的一项先后约束和共享验证步骤，正是任务图适合组织的结构。
+
+## 每次运行遵守的规则
+
+- 可以同时运行的两个节点绝不共享写入范围；共享文件必须有依赖边约束，或指定唯一负责人。
+
+- 节点自己的报告只是一项声明；只有 Hermes 读取交接文件后，结果才会被接受。
+
+- 验证角色始终与构建角色分开。在符合条件、明确选择启用的 fast 路径中，父智能体可以亲自执行验证节点，而不另派子任务。
+
+- 只有验证节点确认每项标准都满足，才会报告目标达成。
+
+- Hermes 只会就范围、支出或不可逆步骤向你提问；问题未获回答时，相应部分不会启动。
+
+## 何时不应使用 dag-ulw
+
+- 只有一位负责人、一项检查的小修改：由 Hermes 直接执行。
+
+- 计划本身尚未确定：先使用 ulw-plan 形成经过审查的决策。
+
+- 工作者必须在运行中相互交流，而不能只通过文件交接：使用 ulw-work。
+
+## 常见问题
+
+### Hermes Agent 如何通过 dag-ulw 并行运行子智能体？
+
+Hermes 将任务规划为图，并通过 OMH 的 omh_dag 工具记录。依赖均已处理完毕的节点进入就绪状态，并同时运行；每个节点都是 Hermes 的 delegate_task 子任务，路由到其工作类别对应的模型。可同时运行的节点绝不共享写入范围。
+
+### 何时不应使用 dag-ulw？
+
+只有一位负责人、一项检查的小修改无需使用，由 Hermes 直接执行。计划本身尚未确定时，使用 ulw-plan；工作者必须在运行中交流而不能只通过文件交接时，使用 ulw-work。
+
+### dag-ulw 会调用 Codex 或 Claude Code 等外部编码 CLI 吗？
+
+只有你在启动 dag-ulw 的同一请求中明确指定该编码执行者时，才会调用。否则每个节点都由 Hermes 自己的子智能体运行，不会运行外部 CLI。
+
+## 任务图、循环与其他图
+
+任务图按依赖关系安排工作。循环 (英文参考文档)会重复目标周期，直到满足验收标准和停止条件；它不等于并行分派。OMH codegraph 是静态 Python 源码／导入分析及测试选择建议，并不执行选中的测试。记忆图表示有作用域的实体和时间关系，而非工作者依赖。
+
+在 OMH 终端界面中查看会话和定向暂停控件，或阅读桌面子智能体指南 (英文参考文档)，了解图形界面中的观察方式。看见一张图，不能证明子任务已经运行或目标已经通过验证。
+
+实现来源：依赖计算、任务图验证与快速验证和 codegraph 的限制。维护说明：任务图行为变化时，请重新核对这些契约；本页是图工程和 dag-ulw 的唯一权威指南。
+
+## 相关指南
+
+模型路由
+### 每个节点的模型
+
+各工作类别如何指定模型链和推理强度。
+(英文参考文档)
+从意图到计划
+### 先有计划，再建任务图
+
+澄清并接受计划，让 dag-ulw 将其转为节点。
+(英文参考文档)
+使用场景
+### 使用 Hermes Agent 编码
+
+编码技能、请求示例和交接指南。
+(英文参考文档)
+技能指南
+### 全部 OMH 技能
+
+按工作分支分组，查看节点可加载的技能。
+(英文参考文档)

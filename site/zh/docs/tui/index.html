@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/docs/tui/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+    
+  <title>OMH 终端界面：会话、任务图控制、中断与恢复</title><link rel="canonical" href="https://omher.app/zh/docs/tui/"><meta property="og:title" content="OMH 终端界面：会话、任务图控制、中断与恢复"><meta name="twitter:title" content="OMH 终端界面：会话、任务图控制、中断与恢复"><meta name="description" content="了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。"><meta property="og:description" content="了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。"><meta name="twitter:description" content="了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/tui/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/tui/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/tui/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/tui/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/tui/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/tui/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/tui/","mainEntity":[{"@type":"Question","name":"Esc 会停止所有 dag-ulw 子任务吗？","acceptedAnswer":{"@type":"Answer","text":"不会。作为停止键时，Esc 只停止父轮次，运行中的子任务仍可继续。请使用该次运行中需要确认的暂停控件。"}},{"@type":"Question","name":"网关恢复会自动重发丢失的轮次吗？","acceptedAnswer":{"@type":"Answer","text":"不会。恢复可以重新打开会话，但不会自动重发丢失的运行中轮次。明确重试前，请检查历史和已产生的影响。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"终端界面","item":"https://omher.app/zh/docs/tui/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/zh/docs/tui/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/tui/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/tui/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/tui/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/tui/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/zh/docs/tui/#start">概览</a>
+<a href="/zh/docs/tui/#launch">打开或返回会话</a>
+<a href="/zh/docs/tui/#surfaces">智能体引擎、终端前端还是桌面应用？</a>
+<a href="/zh/docs/tui/#controls">会话与任务图控制</a>
+<a href="/zh/docs/tui/#stop">Esc 只中断父轮次，不会停止所有子任务</a>
+<a href="/zh/docs/tui/#recovery">网关断连与平台限制</a>
+<a href="/zh/docs/tui/#faq">常见问题</a>
+<a href="/zh/docs/tui/#sources">实现来源</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">终端界面</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH 终端界面：Hermes 会话、任务图控制与恢复</h1><p>OMH 终端界面通过 Hermes 启动，显示会话、任务图运行及控制操作；模型调用、工具执行和审批仍由 Hermes 负责。你可以用它恢复仓库会话、检查运行中的任务图，而无须切换到桌面应用。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">终端界面边界契约</a>准确规定了控件发送的请求；可见状态不能独立证明工作已经完成。</p></header>
+<section class="docs-section" id="launch"><h2>打开或返回会话</h2>
+<pre><code>omh
+omh --resume
+omh --resume &lt;session-id&gt;
+omh --continue
+omh -p &lt;profile&gt;</code></pre>
+<p>直接运行 <code>omh</code> 会通过 Hermes 启动器及 <code>HERMES_TUI_DIR</code> 选用 OMH 前端。配置档案、工作目录和会话归属仍由 Hermes 解析。恢复会话时，不带 id 会打开会话选择器；提供明确 id 会重新打开指定会话。继续会话时，会选择最近的会话。请使用指定配置档案的标志打开对应机器人的主目录，不要假定所有对话都归默认主目录所有。</p>
+<p>这些命令记录的是 CLI 契约，而非为本页面实际运行智能体的记录。如果前端无法启动，启动路径可能回退到 Hermes 自己的终端；这不能证明 OMH 前端已经启用。</p>
+</section><section class="docs-section" id="surfaces"><h2>智能体引擎、终端前端还是桌面应用？</h2>
+<p>Hermes Agent 负责引擎部分：模型调用、工具、会话状态和审批处理。OMH 终端界面绘制终端前端并转发受支持的请求。<a href="/desktop/download/" lang="en" hreflang="en">omher 桌面应用<span class="locale-fallback"> (英文参考文档)</span></a>则为机器人和线程提供图形界面。换一个前端，并不意味着用 OMH 模型执行引擎替代 Hermes。</p>
+<p>如果宿主提供原生共享网关 API，适配器会通过它接入；否则使用 Hermes 的 stdio 网关入口。选择依据是可用的宿主 API，而不是根据错误字符串猜测。接入成功，也不代表每个宿主版本或终端都支持每个控制操作。</p>
+<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="OMH 现有终端演示画面，显示 dag-ulw 任务图及各工作分支的状态"><figcaption>复用网站现有终端演示画面。它用于说明界面，不是实时运行记录或平台认证。</figcaption></figure>
+</section><section class="docs-section" id="controls"><h2>会话与任务图控制</h2>
+<p>打开 <code>/sessions</code> 查看有权访问的对话。选择器区分可恢复会话与只能查看记录的条目。重命名和删除需要明确操作；浏览会话列表不会执行历史提示词。审批选择会转交给 Hermes，而不是由前端自动决定。</p>
+<p>智能体列表和运行树提供针对特定对象的控制。在高亮子任务上按 <code>x</code>，再按一次确认，会请求中断；按 <code>s</code> 则发送你明确输入的引导文本。在某次运行的顶层行确认 <code>x</code>，会记录暂停状态，并请求 Hermes 中断该次运行的子任务和父轮次。它不会取消无关智能体，也不会关闭会话。</p>
+<p>在已暂停的运行中，<code>r</code> 只把已停止的节点作为新尝试重新打开，并发送继续提示；如果有正在运行的轮次，该提示会排在其后。确认回执的数量不能证明每个子任务已经停止。任务图依赖与验证方面，请继续阅读<a href="/zh/docs/dag-ulw/">使用 dag-ulw 进行图工程</a>。</p>
+</section><section class="docs-section" id="stop"><h2>Esc 只中断父轮次，不会停止所有子任务</h2>
+<p>当 Esc 用作停止键时，它只请求中断父轮次。已运行的 dag-ulw 子任务仍可继续。请阅读剩余子任务提示，检查运行树；需要暂停整次运行时，使用需要确认的运行暂停控件。不要把父轮次已停止的指示当作全局取消回执。</p>
+<p>按键含义取决于上下文：Esc 可能关闭选择器，也可能在 Vim INSERT 模式中切换到 NORMAL 模式，而不是停止轮次。定向中断或暂停，不会回滚已经发生的文件修改、消息或其他外部影响。重试或恢复前请检查这些影响。</p>
+</section><section class="docs-section" id="recovery"><h2>网关断连与平台限制</h2>
+<p>对于符合恢复条件、已失败的网关子进程，恢复机制可以在有限重试次数内重新建立连接并恢复当前会话。未回答的问题会关闭，运行中的轮次会被报告为丢失。恢复机制绝不会自动重发该轮次。明确重新提交之前，请检查历史和外部影响，因为确认回执不确定，并不意味着什么都没发生。</p>
+<p>如果无法继续恢复，请使用恢复命令和正确的配置档案重新打开会话。网关仍持有旧插件代码时，请参阅<a href="/zh/docs/plugin/">插件诊断</a>。文档中的 Windows 控制台路径和源码测试，并不能证明每个平台上的真实控制台行为；本指南不作此类保证。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<h3>Esc 会停止所有 dag-ulw 子任务吗？</h3><p>不会。作为停止键时，Esc 只停止父轮次，运行中的子任务仍可继续。请使用该次运行中需要确认的暂停控件。</p>
+<h3>网关恢复会自动重发丢失的轮次吗？</h3><p>不会。恢复可以重新打开会话，但不会自动重发丢失的运行中轮次。明确重试前，请检查历史和已产生的影响。</p>
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">传输、控制、中断与恢复</a> <code>docs/OMH-TUI-BOUNDARY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/launch.py">Hermes 启动器与前端环境</a> <code>src/tui/launch.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/attach/gateway_attach.py">原生网关接入与 stdio 回退</a> <code>src/tui/attach/gateway_attach.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/app.py">停止键实现</a> <code>src/tui/app.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">配置档案与会话恢复命令参考</a> <code>docs/INSTALLATION.md</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>基于实现依据的 OMH 功能指南。</span><a href="/zh/features/">功能对比</a><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></footer>
+  </body>
+</html>

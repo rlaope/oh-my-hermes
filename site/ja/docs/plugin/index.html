@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja" data-static-locale="ja" data-locale-page="/docs/plugin/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+    
+  <title>OMH プラグイン｜Hermes Agent への導入と互換性</title><link rel="canonical" href="https://omher.app/ja/docs/plugin/"><meta property="og:title" content="OMH プラグイン｜Hermes Agent への導入と互換性"><meta name="twitter:title" content="OMH プラグイン｜Hermes Agent への導入と互換性"><meta name="description" content="OMH プラグインのインストール、セットアップ、有効化、メモリプロバイダーの選択、更新と削除の範囲を説明します。互換性の宣言と、実際に観測した読み込み・機能実行を分けて診断できます。"><meta property="og:description" content="OMH プラグインのインストール、セットアップ、有効化、メモリプロバイダーの選択、更新と削除の範囲を説明します。互換性の宣言と、実際に観測した読み込み・機能実行を分けて診断できます。"><meta name="twitter:description" content="OMH プラグインのインストール、セットアップ、有効化、メモリプロバイダーの選択、更新と削除の範囲を説明します。互換性の宣言と、実際に観測した読み込み・機能実行を分けて診断できます。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/plugin/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/plugin/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/plugin/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/plugin/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/plugin/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/plugin/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/plugin/","mainEntity":[{"@type":"Question","name":"有効化されていれば、OMH のすべてのフックが実行された証拠になりますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。有効化、ローダーへの登録、機能の実行は、それぞれ別に観測する必要があります。"}},{"@type":"Question","name":"omher をインストールすると OMH プラグインが置き換わりますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。omher はデスクトップアプリであり、OMH プラグインは Hermes に拡張を登録します。不具合が起きたレイヤーを診断してください。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"プラグイン","item":"https://omher.app/ja/docs/plugin/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/ja/docs/plugin/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ja/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/ja/guide/">スタートガイド</a>
+        <a href="/ja/features/">機能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">アーキテクチャ<span class="locale-fallback"> (英語の資料)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="言語を選択"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">日本語</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/plugin/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/plugin/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/plugin/" aria-current="page">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/plugin/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/ja/docs/plugin/#start">概要</a>
+<a href="/ja/docs/plugin/#install">インストール・接続・確認</a>
+<a href="/ja/docs/plugin/#settings">有効化と選択は別の設定です</a>
+<a href="/ja/docs/plugin/#evidence">互換性を示す証拠の 4 段階</a>
+<a href="/ja/docs/plugin/#repair">ツールの欠落と部分的な更新</a>
+<a href="/ja/docs/plugin/#faq">よくある質問</a>
+<a href="/ja/docs/plugin/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">プラグイン</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>Hermes Agent 向け OMH プラグイン：導入と互換性</h1><p>OMH プラグインは、Hermes の拡張 API を通じてフック、ツール、メモリプロバイダーを登録します。互換性の宣言と、実際に観測した読み込み・実行は区別します。このガイドは、セットアップ後に OMH ツールが見つからないときに使います。デスクトップ用インストーラーを探すためのものではありません。プラグインは Hermes を拡張し、<a href="/desktop/download/" lang="en" hreflang="en">omher<span class="locale-fallback"> (英語の資料)</span></a> は別の GUI です。運用担当者向けの正式な参照先は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">インストール契約（英語）</a>です。</p></header>
+<section class="docs-section" id="install"><h2>インストール・接続・確認</h2>
+<p>シェル経由でインストールする場合、サポートされる 1 行コマンドは次のとおりです。</p>
+<pre><code>curl -fsSL https://omher.app/install | sh</code></pre>
+<p>続いて管理対象のインストールを接続し、ローカルの健全性を確認します。</p>
+<pre><code>omh setup
+omh doctor
+omh status</code></pre>
+<p>これらは対象マシンで実行するコマンドであり、このページでインストールに成功した実行記録ではありません。setup は管理対象スキルとプラグインを Hermes に接続します。doctor はインストールと登録の健全性を確認します。status は簡潔な HUD メタデータ表示の別名であり、すべてのフックやツールが実行された証拠ではありません。新しく導入したコードを利用する前に、インストールガイドに従って該当する Hermes の利用画面を再起動または再読み込みしてください。</p>
+<p>通常は Hermes と自然言語でチャットします。より広い CLI は運用担当者向けの制御手段です。見つからないプラグインツールを直すためだけに、別のデスクトップアプリをインストールしないでください。まず、ホストが実際に使っているプロファイル、インタープリター、管理対象ストアを特定します。</p>
+</section><section class="docs-section" id="settings"><h2>有効化と選択は別の設定です</h2>
+<p>プラグインの有効化とメモリプロバイダーの選択は別です。setup は管理対象の <code>omh</code> プラグインを有効にし、対応するプロバイダースロットが空いている場合に限り OMH メモリプロバイダーを選択します。OMH が動いているように見せるために別のプロバイダーを置き換えることはせず、既存の他者による所有を維持します。</p>
+<p>別のメモリプロバイダーが選択されたままでも、有効なプラグインはツールやフックを公開できます。逆に、プロバイダー設定に OMH と書かれているだけでは、すべてのツールが正しく登録されたとは判断できません。登録エントリーポイントは、プロバイダーや任意の機能を接続する前に、ホストの受け入れ可否を確認します。選択されたコンテキストが何を証明し、何を証明しないかは、<a href="/ja/docs/memory/">メモリガイド</a>を参照してください。</p>
+<p>setup は標準の Hermes の表示動作を維持します。引数なしの <code>hermes</code> は Hermes 自身のターミナルのままで、引数なしの <code>omh</code> は<a href="/ja/docs/tui/">OMH のターミナル UI</a> を開きます。標準ターミナルに OMH のスキンを導入したり、Hermes のコアにパッチを当てたりはしません。古い表示設定の管理対象移行は、インストール契約で別途説明されています。</p>
+</section><section class="docs-section" id="evidence"><h2>互換性を示す証拠の 4 段階</h2>
+<ol><li><strong>宣言された契約。</strong> マニフェストは、Hermes の必要バージョン、フック、ツール、メモリプロバイダーを記載します。互換性一覧はリリース契約の証拠であり、ランタイムの観測ではありません。</li><li><strong>観測された読み込み。</strong> 実際の Hermes ローダーがこのバンドルを受け入れ、選択されたランタイムにツールとフックを登録する必要があります。ディスク上のディレクトリや有効化フラグだけでは、その証拠になりません。</li><li><strong>観測された機能実行。</strong> 該当機能を呼び出し、結果を確認します。登録は、コールバックが実行され、タイムアウトを守り、意図した効果を生んだ証拠ではありません。</li><li><strong>観測されたプラットフォーム動作。</strong> ローカルでのローダー確認だけでは、ネイティブ Windows、Linux ランナー、ブラウザー、起動全体の動作は確認できません。どの利用画面を実際に試したかを正確に示してください。</li></ol>
+<p>静的なプラグインフック監査は、プラグインを読み込まずに宣言を読み取ります。これは助言用のリスク分類であり、安全証明書や実行の受領記録ではありません。読み込み、ディスパッチ、権限、タイムアウトの適用は、引き続き Hermes が最終的に管理します。</p>
+</section><section class="docs-section" id="repair"><h2>ツールの欠落と部分的な更新</h2>
+<p>対象プロファイルとストアの関連付けから確認します。ホストが残存した環境ではなく想定したインタープリターを使っているか、ローダーが登録エラーを報告していないか、目的の任意機能が有効かを確認してください。設定やホスト API によって公開される機能は異なります。マニフェストの一覧だけから、すべての機能が使えると推測しないでください。</p>
+<p>管理対象の更新には <code>omh update</code> を使い、最上位の要約をすべて成功と見なさず、部分的な失敗を確認します。明示的なソース更新やスキルディレクトリの更新は、ワークフローの内容だけを更新する場合があります。コマンドパッケージの置き換えやプラグインの更新を意味するわけではありません。起動中のターミナル UI やゲートウェイは、適切に再起動するまで、読み込んだ世代を保持する場合があります。</p>
+<p>削除には異なる範囲があります。特に <code>omh uninstall --registration-only</code> はプラグインディレクトリを残し、プラグインを無効化せず、<code>plugins.enabled</code> も変更しません。実行前に削除オプションを読んでください。登録のクリーンアップだけで、すべてのランタイム機能やユーザー所有ファイルが削除されるとは考えないでください。保護されたローカル編集は破棄せず、報告された拒否の理由を調べます。</p>
+</section><section class="docs-section" id="faq"><h2>よくある質問</h2>
+<h3>有効化されていれば、OMH のすべてのフックが実行された証拠になりますか？</h3><p>いいえ。有効化、ローダーへの登録、機能の実行は、それぞれ別に観測する必要があります。</p>
+<h3>omher をインストールすると OMH プラグインが置き換わりますか？</h3><p>いいえ。omher はデスクトップアプリであり、OMH プラグインは Hermes に拡張を登録します。不具合が起きたレイヤーを診断してください。</p>
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">インストール・セットアップ・更新・削除の範囲（英語）</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/PLUGIN-HOOK-CONTRACT.md">静的な宣言とホストによる実行の違い（英語）</a> <code>docs/PLUGIN-HOOK-CONTRACT.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/install/plugin_compat.py">リリース契約の互換性一覧（英語）</a> <code>src/install/plugin_compat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/plugin.yaml">拡張の宣言（英語）</a> <code>src/plugin_bundle/omh/plugin.yaml</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/__init__.py">実際のホスト受け入れと登録（英語）</a> <code>src/plugin_bundle/omh/__init__.py</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>実装に基づく OMH 機能ガイド。</span><a href="/ja/features/">機能を比較</a><a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a></footer>
+  </body>
+</html>

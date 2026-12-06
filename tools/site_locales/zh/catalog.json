@@ -616,8 +616,7 @@
           },
           "attrs": {
             "alt": "omher：Kami 将发布日请求拆成名下的三个线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成。下方终端区按文件夹显示名称、路径和分支：api-server 中并排运行 Codex 与 Claude Code，oh-my-hermes 中的 OMH 会话运行 /dag-ulw 计划；各自显示 CLI 标志，上方是任务区。"
-          },
-          "text": ""
+          }
         },
         {
           "selector": "[aria-label=\"Soft 3D characters in the style of omher's bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
@@ -644,8 +643,7 @@
           },
           "attrs": {
             "alt": "Oh My Hermes 标志：Kami"
-          },
-          "text": ""
+          }
         },
         {
           "selector": "#wordmark",
@@ -663,8 +661,7 @@
           },
           "attrs": {
             "alt": "Oh My Hermes 标志"
-          },
-          "text": ""
+          }
         },
         {
           "selector": "[data-show=\"\"]",
@@ -718,8 +715,7 @@
           },
           "attrs": {
             "aria-label": "Kami 从 OH-MY-HERMES 字标上方探出头并挥手"
-          },
-          "text": ""
+          }
         },
         {
           "selector": "[data-stmt=\"\"]",
@@ -807,7 +803,15 @@
         "Every lane accepted": "每个工作分支均被接受",
         "Replaying": "正在重放",
         "Workflows": "工作流",
-        "Just say": "这样说"
+        "Just say": "这样说",
+        "phew.": "呼。",
+        "Physics core": "物理核心",
+        "Droid assets": "机器人资产",
+        "URDF rig": "URDF 骨架",
+        "3D sim viewer": "3D 仿真查看器",
+        "Gait controller": "步态控制器",
+        "Sim UI": "仿真界面",
+        "Integration": "集成"
       }
     },
     "/guide/": {
@@ -926,8 +930,7 @@
           },
           "attrs": {
             "alt": "omher 桌面应用：机器人 Kami 有三个工作线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成；下方终端区按文件夹显示名称、路径和分支，包括 api-server 中的 Codex 与 Claude Code 分栏、oh-my-hermes 中运行 /dag-ulw 计划的 OMH 会话，以及 tern-web 中的 Claude Code；中间聊天区的 Kami 回答追问并标注各步骤耗时。"
-          },
-          "text": ""
+          }
         }
       ]
     },

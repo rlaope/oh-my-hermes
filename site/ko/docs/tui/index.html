@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko" data-static-locale="ko" data-locale-page="/docs/tui/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+    
+  <title>OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes</title><link rel="canonical" href="https://omher.app/ko/docs/tui/"><meta property="og:title" content="OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes"><meta name="twitter:title" content="OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes"><meta name="description" content="OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다."><meta property="og:description" content="OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다."><meta name="twitter:description" content="OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다."><meta property="og:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta name="twitter:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta property="og:url" content="https://omher.app/ko/docs/tui/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/docs/tui/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/tui/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/tui/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/tui/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/tui/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ko","url":"https://omher.app/ko/docs/tui/","mainEntity":[{"@type":"Question","name":"Esc를 누르면 모든 dag-ulw 자식이 멈추나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 중지 키로 사용하는 Esc는 부모 turn만 멈춥니다. 실행 중인 자식은 계속될 수 있습니다. 해당 실행에서 확인이 필요한 일시정지 제어를 사용하세요."}},{"@type":"Question","name":"gateway 복구가 유실된 turn을 자동 재전송하나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 복구로 세션을 재개할 수는 있지만, 유실된 실행 중 turn은 자동 재전송하지 않습니다. 명시적으로 재시도하기 전에 기록과 효과를 확인하세요."}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"OMH TUI","item":"https://omher.app/ko/docs/tui/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/ko/docs/tui/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ko/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">문서<span class="locale-fallback"> (영문 문서)</span></a>
+        <a href="/ko/guide/">시작 가이드</a>
+        <a href="/ko/features/">기능</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">아키텍처<span class="locale-fallback"> (영문 문서)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="언어 선택"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">한국어</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/tui/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/tui/" aria-current="page">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/tui/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/tui/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="가이드 목차"><a href="/ko/docs/tui/#start">개요</a>
+<a href="/ko/docs/tui/#launch">세션을 열거나 돌아오기</a>
+<a href="/ko/docs/tui/#surfaces">에이전트 엔진, 터미널 화면, 데스크톱 앱</a>
+<a href="/ko/docs/tui/#controls">세션과 그래프 제어</a>
+<a href="/ko/docs/tui/#stop">Esc는 부모 turn만 멈춥니다</a>
+<a href="/ko/docs/tui/#recovery">gateway 연결 유실과 플랫폼 한계</a>
+<a href="/ko/docs/tui/#faq">자주 묻는 질문</a>
+<a href="/ko/docs/tui/#sources">구현 소스</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="홈"><a href="/ko/">홈</a><span aria-hidden="true"> / </span><span aria-current="page">OMH TUI</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH TUI: Hermes 세션, 그래프 제어와 복구</h1><p>OMH TUI는 Hermes를 통해 실행되는 터미널 화면입니다. 세션, 그래프 실행, 제어를 표시하며 model 호출, 도구 실행, 승인은 Hermes가 계속 담당합니다. 데스크톱 앱으로 전환하지 않고 저장소 세션을 재개하거나 실행 중인 작업 그래프를 살펴볼 때 사용하세요. <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">TUI 경계 계약</a>은 각 제어가 보내는 요청을 정확히 정의합니다. 화면의 상태만으로 작업 완료가 별도로 입증되지는 않습니다.</p></header>
+<section class="docs-section" id="launch"><h2>세션을 열거나 돌아오기</h2>
+<pre><code>omh
+omh --resume
+omh --resume &lt;session-id&gt;
+omh --continue
+omh -p &lt;profile&gt;</code></pre>
+<p><code>omh</code>만 입력하면 Hermes launcher가 <code>HERMES_TUI_DIR</code>을 통해 OMH 화면을 선택합니다. profile, 작업 디렉터리, 세션 소유권은 계속 Hermes가 결정합니다. id 없이 resume하면 세션 선택기가 열리고, id를 명시하면 해당 세션을 다시 엽니다. continue는 가장 최근 세션을 선택합니다. 기본 home이 모든 대화를 소유한다고 가정하지 말고, 이름이 있는 profile flag로 해당 봇의 home을 여세요.</p>
+<p>이 명령들은 CLI 계약을 설명하며, 이 페이지를 위해 실제 에이전트를 실행했다는 뜻이 아닙니다. 화면을 시작할 수 없으면 시작 경로가 Hermes 터미널로 fallback할 수 있습니다. 이는 OMH 화면이 활성화되었다는 증거가 아닙니다.</p>
+</section><section class="docs-section" id="surfaces"><h2>에이전트 엔진, 터미널 화면, 데스크톱 앱</h2>
+<p>Hermes Agent는 model 호출, 도구, 세션 상태, 승인 처리를 포함한 엔진을 담당합니다. OMH TUI는 터미널 인터페이스를 그리고 지원되는 요청을 전달합니다. <a href="/desktop/download/" lang="en" hreflang="en">omher 데스크톱<span class="locale-fallback"> (영문 문서)</span></a>은 봇과 스레드를 위한 GUI입니다. 다른 화면을 선택해도 Hermes가 OMH model 실행 엔진으로 대체되지는 않습니다.</p>
+<p>adapter는 Hermes native shared-gateway API가 있으면 이를 통해 연결합니다. 해당 API가 없는 host에서는 Hermes stdio gateway 진입점을 사용합니다. 오류 문자열을 보고 추측하는 것이 아니라 사용 가능한 host API를 기준으로 선택합니다. 연결 성공이 모든 host 버전과 터미널에서 모든 제어를 지원한다는 보장은 아닙니다.</p>
+<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="dag-ulw 작업 그래프와 lane 상태를 보여 주는 기존 OMH 터미널 데모 장면"><figcaption>사이트의 기존 터미널 데모 장면을 재사용했습니다. 인터페이스를 보여 주는 예시이며 실제 실행이나 플랫폼 인증이 아닙니다.</figcaption></figure>
+</section><section class="docs-section" id="controls"><h2>세션과 그래프 제어</h2>
+<p><code>/sessions</code>를 열어 권한이 있는 대화를 확인하세요. 선택기는 재개 가능한 세션과 대화 기록만 볼 수 있는 행을 구분합니다. 이름 변경과 삭제에는 명시적인 제어가 필요합니다. 세션 목록을 둘러봐도 과거 프롬프트를 실행하지 않습니다. 승인 선택은 화면이 자동 결정하지 않고 Hermes에 전달합니다.</p>
+<p>에이전트 목록과 실행 트리는 대상을 지정한 제어를 제공합니다. 선택한 자식에서 <code>x</code>를 두 번 눌러 확인하면 중단을 요청합니다. <code>s</code>는 직접 입력한 steering 문장을 보냅니다. 실행의 최상위 행에서 <code>x</code>를 확인하면 일시정지를 기록하고, Hermes에 해당 실행의 자식들과 부모 turn을 중단해 달라고 요청합니다. 무관한 에이전트를 취소하거나 세션을 닫지는 않습니다.</p>
+<p>일시정지한 실행에서 <code>r</code>을 누르면 멈춘 노드만 새 시도로 다시 열고 continue 프롬프트를 보냅니다. turn이 실행 중이면 그 뒤에 대기합니다. 수신 확인 수가 모든 자식이 이미 멈췄다는 증거는 아닙니다. 그래프 의존성과 검증은 <a href="/ko/docs/dag-ulw/">dag-ulw 그래프 엔지니어링</a>에서 이어서 확인하세요.</p>
+</section><section class="docs-section" id="stop"><h2>Esc는 부모 turn만 멈춥니다</h2>
+<p>Esc가 중지 키로 작동할 때는 부모 turn에만 중단을 요청합니다. 이미 실행 중인 dag-ulw 자식은 계속 실행될 수 있습니다. 남은 자식 안내를 읽고 실행 트리를 확인하세요. 전체 실행을 일시정지하려면 트리에서 확인이 필요한 일시정지 제어를 사용하세요. 부모의 중지 표시를 전역 취소 확인으로 해석하지 마세요.</p>
+<p>키의 의미는 맥락에 따라 다릅니다. Esc는 선택기를 닫을 수 있고, Vim INSERT 모드에서는 turn을 멈추는 대신 NORMAL 모드로 전환할 수 있습니다. 대상 중단이나 일시정지는 이미 발생한 파일 변경, 메시지, 기타 외부 효과를 되돌리지 않습니다. 재시도하거나 재개하기 전에 해당 효과를 확인하세요.</p>
+</section><section class="docs-section" id="recovery"><h2>gateway 연결 유실과 플랫폼 한계</h2>
+<p>복구 대상인 gateway 자식이 실패하면, 정해진 재시도 한도 안에서 연결을 다시 시작하고 열린 세션을 재개할 수 있습니다. 열린 질문은 답변 없이 닫히고 실행 중이던 turn은 유실로 보고됩니다. 복구는 유실된 turn을 자동 재전송하지 않습니다. 수신 확인이 불확실하다고 아무 일도 없었다는 뜻은 아니므로, 명시적으로 다시 제출하기 전에 기록과 외부 효과를 확인하세요.</p>
+<p>복구를 계속할 수 없다면 올바른 profile과 resume 명령으로 다시 여세요. gateway가 아직 이전 플러그인 코드를 쓰고 있다면 <a href="/ko/docs/plugin/">플러그인 진단</a>을 읽으세요. 문서에 명시된 Windows 콘솔 경로와 소스 테스트가 모든 플랫폼에서 실제 콘솔 동작을 관측했다는 뜻은 아닙니다. 이 가이드는 그런 보장을 하지 않습니다.</p>
+</section><section class="docs-section" id="faq"><h2>자주 묻는 질문</h2>
+<h3>Esc를 누르면 모든 dag-ulw 자식이 멈추나요?</h3><p>아니요. 중지 키로 사용하는 Esc는 부모 turn만 멈춥니다. 실행 중인 자식은 계속될 수 있습니다. 해당 실행에서 확인이 필요한 일시정지 제어를 사용하세요.</p>
+<h3>gateway 복구가 유실된 turn을 자동 재전송하나요?</h3><p>아니요. 복구로 세션을 재개할 수는 있지만, 유실된 실행 중 turn은 자동 재전송하지 않습니다. 명시적으로 재시도하기 전에 기록과 효과를 확인하세요.</p>
+</section><section class="docs-section" id="sources"><h2>구현 소스</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">전송, 제어, 중단과 복구</a> <code>docs/OMH-TUI-BOUNDARY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/launch.py">Hermes launcher와 화면 환경</a> <code>src/tui/launch.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/attach/gateway_attach.py">native gateway 연결과 stdio fallback</a> <code>src/tui/attach/gateway_attach.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/app.py">중지 키 구현</a> <code>src/tui/app.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">profile과 resume 명령 안내</a> <code>docs/INSTALLATION.md</code></li></ul><p class="feature-guide__maintenance">유지 안내: 직접 작성한 이 가이드는 링크된 구현 스냅샷을 기준으로 합니다. 동작이 바뀌면 원문 계약을 다시 확인하고, 화면의 답변과 구조화 데이터를 일치시켜 주세요. 예시는 지원되는 경로를 설명하며, 사용자 컴퓨터에서 실행을 관측했다는 뜻이 아닙니다.</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>구현 근거에 기반한 OMH 기능 가이드.</span><a href="/ko/features/">기능 비교</a><a href="/docs/" lang="en" hreflang="en">문서<span class="locale-fallback"> (영문 문서)</span></a></footer>
+  </body>
+</html>

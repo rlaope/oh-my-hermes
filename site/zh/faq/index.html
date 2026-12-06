@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/faq/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+  <title>Oh My Hermes 常见问题：OMH、omher、安装与模型</title><link rel="canonical" href="https://omher.app/zh/faq/"><meta property="og:title" content="Oh My Hermes 常见问题：OMH、omher、安装与模型"><meta name="twitter:title" content="Oh My Hermes 常见问题：OMH、omher、安装与模型"><meta name="description" content="根据项目公开文档，解答 OMH 与 Hermes Agent 的关系、omher 桌面应用、MIT 许可证、安装命令、模型选择、访问与网络边界、平台限制，以及获取帮助和报告问题的方法。"><meta property="og:description" content="根据项目公开文档，解答 OMH 与 Hermes Agent 的关系、omher 桌面应用、MIT 许可证、安装命令、模型选择、访问与网络边界、平台限制，以及获取帮助和报告问题的方法。"><meta name="twitter:description" content="根据项目公开文档，解答 OMH 与 Hermes Agent 的关系、omher 桌面应用、MIT 许可证、安装命令、模型选择、访问与网络边界、平台限制，以及获取帮助和报告问题的方法。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/faq/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/faq/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/faq/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/faq/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/faq/"><link rel="alternate" hreflang="x-default" href="https://omher.app/faq/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/faq/","mainEntity":[{"@type":"Question","name":"什么是 Oh My Hermes（OMH）？","acceptedAnswer":{"@type":"Answer","text":"Oh My Hermes（OMH）是面向 Nous Research 开发的 Hermes Agent 的开源（MIT）插件和工作层。你继续与 Hermes 对话，OMH 则为各工作分支安排拥有各自技能和模型的同事，并行处理工作。它增加了 dag-ulw 任务图运行等工作流技能、按工作类别配置的模型路由，以及区分计划中工作和已验证工作的状态标签。"}},{"@type":"Question","name":"OMH 与 Hermes Agent 是什么关系？它是官方项目吗？","acceptedAnswer":{"@type":"Answer","text":"OMH 是构建在 Nous Research 开发的 Hermes Agent 之上的独立、非官方工作层。它以插件和技能包的形式加载到 Hermes 中，绝不修改或替代 Hermes。OMH 插件已列入 Hermes Marketplace，地址为 hermes-agent.nousresearch.com/marketplace/omh，其中说明了工具及其在机器上写入的内容。"}},{"@type":"Question","name":"什么是 omher？","acceptedAnswer":{"@type":"Answer","text":"omher 是适用于 macOS、Windows 和 Linux 的 Hermes 机器人桌面应用，每个 Hermes 配置档案对应一个机器人。它显示各机器人的主聊天、处理独立任务的线程，并只读展示机器人在 Slack、Discord、Telegram 和 cron 会话中的活动。它还列出你启动的终端会话，例如 Claude Code 或 Codex。omher 位于 OMH 仓库，但不属于 omh Python 包。"}},{"@type":"Question","name":"OMH 免费吗？使用什么许可证？","acceptedAnswer":{"@type":"Answer","text":"是的，OMH 以 MIT 许可证免费开源，omher 桌面应用也使用 MIT 许可证。源码、发布版本及安装程序公开于 GitHub：github.com/rlaope/oh-my-hermes。Kami 吉祥物以及 oh-my-hermes 和 omher 标志是项目的品牌资产，不在 MIT 许可证覆盖范围内。"}},{"@type":"Question","name":"如何安装 OMH 和 omher？","acceptedAnswer":{"@type":"Answer","text":"在 macOS 和 Linux 上运行 curl -fsSL https://omher.app/install | sh，然后运行 omh setup。在原生 Windows 上，使用 PowerShell 5.1 或更新版本运行 irm https://omher.app/install.ps1 | iex，然后运行 omh setup。若要用一条命令安装 Hermes Agent、OMH 和 omher 桌面应用，运行 curl -fsSL https://omher.app/omher | sh；Windows 上则运行 irm https://omher.app/omher.ps1 | iex。其余步骤见入门指南。"}},{"@type":"Question","name":"OMH 使用哪些模型？","acceptedAnswer":{"@type":"Answer","text":"OMH 按工作类别选择你已确认可用的模型，而不是固定使用一个模型。每个工作分支标有 ultrabrain、deep、visual-engineering 或 quick 等类别，由类别指定可编辑的有序模型链和推理强度；omh model 可打开选择器。设置过程会跳过不可用候选。OMH 自身绝不调用模型，提供商配置仍由 Hermes 管理。详见模型路由 (英文参考文档)。"}},{"@type":"Question","name":"omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？","acceptedAnswer":{"@type":"Answer","text":"omher 不持有模型提供商的 API 密钥，也不自行调用模型；这些调用由 Hermes 处理。本地机器人聊天使用令牌保护的回环桥接，可选的远程机器人则使用你的 SSH 连接。应用更新和 GitHub／GitLab 功能有独立的网络路径。配置档案修改限于显示名称、头像，以及文档列明的经网关处理的例外。omher 边界文档列出了这些操作、本地文件及审批要求。"}},{"@type":"Question","name":"OMH 支持 Windows 和 Linux 吗？","acceptedAnswer":{"@type":"Answer","text":"支持。OMH 可在 macOS、Linux 和原生 Windows 上运行，其完整测试套件是 Windows 上强制执行的 CI 门禁。Windows 请使用需要 Windows PowerShell 5.1 或更新版本的 PowerShell 安装程序；该平台目前尚不支持 npm 和 Bun 启动器。omher 应用面向 macOS 11 或更新版本、Windows，以及以 AppImage 形式提供的 Linux x86_64。其他 Linux 机器会安装 Hermes 和 OMH，但不安装该应用。"}},{"@type":"Question","name":"还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？","acceptedAnswer":{"@type":"Answer","text":"这里的 Oh My Hermes 指 github.com/rlaope/oh-my-hermes 项目，网站是 omher.app，提供 omh 命令及 omher 桌面应用。github.com/witt3rd/oh-my-hermes 和 github.com/Salomondiei08/oh-my-hermes 等其他同名仓库是独立项目。本页问答仅适用于 rlaope/oh-my-hermes。"}},{"@type":"Question","name":"在哪里获取帮助或报告缺陷？","acceptedAnswer":{"@type":"Answer","text":"缺陷、功能请求和文档遗漏，请在 github.com/rlaope/oh-my-hermes/issues 提交 GitHub 议题。请先运行 omh doctor，并附上输出、操作系统、Python 版本、Hermes 配置位置，以及受影响的是安装、路由还是生成的技能文本。在 omher 中，“报告问题”会在浏览器打开预填的议题。安全漏洞请按 SECURITY.md 的说明私下报告。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"常见问题","item":"https://omher.app/zh/faq/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+
+  <body class="docs-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/zh/">产品</a>
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a aria-current="page" href="/zh/faq/">常见问题</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/faq/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/faq/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/faq/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/faq/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+
+    <main class="faq-page" id="content" tabindex="-1">
+      <nav class="faq-page__crumbs" aria-label="面包屑导航"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">常见问题</span></nav>
+      <header class="faq-page__head">
+        <h1>Oh My Hermes 常见问题</h1>
+        <p class="faq-page__lede">根据项目自身文档，简要回答有关 Oh My Hermes（OMH）和 omher 桌面应用的问题。</p>
+        <ol class="faq-page__toc" aria-label="问题目录">
+          <li><a href="#what-is-omh">什么是 Oh My Hermes（OMH）？</a></li>
+          <li><a href="#official">OMH 与 Hermes Agent 是什么关系？它是官方项目吗？</a></li>
+          <li><a href="#what-is-omher">什么是 omher？</a></li>
+          <li><a href="#license">OMH 免费吗？使用什么许可证？</a></li>
+          <li><a href="#install">如何安装 OMH 和 omher？</a></li>
+          <li><a href="#models">OMH 使用哪些模型？</a></li>
+          <li><a href="#omher-privacy">omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？</a></li>
+          <li><a href="#platforms">OMH 支持 Windows 和 Linux 吗？</a></li>
+          <li><a href="#other-projects">还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？</a></li>
+          <li><a href="#help">在哪里获取帮助或报告缺陷？</a></li>
+        </ol>
+      </header>
+
+        <section class="faq-page__item" id="what-is-omh"><h2>什么是 Oh My Hermes（OMH）？</h2><p>Oh My Hermes（OMH）是面向 Nous Research 开发的 Hermes Agent 的开源（MIT）插件和工作层。你继续与 Hermes 对话，OMH 则为各工作分支安排拥有各自技能和模型的同事，并行处理工作。它增加了 <code>dag-ulw</code> 任务图运行等工作流技能、按工作类别配置的模型路由，以及区分计划中工作和已验证工作的状态标签。</p></section>
+<section class="faq-page__item" id="official"><h2>OMH 与 Hermes Agent 是什么关系？它是官方项目吗？</h2><p>OMH 是构建在 Nous Research 开发的 Hermes Agent 之上的独立、非官方工作层。它以插件和技能包的形式加载到 Hermes 中，绝不修改或替代 Hermes。OMH 插件已列入 Hermes Marketplace，地址为 <a href="https://hermes-agent.nousresearch.com/marketplace/omh">hermes-agent.nousresearch.com/marketplace/omh</a>，其中说明了工具及其在机器上写入的内容。</p></section>
+<section class="faq-page__item" id="what-is-omher"><h2>什么是 omher？</h2><p>omher 是适用于 macOS、Windows 和 Linux 的 Hermes 机器人桌面应用，每个 Hermes 配置档案对应一个机器人。它显示各机器人的主聊天、处理独立任务的线程，并只读展示机器人在 Slack、Discord、Telegram 和 cron 会话中的活动。它还列出你启动的终端会话，例如 Claude Code 或 Codex。omher 位于 OMH 仓库，但不属于 <code>omh</code> Python 包。</p></section>
+<section class="faq-page__item" id="license"><h2>OMH 免费吗？使用什么许可证？</h2><p>是的，OMH 以 MIT 许可证免费开源，omher 桌面应用也使用 MIT 许可证。源码、发布版本及安装程序公开于 GitHub：<a href="https://github.com/rlaope/oh-my-hermes">github.com/rlaope/oh-my-hermes</a>。Kami 吉祥物以及 oh-my-hermes 和 omher 标志是项目的品牌资产，不在 MIT 许可证覆盖范围内。</p></section>
+<section class="faq-page__item" id="install"><h2>如何安装 OMH 和 omher？</h2><p>在 macOS 和 Linux 上运行 <code>curl -fsSL https://omher.app/install | sh</code>，然后运行 <code>omh setup</code>。在原生 Windows 上，使用 PowerShell 5.1 或更新版本运行 <code>irm https://omher.app/install.ps1 | iex</code>，然后运行 <code>omh setup</code>。若要用一条命令安装 Hermes Agent、OMH 和 omher 桌面应用，运行 <code>curl -fsSL https://omher.app/omher | sh</code>；Windows 上则运行 <code>irm https://omher.app/omher.ps1 | iex</code>。其余步骤见<a href="/zh/guide/">入门指南</a>。</p></section>
+<section class="faq-page__item" id="models"><h2>OMH 使用哪些模型？</h2><p>OMH 按工作类别选择你已确认可用的模型，而不是固定使用一个模型。每个工作分支标有 <code>ultrabrain</code>、<code>deep</code>、<code>visual-engineering</code> 或 <code>quick</code> 等类别，由类别指定可编辑的有序模型链和推理强度；<code>omh model</code> 可打开选择器。设置过程会跳过不可用候选。OMH 自身绝不调用模型，提供商配置仍由 Hermes 管理。详见<a href="/docs/model-routing/" lang="en" hreflang="en">模型路由<span class="locale-fallback"> (英文参考文档)</span></a>。</p></section>
+<section class="faq-page__item" id="omher-privacy"><h2>omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？</h2><p>omher 不持有模型提供商的 API 密钥，也不自行调用模型；这些调用由 Hermes 处理。本地机器人聊天使用令牌保护的回环桥接，可选的远程机器人则使用你的 SSH 连接。应用更新和 GitHub／GitLab 功能有独立的网络路径。配置档案修改限于显示名称、头像，以及文档列明的经网关处理的例外。<a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md">omher 边界文档</a>列出了这些操作、本地文件及审批要求。</p></section>
+<section class="faq-page__item" id="platforms"><h2>OMH 支持 Windows 和 Linux 吗？</h2><p>支持。OMH 可在 macOS、Linux 和原生 Windows 上运行，其完整测试套件是 Windows 上强制执行的 CI 门禁。Windows 请使用需要 Windows PowerShell 5.1 或更新版本的 PowerShell 安装程序；该平台目前尚不支持 npm 和 Bun 启动器。omher 应用面向 macOS 11 或更新版本、Windows，以及以 AppImage 形式提供的 Linux x86_64。其他 Linux 机器会安装 Hermes 和 OMH，但不安装该应用。</p></section>
+<section class="faq-page__item" id="other-projects"><h2>还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？</h2><p>这里的 Oh My Hermes 指 <a href="https://github.com/rlaope/oh-my-hermes">github.com/rlaope/oh-my-hermes</a> 项目，网站是 omher.app，提供 <code>omh</code> 命令及 omher 桌面应用。<a href="https://github.com/witt3rd/oh-my-hermes">github.com/witt3rd/oh-my-hermes</a> 和 <a href="https://github.com/Salomondiei08/oh-my-hermes">github.com/Salomondiei08/oh-my-hermes</a> 等其他同名仓库是独立项目。本页问答仅适用于 rlaope/oh-my-hermes。</p></section>
+<section class="faq-page__item" id="help"><h2>在哪里获取帮助或报告缺陷？</h2><p>缺陷、功能请求和文档遗漏，请在 <a href="https://github.com/rlaope/oh-my-hermes/issues">github.com/rlaope/oh-my-hermes/issues</a> 提交 GitHub 议题。请先运行 <code>omh doctor</code>，并附上输出、操作系统、Python 版本、Hermes 配置位置，以及受影响的是安装、路由还是生成的技能文本。在 omher 中，“报告问题”会在浏览器打开预填的议题。安全漏洞请按 <a href="https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md">SECURITY.md</a> 的说明私下报告。</p></section>
+    </main>
+
+
+    <footer class="footer"><span>Oh My Hermes 是采用 MIT 许可证的独立非官方 Hermes Agent 扩展层。</span><span><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></span></footer>
+  </body>
+</html>

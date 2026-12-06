@@ -28,6 +28,52 @@ def renderer():
     return module
 
 
+class PhaseBPatchTests(unittest.TestCase):
+    def test_attribute_only_patch_preserves_svg_and_boolean_attributes(self):
+        mod = renderer()
+        source = '<svg data-graph viewBox="0 0 20 20" aria-label="Source"><path d="M0,0Z"/></svg>'
+        patch = {'selector': '[data-graph=""]', 'expect': {'text': ''}, 'attrs': {'aria-label': '그래프'}}
+        result = mod.apply_patches(source, [patch], 1)
+        self.assertIn('<path d="M0,0Z"/>', result)
+        self.assertIn('aria-label="그래프"', result)
+        self.assertNotIn('>그래프<', result)
+        self.assertEqual(mod.Document(result).one('svg').attrs['viewbox'], '0 0 20 20')
+
+    def test_attribute_only_generated_values_keep_pinned_expectations(self):
+        mod = renderer()
+        old = '<nav id="nav"><b data-stars="20">20</b></nav><p>A claim.</p>'
+        new = old.replace('"20">20', '"200">200')
+        patch = {'selector': '#nav', 'expect': {'text': '20'}, 'attrs': {'aria-label': '내비게이션'}}
+        result = mod.apply_patches(new, [patch], 1, reference_source=old)
+        self.assertIn('data-stars="200">200', result)
+        with self.assertRaises(mod.LocaleError):
+            mod.apply_patches(new.replace('A claim.', 'A changed claim.'), [patch], 1, reference_source=old)
+
+    def test_chrome_stays_in_header_and_breadcrumb_in_article(self):
+        mod = renderer()
+        source = '<html><head></head><body><header><nav><a href="/docs/">Docs</a></nav></header><main class="docs-shell"><aside>Menu</aside><article><h1>Source</h1><p>Body</p></article></main></body></html>'
+        entry = {'metadata': {'title': '제목', 'description': '설명', 'breadcrumb_name': '메모리', 'image_alt': '그림', 'jsonld_strings': {}}, 'faq': []}
+        common = {'home_label': '홈', 'language_label': '언어', 'english_fallback_label': '영문'}
+        result = mod.set_head(source, '/docs/memory/', 'ko', entry, common)
+        doc = mod.Document(result)
+        self.assertEqual([n.tag for n in doc.one('main').children], ['aside', 'article'])
+        self.assertEqual(len(doc.select('article .locale-breadcrumb')), 1)
+        picker = next(n for n in doc.nodes if 'data-locale-picker' in n.attrs)
+        self.assertTrue(any(n.tag == 'header' for n in mod.ancestors(picker)))
+        linked = mod.Document(mod.normalize_links('<a href="/docs/">문서</a>', '/', 'ko', '영문'))
+        self.assertEqual(len(linked.select('a .locale-fallback')), 1)
+
+    def test_attribute_only_patch_rejects_unsafe_empty_ambiguous_and_stale(self):
+        mod = renderer()
+        source = '<main><svg data-graph aria-label="Source"></svg><svg data-other></svg></main>'
+        for attrs in [{}, {'href': '/bad'}, {'id': 'new'}, {'aria-controls': 'missing'}, {'onclick': 'x()'}, {'aria-label': ''}]:
+            with self.subTest(attrs=attrs), self.assertRaises(mod.LocaleError):
+                mod.apply_patches(source, [{'selector': '[data-graph=""]', 'expect': {'text': ''}, 'attrs': attrs}], 1)
+        for selector,expect in [('svg', ''),('[data-missing=""]',''),('[data-graph=""]','stale')]:
+            with self.subTest(selector=selector), self.assertRaises(mod.LocaleError):
+                mod.apply_patches(source, [{'selector': selector, 'expect': {'text': expect}, 'attrs': {'aria-label': '그래프'}}], 1)
+
+
 class SpanEditingTests(unittest.TestCase):
     def test_patch_keeps_unrelated_svg_script_and_css_bytes(self):
         mod = renderer()
@@ -150,13 +196,16 @@ class BuildFixtureTests(unittest.TestCase):
         for name in ['locale-runtime.js', 'locales.css']:
             shutil.copyfile(ROOT / 'site' / name, self.site / name)
         (self.site / 'install').write_text('# fixture installer\n')
+        (self.site / 'app.js').write_text('/* fixture app */')
         (self.site / 'guide').mkdir()
-        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})({});')
+        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})({"guide.note":{en:"Source note",ko:"시험 참고",ja:"試験注記",zh:"测试提示"}});')
         for path in self.mod.PATHS:
             faq = '<section id="faq"><h2>Questions</h2><h3>Source question?</h3><p>Source answer.</p></section>' if path not in ['/', '/guide/', '/features/'] else ''
             if path == '/faq/':
                 faq = '<section class="faq-page__item" id="question-one"><h2>Source question?</h2><p>Source answer.</p></section>'
             source = '<!doctype html><html lang="en"><head><title>Source title</title><meta name="description" content="Source description for the fixture, with enough characters."><link rel="canonical" href="https://omher.app' + path + '"><meta property="og:url" content="https://omher.app' + path + '"><script type="application/ld+json">' + json.dumps({'@graph': [{'@type': 'WebPage', 'description': 'Source description.'}, *([{'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', 'name': 'Source question?', 'acceptedAnswer': {'@type': 'Answer', 'text': 'Source answer.'}}]}] if faq else [])]}) + '</script><style>p{mask:url(#svg)}</style></head><body><header><a href="/">Home</a></header><main id="content" class="docs-shell" tabindex="-1"><h1 data-i18n="heading">Source heading</h1><p>A source claim.</p><code>omh setup</code><a href="/features/#target">Features</a><a href="/english-only/">English</a><a href="/install">Install</a><div id="target"></div><svg><defs><mask id="svg"></mask></defs></svg>' + faq + '</main><footer>Docs</footer></body></html>'
+            if path in ['/', '/guide/']:
+                source = source.replace('</body>', '<script src="/i18n.js"></script>' + ('<script src="/guide/guide-i18n.js"></script>' if path == '/guide/' else '') + '<script src="/app.js"></script></body>')
             if path == '/':
                 source = source.replace('</main>', '<b data-skn="148">148</b><span data-stars="20">20</span><span data-i18n="hero.badge">Plugin · v1.2.3</span></main>')
             if path == '/guide/':
@@ -222,6 +271,16 @@ class BuildFixtureTests(unittest.TestCase):
         data = json.loads(file.read_text())
         mutate(data)
         file.write_text(json.dumps(data, ensure_ascii=False))
+
+    def test_browser_overrides_are_scoped_to_loaded_page_dictionaries(self):
+        self.change_catalog(lambda d: d.update({'i18n_overrides': {'heading': '시험 제목', 'guide.note': '시험 참고'}}))
+        output = self.mod.render_all(self.root, self.site)
+        def payload(rel):
+            doc = self.mod.Document(output[rel])
+            script = next(doc.contents(n) for n in doc.select('script') if doc.contents(n).startswith('Object.entries('))
+            return json.JSONDecoder().raw_decode(script[len('Object.entries('):])[0]
+        self.assertEqual(set(payload('ko/index.html')), {'heading'})
+        self.assertEqual(set(payload('ko/guide/index.html')), {'heading', 'guide.note'})
 
     def test_complete_fixture_build_has_66_urls_and_is_idempotent(self):
         output = self.mod.render_all(self.root, self.site)
@@ -387,6 +446,16 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
         updated = geo.add_lastmod(first, lambda _: '2026-02-01')
         self.assertEqual(updated.count('<lastmod>'), 1)
         self.assertIn('<lastmod>2026-02-01</lastmod>', updated)
+
+    def test_css_data_urls_are_not_scanned_as_nested_file_urls(self):
+        mod = renderer()
+        data = """url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect fill='url(%23n)'/></svg>")"""
+        source = '.a{background:' + data + ';mask:url(../assets/a.png)}.b:after{content:"url(not-a-file)"}'
+        result = mod.css_urls(source, '/guide/')
+        self.assertIn(data, result)
+        self.assertIn('mask:url(/assets/a.png)', result)
+        self.assertIn('content:"url(not-a-file)"', result)
+        self.assertEqual([value for _, _, value in mod.css_url_spans(source)], [data[5:-2], '../assets/a.png'])
 
     def test_assets_use_english_base_and_svg_fragments_are_not_rewritten(self):
         mod = renderer()

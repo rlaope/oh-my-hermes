@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Site: add static Korean, Japanese and Simplified Chinese pages for ten guides and entry points.**
+  Preserve the 36 English URLs and add 30 translated bodies with self canonicals, reciprocal language
+  links, accessible URL-based language selection, matching visible/structured FAQs and scoped llms
+  files. Missing or semantically stale translation inputs fail before output; dynamic producer values
+  do not require recommitting translation HTML. Static discovery work only, not a new agent runtime
+  capability or a claim of indexing, ranking or answer-engine citation.
+
 - **Site: explain existing OMH core features and their execution boundaries.** Add reviewed-memory,
   skill-router, plugin and TUI guides plus a feature-comparison hub; connect Graph Engineering to
   dag-ulw and clarify parent verification, recall, loading and interruption limits. Documentation

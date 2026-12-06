@@ -104,7 +104,7 @@ class Document(HTMLParser):
         return self.source[node.start:node.end]
 
     def text(self, node):
-        return plain(self.contents(node))
+        return normalized(''.join(Text(self.contents(node), blocks=False).parts))
 
     def select(self, selector):
         tokens = selector_tokens(selector)
@@ -132,8 +132,9 @@ class Document(HTMLParser):
 
 
 class Text(HTMLParser):
-    def __init__(self, value):
+    def __init__(self, value, *, blocks=True):
         super().__init__(convert_charrefs=True)
+        self.blocks = blocks
         self.parts = []
         self.feed(value)
 
@@ -141,11 +142,11 @@ class Text(HTMLParser):
         self.parts.append(data)
 
     def handle_starttag(self, tag, attrs):
-        if tag in {"p", "br", "li", "h2", "h3"}:
+        if self.blocks and tag in {"p", "br", "li", "h2", "h3"}:
             self.parts.append(" ")
 
     def handle_endtag(self, tag):
-        if tag in {"p", "li", "h2", "h3"}:
+        if self.blocks and tag in {"p", "li", "h2", "h3"}:
             self.parts.append(" ")
 
 
@@ -178,7 +179,7 @@ def simple_match(node, token):
             return False
         if part[0] == "[":
             key, value = part[1:-1].split("=", 1)
-            if node.attrs.get(key) != value[1:-1]:
+            if key not in node.attrs or (node.attrs[key] or '') != value[1:-1]:
                 return False
     return True
 
@@ -231,7 +232,7 @@ def fields(value, required, optional=()):
     require(value.keys() <= set(required) | set(optional), f"unknown fields: {sorted(value.keys() - set(required) - set(optional))}")
 
 
-def apply_patches(source, patches, count, *, expected_source=None):
+def apply_patches(source, patches, count, *, expected_source=None, reference_source=None, page_path="/"):
     require(isinstance(patches, list), "patches must be an array")
     doc = Document(source)
     expected = Document(expected_source or source)
@@ -239,44 +240,68 @@ def apply_patches(source, patches, count, *, expected_source=None):
     for patch in patches:
         fields(patch, {"selector", "expect"}, {"text", "inner_html", "data_tw", "attrs"})
         fields(patch["expect"], {"text"})
+        has_content = "text" in patch or "inner_html" in patch
         require(not ("text" in patch and "inner_html" in patch), "text and inner_html conflict")
-        require("text" in patch or "inner_html" in patch, "patch needs text or inner_html")
-        node = doc.one(patch["selector"])
-        require(node.tag not in {'script', 'style', 'iframe', 'html', 'head', 'body', 'main', 'svg', 'defs', 'filter', 'path', 'g'}, 'patch must target a small display node')
-        require(node.end_inner - node.inner <= 4096, 'patch container is too large')
-        before = expected.one(patch["selector"])
-        wanted = normalized(substitute(patch["expect"]["text"], count))
-        require(expected.text(before) == wanted, f"stale patch {patch['selector']}: expected {wanted!r}, observed {expected.text(before)!r}")
-        value = escape(substitute(patch["text"], count)) if "text" in patch else substitute(patch["inner_html"], count)
-        safe = safe_html(value) if "inner_html" in patch else Document(value)
-        old_ids = {n.attrs["id"] for n in doc.nodes if node.inner <= n.start < node.end_inner and "id" in n.attrs}
-        require(old_ids <= {n.attrs.get("id") for n in safe.nodes}, "patch removed required child id")
-        protected = lambda n: tuple(sorted((k, v) for k, v in n.attrs.items() if k == 'id' or (k.startswith('data-') and not k.startswith('data-i18n') and k != 'data-tw')))
-        contracts = {protected(n) for n in doc.nodes if node.inner <= n.start < node.end_inner and protected(n)}
-        require(contracts <= {protected(n) for n in safe.nodes}, 'patch removed child data contract')
         attrs = patch.get("attrs", {}).copy()
-        require(attrs.keys() <= ATTRS, "unsupported patch attrs")
+        require(isinstance(attrs, dict) and attrs.keys() <= ATTRS, "unsupported patch attrs")
+        require(has_content or bool(attrs), "patch needs content or nonempty safe attrs")
+        require(has_content or "data_tw" not in patch, "data_tw requires displayed content")
         for key, val in attrs.items():
             require(isinstance(val, str) and val.strip(), f"empty patch attribute {key}")
-        if "data_tw" in patch:
-            tw = patch["data_tw"]
-            require(isinstance(tw, list) and tw, "invalid data_tw")
-            require(all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and x[1] in {"", "dim", "spec"} for x in tw), "invalid data_tw segment")
-            tw = [[substitute(x[0], count), x[1]] for x in tw]
-            require(normalized(''.join(x[0] for x in tw)) == plain(value), "data_tw differs from displayed text")
-            attrs["data-tw"] = json.dumps(tw, ensure_ascii=False, separators=(',', ':'))
-        elif "data-tw" in node.attrs:
-            raise LocaleError("patch on data-tw node requires data_tw")
-        # Frozen nodes are not retranslated by app.js; dynamic nodes still use dictionaries.
-        attrs["data-locale-fixed"] = ""
-        for key in ["content", *attrs]:
+        node = doc.one(patch["selector"])
+        before = expected.one(patch["selector"])
+        require(node.tag not in {"script", "style", "iframe", "html", "head"}, "forbidden patch target")
+        if has_content:
+            require(node.tag not in {"body", "main", "svg", "defs", "filter", "path", "g"}, "patch must target a small display node")
+            require(node.end_inner - node.inner <= 32768, "patch container is too large")
+            require(not any(n.tag == 'svg' for n in doc.nodes if node.inner <= n.start < node.end_inner), 'patch must not copy an SVG container')
+        wanted = normalized(substitute(patch["expect"]["text"], count))
+        if expected.text(before) != wanted:
+            accepted_generated_change = False
+            if not has_content and reference_source is not None:
+                reference = Document(reference_source)
+                ref_node = reference.one(patch['selector'])
+                counters = [n for n in reference.nodes if 'data-skn' in n.attrs]
+                ref_count = int(counters[0].attrs['data-skn']) if counters else count
+                ref_wanted = normalized(substitute(patch['expect']['text'], ref_count))
+                accepted_generated_change = reference.text(ref_node) == ref_wanted and semantic_source(expected_source or source, page_path) == semantic_source(reference_source, page_path)
+            require(accepted_generated_change, f"stale patch {patch['selector']}: expected {wanted!r}, observed {expected.text(before)!r}")
+        if has_content:
+            value = escape(substitute(patch["text"], count)) if "text" in patch else substitute(patch["inner_html"], count)
+            safe = safe_html(value, partial=True) if "inner_html" in patch and value else Document(value)
+            styles = lambda nodes: sorted(n.attrs['style'] for n in nodes if 'style' in n.attrs)
+            require(styles(safe.nodes) == styles(n for n in doc.nodes if node.inner <= n.start < node.end_inner), 'patch changed inline style contract')
+            old_ids = {n.attrs["id"] for n in doc.nodes if node.inner <= n.start < node.end_inner and "id" in n.attrs}
+            require(old_ids <= {n.attrs.get("id") for n in safe.nodes}, "patch removed required child id")
+            def protected(n):
+                return tuple(sorted((k, v) for k, v in n.attrs.items() if k == 'id' or (k.startswith('data-') and not k.startswith('data-i18n') and k != 'data-tw')))
+            contracts = {protected(n) for n in doc.nodes if node.inner <= n.start < node.end_inner and protected(n)}
+            require(contracts <= {protected(n) for n in safe.nodes}, 'patch removed child data contract')
+            if "data_tw" in patch:
+                tw = patch["data_tw"]
+                require(isinstance(tw, list) and tw, "invalid data_tw")
+                require(all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and x[1] in {"", "dim", "spec"} for x in tw), "invalid data_tw segment")
+                tw = [[substitute(x[0], count), x[1]] for x in tw]
+                require(normalized(''.join(x[0] for x in tw)) == plain(value), "data_tw differs from displayed text")
+                attrs["data-tw"] = json.dumps(tw, ensure_ascii=False, separators=(',', ':'))
+            elif "data-tw" in node.attrs:
+                raise LocaleError("patch on data-tw node requires data_tw")
+            attrs["data-locale-fixed"] = ""
+            changes.append((node.inner, node.end_inner, value))
+        for key in (["content"] if has_content else []) + list(attrs):
             require((node, key) not in used, "duplicate patch field")
             used.add((node, key))
-        targets.append(node)
-        changes += [(node.inner, node.end_inner, value), (node.start, node.inner, start_tag(doc, node, attrs))]
-    for a in targets:
-        for b in targets:
-            require(a is b or not (a.inner <= b.start < a.end_inner), "ancestor patch overlaps descendant")
+        targets.append((node, has_content))
+        if attrs:
+            changes.append((node.start, node.inner, start_tag(doc, node, attrs)))
+    for a, content in targets:
+        for b, _ in targets:
+            require(a is b or not (content and a.inner <= b.start < a.end_inner), "ancestor patch overlaps descendant")
+    # Attribute-only patches on the same tag merge their validated fields.
+    merged = {}
+    for start, end, value in changes:
+        require((start, end) not in merged, 'overlapping patch opening tags')
+        merged[start, end] = value
     return edits(source, changes)
 
 
@@ -738,8 +763,9 @@ def add_english_surfaces(source, path):
         # the next render. Hidden is expressed only in the owned stylesheet.
         changes.append((old[0].end, old[0].end, owned('picker', picker(path, 'en'))))
     else:
-        body = doc.one('body')
-        changes.append((body.inner, body.inner, owned('picker', picker(path, 'en'))))
+        navs = [n for n in doc.select('header nav') if n.start < doc.one('main').start]
+        anchor = navs[0].end_inner if navs else doc.one('body').inner
+        changes.append((anchor, anchor, owned('picker', picker(path, 'en'))))
     changes.append((head.end_inner, head.end_inner, owned('css', '<link rel="stylesheet" href="/locales.css">')))
     return edits(source, changes)
 
@@ -840,7 +866,7 @@ def faq_nodes(source, path):
         nodes = doc.select('section.faq-page__item')
         return doc, [(n, doc.one('#' + n.attrs['id'] + ' h2')) for n in nodes]
     sections = doc.select('#faq')
-    return doc, [(n, n) for n in sections[0].children if n.tag == 'h3'] if sections else []
+    return doc, [(n, n) for n in doc.select('#faq h3')] if sections else []
 
 
 def fill_faq(main, source, path, faq):
@@ -950,11 +976,60 @@ def asset_url(value, path):
     return urlunsplit(('', '', parts.path, parts.query, parts.fragment)) if parts.netloc == 'omher.app' else value
 
 
+def css_url_spans(source):
+    pos = 0
+    while pos < len(source):
+        if source.startswith('/*', pos):
+            end = source.find('*/', pos + 2)
+            require(end >= 0, 'unterminated CSS comment')
+            pos = end + 2
+            continue
+        if source[pos] in {'"', "'"}:
+            quote = source[pos]
+            pos += 1
+            while pos < len(source):
+                if source[pos] == "\\":
+                    pos += 2
+                elif source[pos] == quote:
+                    pos += 1
+                    break
+                else:
+                    pos += 1
+            continue
+        match = re.match(r'url\s*\(', source[pos:], re.I)
+        if not match or (pos and (source[pos - 1].isalnum() or source[pos - 1] in '_-')):
+            pos += 1
+            continue
+        pos += len(match[0])
+        while pos < len(source) and source[pos].isspace():
+            pos += 1
+        quote = source[pos] if source[pos:pos + 1] in {'"', "'"} else None
+        if quote:
+            pos += 1
+        start = pos
+        while pos < len(source):
+            if source[pos] == "\\":
+                pos += 2
+            elif source[pos] == (quote or ')'):
+                break
+            else:
+                pos += 1
+        require(pos < len(source), 'unterminated CSS url')
+        end = pos
+        if not quote:
+            while end > start and source[end - 1].isspace():
+                end -= 1
+        yield start, end, source[start:end]
+        if quote:
+            pos += 1
+            while pos < len(source) and source[pos].isspace():
+                pos += 1
+            require(source[pos:pos + 1] == ')', 'malformed CSS url')
+        pos += 1
+
+
 def css_urls(source, path):
-    def replace(match):
-        url = match[2]
-        return 'url(' + match[1] + asset_url(url, path) + match[1] + ')'
-    return re.sub(r'url\(\s*([\'"]?)([^\s\)\'"]+)\1\s*\)', replace, source)
+    return edits(source, [(a, b, asset_url(value, path)) for a, b, value in css_url_spans(source)])
 
 
 def normalize_links(source, path, locale, fallback):
@@ -972,7 +1047,7 @@ def normalize_links(source, path, locale, fallback):
                     elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in ['ko', 'ja', 'zh']):
                         attrs.update({'lang': 'en', 'hreflang': 'en'})
                         # Visible hint, not a title-only inaccessible fallback.
-                        changes.append((n.end, n.end, '<span class="locale-fallback"> (' + escape(fallback) + ')</span>'))
+                        changes.append((n.end_inner, n.end_inner, '<span class="locale-fallback"> (' + escape(fallback) + ')</span>'))
                 if value != n.attrs[key]:
                     attrs[key] = value
         if 'srcset' in n.attrs:
@@ -1032,7 +1107,8 @@ def set_head(source, path, locale, entry, common):
             value = '<a href="' + crumbs[0]['url'] + '">' + escape(crumbs[0]['name']) + '</a><span aria-hidden="true"> / </span><span aria-current="page">' + escape(crumbs[-1]['name']) + '</span>'
             changes.append((nav.inner, nav.end_inner, value))
         else:
-            main = doc.one('main')
+            articles = doc.select('main article')
+            main = articles[0] if articles else doc.one('main')
             value = '<nav class="locale-breadcrumb" aria-label="' + escape(common['home_label'], quote=True) + '"><a href="' + crumbs[0]['url'] + '">' + escape(crumbs[0]['name']) + '</a><span aria-hidden="true"> / </span><span aria-current="page">' + escape(crumbs[-1]['name']) + '</span></nav>'
             changes.append((main.inner, main.inner, value))
     block = '<title>' + escape(meta['title']) + '</title><link rel="canonical" href="' + canonical + '">'
@@ -1049,8 +1125,9 @@ def set_head(source, path, locale, entry, common):
     if old:
         changes.append((old[0].start, old[0].end, picker(path, locale, common['language_label'])))
     else:
-        body = doc.one('body')
-        changes.append((body.inner, body.inner, picker(path, locale, common['language_label'])))
+        navs = [n for n in doc.select('header nav') if n.start < doc.one('main').start]
+        anchor = navs[0].end_inner if navs else doc.one('body').inner
+        changes.append((anchor, anchor, picker(path, locale, common['language_label'])))
     return edits(source, changes)
 
 
@@ -1133,7 +1210,7 @@ def render_all(root=ROOT, site=None):
             require(semantic_source(source, path) == semantic_source(checked_file(root, 'site/' + english_rel(path)).read_text(encoding='utf-8'), path), f'{locale}{path}: built English semantic drift')
             result = bake_i18n(result, strings, locale)
             if entry['mode'] == 'existing_i18n':
-                result = apply_patches(result, entry['patches'], count, expected_source=source)
+                result = apply_patches(result, entry['patches'], count, expected_source=source, reference_source=cache[(catalog['source_commit'], 'site/' + english_rel(path))].decode('utf-8'), page_path=path)
                 # Runtime translations are mandatory when the original has
                 # runtime display regions, even though the schema field is optional.
                 if path == '/' and runtime_keys(source):
@@ -1145,8 +1222,10 @@ def render_all(root=ROOT, site=None):
             # Override dictionary values before app.js/guide.js initialization.
             doc = Document(result)
             scripts = [n for n in doc.select('script') if (n.attrs.get('src') or '').endswith('/app.js') or n.attrs.get('src') == 'app.js']
-            if scripts and catalog['i18n_overrides']:
-                payload = '<script>Object.entries(' + js_json(catalog['i18n_overrides']) + ').forEach(function(e){window.OMH_I18N.strings[e[0]][' + js_json(locale) + ']=e[1];});</script>'
+            loaded = set(dictionary) | (set(guide) if path == '/guide/' else set())
+            page_overrides = {k: v for k, v in catalog['i18n_overrides'].items() if k in loaded}
+            if scripts and page_overrides:
+                payload = '<script>Object.entries(' + js_json(page_overrides) + ').forEach(function(e){window.OMH_I18N.strings[e[0]][' + js_json(locale) + ']=e[1];});</script>'
                 result = edits(result, [(scripts[0].start, scripts[0].start, payload)])
             output[locale + '/' + english_rel(path)] = result
     for path in PATHS:
@@ -1301,8 +1380,8 @@ def verify_outputs(site, output):
                     for image in n.attrs['srcset'].split(','):
                         target(image.split()[0], page_path, fragment=False)
                 css = doc.contents(n) if n.tag == 'style' else n.attrs.get('style', '')
-                for match in re.finditer(r'url\(\s*([\'"]?)([^\s\)\'"]+)\1\s*\)', css):
-                    target(match[2], page_path, fragment=False)
+                for _, _, value in css_url_spans(css):
+                    target(value, page_path, fragment=value.startswith('#'))
     # Home film structure/order is source-owned in every locale.
     english = load('index.html')
     def media(doc):

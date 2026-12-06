@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/desktop/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    
+    
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    
+    
+    
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    
+    <meta name="twitter:card" content="summary_large_image">
+    
+    
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    
+  <title>omher：面向 Hermes Agent 机器人的开源桌面应用</title><link rel="canonical" href="https://omher.app/zh/desktop/"><meta property="og:title" content="omher：面向 Hermes Agent 机器人的开源桌面应用"><meta name="twitter:title" content="omher：面向 Hermes Agent 机器人的开源桌面应用"><meta name="description" content="了解 omher 如何在一个桌面窗口中展示 Hermes 机器人、主聊天、任务线程和终端会话，并只读查看其他平台的活动。包含 macOS、Windows、Linux 安装入口、相关指南与应用职责边界说明。"><meta property="og:description" content="了解 omher 如何在一个桌面窗口中展示 Hermes 机器人、主聊天、任务线程和终端会话，并只读查看其他平台的活动。包含 macOS、Windows、Linux 安装入口、相关指南与应用职责边界说明。"><meta name="twitter:description" content="了解 omher 如何在一个桌面窗口中展示 Hermes 机器人、主聊天、任务线程和终端会话，并只读查看其他平台的活动。包含 macOS、Windows、Linux 安装入口、相关指南与应用职责边界说明。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/desktop/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/desktop/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/desktop/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/desktop/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/desktop/"><link rel="alternate" hreflang="x-default" href="https://omher.app/desktop/"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"omher","description":"omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。它支持 macOS、Windows 和 Linux，运行于同机已安装的 Hermes Agent 之上，不使用分叉版本。每个 Hermes 配置档案对应一个机器人，每个机器人有一个主聊天；应用还会显示它在其他地方的活动。","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://omher.app/zh/desktop/","downloadUrl":"https://omher.app/desktop/download/","image":"https://omher.app/assets/og/omh-share.png","isPartOf":{"@type":"SoftwareSourceCode","name":"Oh My Hermes","codeRepository":"https://github.com/rlaope/oh-my-hermes","url":"https://github.com/rlaope/oh-my-hermes"},"sameAs":["https://github.com/rlaope/oh-my-hermes"],"inLanguage":"zh-Hans"}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/desktop/","mainEntity":[{"@type":"Question","name":"什么是 omher？","acceptedAnswer":{"@type":"Answer","text":"omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。每个 Hermes 配置档案显示为一个机器人，并拥有一个主聊天；应用还会只读列出该机器人在 Slack、Discord、Telegram 和 cron 中的活动。"}},{"@type":"Question","name":"omher 会替代 Hermes Agent 吗？","acceptedAnswer":{"@type":"Answer","text":"不会。omher 是同机 Hermes Agent 的客户端，也可以通过 SSH 连接服务器上的 Hermes Agent。它绝不会修改 Hermes，所有模型调用均由 Hermes 发起。"}},{"@type":"Question","name":"omher 免费吗？","acceptedAnswer":{"@type":"Answer","text":"是的。omher 以 MIT 许可证开源，通过 GitHub Releases 提供普通安装程序，没有 App Store 版本。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"omher 桌面应用","item":"https://omher.app/zh/desktop/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page desktop-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/zh/">产品</a>
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a aria-current="page" href="/zh/desktop/">桌面</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/desktop/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/desktop/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/desktop/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/desktop/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="omher 页面">
+        <a aria-current="page" href="/zh/desktop/">概览</a>
+        <a href="/desktop/download/" lang="en" hreflang="en">下载<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/desktop/multi-bot/" lang="en" hreflang="en">多个机器人<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/desktop/slack-discord/" lang="en" hreflang="en">Slack 与 Discord<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/desktop/subagents/" lang="en" hreflang="en">子智能体与运行<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/desktop/security/" lang="en" hreflang="en">omher 的访问范围<span class="locale-fallback"> (英文参考文档)</span></a>
+      </aside>
+
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">omher 桌面应用</span></nav>
+        <header class="docs-hero docs-hero--clean">
+          <h1>omher：面向 Hermes Agent 机器人的桌面应用</h1>
+          <p>omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。它支持 macOS、Windows 和 Linux，运行于同机已安装的 Hermes Agent 之上，不使用分叉版本。每个 Hermes 配置档案对应一个机器人，每个机器人有一个主聊天；应用还会显示它在其他地方的活动。</p>
+        </header>
+
+        <nav class="docs-toc docs-toc--mobile" aria-label="omher 页面">
+          <a aria-current="page" href="/zh/desktop/">概览</a>
+          <a href="/desktop/download/" lang="en" hreflang="en">下载<span class="locale-fallback"> (英文参考文档)</span></a>
+          <a href="/desktop/multi-bot/" lang="en" hreflang="en">多个机器人<span class="locale-fallback"> (英文参考文档)</span></a>
+          <a href="/desktop/slack-discord/" lang="en" hreflang="en">Slack 与 Discord<span class="locale-fallback"> (英文参考文档)</span></a>
+          <a href="/desktop/subagents/" lang="en" hreflang="en">子智能体与运行<span class="locale-fallback"> (英文参考文档)</span></a>
+          <a href="/desktop/security/" lang="en" hreflang="en">omher 的访问范围<span class="locale-fallback"> (英文参考文档)</span></a>
+        </nav>
+
+        <section class="docs-section" id="shows">
+          <h2>在一个窗口中查看什么</h2>
+          <figure class="desktop-shot">
+            <img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher 窗口：左侧是机器人及线程列表，下方是按文件夹分组的终端，聊天区中的 Kami 为三项独立工作打开了三个线程">
+          </figure>
+          <ul>
+            <li><strong>机器人。</strong>每个 Hermes 配置档案都会在侧栏中显示为一个机器人，带有头像、名称和最近一行消息。每个机器人有一个主聊天。</li>
+            <li><strong>线程。</strong>工作在线程中进行，线程归属于机器人。右键点击机器人选择<em>新建线程</em>；当请求分成多个独立任务时，也可以让机器人自行打开线程。每行会显示正在运行、需要你处理、已完成或失败。</li>
+            <li><strong>其他地方。</strong>只读列出机器人的 Slack、Discord、Telegram 和 cron 会话，每项都有指向对应线程的链接。</li>
+            <li><strong>终端。</strong>按文件夹分组，列出你自行启动的终端会话，可以是普通 shell，也可以是 Claude Code 或 Codex 等编码 CLI。</li>
+            <li><strong>计划。</strong>以只读任务图展示 dag-ulw 运行和编码智能体的子运行。</li>
+            <li><strong>任务。</strong>通过你自己的 <code>gh</code> 或 <code>glab</code>，读取未关闭的议题以及拉取或合并请求。</li>
+          </ul>
+          <p>omher 位于 <a class="text-link" href="https://github.com/rlaope/oh-my-hermes">rlaope/oh-my-hermes</a> 仓库的 <code>apps/omher/</code> 目录，但不属于 <code>omh</code> Python 包。其界面支持英语、韩语、日语和中文。</p>
+        </section>
+
+        <section class="docs-section" id="install">
+          <h2>一条命令安装 omher</h2>
+          <p>如果尚未安装，命令会先安装 Hermes Agent 和 oh-my-hermes，再安装 omher 应用。</p>
+          <div class="command" role="region" aria-label="在 macOS 或 Linux 上安装 omher" tabindex="0"><code>curl -fsSL https://omher.app/omher | sh</code></div>
+          <div class="command" role="region" aria-label="在 Windows 上安装 omher" tabindex="0"><code>irm https://omher.app/omher.ps1 | iex</code></div>
+          <p>第一行适用于 macOS 和 Linux，第二行适用于 Windows PowerShell。各系统安装程序及首次启动说明见<a class="text-link" href="/desktop/download/" lang="en" hreflang="en">下载页面<span class="locale-fallback"> (英文参考文档)</span></a>。</p>
+        </section>
+
+        <section class="docs-section" id="pages">
+          <h2>omher 相关页面</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/desktop/download/" lang="en" hreflang="en"><span>下载</span><h3>在 macOS、Windows 或 Linux 上安装</h3><p>GitHub Releases 安装程序、单行安装命令，以及 macOS 首次启动步骤。</p><span class="locale-fallback"> (英文参考文档)</span></a>
+            <a class="reference-link" href="/desktop/multi-bot/" lang="en" hreflang="en"><span>机器人</span><h3>将多个 Hermes 配置档案用作机器人</h3><p>每个机器人一个主聊天，其下管理线程，并有自己的头像和名称。</p><span class="locale-fallback"> (英文参考文档)</span></a>
+            <a class="reference-link" href="/desktop/slack-discord/" lang="en" hreflang="en"><span>其他地方</span><h3>Slack、Discord、Telegram 与 cron 会话</h3><p>以只读方式列出，链接会在各平台的应用中打开对应线程。</p><span class="locale-fallback"> (英文参考文档)</span></a>
+            <a class="reference-link" href="/desktop/subagents/" lang="en" hreflang="en"><span>计划</span><h3>子智能体与 dag-ulw 运行</h3><p>查看每次运行的实时任务图，以及终端中的编码智能体。</p><span class="locale-fallback"> (英文参考文档)</span></a>
+            <a class="reference-link" href="/desktop/security/" lang="en" hreflang="en"><span>边界</span><h3>omher 读取、写入和运行什么</h3><p>令牌保护的桥接、由 Hermes 负责的模型调用，以及文档列明的配置档案写入。</p><span class="locale-fallback"> (英文参考文档)</span></a>
+          </div>
+        </section>
+
+        <section class="docs-section desktop-faq" id="faq">
+          <h2>关于 omher 的常见问题</h2>
+          <h3>什么是 omher？</h3><p>omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。每个 Hermes 配置档案显示为一个机器人，并拥有一个主聊天；应用还会只读列出该机器人在 Slack、Discord、Telegram 和 cron 中的活动。</p>
+<h3>omher 会替代 Hermes Agent 吗？</h3><p>不会。omher 是同机 Hermes Agent 的客户端，也可以通过 SSH 连接服务器上的 Hermes Agent。它绝不会修改 Hermes，所有模型调用均由 Hermes 发起。</p>
+<h3>omher 免费吗？</h3><p>是的。omher 以 MIT 许可证开源，通过 GitHub Releases 提供普通安装程序，没有 App Store 版本。</p>
+        </section>
+      </article>
+    </main>
+
+
+    <footer class="footer"><span>omher 是 Oh My Hermes 的一部分，运行于 Hermes Agent 之上。</span><span><a href="/zh/desktop/">omher 桌面应用</a> · <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></span></footer>
+  </body>
+</html>
