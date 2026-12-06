@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>What omher reads, writes and runs on your machine | Oh My Hermes</title>
-    <meta name="description" content="The omher boundary: a loopback-only bridge to your own Hermes Agent gateway, no model or provider API calls of its own, and only a bot&#x27;s name and picture written to a profile.">
+    <meta name="description" content="The omher boundary: a token-protected Hermes bridge, optional SSH connections, model calls owned by Hermes, and documented profile writes, updates and GitHub/GitLab access.">
     <link rel="canonical" href="https://omher.app/desktop/security/">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
     <meta property="og:title" content="What omher reads, writes and runs on your machine">
-    <meta property="og:description" content="The omher boundary: a loopback-only bridge to your own Hermes Agent gateway, no model or provider API calls of its own, and only a bot&#x27;s name and picture written to a profile.">
+    <meta property="og:description" content="The omher boundary: a token-protected Hermes bridge, optional SSH connections, model calls owned by Hermes, and documented profile writes, updates and GitHub/GitLab access.">
     <meta property="og:url" content="https://omher.app/desktop/security/">
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
@@ -18,7 +18,7 @@
     <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="What omher reads, writes and runs on your machine">
-    <meta name="twitter:description" content="The omher boundary: a loopback-only bridge to your own Hermes Agent gateway, no model or provider API calls of its own, and only a bot&#x27;s name and picture written to a profile.">
+    <meta name="twitter:description" content="The omher boundary: a token-protected Hermes bridge, optional SSH connections, model calls owned by Hermes, and documented profile writes, updates and GitHub/GitLab access.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
     <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
     <meta name="twitter:site" content="@rlaope">
@@ -64,7 +64,7 @@
               "name": "Does omher send my chats to a server?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "omher's bridge listens on 127.0.0.1 only and talks to your own Hermes gateway on the same machine. Model calls are Hermes'; omher holds no API key and calls no provider."
+                "text": "omher's local bridge listens on 127.0.0.1 and connects to your own Hermes gateway. Optional remote bots use your SSH connection. Model calls are Hermes'; omher holds no model-provider API key."
               }
             },
             {
@@ -72,7 +72,7 @@
               "name": "What does omher change in my Hermes profile?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Only the bot's display name and picture. Other changes, such as a new bot or an automation, are Hermes' own commands that run when you press a button."
+                "text": "Direct edits cover the bot's display name and picture. Other supported changes go through Hermes' own commands or gateway, with the approvals and limited briefing-file writes documented in the omher boundary."
               }
             },
             {
@@ -142,7 +142,7 @@
 
         <section class="docs-section" id="writes">
           <h2>What omher writes to a Hermes profile</h2>
-          <p>omher writes to a profile only its display name (<code>profile.yaml</code> <code>display_name</code>) and its picture (<code>assets/avatar.*</code>). The profile id, folder, config and sessions never change. The listed exceptions are Hermes' own commands run when you press a button, such as making or deleting a bot, connecting an app, or changing automations and plugins through the bot's own gateway; the boundary document names each one.</p>
+          <p>Direct profile edits cover the bot's display name (<code>profile.yaml</code> <code>display_name</code>) and picture (<code>assets/avatar.*</code>). Other supported actions can change a profile through Hermes' own commands or gateway, such as creating or deleting a bot, connecting an app, or managing automations and plugins. The boundary also documents the automatically prepared Slack briefing files and their limits; removing the briefing prevents it from being recreated. See the boundary document for the complete list of operations and approvals.</p>
           <p>omher sends, answers and interrupts only in a bot's main chat and the threads and folder chats it created. Slack, Discord and other sessions are listed and read, never written to.</p>
         </section>
 
@@ -160,9 +160,9 @@
         <section class="docs-section desktop-faq" id="faq">
           <h2>Questions about the omher boundary</h2>
           <h3>Does omher send my chats to a server?</h3>
-          <p>omher's bridge listens on 127.0.0.1 only and talks to your own Hermes gateway on the same machine. Model calls are Hermes'; omher holds no API key and calls no provider.</p>
+          <p>omher's local bridge listens on 127.0.0.1 and connects to your own Hermes gateway. Optional remote bots use your SSH connection. Model calls are Hermes'; omher holds no model-provider API key.</p>
           <h3>What does omher change in my Hermes profile?</h3>
-          <p>Only the bot's display name and picture. Other changes, such as a new bot or an automation, are Hermes' own commands that run when you press a button.</p>
+          <p>Direct edits cover the bot's display name and picture. Other supported changes go through Hermes' own commands or gateway, with the approvals and limited briefing-file writes documented in the omher boundary.</p>
           <h3>Can omher post to Slack or Discord?</h3>
           <p>No. omher lists those sessions and links to them. A bot can post there with its own tools when you ask it to, under Hermes' approvals.</p>
         </section>
