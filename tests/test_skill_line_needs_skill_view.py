@@ -37,7 +37,7 @@ LINE = "Skills that may fit this request:"
 def _hermes_with_agent(tool_names: object) -> types.ModuleType:
     module = types.ModuleType(HERMES_TURN_AGENT_MODULE)
     agent = None if tool_names is None else types.SimpleNamespace(valid_tool_names=tool_names)
-    setattr(module, HERMES_TURN_AGENT_READER, lambda: agent)
+    vars(module)[HERMES_TURN_AGENT_READER] = lambda: agent
     return module
 
 
@@ -60,7 +60,7 @@ class SessionToolNamesTests(unittest.TestCase):
         def boom() -> None:
             raise RuntimeError("reader failed")
 
-        setattr(broken, HERMES_TURN_AGENT_READER, boom)
+        vars(broken)[HERMES_TURN_AGENT_READER] = boom
         with patch_modules({HERMES_TURN_AGENT_MODULE: broken}):
             self.assertIsNone(hermes_session_tool_names())
 
