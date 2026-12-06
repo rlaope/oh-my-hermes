@@ -186,10 +186,10 @@ window.OMH_I18N = {
       zh: "可以信赖的长期记忆。"
     },
     "feat.memory.body": {
-      en: "Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason. The next session gets a recall pack ranked for its task and cut to a token budget. Hermes' own memory is never read or patched.",
-      ko: "조용히 기억하지 않습니다. 후보마다 기억·거부·보류를 이유와 함께 남깁니다. 다음 세션은 작업에 맞게 순위를 매기고 토큰 예산에 맞춘 recall pack을 받습니다. Hermes 자체 메모리는 읽지도 고치지도 않습니다.",
-      ja: "黙って記憶しません。候補ごとに、記憶・却下・保留を理由とともに残します。次のセッションは、タスクに合わせて順位付けし、トークン予算に収めた recall pack を受け取ります。Hermes 自身のメモリは読みも書き換えもしません。",
-      zh: "不会悄悄记忆：每个候选都带着写明的理由被记住、拒绝或推迟。下一个会话会得到按任务排序、裁剪到 token 预算内的召回包。Hermes 自己的记忆从不被读取或修改。"
+      en: "Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason. The next session gets a recall pack ranked for its task and cut to a token budget. Hermes-owned memory files are not directly modified; memory review can inspect them read-only.",
+      ko: "조용히 기억하지 않습니다. 후보마다 기억·거부·보류를 이유와 함께 남깁니다. 다음 세션은 작업에 맞게 순위를 매기고 토큰 예산에 맞춘 recall pack을 받습니다. Hermes가 관리하는 메모리 파일은 직접 수정하지 않으며, 메모리 검토 때 읽기 전용으로 확인할 수 있습니다.",
+      ja: "黙って記憶しません。候補ごとに、記憶・却下・保留を理由とともに残します。次のセッションは、タスクに合わせて順位付けし、トークン予算に収めた recall pack を受け取ります。Hermes が管理するメモリファイルは直接変更せず、レビュー時に読み取り専用で参照することがあります。",
+      zh: "不会悄悄记忆：每个候选都带着写明的理由被记住、拒绝或推迟。下一个会话会得到按任务排序、裁剪到 token 预算内的召回包。不会直接修改由 Hermes 管理的记忆文件；记忆审核可按只读方式查看这些文件。"
     },
     "feat.native.title": {
       en: "OMH Native.",
@@ -886,6 +886,12 @@ window.OMH_I18N = {
       ko: "라이선스",
       ja: "ライセンス",
       zh: "许可证"
+    },
+    "footer.definition": {
+      en: "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
+      ko: "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 모델 체인을 두고, 서브에이전트를 병렬로 돌리고, 전문 스킬을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.",
+      ja: "Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果。omher はそのデスクトップアプリです。",
+      zh: "Oh My Hermes（OMH）是 Hermes Agent 的开源插件：按工作类型设置模型链、并行子代理、专业技能、只报告经过验证的结果。omher 是它的桌面应用。"
     },
     "footer.legal": {
       en: "MIT licensed. Oh My Hermes is an independent open-source project, not affiliated with Anthropic or OpenAI. Product names and marks belong to their respective owners.",

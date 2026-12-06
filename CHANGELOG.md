@@ -83,6 +83,49 @@ All notable changes will be documented here.
   transcript text) and clear only after foreground paint across live turns, resumed history, and the read-only pager.
   (#3400 by @DanRioDev)
 
+- **Site: explain existing OMH core features and their execution boundaries.** Add reviewed-memory,
+  skill-router, plugin and TUI guides plus a feature-comparison hub; connect Graph Engineering to
+  dag-ulw and clarify parent verification, recall, loading and interruption limits. Documentation
+  and discovery changes only; no new runtime feature or search-performance claim.
+- **omher.app tells search and answer engines what OMH and omher are, with one skill count everywhere.** The home
+  page description, its share descriptions and its JSON-LD now carry a plain definition ("Oh My Hermes (OMH) is an
+  open-source plugin for Hermes Agent … omher is its desktop app") instead of the tagline alone, and the footer shows
+  the same line in all four languages. The JSON-LD graph names omher as its own `SoftwareApplication` (part of OMH),
+  the author, and the Hermes Marketplace entry. The Pages build adds `/llms.txt` and `/llms-full.txt`, a `<lastmod>`
+  per sitemap entry from each page's last commit, and a `BreadcrumbList` on every page below the home page
+  (`tools/render_site_geo.py`). The skill count read 153 on the home page and 83 on the docs page; both are now stamped from `skills/*/SKILL.md` on every deploy (148, the ULW engine excluded, the same set the
+  skill guide lists). Hand-written docs pages link root-absolute, so `/docs` without its trailing slash no longer
+  resolves "skills/" to a 404 that search results were quoting.
+- **omher.app has a FAQ page at `/faq/`.** Ten short answers taken from the repository's own docs: what OMH and
+  omher are, how OMH relates to Hermes Agent, the license, the install commands, model routing, what omher touches
+  on the machine, supported platforms, the other projects with the same name, and where to report a bug. The page
+  carries `FAQPage` and `BreadcrumbList` JSON-LD; a test keeps every structured answer equal to its visible text and
+  the install lines equal to the home page's. It is in the sitemap, the docs focused guides and the home footer
+  (`site/faq/index.html`, `site/styles.css`, `site/sitemap.xml`, `site/docs/index.html`, `site/index.html`,
+  `tests/test_site_faq.py`)
+- **omher.app has a page for each question about the omher desktop app, under `/desktop/`.** Six static pages answer
+  one question each: what omher is (`/desktop/`), where to download it (`/desktop/download/`), how several Hermes
+  profiles become bots (`/desktop/multi-bot/`), how Slack, Discord, Telegram and cron sessions show read-only
+  (`/desktop/slack-discord/`), how subagents and dag-ulw runs show live (`/desktop/subagents/`) and what omher reads,
+  writes and runs (`/desktop/security/`). Each opens with a quotable definition, ends with a short FAQ, and carries
+  `BreadcrumbList` and `FAQPage` JSON-LD (the overview also a `SoftwareApplication` for omher). Copy comes only from
+  `apps/omher/README.md`, `docs/OMHER-BOUNDARY.md` and the omher CHANGELOG entries. The download page resolves its
+  links with `site/omher-dl.js`, the same newest non-draft `omher-v*` lookup as the home page, falling back to
+  `releases?q=omher`; the home page and the `site/omher` install scripts are unchanged. The pages join
+  `sitemap.xml` and the docs focused-guides grid (`site/desktop/`, `site/omher-dl.js`, `site/styles.css`,
+  `site/sitemap.xml`, `site/docs/index.html`, `tests/test_site_desktop_pages.py`).
+
+- **omher.app has category hub pages: one page per skill lane, a dag-ulw guide, and four use-case pages.**
+  `tools/render_site_skills.py` now also writes `site/docs/skills/<lane-slug>/index.html` for the six workflow
+  lanes in the same `--write`/`--check` run, each with a citable lane definition, that lane's cards and a
+  `BreadcrumbList`; the skill guide links to them next to its lane filters. The new
+  `tools/render_site_use_cases.py` writes `site/use-cases/` and `site/use-cases/{coding,company-ops,research,design}/`
+  from the skills' lane, category and shipped Good example prompts, and Pages re-renders both on every deploy.
+  `site/docs/dag-ulw/` explains parallel subagent runs from the dag-ulw SKILL.md and README, with an FAQ and
+  `FAQPage` JSON-LD. Every new page is in `site/sitemap.xml` and linked from the docs focused guides
+  (`site/docs/skills/`, `site/use-cases/`, `site/docs/dag-ulw/index.html`, `site/styles.css`,
+  `.github/workflows/pages.yml`, `tests/test_site_category_hubs.py`).
+
 - **TUI: `/sessions` highlights sessions waiting for your input and puts them first.** Opening `/sessions` requests a
   read-only `session.active_list` snapshot (including up to 16 sibling profiles with rows on profile-scoped shared
   gateways). Confirmed `waiting` rows show `needs you` in the activity column and sort ahead of untagged rows while

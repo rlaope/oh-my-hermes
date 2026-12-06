@@ -65,7 +65,7 @@ omh setup
 - **Long-term memory you can trust.**<br>
   Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
   The next session gets a recall pack ranked for its task and cut to a token budget.<br>
-  Hermes' own memory is never read or patched.
+  Hermes-owned memory files are not directly modified; memory review can inspect them read-only.
 
 - **OMH Native.**<br>
   Bare `omh` opens OMH's own TUI on Hermes' gateway; switch its launch look with `/theme`.<br>

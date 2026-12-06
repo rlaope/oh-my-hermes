@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OMH skill router: workflow selection for Hermes Agent | Oh My Hermes</title>
+    <meta name="description" content="Understand deterministic workflow candidates, dispatch, clarification and fallback in the OMH skill router, separate from skill loading, model routing and execution.">
+    <link rel="canonical" href="https://omher.app/docs/skill-router/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="OMH skill router: workflow selection for Hermes Agent">
+    <meta property="og:description" content="Understand deterministic workflow candidates, dispatch, clarification and fallback in the OMH skill router, separate from skill loading, model routing and execution.">
+    <meta property="og:url" content="https://omher.app/docs/skill-router/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="OMH skill router: workflow selection for Hermes Agent">
+    <meta name="twitter:description" content="Understand deterministic workflow candidates, dispatch, clarification and fallback in the OMH skill router, separate from skill loading, model routing and execution.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://omher.app/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://omher.app/docs/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "OMH skill router: workflow selection for Hermes Agent",
+      "item": "https://omher.app/docs/skill-router/"
+    }
+  ]
+}
+    </script>
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does a route hint mean the skill ran?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Candidate guidance, skill_view loading and actual tool execution are distinct stages."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is skill routing the same as model routing?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Skill routing chooses a workflow; model routing records model-chain and reasoning-effort guidance for a work category."
+      }
+    }
+  ]
+}
+    </script>
+  </head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/docs/skill-router/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/features/">Features</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Guide sections"><a href="/docs/skill-router/#start">Overview</a>
+<a href="/docs/skill-router/#decisions">Dispatch, clarify or fallback</a>
+<a href="/docs/skill-router/#examples">Describe the work, not just the topic</a>
+<a href="/docs/skill-router/#loading">Candidate, loaded skill and execution</a>
+<a href="/docs/skill-router/#installed">Installed does not always mean loadable</a>
+<a href="/docs/skill-router/#models">Workflow selection is not model selection</a>
+<a href="/docs/skill-router/#faq">Questions</a>
+<a href="/docs/skill-router/#sources">Implementation sources</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH skill router: workflow selection for Hermes Agent</h1><p>The OMH skill router deterministically matches requests to workflow candidates and prepares routing guidance, while Hermes loads skills and performs model-assisted selection when needed. Use it to understand why a request reached a workflow or needed clarification. A route hint is guidance, not a completed task. The <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">router implementation</a> defines the dispatch, clarify and fallback paths.</p></header>
+<section class="docs-section" id="decisions"><h2>Dispatch, clarify or fallback</h2>
+<p>A strong, specific match can produce <code>dispatch</code>: a selected skill and a next action. Tied candidates, low confidence, or weak evidence in the candidate's own labels can produce <code>clarify</code>. A request with no strong catalog match can use <code>fallback</code>; ordinary questions can remain direct answers rather than becoming a project workflow.</p>
+<p>A high score alone is not sufficient evidence of the intended job. Shared everyday words can inflate a match without naming the work. The router uses evidence and ambiguity checks rather than pretending every top-scoring candidate is correct. Its decisions are deterministic metadata processing, not a hidden LLM call.</p>
+</section><section class="docs-section" id="examples"><h2>Describe the work, not just the topic</h2>
+<p>For a clear request, name the object and outcome: “Review this pull request for regressions and report blocking findings.” That gives a review workflow more specific evidence than “look at this.” For an ambiguous request such as “help with the release,” say whether you need a release plan, a failing build diagnosed, or a version cut.</p>
+<p>A Korean example is <span lang="ko">“이 PR의 회귀 버그를 검토해 주세요.”</span> (“Please review this PR for regression bugs.”). Language support does not mean every paraphrase has a dedicated trigger. When deterministic routing cannot decide, candidate guidance can hand a shortlist and reasons to Hermes for model-assisted selection.</p>
+<p>For a simple conceptual question such as “What is a dependency graph?”, a direct explanation may be appropriate. Merely mentioning a feature name is not a reason to start changing a repository. Examples here illustrate request shapes, not guaranteed live routing transcripts.</p>
+</section><section class="docs-section" id="loading"><h2>Candidate, loaded skill and execution</h2>
+<ol><li><strong>Candidate guidance.</strong> The candidate handoff supplies possible workflows, matching reasons, next actions and evidence boundaries. A candidate set is routing input, not a routing decision.</li><li><strong>Skill loading.</strong> Hermes must resolve the installed skill and load its instructions through <code>skill_view</code>. A hint naming the skill is not proof of that load.</li><li><strong>Execution.</strong> The host and selected workflow must perform the actual tool calls. A loaded skill is not evidence that a command, review, CI run or merge occurred.</li></ol>
+<p>The plugin's message-specific awareness hint is prompt context. It can suggest a next step without acquiring permission or executing a workflow. Follow observed tool results and artifacts when assessing completion, not the presence of a routing label.</p>
+</section><section class="docs-section" id="installed"><h2>Installed does not always mean loadable</h2>
+<p>The installed manifest helps filter candidates to the skills recorded for this OMH home. Hermes' own skill resolution further distinguishes installed files from names it can resolve unambiguously. Stale generations, duplicate names and missing search roots can leave a manifest entry present while loading fails.</p>
+<p>There is an explicit exception: when the installed set is unknown because a manifest is missing, unreadable or empty, the filter can fall open to the full catalog. Do not read a candidate line as an installation audit. Check the profile, managed paths and actual <code>skill_view</code> result before assuming a suggested skill is available.</p>
+</section><section class="docs-section" id="models"><h2>Workflow selection is not model selection</h2>
+<p><a href="/docs/skills/">The skill catalog</a> answers what workflows exist. This router answers which workflow fits the request. <a href="/docs/model-routing/">Model routing</a> records which model chain and reasoning effort a work category should name. Choosing a review workflow does not itself select, invoke or retry a model.</p>
+<p>Once the workflow is clear, <a href="/docs/intent-to-plan/">planning</a> or an <a href="/docs/executor-handoff/">executor handoff</a> may be the next step. If routing is wrong, describe the missing outcome or explicitly name the intended skill, then verify loading. Known-corpus regression results are not a claim of perfect accuracy on operational traffic.</p>
+</section><section class="docs-section" id="faq"><h2>Questions</h2>
+<h3>Does a route hint mean the skill ran?</h3><p>No. Candidate guidance, skill_view loading and actual tool execution are distinct stages.</p>
+<h3>Is skill routing the same as model routing?</h3><p>No. Skill routing chooses a workflow; model routing records model-chain and reasoning-effort guidance for a work category.</p>
+</section><section class="docs-section" id="sources"><h2>Implementation sources</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">Decision branches and evidence checks</a> <code>src/routing/chat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">Deterministic shortlist; no model call here</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/awareness.py">Message-specific route guidance</a> <code>src/plugin_bundle/omh/awareness.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/installed_skills.py">Manifest and Hermes loadability filters</a> <code>src/plugin_bundle/omh/installed_skills.py</code></li></ul><p class="feature-guide__maintenance">Maintenance: this hand-authored guide follows the linked implementation snapshot. Recheck its source contracts when behavior changes; keep visible answers and structured data aligned. Examples describe supported paths, not observed execution on your machine.</p>
+</section>
+      </article>
+    </main>
+    <footer class="footer"><span>Implementation-backed OMH feature guide.</span><a href="/features/">Compare features</a><a href="/docs/">Documentation</a></footer>
+  </body>
+</html>

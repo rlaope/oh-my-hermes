@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph Engineering with dag-ulw | Oh My Hermes</title>
+    <meta name="description" content="Graph Engineering in OMH organizes work as a dag-ulw task graph with dependencies, independent write scopes and verification, while Hermes dispatches the delegated execution.">
+    <link rel="canonical" href="https://omher.app/docs/dag-ulw/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Graph Engineering with dag-ulw">
+    <meta property="og:description" content="Graph Engineering in OMH organizes work as a dag-ulw task graph with dependencies, independent write scopes and verification, while Hermes dispatches the delegated execution.">
+    <meta property="og:url" content="https://omher.app/docs/dag-ulw/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Graph Engineering with dag-ulw">
+    <meta name="twitter:description" content="Graph Engineering in OMH organizes work as a dag-ulw task graph with dependencies, independent write scopes and verification, while Hermes dispatches the delegated execution.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://omher.app/"},
+          {"@type": "ListItem", "position": 2, "name": "Docs", "item": "https://omher.app/docs/"},
+          {"@type": "ListItem", "position": 3, "name": "dag-ulw", "item": "https://omher.app/docs/dag-ulw/"}
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How does Hermes Agent run parallel subagents with dag-ulw?",
+            "acceptedAnswer": {"@type": "Answer", "text": "Hermes plans the job as a graph and records it with OMH's omh_dag tool. Every node whose dependencies are settled is ready, and the ready nodes run at the same time, each as a Hermes delegate_task child routed to its work category's model. Nodes that can run at once never share a write scope."}
+          },
+          {
+            "@type": "Question",
+            "name": "When should I not use dag-ulw?",
+            "acceptedAnswer": {"@type": "Answer", "text": "Skip it for one small change with one owner and one check; Hermes runs that directly. Use ulw-plan when the plan itself is still undecided, and ulw-work when workers must talk to each other mid-run instead of handing off through files."}
+          },
+          {
+            "@type": "Question",
+            "name": "Does dag-ulw call an external coding CLI such as Codex or Claude Code?",
+            "acceptedAnswer": {"@type": "Answer", "text": "Only when you name that coding owner in the same request that starts the dag-ulw run. Otherwise every node runs as Hermes' own subagent and no external CLI runs."}
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/docs/skills/">Skills</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="dag-ulw sections">
+        <a href="#start">Overview</a>
+        <a href="#run">How a run goes</a>
+        <a href="#example">Example request</a>
+        <a href="#rules">Rules every run keeps</a>
+        <a href="#not-for">When not to use it</a>
+        <a href="#faq">FAQ</a>
+        <a href="#graph-types">Graph types and surfaces</a>
+        <a href="#related">Related</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">dag-ulw</p>
+          <h1>Graph Engineering with dag-ulw</h1>
+          <p>
+            Graph Engineering in Oh My Hermes (OMH) means organizing a goal as a <code>dag-ulw</code>
+            task graph with dependencies, independent write scopes and verification, while Hermes
+            performs delegated execution. Use it for a multi-part API, UI and documentation change;
+            it is unnecessary for a small single-owner edit. Type <code>/dag-ulw</code> or say
+            "dag ulw" with the goal to start without a plan-approval step. The
+            <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">canonical tool contract</a>
+            separates graph preparation from actual child execution.
+          </p>
+        </header>
+
+        <section class="docs-section" id="run">
+          <h2>How a run goes</h2>
+          <ol class="dag-ulw-steps">
+            <li><strong>Goal and criteria.</strong> Hermes writes the goal in one line and records each separately checkable outcome your request names as a criterion. When the conversation already holds a plan you accepted (from <code>omh-plan</code>, <code>ulw-plan</code> or <code>omh-refactor-plan</code>), the graph is built from that plan instead of re-planning.</li>
+            <li><strong>Define the graph.</strong> Hermes calls OMH's <code>omh_dag</code> tool with every node: its id, label, work category, prompt, dependencies, write scope and role (build, baseline, verify or review). OMH validates the graph and draws it before anything runs. The <code>omh_dag</code> tool does not spawn or execute children; the parent makes the Hermes <code>delegate_task</code> calls.</li>
+            <li><strong>Run the ready nodes in parallel.</strong> Each node runs as a Hermes <code>delegate_task</code> child, routed to the model and reasoning effort of its category. In the OMH TUI, <code>/dag-ulw</code> prints the box graph, then a live lane tree with each lane's model, effort and tokens.</li>
+            <li><strong>Settle from handoff files.</strong> Each child writes a handoff file. Hermes reads it before marking the node accepted, failed or blocked, and data moves between nodes through those files, not through the parent's memory.</li>
+            <li><strong>Verify, repair, extend.</strong> A <code>verify</code> node that depends on every producer runs the real command against the goal criteria. A failed node gets repair nodes (up to two cycles per node); when every node passed but the goal check finds work missing, the run is extended (up to two rounds per run).</li>
+            <li><strong>Report.</strong> The closing report says what passed and what is still open, and includes the observed run summary.</li>
+          </ol>
+        </section>
+
+        <section class="docs-section" id="example">
+          <h2>Example request</h2>
+          <div class="command" role="region" aria-label="Example dag-ulw request" tabindex="0"><code>dag ulw: add the export API, its UI button and the docs page, then verify with the full test suite</code></div>
+          <p>
+            Hermes defines four nodes: <code>api</code>, then <code>ui</code> and <code>docs</code>
+            after it, and a verification node after all three. It runs <code>api</code> first, then
+            <code>ui</code> and <code>docs</code> together, runs the verification node, and reports
+            with the run summary. Three producers with one ordering edge and a shared verification
+            step is the shape the graph is for.
+          </p>
+        </section>
+
+        <section class="docs-section" id="rules">
+          <h2>Rules every run keeps</h2>
+          <ul class="dag-ulw-rules">
+            <li>Two nodes that can run at the same time never share a write scope; a shared file needs an edge or one owner.</li>
+            <li>A node's own report is a claim: it is accepted only after Hermes reads its handoff file.</li>
+            <li>The verification role remains separate from build roles. On the eligible opt-in <code>fast</code> path, the parent can perform the verify node itself instead of dispatching another child.</li>
+            <li>The goal is reported as met only when the verification node confirms every criterion.</li>
+            <li>Hermes asks you only about scope, spend, or an irreversible step; an unanswered question means that part does not start.</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="not-for">
+          <h2>When not to use dag-ulw</h2>
+          <ul class="dag-ulw-rules">
+            <li>One small change with one owner and one check: Hermes runs it directly.</li>
+            <li>The plan itself is still undecided: use <code>ulw-plan</code> for a reviewed decision first.</li>
+            <li>Workers must talk to each other mid-run instead of handing off through files: use <code>ulw-work</code>.</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="faq">
+          <h2>FAQ</h2>
+          <div class="dag-ulw-faq">
+            <h3>How does Hermes Agent run parallel subagents with dag-ulw?</h3>
+            <p>Hermes plans the job as a graph and records it with OMH's <code>omh_dag</code> tool. Every node whose dependencies are settled is ready, and the ready nodes run at the same time, each as a Hermes <code>delegate_task</code> child routed to its work category's model. Nodes that can run at once never share a write scope.</p>
+            <h3>When should I not use dag-ulw?</h3>
+            <p>Skip it for one small change with one owner and one check; Hermes runs that directly. Use <code>ulw-plan</code> when the plan itself is still undecided, and <code>ulw-work</code> when workers must talk to each other mid-run instead of handing off through files.</p>
+            <h3>Does dag-ulw call an external coding CLI such as Codex or Claude Code?</h3>
+            <p>Only when you name that coding owner in the same request that starts the dag-ulw run. Otherwise every node runs as Hermes' own subagent and no external CLI runs.</p>
+          </div>
+        </section>
+
+<section class="docs-section" id="graph-types"><h2>Task graphs, loops and other graphs</h2>
+<p>A task graph orders work by dependencies. A <a href="/docs/loop/">loop</a> repeats a goal cycle until its criteria and stop conditions are met; it is not a synonym for parallel dispatch. OMH codegraph is static Python source/import analysis and test-selection guidance, not execution of selected tests. The <a href="/docs/memory/#storage">memory graph</a> represents scoped entities and temporal relationships, not worker dependencies.</p>
+<p>Inspect sessions and targeted pause controls in the <a href="/docs/tui/">OMH TUI</a>, or read the <a href="/desktop/subagents/">desktop subagent guide</a> for GUI observation. Seeing a graph does not prove its children ran or its goal passed.</p>
+<p>Implementation sources: <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">dependency calculations</a>, <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">graph validation and fast verification</a>, and <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph limits</a>. Maintenance: recheck these contracts when graph behavior changes; this page is the single canonical guide for Graph Engineering and dag-ulw.</p>
+</section>
+        <section class="docs-section" id="related">
+          <h2>Related guides</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/docs/model-routing/"><span>Model routing</span><h3>The model per node</h3><p>How each work category names its model chain and reasoning effort.</p></a>
+            <a class="reference-link" href="/docs/intent-to-plan/"><span>Intent to plan</span><h3>Plan before the graph</h3><p>Clarify and accept a plan that dag-ulw can turn into nodes.</p></a>
+            <a class="reference-link" href="/use-cases/coding/"><span>Use case</span><h3>Hermes Agent for coding</h3><p>Coding skills, example requests, and handoff guides.</p></a>
+            <a class="reference-link" href="/docs/skills/"><span>Skill guide</span><h3>Every OMH skill</h3><p>The skills a node can load, grouped by lane.</p></a>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>Maintained from the dag-ulw skill and linked implementation contracts. Graph records are not execution evidence.</span><span><a href="/docs/">Back to docs</a></span></footer>
+  </body>
+</html>

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hermes Agent for coding with OMH skills | Oh My Hermes</title>
+    <meta name="description" content="Hermes Agent for coding with Oh My Hermes (OMH): the 30 OMH skills, example requests, and docs for this work.">
+    <link rel="canonical" href="https://omher.app/use-cases/coding/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Hermes Agent for coding with OMH skills">
+    <meta property="og:description" content="Hermes Agent for coding with Oh My Hermes (OMH): the 30 OMH skills, example requests, and docs for this work.">
+    <meta property="og:url" content="https://omher.app/use-cases/coding/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Hermes Agent for coding with OMH skills">
+    <meta name="twitter:description" content="Hermes Agent for coding with Oh My Hermes (OMH): the 30 OMH skills, example requests, and docs for this work.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://omher.app/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Use cases",
+            "item": "https://omher.app/use-cases/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Coding",
+            "item": "https://omher.app/use-cases/coding/"
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body class="docs-page use-case-page">
+    <!-- generated: uv run python tools/render_site_use_cases.py --write; source: skills/*/SKILL.md -->
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/docs/skills/">Skills</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Page sections">
+        <a href="#start">Overview</a>
+        <a href="#examples">Example requests</a>
+        <a href="#skills">Skills</a>
+        <a href="#guides">Guides</a>
+        <a href="#other">Other use cases</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">Use case</p>
+          <h1>Hermes Agent for coding with OMH skills</h1>
+          <p>
+            Using Hermes Agent for coding with Oh My Hermes (OMH) means Hermes plans the change, prepares a reviewable handoff for the coding owner you choose (Codex, Claude Code, another executor, or Hermes itself), and asks for test, review, and CI evidence before it calls the work done. You ask in your own words; Hermes loads the matching skill.
+          </p>
+        </header>
+
+        <section class="docs-section" id="examples">
+          <h2>Example requests</h2>
+          <p>Each request is the example its skill ships in its SKILL.md.</p>
+          <ul class="use-case-examples">
+            <li><p class="use-case-example__prompt">plan: add CSV export to the reports page; admins only, and it must stream 100k rows.</p><p class="use-case-example__skill">Handled by <a href="/docs/skills/intent-to-plan/#omh-plan"><code>omh-plan</code></a></p></li>
+            <li><p class="use-case-example__prompt">$code-review review this PR for install/update UX regressions and missing tests.</p><p class="use-case-example__skill">Handled by <a href="/docs/skills/coding-handoff/#omh-code-review"><code>omh-code-review</code></a></p></li>
+            <li><p class="use-case-example__prompt">a test fails one run in five in CI, how do I find out why</p><p class="use-case-example__skill">Handled by <a href="/docs/skills/coding-handoff/#omh-app-debugging"><code>omh-app-debugging</code></a></p></li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="skills">
+          <h2>OMH skills for coding work (30)</h2>
+          <p>Selected from the <a href="/docs/skills/coding-handoff/">Coding handoff</a> lane. Each link opens the skill's card.</p>
+          <ul class="use-case-skills">
+            <li><a href="/docs/skills/coding-handoff/#omh-agent-instructions"><code>omh-agent-instructions</code></a><span>Agent instruction file for a repo</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-ai-slop-cleaner"><code>omh-ai-slop-cleaner</code></a><span>Messy or AI-generated code to clean up</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-app-debugging"><code>omh-app-debugging</code></a><span>Application code misbehaves</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-application-threat-model"><code>omh-application-threat-model</code></a><span>Attack paths into an operated system</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-backend"><code>omh-backend</code></a><span>Designing an API, server, or data-layer change</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-build-failure-triage"><code>omh-build-failure-triage</code></a><span>Build or CI failure to triage</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-code-review"><code>omh-code-review</code></a><span>Pull request or changes to vet</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-commit-pr-authoring"><code>omh-commit-pr-authoring</code></a><span>Commit message or pull-request body to write</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-cto-loop"><code>omh-cto-loop</code></a><span>Engineering leadership over roadmap and risk</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-data-pipelines"><code>omh-data-pipelines</code></a><span>Data pipeline work on an ETL or streaming job</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-deploy-and-monitor"><code>omh-deploy-and-monitor</code></a><span>Release rollout needing health signals</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-executor-runtime-readiness"><code>omh-executor-runtime-readiness</code></a><span>Unsure whether Codex or Claude Code is ready</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-frontend-refactor"><code>omh-frontend-refactor</code></a><span>Oversized or tangled UI component</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-git-workflow"><code>omh-git-workflow</code></a><span>Git branch in trouble</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-iac-change"><code>omh-iac-change</code></a><span>Infrastructure-as-code change</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-idea-to-deploy"><code>omh-idea-to-deploy</code></a><span>App idea headed for launch</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-jev-action-check"><code>omh-jev-action-check</code></a><span>Risky command screened by Jev</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-jev-done-check"><code>omh-jev-done-check</code></a><span>Completion claim tested by Jev</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-jev-failure-triage"><code>omh-jev-failure-triage</code></a><span>Failing run handed to Jev for a next move</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-jev-review-gate"><code>omh-jev-review-gate</code></a><span>Wants Jev risk flags on a diff under review</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-llm-app-dev"><code>omh-llm-app-dev</code></a><span>LLM-powered feature to build</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-mobile-release"><code>omh-mobile-release</code></a><span>Releasing an iOS or Android app through a store</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-native-debugging"><code>omh-native-debugging</code></a><span>Native program crashes or corrupts memory</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-relational-db"><code>omh-relational-db</code></a><span>Database work on a relational store</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-release-cut"><code>omh-release-cut</code></a><span>Shipping a versioned release</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-rust"><code>omh-rust</code></a><span>Rust ownership, lifetime, or unsafe trouble</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-security-event-response"><code>omh-security-event-response</code></a><span>Security event on the code already shipped</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-security-safety-review"><code>omh-security-safety-review</code></a><span>Agent or automation safety risks</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-tech-debt-audit"><code>omh-tech-debt-audit</code></a><span>Accumulated tech debt or architecture deepening</span></li>
+            <li><a href="/docs/skills/coding-handoff/#omh-verification-gate"><code>omh-verification-gate</code></a><span>Proof a change is done before merge</span></li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="guides">
+          <h2>Guides for this work</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/docs/executor-handoff/"><span>Guide</span><h3>Executor handoff</h3><p>How Hermes prepares coding work for a chosen owner.</p></a>
+            <a class="reference-link" href="/docs/intent-to-plan/"><span>Guide</span><h3>Intent to plan</h3><p>Clarify and plan before any code is written.</p></a>
+            <a class="reference-link" href="/docs/dag-ulw/"><span>Guide</span><h3>dag-ulw</h3><p>Run a large job as a graph of parallel subagents.</p></a>
+            <a class="reference-link" href="/docs/loop/"><span>Guide</span><h3>Loop</h3><p>Goal cycles for work whose right implementation is not known upfront.</p></a>
+            <a class="reference-link" href="/docs/skills/coding-handoff/"><span>Skill lane</span><h3>Coding handoff</h3><p>Every skill in this lane, with full cards.</p></a>
+          </div>
+        </section>
+
+        <section class="docs-section" id="other">
+          <h2>Other use cases</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/use-cases/company-ops/"><span>Use case</span><h3>Company ops</h3><p>Hermes turns team work such as status reviews, meeting agendas, decisions, support replies, hiring processes, and operating history into written briefs that name their sources and open questions, without defaulting to coding.</p></a>
+            <a class="reference-link" href="/use-cases/research/"><span>Use case</span><h3>Research</h3><p>Hermes gathers and reads sources such as web pages, papers, datasets, and long documents, and returns a brief that keeps each claim tied to its source and says what is still uncertain.</p></a>
+            <a class="reference-link" href="/use-cases/design/"><span>Use case</span><h3>Design</h3><p>Hermes prepares a design direction and the specialist lanes it needs (frontend, accessibility, visual QA, materials), hands the build to an owner, and treats a design as passed only after rendered evidence such as screenshots.</p></a>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>Skill lists and example requests are generated from each skill's SKILL.md on main.</span><span><a href="/use-cases/">All use cases</a></span></footer>
+  </body>
+</html>

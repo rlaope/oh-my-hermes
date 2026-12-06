@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OMH features: workflows, memory, models and frontends | Oh My Hermes</title>
+    <meta name="description" content="Compare OMH workflow guidance, model selection, reviewed memory, terminal and desktop surfaces, and task graphs by what each prepares, executes and observes.">
+    <link rel="canonical" href="https://omher.app/features/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="OMH features: workflows, memory, models and frontends">
+    <meta property="og:description" content="Compare OMH workflow guidance, model selection, reviewed memory, terminal and desktop surfaces, and task graphs by what each prepares, executes and observes.">
+    <meta property="og:url" content="https://omher.app/features/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="OMH features: workflows, memory, models and frontends">
+    <meta name="twitter:description" content="Compare OMH workflow guidance, model selection, reviewed memory, terminal and desktop surfaces, and task graphs by what each prepares, executes and observes.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../styles.css">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://omher.app/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "OMH features: workflows, memory, models and frontends",
+      "item": "https://omher.app/features/"
+    }
+  ]
+}
+    </script>
+  </head>
+  <body class="docs-page feature-guide features-page">
+    <a class="skip-link" href="/features/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/features/">Features</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Guide sections"><a href="/features/#start">Overview</a>
+<a href="/features/#compare">Which layer answers your question?</a>
+<a href="/features/#questions">Start with the question you have now</a>
+<a href="/features/#evidence">Judge the result at the right boundary</a>
+<a href="/features/#sources">Implementation sources</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH features: workflows, memory, models and frontends</h1><p>OMH features connect reviewed context, workflow guidance, and execution evidence around Hermes, with terminal and desktop surfaces for using that work. For example, keeping a migration decision, choosing a review workflow and stopping a parallel run need different features. This hub separates those decisions instead of treating every visible control as an execution engine. The <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">installation and ownership contract</a> is the canonical starting reference.</p></header>
+<section class="docs-section" id="compare"><h2>Which layer answers your question?</h2>
+<div class="feature-guide__table" role="region" aria-label="Feature ownership comparison" tabindex="0"><table><thead><tr><th>Decision</th><th>What OMH prepares or presents</th><th>Execution and observation boundary</th></tr></thead><tbody>
+<tr><th><a href="/docs/skill-router/">Choose a workflow</a></th><td>Deterministic candidates, dispatch guidance or clarification.</td><td>Hermes loads the skill; a candidate label is not a tool result.</td></tr>
+<tr><th><a href="/docs/model-routing/">Choose a model</a></th><td>Category-specific chain and reasoning-effort metadata.</td><td>The host performs model calls; a recommendation is not an observed invocation.</td></tr>
+<tr><th><a href="/docs/memory/">Keep reviewed knowledge</a></th><td>Scoped records and budgeted recall context.</td><td>Host delivery and model use remain distinct from selection.</td></tr>
+<tr><th><a href="/docs/tui/">Use a terminal frontend</a></th><td>Sessions, run trees and explicit control requests.</td><td>Hermes owns model calls, tool execution and approvals; Esc is not global child cancellation.</td></tr>
+<tr><th><a href="/desktop/">Use a desktop app</a></th><td>omher presents bots, threads and work in a GUI.</td><td>Inspect the host's actual events and results, not only a rendered progress state.</td></tr>
+<tr><th><a href="/docs/dag-ulw/">Organize a task graph</a></th><td>Dependencies, write scopes, ready nodes and recorded outcomes.</td><td>The parent dispatches Hermes children; the graph alone runs nothing.</td></tr>
+</tbody></table></div>
+<p>These layers can cooperate on one goal without becoming interchangeable. A workflow tells the agent how to approach work. A model chain says which model a category should name. Neither a different frontend nor a recalled fact grants additional execution authority.</p>
+</section><section class="docs-section" id="questions"><h2>Start with the question you have now</h2>
+<p><strong>“Why did my request go to the wrong workflow?”</strong> Read <a href="/docs/skill-router/">skill routing</a>, then inspect the actual skill load. If you only want to browse available procedures, use <a href="/docs/skills/">the skill catalog</a> instead. A catalog entry answers what exists, not why one request matched it.</p>
+<p><strong>“Why did it forget the project rule?”</strong> Follow <a href="/docs/memory/#diagnosis">the recall diagnosis</a> from storage and review through selection, host context and use. Changing the model chain cannot repair an incorrectly scoped record.</p>
+<p><strong>“I need several parts built without conflicting edits.”</strong> Use <a href="/docs/dag-ulw/">Graph Engineering with dag-ulw</a> for dependencies, independent write scopes and verification. For an ongoing goal that needs repeated cycles rather than parallel nodes, read <a href="/docs/loop/">the loop guide</a>.</p>
+<p><strong>“I want the same work in a different window.”</strong> Choose <a href="/docs/tui/">TUI</a> for terminal sessions or <a href="/desktop/download/">omher</a> for the desktop app. Missing tools after installation belong to <a href="/docs/plugin/">plugin diagnostics</a>, not a new task graph.</p>
+</section><section class="docs-section" id="evidence"><h2>Judge the result at the right boundary</h2>
+<p>Suppose a migration request recalls a reviewed rollback decision, selects a planning workflow and becomes a graph. The recalled record is context; the chosen workflow is guidance; the graph is a plan and state record. Only subsequent host calls and criterion-specific verification establish what was actually done.</p>
+<p>Do not infer execution from preparation, or successful completion from a green-looking surface. Follow the representative guide for the decision that failed, retain its scope and inspect the corresponding evidence. This is a comparison of existing features, not a promise of universal platform behavior or a new runtime capability.</p>
+</section><section class="docs-section" id="sources"><h2>Implementation sources</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">Installation and frontend ownership</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">Candidate evidence boundary</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">Graph preparation versus Hermes execution</a> <code>src/plugin_bundle/omh/tools/dag_tool.py</code></li></ul><p class="feature-guide__maintenance">Maintenance: this hand-authored guide follows the linked implementation snapshot. Recheck its source contracts when behavior changes; keep visible answers and structured data aligned. Examples describe supported paths, not observed execution on your machine.</p>
+</section>
+      </article>
+    </main>
+    <footer class="footer"><span>Implementation-backed OMH feature guide.</span><a href="/features/">Compare features</a><a href="/docs/">Documentation</a></footer>
+  </body>
+</html>
