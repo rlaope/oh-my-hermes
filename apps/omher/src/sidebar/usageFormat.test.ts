@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { ApiUsageProvider, UsageProvider } from "../lib/protocol";
 import {
+  API_METER_ID,
+  MAX_INLINE_SLOTS,
   PROVIDER_NAME,
   accountRow,
   activityRows,
   apiProviderRows,
   apiSummary,
+  availableUsageSlots,
   duration,
   formatTokens,
   formatUsd,
   limitName,
   meterDot,
   meterLabel,
+  overflowDot,
+  overflowRow,
+  partitionUsageMeters,
   ringLevel,
   stateText,
   topPercent,
@@ -178,6 +184,100 @@ describe("Antigravity local activity and API-key usage formatting", () => {
       totalTokens30d: 700_000,
       headerTotal: "700K tok · 30d",
       meterLabel: "API usage: 700K tok",
+    });
+  });
+});
+
+describe("multi-provider overflow budgeting and +N prioritization", () => {
+  const grok: UsageProvider = { id: "grok", state: "connected", source_mtime: null, windows: [] };
+  const agy: UsageProvider = {
+    id: "agy",
+    state: "ok",
+    source_mtime: NOW - 10,
+    windows: [],
+    activity: {
+      day: { tokens: 286_000_000, input_tokens: 100_000_000, output_tokens: 6_000_000, cache_read_tokens: 180_000_000, calls: 120 },
+      week: { tokens: 750_000_000, input_tokens: 250_000_000, output_tokens: 20_000_000, cache_read_tokens: 480_000_000, calls: 410 },
+      model: "gemini-4-neon-high",
+    },
+  };
+  const api: ApiUsageProvider[] = [
+    {
+      provider: "og",
+      day: { calls: 12, input_tokens: 100_000, output_tokens: 40_000, cache_read_tokens: 0, cost_usd: 1.2 },
+      month: { calls: 120, input_tokens: 1_000_000, output_tokens: 400_000, cache_read_tokens: 0, cost_usd: 12.4 },
+      models: ["deepseek-v4"],
+    },
+  ];
+
+  it("computes footer slot budget from available row width and caps at MAX_INLINE_SLOTS", () => {
+    expect(availableUsageSlots(232, 130, 4)).toBe(3); // default 248px sidebar
+    expect(availableUsageSlots(204, 130, 4)).toBe(2); // narrow 220px sidebar
+    expect(availableUsageSlots(160, 130, 4)).toBe(1); // ultra-narrow sidebar
+    expect(availableUsageSlots(380, 130, 4)).toBe(MAX_INLINE_SLOTS); // wide sidebar stays calm
+    expect(availableUsageSlots(0, 0, 0)).toBe(MAX_INLINE_SLOTS); // jsdom / unmeasured fallback
+    expect(availableUsageSlots(232, Number.NaN, Number.NaN)).toBe(MAX_INLINE_SLOTS); // non-finite guard
+  });
+
+  it("keeps up to 3 meters inline in original order without an overflow pill", () => {
+    const { inline, overflow } = partitionUsageMeters([codex, claude, grok], [], 3);
+    expect(inline.map((m) => m.id)).toEqual(["codex", "claude", "grok"]);
+    expect(overflow).toEqual([]);
+  });
+
+  it("collapses 5+ meters to top 2 highest-signal inline marks (stable order) plus sorted overflow", () => {
+    const { inline, overflow } = partitionUsageMeters([codex, claude, grok, agy], api, 3);
+    // codex (near 73%) and claude (limited) stay inline in their original left-to-right order
+    expect(inline.map((m) => m.id)).toEqual(["codex", "claude"]);
+    // overflow puts active local/API meters ahead of idle connected CLIs
+    expect(overflow.map((m) => m.id)).toEqual(["agy", API_METER_ID, "grok"]);
+    expect(overflowDot(overflow)).toBeNull();
+  });
+
+  it("surfaces urgent status on the +N pill when a limited or near-limit provider overflows", () => {
+    const geminiLimited: UsageProvider = { id: "gemini", state: "limited", source_mtime: NOW, windows: [] };
+    const { inline, overflow } = partitionUsageMeters([codex, claude, geminiLimited, grok], api, 3);
+    expect(inline.map((m) => m.id)).toEqual(["claude", "gemini"]);
+    expect(overflow[0].id).toBe("codex");
+    expect(overflowDot(overflow)).toBe("near");
+
+    const codexLimited: UsageProvider = { ...codex, state: "limited" };
+    const res2 = partitionUsageMeters([codexLimited, claude, geminiLimited, grok], [], 3);
+    expect(overflowDot(res2.overflow)).toBe("limited");
+  });
+
+  it("shrinks cleanly to 1 inline + overflow on narrow sidebars", () => {
+    const { inline, overflow } = partitionUsageMeters([codex, claude, grok], [], 2);
+    expect(inline.map((m) => m.id)).toEqual(["claude"]);
+    expect(overflow.map((m) => m.id)).toEqual(["codex", "grok"]);
+    expect(overflowDot(overflow)).toBe("near");
+  });
+
+  it("formats compact summary rows for every meter kind inside the +N card", () => {
+    const { overflow } = partitionUsageMeters([codex, claude, grok, agy], api, 3);
+    expect(overflow.map(overflowRow)).toEqual([
+      { id: "agy", name: "Antigravity", value: "286M tok", sub: "gemini-4-neon-high", tone: "normal", pct: null, level: null },
+      { id: API_METER_ID, name: "API usage", value: "$12.40 · 30d", sub: "1 provider", tone: "normal", pct: null, level: null },
+      { id: "grok", name: "Grok", value: "No usage yet", sub: "", tone: "muted", pct: null, level: null },
+    ]);
+    expect(overflowRow({ kind: "provider", id: "codex", provider: codex })).toEqual({
+      id: "codex",
+      name: "Codex",
+      value: "73%",
+      sub: "Pro",
+      tone: "near",
+      pct: 73,
+      level: "amber",
+    });
+    const claudeIdle: UsageProvider = { id: "claude", state: "connected", source_mtime: null, windows: [] };
+    expect(overflowRow({ kind: "provider", id: "claude", provider: claudeIdle })).toEqual({
+      id: "claude",
+      name: "Claude Code",
+      value: "No usage yet",
+      sub: "Shows after your next Claude turn in omher",
+      tone: "muted",
+      pct: null,
+      level: null,
     });
   });
 });
