@@ -6236,7 +6236,7 @@ class App(ModesMixin, AgentViewMixin):
             spans.append(Span(f" {desc}", self.theme.hint))
         if omitted:
             spans.append(Span(" · ", self.theme.dim))
-            spans.append(Span(f"+{omitted} in Vim help", self.theme.dim))
+            spans.append(Span(f"+{omitted} in Vim help", self.theme.muted))  # words never go in dim
         return [truncate_line(tuple(spans), cols)]
 
     def _leader_inline_forms(self) -> tuple[str, ...]:

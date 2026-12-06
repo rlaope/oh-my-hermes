@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI Vim mode shows what it is waiting for.** A half-typed command such as `2di` or `f` now shows on the status
+  line until it finishes or Esc drops it, and Space lists the keys that can follow it (in a narrow pane, the ones that
+  fit plus `+N in Vim help`). `/keys vim` opens a short Vim guide; `v` switches between it and the full key list
+  (#3440 by @DanRioDev).
 - **omher: the running activity line says only "Working · 7m 12s", with one moving mark.** The line lost its own
   spinner beside the bot face's ring, its skill chips (which shrank to `/oh- /or /or` on the capped line) and the step
   sentence. The step being run and the skills used now show in a small tip above the line while the face's ring or
