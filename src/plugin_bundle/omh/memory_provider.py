@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from . import runtime_paths
 from .memory_recall_settings import (
-    DEFAULT_RECALL_GLYPH,
+    DEFAULT_RECALL_GLYPH as DEFAULT_RECALL_GLYPH,
     configured_recall_glyph,
     configured_recall_line,
     configured_recall_mode,
@@ -64,7 +64,7 @@ if RecallStatus is None:
 
         provider_label: str
         count: int
-        glyph: str = DEFAULT_RECALL_GLYPH
+        glyph: str = "🧠"
 
 
 from . import compaction_work_state as _compaction_work_state

@@ -71,4 +71,19 @@ describe("OMH recall book icon rendering across Desktop surfaces", () => {
       expect(html).not.toContain("◫");
     }
   });
+
+  it("does not replace idle assistant messages in BotRow with the live recall icon", () => {
+    const bot = { name: "kami", display_name: "Kami", status: "online", running: false } as Bot;
+    const now = Date.now();
+    const s = reduce(initialState(), {
+      type: "event",
+      ev: { event: "message", bot: "kami", id: "m1", text: "OMH — recalled 2 memories earlier." } as BridgeEvent,
+      now,
+    });
+    const html = renderToStaticMarkup(
+      createElement(BotRow, { bot, chat: s.chats.kami, unread: 0, active: false, onSelect: () => undefined }),
+    );
+    expect(html).not.toContain('data-testid="omh-recall-status"');
+    expect(html).toContain("OMH — recalled 2 memories earlier.");
+  });
 });

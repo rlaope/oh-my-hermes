@@ -701,6 +701,111 @@ class RecallGlyphSettingsAndCliTests(_Switches):
                 (repo_root / "src" / "omh" / "assets" / filename).read_bytes(),
             )
 
+    def test_yaml_hardening_and_quoted_braces_round_trip(self) -> None:
+        from omh.plugin_bundle.omh.memory_recall_settings import (
+            RECALL_SETTING_UNRECOGNIZED,
+            read_recall_glyph_setting,
+        )
+
+        self.hermes.mkdir(parents=True, exist_ok=True)
+        # Unquoted YAML indicator syntax and malformed flow maps must be flagged config_unreadable
+        bad_configs = (
+            "recall_glyph: |\n          ◫\n",
+            "recall_glyph: >\n          ◫\n",
+            "recall_glyph: *alias\n",
+            "recall_glyph: &anchor ◈\n",
+            "recall_glyph: !tag ◈\n",
+            "recall_glyph: [a, b]\n",
+            "recall_glyph: {unclosed\n",
+            "recall_glyph: {default: '◫' trailing}\n",
+            "recall_glyph_discord: {discord: x}\n",
+        )
+        for snippet in bad_configs:
+            with self.subTest(snippet=snippet):
+                (self.hermes / "config.yaml").write_text(
+                    f"plugins:\n  entries:\n    omh:\n      settings:\n        {snippet}",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                read = read_recall_glyph_setting(self.hermes, "discord")
+                self.assertEqual(read["value"], "◫")
+                self.assertFalse(read["recognized"])
+                self.assertEqual(read["issue"], RECALL_SETTING_UNRECOGNIZED)
+                self.assertEqual(read["reason"], "config_unreadable")
+
+        # Quoted brace-shaped strings are literal scalars, never parsed as inline maps
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        recall_glyph: '{default: x}'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        quoted_read = read_recall_glyph_setting(self.hermes, "discord")
+        self.assertTrue(quoted_read["recognized"])
+        self.assertEqual(quoted_read["value"], "{default: x}")
+
+        # settings.recall_glyph: null does not fall through to legacy config or block mapping
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        recall_glyph: null\n      config:\n        recall_glyph:\n          discord: '<:legacy:1>'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        null_read = read_recall_glyph_setting(self.hermes, "discord")
+        self.assertTrue(null_read["recognized"])
+        self.assertEqual(null_read["value"], "◫")
+        self.assertEqual(null_read["source"], "builtin")
+
+        # CLI --set '{foo}' round-trips cleanly without corrupting config.yaml
+        (self.hermes / "config.yaml").unlink(missing_ok=True)
+        self.home.mkdir(parents=True, exist_ok=True)
+        status, written = self.cli("recall-glyph", "--set", "{foo}")
+        self.assertEqual((status, written["value"], written["changed"], written["refused"]), (0, "{foo}", True, False))
+        status, shown = self.cli("recall-glyph")
+        self.assertEqual((status, shown["value"]), (0, "{foo}"))
+        self.assertTrue(shown["surfaces"]["default"]["recognized"])
+
+    def test_export_icon_rejects_bad_paths_symlinks_and_refused_combined_set(self) -> None:
+        self.home.mkdir(parents=True, exist_ok=True)
+        # Blank, whitespace, and NUL-byte --export-icon paths fail cleanly with non-zero exit
+        for bad in ("", "   ", "bad\x00dir"):
+            with self.subTest(bad=bad):
+                status, _out, err = run_cli(
+                    ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", bad]
+                )
+                self.assertNotEqual(status, 0)
+                self.assertTrue(err.strip())
+
+        # Symlink target directory is refused
+        real_dir = self.home.parent / "real-export"
+        real_dir.mkdir()
+        link_dir = self.home.parent / "link-export"
+        link_dir.symlink_to(real_dir)
+        status, _out, err = run_cli(
+            ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(link_dir)]
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn("symlink", err.lower())
+        self.assertEqual(list(real_dir.iterdir()), [])
+
+        # Symlink destination file inside target directory is refused
+        victim = self.home.parent / "victim.txt"
+        victim.write_text("untouched", encoding="utf-8")
+        (real_dir / "omh-memory-book.png").symlink_to(victim)
+        status, _out, err = run_cli(
+            ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(real_dir)]
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn("symlink", err.lower())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "untouched")
+
+        # Combined refused --set + --export-icon writes no exported files
+        self.hermes.mkdir(parents=True, exist_ok=True)
+        (self.hermes / "config.yaml").write_text("plugins:\n  entries: {omh: {settings: {}}}\n", encoding="utf-8", newline="\n")
+        refused_dir = self.home.parent / "refused-export"
+        status, payload = self.cli("recall-glyph", "--platform", "discord", "--set", "<:omh_book:1>", "--export-icon", str(refused_dir))
+        self.assertEqual((status, payload["refused"]), (1, True))
+        self.assertNotIn("exported", payload)
+        self.assertFalse(refused_dir.exists())
+
 
 if __name__ == "__main__":
     import unittest

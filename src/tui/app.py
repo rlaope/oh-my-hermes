@@ -2016,15 +2016,38 @@ def streamed_tokens(text: str) -> float:
 
 
 OMH_RECALL_GLYPH = "◫"
+_LEGACY_RECALL_GLYPHS = frozenset({"🧠", "🧠\ufe0f", "🧠\ufe0e"})
 _OMH_RECALL_STATUS_RE = re.compile(
-    r"^(?:(?:<a?:[A-Za-z0-9_]+:\d+>|:[A-Za-z0-9_+-]+:|[^\sA-Za-z0-9]{1,8})\s+)?(OMH\s+[—–-]\s+recalled\b.*)$"
+    r"^(?:(?P<glyph><a?:[A-Za-z0-9_]+:\d+>|:[A-Za-z0-9_+-]+:|[^\sA-Za-z0-9]{1,8})\s+)?(?P<text>OMH\s+[—–-]\s+recalled\b.*)$"
 )
+
+
+def omh_recall_status_parts(text: str) -> tuple[str, str] | None:
+    """Return ``(glyph, 'OMH — recalled …')`` for an OMH recall status line, else None.
+
+    Normalizes legacy ``🧠``, bare recall lines, or Discord/Slack custom emoji
+    tokens to ``◫``, while preserving explicit custom TUI glyphs (e.g. ``◈``).
+    """
+    match = _OMH_RECALL_STATUS_RE.match(text.strip())
+    if not match:
+        return None
+    raw_glyph = (match.group("glyph") or "").strip()
+    if (
+        not raw_glyph
+        or raw_glyph in _LEGACY_RECALL_GLYPHS
+        or (raw_glyph.startswith("<") and raw_glyph.endswith(">"))
+        or (raw_glyph.startswith(":") and raw_glyph.endswith(":"))
+    ):
+        glyph = OMH_RECALL_GLYPH
+    else:
+        glyph = raw_glyph
+    return glyph, match.group("text")
 
 
 def omh_recall_status_text(text: str) -> str | None:
     """Return ``'OMH — recalled …'`` when `text` is an OMH recall status line, else None."""
-    match = _OMH_RECALL_STATUS_RE.match(text.strip())
-    return match.group(1) if match else None
+    parts = omh_recall_status_parts(text)
+    return parts[1] if parts else None
 
 
 def working_verb(text: str) -> str:
@@ -12030,8 +12053,8 @@ class App(ModesMixin, AgentViewMixin):
             self.spinner_verb = spun or self.spinner_verb
             verb = self.spinner_verb or WORKING_VERB
             raw_status = self.transcript.status if self.transcript.status.strip() else ("" if spun else self.transcript.activity)
-            recall_text = omh_recall_status_text(raw_status)
-            said = recall_text or working_verb(self.transcript.status) or ("" if spun else working_verb(self.transcript.activity))
+            recall_parts = omh_recall_status_parts(raw_status)
+            said = (recall_parts[1] if recall_parts else "") or working_verb(self.transcript.status) or ("" if spun else working_verb(self.transcript.activity))
             text = f"{verb}…"
             if self.transcript.moa:
                 text = f"{text} · {self.transcript.moa}"
@@ -12047,10 +12070,11 @@ class App(ModesMixin, AgentViewMixin):
             # A narrow row drops whole facts, the effort first (the info line says it where it has room), then the
             # tokens, the time, and the interrupt last; only a verb too long for the row alone is cut at the edge.
             row: Line = lead
-            if recall_text:
+            if recall_parts:
+                recall_glyph, recall_text = recall_parts
                 status: Line = (
                     Span(" · ", self.theme.faint),
-                    Span(OMH_RECALL_GLYPH, self.theme.accent),
+                    Span(recall_glyph, self.theme.accent),
                     Span(f" {recall_text}", self.theme.faint),
                 )
             elif said:

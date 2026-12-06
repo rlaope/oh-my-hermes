@@ -370,7 +370,7 @@ export function BotRow({
                 <AskLine text={text} />
               ) : live ? (
                 <LiveStep chat={chat} text={text} />
-              ) : (() => {
+              ) : p.live ? (() => {
                 const recall = parseOmhRecallStatus(text);
                 return recall ? (
                   <span className="omh-recall-status" data-testid="omh-recall-status">
@@ -380,7 +380,9 @@ export function BotRow({
                 ) : (
                   text
                 );
-              })()}
+              })() : (
+                text
+              )}
             </span>
             {live && <TypingDots size={3} testId="bot-typing" />}
             <RowPlatforms bot={bot.name} read={platforms} />

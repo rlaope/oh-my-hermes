@@ -47,6 +47,8 @@ RECALL_GLYPH_SURFACES = ("default", "console", "discord", "slack", "telegram")
 _CONSOLE_SURFACES = frozenset({"cli", "tui", "desktop"})
 _PLATFORM_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _RECALL_GLYPH_MAX_CHARS = 64
+_UNQUOTED_YAML_INDICATORS = frozenset("{}[]|>*&!%@`,?")
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 # Whether a session's first pack lists the episodes approved today and
 # yesterday (`memory_recent_work`), on an attended operator console only.
@@ -144,29 +146,30 @@ def configured_recall_glyph(hermes_home: str | Path | None, platform: str = "") 
 
 
 def _resolve_glyph_from_config(config_text: str, norm_platform: str) -> tuple[str, str] | None:
+    lines = _LINE_BREAK.split(config_text)
     # 1. Flat platform-specific key (`recall_glyph_discord`, `recall_glyph_slack`, ...)
     if norm_platform and norm_platform != "default":
         flat_key = f"{RECALL_GLYPH_SETTING}_{norm_platform}"
-        written = runtime_paths.plugin_setting_text(config_text, flat_key)
-        if written is not None and written.strip():
-            return flat_key, written
+        _section, kind, payload = _read_plugin_glyph_entry(lines, flat_key, allow_flow_map=False)
+        if kind == "scalar" and isinstance(payload, str) and payload.strip():
+            return flat_key, payload
 
-    # Inspect `recall_glyph` itself: may be a scalar string, a flow mapping, a block mapping header (None), or absent.
-    base_written = runtime_paths.plugin_setting_text(config_text, RECALL_GLYPH_SETTING)
-    inline_map = _parse_inline_glyph_map(base_written) if base_written is not None else None
-    is_block_map = base_written is None
+    # Inspect `recall_glyph` itself: quoted scalar, unquoted scalar, flow map, explicit null, empty (block map header), or absent.
+    base_section, base_kind, base_payload = _read_plugin_glyph_entry(lines, RECALL_GLYPH_SETTING, allow_flow_map=True)
 
     def _nested_lookup(subkey: str) -> str | None:
-        if inline_map is not None:
-            return inline_map.get(subkey)
-        if not is_block_map:
+        if base_kind == "map" and isinstance(base_payload, dict):
+            return base_payload.get(subkey)
+        if base_kind != "empty" or base_section is None:
             return None
-        for section in ("settings", "config"):
-            found = runtime_paths.config_scalar_text(
-                config_text, ("plugins", "entries", "omh", section, RECALL_GLYPH_SETTING, subkey)
-            )
-            if found is not None and found.strip():
-                return found
+        found, raw_leaf = _scan_block_raw_leaf(
+            lines, ("plugins", "entries", "omh", base_section, RECALL_GLYPH_SETTING, subkey)
+        )
+        if not found:
+            return None
+        nested_kind, nested_payload = _parse_glyph_leaf(raw_leaf, allow_flow_map=False)
+        if nested_kind == "scalar" and isinstance(nested_payload, str) and nested_payload.strip():
+            return nested_payload
         return None
 
     # 1b. Nested mapping key `recall_glyph.<platform>`
@@ -178,67 +181,261 @@ def _resolve_glyph_from_config(config_text: str, norm_platform: str) -> tuple[st
     # 2. Console group fallback for cli / tui / desktop
     if norm_platform in _CONSOLE_SURFACES:
         console_flat = f"{RECALL_GLYPH_SETTING}_console"
-        written = runtime_paths.plugin_setting_text(config_text, console_flat)
-        if written is not None and written.strip():
-            return console_flat, written
+        _section, kind, payload = _read_plugin_glyph_entry(lines, console_flat, allow_flow_map=False)
+        if kind == "scalar" and isinstance(payload, str) and payload.strip():
+            return console_flat, payload
         nested_console = _nested_lookup("console")
         if nested_console is not None and nested_console.strip():
             return f"{RECALL_GLYPH_SETTING}.console", nested_console
 
     # 3. Default override: scalar `recall_glyph` or nested `recall_glyph.default`
-    if base_written is not None and inline_map is None and base_written.strip():
-        return RECALL_GLYPH_SETTING, base_written
+    if base_kind == "scalar" and isinstance(base_payload, str) and base_payload.strip():
+        return RECALL_GLYPH_SETTING, base_payload
     nested_default = _nested_lookup("default")
     if nested_default is not None and nested_default.strip():
         return f"{RECALL_GLYPH_SETTING}.default", nested_default
     return None
 
 
-def _parse_inline_glyph_map(raw: str) -> dict[str, str] | None:
-    """Parse a simple single-line YAML flow mapping like ``{default: '◫', discord: '<:omh_book:1>'}``."""
-    stripped = raw.strip()
-    if not (stripped.startswith("{") and stripped.endswith("}")):
-        return None
-    inner = stripped[1:-1].strip()
-    if not inner:
-        return {}
-    result: dict[str, str] = {}
-    # Split on commas outside single/double quotes.
+def _read_plugin_glyph_entry(
+    lines: list[str], key: str, *, allow_flow_map: bool
+) -> tuple[str | None, str, object]:
+    for section in ("settings", "config"):
+        found, raw_leaf = _scan_block_raw_leaf(lines, ("plugins", "entries", "omh", section, key))
+        if found:
+            kind, payload = _parse_glyph_leaf(raw_leaf, allow_flow_map=allow_flow_map)
+            return section, kind, payload
+    return None, "absent", None
+
+
+def _scan_block_raw_leaf(lines: list[str], key_path: tuple[str, ...]) -> tuple[bool, str]:
+    """Follow one nested block-YAML key path and return ``(found, raw_text_after_colon)``."""
+    start, stop, parent_indent = 0, len(lines), -1
+    for depth, key in enumerate(key_path):
+        child_indent = None
+        found_at = None
+        merge_key = False
+        for index in range(start, stop):
+            line = lines[index]
+            body = line.strip()
+            if not body or body.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip(" \t"))
+            if "\t" in line[:indent]:
+                raise runtime_paths.RuntimeBindingError("OMH profile configuration is tab-indented; YAML indents with spaces")
+            if indent <= parent_indent:
+                stop = index
+                break
+            if child_indent is None:
+                child_indent = indent
+            if indent != child_indent:
+                continue
+            name, separator, rest = body.partition(":")
+            if not separator or (rest and not rest[0].isspace()):
+                continue
+            name = name.strip().strip("'\"")
+            if name == key:
+                found_at = index
+            elif name == "<<":
+                merge_key = True
+        if found_at is None:
+            if merge_key:
+                raise runtime_paths.RuntimeBindingError("OMH profile configuration uses a YAML merge key this reader cannot follow")
+            return False, ""
+        raw_rest = lines[found_at].partition(":")[2]
+        if depth == len(key_path) - 1:
+            return True, raw_rest
+        quoted, value = runtime_paths._yaml_scalar(raw_rest)
+        if quoted or value.startswith("*") or key_path[-1] in value:
+            raise runtime_paths.RuntimeBindingError("OMH profile configuration uses an inline shape this reader cannot follow")
+        if value:
+            return False, ""
+        start, parent_indent = found_at + 1, child_indent
+    return False, ""
+
+
+def _parse_strict_quoted(raw: str) -> str:
+    """Parse one single- or double-quoted YAML scalar, rejecting trailing tokens or unterminated quotes."""
+    quote = raw[0]
+    chars: list[str] = []
+    idx = 1
+    n = len(raw)
+    closed = False
+    while idx < n:
+        ch = raw[idx]
+        if quote == "'":
+            if ch == "'":
+                if idx + 1 < n and raw[idx + 1] == "'":
+                    chars.append("'")
+                    idx += 2
+                    continue
+                idx += 1
+                closed = True
+                break
+            chars.append(ch)
+            idx += 1
+        else:
+            if ch == "\\":
+                if idx + 1 >= n:
+                    raise runtime_paths.RuntimeBindingError("unterminated escape in quoted recall_glyph")
+                nxt = raw[idx + 1]
+                chars.append({"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}.get(nxt, nxt))
+                idx += 2
+                continue
+            if ch == '"':
+                idx += 1
+                closed = True
+                break
+            chars.append(ch)
+            idx += 1
+    if not closed:
+        raise runtime_paths.RuntimeBindingError("unterminated quote in recall_glyph setting")
+    remainder = raw[idx:]
+    stripped_rem = remainder.strip()
+    if stripped_rem and not (stripped_rem.startswith("#") and (not remainder or remainder[0].isspace())):
+        raise runtime_paths.RuntimeBindingError("unexpected trailing token after quoted recall_glyph")
+    return "".join(chars)
+
+
+def _parse_glyph_leaf(raw_after_colon: str, *, allow_flow_map: bool) -> tuple[str, object]:
+    """Classify one YAML leaf as ``('empty'|'null'|'scalar'|'map', payload)``."""
+    stripped = raw_after_colon.strip()
+    if not stripped or stripped.startswith("#"):
+        return "empty", None
+    if stripped[0] in {"'", '"'}:
+        return "scalar", _parse_strict_quoted(stripped)
+    value = re.split(r"\s#", stripped, maxsplit=1)[0].rstrip()
+    if not value:
+        return "empty", None
+    if value.lower() in {"~", "null"}:
+        return "null", None
+    if allow_flow_map and value.startswith("{"):
+        return "map", _parse_inline_glyph_map(value)
+    if value[0] in _UNQUOTED_YAML_INDICATORS:
+        raise runtime_paths.RuntimeBindingError("OMH recall_glyph setting uses unsupported YAML syntax")
+    return "scalar", value
+
+
+def _split_flow_top_level(text: str, delimiter: str) -> list[str]:
+    """Split `text` on `delimiter` outside single/double quotes (handling YAML escapes)."""
     parts: list[str] = []
     buf: list[str] = []
     quote: str | None = None
-    for ch in inner:
-        if quote is not None:
+    idx = 0
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if quote == "'":
             buf.append(ch)
-            if ch == quote:
+            if ch == "'":
+                if idx + 1 < n and text[idx + 1] == "'":
+                    buf.append("'")
+                    idx += 2
+                    continue
                 quote = None
-        elif ch in {"'", '"'}:
+            idx += 1
+            continue
+        if quote == '"':
+            buf.append(ch)
+            if ch == "\\":
+                if idx + 1 >= n:
+                    raise runtime_paths.RuntimeBindingError("unterminated escape in recall_glyph mapping")
+                buf.append(text[idx + 1])
+                idx += 2
+                continue
+            if ch == '"':
+                quote = None
+            idx += 1
+            continue
+        if ch in {"'", '"'}:
             quote = ch
             buf.append(ch)
-        elif ch == ",":
+        elif ch == delimiter:
             parts.append("".join(buf))
             buf = []
         else:
             buf.append(ch)
+        idx += 1
     if quote is not None:
         raise runtime_paths.RuntimeBindingError("unterminated quote in recall_glyph mapping")
     parts.append("".join(buf))
-    for part in parts:
+    return parts
+
+
+def _parse_inline_glyph_map(raw: str) -> dict[str, str]:
+    """Parse a strict single-line YAML flow mapping like ``{default: '◫', discord: '<:omh_book:1>'}``."""
+    stripped = raw.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        raise runtime_paths.RuntimeBindingError("unclosed flow mapping in recall_glyph setting")
+    inner = stripped[1:-1].strip()
+    if not inner:
+        return {}
+    result: dict[str, str] = {}
+    parts = _split_flow_top_level(inner, ",")
+    for idx, part in enumerate(parts):
         item = part.strip()
         if not item:
-            continue
-        key, sep, val = item.partition(":")
-        if not sep:
+            if idx == len(parts) - 1 and idx > 0:
+                continue
+            raise runtime_paths.RuntimeBindingError("empty entry in recall_glyph mapping")
+        # Split on the first ':' outside quotes.
+        colon_at = _find_unquoted_colon(item)
+        if colon_at < 0:
             raise runtime_paths.RuntimeBindingError("malformed entry in recall_glyph mapping")
-        k = normalize_recall_glyph_platform(key.strip().strip("'\""))
-        if not k:
+        raw_key = item[:colon_at].strip()
+        raw_val = item[colon_at + 1 :].strip()
+        if not raw_key:
+            raise runtime_paths.RuntimeBindingError("missing key in recall_glyph mapping")
+        if raw_key[0] in {"'", '"'}:
+            key_text = _parse_strict_quoted(raw_key)
+        else:
+            if any(ch in _UNQUOTED_YAML_INDICATORS or ch in {"'", '"'} for ch in raw_key):
+                raise runtime_paths.RuntimeBindingError("invalid key in recall_glyph mapping")
+            key_text = raw_key
+        norm_key = normalize_recall_glyph_platform(key_text)
+        if not norm_key:
+            raise runtime_paths.RuntimeBindingError("invalid platform key in recall_glyph mapping")
+        if not raw_val or raw_val.lower() in {"~", "null"}:
             continue
-        v = val.strip()
-        if len(v) >= 2 and v[0] in {"'", '"'} and v[-1] == v[0]:
-            v = v[1:-1]
-        if v and v.lower() not in {"~", "null"}:
-            result[k] = v
+        if raw_val[0] in {"'", '"'}:
+            val_text = _parse_strict_quoted(raw_val)
+        else:
+            if raw_val[0] in _UNQUOTED_YAML_INDICATORS or any(ch in "{}[]'\"" for ch in raw_val):
+                raise runtime_paths.RuntimeBindingError("unsupported value syntax in recall_glyph mapping")
+            val_text = raw_val
+        if val_text.strip():
+            result[norm_key] = val_text
     return result
+
+
+def _find_unquoted_colon(text: str) -> int:
+    quote: str | None = None
+    idx = 0
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if quote == "'":
+            if ch == "'":
+                if idx + 1 < n and text[idx + 1] == "'":
+                    idx += 2
+                    continue
+                quote = None
+            idx += 1
+            continue
+        if quote == '"':
+            if ch == "\\":
+                idx += 2
+                continue
+            if ch == '"':
+                quote = None
+            idx += 1
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+        elif ch == ":":
+            return idx
+        idx += 1
+    return -1
 
 
 def recent_work_enabled(hermes_home: str | Path | None) -> bool:

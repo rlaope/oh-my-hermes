@@ -333,6 +333,13 @@ class WorkingRowTests(unittest.TestCase):
         app.transcript.status = ""
         self.assertEqual(working_rows(app, 140)[0][2:], "Pondering… (18m 6s · thinking with high effort · esc to interrupt) · "
                                                         "◫ OMH — recalled 4 memories")  # the verb holds and normalizes to ◫
+        app.transcript.status = "◈ OMH — recalled 4 memories"  # custom non-legacy TUI glyph is preserved
+        self.assertEqual(working_rows(app, 140)[0][2:], "Pondering… (18m 6s · thinking with high effort · esc to interrupt) · "
+                                                        "◈ OMH — recalled 4 memories")
+        custom_spans = [span for span in app._tail(140)[-2] if span.text == "◈"]
+        self.assertEqual(len(custom_spans), 1)
+        self.assertEqual(custom_spans[0].style, THEME.accent)
+        app.transcript.status = ""
         self.assertEqual(working_rows(app, 60)[0][2:], "Pondering… (18m 6s · esc to interrupt)")  # status goes first
 
     def test_a_stall_notice_keeps_its_cause_and_how_long_on_the_row(self) -> None:
