@@ -155,6 +155,14 @@ All notable changes will be documented here.
   `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
   `tests/test_skill_lift_benchmark.py`)
 
+- **omher.app has a FAQ page at `/faq/`.** Ten short answers taken from the repository's own docs: what OMH and
+  omher are, how OMH relates to Hermes Agent, the license, the install commands, model routing, what omher touches
+  on the machine, supported platforms, the other projects with the same name, and where to report a bug. The page
+  carries `FAQPage` and `BreadcrumbList` JSON-LD; a test keeps every structured answer equal to its visible text and
+  the install lines equal to the home page's. It is in the sitemap, the docs focused guides and the home footer
+  (`site/faq/index.html`, `site/styles.css`, `site/sitemap.xml`, `site/docs/index.html`, `site/index.html`,
+  `tests/test_site_faq.py`)
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
