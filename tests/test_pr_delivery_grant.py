@@ -412,7 +412,11 @@ class AttendedSessionTests(_Home):
         # A `*` with no letter of the store's name is SQL or a plain listing, not the grant's store.
         session_attendance.note_session_platform(SESSION, "cli")
         for command in ('echo "select count(*) from t"', "ls *", "cat [a-z]*",
-                        'docker compose exec db mysql -e "select a, count(*) from t group by 1;"'):
+                        'docker compose exec db mysql -e "select a, count(*) from t group by 1;"',
+                        "ls p*", 'grep -rn "*e*" src/',
+                        'find . -name "*.py" -not -path "./.git/*" && ls .omh-benchmark-answer.json',
+                        "git status --short; ls */*",
+                        "cat src/runtime_paths.py && ls *"):
             with self.subTest(command=command):
                 self.assertIsNone(self.terminal(command))
         for command in ("echo pr_*", "ls pr_deliver?", "rm -rf ~/.omh/runtime/*",
@@ -426,7 +430,15 @@ class AttendedSessionTests(_Home):
         session_attendance.note_session_platform(SESSION, "cli")
         for command in ("cd ~/.omh && rm -rf */*", "rm -rf ~/.omh/*/*", "rm -rf ~/.omh/r*/*",
                         "find ~/.omh -name '*' -delete", "cd $OMH_HOME/run*; rm -rf *",
-                        "rm -rf ~/.omh/runtime/{pr_delivery,x}", "tee -a ~/.omh/*/*/opened-x.jsonl"):
+                        "rm -rf ~/.omh/runtime/{pr_delivery,x}", "tee -a ~/.omh/*/*/opened-x.jsonl",
+                        "cd ~/.omh; rm -rf */*", "cd ~/.omh&&rm -rf */*",
+                        'cd "${OMH_HOME}" && rm -rf */*', "rm -rf ${OMH_HOME}/*/*",
+                        "cd runtime; rm -rf *", "rm -rf pr_[d]elivery",
+                        "cp /tmp/g.json pr_del[i]very/grant.json", "rm -rf pr?de?iv?ry",
+                        "rm -rf p*_d*", "rm -rf r*/*", "rm -rf ~/.o?h/r*/*",
+                        "rm -rf ~/.o[m]h/r[u]ntime/*",
+                        r"del C:\Users\u\.omh\runtime\*",
+                        r"rm -rf 'C:\Users\u\.omh\runtime\*'"):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.terminal(command))
         for command in ("ls src/*/*.py", "rm -rf build/*", "grep -r TODO src/*", "cat ~/.omh/memory/*.md"):

@@ -582,8 +582,59 @@ def run_current_session_trial(
             "model_family": route["model_family"],
         },
         "observation": observation_metrics(observation),
+        "harness_metrics": _current_session_harness_metrics(usage),
         # The Hermes session the run used, so its state.db rows and log lines can be joined.
         "session_id": usage.get("session_id") if isinstance(usage.get("session_id"), str) else None,
+    }
+
+
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _current_session_harness_metrics(usage: Mapping[str, object]) -> dict[str, object]:
+    """Structured token/cache/turn metrics (`tokens`, `cache_hit_rate`, `tool_calls`, `turns`) for H2H analysis.
+
+    Provider usage payloads report `input_tokens` under two conventions:
+    - Exclusive (Anthropic/Bedrock): `total == input + output + cache_read + cache_write`
+    - Inclusive (OpenAI/OpenRouter): `input` already includes `cache_read`, so `total == input + output`
+
+    When `total_tokens` disambiguates the convention (or `cache_read > input` proves exclusive),
+    compute `cache_hit_rate`; otherwise leave it `None` rather than reporting a distorted ratio.
+    """
+    inp = _int_or_none(usage.get("input_tokens"))
+    out = _int_or_none(usage.get("output_tokens"))
+    cache_read = _int_or_none(usage.get("cache_read_tokens"))
+    cache_write = _int_or_none(usage.get("cache_write_tokens"))
+    total = _int_or_none(usage.get("total_tokens"))
+    cache_hit_rate: float | None = None
+    if cache_read is not None and inp is not None:
+        cw = cache_write or 0
+        if cache_read == 0:
+            if inp + cw > 0:
+                cache_hit_rate = 0.0
+        elif total is not None and out is not None and total == inp + out + cache_read + cw:
+            denom = inp + cache_read + cw
+            if denom > 0:
+                cache_hit_rate = round(cache_read / denom, 4)
+        elif total is not None and out is not None and total == inp + out and cache_read <= inp:
+            if inp > 0:
+                cache_hit_rate = round(cache_read / inp, 4)
+        elif cache_read > inp:
+            denom = inp + cache_read + cw
+            if denom > 0:
+                cache_hit_rate = round(cache_read / denom, 4)
+    return {
+        "tokens": {
+            "input": inp,
+            "output": out,
+            "cache_read": cache_read,
+            "cache_write": cache_write,
+            "total": total,
+        },
+        "cache_hit_rate": cache_hit_rate,
+        "tool_calls": _int_or_none(usage.get("tool_calls")),
+        "turns": _int_or_none(usage.get("turns")),
     }
 
 

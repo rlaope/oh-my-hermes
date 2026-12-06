@@ -32,7 +32,7 @@ import sys
 import time
 import warnings
 from pathlib import PurePath
-from typing import Final
+from typing import Final, Mapping
 
 from .impact_check import host_hook_timeout
 from .tools.lsp_nav_tool import workspace_relative
@@ -67,19 +67,27 @@ class _Unknown(Exception):
     """The module binds names this reader cannot see; nothing is said about it."""
 
 
-def round_end_note(session_id: str, changed_paths: object, reported: str = "", root: str | None = None) -> str:
+def round_end_note(
+    session_id: str,
+    changed_paths: object,
+    reported: str = "",
+    root: str | None = None,
+    removed_symbols: Mapping[str, set[str]] | None = None,
+) -> str:
     """``pre_verify`` attempt 0: the note naming dangling exports in this turn's edited files, or ``""``.
 
     ``reported`` is the impact note of the same message. Its ``path:line`` rows are left out here:
     an edited importer's stale ``from x import name`` is also a language-server error there, and
     one line is named once. ``root`` is the workspace root this turn's tools resolved against, the
     one the impact note's paths are relative to; without it a path is shown whole.
+    ``removed_symbols`` maps edited module paths to top-level names removed during this turn so
+    rebound stale aliases (``from mod import new_name as old_removed_name``) are caught too.
     """
     try:
         started = time.monotonic()
         deadline = started + host_hook_timeout() * DEADLINE_SHARE
         rows: list[tuple[str, int, str]] = []
-        check = _Check(root, deadline)
+        check = _Check(root, deadline, removed_symbols=removed_symbols)
         files = _edited_python_files(changed_paths)
         for path in files:
             if time.monotonic() >= deadline:
@@ -134,11 +142,18 @@ def _edited_python_files(changed_paths: object) -> list[str]:
 class _Check:
     """One round-end check: its display root, its deadline, and each file parsed once."""
 
-    def __init__(self, root: str | None, deadline: float) -> None:
+    def __init__(
+        self,
+        root: str | None,
+        deadline: float,
+        *,
+        removed_symbols: Mapping[str, set[str]] | None = None,
+    ) -> None:
         self.root = os.path.realpath(root) if isinstance(root, str) and root else None
         self.deadline = deadline
         self.timed_out = False
         self.trees: dict[str, ast.Module | None] = {}
+        self.removed_symbols = removed_symbols or {}
 
     def file_rows(self, path: str) -> list[tuple[str, int, str]]:
         tree = self.tree(path)
@@ -146,9 +161,12 @@ class _Check:
             return []
         shown = self.display(path)
         rows: list[tuple[str, int, str]] = []
+        explicit_all: set[str] = set()
         try:
             bound = _bound_names(tree)
-            for name, line in _all_entries(tree):
+            all_entries = _all_entries(tree)
+            explicit_all = {name for name, _ in all_entries}
+            for name, line in all_entries:
                 if name not in bound and not _is_submodule(path, name):
                     rows.append((shown, line, f"`__all__` lists `{name}`, which this module no longer defines or imports"))
         except _Unknown:
@@ -158,10 +176,19 @@ class _Check:
                 self.timed_out = True
                 break
             if isinstance(node, ast.ImportFrom):
-                rows.extend((shown, line, finding) for line, finding in self.missing_imports(node, path))
+                rows.extend(
+                    (shown, line, finding)
+                    for line, finding in self.missing_imports(node, path, explicit_all=explicit_all)
+                )
         return rows
 
-    def missing_imports(self, node: ast.ImportFrom, importer: str) -> list[tuple[int, str]]:
+    def missing_imports(
+        self,
+        node: ast.ImportFrom,
+        importer: str,
+        *,
+        explicit_all: set[str] | frozenset[str] = frozenset(),
+    ) -> list[tuple[int, str]]:
         """``(line, finding)`` per imported name the target no longer binds; each alias's own line,
         so a parenthesized import names the line pyright names."""
         targets = _module_files(node, importer)
@@ -179,11 +206,34 @@ class _Check:
         source = "." * node.level + (node.module or "")
         # Two candidates (a sibling and the root's module of one name) disagree on which file the
         # import reads, so a name is stale only when neither has it; the row names the first.
-        return [(getattr(alias, "lineno", node.lineno),
-                 f"`from {source} import {alias.name}`: {self.display(targets[0])} no longer defines `{alias.name}`")
-                for alias in node.names
-                if alias.name != "*" and all(alias.name not in bound and not _is_submodule(target, alias.name)
-                                             for target, bound in known)]
+        findings: list[tuple[int, str]] = []
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            lineno = getattr(alias, "lineno", node.lineno)
+            if all(alias.name not in bound and not _is_submodule(target, alias.name) for target, bound in known):
+                findings.append((
+                    lineno,
+                    f"`from {source} import {alias.name}`: {self.display(targets[0])} no longer defines `{alias.name}`",
+                ))
+            elif (
+                alias.asname
+                and alias.asname != alias.name
+                and alias.asname not in explicit_all
+                and self.removed_symbols
+                and all(alias.asname not in bound for _, bound in known)
+            ):
+                remover = next(
+                    (target for target, _ in known if alias.asname in self.removed_symbols.get(target, ())),
+                    None,
+                )
+                if remover is not None:
+                    findings.append((
+                        lineno,
+                        f"`from {source} import {alias.name} as {alias.asname}`: "
+                        f"{self.display(remover)} removed `{alias.asname}` this turn; stale alias rebinds the old name",
+                    ))
+        return findings
 
     def tree(self, path: str) -> ast.Module | None:
         """``path`` parsed once per check; None when it is too large, unreadable or does not parse."""

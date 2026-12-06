@@ -79,15 +79,18 @@ from __future__ import annotations
 import ast
 import difflib
 import hashlib
+import json
 import logging
 import os
 import re
+import shlex
 import threading
 import time
 from collections import OrderedDict
+from pathlib import PurePosixPath
 from typing import Any, Final, NamedTuple
 
-from . import call_shape, lsp_nav
+from . import call_shape, export_check, lang_check, lsp_nav
 from .impact_check import _imports_from, module_names
 from .lsp_nav import LspNavError, inside
 from .tools.lsp_nav_tool import _workspace_root, workspace_relative
@@ -174,6 +177,8 @@ _ended: "OrderedDict[str, str]" = OrderedDict()
 # read): the shell round end waits for that call, so a note never names a line a later call of the same
 # message changed (`note_tool_batch`, from `post_api_request`).
 _batches: "OrderedDict[str, tuple[frozenset[str], frozenset[str]]]" = OrderedDict()
+# sessions where an earlier shell call in the current batch deferred its check to `last_writer`.
+_deferred_batches: set[str] = set()
 
 
 class Verdict(NamedTuple):
@@ -190,6 +195,115 @@ class _OutsideLink(Exception):
     """A Python file or a directory under the root is a symlink that leaves it."""
 
 
+# Single-segment shell commands that cannot mutate workspace files, shared by
+# `note_tool_batch` and `verify_hooks.annotate_shell_round_end`. Any compound
+# operator, redirection, command substitution, or mutating flag fails open to
+# `False` (the full workspace check runs).
+_SHELL_MUTATION_METACHARS: Final = re.compile(r"[><;|&\n`]|[$]\(")
+_ENV_ASSIGN_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+_READONLY_BINARIES: Final = frozenset(
+    {"cat", "head", "tail", "wc", "ls", "stat", "file", "grep", "egrep", "fgrep", "pwd", "which", "echo"}
+)
+_READONLY_GIT_SUBCOMMANDS: Final = frozenset(
+    {"status", "diff", "log", "show", "rev-parse", "ls-files", "grep", "blame", "describe"}
+)
+_READONLY_GIT_BRANCH_FLAGS: Final = frozenset(
+    {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "--no-color", "--color", "--merged", "--no-merged"}
+)
+_RUFF_WRITE_FLAGS: Final = frozenset(
+    {"--fix", "--fix-only", "--unsafe-fixes", "--fix-unsafe", "--add-noqa", "-o", "--output", "--output-file"}
+)
+_RUFF_WRITE_PREFIXES: Final = ("--output=", "--output-file=", "--fix-only", "--unsafe-fixes", "--add-noqa=")
+_PYTEST_WRITE_FLAGS: Final = frozenset(
+    {"--snapshot-update", "--update-snapshots", "--basetemp", "--junitxml", "--junit-xml", "--cache-clear", "--cov-report", "-o", "--output", "--write", "--fix", "-i", "--in-place"}
+)
+_PYTEST_WRITE_PREFIXES: Final = (
+    "--basetemp=", "--junitxml=", "--junit-xml=", "--snapshot", "--update-snapshot", "--output=", "--cov-report=",
+)
+_LINT_WRITE_FLAGS: Final = frozenset(
+    {"--output", "-o", "--output-file", "--html-report", "--xml-report", "--txt-report", "--cobertura-xml-report", "--junit-xml", "--write", "--fix", "-i", "--in-place"}
+)
+_LINT_WRITE_PREFIXES: Final = (
+    "--output=", "--output-file=", "--html-report=", "--xml-report=", "--txt-report=", "--junit-xml=",
+)
+
+
+def _has_disallowed_flags(tokens: list[str], exact: frozenset[str], prefixes: tuple[str, ...]) -> bool:
+    return any(tok in exact or tok.startswith(prefixes) for tok in tokens)
+
+
+def is_readonly_shell_command(tool_name: object, args: object) -> bool:
+    """True only for a single, strictly read-only terminal command that cannot edit workspace files."""
+    if tool_name != "terminal" or not isinstance(args, dict):
+        return False
+    command = args.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return False
+    if _SHELL_MUTATION_METACHARS.search(command):
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    idx = 0
+    while idx < len(tokens) and _ENV_ASSIGN_RE.fullmatch(tokens[idx]):
+        idx += 1
+    if idx >= len(tokens):
+        return False
+    head = PurePosixPath(tokens[idx].replace("\\", "/")).name.lower()
+    rest = tokens[idx + 1 :]
+    if head in _READONLY_BINARIES:
+        return True
+    if head == "rg":
+        return not any(tok == "--pre" or tok.startswith("--pre=") for tok in rest)
+    if head == "git" and rest:
+        sub = rest[0].lower()
+        sub_args = rest[1:]
+        if sub in _READONLY_GIT_SUBCOMMANDS:
+            return not any(tok == "--output" or tok.startswith("--output=") for tok in sub_args)
+        if sub == "branch":
+            return all(tok in _READONLY_GIT_BRANCH_FLAGS for tok in sub_args)
+        return False
+    if head == "ruff":
+        return bool(rest) and rest[0].lower() == "check" and not _has_disallowed_flags(
+            rest[1:], _RUFF_WRITE_FLAGS, _RUFF_WRITE_PREFIXES
+        )
+    if head == "pytest":
+        return not _has_disallowed_flags(rest, _PYTEST_WRITE_FLAGS, _PYTEST_WRITE_PREFIXES)
+    if head in {"mypy", "pyright", "flake8"}:
+        return not _has_disallowed_flags(rest, _LINT_WRITE_FLAGS, _LINT_WRITE_PREFIXES)
+    if head in {"python", "python3"} and len(rest) >= 2 and rest[0] == "-m":
+        mod = rest[1].lower()
+        if mod == "pytest":
+            return not _has_disallowed_flags(rest[2:], _PYTEST_WRITE_FLAGS, _PYTEST_WRITE_PREFIXES)
+        if mod in {"unittest", "compileall", "py_compile"}:
+            return not _has_disallowed_flags(rest[2:], _LINT_WRITE_FLAGS, _LINT_WRITE_PREFIXES)
+    return False
+
+
+def _parsed_call_arguments(call: dict[str, Any], function: object) -> object:
+    raw = None
+    if isinstance(function, dict):
+        raw = function.get("arguments")
+        if raw is None:
+            raw = function.get("input")
+    if raw is None:
+        raw = call.get("arguments")
+    if raw is None:
+        raw = call.get("input")
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
 def snapshot_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
     """``pre_tool_call``: index the workspace at the turn's first call that is not a read (``_READ_TOOLS``);
     snapshot Python files before edits."""
@@ -202,6 +316,9 @@ def snapshot_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
         if tool_name in _EDIT_TOOLS:
             with _lock:
                 state["edit_tool"] = True  # Hermes ends this turn through `pre_verify`: no shell round end
+        elif tool_name not in _READ_TOOLS:
+            with _lock:
+                state["other_tool"] = True
         if tool_name not in _READ_TOOLS:
             _take_index(session_id, state)
         _prune_named(state)
@@ -224,6 +341,22 @@ def snapshot_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
             return  # without an index every verdict fires anyway; a command's snapshot buys nothing
         for requested in requested_paths:
             if not requested.endswith(PYTHON_SUFFIXES):
+                if not named and lang_check.language_for(requested) is not None:
+                    lpath = _resolve(requested, root)
+                    if lpath is not None:
+                        with _lock:
+                            seen_lang = lpath in state["lang_before"]
+                        if not seen_lang:
+                            ltext = _read(lpath, missing="")
+                            if ltext is not None:
+                                with _lock:
+                                    if (
+                                        lpath not in state["lang_before"]
+                                        and len(state["lang_before"]) < MAX_SNAPSHOT_FILES
+                                        and state["lang_bytes"] + len(ltext) <= MAX_SNAPSHOT_BYTES
+                                    ):
+                                        state["lang_before"][lpath] = ltext
+                                        state["lang_bytes"] += len(ltext)
                 continue
             path = _resolve(requested, root)
             if path is None:
@@ -323,14 +456,25 @@ def note_tool_batch(session_id: object, tool_calls: object) -> None:
         ids = frozenset(value for key in ("id", "call_id") if isinstance(value := call.get(key), str) and value)
         function = call.get("function")
         name = function.get("name") if isinstance(function, dict) else call.get("name")
+        call_args = _parsed_call_arguments(call, function)
         every |= ids
-        if ids and name not in _READ_TOOLS:
+        if ids and name not in _READ_TOOLS and not is_readonly_shell_command(name, call_args):
             last = ids
     with _lock:
         _batches[session_id] = (frozenset(every), last)
         _batches.move_to_end(session_id)
+        _deferred_batches.discard(session_id)
         while len(_batches) > _MAX_SESSIONS:
-            _batches.popitem(last=False)
+            evicted, _ = _batches.popitem(last=False)
+            _deferred_batches.discard(evicted)
+
+
+def has_deferred_shell_call(session_id: object) -> bool:
+    """True when an earlier shell call in the current batch deferred its round-end check to ``last_writer``."""
+    if not isinstance(session_id, str) or not session_id:
+        return False
+    with _lock:
+        return session_id in _deferred_batches
 
 
 def shell_changed_files(session_id: object, turn_id: object, tool_call_id: object = "") -> tuple[str, ...]:
@@ -351,7 +495,9 @@ def shell_changed_files(session_id: object, turn_id: object, tool_call_id: objec
         with _lock:
             every, last_writer = _batches.get(session_id, (frozenset(), frozenset()))
             if tool_call_id in every and tool_call_id not in last_writer:
+                _deferred_batches.add(session_id)
                 return ()
+            _deferred_batches.discard(session_id)
             state = _sessions.get(session_id)
             if state is None or state["turn"] != str(turn_id or "") or state["index"] is None \
                     or state["edit_tool"] or state["shell_closed"] or state["shell_spent"] >= SHELL_NOTE_KINDS:
@@ -415,6 +561,47 @@ def note_turn_posture(session_id: object, platform: object) -> None:
             _posture.popitem(last=False)
 
 
+def turn_lang_snapshots(session_id: object) -> dict[str, str]:
+    """Pre-edit snapshots of non-Python supported files (TS/JS/Go/Rust) edited this turn."""
+    if not isinstance(session_id, str) or not session_id:
+        return {}
+    with _lock:
+        state = _sessions.get(session_id)
+        if state is None:
+            return {}
+        return dict(state.get("lang_before", {}))
+
+
+def turn_removed_symbols(session_id: object) -> dict[str, set[str]]:
+    """Top-level Python names removed from edited modules this turn (for rebound stale-alias detection)."""
+    if not isinstance(session_id, str) or not session_id:
+        return {}
+    with _lock:
+        state = _sessions.get(session_id)
+        if state is None:
+            return {}
+        snaps = {**state.get("named", {}), **state.get("before", {})}
+    removed: dict[str, set[str]] = {}
+    for path, before_text in snaps.items():
+        if not path.endswith(".py"):
+            continue
+        after_text = _read(path, missing="")
+        if after_text is None:
+            continue
+        before_tree, after_tree = _parse(before_text), _parse(after_text)
+        if before_tree is None or after_tree is None:
+            continue
+        try:
+            before_names = export_check._bound_names(before_tree)
+            after_names = export_check._bound_names(after_tree)
+        except export_check._Unknown:
+            continue
+        diff = before_names - after_names
+        if diff:
+            removed[path] = diff
+    return removed
+
+
 def reset() -> None:
     """Forget every session's state and every cached over-budget root (tests)."""
     with _lock:
@@ -423,6 +610,7 @@ def reset() -> None:
         _posture.clear()
         _ended.clear()
         _batches.clear()
+        _deferred_batches.clear()
 
 
 def _end_turn(session_id: str, turn: str) -> None:
@@ -450,7 +638,8 @@ def _turn_state(session_id: str, kwargs: dict[str, Any]) -> dict[str, Any]:
             return state
         state = {"turn": turn, "root": root, "indexed": False, "index": None, "unindexed": ("", ""), "before": {},
                  "opaque": set(), "bytes": 0, "named": {}, "named_bytes": 0, "pending": [],
-                 "edit_tool": False, "shell_index": None, "shell_spent": set(),
+                 "lang_before": {}, "lang_bytes": 0,
+                 "edit_tool": False, "other_tool": False, "shell_index": None, "shell_spent": set(),
                  "shell_closed": bool(turn) and _ended.get(session_id) == turn}
         _sessions.pop(session_id, None)
         _sessions[session_id] = state
@@ -493,16 +682,28 @@ def _decide(state: dict[str, Any] | None, code_paths: tuple[str, ...], deadline:
         return Verdict(True, "no_snapshot")
     root = state["root"]
     reported: set[str] = set()
+    clean_non_python = False
     for item in code_paths:
         path = os.path.realpath(item if os.path.isabs(item) else os.path.join(root, item))
         if not path.endswith(PYTHON_SUFFIXES):
+            lang_before = state.get("lang_before", {})
+            if lang_check.language_for(path) is not None and path in lang_before:
+                after_text = _read(path, missing="")
+                if after_text is not None:
+                    if lang_check.has_public_symbol_change(path, lang_before[path], after_text):
+                        return Verdict(True, "lang_public_change", os.path.basename(path))
+                    clean_non_python = True
+                    continue
             return Verdict(True, "not_python", os.path.basename(path))
         reported.add(path)
+    if not reported and clean_non_python and not state.get("other_tool"):
+        return Verdict(False, "no_public_symbol_change")
     if not state["indexed"]:
         # Only reads ran this turn, so no tool changed a file and none has a snapshot: a reported
         # file fires as opaque, as it did when the index was taken at the turn's first call.
-        return Verdict(True, "opaque_edit", _relative(min(reported), root)) if reported \
-            else Verdict(False, "nothing_changed")
+        if reported:
+            return Verdict(True, "opaque_edit", _relative(min(reported), root))
+        return Verdict(False, "no_public_symbol_change" if clean_non_python else "nothing_changed")
     if state["index"] is None:
         reason, detail = state["unindexed"]
         return Verdict(True, reason or "index_budget", detail)
@@ -528,6 +729,8 @@ def _decide(state: dict[str, Any] | None, code_paths: tuple[str, ...], deadline:
         if status != "ok":
             return Verdict(True, status, _relative(path, root))
     if needles.empty():
+        if clean_non_python and not changed:
+            return Verdict(False, "no_public_symbol_change")
         return Verdict(False, "nothing_changed")
     return _scan(root, changed, needles, deadline)
 
@@ -1117,6 +1320,7 @@ def _parse(text: str) -> ast.AST | None:
         return None
 
 
-__all__ = ["Verdict", "discard_snapshots", "note_tool_batch", "note_turn_posture", "reset", "round_end_trigger",
-           "shell_changed_files", "shell_spent_kinds", "snapshot_before_edit", "spend_shell_round_end", "turn_root",
-           "turn_snapshots"]
+__all__ = ["Verdict", "discard_snapshots", "has_deferred_shell_call", "is_readonly_shell_command",
+           "note_tool_batch", "note_turn_posture", "reset", "round_end_trigger", "shell_changed_files",
+           "shell_spent_kinds", "snapshot_before_edit", "spend_shell_round_end", "turn_lang_snapshots",
+           "turn_removed_symbols", "turn_root", "turn_snapshots"]
