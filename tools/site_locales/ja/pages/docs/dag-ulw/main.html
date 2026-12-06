@@ -1,0 +1,80 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="dag-ulw のセクション">
+        <a href="#start">概要</a>
+        <a href="#run">実行の流れ</a>
+        <a href="#example">依頼の例</a>
+        <a href="#rules">すべての実行で守るルール</a>
+        <a href="#not-for">使わないほうがよい場合</a>
+        <a href="#faq">よくある質問</a>
+        <a href="#graph-types">グラフの種類と利用画面</a>
+        <a href="#related">関連情報</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">dag-ulw</p>
+          <h1>dag-ulw によるグラフエンジニアリング</h1>
+          <p>Oh My Hermes（OMH）におけるグラフエンジニアリングとは、目標を、依存関係・独立した書き込み範囲・検証を持つ <code>dag-ulw</code> タスクグラフとして組み立て、Hermes が委譲された作業を実行することです。API・UI・ドキュメントにまたがる変更に使います。担当者が一人の小さな編集には不要です。<code>/dag-ulw</code> と入力するか、目標とともに「dag ulw」と伝えると、計画承認の手順を挟まずに開始します。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">正式なツール契約（英語）</a>では、グラフの準備と実際の子の実行を区別しています。</p>
+        </header>
+
+        <section class="docs-section" id="run">
+          <h2>実行の流れ</h2>
+          <ol class="dag-ulw-steps">
+            <li><strong>目標と基準。</strong> Hermes は目標を一行にまとめ、依頼で指定された個別に確認できる成果を、それぞれ基準として記録します。会話にすでに承認した計画（<code>omh-plan</code>、<code>ulw-plan</code>、<code>omh-refactor-plan</code> によるもの）があれば、計画し直さず、その計画からグラフを作ります。</li>
+            <li><strong>グラフの定義。</strong> Hermes は、各ノードの ID、ラベル、作業カテゴリ、プロンプト、依存関係、書き込み範囲、役割（build、baseline、verify、review）を指定して、OMH の <code>omh_dag</code> ツールを呼び出します。OMH は実行前にグラフを検証し、描画します。<code>omh_dag</code> ツールは子を生成・実行しません。Hermes の <code>delegate_task</code> 呼び出しは親が行います。</li>
+            <li><strong>準備できたノードを並列実行。</strong> 各ノードは Hermes の <code>delegate_task</code> の子として、カテゴリに対応するモデルと推論 effort に振り分けられて実行されます。OMH のターミナル UI では、<code>/dag-ulw</code> がボックス型グラフを表示し、続いて各レーンのモデル・effort・トークンを含むライブツリーを表示します。</li>
+            <li><strong>引き継ぎファイルから状態を確定。</strong> 各子は引き継ぎファイルを作成します。Hermes はそれを読んでから、ノードを受け入れ済み・失敗・ブロック中として記録します。ノード間のデータは親の記憶ではなく、それらのファイルを通じて渡します。</li>
+            <li><strong>検証・修復・拡張。</strong> すべての成果物作成ノードに依存する <code>verify</code> ノードが、目標の基準に対して実際のコマンドを実行します。失敗したノードには修復ノードを追加します（各ノード最大 2 サイクル）。全ノードが通過しても目標確認で不足が見つかった場合は、実行を拡張します（各実行最大 2 ラウンド）。</li>
+            <li><strong>報告。</strong> 最終報告には、通過した項目、未解決の項目、観測された実行サマリーを含めます。</li>
+          </ol>
+        </section>
+
+        <section class="docs-section" id="example">
+          <h2>依頼の例</h2>
+          <div class="command" role="region" aria-label="dag-ulw への依頼の例" tabindex="0"><code>dag ulw: add the export API, its UI button and the docs page, then verify with the full test suite</code></div>
+          <p>Hermes は 4 つのノードを定義します。最初に <code>api</code>、その後に <code>ui</code> と <code>docs</code>、3 つすべての後に検証ノードを置きます。まず <code>api</code> を実行し、続いて <code>ui</code> と <code>docs</code> を同時に実行し、検証ノードを実行してから、実行サマリーとともに報告します。3 つの作成ノードを 1 つの順序制約と共通の検証手順でまとめることが、このグラフの用途です。</p>
+        </section>
+
+        <section class="docs-section" id="rules">
+          <h2>すべての実行で守るルール</h2>
+          <ul class="dag-ulw-rules">
+            <li>同時に実行できる 2 つのノードは、書き込み範囲を共有しません。共有ファイルには依存関係の辺を設けるか、担当者を一人にします。</li>
+            <li>ノード自身の報告は主張です。Hermes が引き継ぎファイルを読んだ後に限り、受け入れます。</li>
+            <li>検証の役割は作成の役割から分離します。対象となるオプトインの <code>fast</code> 経路では、別の子に委譲せず、親が検証ノードを実行できます。</li>
+            <li>検証ノードがすべての基準を確認した場合に限り、目標を達成したと報告します。</li>
+            <li>Hermes が質問するのは、範囲、支出、取り消せない手順についてだけです。質問が未回答なら、その部分は開始しません。</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="not-for">
+          <h2>dag-ulw を使わないほうがよい場合</h2>
+          <ul class="dag-ulw-rules">
+            <li>担当者が一人、確認が一つの小さな変更：Hermes が直接実行します。</li>
+            <li>計画自体がまだ決まっていない場合：先に <code>ulw-plan</code> を使い、レビューを経て判断します。</li>
+            <li>ファイルによる引き継ぎではなく、作業者同士が実行中に対話する必要がある場合：<code>ulw-work</code> を使います。</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="faq">
+          <h2>よくある質問</h2>
+          <div class="dag-ulw-faq">
+            <!-- locale:faq -->
+          </div>
+        </section>
+
+<section class="docs-section" id="graph-types"><h2>タスクグラフ・ループ・その他のグラフ</h2>
+<p>タスクグラフは、依存関係に基づいて作業を順序付けます。<a href="/docs/loop/">ループ</a>は、基準と停止条件を満たすまで目標のサイクルを反復するもので、並列ディスパッチと同義ではありません。OMH codegraph は静的な Python ソース・import 分析とテスト選択の指針であり、選択したテストの実行ではありません。<a href="/docs/memory/#storage">メモリグラフ</a>が表すのは、スコープ付きエンティティと時間的関係であり、作業者の依存関係ではありません。</p>
+<p><a href="/docs/tui/">OMH のターミナル UI</a> でセッションと対象を指定した一時停止操作を確認するか、GUI での確認について<a href="/desktop/subagents/">デスクトップのサブエージェントガイド</a>を参照してください。グラフが見えるだけでは、子が実行されたことや、目標確認に合格したことの証拠にはなりません。</p>
+<p>実装ソース：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依存関係の計算（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">グラフ検証と fast 検証（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph の制約（英語）</a>。保守について：グラフの動作が変わった場合は、これらの契約を再確認してください。このページが、グラフエンジニアリングと dag-ulw の唯一の正式ガイドです。</p>
+</section>
+        <section class="docs-section" id="related">
+          <h2>関連ガイド</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/docs/model-routing/"><span>モデルルーティング</span><h3>ノードごとのモデル</h3><p>作業カテゴリごとにモデルチェーンと推論 effort を指定する方法を説明します。</p></a>
+            <a class="reference-link" href="/docs/intent-to-plan/"><span>依頼から計画へ</span><h3>グラフを作る前の計画</h3><p>dag-ulw がノードに変換できる計画を明確にし、承認します。</p></a>
+            <a class="reference-link" href="/use-cases/coding/"><span>活用例</span><h3>コーディング向け Hermes Agent</h3><p>コーディング用スキル、依頼の例、引き継ぎガイドを紹介します。</p></a>
+            <a class="reference-link" href="/docs/skills/"><span>スキルガイド</span><h3>OMH の全スキル</h3><p>ノードが読み込めるスキルをレーン別にまとめています。</p></a>
+          </div>
+        </section>
+      </article>
+    </main>

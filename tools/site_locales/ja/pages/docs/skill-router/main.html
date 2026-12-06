@@ -1,0 +1,35 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/docs/skill-router/#start">概要</a>
+<a href="/docs/skill-router/#decisions">dispatch・clarify・fallback</a>
+<a href="/docs/skill-router/#examples">話題だけでなく作業内容を伝える</a>
+<a href="/docs/skill-router/#loading">候補・読み込まれたスキル・実行</a>
+<a href="/docs/skill-router/#installed">インストール済みでも読み込めるとは限りません</a>
+<a href="/docs/skill-router/#models">ワークフローの選択とモデルの選択は別です</a>
+<a href="/docs/skill-router/#faq">よくある質問</a>
+<a href="/docs/skill-router/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH スキルルーター：Hermes Agent のワークフロー選択</h1><p>OMH スキルルーターは、リクエストをワークフロー候補に決定的に照合し、ルーティングの指針を準備します。スキルの読み込みと、必要に応じたモデル支援による選択は Hermes が行います。リクエストがあるワークフローに振り分けられた理由や、確認質問が必要になった理由を理解するために使います。ルートヒントは指針であり、タスクの完了ではありません。dispatch・clarify・fallback の経路は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">ルーターの実装（英語）</a>で定義されています。</p></header>
+<section class="docs-section" id="decisions"><h2>dispatch・clarify・fallback</h2>
+<p>強く具体的な一致では、選択されたスキルと次のアクションを示す <code>dispatch</code> が返ることがあります。候補が拮抗する場合、確信度が低い場合、候補自身のラベル内の根拠が弱い場合は <code>clarify</code> になることがあります。カタログに強く一致しないリクエストでは <code>fallback</code> を使えます。通常の質問はプロジェクト用ワークフローにせず、直接回答のままにすることもできます。</p>
+<p>スコアが高いだけでは、意図した作業の十分な根拠にはなりません。日常的な共通語が、作業を特定しないまま一致度を押し上げることがあります。ルーターは最高得点の候補が常に正しいと見なさず、根拠と曖昧さを確認します。この判断は決定的なメタデータ処理であり、隠れた LLM 呼び出しではありません。</p>
+</section><section class="docs-section" id="examples"><h2>話題だけでなく作業内容を伝える</h2>
+<p>明確な依頼では、対象と成果を指定します。たとえば「このプルリクエストの回帰をレビューし、ブロッカーとなる指摘を報告してください」と伝えます。「これを見て」よりも、レビューワークフローに具体的な根拠を与えられます。「リリースを手伝って」のような曖昧な依頼では、リリース計画、ビルド失敗の診断、バージョンのリリース作業のどれが必要かを伝えてください。</p>
+<p>韓国語の例は <span lang="ko">“이 PR의 회귀 버그를 검토해 주세요.”</span>（「この PR の回帰バグをレビューしてください」）です。言語に対応していても、すべての言い換えに専用トリガーがあるわけではありません。決定的ルーティングで判断できない場合は、候補の指針から候補一覧と理由を Hermes に渡し、モデル支援による選択につなげられます。</p>
+<p>「依存関係グラフとは何ですか？」のような単純な概念の質問には、直接の説明が適切な場合があります。機能名に触れただけでは、リポジトリの変更を始める理由にはなりません。ここでの例は依頼の形式を示すもので、実際のルーティング結果を保証する実行記録ではありません。</p>
+</section><section class="docs-section" id="loading"><h2>候補・読み込まれたスキル・実行</h2>
+<ol><li><strong>候補の指針。</strong> 候補の引き継ぎには、適合し得るワークフロー、一致理由、次のアクション、証拠の境界が含まれます。候補集合はルーティングへの入力であって、ルーティングの決定ではありません。</li><li><strong>スキルの読み込み。</strong> Hermes はインストールされたスキルを解決し、<code>skill_view</code> でその指示を読み込む必要があります。ヒントにスキル名があるだけでは、読み込みの証拠になりません。</li><li><strong>実行。</strong> 実際のツール呼び出しは、ホストと選択されたワークフローが行う必要があります。スキルが読み込まれても、コマンド、レビュー、CI、マージが実行された証拠にはなりません。</li></ol>
+<p>プラグインがメッセージごとに付ける awareness ヒントは、プロンプトのコンテキストです。許可の取得やワークフローの実行をせずに、次の手順を提案できます。完了を判断するときは、ルーティングラベルの有無ではなく、観測されたツール結果と成果物を確認してください。</p>
+</section><section class="docs-section" id="installed"><h2>インストール済みでも読み込めるとは限りません</h2>
+<p>インストール済みマニフェストは、この OMH ホームに記録されたスキルに候補を絞り込むのに役立ちます。さらに Hermes 自身のスキル解決では、インストールされたファイルと、一意に解決できる名前を区別します。古い世代、重複名、検索ルートの欠落によって、マニフェスト項目が存在していても読み込みに失敗することがあります。</p>
+<p>明示的な例外があります。マニフェストが欠落、読み取り不能、または空で、インストール済み集合が不明な場合は、フィルターが全カタログを許可する状態に戻ることがあります。候補行をインストール監査の結果と見なさないでください。提案されたスキルが利用可能だと判断する前に、プロファイル、管理対象パス、実際の <code>skill_view</code> の結果を確認します。</p>
+</section><section class="docs-section" id="models"><h2>ワークフローの選択とモデルの選択は別です</h2>
+<p><a href="/docs/skills/">スキルカタログ</a>は、どのワークフローが存在するかを示します。このルーターは、どのワークフローが依頼に合うかを判断します。<a href="/docs/model-routing/">モデルルーティング</a>は、作業カテゴリで使うべきモデルチェーンと推論 effort の指針を記録します。レビューワークフローを選んだだけでは、モデルの選択・呼び出し・再試行は行われません。</p>
+<p>ワークフローが明確になったら、<a href="/docs/intent-to-plan/">計画</a>や<a href="/docs/executor-handoff/">実行担当への引き継ぎ</a>が次の手順になる場合があります。振り分けが誤っている場合は、抜けている成果を説明するか、意図したスキルを明示してから読み込みを確認してください。既知のコーパスでの回帰テスト結果は、実運用トラフィックでの完全な精度を意味しません。</p>
+</section><section class="docs-section" id="faq"><h2>よくある質問</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">判断分岐と根拠の確認（英語）</a> <code>src/routing/chat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">決定的な候補一覧：ここではモデルを呼び出しません（英語）</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/awareness.py">メッセージごとのルート指針（英語）</a> <code>src/plugin_bundle/omh/awareness.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/installed_skills.py">マニフェストと Hermes の読み込み可否フィルター（英語）</a> <code>src/plugin_bundle/omh/installed_skills.py</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>

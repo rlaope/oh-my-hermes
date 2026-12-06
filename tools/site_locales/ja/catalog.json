@@ -1,0 +1,1135 @@
+{
+  "schema_version": 1,
+  "locale": "ja",
+  "source_commit": "f96bef164cdb7611aeeb14b97221fc5b788678ef",
+  "common": {
+    "home_label": "ホーム",
+    "docs_label": "ドキュメント",
+    "english_fallback_label": "英語の資料",
+    "faq_heading": "よくある質問",
+    "language_label": "言語を選択"
+  },
+  "llms": {
+    "title": "Oh My Hermes（OMH）と omher — 日本語資料",
+    "definition": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+    "notice": "Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。",
+    "pages_heading": "日本語のページ",
+    "english_heading": "英語の参考資料",
+    "install_heading": "インストール",
+    "full_heading": "日本語ページの全文"
+  },
+  "i18n_overrides": {
+    "guide.toc.tui": "omh ターミナル UI",
+    "guide.toc.omher": "omher デスクトップ",
+    "ev.plan.body": "プロンプトや計画が準備されています。まだ何も実行されていません。",
+    "ev.running.body": "実行担当がいま作業しており、OMH が監視しています。",
+    "ev.reported.body": "実行担当が終了を報告しました。結果はまだ誰も確認していません。",
+    "ev.verified.body": "テスト、レビュー、または CI ゲートが実際に通過しました。",
+    "route.state.owner_default": "対象となる候補がありません。選択した担当のデフォルトモデルを維持します。",
+    "chain.title": "同梱のモデルチェーンとその順序",
+    "chain.edit": "すべてのチェーンは自分で並べ替えられます。<code>~/.omh/routing/model-chains.json</code> を編集し、<code>omh model-chains show</code> で有効な内容を表示します。",
+    "install.doctor.note": "後から更新するには <code>omh update</code> を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。",
+    "ulw.lead": "10 の長期作業レーンがあります。自然な言葉でトリガーを伝えると、その後は Hermes がルーティングします。",
+    "ulw.context.tag": "プロジェクト用語の統一",
+    "ulw.context.title": "用語の確認",
+    "ulw.context.body": "計画と引き継ぎの前に、リポジトリで使う用語を揃えます。",
+    "ulw.interview.title": "詳しいヒアリング",
+    "ulw.interview.body": "依頼内容が明確になるまで、一度に一つずつ質問します。最大 6 ラウンドで、各ラウンドの明確さを評価します。",
+    "ulw.research.title": "調査",
+    "ulw.research.body": "固定した参照先の実装と、出典付きの最新ウェブ情報を調査し、主張を検証します。",
+    "ulw.plan.body": "事実、選択肢、リスク、受け入れ基準、引き継ぎを、レビューゲート付きの合意形成型計画にまとめます。",
+    "ulw.work.tag": "並列での成果物作成",
+    "ulw.work.body": "承認済みの計画を重ならないレーンに分け、各レーンに担当・基準・検証を設けます。二つのレーンが同じファイルを編集することはありません。",
+    "ulw.maestro.tag": "外部担当への引き継ぎ",
+    "ulw.maestro.body": "Claude Code または Codex を実際に起動し、実行中も方向修正できるセッションで作業を進めます。",
+    "ulw.loop.body": "ヒアリング → 計画 → 調査 → 作成 → レビューを、実際のゲートを通過するまで繰り返します。",
+    "ulw.qa.body": "厳しいシナリオ、エンドツーエンド実行、リリース QA、修正ループを、明示的な証拠に基づいて行います。",
+    "ulw.perf.body": "実際に遅い箇所、リーク、高コストな箇所を特定し、計測済みのホットパスを一つずつ修正します。",
+    "footer.definition": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+    "footer.legal": "MIT ライセンスです。Oh My Hermes は独立したオープンソースプロジェクトであり、Anthropic や OpenAI とは提携していません。製品名と商標はそれぞれの所有者に帰属します。",
+    "guide.what.c4.t": "長期プロジェクトメモリ",
+    "guide.install.s1.d": "macOS と Linux 向けです。Python 3.11+ を自動で検出します。",
+    "guide.install.s2.d": "スキルをインストールし、OMH を Hermes に登録します。",
+    "guide.install.s3.d": "カテゴリごとに 1 行の選択画面が開きます。矢印キーでモデルと effort を変更します。",
+    "guide.route.body": "カテゴリは作業の種類です。各カテゴリでは、第一候補から次の候補へ、モデルの順序を保持します。",
+    "guide.dag.tip": "迷ったら <code>/dag-ulw</code> と、やりたいことを入力してください。",
+    "guide.fresh.you": "ユーザーは <code>omh update</code> を実行するだけです。",
+    "guide.tui.title": "<code>omh</code> のターミナル UI",
+    "guide.omher.title": "omher デスクトップ（beta）",
+    "guide.omher.body": "ADE はエージェント開発環境を意味します。左側に Hermes のボットと各ボットの作業スレッド、中央にチャットを表示します。ターミナルは VS Code のように <kbd>Ctrl</kbd> <kbd>`</kbd> で下部パネルに開きます。",
+    "guide.omher.one": "一つのコマンドで、未導入なら Hermes、続いて OMH とアプリをインストールします。",
+    "guide.more.maestro": "コーディング作業を Claude Code や Codex に引き継ぎ、実行中にも方向修正できます。",
+    "guide.more.evidence": "テスト、レビュー、または CI が実際に通過した場合に限り、実行を検証済みと見なします。",
+    "guide.more.lsp": "定義、参照、名前の変更には、テキスト検索ではなく言語サーバーを使います。デフォルトでは無効です。"
+  },
+  "pages": {
+    "/": {
+      "mode": "existing_i18n",
+      "source_files": {
+        "site/index.html": "f41b908e82c8ef5b184bb03d306db98ae7e4783bcd9c1e95c7e9947c1cf5f45f",
+        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47"
+      },
+      "metadata": {
+        "title": "Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ",
+        "description": "Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業別モデルチェーン、並列サブエージェント、専門スキル、検証済みの結果をつなぎ、デスクトップアプリ omher も提供します。",
+        "breadcrumb_name": "ホーム",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {
+          "/0/@graph/0/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+          "/0/@graph/1/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+          "/0/@graph/1/slogan": "あなたとつながる AI の仲間を備えた ultrawork エージェントです。",
+          "/0/@graph/2/description": "omher は、Oh My Hermes プロジェクトが提供する、Hermes Agent ボット向けのオープンソースデスクトップアプリです。Hermes のボットとコーディングエージェントを一つのウィンドウで使えます。"
+        }
+      },
+      "faq": [],
+      "patches": [
+        {
+          "selector": ".show__step",
+          "expect": {
+            "text": "01 · /dag-ulwscroll"
+          },
+          "inner_html": "<span>01 · /dag-ulw</span><span data-sstep>スクロール</span>"
+        },
+        {
+          "selector": "#h1",
+          "expect": {
+            "text": "The ultrawork agent with AI coworkers wired into you."
+          },
+          "inner_html": "あなたとつながる <span class=\"spec\">AI の仲間</span>を備えた ultrawork エージェントです。",
+          "data_tw": [
+            [
+              "あなたとつながる ",
+              ""
+            ],
+            [
+              "AI の仲間",
+              "spec"
+            ],
+            [
+              "を備えた ultrawork エージェントです。",
+              ""
+            ]
+          ]
+        },
+        {
+          "selector": "#lanes-t",
+          "expect": {
+            "text": "The right model for every lane."
+          },
+          "inner_html": "すべての作業レーンに、<span class=\"dim\">適切なモデルを割り当てます。</span>",
+          "data_tw": [
+            [
+              "すべての作業レーンに、",
+              ""
+            ],
+            [
+              "適切なモデルを割り当てます。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#ev-t",
+          "expect": {
+            "text": "Every status names its stage. Verified means a check passed."
+          },
+          "inner_html": "各状態は作業段階を示します。<span class=\"dim\">検証済みとは、確認に合格した状態です。</span>",
+          "data_tw": [
+            [
+              "各状態は作業段階を示します。",
+              ""
+            ],
+            [
+              "検証済みとは、確認に合格した状態です。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#sk-t",
+          "expect": {
+            "text": "{skill_count} skills. You never call them."
+          },
+          "inner_html": "{skill_count} のスキル。<span class=\"dim\">自分で呼び出す必要はありません。</span>",
+          "data_tw": [
+            [
+              "{skill_count} のスキル。",
+              ""
+            ],
+            [
+              "自分で呼び出す必要はありません。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#in-t",
+          "expect": {
+            "text": "Install once. Set up once."
+          },
+          "inner_html": "インストールは一度。<span class=\"dim\">セットアップも一度です。</span>",
+          "data_tw": [
+            [
+              "インストールは一度。",
+              ""
+            ],
+            [
+              "セットアップも一度です。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#km-t",
+          "expect": {
+            "text": "Meet Kami, omher agent."
+          },
+          "inner_html": "omher のエージェント、<span class=\"spec\">Kami を紹介します。</span>",
+          "data_tw": [
+            [
+              "omher のエージェント、",
+              ""
+            ],
+            [
+              "Kami を紹介します。",
+              "spec"
+            ]
+          ]
+        },
+        {
+          "selector": "#co-t",
+          "expect": {
+            "text": "Be with us."
+          },
+          "inner_html": "一緒に参加しませんか。",
+          "data_tw": [
+            [
+              "一緒に参加しませんか。",
+              ""
+            ]
+          ]
+        },
+        {
+          "selector": "[href=\"#lanes\"] i",
+          "expect": {
+            "text": "Lanes"
+          },
+          "text": "作業レーン"
+        },
+        {
+          "selector": "[href=\"#evidence\"] i",
+          "expect": {
+            "text": "Evidence"
+          },
+          "text": "証拠"
+        },
+        {
+          "selector": "[href=\"#skills\"] i",
+          "expect": {
+            "text": "Skills"
+          },
+          "text": "スキル"
+        },
+        {
+          "selector": "[href=\"#install\"] i",
+          "expect": {
+            "text": "Install"
+          },
+          "text": "インストール"
+        },
+        {
+          "selector": "[href=\"#community\"] i",
+          "expect": {
+            "text": "Community"
+          },
+          "text": "コミュニティ"
+        },
+        {
+          "selector": ".comm [href=\"https://discord.gg/SuwJxE84j\"] h3",
+          "expect": {
+            "text": "Community"
+          },
+          "text": "コミュニティ"
+        },
+        {
+          "selector": "#omher-t span",
+          "expect": {
+            "text": "Desktop"
+          },
+          "text": "デスクトップ"
+        },
+        {
+          "selector": "#macdlg-t",
+          "expect": {
+            "text": "Install omher on your Mac"
+          },
+          "text": "Mac に omher をインストール"
+        },
+        {
+          "selector": ".macdlg__d",
+          "expect": {
+            "text": "Run this in Terminal and omher installs."
+          },
+          "text": "ターミナルで実行すると、omher がインストールされます。"
+        },
+        {
+          "selector": ".macdlg__f span",
+          "expect": {
+            "text": "Copied to your clipboard."
+          },
+          "text": "クリップボードにコピーしました。"
+        },
+        {
+          "selector": ".macdlg__x",
+          "expect": {
+            "text": "Done"
+          },
+          "text": "完了"
+        },
+        {
+          "selector": ".ctas [href=\"docs/\"]",
+          "expect": {
+            "text": "Read the docs"
+          },
+          "text": "ドキュメントを読む"
+        },
+        {
+          "selector": ".demo__cap .illus",
+          "expect": {
+            "text": "A real recording of the OMH TUI · 7 lanes · 4 layers · every lane accepted"
+          },
+          "text": "OMH ターミナル UI の実録 · 7 レーン · 4 階層 · 全レーンが受け入れ済み"
+        },
+        {
+          "selector": ".pp",
+          "expect": {
+            "text": "Pause"
+          },
+          "text": "一時停止"
+        },
+        {
+          "selector": ".gstate .illus",
+          "expect": {
+            "text": "The graph from the demo run"
+          },
+          "text": "デモ実行のグラフ"
+        },
+        {
+          "selector": ".gstate .live",
+          "expect": {
+            "text": "Layer 1 of 4"
+          },
+          "text": "全 4 階層の 1 階層目"
+        },
+        {
+          "selector": "[style=\"font-size:9.5px\"]",
+          "expect": {
+            "text": "Lane events"
+          },
+          "text": "レーンのイベント"
+        },
+        {
+          "selector": ".tg",
+          "expect": {
+            "text": "Each lane is tagged with a work category. The category picks that lane's model chain and reasoning effort, and you can edit every chain."
+          },
+          "text": "各レーンには作業カテゴリが付いています。カテゴリがそのレーンのモデルチェーンと推論 effort を選び、すべてのチェーンを編集できます。"
+        },
+        {
+          "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
+          "expect": {
+            "text": "Eighteen categories, an ordered chain each"
+          },
+          "text": "18 のカテゴリに、それぞれ順序付きチェーンがあります"
+        },
+        {
+          "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",
+          "expect": {
+            "text": "No silent downgrade"
+          },
+          "text": "無断で性能を下げません"
+        },
+        {
+          "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] span",
+          "expect": {
+            "text": "When a provider rejects a model, the chain moves to the next one instead."
+          },
+          "text": "プロバイダーがモデルを拒否した場合は、チェーンの次のモデルに進みます。"
+        },
+        {
+          "selector": "[style=\"--c:var(--peach);transition-delay:.42s\"] span",
+          "expect": {
+            "text": "Arrow keys pick the category; minus and plus change the effort."
+          },
+          "text": "矢印キーでカテゴリを選び、マイナスとプラスで effort を変更します。"
+        },
+        {
+          "selector": ".split [href=\"docs/model-routing/\"]",
+          "expect": {
+            "text": "Read the routing setup guide →"
+          },
+          "text": "ルーティング設定ガイドを読む →"
+        },
+        {
+          "selector": ".ev [style=\"--c:var(--violet)\"] h3",
+          "expect": {
+            "text": "Plan · not run"
+          },
+          "text": "計画 · 未実行"
+        },
+        {
+          "selector": "[style=\"--c:var(--pink)\"] h3",
+          "expect": {
+            "text": "Code · running"
+          },
+          "text": "コード · 実行中"
+        },
+        {
+          "selector": ".ev [style=\"--c:var(--amber)\"] h3",
+          "expect": {
+            "text": "Code · reported done"
+          },
+          "text": "コード · 完了報告済み"
+        },
+        {
+          "selector": "[style=\"--c:var(--lime)\"] h3",
+          "expect": {
+            "text": "Test · verified"
+          },
+          "text": "テスト · 検証済み"
+        },
+        {
+          "selector": ".skillrain__in .body",
+          "expect": {
+            "text": "The router loads the right ones into the run."
+          },
+          "text": "ルーターが適切なスキルを実行に読み込みます。"
+        },
+        {
+          "selector": ".meet__tag",
+          "expect": {
+            "text": "say hi ↓"
+          },
+          "text": "挨拶してみてください ↓"
+        },
+        {
+          "selector": ".meet__say",
+          "expect": {
+            "text": "hi."
+          },
+          "text": "こんにちは。"
+        },
+        {
+          "selector": ".meet__hint",
+          "expect": {
+            "text": "Grab his cheek"
+          },
+          "text": "頬をつまんでみてください"
+        },
+        {
+          "selector": ".comm [href=\"https://discord.gg/SuwJxE84j\"] p",
+          "expect": {
+            "text": "Ask questions, share workflows, and talk with other users."
+          },
+          "text": "質問したり、ワークフローを共有したり、ほかのユーザーと話したりできます。"
+        },
+        {
+          "selector": ".comm [href=\"https://github.com/rlaope/oh-my-hermes\"] p",
+          "expect": {
+            "text": "Source, releases, issues and ongoing work."
+          },
+          "text": "ソース、リリース、Issue、進行中の作業を確認できます。"
+        },
+        {
+          "selector": "[href=\"https://x.com/rlaope\"] p",
+          "expect": {
+            "text": "Updates, release notes and project news."
+          },
+          "text": "更新、リリースノート、プロジェクトのニュースをお届けします。"
+        },
+        {
+          "selector": "[href=\"https://nousresearch.com\"] .caps",
+          "expect": {
+            "text": "Thanks"
+          },
+          "text": "感謝"
+        },
+        {
+          "selector": "[href=\"https://nousresearch.com\"] p",
+          "expect": {
+            "text": "Thank you for creating Hermes Agent."
+          },
+          "text": "Hermes Agent を生み出してくださったことに感謝します。"
+        },
+        {
+          "selector": ".sponsor .caps",
+          "expect": {
+            "text": "Sponsor"
+          },
+          "text": "スポンサー"
+        },
+        {
+          "selector": ".sponsor p",
+          "expect": {
+            "text": "One OpenAI-compatible endpoint for many model providers, with automatic failover. Thank you for backing open source."
+          },
+          "text": "自動フェイルオーバーに対応した、一つの OpenAI 互換エンドポイントから多くのモデルプロバイダーを利用できます。オープンソースへの支援に感謝します。"
+        },
+        {
+          "selector": "[style=\"--c:var(--peach);transition-delay:.42s\"] b",
+          "expect": {
+            "text": "omh model opens the picker"
+          },
+          "inner_html": "<code>omh model</code> で選択画面を開きます"
+        },
+        {
+          "selector": ".btn--spec",
+          "expect": {
+            "text": "Watch a real run →"
+          },
+          "inner_html": "実際の実行を見る <span class=\"arr\">→</span>"
+        },
+        {
+          "selector": "[data-copy-text=\"curl -fsSL https://omher.app/omher | sh\"]",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "コピー"
+        },
+        {
+          "selector": ".macdlg__cmd button",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "コピー"
+        },
+        {
+          "selector": "[class=\"inst\"] .copy",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "コピー"
+        },
+        {
+          "selector": "[class=\"inst rv\"] .copy",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "コピー"
+        },
+        {
+          "selector": ".tail thead",
+          "expect": {
+            "text": "TimeLaneCategoryModelEffortState"
+          },
+          "inner_html": "<tr><th>時刻</th><th>レーン</th><th>カテゴリ</th><th>モデル</th><th>effort</th><th>状態</th></tr>"
+        },
+        {
+          "selector": ".leg",
+          "expect": {
+            "text": "run fallback"
+          },
+          "inner_html": "<i style=\"--c:var(--violet)\"></i>実行 <i style=\"--c:var(--amber)\"></i>フォールバック"
+        },
+        {
+          "selector": ".split .kicker",
+          "expect": {
+            "text": "02 Model routing"
+          },
+          "inner_html": "<b>02</b> モデルルーティング"
+        },
+        {
+          "selector": "#evidence .kicker",
+          "expect": {
+            "text": "03 Evidence before “done”"
+          },
+          "inner_html": "<b>03</b> 「完了」の前に証拠を確認"
+        },
+        {
+          "selector": ".skillrain__in .kicker",
+          "expect": {
+            "text": "05 Skills"
+          },
+          "inner_html": "<b>05</b> スキル"
+        },
+        {
+          "selector": "#install .kicker",
+          "expect": {
+            "text": "06 Install"
+          },
+          "inner_html": "<b>06</b> インストール"
+        },
+        {
+          "selector": "#community .kicker",
+          "expect": {
+            "text": "08 Community"
+          },
+          "inner_html": "<b>08</b> コミュニティ"
+        },
+        {
+          "selector": "[class=\"skillcount mono\"]",
+          "expect": {
+            "text": "{skill_count} skills · omh-plan"
+          },
+          "inner_html": "<b data-skn=\"{skill_count}\">{skill_count}</b> スキル · <span data-skpick>omh-plan</span>"
+        },
+        {
+          "selector": ".steps",
+          "expect": {
+            "text": "Step 01Install the commandUse the macOS · Linux or Windows installer; it finds Python 3.11+ itself. Homebrew, Bun, and npm install the published release: Bun and npm also need Node 18+ and Python 3.11+ on PATH, and Homebrew brings its own Python. Step 02Set it up$omh setupCopyRun it after any of the installs above. Step 03Verify or troubleshoot$omh doctorCopyRefresh later with omh update: it upgrades the command through the installer that owns it, then refreshes the managed skills, the plugin bundle, and the Hermes registration."
+          },
+          "inner_html": "\n    <div class=\"step\"><span class=\"caps\">手順 01</span><h3 data-i18n=\"install.step1\">コマンドをインストール</h3><p data-i18n=\"install.prereq.note\">macOS · Linux または Windows のインストーラーを使ってください。Python 3.11 以降は自動で見つけます。Homebrew、Bun、npm は公開リリースをインストールします。Bun と npm には PATH 上の Node 18 以降と Python 3.11 以降も必要で、Homebrew は独自の Python を入れます。</p></div>\n    <div class=\"step\"><span class=\"caps\">手順 02</span><h3 data-i18n=\"install.step2\">セットアップ</h3><div class=\"mini\"><span><span class=\"p\">$</span><code id=\"cmd-setup\">omh setup</code></span><button class=\"copy\" data-copy-text=\"omh setup\">コピー</button></div><p data-i18n=\"install.step2.note\">上のどの方法でインストールしても、次にこれを実行します。</p></div>\n    <div class=\"step\"><span class=\"caps\">手順 03</span><h3 data-i18n=\"install.doctor.title\">確認とトラブルシューティング</h3><div class=\"mini\"><span><span class=\"p\">$</span><code id=\"cmd-doctor\">omh doctor</code></span><button class=\"copy\" data-copy-text=\"omh doctor\">コピー</button></div><p data-i18n-html=\"install.doctor.note\">後から更新するには <code>omh update</code> を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。</p></div>\n  "
+        },
+        {
+          "selector": ".fcols",
+          "expect": {
+            "text": "ResourcesDocsFeaturesArchitectureModel routingFAQWorkflow referenceInstallation guide ProjectReleasesChangelogIssuesContributing"
+          },
+          "inner_html": "\n    <div><span class=\"caps\">資料</span><a href=\"docs/\">ドキュメント</a><a href=\"/features/\">機能</a><a href=\"docs/hermes-agent-architecture/\" title=\"Hermes と OMH の責任範囲を確認します。\" data-i18n=\"footer.architecture\">アーキテクチャ</a><a href=\"docs/model-routing/\">モデルルーティング</a><a href=\"faq/\">よくある質問</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md\">ワークフローの参照資料</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md\">インストールガイド</a></div>\n    <div><span class=\"caps\">プロジェクト</span><a href=\"https://github.com/rlaope/oh-my-hermes/releases\">リリース</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md\">変更履歴</a><a href=\"https://github.com/rlaope/oh-my-hermes/issues\">Issue</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md\">貢献するには</a></div>\n  "
+        },
+        {
+          "selector": ".nav",
+          "expect": {
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k Download app"
+          },
+          "attrs": {
+            "aria-label": "メインナビゲーション"
+          }
+        },
+        {
+          "selector": "[class=\"pill\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Discord：Oh-My-Hermes コミュニティ"
+          }
+        },
+        {
+          "selector": ".nav__icon",
+          "expect": {
+            "text": "5.3k"
+          },
+          "attrs": {
+            "aria-label": "GitHub で oh-my-hermes にスターを付ける"
+          }
+        },
+        {
+          "selector": ".rail",
+          "expect": {
+            "text": "01/dag-ulw 02Lanes 03Evidence 04ulw-* 05Skills 06Install 07Kami 08Community"
+          },
+          "attrs": {
+            "aria-label": "セクション"
+          }
+        },
+        {
+          "selector": "[aria-label=\"omher: you ask Kami for three release-day jobs and it opens a thread for each on its own; the threads run and one hands its fix to Claude Code, one finishes with a PR, one waits for your approval; in TERMINALS the OMH session in oh-my-hermes reports progress and the Claude Code cell of the side-by-side api-server split starts working; then Kami answers a follow-up with three timed steps and a streaming reply.\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "omher：リリース日の 3 つの作業を Kami に頼むと、それぞれのスレッドを自分で開きます。スレッドが動き、一つは修正を Claude Code に渡し、一つは PR を作成して完了し、一つは承認を待ちます。TERMINALS では oh-my-hermes の OMH セッションが進捗を報告し、左右に分割した api-server の Claude Code セルが作業を始めます。その後、Kami が追加質問に、時間付きの 3 手順とストリーミング回答で応じます。"
+          }
+        },
+        {
+          "selector": "[src=\"assets/omher-app.webp\"]",
+          "expect": {
+            "text": ""
+          },
+          "text": "",
+          "attrs": {
+            "alt": "omher：Kami がリリース日の依頼を自分の名前の下に 3 スレッドへ分けています。一つは Claude Code と作業中、一つはユーザー待ち、一つは完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の左右分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッションが、それぞれの CLI ロゴとともに表示されます。上部には Tasks があります。"
+          }
+        },
+        {
+          "selector": "[aria-label=\"Soft 3D characters in the style of omher&#x27;s bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "omher のボットの顔を思わせる柔らかな 3D キャラクターが、ピンクの空の下、ライラック色の砂丘で跳ねたり、まばたきしたりしています。クローバー、星、ハート、おばけ、雲、4 体の丸いキャラクターです。"
+          }
+        },
+        {
+          "selector": "[aria-label=\"omher with terminals side by side: Claude Code auditing with subagents, oh-my-hermes running a five-lane graph, a shell running tests, then a bot asked about a terminal and allowed to type into it.\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "ターミナルを横並びにした omher です。Claude Code がサブエージェントと監査し、oh-my-hermes が 5 レーンのグラフを実行し、シェルがテストを実行します。その後、ターミナルについて尋ねられたボットが、入力の許可を受けます。"
+          }
+        },
+        {
+          "selector": "[src=\"assets/omh-logo-pinklight.png\"]",
+          "expect": {
+            "text": ""
+          },
+          "text": "",
+          "attrs": {
+            "alt": "Oh My Hermes のロゴ：Kami"
+          }
+        },
+        {
+          "selector": "#run",
+          "expect": {
+            "text": "01 · /dag-ulwscroll A real recording of the OMH TUI · 7 lanes · 4 layers · every lane acceptedPause The graph from the demo runLayer 1 of 4"
+          },
+          "attrs": {
+            "aria-label": "実際の /dag-ulw 実行"
+          }
+        },
+        {
+          "selector": "#graph",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "4 階層の 7 レーンで、すべてのレーンが受け入れ済みになっています。"
+          }
+        },
+        {
+          "selector": ".tail",
+          "expect": {
+            "text": "TimeLaneCategoryModelEffortState"
+          },
+          "attrs": {
+            "aria-label": "レーンの活動"
+          }
+        },
+        {
+          "selector": ".codecard",
+          "expect": {
+            "text": "~/.omh/routing/model-chains.json \"deep\": { \"chain\": [\"Claude Opus 5.5\", …], \"effort\": \"high\" }"
+          },
+          "attrs": {
+            "aria-label": "モデルチェーンの設定"
+          }
+        },
+        {
+          "selector": "[href=\"https://github.com/sionic-khope\"]",
+          "expect": {
+            "text": "sionic-khope"
+          },
+          "attrs": {
+            "aria-label": "GitHub の Kami：sionic-khope"
+          }
+        },
+        {
+          "selector": ".meet__kami",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "OH-MY-HERMES のワードマークから顔を出し、手を振る Kami"
+          }
+        },
+        {
+          "selector": ".lw--tilt .fbar",
+          "expect": {
+            "text": "LANE TAILrun:robot-simreplay · illustrativeStreaming"
+          },
+          "inner_html": "<span class=\"chip\">レーンの実行ログ</span><span class=\"chip\">run:robot-sim</span><span class=\"illus\">再生 · 説明用の例</span><span class=\"live\">ストリーミング中</span>"
+        }
+      ],
+      "runtime_strings": {
+        "hi.": "こんにちは。",
+        "i run the lanes.": "作業レーンを動かします。",
+        "/dag-ulw? i got it.": "/dag-ulw ですか？任せてください。",
+        "need something?": "何か必要ですか？",
+        "{skill_count} skills. i know them all.": "{skill_count} のスキルをすべて知っています。",
+        "hm?": "はい？",
+        "oh, hi.": "あ、こんにちは。",
+        "can i help?": "お手伝いしましょうか？",
+        "you can poke me.": "つついてみてもいいですよ。",
+        "go on, i won’t bite.": "どうぞ。かみつきませんよ。",
+        "hey.": "あの。",
+        "wait—": "待ってください—",
+        "h-hey.": "あ、あの。",
+        "ouch!": "痛いです！",
+        "owww—": "いたた—",
+        "not that far!": "そんなに引っ張らないでください！",
+        "@_@": "@_@",
+        "the room is spinning…": "部屋が回っています…",
+        "too… many… lanes…": "レーンが…多すぎます…",
+        "stop shaking me.": "揺らすのをやめてください。",
+        "thanks.": "ありがとうございます。",
+        "my face, please.": "顔はそっとお願いします。",
+        "hmph.": "もう。",
+        "!": "！",
+        "hi!": "こんにちは！",
+        "oh, hello.": "あ、どうも。",
+        "again?": "またですか？",
+        "you like that, huh.": "気に入ったんですね。",
+        "okay, last time.": "では、これで最後ですよ。",
+        "phew.": "ふう。",
+        "Copied": "コピーしました",
+        "scroll": "スクロール",
+        "the real run": "実際の実行",
+        "what OMH does": "OMH が行うこと",
+        "Pause": "一時停止",
+        "Play": "再生",
+        "Every lane accepted": "全レーンが受け入れ済み",
+        "Replaying": "再生中",
+        "Just say": "こう伝えてください",
+        "Workflows": "ワークフロー",
+        "You keep talking to Hermes. OMH picks the skill and a model for each lane, and runs the work in parallel.": "引き続き Hermes と会話します。OMH がレーンごとにスキルとモデルを選び、作業を並列に進めます。",
+        "Physics core": "物理演算コア",
+        "Droid assets": "ドロイドのアセット",
+        "URDF rig": "URDF リグ",
+        "3D sim viewer": "3D シミュレーションビューアー",
+        "Gait controller": "歩行コントローラー",
+        "Sim UI": "シミュレーション UI",
+        "Integration": "統合",
+        "next model": "次のモデル",
+        "Layer ${LY} of 4": "全 4 階層の ${LY} 階層目"
+      }
+    },
+    "/guide/": {
+      "mode": "existing_i18n",
+      "source_files": {
+        "site/guide/index.html": "ab660b00a6e52b0eb127dbc721f5ff4a23762c799fc3d35cde38e7922c6b4940",
+        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47",
+        "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
+      },
+      "metadata": {
+        "title": "スタートガイド｜Oh My Hermes",
+        "description": "Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。",
+        "breadcrumb_name": "スタートガイド",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [],
+      "patches": [
+        {
+          "selector": "[href=\"../docs/skills/\"]",
+          "expect": {
+            "text": "Skills →"
+          },
+          "text": "スキル →"
+        },
+        {
+          "selector": "[href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/MEMORY.md\"]",
+          "expect": {
+            "text": "Memory ↗"
+          },
+          "text": "長期プロジェクトメモリ ↗"
+        },
+        {
+          "selector": ".g-go [href=\"../docs/\"] .caps",
+          "expect": {
+            "text": "Docs"
+          },
+          "text": "ドキュメント"
+        },
+        {
+          "selector": ".nav",
+          "expect": {
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k"
+          },
+          "attrs": {
+            "aria-label": "メインナビゲーション"
+          }
+        },
+        {
+          "selector": "[class=\"pill\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Discord：Oh-My-Hermes コミュニティ"
+          }
+        },
+        {
+          "selector": ".nav__icon",
+          "expect": {
+            "text": "5.3k"
+          },
+          "attrs": {
+            "aria-label": "GitHub で oh-my-hermes にスターを付ける"
+          }
+        },
+        {
+          "selector": ".rail",
+          "expect": {
+            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08More"
+          },
+          "attrs": {
+            "aria-label": "セクション"
+          }
+        },
+        {
+          "selector": ".g-fall",
+          "expect": {
+            "text": "deep Claude Opus 5.5highProvider said no GPT-6.2 SolhighNext in line runs"
+          },
+          "attrs": {
+            "aria-label": "フォールバックの例"
+          }
+        },
+        {
+          "selector": "[class=\"g-graph\"]",
+          "expect": {
+            "text": "same time if the check fails, fix again waitingRead the codewaitingReproducewaitingFixwaitingWrite a testwaitingCheck the goal"
+          },
+          "attrs": {
+            "aria-label": "dag-ulw のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。"
+          }
+        },
+        {
+          "selector": ".g-graph--v",
+          "expect": {
+            "text": "same time if the check fails, fix again waitingRead the codewaitingReproducewaitingFixwaitingWrite a testwaitingCheck the goal"
+          },
+          "attrs": {
+            "aria-label": "dag-ulw のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。"
+          }
+        },
+        {
+          "selector": "[aria-label=\"The OMH TUI running /dag-ulw: the box graph is drawn, then every lane runs on its own model and ends accepted\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "/dag-ulw を実行する OMH ターミナル UI です。ボックス型グラフを描画した後、各レーンがそれぞれのモデルで動作し、受け入れ済みになります。"
+          }
+        },
+        {
+          "selector": "[src=\"../assets/omher-app-window.webp\"]",
+          "expect": {
+            "text": ""
+          },
+          "text": "",
+          "attrs": {
+            "alt": "omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"
+          }
+        }
+      ]
+    },
+    "/desktop/": {
+      "mode": "partial",
+      "source_files": {
+        "site/desktop/index.html": "e3f1f985ee870f2946ff9cf59195e8bfce08f83017d4fc5e385964fd37484317"
+      },
+      "metadata": {
+        "title": "omher｜Hermes Agent ボットのデスクトップアプリ",
+        "description": "omher は Hermes Agent ボット向けのオープンソースデスクトップアプリです。macOS・Windows・Linux で、ボット、スレッド、ターミナル、読み取り専用の実行グラフを一つのウィンドウに表示します。",
+        "breadcrumb_name": "omher デスクトップ",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {
+          "/0/@graph/0/description": "omher は、Oh My Hermes（OMH）プロジェクトが提供する、Hermes Agent ボット向けのオープンソースデスクトップアプリです。macOS・Windows・Linux に対応し、同じマシンにインストール済みの Hermes Agent 上で、フォークせずに動作します。Hermes の各プロファイルが一つのボットとなり、各ボットに一つのメインチャットがあります。ほかの場所でそのボットが何をしているかも確認できます。"
+        }
+      },
+      "faq": [
+        {
+          "question": "omher とは何ですか？",
+          "answer_html": "<p>omher は、Oh My Hermes（OMH）プロジェクトが提供する、Hermes Agent ボット向けのオープンソースデスクトップアプリです。各 Hermes プロファイルが一つのメインチャットを持つボットとして表示され、Slack・Discord・Telegram・cron でのボットの活動も読み取り専用で一覧表示します。</p>"
+        },
+        {
+          "question": "omher は Hermes Agent の代わりになりますか？",
+          "answer_html": "<p>いいえ。omher は、同じマシン上、または SSH で接続するサーバー上の Hermes Agent のクライアントです。Hermes にパッチを当てることはなく、すべてのモデル呼び出しは Hermes が行います。</p>"
+        },
+        {
+          "question": "omher は無料ですか？",
+          "answer_html": "<p>はい。omher は MIT ライセンスのオープンソースで、GitHub Releases から通常のインストーラーとして配布されます。App Store 版はありません。</p>"
+        }
+      ],
+      "main_html": "pages/desktop/main.html"
+    },
+    "/features/": {
+      "mode": "partial",
+      "source_files": {
+        "site/features/index.html": "267b51c31b97fa6db762248ccc8ab618fc289d8500bb048b6e218304312df678"
+      },
+      "metadata": {
+        "title": "OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド",
+        "description": "OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、dag-ulw の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。",
+        "breadcrumb_name": "OMH の機能",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [],
+      "main_html": "pages/features/main.html"
+    },
+    "/faq/": {
+      "mode": "partial",
+      "source_files": {
+        "site/faq/index.html": "ee92606fb203f677e3d445f06d18c74227d07b0c9fdb9c12bf0c4a62a4742257"
+      },
+      "metadata": {
+        "title": "Oh My Hermes｜よくある質問",
+        "description": "Oh My Hermes（OMH）と omher について、プロジェクトの文書に基づく回答をまとめています。Hermes Agent との関係、インストール、モデル、対応 OS、ライセンス、アクセス範囲、問い合わせ先を確認できます。",
+        "breadcrumb_name": "よくある質問",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "Oh My Hermes（OMH）とは何ですか？",
+          "answer_html": "<p>Oh My Hermes（OMH）は、Nous Research が開発するエージェント Hermes Agent 向けの、MIT ライセンスのオープンソースプラグイン兼運用レイヤーです。引き続き Hermes と会話しながら、OMH が各作業レーンに、独自のスキルとモデルを持つ協働エージェントを並列に配置します。<code>dag-ulw</code> によるグラフ実行などのワークフロースキル、作業カテゴリ別のモデルルーティング、計画した作業と検証済みの作業を区別する状態ラベルを追加します。</p>"
+        },
+        {
+          "question": "OMH と Hermes Agent の関係は？公式ですか？",
+          "answer_html": "<p>OMH は、Nous Research が開発する Hermes Agent の上に構築された、独立した非公式のレイヤーです。プラグインとスキルパックとして Hermes に読み込まれ、Hermes にパッチを当てたり、置き換えたりはしません。OMH プラグインは Hermes Marketplace の<a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">hermes-agent.nousresearch.com/marketplace/omh</a>に掲載され、ツールと、マシン上で書き込む内容が説明されています。</p>"
+        },
+        {
+          "question": "omher とは何ですか？",
+          "answer_html": "<p>omher は、macOS・Windows・Linux で Hermes ボットを使うためのデスクトップアプリです。各 Hermes プロファイルが一つのボットになります。各ボットのメインチャットと個別作業用スレッドを表示し、Slack・Discord・Telegram・cron のセッションでの活動も読み取り専用で表示します。Claude Code や Codex など、自分で開始したターミナルセッションも一覧表示します。omher は OMH リポジトリ内にありますが、<code>omh</code> Python パッケージには含まれません。</p>"
+        },
+        {
+          "question": "OMH は無料ですか？ライセンスは何ですか？",
+          "answer_html": "<p>はい。OMH は無料で、MIT ライセンスのオープンソースです。omher デスクトップアプリも MIT ライセンスです。ソースコード、リリース、インストーラーは GitHub の<a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>で公開されています。Kami マスコット、oh-my-hermes と omher のロゴはプロジェクトのブランド資産であり、MIT ライセンスの対象外です。</p>"
+        },
+        {
+          "question": "OMH と omher のインストール方法は？",
+          "answer_html": "<p>macOS と Linux では <code>curl -fsSL https://omher.app/install | sh</code>、続いて <code>omh setup</code> を実行します。ネイティブ Windows では PowerShell 5.1 以降で <code>irm https://omher.app/install.ps1 | iex</code>、続いて <code>omh setup</code> を実行します。Hermes Agent・OMH・omher デスクトップアプリを一つのコマンドでインストールするには、<code>curl -fsSL https://omher.app/omher | sh</code>、Windows では <code>irm https://omher.app/omher.ps1 | iex</code> を実行します。その後の手順は<a href=\"/guide/\">スタートガイド</a>で説明しています。</p>"
+        },
+        {
+          "question": "OMH はどのモデルを使いますか？",
+          "answer_html": "<p>OMH は、有効であると確認したモデルを、一つに固定せず作業カテゴリ別に使います。各レーンには <code>ultrabrain</code>、<code>deep</code>、<code>visual-engineering</code>、<code>quick</code> などのカテゴリが付いており、カテゴリが順序付きモデルチェーンと推論 effort を選びます。これらは編集でき、<code>omh model</code> で選択画面を開きます。setup は利用不能な候補をスキップします。OMH 自身がモデルを呼び出すことはなく、プロバイダー設定は Hermes が管理します。<a href=\"/docs/model-routing/\">モデルルーティング</a>を参照してください。</p>"
+        },
+        {
+          "question": "omher はマシン上の何にアクセスしますか？キーやコードを外部に送信しますか？",
+          "answer_html": "<p>omher はモデルプロバイダーの API キーを保持せず、自身でモデル呼び出しを行いません。呼び出しは Hermes が処理します。ローカルのボットチャットにはトークン保護されたループバックブリッジを使い、任意のリモートボットにはユーザーの SSH 接続を使います。アプリ更新と GitHub・GitLab 機能には、それぞれ別の通信経路があります。プロファイル変更は、表示名と画像、および文書化されたゲートウェイ経由の例外に限られます。これらの操作、ローカルファイル、承認は<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md\">omher の境界契約</a>に記載されています。</p>"
+        },
+        {
+          "question": "OMH は Windows と Linux で動作しますか？",
+          "answer_html": "<p>はい。OMH は macOS・Linux・ネイティブ Windows で動作し、Windows でも全テストスイートが必須の CI ゲートになっています。Windows では Windows PowerShell 5.1 以降が必要な PowerShell インストーラーを使います。npm・Bun ランチャーは、Windows にはまだ対応していません。omher アプリは macOS 11 以降、Windows、Linux x86_64 向け AppImage として配布されます。それ以外の Linux マシンでは、アプリを除く Hermes と OMH を利用できます。</p>"
+        },
+        {
+          "question": "同名の oh-my-hermes プロジェクトがあります。これはどれですか？",
+          "answer_html": "<p>この Oh My Hermes は、<a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>のプロジェクトです。ウェブサイトは omher.app で、<code>omh</code> コマンドと omher デスクトップアプリを提供します。<a href=\"https://github.com/witt3rd/oh-my-hermes\">github.com/witt3rd/oh-my-hermes</a>や<a href=\"https://github.com/Salomondiei08/oh-my-hermes\">github.com/Salomondiei08/oh-my-hermes</a>などにも同じ名前のリポジトリがありますが、別のプロジェクトです。このページの回答は rlaope/oh-my-hermes だけを対象としています。</p>"
+        },
+        {
+          "question": "サポートへの問い合わせやバグ報告はどこでできますか？",
+          "answer_html": "<p>バグ、機能の要望、文書の不足については、<a href=\"https://github.com/rlaope/oh-my-hermes/issues\">github.com/rlaope/oh-my-hermes/issues</a>で GitHub Issue を作成してください。まず <code>omh doctor</code> を実行し、その出力、OS、Python バージョン、Hermes 設定の場所、影響があるのがインストール・ルーティング・生成されたスキル文のどれかを記載します。omher の「問題を報告」からは、必要事項があらかじめ入力された Issue がブラウザーで開きます。セキュリティの脆弱性は、<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">SECURITY.md</a>の説明に従って非公開で報告してください。</p>"
+        }
+      ],
+      "main_html": "pages/faq/main.html"
+    },
+    "/docs/memory/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/memory/index.html": "7c373c322fb514e9226a7d8593e9948bd12d089ef1e12aae410e7d9453ec5200"
+      },
+      "metadata": {
+        "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
+        "description": "OMH の長期プロジェクトメモリで、レビュー済みの決定をスコープ付きで保存し、予算内の想起コンテキストを準備する仕組みを説明します。保存・選択・配信・モデル利用を区別し、読み取り専用の境界を確認します。",
+        "breadcrumb_name": "長期プロジェクトメモリ",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "想起された記録は、モデルが使った証拠になりますか？",
+          "answer_html": "<p>いいえ。記録の選択、整形されたコンテキスト、ホストへの配信、モデルによる利用は、それぞれ別に観測する必要があります。</p>"
+        },
+        {
+          "question": "OMH は Hermes のネイティブメモリファイルを直接編集しますか？",
+          "answer_html": "<p>いいえ。OMH はレビュー付きの独自ストアを管理し、助言用に読み取り専用スナップショットを確認する経路を持ちます。ネイティブファイルの編集は Hermes が管理します。</p>"
+        }
+      ],
+      "main_html": "pages/docs/memory/main.html"
+    },
+    "/docs/skill-router/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/skill-router/index.html": "14f45fb6a0ee23d2f09c9bf50808d23a510b936eac5cfff0b4dff4c20490b3fc"
+      },
+      "metadata": {
+        "title": "OMH スキルルーター｜Hermes Agent のワークフロー選択",
+        "description": "OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。",
+        "breadcrumb_name": "スキルルーター",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "ルートヒントがあれば、スキルが実行されたということですか？",
+          "answer_html": "<p>いいえ。候補の指針、skill_view による読み込み、実際のツール実行は別の段階です。</p>"
+        },
+        {
+          "question": "スキルルーティングとモデルルーティングは同じですか？",
+          "answer_html": "<p>いいえ。スキルルーティングはワークフローを選び、モデルルーティングは作業カテゴリに対応するモデルチェーンと推論 effort の指針を記録します。</p>"
+        }
+      ],
+      "main_html": "pages/docs/skill-router/main.html"
+    },
+    "/docs/plugin/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/plugin/index.html": "7c854091691ff59b8ef2c96f7bf72dc575b61294298af685db57886f152578a9"
+      },
+      "metadata": {
+        "title": "OMH プラグイン｜Hermes Agent への導入と互換性",
+        "description": "OMH プラグインのインストール、セットアップ、有効化、メモリプロバイダーの選択、更新と削除の範囲を説明します。互換性の宣言と、実際に観測した読み込み・機能実行を分けて診断できます。",
+        "breadcrumb_name": "プラグイン",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "有効化されていれば、OMH のすべてのフックが実行された証拠になりますか？",
+          "answer_html": "<p>いいえ。有効化、ローダーへの登録、機能の実行は、それぞれ別に観測する必要があります。</p>"
+        },
+        {
+          "question": "omher をインストールすると OMH プラグインが置き換わりますか？",
+          "answer_html": "<p>いいえ。omher はデスクトップアプリであり、OMH プラグインは Hermes に拡張を登録します。不具合が起きたレイヤーを診断してください。</p>"
+        }
+      ],
+      "main_html": "pages/docs/plugin/main.html"
+    },
+    "/docs/tui/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/tui/index.html": "89b99d0f857d1ac266a4dafa3a1bfd4db0d82322785314ef49ca01c39b4e24b0"
+      },
+      "metadata": {
+        "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",
+        "description": "OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。",
+        "breadcrumb_name": "ターミナル UI",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "Esc は dag-ulw のすべての子を停止しますか？",
+          "answer_html": "<p>いいえ。停止キーとして使う場合、Esc が止めるのは親のターンだけで、実行中の子は続行する場合があります。その実行を止めるには、確認付きの実行一時停止操作を使ってください。</p>"
+        },
+        {
+          "question": "ゲートウェイの復旧時に、失われたターンは自動で再送されますか？",
+          "answer_html": "<p>いいえ。復旧によりセッションを再開できても、失われた実行中のターンは自動で再送されません。明示的に再試行する前に、履歴と影響を確認してください。</p>"
+        }
+      ],
+      "main_html": "pages/docs/tui/main.html"
+    },
+    "/docs/dag-ulw/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/dag-ulw/index.html": "a4e3c5f2f2dc4169530e2ee52ef0909f96db4d0b57b489384cd88a24deb2d5f0"
+      },
+      "metadata": {
+        "title": "dag-ulw によるグラフエンジニアリング｜Oh My Hermes",
+        "description": "dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。",
+        "breadcrumb_name": "dag-ulw",
+        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "Hermes Agent は dag-ulw でサブエージェントをどのように並列実行しますか？",
+          "answer_html": "<p>Hermes は作業をグラフとして計画し、OMH の <code>omh_dag</code> ツールで記録します。依存関係が確定したノードは実行可能になり、実行可能なノードは同時に動きます。各ノードは Hermes の <code>delegate_task</code> の子として、作業カテゴリのモデルに振り分けられます。同時実行できるノード同士は、書き込み範囲を共有しません。</p>"
+        },
+        {
+          "question": "dag-ulw を使わないほうがよいのはどのような場合ですか？",
+          "answer_html": "<p>担当者が一人、確認が一つの小さな変更には使いません。その場合は Hermes が直接実行します。計画自体が未確定なら <code>ulw-plan</code>、ファイルによる引き継ぎではなく作業者同士が実行中に対話する必要があるなら <code>ulw-work</code> を使います。</p>"
+        },
+        {
+          "question": "dag-ulw は Codex や Claude Code などの外部コーディング CLI を呼び出しますか？",
+          "answer_html": "<p>dag-ulw を開始する同じ依頼の中で、そのコーディング担当を指定した場合に限ります。指定しなければ、すべてのノードは Hermes 自身のサブエージェントとして動作し、外部 CLI は実行されません。</p>"
+        }
+      ],
+      "main_html": "pages/docs/dag-ulw/main.html"
+    }
+  }
+}
