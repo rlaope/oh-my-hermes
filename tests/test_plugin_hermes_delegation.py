@@ -549,6 +549,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-11-19: Qwen4-Max publishes its own cache rate,
         # a twentieth of input (Singapore list).
         "qwen4-max": (1.5, 4.5, 0.075),
+        # Catalog sync, 2026-12-06: Qwen4-35B-A3B's own card, cache hit a
+        # twentieth of input (docs.qwencloud.com/models/qwen4-35b-a3b).
+        "qwen4-35b-a3b": (0.06, 0.36, 0.003),
         "solar-pro4": (0.30, 1.20, 0.06),
         "minimax-m3": (0.30, 1.20, 0.06),
         "minimax-m3.1-flash": (0.15, 0.60, 0.015),
@@ -881,10 +884,11 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # `-pro` / `-fast` / `-flex` aliases); their recognition-only provider
         # rows are checked in test_provider_entitlements.
         # Qwen4-Max (onboarded 2026-11-19) is in no shipped chain and has no
-        # provider row, on the Qwen 3.8 terms checked in the catalog-sync test.
+        # provider row, on the Qwen 3.8 terms checked in the catalog-sync test;
+        # Qwen4-35B-A3B (onboarded 2026-12-06) on the same terms.
         unchained = {
             "jev-1.13.0", "gpt-6.1-terra", "gpt-6-cyber", "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
-            "qwen4-max",
+            "qwen4-max", "qwen4-35b-a3b",
         }
         for model_id in (*contracts, *expected):
             contract_id = expected.get(model_id, (model_id,))[0]

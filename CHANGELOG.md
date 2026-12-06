@@ -13,6 +13,18 @@ All notable changes will be documented here.
   tip neither slides nor fades under reduced motion (`apps/omher/src/chat/activity/Activity.slot.tsx`,
   `apps/omher/src/chat/activity/activity.css`, `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/ui/ui.css`,
   `apps/omher/src/i18n`).
+- **Qwen4-35B-A3B is onboarded, and local model ids reach their family and contract.** Alibaba released the open
+  Qwen4-35B-A3B on 2026-12-04. `qwen4-35b-a3b` now has an exact contract read from docs.qwencloud.com and the Hugging
+  Face card: 1M context, hybrid thinking on by default, and the card's `off` / `low` / `high` / `xhigh` ladder with
+  `high` as the default. No vendor mapping is published for this model, so `minimal` and `medium` are raised on record
+  to `low` and `high`. Cost estimates use the Singapore list price, $0.06 / $0.36 per million tokens with cached input
+  at $0.003. The `qwen` family block still describes the non-thinking Qwen3-Coder; this model gets its own editorial,
+  unmeasured block that does not forbid thinking and does not steer agent work to `low`, which the vendor card says
+  can cost more through retries. No shipped chain names it. Ollama ids in `name:tag` form (`qwen4:35b-a3b`,
+  `qwen3:8b`, `llama3.3:70b`) now classify by their library name instead of `unknown`, while a bare `qwen4` or an
+  unlisted name such as `gemma3:27b` stays unknown. Written-out local spellings of this model (the Ollama tags listed
+  on 2026-12-06, MLX `-4bit`, GGUF quants and file names, `-fp8`) reach its contract and calibration with no suffix
+  guessing, and they never borrow the QwenCloud price: a local run shows only the cost Hermes recorded.
 
 - **omher: a bot's row no longer repeats what it said in a thread.** The second line of a bot in the sidebar showed
   the newest line said in any of its threads, so an answer given in a thread also appeared under the bot as if it had

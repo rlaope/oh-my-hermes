@@ -684,6 +684,23 @@ _MODEL_FAMILY_ALIASES: Final[tuple[tuple[str, str], ...]] = (
     ("qwen4.", "qwen"),
 )
 _MODEL_FAMILY_ALIAS_EXCLUSIONS: Final[tuple[str, ...]] = ("openai-gpt-image-",)
+# Ollama names a local model `name:tag` (`qwen4:35b-a3b`, `llama3.3:70b`),
+# where the name is a library entry, not a vendor id with a dash after it.
+# Only names read on ollama.com/library (2026-12-06) are listed, and only the
+# `name:tag` shape with a non-empty tag classifies: a bare `qwen4` is still
+# the malformed-concatenation case the alias table above rejects, and a name
+# outside this table (`gemma3`, `foo`, `qwen4x`) stays unknown. No family is
+# added here; each name maps to a family the prefix tables already know.
+OLLAMA_LIBRARY_FAMILIES: Final[Mapping[str, str]] = {
+    "qwen3": "qwen",
+    "qwen4": "qwen",
+    "llama3": "llama",
+    "llama3.1": "llama",
+    "llama3.2": "llama",
+    "llama3.3": "llama",
+    "llama4": "llama",
+}
+_OLLAMA_TAG: Final = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _CLAUDE_TIER_ALIASES: Final[frozenset[str]] = frozenset({"opus", "sonnet", "haiku", "fable", "mythos"})
 # Bare ids whose spelling IS the family label. `jev` is a served id, not a
 # vendor word: TypeSafe's own docs send it in the `model` field and a gateway
@@ -738,6 +755,9 @@ def model_family(model_id: str) -> str:
         return normalized
     if normalized.startswith(_MODEL_FAMILY_ALIAS_EXCLUSIONS):
         return "unknown"
+    name, colon, tag = normalized.partition(":")
+    if colon and name in OLLAMA_LIBRARY_FAMILIES and _OLLAMA_TAG.fullmatch(tag):
+        return OLLAMA_LIBRARY_FAMILIES[name]
     for prefix, family in _MODEL_FAMILY_ALIASES:
         if normalized.startswith(prefix):
             return family

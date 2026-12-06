@@ -37,7 +37,7 @@ from memory_recall_fixture import included_ids, payload, reviewed, selection  # 
 from project_identity_fixture import memory_paths as resolve_paths, seed_project_identity  # noqa: E402
 from omh.plugin_bundle.omh import memory_prefetch_receipt as receipts  # noqa: E402
 from omh.plugin_bundle.omh.memory_blocks import approve_memory_block, build_memory_block, write_memory_block  # noqa: E402
-from omh.plugin_bundle.omh.memory_provider import RecallStatus  # noqa: E402
+from omh.plugin_bundle.omh.memory_provider import DEFAULT_RECALL_GLYPH, RecallStatus  # noqa: E402
 from omh.plugin_bundle.omh.memory_query_sanitizer import sanitize_memory_query  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_selector import recall_revision  # noqa: E402
 from omh.plugin_bundle.omh.tools.memory_tool import omh_memory_handler  # noqa: E402
@@ -191,7 +191,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
                     self.assertEqual(rendered_ids(pack), [pinned["record_id"]])
                     self.assertNotIn(_PARSER, pack)
                     self.assertEqual(receipt["rendering"]["indexed_records"], [parser["record_id"]])
-                    self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+                    self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
                 else:
                     # The pin is held and the index is unchanged: nothing new, no line.
                     self.assertNotIn("<memory_records>", pack)
@@ -215,7 +215,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
                 self.assertIsNone(live.recall_status())
         # A message that does match a withheld record gets it in full.
         self.assertEqual(rendered_ids(hermes_turn(live, 4, "when do deploys run?")), [deploy["record_id"]])
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_record_pinned_after_it_was_withheld_is_shown_in_full(self) -> None:
         deploy = approve(self.root, _DEPLOY)
@@ -256,7 +256,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
         parser = approve(self.root, _PARSER)
         live = provider(self.root)
         self.assertEqual(rendered_ids(hermes_turn(live, 1, "when do deploys run?")), [deploy["record_id"]])
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
         live.queue_prefetch("when do deploys run?")
         self.assertEqual(rendered_ids(hermes_turn(live, 2, "when do deploys run?")), [])
         self.assertIsNone(live.recall_status())
@@ -265,7 +265,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
         self.assertEqual(receipt["selection"]["exclusion_reason_counts"].get("served_this_session"), 1)
         # Only what is new counts: the deploy record stays held.
         self.assertEqual(rendered_ids(hermes_turn(live, 3, "deploys and parser ownership")), [parser["record_id"]])
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_queued_render_that_is_never_served_holds_nothing_back(self) -> None:
         deploy = approve(self.root, _DEPLOY)
@@ -284,7 +284,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
             with self.subTest(new_id=new_id):
                 live.on_session_switch(new_id, parent_session_id=SESSION, reset=False, reason="compression")
                 self.assertEqual(rendered_ids(hermes_turn(live, turn, "when do deploys run?")), [deploy["record_id"]])
-                self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+                self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
                 self.assertEqual(rendered_ids(hermes_turn(live, turn + 1, "when do deploys run?")), [])
                 self.assertIsNone(live.recall_status())
 
@@ -297,7 +297,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
         live.on_turn_start(1, "when do deploys run?")
         pack = live.prefetch("when do deploys run?", session_id="session-new")
         self.assertEqual(rendered_ids(pack), [deploy["record_id"]])
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
         receipt = live.latest_prefetch_receipt()
         assert receipt is not None
         self.assertEqual(receipt["session_id"], "session-new")
@@ -312,7 +312,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
         hermes_turn(live, 1, "when do deploys run?")
         live.on_session_switch("session-new", parent_session_id=SESSION, reset=True)
         self.assertEqual(rendered_ids(hermes_turn(live, 1, "when do deploys run?", session_id="session-new")), [deploy["record_id"]])
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_held_record_is_named_in_the_receipt_and_the_incident(self) -> None:
         deploy = approve(self.root, _DEPLOY)
@@ -345,14 +345,14 @@ class ProviderLiveRecallTests(unittest.TestCase):
         live = provider(self.root)
         pack = hermes_turn(live, 1, "hello")
         self.assertIn("<memory_blocks>", pack)
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
         pack = hermes_turn(live, 2, "hello again")
         self.assertNotIn("<memory_blocks>", pack, "unchanged standing blocks are omitted while Hermes replays Turn 1")
         self.assertIsNone(live.recall_status(), "unchanged blocks are not news")
         live.on_session_switch(SESSION, reset=False, reason="compression")
         pack = hermes_turn(live, 3, "hello")
         self.assertIn("<memory_blocks>", pack, "compaction forgets recalled blocks so they return on the next turn")
-        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+        self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
 
 class ToolRecallRelevanceTests(unittest.TestCase):

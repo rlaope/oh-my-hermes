@@ -44,7 +44,7 @@ from omh.plugin_bundle.omh.memory_open_reminders import (
     render_open_reminder,
 )
 from omh.plugin_bundle.omh.memory_prefetch_receipt import read_prefetch_receipt, validate_prefetch_receipt
-from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider, RecallStatus
+from omh.plugin_bundle.omh.memory_provider import DEFAULT_RECALL_GLYPH, OmhMemoryProvider, RecallStatus
 from omh.plugin_bundle.omh.memory_records import render_memory_records
 from omh.plugin_bundle.omh.hermes_memory import read_approved_records
 from omh.plugin_bundle.omh.memory_open_reminders import select_open_reminder
@@ -756,7 +756,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertLess(pack.index("</memory_records>"), pack.index("omh reminder:"), "the line follows the records section")
             self.assertIn('resolution="open · 34 days unresolved"', pack)
             self.assertIn('<unresolved count="1">1 unresolved records delivered</unresolved>', pack)
-            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1), "the reminder never moves the recall count")
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH), "the reminder never moves the recall count")
             self.assertEqual(provider.latest_open_reminder()["record_id"], record["record_id"])
             self.assertEqual(provider.latest_open_reminder()["open_days"], 34)
             receipt = provider.latest_prefetch_receipt()
@@ -793,7 +793,7 @@ class ProviderReminderTests(unittest.TestCase):
             }
             pack = provider.prefetch("question", principal_context=other_principal)
             self.assertIn(f"({record['record_id']})", pack, "re-rendered under the new lens, the question is asked")
-            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
             self.assertEqual(provider.latest_open_reminder()["record_id"], record["record_id"])
             self.assertEqual(provider.latest_prefetch_receipt()["reminder"]["record_id"], record["record_id"])
             self.assertEqual(read_open_reminders(root / ".omh")[record["record_id"]]["asked_count"], 1)

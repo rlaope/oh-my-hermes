@@ -77,6 +77,10 @@
   text-overflow: ellipsis;
   color: var(--body);
 }
+/* the OMH recall line in the tip: its book icon beside the words, one line high */
+.act-now-t .omh-recall-status {
+  height: 18px;
+}
 .act-det code {
   font-family: var(--mono);
   font-size: 11px;

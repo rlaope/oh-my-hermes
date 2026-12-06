@@ -93,6 +93,13 @@ class ContractEffortOptionTests(unittest.TestCase):
                 self.assertEqual(contract_effort_option(model_id)["efforts"], ("none", "low", "high", "xhigh"))
         self.assertIsNone(contract_effort_option("qwen4-max-preview"))
 
+    def test_qwen4_35b_a3b_offers_its_card_ladder_with_off_as_a_rung(self) -> None:
+        # The card lists `off` as a rung, so `none` comes from the ladder
+        # itself, not from the hand-kept disable set.
+        for model_id in ("qwen4-35b-a3b", "Qwen/Qwen4-35B-A3B"):
+            with self.subTest(model_id=model_id):
+                self.assertEqual(contract_effort_option(model_id)["efforts"], ("none", "low", "high", "xhigh"))
+
     def test_declared_and_dated_snapshot_aliases_resolve_to_their_contract(self) -> None:
         self.assertEqual(
             contract_effort_option("anthropic.claude-opus-5-5")["efforts"],

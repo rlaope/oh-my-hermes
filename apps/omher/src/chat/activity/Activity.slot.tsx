@@ -7,7 +7,7 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SlotProps } from "../../features";
 import { activityText, askOpen, ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, useStore, WORKING, type Step, type Turn } from "../../state/store";
-import { ChevronRight } from "../../ui";
+import { ChevronRight, OmhBookIcon } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
@@ -18,6 +18,7 @@ import { browserLine, isBrowserSentence } from "./browserSteps";
 import { Lightbox } from "../parts/Media";
 import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
 import { stepVerb } from "./verbs";
+import { parseOmhRecallStatus } from "./recallStatus";
 import { failedSteps, groupSteps, groupTitle, hiddenRaw, recovery, whyLine } from "./groups";
 import "./activity.css";
 
@@ -47,6 +48,15 @@ interface Label {
 const shownLabel = (l: Label): Label => (l.verb === WORKING ? { ...l, verb: tr("act.working") } : l.verb === THINKING ? { ...l, verb: tr("row.thinking") } : l);
 
 function LabelView({ label }: { label: Label }) {
+  const recall = !label.code ? parseOmhRecallStatus(label.verb) : null;
+  if (recall) {
+    return (
+      <span className="omh-recall-status" data-testid="omh-recall-status">
+        <OmhBookIcon size={13} className="omh-recall-ic" />
+        <span className="omh-recall-t">{recall.text}</span>
+      </span>
+    );
+  }
   return (
     <>
       {label.verb}

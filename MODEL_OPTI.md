@@ -61,10 +61,10 @@ identical prompt. Nothing else about the pipeline changes per model.
 | `kimi` | `kimi-` | `kimi-k3`, `kimi-k3-ultrafast`, `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`, `moonshotai/kimi-k3.1-pro` |
 | `glm` | `glm-` | `glm-5.3`, `glm-5.3-flash`, `glm-5.2-ultrafast` |
 | `grok` | `grok-` | `grok-build-0.1` |
-| `qwen` | `qwen-`, aliases `qwen3-`, `qwen3.`, `qwen4-`, and `qwen4.` | `qwen3-coder`, `qwen/qwen3.8-flash`, `qwen4-max`, `qwen/qwen4-max`, `qwen4-max-preview` |
+| `qwen` | `qwen-`, aliases `qwen3-`, `qwen3.`, `qwen4-`, and `qwen4.`; Ollama `qwen3:<tag>` / `qwen4:<tag>` | `qwen3-coder`, `qwen/qwen3.8-flash`, `qwen4-max`, `qwen/qwen4-max`, `qwen4-max-preview`, `qwen4-35b-a3b`, `qwen4:35b-a3b`, `qwen3:8b` |
 | `deepseek` | `deepseek-` | `deepseek-v4.1-flash`, `deepseek-flash` (the first-party pointer), `deepseek/deepseek-v4.1-flash` |
 | `mistral` | `mistral-` | Mistral Large / Medium ids |
-| `llama` | `llama-` | open-weights Llama ids, any serving host |
+| `llama` | `llama-`; Ollama `llama3:<tag>`, `llama3.1`-`llama3.3:<tag>`, `llama4:<tag>` | open-weights Llama ids, any serving host, `llama3.3:70b` |
 | `codestral` | `codestral-` | Codestral coding ids |
 | `solar` | `solar-` | Upstage Solar Pro ids |
 | `minimax` | `minimax-` | `MiniMax-M3`, `MiniMax-M2.7` (recognized, uncalibrated — see the coverage matrix) |
@@ -1720,9 +1720,10 @@ effort, in both lanes, the shared final order included.
   non-thinking architecture); shipped with the benchmark harness.
 - **Version rule:** this block is Qwen3-Coder's, and every Qwen id without
   an exact override still receives it (`qwen3.8-*`, `qwen4-max-preview`).
-  Qwen4-Max has its own override below because the block's non-thinking
-  rule is wrong for a hybrid model with thinking on by default; the block
-  itself stays byte-stable so Qwen3-Coder's prompts do not move.
+  Qwen4-Max and Qwen4-35B-A3B have their own overrides below because the
+  block's non-thinking rule is wrong for a hybrid model with thinking on by
+  default; the block itself stays byte-stable so Qwen3-Coder's prompts do
+  not move.
 
 ### `qwen4-max` (Qwen4-Max, exact-model override on the `qwen` family)
 
@@ -1806,6 +1807,83 @@ effort, in both lanes, the shared final order included.
 - **Measurement (named, unrun):** `qwen3.8-max` vs `qwen4-max` at `high` on
   `benchmarks/live-model-tools/v1`, plus the `family` vs `optimized` pair for
   this override. Optional and paid; no arm is added in this change.
+
+### `qwen4-35b-a3b` (Qwen4-35B-A3B, exact-model override on the `qwen` family)
+
+- **Documented contract (official, docs.qwencloud.com model page, thinking
+  guide, and change log, plus the Hugging Face card, read 2026-12-06):**
+  released 2026-12-04, the first open Qwen4 model: sparse MoE, 35B total
+  with about 3B active (plus a 20B n-gram embedding and a 2B MTP layer),
+  Apache-2.0. QwenCloud serves it as `qwen4-35b-a3b`; the weights are
+  `Qwen/Qwen4-35B-A3B`. 1,000,000-token context; max input 983K with
+  thinking and 991K without; max output 128K without thinking and 256K
+  with it (max chain of thought 256K), as the page rounds them. Input text,
+  image, and video; output text; function calling and structured output.
+  Hybrid thinking on by default at `high`. The ladder is the card's:
+  `xhigh`, `high`, `low`, `off`, with `enable_thinking=False` equal to
+  `off`, so `off` is a rung (recorded as `none`) and the id is not in the
+  hand-kept disable-without-a-rung set. The thinking guide lists the id as
+  hybrid but has a configuration section, with its mapping table, only for
+  Qwen4-Max, so no mapping is inherited: `minimal` and `medium` are
+  `floor_raised` on record to `low` and `high`. `preserve_thinking` is on by
+  default: earlier thinking goes back in `reasoning_content`, never in
+  `content`. The card also says the model may answer a task it judges
+  simple without thinking at any rung but `off`, and warns that lower
+  effort in multi-turn agentic tasks can raise total time and tokens
+  through retries. Sampling (card): thinking `temperature=1.0`,
+  `top_p=0.95`, `top_k=20`, `presence_penalty=0.0`; non-thinking `0.7`,
+  `0.80`, `20`, `1.5`. `omh coding model-contract --model qwen4-35b-a3b`
+  prints the record.
+- **Price (official):** Singapore (International) 0.06 / 0.36 per MTok;
+  cache hit 0.003 (a 0.05 `APPROX_CACHE_READ_RATIO` row); cache writes
+  0.075 (5m) / 0.12 (1h). Beijing and Global bill 0.057 / 0.339; that card
+  stays a caveat in the contract.
+- **Surfaces (observed):** Hermes Agent at a6d60eda2a has no qwen4 row; its
+  DashScope `preserve_thinking` list stops at qwen3.8 and its context table
+  reads the id through the 131,072-token `qwen` catch-all. Ollama publishes
+  the model under `qwen4:*` tags (contract `surface_notes.ollama`).
+- **Local spellings:** ollama.com/library/qwen4/tags (read 2026-12-06)
+  lists `qwen4:latest` and `qwen4:35b-a3b` (one digest), `-q4_K_M`,
+  `-bf16`, `-gguf-bf16`, `-mlx-bf16`, and `-nvfp4`; no `qwen4:35b` tag.
+  Those tags and the MLX / GGUF / FP8 / BF16 packaging shapes are written
+  out in `QWEN4_35B_A3B_LOCAL_SPELLINGS` as declared projections at a
+  `local` service tier: they reach this contract and override, but never
+  the QwenCloud list price, so a local run reports only what Hermes
+  recorded. There is no suffix stripper; an unlisted quant, `qwen4:35b`,
+  and `qwen4-35b-a3bx` keep the family block (or `unknown`).
+- **Model trait:** hybrid thinking on by default, so the family block's
+  non-thinking rule contradicts the served contract; earlier thinking stays
+  in the reasoning channel. Observed (heise.de, labeled reported, not
+  official): long thinking at the default `high` even on simple questions,
+  and Chinese characters slipping into English output.
+- **What OMH injects (subagent):** Qwen4-Max's block with one clause added:
+  reasoning depth is the routed rung, never a request to turn thinking off
+  or write reasoning into the reply, "and a step the context already
+  settles needs no fresh deliberation"; earlier thinking stays in the
+  reasoning channel; then the family working rules (exact goal,
+  boundaries, one explicit plan, observed-output recovery, stop after one
+  passing verification run). Three directive sentences, at
+  `BLOCK_MAX_CONSTRAINTS`.
+- **What OMH injects (composer):** the ordered split, not a replay of
+  planning, with no synthetic thinking instructions; a unit takes `off`,
+  `low`, `high`, or `xhigh`, with `medium` and `minimal` raised on record;
+  reserve `xhigh` for genuinely ambiguous work, and do not treat `low` as
+  the saving on multi-turn agent work, where the card says lower effort can
+  cost more through retries.
+- **Why an override, and why these sentences:** editorial, unmeasured. The
+  added subagent clause and the composer's effort sentence answer the
+  reported over-long default thinking without asking the model to keep
+  working or finish more, and without trading it for `low`, which the
+  vendor's own card warns against on agent work. The stray-Chinese report
+  is not countered: it is community-reported and the card attributes
+  language mixing to a high `presence_penalty`, a sampling setting OMH does
+  not send.
+- **Placement:** none, on the Qwen4-Max terms: no shipped chain slot and no
+  retirement row; an operator places it with `omh model-chains set`.
+- **Measurement (named, unrun):** the `family` vs `optimized` pair for this
+  override on `benchmarks/live-model-tools/v1` at `high`, reading tokens and
+  turn counts first because the counter targets over-long thinking.
+  Optional and paid; no arm is added in this change.
 
 ### `deepseek` (DeepSeek versioned line)
 
@@ -2450,6 +2528,7 @@ choose models by, not a guarantee for another persona or skill.
 | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed` (exact contracts, no exact calibration) | yes → `kimi` | yes, through the family block | exact documented contracts (three-rung `low`/`high`/`max` ladder with `max` as default, every other rung raised on record; Highspeed has its own rate card); K3.1 Pro holds every former Kimi K3 slot since 2026-10-24, Highspeed is recognition-only; the K3-vs-K3.1 pair is the named follow-up, blocked on a served route |
 | `gemini-4-argon` (exact contract, no exact calibration) | yes → `gemini` | yes, through the family block | exact documented contract (`low`/`medium`/`high` ladder with `medium` as default and no off switch; `off` and `minimal` raised on record, rungs above `high` passed through); holds every former Gemini 3.1 Pro slot since 2026-10-28; the 3.1-Pro-vs-Argon pair is the named follow-up, blocked on a served route |
 | `qwen4-max` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (`low`/`high`/`xhigh` ladder, `high` default, the vendor's mapping table for every other rung, so nothing is raised); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain (placement is an open owner decision); editorial and unmeasured, the 3.8-Max-vs-4-Max and `family` vs `optimized` pairs are the named follow-up. `qwen4-max-preview` is recognized only and keeps the family block |
+| `qwen4-35b-a3b` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (the card's `off`/`low`/`high`/`xhigh` ladder, `high` default, `off` a rung, `minimal` and `medium` raised on record because no vendor mapping is published for this id); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain; editorial and unmeasured, the `family` vs `optimized` pair is the named follow-up |
 | `jev` (non-generative) | yes | no, and none applies → no calibration pair | recognized, contracted (`jev-1.13.0`, with `jev-latest` and `jev-preview` as declared aliases), priced with a free output side, and in no chain by decision; the route answers `model_refused` and both chain editors refuse it. The coverage audit reports `effort`, `category_projection`, and `provider_eligibility` as `missing`, which is the honest reading for a model with no effort parameter and no chain membership — greening any of them would need an invented rung or an invented chain entry |
 | `minimax` | yes | no → `generic` | prefix landed in #1304 (`MiniMax-M3`, released 2026-05-31, and `MiniMax-M2.7`, 2026-03-18, per minimax.io release notes and the platform.minimax.io model list); the calibration pair waits on an observed failure mode or a provider-stated characteristic worth countering |
 | `ergo` | yes | no → `generic` | Amazon Ergo-1.0, released 2026-12-01 (aboutamazon.com/amazon-ergo; the Bedrock Ergo-1.0 model card and the Hugging Face `Amazon-FMR/Ergo` card, read 2026-12-02): priced from the Bedrock card, no contract, no chain slot. The vendor states traits (text only, always reasons, first-attempt accuracy below the strongest closed models with a recommendation to let the agent test and verify its own changes), but none is countered yet: the last one is the vendor's keep-working advice, which the calibration rules reject, and no `family` vs `optimized` pair has run |
