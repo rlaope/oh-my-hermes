@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: delete a session blocked by a lost turn without opening it.** If `/sessions` cannot delete the
+  highlighted session because a lost turn holds its queue, a third Ctrl+D confirms discarding that turn
+  and the queued inputs counted on the row. Ordinary deletion still takes two presses, any other key (Esc and
+  Enter included) only takes the offer back, and the current session cannot be deleted from the picker.
+  (#3411 by @TyphooN-)
+
 - **github-event-ops: read back a push or PR claim before repeating it.** `toolkit/scripts/verify_landed.py REPO
   BRANCH [--claimed-sha] [--pr] [--pr-repo] [--base]` compares the local head, the fetched remote head, worktree
   cleanliness and the PR's state and head, and answers verified (0), mismatch (1) or not checked (2), with
