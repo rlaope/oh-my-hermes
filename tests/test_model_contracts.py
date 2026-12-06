@@ -2648,5 +2648,147 @@ class Qwen4MaxContractTests(unittest.TestCase):
         self.assertIn("reasoning efforts: low, high, xhigh (floor `low`)", stdout)
 
 
+_QWEN4_35B_FORMS = ("qwen4-35b-a3b", "qwen/qwen4-35b-a3b", "Qwen/Qwen4-35B-A3B", "QWEN4-35B-A3B")
+
+
+class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
+    """Qwen4-35B-A3B (released 2026-12-04): the first open Qwen4 model. The
+    ladder is the Hugging Face card's (`xhigh`, `high`, `low`, `off`), so `off`
+    is a rung and `none` is offered as one; no vendor mapping is published for
+    this model, so `minimal` and `medium` are raised on record. No chain slot."""
+
+    def test_every_served_form_resolves_the_exact_contract(self) -> None:
+        base = model_contract("qwen4-35b-a3b")
+        assert base is not None
+        for form in (*_QWEN4_35B_FORMS, "qwen4-35b-a3b-2026-12-04"):
+            with self.subTest(form=form):
+                self.assertEqual(model_family(form), "qwen")
+                self.assertEqual(contract_model_id(form), "qwen4-35b-a3b")
+                self.assertIs(model_contract(form), base)
+        # Neighbours stay apart: the earlier open model and a near miss.
+        for model_id in ("qwen3.6-35b-a3b", "qwen4-35b", "qwen4-35b-a3bx"):
+            with self.subTest(model_id=model_id):
+                self.assertIsNone(model_contract_projection(model_id))
+
+    def test_contract_records_the_card_ladder_and_limits(self) -> None:
+        contract = model_contract("qwen4-35b-a3b")
+        assert contract is not None
+        self.assertEqual(contract["reasoning_efforts"], ("none", "low", "high", "xhigh"))
+        self.assertEqual((contract["effort_floor"], contract["effort_default"]), ("none", "high"))
+        self.assertEqual(set(contract["unsupported_efforts"]), {"minimal", "medium"})
+        self.assertNotIn("effort_mapping", contract)
+        self.assertIn("Thinking Control", contract["effort_ladder_source"])
+        self.assertEqual((contract["generation"], contract["released"]), ("qwen4", "2026-12-04"))
+        self.assertEqual(
+            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
+            (1_000_000, 983_000, 131_072),
+        )
+        self.assertIn("991K", contract["limits_note"])
+        self.assertIn("256K with thinking", contract["limits_note"])
+        self.assertEqual(contract["served_ids"]["huggingface"], "Qwen/Qwen4-35B-A3B")
+        self.assertIn("never in `content`", contract["tool_calling"]["note"])
+        self.assertIn("presence_penalty=1.5", contract["surface_notes"]["huggingface"])
+        self.assertIn("not a vendor statement", contract["surface_notes"]["hermes"])
+        self.assertIn("reported, not observed", contract["surface_notes"]["community"])
+        pricing = contract["pricing_usd_per_mtok"]
+        self.assertEqual((pricing["input"], pricing["output"], pricing["cached_input"]), (0.06, 0.36, 0.003))
+        self.assertEqual(APPROX_PRICE_PER_MTOK["qwen4-35b-a3b"], (0.06, 0.36))
+        self.assertEqual(contract["sources_read"], "2026-12-06")
+        self.assertIn("https://huggingface.co/Qwen/Qwen4-35B-A3B", contract["sources"])
+        self.assertEqual(contract["claim_boundary"], MODEL_CONTRACT_CLAIM_BOUNDARY)
+
+    def test_off_is_a_rung_and_undocumented_rungs_are_raised_on_record(self) -> None:
+        for effort in ("none", "off", "low", "high", "xhigh"):
+            self.assertIsNone(contract_effort_floor("qwen4-35b-a3b", effort), effort)
+        self.assertEqual(contract_effort_floor("qwen4-35b-a3b", "minimal")[0], "low")
+        self.assertEqual(contract_effort_floor("qwen4-35b-a3b", "medium")[0], "high")
+        for model in _QWEN4_35B_FORMS:
+            with self.subTest(model=model):
+                off = resolve_model_route("hermes", requested_model=model, requested_effort="off")
+                self.assertEqual(off["selected_reasoning_effort"], "none")
+                medium = resolve_model_route("hermes", requested_model=model, requested_effort="medium")
+                self.assertEqual(medium["selected_reasoning_effort"], "high")
+                self.assertEqual(medium["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+
+    def test_no_shipped_chain_names_it(self) -> None:
+        from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
+
+        for section in ("categories", "role_suggestions", "domain_affinities", "last_resort"):
+            for slot, chain in SHIPPED_MODEL_RECOMMENDATIONS[section].items():
+                with self.subTest(section=section, slot=slot):
+                    self.assertNotIn("qwen4-35b-a3b", [candidate["model_alias"] for candidate in chain])
+
+    def test_calibration_is_version_aware_and_never_pushes(self) -> None:
+        # The `qwen` family block is Qwen3-Coder's non-thinking rule and stays
+        # byte-stable; this hybrid-thinking model resolves its own override.
+        family = HIGH_EFFORT_CALIBRATIONS["qwen"]
+        subagent = MODEL_HIGH_EFFORT_CALIBRATIONS["qwen4-35b-a3b"]
+        composer = MODEL_COMPOSITION_CALIBRATIONS["qwen4-35b-a3b"]
+        self.assertIn("current Qwen3-Coder is a non-thinking coding-agent model", family)
+        for model in (*_QWEN4_35B_FORMS, "qwen4-35b-a3b-2026-12-04"):
+            route = {"selected_model": model, "model_family": "qwen", "selected_reasoning_effort": "high"}
+            with self.subTest(model=model):
+                self.assertEqual(calibration_for_route(route), subagent)
+                self.assertEqual(calibration_for_route(route, family_only=True), family)
+                self.assertEqual(composition_calibration_for_model(model), composer)
+        self.assertNotEqual(subagent, MODEL_HIGH_EFFORT_CALIBRATIONS["qwen4-max"])
+        self.assertIn("hybrid thinking on by default", subagent)
+        self.assertIn("needs no fresh deliberation", subagent)
+        self.assertIn("stop after one passing verification run", subagent)
+        self.assertIn("off, low, high, or xhigh", composer)
+        self.assertIn("Reserve xhigh for genuinely ambiguous work", composer)
+        self.assertIn("lower effort can cost more through retries", composer)
+        for text in (subagent, composer):
+            lowered = text.casefold()
+            self.assertNotIn("non-thinking", lowered)
+            self.assertNotIn("do not ask it to emit reasoning", lowered)
+            for word in _MONITORING_WORDS:
+                self.assertNotIn(word, lowered, word)
+            for push in ("to completion", "keep going", "keep working", "instead of pausing", "finish the whole"):
+                self.assertNotIn(push, lowered, push)
+
+    def test_declared_local_spellings_reach_the_contract_without_a_price(self) -> None:
+        from omh.coding.model_contracts import LOCAL_SERVICE_TIER, QWEN4_35B_A3B_LOCAL_SPELLINGS
+        from omh.plugin_bundle.omh import hermes_delegation
+        from omh.plugin_bundle.omh.calibration import calibration_entry_for_model
+
+        cost = hermes_delegation._approximate_cost_usd
+        served = (
+            *QWEN4_35B_A3B_LOCAL_SPELLINGS,
+            "qwen4:35b-a3b-q4_K_M",
+            "hf.co/Qwen/Qwen4-35B-A3B-GGUF:Q4_K_M",
+            "mlx-community/Qwen4-35B-A3B-4bit",
+            "unsloth/Qwen4-35B-A3B-GGUF:Q8_0",
+        )
+        for model in served:
+            with self.subTest(model=model):
+                projection = model_contract_projection(model)
+                assert projection is not None
+                self.assertEqual(projection["contract_model_id"], "qwen4-35b-a3b")
+                self.assertEqual(projection["service_tier"], LOCAL_SERVICE_TIER)
+                self.assertEqual(projection["provenance"], "declared_inheritance")
+                self.assertEqual(model_family(model), "qwen")
+                self.assertEqual(calibration_entry_for_model(model)[0], "qwen4-35b-a3b")
+                # A local run costs what the host recorded; OMH guesses none.
+                self.assertIsNone(cost(model, 1_000_000, 1_000_000, 0))
+        # The QwenCloud id itself keeps its list price.
+        self.assertAlmostEqual(cost("qwen/qwen4-35b-a3b", 1_000_000, 1_000_000, 0), 0.42)
+        # Negative controls: no suffix stripping, so an unlisted quant, a near
+        # miss, another model's quant, a tag Ollama does not list, and an
+        # unrelated `name:tag` never reach this contract.
+        for model in ("qwen4-35b-a3b-q5_k_m", "qwen4-35b-a3bx", "qwen4-35b-a3bx-4bit", "qwen3.6-35b-a3b-4bit",
+                      "qwen4:35b", "qwen4x:35b", "qwen4", "foo:35b"):
+            with self.subTest(model=model):
+                self.assertIsNone(model_contract_projection(model))
+                self.assertNotEqual(calibration_entry_for_model(model)[0], "qwen4-35b-a3b")
+                self.assertIsNone(cost(model, 1_000_000, 1_000_000, 0))
+
+    def test_the_cli_prints_the_ladder(self) -> None:
+        status, stdout, _stderr = run_cli(["coding", "model-contract", "--model", "qwen4-35b-a3b"], output_json=False)
+        self.assertEqual(status, 0)
+        self.assertIn("Documented contract for `qwen4-35b-a3b` (qwen family)", stdout)
+        self.assertIn("reasoning efforts: none, low, high, xhigh (floor `none`)", stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

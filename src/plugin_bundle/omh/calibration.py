@@ -8,6 +8,7 @@ fanout retains its high-effort gate in ``unit_prompt_protocol``. The historical
 
 from __future__ import annotations
 
+import re
 from typing import Final
 
 from .hermes_delegation import _projected_model_alias, _unqualified_model_alias
@@ -326,6 +327,25 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "boundaries, tool schemas, and completion criteria along one explicit plan; recover from "
         "failures using observed tool output and stop after one passing verification run."
     ),
+    # Qwen4-35B-A3B (QwenCloud model page and the Hugging Face card, read
+    # 2026-12-06): hybrid thinking on by default at `high`, `preserve_thinking`
+    # on by default, and the card says the model may answer a task it judges
+    # simple without thinking. The `qwen` family block's non-thinking rule is
+    # Qwen3-Coder's and is wrong here, so this override carries the
+    # generation's contract, as Qwen4-Max's does, and the family block stays
+    # byte-stable. The one addition to Qwen4-Max's text answers the reported
+    # long default thinking by naming what needs no fresh deliberation; it asks
+    # for no extra work. Editorial and unmeasured (MODEL_OPTI.md).
+    "qwen4-35b-a3b": (
+        "High-effort calibration: this is Qwen4-35B-A3B with hybrid thinking on by default, so reasoning "
+        "depth is the routed effort rung, never a request to turn thinking off or to write reasoning into "
+        "the reply, and a step the context already settles needs no fresh deliberation. Your earlier "
+        "thinking belongs in the reasoning channel, never in the visible text, so the visible reply "
+        "carries the change and the stop rather than a restatement of reasoning the context already "
+        "holds. Work from the exact goal, repository state, allowed boundaries, tool schemas, and "
+        "completion criteria along one explicit plan; recover from failures using observed tool output "
+        "and stop after one passing verification run."
+    ),
 }
 MODEL_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
     "gpt-6-astra": (
@@ -405,7 +425,38 @@ MODEL_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
         "documented ladder; the vendor's own table turns medium into high and max into xhigh, so an "
         "undocumented rung is a rung you did not choose. Validate once and move to dispatch."
     ),
+    # Qwen4-35B-A3B, on the evidence above. Its ladder is the card's (`off`,
+    # `low`, `high`, `xhigh`) with no vendor mapping, so OMH raises `minimal`
+    # and `medium` on record. The effort sentence answers the reported long
+    # default thinking without trading it for `low` on agent work, which the
+    # card says can cost more through retries; it pushes no extra work.
+    "qwen4-35b-a3b": (
+        "Composition calibration: the composer runs on Qwen4-35B-A3B with hybrid thinking on by default "
+        "and its earlier thinking kept in the reasoning channel, so the visible composition is the "
+        "ordered split — exact owners, boundaries, tool contracts, dependencies, roles, and verification "
+        "commands — not a replay of planning already in context, and it carries no synthetic thinking "
+        "instructions. A unit routed to this model takes off, low, high, or xhigh — its documented "
+        "ladder; medium and minimal are not rungs of it and are raised on record. Reserve xhigh for "
+        "genuinely ambiguous work, and do not treat low as the saving on multi-turn agent work, where "
+        "the vendor's card says lower effort can cost more through retries. Validate once and move to "
+        "dispatch."
+    ),
 }
+
+
+# Standalone mirror of coding.model_routing.OLLAMA_LIBRARY_FAMILIES: an
+# Ollama `name:tag` classifies by its library name, and only these names in
+# only that shape. The parity test pins both tables.
+OLLAMA_LIBRARY_FAMILIES: Final[dict[str, str]] = {
+    "qwen3": "qwen",
+    "qwen4": "qwen",
+    "llama3": "llama",
+    "llama3.1": "llama",
+    "llama3.2": "llama",
+    "llama3.3": "llama",
+    "llama4": "llama",
+}
+_OLLAMA_TAG: Final = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
 
 def _calibration_family(model: str) -> str:
@@ -418,6 +469,9 @@ def _calibration_family(model: str) -> str:
         return "claude"
     if key.startswith("openai-gpt-image-"):
         return "generic"
+    name, colon, tag = key.partition(":")
+    if colon and name in OLLAMA_LIBRARY_FAMILIES and _OLLAMA_TAG.fullmatch(tag):
+        return OLLAMA_LIBRARY_FAMILIES[name]
     for prefix, family in (("openai-gpt-", "gpt"), ("anthropic-claude-", "claude"),
                            ("qwen3-", "qwen"), ("qwen3.", "qwen"),
                            ("qwen4-", "qwen"), ("qwen4.", "qwen")):
