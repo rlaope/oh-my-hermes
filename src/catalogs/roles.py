@@ -269,6 +269,7 @@ def role_file_markdown(role: RoleDefinition) -> str:
             "",
             *[f"- `{item}`" for item in role.wrapper_actions],
             *_prompt_display_rule_lines(role),
+            *_memory_keeper_guidance_lines(role),
             "",
             "## Evidence Boundary",
             "",
@@ -291,6 +292,20 @@ def _prompt_display_rule_lines(role: RoleDefinition) -> list[str]:
     from ..skills.catalog_types import DELEGATE_PROMPT_DISPLAY_RULE
 
     return ["", DELEGATE_PROMPT_DISPLAY_RULE]
+
+
+def _memory_keeper_guidance_lines(role: RoleDefinition) -> list[str]:
+    """Natural-language memory maintenance guidance for the memory-keeper role."""
+    if role.id != "memory-keeper":
+        return []
+    return [
+        "",
+        "## Natural-Language Memory Workflows",
+        "",
+        '- **Verbatim & folders**: Save exact text or domain/topic tags via `omh_memory(action="capture", verbatim=..., wing=..., room=...)`; read exact text via `omh_memory(action="read", record_id=..., verbatim=True)`.',
+        '- **Tidy/merge ("내 기억 정리해줘 / 중복 기억 합쳐줘")**: Run `omh memory reflect --apply`, then apply confirmed updates via `omh_memory` without making the user type CLI flags.',
+        '- **Wiki export ("내 기억 Obsidian/마크다운 위키로 내보내줘")**: Run `omh memory export-wiki` and report the exported path.',
+    ]
 
 
 def roles_reference_markdown() -> str:

@@ -44,6 +44,7 @@ import hashlib
 import json
 import os
 import secrets
+import sqlite3
 import threading
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -116,6 +117,13 @@ from .memory_dreaming import (
     update_dreaming_state,
 )
 from .memory_eviction import build_eviction_plan
+from .memory_graph import (
+    graph_db_path,
+    is_graph_eligible_record,
+    scope_key_for_record,
+    scope_key_for_scope,
+    sync_records_to_graph,
+)
 from .memory_messenger import CHANNEL, DIRECT, HermesAuthorization, MessengerConversation, classify_conversation, principal_identity, same_person
 from .memory_principals import PrincipalContractError, build_principal_context, derive_channel_ref, parse_principal_context
 from .project_identity import ProjectIdentityResolution, project_identity_root, resolve_project_identity
@@ -127,7 +135,7 @@ from .memory_prefetch_receipt import (
 from .memory_principals import principal_recall_decision
 from .memory_query_sanitizer import sanitize_memory_query
 from .memory_recent_work import profile_timezone, render_recent_work, select_recent_episodes
-from .memory_recall_selector import recall_revision, resolve_scope_allowlist
+from .memory_recall_selector import _evaluate_memory_artifact, recall_revision, resolve_scope_allowlist
 from .memory_recall_support import _memory_query_split, _record_perspective_matches
 from .memory_session_digest import (
     clamp_to_reported,
@@ -1014,6 +1022,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
     def shutdown(self) -> None:
         """Hermes is closing. Last chance to leave a brief behind."""
         self._evaluate_if_due("shutdown")
+        self._refresh_scoped_graph()
         self._record_session_close()
         if self._session_id:
             session_id = self._session_id
@@ -1294,6 +1303,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
     def on_session_end(self, messages: list[dict[str, Any]] | None = None) -> None:
         self._evaluate_if_due("session_end")
+        self._refresh_scoped_graph()
         # Hermes also calls this at a compression and a gateway soft-evict, mid
         # conversation; a console's later close stamp only narrows the next
         # digest, and a gateway records none.
@@ -1730,6 +1740,11 @@ class OmhMemoryProvider(_MemoryProviderBase):
             # never make one due. The console's only, like the brief itself.
             recall_candidates=self._recall_candidates(blocks, now=moment) if reasons and self._attended else [],
         )
+        if mode == "background":
+            # Background dreaming mode evaluates triggers for offline/background
+            # reflect passes without overwriting attended `consolidation.json`
+            # or emitting transient 💤 status lines on attended turns.
+            return handoff
         if reasons:
             self._write_handoff(handoff)
             # Cleared on the counters as they stand under the lock, not on the
@@ -2119,7 +2134,99 @@ class OmhMemoryProvider(_MemoryProviderBase):
         except Exception:  # noqa: BLE001 - host callback; the memory hook must survive it
             return
 
-    def _safely(self, op: str, path: Path, write) -> None:
+    def _refresh_scoped_graph(self) -> None:
+        """Quietly refresh ``graph.sqlite`` for this session's non-principal scopes.
+
+        Runs on ``on_session_end`` and ``shutdown`` with zero LLM or network calls
+        and zero user CLI commands. Respects ``_writes_enabled``, scope isolation,
+        principal isolation (v3 principal-bound records never enter shared
+        ``graph.sqlite``), and canonical replay/review eligibility.
+        """
+        if not self._session_id or not self._writes_enabled or self._guest:
+            return
+        if self._surface_class not in OWNER_SURFACE_CLASSES and self._surface_class != SURFACE_CHANNEL:
+            return
+        if (
+            self._project_cwd is not None
+            and not self._project_resolution.identity
+            and not self._project_resolution.diagnostics
+        ):
+            self._project_resolution = resolve_project_identity(self._project_cwd)
+        scopes, status = resolve_scope_allowlist(
+            self._prefetch_scopes(),
+            required_scope_kinds=prefetch_required_scope_kinds(self._project_resolution.identity),
+        )
+        if status != "resolved":
+            return
+        scope_keys = tuple(
+            key
+            for scope in scopes
+            if scope.get("kind") != "user"
+            and (key := scope_key_for_scope(scope))
+        )
+        if not scope_keys:
+            return
+        moment = datetime.now(timezone.utc)
+        for home in self._record_homes():
+            mem_dir = home / "memory"
+            db_path = graph_db_path(mem_dir)
+            self._safely(
+                "memory_graph",
+                db_path,
+                lambda home=home, mem_dir=mem_dir, db_path=db_path: self._sync_home_scoped_graph(
+                    home,
+                    mem_dir,
+                    db_path,
+                    scope_keys=scope_keys,
+                    moment=moment,
+                ),
+                caught=(OSError, ValueError, sqlite3.Error),
+            )
+
+    @staticmethod
+    def _sync_home_scoped_graph(
+        home: Path,
+        mem_dir: Path,
+        db_path: Path,
+        *,
+        scope_keys: tuple[str, ...],
+        moment: datetime,
+    ) -> None:
+        snapshot = read_record_store_snapshot((home,), write_cache=False)
+        eligible: list[dict[str, Any]] = []
+        for record in snapshot.records:
+            if scope_key_for_record(record) not in scope_keys:
+                continue
+            if not is_graph_eligible_record(record):
+                continue
+            evaluation = _evaluate_memory_artifact(
+                record,
+                operation_states=snapshot.operation_states,
+                now=moment,
+                requested_scope=record.get("scope") if isinstance(record.get("scope"), dict) else None,
+                review_resolver=snapshot.reviews,
+            )
+            if not bool(evaluation.get("eligible")):
+                continue
+            eligible.append(record)
+        if not eligible and not db_path.exists():
+            return
+        sync_records_to_graph(
+            mem_dir,
+            eligible,
+            rebuild=True,
+            scope_keys=scope_keys,
+            recorded_at=moment,
+        )
+
+    def _safely(
+        self,
+        op: str,
+        path: Path,
+        write,
+        *,
+        caught: tuple[type[BaseException], ...] = (OSError,),
+    ) -> None:
         """A memory-provider write must never take down the turn that triggered it.
 
         Hermes calls these hooks inside a live conversation. A read-only home, a
@@ -2132,7 +2239,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         """
         try:
             write()
-        except OSError as error:
+        except caught as error:
             self._write_failure_count += 1
             self._write_failures.append({"op": op, "path": path.name, "error": type(error).__name__})
             del self._write_failures[:-WRITE_FAILURE_LIMIT]

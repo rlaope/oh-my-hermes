@@ -447,9 +447,12 @@ def prepare_prefetch_records(
             and isinstance(item.get("score"), int) and not isinstance(item.get("score"), bool) and item["score"] > 1
             and query_names_record_topic(by_id.get(str(item.get("record_id", "")), {}), query)
         }
+    effective_index_unqueried = index_unqueried and not bool(
+        selection.configuration.get("graph_expansion") or selection.configuration.get("hybrid_semantic")
+    )
     return PreparedPrefetch(selection, render_selected_memory_records(
         selection, snapshot.records, budget_chars=budget_chars, index_fallback=index_fallback, full_text_ids=shown,
-        index_unqueried=index_unqueried,
+        index_unqueried=effective_index_unqueried,
     ), clock)
 
 
