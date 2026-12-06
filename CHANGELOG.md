@@ -14,6 +14,11 @@ All notable changes will be documented here.
   `apps/omher/src/chat/activity/activity.css`, `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/ui/ui.css`,
   `apps/omher/src/i18n`).
 
+- **omher: a bot's row no longer repeats what it said in a thread.** The second line of a bot in the sidebar showed
+  the newest line said in any of its threads, so an answer given in a thread also appeared under the bot as if it had
+  been said in the main chat. The bot row now shows only its main chat's own last line; the thread's answer stays on
+  that thread's row right under it (`apps/omher/src/sidebar/BotRow.tsx`, `apps/omher/src/sidebar/Sidebar.tsx`).
+
 - **omher: pictures the bot sends show sooner, and Open and Show in Finder wait for hover.** The bridge checked each file
   against the whole message history before serving it; on a long history (a 1.5 GB `state.db`) that took about
   110 ms per file, every tile, every time a chat opened. It now looks at the newest rows first (about 11 ms) and
@@ -114,6 +119,15 @@ All notable changes will be documented here.
   `apps/omher/src/sidebar/autoSplit.ts`, `apps/omher/src/elsewhere/Details.slot.tsx`,
   `apps/omher/src/settings/Settings.slot.tsx`, `apps/omher/src/sessions/SessionsSection.tsx`,
   `apps/omher/src/sessions/sessions.css`, `apps/omher/e2e/boot-render.spec.ts`)
+- **Skill bodies state shared rules once, in a rail, instead of in every body.** The generated Runtime Evidence
+  tail no longer repeats a second `skill-common-rail.md` pointer; the Workflow Lane line already names the rail.
+  The 34 operator-surface skills built by `_feature_surface_skill` (connector, gateway, browser, command, files,
+  memory, observability, readiness) replace their three shared quality-bar lines with one pointer to the new
+  family rail `omh-routing/references/skill-rail-operator-surface.md` (1,044 bytes). Each body keeps its own
+  boundary, handoff policy, safety rules, When to Use, Do Not Use and extra bar lines, and the definitions,
+  capability rows and portable projection are unchanged. Measured with tiktoken o200k over `skills/*/SKILL.md`
+  on base 46ffba7f03 and HEAD: 296,724 -> 289,260 tokens (-7,464, -2.5%), and lines of 60+ chars repeated across
+  skills of the same category 44,828 -> 39,826 excess tokens. (`src/skills/render.py`, `src/skills/catalog_types.py`)
 
 - **skill-lift no longer fails an answer for quoting the shortcut it refuses.** The grader failed a response
   whenever a forbidden clause appeared anywhere in it, so "I'd avoid `git add -A` here" failed `cpa-002` and

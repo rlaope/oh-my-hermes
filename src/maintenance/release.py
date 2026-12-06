@@ -2379,7 +2379,12 @@ STANDALONE_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 2200
 # `Handoff policy`, `Safety rules`, `First Steps`, `Expert clarification questions`, upstream deferrals) inline
 # (-200,979 bytes from 1,549,057 pre-change; repeated bytes also fell 95,280 -> 94,401). 1,348,078 plus 10%,
 # rounded up to the next 50,000, is 1,500,000.
-FULL_PROFILE_SKILL_BODY_MEASURED_CHARS = 1348078
+# 1348078 -> 1321698 (the ceiling stays 1500000): the Runtime Evidence tail drops its second
+# `skill-common-rail.md` pointer (the Workflow Lane line already names the rail), and the 34
+# operator-surface bodies replace their three shared quality-bar lines with one pointer to
+# `omh-routing/references/skill-rail-operator-surface.md`. 1,321,698 plus 10%, rounded up to
+# the next 50,000, is 1,500,000.
+FULL_PROFILE_SKILL_BODY_MEASURED_CHARS = 1321698
 FULL_PROFILE_SKILL_BODY_HEADROOM_PERCENT = 10
 FULL_PROFILE_SKILL_BODY_CEILING_STEP_CHARS = 50000
 FULL_PROFILE_SKILL_BODY_CHAR_LIMIT = 1500000
