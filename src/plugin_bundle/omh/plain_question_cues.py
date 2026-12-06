@@ -109,6 +109,13 @@ _WORK_NOUNS = frozenset(
 )
 _DEICTIC_WINDOW = 3
 
+# These words ask for a changing state or work queue, not the meaning of a noun.
+_NON_DEFINITION_WORDS = frozenset({
+    "current", "now", "rn", "today", "tomorrow", "forecast", "price", "time",
+    "status", "progress", "result", "results", "doing", "next", "pending",
+    "deadline", "latest", "upcoming", "remaining", "outstanding", "queue",
+})
+
 _HANGUL_QUESTION_CUES = (
     "뭐야", "뭐예요", "뭐에요", "뭔가요", "뭐임", "무엇인가", "차이", "설명해줘", "설명해 줘", "알려줘", "방법",
 )
@@ -156,10 +163,7 @@ def _bare_concept_definition(text: str, words: list[str]) -> bool:
         return False
     if set(words) & (_WORK_VERBS - {"review", "plan"}):
         return False
-    if set(words) & {
-        "and", "then", "can", "could", "would", "to", "status", "progress", "result", "results",
-        "current", "now", "rn", "today", "tomorrow", "forecast", "price", "time", "doing",
-    }:
+    if set(words) & (_NON_DEFINITION_WORDS | {"and", "then", "can", "could", "would", "to"}):
         return False
     if _HANGUL_RE.search(text):
         if len(text) > _MAX_HANGUL_CHARS or _HANGUL_DEICTIC_RE.search(text):
@@ -183,12 +187,13 @@ def definition_question(message: str) -> bool:
     if not plain_question(message):
         return False
     words = _WORD_RE.findall(message.lower())
-    if set(words) & {
-        "current", "now", "rn", "today", "tomorrow", "forecast", "price", "time",
-        "status", "progress", "result", "results",
-    }:
+    if set(words) & _NON_DEFINITION_WORDS:
         return False
     text = message.strip().lower()
+    # "Define a design system for the checkout page" names a deliverable.
+    # Ambiguous qualified definitions keep the existing phrase hint.
+    if words[:1] == ["define"] and set(words) & {"for", "in", "on", "with", "using", "to"}:
+        return False
     if _bare_concept_definition(text, words):
         return True
     return bool(re.match(

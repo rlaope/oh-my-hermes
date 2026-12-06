@@ -93,6 +93,20 @@ class HintNegativeAdmissionTest(unittest.TestCase):
                 workflows = [h["workflow"] for h in awareness_route_hint(message)["hints"]]
                 self.assertIn(workflow, workflows)
 
+    def test_parent_probe_keeps_live_work_and_qualified_definition(self) -> None:
+        # Base 1332acf7e carries these workflows. A noun-like remainder after
+        # "what is" can still ask about work, and a qualified "define" can be design.
+        for message, workflow in (
+            ("What is next for code review?", "ulw-work"),
+            ("What is pending in CI?", "ulw-work"),
+            ("What is the deadline for code review?", "ulw-work"),
+            ("What is the latest release of Claude Code?", "ulw-work"),
+            ("Define a design system for the checkout page", "frontend"),
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(definition_question(message))
+                self.assertIn(workflow, [h["workflow"] for h in awareness_route_hint(message)["hints"]])
+
     def test_bare_named_concepts_are_not_setup_or_delivery_requests(self) -> None:
         for message in (
             "claude code가 뭐야",

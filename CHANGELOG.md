@@ -227,7 +227,9 @@ All notable changes will be documented here.
   hints are errors, since negatives forbid a particular candidate and may ask for other legitimate work. Both bundle
   import modes retain every hint and nonempty candidate line over 1,337 dispatch positives, 20 new task-shaped
   requests and 25 separate adversarial requests; the deterministic router's 3,128 verdicts are unchanged. Live/status
-  questions, explicit invocations, work objects, and task clauses keep their existing handling.
+  questions, explicit invocations, work objects, and task clauses keep their existing handling. Parent probes also
+  preserve pending/next/deadline/latest-release questions and a qualified request such as "Define a design system
+  for the checkout page"; their base workflow hints remain present.
   (`src/plugin_bundle/omh/plain_question_cues.py`, `src/plugin_bundle/omh/awareness.py`,
   `tests/test_hint_negative_admission.py`)
 
