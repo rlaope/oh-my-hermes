@@ -29,6 +29,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
@@ -252,7 +253,13 @@ def parse(path: Path) -> _Page:
 
 
 def sitemap_urls(site: Path) -> list[str]:
-    return re.findall(r"<loc>([^<]+)</loc>", (site / "sitemap.xml").read_text(encoding="utf-8"))
+    tree = ET.fromstring((site / "sitemap.xml").read_text(encoding="utf-8"))
+    return [n.text for n in tree.findall("{http://www.sitemaps.org/schemas/sitemap/0.9}url/{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
+
+
+def locale_for(path: str) -> str | None:
+    match = re.match(r"^/(ko|ja|zh)/", path)
+    return match[1] if match else None
 
 
 def local(site: Path, url: str) -> Path:
@@ -286,8 +293,10 @@ def render_llms(site: Path) -> str:
         page = parse(local(site, url))
         description = " ".join(page.meta.get("description", "").split())
         line = f"- [{short_title(page)}]({url}): {description}".rstrip(": ")
-        grouped.setdefault(section_for(url_path(url)), []).append(line)
-    order = [name for name, _ in SECTIONS] + ["More"]
+        locale = locale_for(url_path(url))
+        section = {"ko": "한국어 (10 pages)", "ja": "日本語 (10 pages)", "zh": "简体中文 (10 pages)"}.get(locale) if locale else section_for(url_path(url))
+        grouped.setdefault(section, []).append(line)
+    order = [name for name, _ in SECTIONS] + ["More", "한국어 (10 pages)", "日本語 (10 pages)", "简体中文 (10 pages)"]
     parts = ["# Oh My Hermes (OMH) and omher", "", f"> {DEFINITION}", ""]
     parts += [
         "OMH is an independent, unofficial project on top of Hermes Agent; it does not patch "
@@ -311,7 +320,7 @@ def render_llms(site: Path) -> str:
 def render_llms_full(site: Path) -> str:
     parts = ["# Oh My Hermes (OMH) and omher: full site text", "", f"> {DEFINITION}", ""]
     for url in sitemap_urls(site):
-        if FULL_TEXT_SKIP.match(url_path(url)):
+        if FULL_TEXT_SKIP.match(url_path(url)) or locale_for(url_path(url)):
             continue
         page = parse(local(site, url))
         if url_path(url) == SKILL_GUIDE:
@@ -324,17 +333,20 @@ def render_llms_full(site: Path) -> str:
         else:
             body = page.text()
         parts += ["", "---", "", f"# {short_title(page)}", "", f"URL: {url}", "", body]
+    for locale in ["ko", "ja", "zh"]:
+        if (site / locale / "llms-full.txt").is_file():
+            parts += ["", f"- [{locale}: translated full text]({ORIGIN}/{locale}/llms-full.txt)"]
     return "\n".join(parts).rstrip() + "\n"
 
 
 # ---------------------------------------------------------------- sitemap lastmod
 
 
-def last_commit_date(source: Path) -> str | None:
+def last_commit_date(source: Path, root: Path = ROOT) -> str | None:
     try:
         result = subprocess.run(
             ["git", "log", "-1", "--format=%cs", "--", str(source)],
-            cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+            cwd=root, capture_output=True, text=True, timeout=60, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -343,11 +355,27 @@ def last_commit_date(source: Path) -> str | None:
 
 
 def add_lastmod(text: str, date_for) -> str:
-    def repl(match: re.Match[str]) -> str:
-        date = date_for(match.group(2))
-        return match.group(0) if not date else f"{match.group(1)}<lastmod>{date}</lastmod>{match.group(3)}"
-
-    return re.sub(r"(<url><loc>([^<]+)</loc>)(</url>)", repl, text)
+    namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
+    ET.register_namespace("", namespace)
+    ET.register_namespace("xhtml", "http://www.w3.org/1999/xhtml")
+    tree = ET.fromstring(text)
+    for node in tree.findall("{" + namespace + "}url"):
+        url = node.findtext("{" + namespace + "}loc")
+        date = date_for(url)
+        if not date:
+            continue
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            raise ValueError(f"invalid lastmod: {url}")
+        dates = node.findall("{" + namespace + "}lastmod")
+        if len(dates) > 1:
+            raise ValueError(f"duplicate lastmod: {url}")
+        if dates:
+            dates[0].text = date
+        else:
+            value = ET.Element("{" + namespace + "}lastmod")
+            value.text = date
+            node.insert(1, value)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(tree, encoding="unicode") + "\n"
 
 
 # ---------------------------------------------------------------- breadcrumbs
@@ -355,7 +383,7 @@ def add_lastmod(text: str, date_for) -> str:
 
 def breadcrumbs(site: Path, url: str) -> dict | None:
     path = url_path(url)
-    if path == "/" or not path.endswith("/"):
+    if path == "/" or not path.endswith("/") or locale_for(path):
         return None
     listed = set(sitemap_urls(site))
     segments = path.strip("/").split("/")
@@ -395,7 +423,7 @@ def add_breadcrumbs(site: Path) -> int:
             + "</script>\n"
         )
         text = path.read_text(encoding="utf-8")
-        text, hits = re.subn(r"(?m)^(\s*)</head>", lambda m: block + m.group(0), text, count=1)
+        text, hits = re.subn(r"</head>", lambda m: block + m.group(0), text, count=1)
         if hits:
             path.write_text(text, encoding="utf-8")
             added += 1
@@ -405,10 +433,14 @@ def add_breadcrumbs(site: Path) -> int:
 # ---------------------------------------------------------------- entry points
 
 
-def build(site: Path) -> None:
+def build(site: Path, root: Path = ROOT) -> None:
     def date_for(url: str) -> str | None:
+        # Locale lastmod is already the max of real English/catalog/partial
+        # commits. Never query a nonexistent generated locale git path.
+        if locale_for(url_path(url)):
+            return None
         built = local(site, url)
-        return last_commit_date(SITE / built.relative_to(site))
+        return last_commit_date(root / "site" / built.relative_to(site), root=root)
 
     sitemap = site / "sitemap.xml"
     sitemap.write_text(add_lastmod(sitemap.read_text(encoding="utf-8"), date_for), encoding="utf-8")

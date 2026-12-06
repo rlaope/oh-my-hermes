@@ -1,0 +1,406 @@
+"""Static locale infrastructure tests; all translated inputs are temporary fixtures.
+
+No real translation catalog is required, skipped, or fabricated in site/.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+
+def renderer():
+    path = ROOT / "tools/render_site_locales.py"
+    spec = importlib.util.spec_from_file_location("render_site_locales", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class SpanEditingTests(unittest.TestCase):
+    def test_patch_keeps_unrelated_svg_script_and_css_bytes(self):
+        mod = renderer()
+        source = '<style>a{fill:url(#x)}</style><svg viewBox="0 0 1 1"><path d="M0,0Z"/></svg><main><h1 id="h" data-tw=\'[["Hello",""]]\'>Hello</h1></main><script>const x = "<x>";</script>'
+        result = mod.apply_patches(source, [{"selector": "main > #h", "expect": {"text": "Hello"}, "text": "안녕", "data_tw": [["안녕", ""]]}], 149)
+        self.assertIn('<h1 id="h" data-tw="[[&quot;안녕&quot;,&quot;&quot;]]" data-locale-fixed="">안녕</h1>', result)
+        self.assertEqual(source.split('<main>')[0], result.split('<main>')[0])
+        self.assertEqual(source.split('</main>')[1], result.split('</main>')[1])
+
+    def test_patch_refuses_unsupported_ambiguous_and_overlapping_selectors(self):
+        mod = renderer()
+        source = '<main><p class="a">One <b id="b">two</b></p><p class="a">three</p></main>'
+        for selector in [".a", "p:first-child", "p,b", "#missing", "p + p"]:
+            with self.subTest(selector=selector), self.assertRaises(mod.LocaleError):
+                mod.apply_patches(source, [{"selector": selector, "expect": {"text": "One two"}, "text": "X"}], 1)
+        with self.assertRaises(mod.LocaleError):
+            mod.apply_patches(source, [
+                {"selector": "main > p .none", "expect": {"text": ""}, "text": "X"},
+            ], 1)
+        with self.assertRaises(mod.LocaleError):
+            mod.apply_patches(source, [
+                {"selector": "main", "expect": {"text": "One two three"}, "text": "X"},
+                {"selector": "#b", "expect": {"text": "two"}, "text": "Y"},
+            ], 1)
+
+    def test_patch_fails_on_drift_unsafe_markup_and_typewriter_mismatch(self):
+        mod = renderer()
+        for extra in [{"text": "X", "data_tw": [["Y", ""]]}, {"inner_html": '<img onerror="x()">'}, {"inner_html": '<script>x()</script>'}, {"attrs": {"href": "/evil/"}, "text": "X"}, {"text": "X", "oops": 1}]:
+            with self.subTest(extra=extra), self.assertRaises(mod.LocaleError):
+                mod.apply_patches('<p id="p">149 skills.</p>', [{"selector": "#p", "expect": {"text": "{skill_count} skills."}, **extra}], 149)
+        with self.assertRaises(mod.LocaleError):
+            mod.apply_patches('<p id="p">A changed claim.</p>', [{"selector": "#p", "expect": {"text": "Old claim."}, "text": "X"}], 1)
+
+
+class DataBoundaryTests(unittest.TestCase):
+    def test_dictionary_parser_uses_only_supported_data_grammar(self):
+        mod = renderer()
+        source = 'window.OMH_I18N = {meta:{en:{label:"English"}}, strings:{"x":{en:"{hi}",ko:"안녕",ja:"a",zh:"b"}}};'
+        self.assertEqual(mod.read_dictionary(source)["x"]["ko"], "안녕")
+        for bad in [source.replace('ko:"안녕"', 'ko:call()'), source.replace('ko:"안녕"', 'ko:"a",ko:"b"'), source.replace('"x":', 'x:')]:
+            with self.subTest(bad=bad), self.assertRaises(mod.LocaleError):
+                mod.read_dictionary(bad)
+        html = '<h1 data-i18n="x">Hello</h1>'
+        self.assertIn('>안녕</h1>', mod.bake_i18n(html, {"x": {"en": "Hello", "ko": "안녕"}}, "ko"))
+        with self.assertRaises(mod.LocaleError):
+            mod.bake_i18n(html, {"x": {"en": "Hello"}}, "ko")
+
+    def test_home_runtime_extracts_explicit_labels_but_not_models_or_tokens(self):
+        mod = renderer()
+        source = '<script>const N = {physics:{x:1,t:\'Physics core\',c:\'deep\',m:\'Model One\'}};\nconst E = [];\nconst LANES = [[\'Physics core\',\'deep\',\'Model One\',\'high\']];\nsstep.textContent = p < .2 ? \'scroll\' : demo ? \'the real run\' : \'what OMH does\';\nlayerEl.textContent = LY <= 4 ? `Layer ${LY} of 4` : LY === 5 ? \'Every lane accepted\' : \'Replaying\';\npalHost.innerHTML = \'<ul aria-label="Workflows"></ul>\';\ndet.innerHTML = `<span class="caps">Just say</span>`;</script>'
+        keys = mod.runtime_keys(source)
+        self.assertTrue({'Physics core', 'scroll', 'the real run', 'what OMH does', 'Every lane accepted', 'Replaying', 'Workflows', 'Just say'} <= keys)
+        self.assertFalse({'deep', 'Model One', 'high'} & keys)
+        result = mod.bake_runtime(source, {k: '시험 ' + k for k in keys}, 1)
+        self.assertNotIn('>Just say<', result)
+        self.assertNotIn('aria-label="Workflows"', result)
+        self.assertIn("m:'Model One'", result)
+        self.assertIn("'deep'", result)
+
+    def test_semantic_drift_rejects_modified_own_regions_and_generated_prose(self):
+        mod = renderer()
+        source = '<html><head></head><body><main><h1>Source</h1></main></body></html>'
+        decorated = mod.add_english_surfaces(source, '/')
+        with self.assertRaises(mod.LocaleError):
+            mod.semantic_source(decorated.replace('hreflang="ko"', 'hreflang="evil"'), '/')
+        with self.assertRaises(mod.LocaleError):
+            mod.semantic_source(source.replace('<main>', '<!-- locale:owned:evil:begin -->false claim<!-- locale:owned:evil:end --><main>'), '/')
+        old = '<main><!-- omh:guide-chains:begin generated --><ol class="g-chain"><li><b>1</b><span class="g-model"><span>Model One</span></span></li></ol><p>A claim.</p><!-- omh:guide-chains:end --></main>'
+        self.assertEqual(mod.semantic_source(old, '/guide/'), mod.semantic_source(old.replace('Model One', 'Model Two'), '/guide/'))
+        self.assertNotEqual(mod.semantic_source(old, '/guide/'), mod.semantic_source(old.replace('A claim.', 'A new claim.'), '/guide/'))
+
+    def test_semantic_drift_ignores_only_owned_generated_values(self):
+        mod = renderer()
+        old = '<main><p>A real claim.</p><b data-skn="148">148</b><span data-stars="20">20</span><span data-i18n="hero.badge">v1.2.3</span></main><script>const SKILLS = ["a"];</script>'
+        new = old.replace('148', '149').replace('20', '200').replace('v1.2.3', 'v1.2.4').replace('["a"]', '["a","b"]')
+        self.assertEqual(mod.semantic_source(old, "/"), mod.semantic_source(new, "/"))
+        self.assertNotEqual(mod.semantic_source(old, "/"), mod.semantic_source(old.replace('A real claim.', 'A false claim.'), "/"))
+        self.assertNotEqual(mod.semantic_source(old, "/"), mod.semantic_source(old.replace('data-skn', 'data-unknown'), "/"))
+        decorated = mod.add_english_surfaces(old.replace('<main>', '<html><head></head><body><main>') + '</body></html>', "/")
+        plain_source = old.replace('<main>', '<html><head></head><body><main>') + '</body></html>'
+        self.assertEqual(mod.semantic_source(decorated, "/"), mod.semantic_source(plain_source, "/"))
+
+    def test_json_pointer_is_resolved_before_faq_removal(self):
+        mod = renderer()
+        blocks = [{"@type": "FAQPage", "mainEntity": []}, {"@graph": [{"@type": "SoftwareApplication", "description": "Source", "@id": "urn:app", "author": {"name": "Author", "description": "No"}}]}]
+        changed = mod.localize_jsonld(blocks, {"/1/@graph/0/description": "설명"}, "ko", "/guide/")
+        self.assertEqual(changed[0]["@graph"][0]["description"], "설명")
+        self.assertEqual(changed[0]["@graph"][0]["@id"], "urn:app")
+        for pointer in ["/0/mainEntity", "/1/@graph/0/@id", "/1/@graph/0/author/description", "/8/description"]:
+            with self.subTest(pointer=pointer), self.assertRaises(mod.LocaleError):
+                mod.localize_jsonld(blocks, {pointer: "잘못"}, "ko", "/guide/")
+
+    def test_runtime_strings_are_extracted_data_not_global_replacement(self):
+        mod = renderer()
+        source = '<script>const LINES = {idle:[\'hi.\',\'148 skills. i know them all.\']}; const last = {}; let shown = \'hi.\', sayAt=0; const settle = () => { want = key === \'dizzy\' ? \'phew.\' : pick(\'idle\'); };</script>'
+        keys = mod.runtime_keys(source)
+        self.assertEqual(keys, {"hi.", "{skill_count} skills. i know them all.", "phew."})
+        values = {"hi.": "안녕", "{skill_count} skills. i know them all.": "{skill_count}개", "phew.": "휴"}
+        result = mod.bake_runtime(source, values, 149)
+        self.assertIn('149개', result)
+        self.assertIn("pick('idle')", result)
+        self.assertNotIn("let shown = 'hi.'", result)
+        with self.assertRaises(mod.LocaleError):
+            mod.bake_runtime(source, {"hi.": "안녕"}, 149)
+        with self.assertRaises(mod.LocaleError):
+            mod.bake_runtime(source, {**values, "evil()": "x"}, 149)
+
+
+class BuildFixtureTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = renderer()
+        self.temp = tempfile.TemporaryDirectory(prefix="locale-fixture-", dir=os.environ.get('TMPDIR'))
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.site = self.root / 'site'
+        self.site.mkdir()
+        self.inputs = self.root / 'tools/site_locales'
+        dictionary = 'window.OMH_I18N = {meta:{},strings:{"heading":{en:"Source heading",ko:"시험 제목",ja:"試験見出し",zh:"测试标题"},"hero.badge":{en:"Plugin · v1.2.3",ko:"시험 · v1.2.3",ja:"試験 · v1.2.3",zh:"测试 · v1.2.3"}}};'
+        (self.site / 'i18n.js').write_text(dictionary)
+        for name in ['locale-runtime.js', 'locales.css']:
+            shutil.copyfile(ROOT / 'site' / name, self.site / name)
+        (self.site / 'install').write_text('# fixture installer\n')
+        (self.site / 'guide').mkdir()
+        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})({});')
+        for path in self.mod.PATHS:
+            faq = '<section id="faq"><h2>Questions</h2><h3>Source question?</h3><p>Source answer.</p></section>' if path not in ['/', '/guide/', '/features/'] else ''
+            if path == '/faq/':
+                faq = '<section class="faq-page__item" id="question-one"><h2>Source question?</h2><p>Source answer.</p></section>'
+            source = '<!doctype html><html lang="en"><head><title>Source title</title><meta name="description" content="Source description for the fixture, with enough characters."><link rel="canonical" href="https://omher.app' + path + '"><meta property="og:url" content="https://omher.app' + path + '"><script type="application/ld+json">' + json.dumps({'@graph': [{'@type': 'WebPage', 'description': 'Source description.'}, *([{'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', 'name': 'Source question?', 'acceptedAnswer': {'@type': 'Answer', 'text': 'Source answer.'}}]}] if faq else [])]}) + '</script><style>p{mask:url(#svg)}</style></head><body><header><a href="/">Home</a></header><main id="content" class="docs-shell" tabindex="-1"><h1 data-i18n="heading">Source heading</h1><p>A source claim.</p><code>omh setup</code><a href="/features/#target">Features</a><a href="/english-only/">English</a><a href="/install">Install</a><div id="target"></div><svg><defs><mask id="svg"></mask></defs></svg>' + faq + '</main><footer>Docs</footer></body></html>'
+            if path == '/':
+                source = source.replace('</main>', '<b data-skn="148">148</b><span data-stars="20">20</span><span data-i18n="hero.badge">Plugin · v1.2.3</span></main>')
+            if path == '/guide/':
+                source = source.replace('</main>', '<!-- omh:guide-chains:begin generated --><ol class="g-chain"><li><b>1</b><span class="g-model"><span>Model One</span></span></li></ol><!-- omh:guide-chains:end --></main>')
+            file = self.site / path.strip('/') / 'index.html'
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(source)
+        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(25)]
+        for path in self.english_paths[10:]:
+            file = self.site / path.strip('/') / 'index.html'
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text('<html lang="en"><head><title>English only</title><link rel="canonical" href="https://omher.app' + path + '"></head><body><main><h1>English only</h1></main></body></html>')
+        (self.site / 'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join('<url><loc>https://omher.app' + p + '</loc></url>' for p in self.english_paths) + '</urlset>')
+        (self.site / 'robots.txt').write_text('User-agent: *\nAllow: /\nSitemap: https://omher.app/sitemap.xml\n')
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        self.git('config', 'user.name', 'Fixture')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        self.git('add', 'site')
+        self.git('commit', '-qm', 'fixture sources')
+        commit = self.git('rev-parse', 'HEAD').strip()
+        for locale in ['ko', 'ja', 'zh']:
+            catalog = {'schema_version': 1, 'locale': locale, 'source_commit': commit,
+                       'common': {k: '시험 ' + k for k in ['home_label', 'docs_label', 'english_fallback_label', 'faq_heading', 'language_label']},
+                       'llms': {k: '시험 ' + k for k in ['title', 'definition', 'notice', 'pages_heading', 'english_heading', 'install_heading', 'full_heading']},
+                       'i18n_overrides': {}, 'pages': {}}
+            folder = self.inputs / locale
+            folder.mkdir(parents=True)
+            for path in self.mod.PATHS:
+                mode = 'existing_i18n' if path in ['/', '/guide/'] else 'partial'
+                files = ['site/' + path.strip('/') + ('/' if path != '/' else '') + 'index.html']
+                if mode == 'existing_i18n':
+                    files.append('site/i18n.js')
+                    if path == '/guide/':
+                        files.append('site/guide/guide-i18n.js')
+                entry = {'mode': mode, 'source_files': {f: hashlib.sha256((self.root / f).read_bytes()).hexdigest() for f in files}, 'metadata': {'title': '시험 ' + locale, 'description': '시험 문서 설명입니다. ' * 5, 'breadcrumb_name': '시험 문서', 'image_alt': '시험 그림', 'jsonld_strings': {'/0/@graph/0/description': '시험 설명'}}, 'faq': []}
+                source = (self.site / path.strip('/') / 'index.html').read_text()
+                if mode == 'existing_i18n':
+                    entry['patches'] = []
+                else:
+                    rel = 'pages/' + path.strip('/') + '/main.html'
+                    entry['main_html'] = rel
+                    doc = self.mod.Document(source)
+                    main = doc.outer(doc.one('main')).replace('Source heading', '시험 본문').replace('A source claim.', '시험 정의.')
+                    if path != '/features/':
+                        entry['faq'] = [{'question': '시험 질문?', 'answer_html': '<p>시험 답변. <code>omh setup</code></p>'}]
+                        if path == '/faq/':
+                            main = main[:main.index('<section class="faq-page__item"')] + '<!-- locale:faq --></main>'
+                        else:
+                            main = main.replace('<h3>Source question?</h3><p>Source answer.</p>', '<!-- locale:faq -->')
+                    partial = folder / rel
+                    partial.parent.mkdir(parents=True, exist_ok=True)
+                    partial.write_text(main)
+                catalog['pages'][path] = entry
+            (folder / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False))
+        self.git('add', 'tools')
+        self.git('commit', '-qm', 'fixture catalogs')
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.root, check=True, text=True, capture_output=True).stdout
+
+    def change_catalog(self, mutate, locale='ko'):
+        file = self.inputs / locale / 'catalog.json'
+        data = json.loads(file.read_text())
+        mutate(data)
+        file.write_text(json.dumps(data, ensure_ascii=False))
+
+    def test_complete_fixture_build_has_66_urls_and_is_idempotent(self):
+        output = self.mod.render_all(self.root, self.site)
+        self.assertEqual(len([f for f in output if f.endswith('index.html')]), 40)
+        self.mod.write_outputs(self.site, output)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text())), 66)
+        self.assertEqual(output, self.mod.render_all(self.root, self.site))
+        import render_site_geo as geo
+        geo.build(self.site, root=self.root)
+        self.mod.verify_build(self.site)
+        faq = self.mod.Document((self.site / 'ko/faq/index.html').read_text())
+        self.assertEqual(faq.text(faq.one('#question-one h2')), '시험 질문?')
+        self.assertNotIn('<details', faq.source)
+        self.assertEqual(faq.one('html').attrs['lang'], 'ko')
+        self.assertIn('hreflang="en"', faq.source)
+        self.assertNotIn('/ko/english-only/', faq.source)
+        self.assertIn('href="/install"', faq.source)
+        self.assertIn('시험 답변.', (self.site / 'ko/llms-full.txt').read_text())
+        self.assertNotIn('English only', (self.site / 'ko/llms-full.txt').read_text())
+        self.assertIn('lang="zh-Hans"', (self.site / 'zh/index.html').read_text())
+
+    def test_missing_catalog_fails_before_any_site_write(self):
+        (self.inputs / 'ja/catalog.json').unlink()
+        before = {str(f.relative_to(self.site)): f.read_bytes() for f in self.site.rglob('*') if f.is_file()}
+        with self.assertRaisesRegex(self.mod.LocaleError, 'ja.*catalog'):
+            self.mod.render_all(self.root, self.site)
+        self.assertEqual(before, {str(f.relative_to(self.site)): f.read_bytes() for f in self.site.rglob('*') if f.is_file()})
+        result = subprocess.run([sys.executable, str(ROOT / 'tools/render_site_locales.py'), '--root', str(self.root), '--check'], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ja', result.stderr)
+
+    def test_source_hash_and_semantic_drift_are_separate(self):
+        self.change_catalog(lambda d: d['pages']['/']['source_files'].update({'site/index.html': '0' * 64}))
+        with self.assertRaisesRegex(self.mod.LocaleError, 'hash'):
+            self.mod.render_all(self.root, self.site)
+
+    def test_dynamic_producers_refresh_without_repinning_translation_hashes(self):
+        for rel in ['index.html', 'i18n.js']:
+            file = self.site / rel
+            file.write_text(file.read_text().replace('148', '149').replace('v1.2.3', 'v1.2.4').replace('data-stars="20">20', 'data-stars="200">200'))
+        file = self.site / 'guide/index.html'
+        file.write_text(file.read_text().replace('Model One', 'Model Two'))
+        output = self.mod.render_all(self.root, self.site)
+        self.assertIn('data-skn="149">149', output['ko/index.html'])
+        self.assertIn('data-stars="200">200', output['ko/index.html'])
+        self.assertIn('시험 · v1.2.4', output['ko/index.html'])
+        self.assertIn('Model Two', output['ko/guide/index.html'])
+        self.assertNotIn('Model One', output['ko/guide/index.html'])
+
+    def test_current_claim_change_is_not_silently_accepted(self):
+        file = self.site / 'features/index.html'
+        file.write_text(file.read_text().replace('A source claim.', 'An incompatible new claim.'))
+        with self.assertRaisesRegex(self.mod.LocaleError, 'semantic'):
+            self.mod.render_all(self.root, self.site)
+
+    def test_invalid_faq_marker_partial_path_and_schema_fail(self):
+        for mutation in [lambda d: d.update({'unknown': True}), lambda d: d['pages'].pop('/faq/'), lambda d: d['pages']['/features/'].update({'main_html': '../bad.html'})]:
+            file = self.inputs / 'ko/catalog.json'
+            before = file.read_text()
+            self.change_catalog(mutation)
+            with self.assertRaises(self.mod.LocaleError):
+                self.mod.render_all(self.root, self.site)
+            file.write_text(before)
+        partial = self.inputs / 'ko/pages/faq/main.html'
+        partial.write_text(partial.read_text().replace('<!-- locale:faq -->', ''))
+        with self.assertRaisesRegex(self.mod.LocaleError, 'FAQ|faq'):
+            self.mod.render_all(self.root, self.site)
+
+    def test_unsafe_partial_and_removed_command_are_rejected(self):
+        file = self.inputs / 'ko/pages/features/main.html'
+        original = file.read_text()
+        for content in [original.replace('href="/install"', 'href="javascript:alert(1)"'), original.replace('<code>omh setup</code>', '<code>omh unsafe</code>'), original.replace('<div id="target"></div>', '<iframe src="/evil"></iframe>')]:
+            file.write_text(content)
+            with self.assertRaises(self.mod.LocaleError):
+                self.mod.render_all(self.root, self.site)
+        file.write_text(original)
+
+    def test_final_verification_rejects_broken_cross_page_anchor_and_faq(self):
+        output = self.mod.render_all(self.root, self.site)
+        self.mod.write_outputs(self.site, output)
+        file = self.site / 'ko/features/index.html'
+        original = file.read_text()
+        file.write_text(original.replace('id="target"', 'id="removed"'))
+        with self.assertRaisesRegex(self.mod.LocaleError, 'fragment|anchor'):
+            self.mod.verify_build(self.site)
+        file.write_text(original)
+        file = self.site / 'ko/faq/index.html'
+        file.write_text(file.read_text().replace('시험 답변.', '다른 표시 답변.', 1))
+        with self.assertRaisesRegex(self.mod.LocaleError, 'FAQ'):
+            self.mod.verify_build(self.site)
+
+    def test_geo_keeps_root_full_english_and_locale_lastmod(self):
+        import render_site_geo as geo
+        output = self.mod.render_all(self.root, self.site)
+        self.mod.write_outputs(self.site, output)
+        llms = geo.render_llms(self.site)
+        full = geo.render_llms_full(self.site)
+        for path in self.english_paths:
+            self.assertIn('](https://omher.app' + path + ')', llms)
+        for locale in ['ko', 'ja', 'zh']:
+            for path in self.mod.PATHS:
+                self.assertIn('](https://omher.app/' + locale + path + ')', llms)
+            self.assertIn('https://omher.app/' + locale + '/llms-full.txt', full)
+            self.assertNotIn('URL: https://omher.app/' + locale + '/', full)
+        before = self.mod.Document((self.site / 'ko/docs/memory/index.html').read_text()).source
+        self.assertEqual(geo.add_breadcrumbs(self.site), len(self.english_paths) - 1)
+        self.assertEqual(before, (self.site / 'ko/docs/memory/index.html').read_text())
+
+    def test_symlink_and_duplicate_json_keys_are_rejected(self):
+        file = self.inputs / 'ko/catalog.json'
+        original = file.read_text()
+        file.write_text(original.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1'))
+        with self.assertRaisesRegex(self.mod.LocaleError, 'duplicate'):
+            self.mod.render_all(self.root, self.site)
+        file.write_text(original)
+        partial = self.inputs / 'ko/pages/features/main.html'
+        copy = self.root / 'outside.html'
+        shutil.copyfile(partial, copy)
+        partial.unlink()
+        partial.symlink_to(copy)
+        with self.assertRaisesRegex(self.mod.LocaleError, 'symlink'):
+            self.mod.render_all(self.root, self.site)
+
+
+class RuntimeAndGeoTests(unittest.TestCase):
+    def test_url_language_query_compatibility_and_no_storage_redirect(self):
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node is required to exercise the existing site JavaScript')
+        script = r'''
+const fs = require('fs'), vm = require('vm');
+const context = {URL: URL, window:{location:{href:'https://omher.app/'}}, document:{addEventListener:function(){}}};
+Object.defineProperty(context.window, 'localStorage', {get(){throw Error('storage must not own URL language')}});
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const resolve = context.window.OMH_LOCALE.resolve;
+console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
+'''
+        urls = ['https://omher.app/', 'https://omher.app/ko/?lang=ja&x=1#faq', 'https://omher.app/guide/?lang=zh-Hans#install', 'https://omher.app/ja/guide/?lang=ja', 'https://omher.app/zh/docs/memory/', 'https://omher.app/?lang=invalid', 'https://omher.app/english-only/?lang=ko']
+        result = subprocess.run([node, '-e', script, str(ROOT / 'site/locale-runtime.js'), json.dumps(urls)], text=True, capture_output=True, check=True)
+        values = json.loads(result.stdout)
+        self.assertEqual([v['lang'] for v in values], ['en', 'ko', 'en', 'ja', 'zh', 'en', 'en'])
+        self.assertEqual(values[1]['destination'], 'https://omher.app/ja/?x=1#faq')
+        self.assertEqual(values[2]['destination'], 'https://omher.app/zh/guide/#install')
+        self.assertEqual(values[3]['destination'], 'https://omher.app/ja/guide/')
+        self.assertIsNone(values[4]['destination'])
+        self.assertIsNone(values[5]['destination'])
+        self.assertIsNone(values[6]['destination'])
+
+    def test_picker_is_real_links_without_javascript(self):
+        mod = renderer()
+        doc = mod.Document(mod.picker('/guide/', 'zh', '언어'))
+        self.assertEqual([n.attrs['href'] for n in doc.select('a')], ['/guide/', '/ko/guide/', '/ja/guide/', '/zh/guide/'])
+        self.assertNotIn('hidden', doc.one('ul').attrs)
+        self.assertIn('hidden', doc.one('button').attrs)
+        self.assertEqual(doc.one('[aria-current="page"]').attrs['hreflang'], 'zh-Hans')
+
+    def test_xml_lastmod_with_alternates_is_idempotent(self):
+        import render_site_geo as geo
+        source = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml"><url><loc>https://omher.app/</loc><xhtml:link rel="alternate" hreflang="ko" href="https://omher.app/ko/"/></url></urlset>'
+        first = geo.add_lastmod(source, lambda _: '2026-01-01')
+        self.assertIn('<lastmod>2026-01-01</lastmod>', first)
+        self.assertIn('hreflang="ko"', first)
+        self.assertEqual(first, geo.add_lastmod(first, lambda _: '2026-01-01'))
+        updated = geo.add_lastmod(first, lambda _: '2026-02-01')
+        self.assertEqual(updated.count('<lastmod>'), 1)
+        self.assertIn('<lastmod>2026-02-01</lastmod>', updated)
+
+    def test_assets_use_english_base_and_svg_fragments_are_not_rewritten(self):
+        mod = renderer()
+        source = '<style>.x{background:url(../../assets/a.png);fill:url(#rim)}</style><main><img src="../../assets/b.png" srcset="../../assets/b.png 1x, ../../assets/c.png 2x"><svg><use href="#rim"/></svg><a href="../memory/?x=1#start">Memory</a><a href="/docs/">Docs</a><a href="/omher.ps1">Install</a></main>'
+        result = mod.normalize_links(source, '/docs/tui/', 'ko', '영문')
+        self.assertIn('url(/assets/a.png)', result)
+        self.assertIn('url(#rim)', result)
+        self.assertIn('href="#rim"', result)
+        self.assertIn('srcset="/assets/b.png 1x, /assets/c.png 2x"', result)
+        self.assertIn('href="/ko/docs/memory/?x=1#start"', result)
+        self.assertIn('href="/docs/" lang="en" hreflang="en"', result)
+        self.assertIn('(영문)', result)
+        self.assertIn('href="/omher.ps1"', result)
+
+
+if __name__ == "__main__":
+    unittest.main()

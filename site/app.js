@@ -40,11 +40,10 @@
     return SUPPORTED.indexOf(base) > -1 ? base : null;
   }
 
-  // English by default. Localization is an explicit choice (?lang= or the
-  // header switch), never inferred from the browser or OS locale.
+  // The pathname owns body language. Storage never redirects or relocalizes it.
   function initialLang() {
-    var fromQuery = new URLSearchParams(window.location.search).get("lang");
-    return normalize(fromQuery) || normalize(readStore(LANG_KEY)) || FALLBACK;
+    var prefix = /^\/(ko|ja|zh)(?=\/)/.exec(window.location.pathname);
+    return prefix ? prefix[1] : FALLBACK;
   }
 
   function translate(key, lang) {
@@ -56,21 +55,24 @@
   function applyLang(lang) {
     currentLang = lang;
     var meta = I18N.meta[lang] || I18N.meta[FALLBACK];
-    document.documentElement.lang = (meta && meta.htmlLang) || lang;
+    document.documentElement.lang = lang === "zh" ? "zh-Hans" : ((meta && meta.htmlLang) || lang);
 
     document.querySelectorAll("[data-i18n]").forEach(function (node) {
+      if (document.documentElement.hasAttribute("data-static-locale") || node.hasAttribute("data-locale-fixed")) return;
       var value = translate(node.getAttribute("data-i18n"), lang);
       if (value != null) node.textContent = value;
     });
 
     // Trusted, author-owned markup from i18n.js only.
     document.querySelectorAll("[data-i18n-html]").forEach(function (node) {
+      if (document.documentElement.hasAttribute("data-static-locale") || node.hasAttribute("data-locale-fixed")) return;
       var value = translate(node.getAttribute("data-i18n-html"), lang);
       if (value != null) node.innerHTML = value;
     });
 
     // "attr:key" pairs, comma separated.
     document.querySelectorAll("[data-i18n-attr]").forEach(function (node) {
+      if (document.documentElement.hasAttribute("data-static-locale") || node.hasAttribute("data-locale-fixed")) return;
       node.getAttribute("data-i18n-attr").split(",").forEach(function (pair) {
         var parts = pair.split(":");
         if (parts.length !== 2) return;
@@ -121,7 +123,13 @@
     menu.addEventListener("click", function (event) {
       var choice = event.target.closest("[data-lang]");
       if (!choice) return;
-      applyLang(choice.dataset.lang);
+      var lang = normalize(choice.dataset.lang);
+      var locale = window.OMH_LOCALE && window.OMH_LOCALE.current;
+      if (lang && locale && locale.supported) {
+        var destination = new URL(window.location.href);
+        destination.searchParams.set("lang", lang);
+        window.location.assign(destination.href);
+      }
       close();
       button.focus();
     });
