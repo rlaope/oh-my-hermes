@@ -29,7 +29,7 @@ from test_tui_subagents import FIRST
 from test_tui_rewind import Clock
 from omh.tui import app as app_module
 from omh.tui.app import DOUBLE_ESCAPE_SECONDS, App, PathItem, vim_mode
-from omh.tui.composer import CANCEL, NONE, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, Composer
+from omh.tui.composer import CANCEL, NONE, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer
 from omh.tui.gateway import ServerRequest
 from omh.tui.screen import CURSOR_SHAPE_BEAM, CURSOR_SHAPE_BLOCK, CURSOR_SHAPE_DEFAULT, CURSOR_SHAPE_UNDERLINE
 from omh.tui.keys import BACKSPACE, CHAR, DELETE, DOWN, ENTER, ESCAPE, LEFT, TAB, UP, Key, KeyDecoder, Paste
@@ -1172,6 +1172,375 @@ class CursorShapeTests(unittest.TestCase):
             app._suspend()
         self.assertIn(CURSOR_SHAPE_DEFAULT, app.terminal.writes[: stopped_at[0]])
         self.assertEqual(self.shapes(app), [CURSOR_SHAPE_BEAM])
+
+
+class PendingDescriptorTests(unittest.TestCase):
+    """V01: read-only pending grammar descriptor and info-line cue without dispatch or cursor delta."""
+
+    def test_composer_vim_pending_covers_grammar_and_guards(self) -> None:
+        comp = Composer()
+        self.assertEqual(comp.vim_pending, "")
+        comp.set_vim(True)
+        comp.text = "hello world"
+        comp.caret = 11
+        self.assertEqual(comp.vim_pending, "")  # INSERT
+
+        comp.handle(ESC)
+        self.assertEqual((comp.vim_label, comp.vim_pending), (VIM_NORMAL, ""))
+
+        for key, expected in (("2", "2"), ("d", "2d"), ("i", "2di")):
+            comp.handle(Key(CHAR, key))
+            self.assertEqual(comp.vim_pending, expected)
+            self.assertEqual(comp.vim_label, VIM_NORMAL)
+        comp.handle(Key(CHAR, "w"))  # completes 2diw without echoing 'w'
+        self.assertEqual((comp.vim_pending, comp.vim_label), ("", VIM_NORMAL))
+
+        comp.handle(Key(CHAR, "f"))
+        self.assertEqual((comp.vim_pending, comp.vim_label), ("f", VIM_NORMAL))
+        comp.handle(Key(CHAR, "o"))  # completes fo without echoing 'o'
+        self.assertEqual(comp.vim_pending, "")
+
+        comp.handle(Key(CHAR, "g"))
+        self.assertEqual((comp.vim_pending, comp.vim_label), ("g", VIM_NORMAL))
+        comp.handle(Key(CHAR, "z"))  # unmapped follower drops pending
+        self.assertEqual(comp.vim_pending, "")
+
+        comp.handle(Key(CHAR, "r"))
+        self.assertEqual((comp.vim_pending, comp.vim_label), ("r", VIM_REPLACE))
+        comp.handle(Key(CHAR, "x"))
+        self.assertEqual((comp.vim_pending, comp.vim_label), ("", VIM_NORMAL))
+
+        comp.handle(Key(CHAR, " "))  # leader is already in vim_label
+        self.assertEqual((comp.vim_label, comp.vim_pending), (f"{VIM_NORMAL} · SPC", ""))
+        comp.handle(ESC)
+        self.assertEqual((comp.vim_label, comp.vim_pending), (VIM_NORMAL, ""))
+
+        comp.handle(Key(CHAR, "v"))
+        comp.handle(Key(CHAR, "2"))
+        comp.handle(Key(CHAR, "f"))
+        self.assertEqual((comp.vim_label, comp.vim_pending), (VIM_VISUAL, "2f"))
+        comp.handle(ESC)
+        self.assertEqual((comp.vim_label, comp.vim_pending), (VIM_VISUAL, ""))
+        comp.handle(ESC)
+
+        comp.masked = True
+        comp.handle(Key(CHAR, "2"))
+        self.assertEqual((comp.vim_label, comp.vim_pending), ("", ""))
+
+    def test_info_line_shows_pending_across_widths_and_protects_focus_and_telemetry(self) -> None:
+        from omh.tui.session_picker import SessionPicker, SessionRow
+
+        for cols in (40, 60, 80, 120):
+            with self.subTest(cols=cols):
+                app, _client, _clock = vim_app(cols=cols)
+                type_text(app, "hello world")
+                app._on_input(ESC)
+                app._sync_cursor_shape()
+                app.terminal.writes.clear()
+
+                for ch, expected in (("2", "NORMAL · 2"), ("d", "NORMAL · 2d"), ("i", "NORMAL · 2di")):
+                    app._on_input(Key(CHAR, ch))
+                    app._sync_cursor_shape()
+                    line = info(app, cols)
+                    self.assertIn(expected, line)
+                    self.assertLessEqual(len(line_text(app._info_line(cols))), cols)
+                    self.assertEqual(app.terminal.writes, [])  # cursor stays block
+                app._on_input(Key(CHAR, "w"))
+                self.assertNotIn("2di", info(app, cols))
+                self.assertNotIn("w", info(app, cols).split("NORMAL", 1)[1])
+
+                app._on_input(Key(CHAR, "f"))
+                self.assertIn("NORMAL · f", info(app, cols))
+                app._on_input(Key(CHAR, "l"))
+                self.assertNotIn("NORMAL · f", info(app, cols))
+
+                app._on_input(Key(CHAR, "g"))
+                self.assertIn("NORMAL · g", info(app, cols))
+                app._on_input(ESC)
+                self.assertNotIn("NORMAL · g", info(app, cols))
+
+                app._on_input(Key(CHAR, "2"))
+                app._on_input(Key(CHAR, "r"))
+                self.assertIn("REPLACE · 2r", info(app, cols))
+                app._sync_cursor_shape()
+                self.assertEqual(app.terminal.cursor_shape, CURSOR_SHAPE_UNDERLINE)
+                app._on_input(Key(CHAR, "z"))
+                self.assertNotIn("2r", info(app, cols))
+                app._sync_cursor_shape()
+                self.assertEqual(app.terminal.cursor_shape, CURSOR_SHAPE_BLOCK)
+
+        # Over-budget pending uses generic '…' instead of misleading truncation.
+        app, _client, _clock = vim_app(cols=80)
+        app._on_input(ESC)
+        for ch in "9999d9999i":
+            app._on_input(Key(CHAR, ch))
+        self.assertIn("NORMAL · …", info(app, 80))
+        self.assertNotIn("9999d9999", info(app, 80))
+
+        # Waiting SessionPicker keeps composer cue; focused SessionPicker hides it; approval slot cancels & hides.
+        app.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app.stored_id, waiting=True)
+        self.assertIn("NORMAL · …", info(app, 80))
+        app.picker.waiting = False
+        self.assertNotIn("NORMAL", info(app, 80))
+        app.picker = None
+        app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
+        self.assertFalse(app.composer.pending)
+        self.assertNotIn("NORMAL", info(app, 80))
+
+        # 80-col protected telemetry & accept-all warning survive pending grammar.
+        app, _client, _clock = vim_app(cols=80)
+        app.model = "deepseek/deepseek-v4.1-flash-ultrafast"
+        app.effort = "high"
+        app._take_usage({"context_used": 64_000, "context_max": 128_000, "context_percent": 50})
+        app.approvals_off = True
+        self.assertEqual(app.mode, MODE_ACCEPT)
+        app._on_input(ESC)
+        for ch in "2di":
+            app._on_input(Key(CHAR, ch))
+        line80 = line_text(app._info_line(80))
+        self.assertIn("NORMAL · 2di", line80)
+        self.assertIn("⏵⏵ accept", line80)
+        self.assertIn("50%", line80)
+
+
+class LeaderHintTests(unittest.TestCase):
+    def test_follower_matrix_matches_dispatch_across_widths_and_states(self) -> None:
+        from omh.tui.app import QueuedLine
+        from omh.tui.panels import HudSnapshot
+        from omh.tui.session_picker import SessionPicker, SessionRow
+        from test_tui_panels import hud_payload
+
+        # 1. Idle empty draft across 40, 60, 80, 120 cols
+        for cols in (40, 60, 80, 120):
+            with self.subTest(cols=cols):
+                app, _client, _clock = vim_app(cols=cols, rows=24)
+                app._on_input(ESC)
+                app._on_input(Key(CHAR, " "))
+                self.assertTrue(app._leader_armed())
+                followers = dict(app._leader_followers())
+                self.assertEqual(
+                    followers,
+                    {
+                        "s": "sessions",
+                        "r": "history",
+                        "m": "accept (no approvals)",
+                        "b": "bots",
+                        "t": "effort",
+                        "Esc": "cancel",
+                    },
+                )
+                if cols >= 80:
+                    below = app._leader_below_lines(cols)
+                    self.assertEqual(len(below), 1)
+                    below_text = line_text(below[0])
+                    self.assertIn("SPC:", below_text)
+                    self.assertIn("s sessions", below_text)
+                    self.assertIn("Esc cancel", below_text)
+                    self.assertLessEqual(len(below_text), cols)
+                else:
+                    info_str = line_text(app._info_line(cols))
+                    self.assertIn("NORMAL · SPC", info_str)
+                    self.assertIn("Esc cancel", info_str)
+                    if cols >= 60:
+                        self.assertIn("s sessions", info_str)
+                    self.assertLessEqual(len(info_str), cols)
+
+                # Esc clears armed leader and hints cleanly.
+                app._on_input(ESC)
+                self.assertFalse(app._leader_armed())
+                self.assertNotIn("SPC", line_text(app._info_line(cols)))
+
+        # 2. Typed draft -> c clear, Enter send; unmapped key clears armed state.
+        app, _client, _clock = vim_app(cols=80, rows=24)
+        type_text(app, "hello")
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        followers = dict(app._leader_followers())
+        self.assertEqual(followers["c"], "clear")
+        self.assertEqual(followers["Enter"], "send")
+        app._on_input(Key(CHAR, "z"))  # unmapped
+        self.assertFalse(app._leader_armed())
+
+        # 3. Active turn + empty draft -> c interrupt, no Enter; with queued steer -> Enter steer queued.
+        app, _client, _clock = vim_app(cols=80, rows=24)
+        app.sid = SID
+        app.turn_pending = True
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        followers = dict(app._leader_followers())
+        self.assertEqual(followers["c"], "interrupt")
+        self.assertNotIn("Enter", followers)
+        app.queued.append(QueuedLine("queued prompt"))
+        followers = dict(app._leader_followers())
+        self.assertEqual(followers["Enter"], "steer queued")
+
+        # 4. Active turn + typed draft -> c interrupt, Enter steer.
+        app._on_input(ESC)  # cancel leader
+        type_text(app, "steer this")
+        app.turn_pending = True
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        followers = dict(app._leader_followers())
+        self.assertEqual(followers["c"], "interrupt")
+        self.assertEqual(followers["Enter"], "steer")
+
+        # 5. Waiting SessionPicker omits `s sessions`.
+        app, _client, _clock = vim_app(cols=80, rows=24)
+        app._on_input(ESC)
+        app.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app.stored_id, waiting=True)
+        app._on_input(Key(CHAR, " "))
+        followers = dict(app._leader_followers())
+        self.assertNotIn("s", followers)
+        self.assertIn("r", followers)
+
+        # 6. Open plan shows `p fold plan`; collapsed plan omits `p`.
+        app, _client, _clock = vim_app(cols=80, rows=24)
+        app.hud = HudSnapshot(app.stored_id, hud_payload([{"text": "Step 1", "state": "active"}]), 0.0)
+        app.panel_shown = True
+        app.plan_room_collapsed = False
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        self.assertEqual(dict(app._leader_followers())["p"], "fold plan")
+        app.plan_room_collapsed = True
+        self.assertNotIn("p", dict(app._leader_followers()))
+
+        # 7. Plan mode and accept-all mode labels for `m` on main's normal -> accept -> plan -> normal cycle.
+        app, _client, _clock = vim_app(cols=80, rows=24)
+        app.plan_mode = True
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        self.assertEqual(dict(app._leader_followers())["m"], "normal mode")
+        app.plan_mode = False
+        app.approvals_off = True
+        self.assertEqual(dict(app._leader_followers())["m"], "plan mode")  # Hermes-owned accept
+        app.yolo_by_tui = True
+        self.assertEqual(dict(app._leader_followers())["m"], "exit accept")  # TUI-owned accept
+
+        # 8. Open completion menu omits `m` and `p` and keeps menu cue on info line.
+        from unittest.mock import patch
+
+        app, _client, _clock = vim_app(cols=80, rows=24)
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        with patch.object(app, "_menu_rows", return_value=[("/help", "Show commands")]):
+            followers = dict(app._leader_followers())
+            self.assertNotIn("m", followers)
+            self.assertNotIn("p", followers)
+
+        # 9. Narrow fallback yields to safety cues (ESCAPE_AGAIN) and preserves at least one draft row at 80x24.
+        app, _client, clock = vim_app(cols=60, rows=24)
+        type_text(app, "keep me")
+        app._on_input(ESC)
+        app._on_input(ESC)  # arms escape_again
+        app._on_input(Key(CHAR, " "))
+        self.assertIn("esc again", line_text(app._info_line(60)))
+
+        app80, _client, _clock = vim_app(cols=80, rows=24)
+        app80._on_input(ESC)
+        app80._on_input(Key(CHAR, " "))
+        app80._render()
+        assert app80.frame_budget is not None
+        self.assertGreaterEqual(app80.frame_budget.composer, 1)
+        self.assertEqual(app80.frame_budget.below, 1)
+
+        # 10. Approval slot cancels armed leader and hides hints.
+        app80._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
+        self.assertFalse(app80._leader_armed())
+        self.assertNotIn("SPC", line_text(app80._info_line(80)))
+
+    def test_narrow_inline_hint_keeps_esc_cancel_visible_and_preserves_precedence(self) -> None:
+        from omh.tui.screen import paint_line
+        from omh.tui.session_picker import SessionPicker, SessionRow
+
+        # 40x15 idle empty (6 followers -> 5 omitted)
+        app40, _client, _clock = vim_app(cols=40, rows=15)
+        app40._on_input(ESC)
+        app40._on_input(Key(CHAR, " "))
+        line40 = line_text(app40._info_line(40))
+        self.assertEqual(line40.strip(), "NORMAL · SPC · Esc cancel · +5")
+        self.assertLessEqual(len(line40), 40)
+
+        # 40x15 typed draft (8 followers -> 7 omitted; previously showed `s sessions · +7`)
+        app40_draft, _client, _clock = vim_app(cols=40, rows=15)
+        type_text(app40_draft, "keep draft")
+        app40_draft._on_input(ESC)
+        app40_draft._on_input(Key(CHAR, " "))
+        draft40 = line_text(app40_draft._info_line(40))
+        self.assertEqual(draft40.strip(), "NORMAL · SPC · Esc cancel · +7")
+        self.assertLessEqual(len(draft40), 40)
+
+        # ANSI vs NO_COLOR rendering both preserve `Esc cancel · +7`
+        from omh.tui.theme import without_colour
+
+        ansi_bytes = paint_line(app40_draft._info_line(40), 40)
+        self.assertIn("\x1b[38;", ansi_bytes)
+        app40_nocolor, _client, _clock = vim_app(cols=40, rows=15)
+        app40_nocolor.theme = without_colour(app40_nocolor.theme)
+        type_text(app40_nocolor, "keep draft")
+        app40_nocolor._on_input(ESC)
+        app40_nocolor._on_input(Key(CHAR, " "))
+        nocolor_bytes = paint_line(app40_nocolor._info_line(40), 40)
+        self.assertNotIn("\x1b[38;", nocolor_bytes)
+        self.assertIn("Esc cancel · +7", nocolor_bytes)
+
+        # Esc clears ONLY the leader, keeping NORMAL mode and the typed draft
+        app40_draft._on_input(ESC)
+        self.assertFalse(app40_draft._leader_armed())
+        self.assertTrue(app40_draft.composer.normal)
+        self.assertEqual(app40_draft.composer.text, "keep draft")
+
+        # 40x15 plan mode falls back to short `Esc cancel` without hiding it behind `+N in Vim help`
+        app40_plan, _client, _clock = vim_app(cols=40, rows=15)
+        app40_plan.plan_mode = True
+        app40_plan._on_input(ESC)
+        app40_plan._on_input(Key(CHAR, " "))
+        plan40 = line_text(app40_plan._info_line(40))
+        self.assertIn("Esc cancel", plan40)
+        self.assertLessEqual(len(plan40), 40)
+
+        # 40x15 waiting SessionPicker omits `s sessions` (5 followers -> 4 omitted) and keeps `Esc cancel`
+        app40_pick, _client, _clock = vim_app(cols=40, rows=15)
+        app40_pick._on_input(ESC)
+        app40_pick.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app40_pick.stored_id, waiting=True)
+        app40_pick._on_input(Key(CHAR, " "))
+        pick40 = line_text(app40_pick._info_line(40))
+        self.assertEqual(pick40.strip(), "NORMAL · SPC · Esc cancel · +4")
+
+        # 60x20 shows `s sessions`, `Esc cancel`, and accurate `+N in Vim help`
+        app60, _client, _clock = vim_app(cols=60, rows=20)
+        app60._on_input(ESC)
+        app60._on_input(Key(CHAR, " "))
+        line60 = line_text(app60._info_line(60))
+        self.assertIn("s sessions · Esc cancel · +4 in Vim help", line60)
+        self.assertLessEqual(len(line60), 60)
+
+        # Safety cues still win over Space inline hints at 40x15
+        app_exit, _client, _clock = vim_app(cols=40, rows=15)
+        app_exit._on_input(Key(CHAR, "c", ctrl=True))  # arms EXIT_HINT
+        app_exit._on_input(ESC)
+        app_exit._on_input(Key(CHAR, " "))
+        self.assertIn("ctrl+c again", line_text(app_exit._info_line(40)))
+
+        # Steer/rewind safety cue still wins over Space inline hints at 40x15
+        app_rewind, _client, _clock = vim_app(cols=40, rows=15)
+        type_text(app_rewind, "helo")
+        app_rewind._on_input(ESC)
+        app_rewind._on_input(ESC)  # arms ESCAPE_AGAIN
+        app_rewind._on_input(Key(CHAR, " "))
+        self.assertIn("esc again", line_text(app_rewind._info_line(40)))
+
+        # 80x24 telemetry and below-row Space followers remain intact
+        app80, _client, _clock = vim_app(cols=80, rows=24)
+        app80.model = "gpt-5.4"
+        app80.effort = "high"
+        app80._on_input(ESC)
+        app80._on_input(Key(CHAR, " "))
+        info80 = line_text(app80._info_line(80))
+        self.assertIn("gpt-5.4", info80)
+        self.assertIn("high", info80)
+        below80 = line_text(app80._leader_below_lines(80)[0])
+        self.assertIn("SPC:", below80)
+        self.assertIn("Esc cancel", below80)
 
 
 if __name__ == "__main__":

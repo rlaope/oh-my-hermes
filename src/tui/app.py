@@ -152,7 +152,7 @@ from ..skin_pack import (
 )
 from . import gateway_contract as contract
 from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
-from .frame import INFO_INSET, MODE_NORMAL, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
+from .frame import INFO_INSET, MODE_ACCEPT, MODE_ACCEPT_PLAN, MODE_NORMAL, MODE_PLAN, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
 from .git_status import GitWatcher
 from .inline_image import MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, preview_from
 from .history import SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_HINTS, HistorySearch, append_entry, history_path, load_history
@@ -225,6 +225,7 @@ from .modes import (
     HERMES_OWN_CYCLE,
     INFO_SEPARATOR,
     LABEL_SEPARATOR,
+    NEXT_MODE,
     NO_SESSION_NOTICE,
     PENDING_MARK,
     ModesMixin,
@@ -6154,6 +6155,136 @@ class App(ModesMixin, AgentViewMixin):
             self._on_composer(self._edit(self.composer, event), event)
         return True
 
+    def _leader_armed(self) -> bool:
+        """Whether Vim NORMAL Space leader currently owns the next keystroke."""
+        return (
+            self.composer.normal
+            and self.composer.leader
+            and self.slot is None
+            and self.proofread_review is None
+            and self._front_picker() is None
+            and self.list_selected is None
+            and self.tree_selected is None
+        )
+
+    def _leader_mode_label(self) -> str:
+        """What `Space m` (`_cycle_mode`) will do next on main's normal -> accept -> plan -> normal cycle."""
+        if self.mode_request_open:
+            next_mode = NEXT_MODE.get(self.mode_target or self.mode_asked, MODE_NORMAL)
+            return {
+                MODE_NORMAL: "normal mode",
+                MODE_ACCEPT: "accept (no approvals)",
+                MODE_ACCEPT_PLAN: "plan mode",
+                MODE_PLAN: "plan mode",
+            }.get(next_mode, "normal mode")
+        if self.approvals_off_by_hermes:
+            return "normal mode" if self.plan_mode else "plan mode"
+        if self.approvals_off:
+            return "exit accept"
+        if self.plan_mode:
+            return "normal mode"
+        return "accept (no approvals)"
+
+    def _leader_followers(self) -> tuple[tuple[str, str], ...]:
+        """Applicable Space leader followers in fixed order, matching actual dispatch predicates."""
+        items: list[tuple[str, str]] = []
+        if self.picker is None:
+            items.append(("s", "sessions"))
+        items.append(("r", "history"))
+        menu_open = bool(self._menu_rows())
+        if not menu_open:
+            items.append(("m", self._leader_mode_label()))
+        items.append(("b", "bots"))
+        payload = self.hud.payload if self.hud is not None else None
+        if not menu_open and plan_state(payload) == "open" and self.panel_shown and not self.plan_room_collapsed:
+            items.append(("p", "expand plan" if self.plan_folded else "fold plan"))
+        items.append(("t", "effort"))
+        if self.viewing is None and (self._busy() or bool(self.composer.text)):
+            items.append(("c", "interrupt" if self._busy() else "clear"))
+        if not self.composer.text.strip():
+            if not self.composer.text and self._steer_keys_live() and self._queue_head_steers() and self.viewing is None:
+                items.append(("Enter", "steer queued"))
+        else:
+            seen = self.composer.shown()
+            if (
+                self.viewing is None
+                and not (self.tell_draft is not None and self.agent_steer is None and self.rewind is None)
+                and self._busy()
+                and bool(seen.strip())
+                and parse_slash(seen) is None
+                and not seen.startswith(SHELL_PREFIX)
+            ):
+                if not self.composer.images:
+                    enter_label = "steer"
+                elif self.sid and self.agent_steer is None and self.rewind is None and self.cut_in is None:
+                    enter_label = "send now"
+                else:
+                    enter_label = "send"
+            else:
+                enter_label = "send"
+            items.append(("Enter", enter_label))
+        items.append(("Esc", "cancel"))
+        return tuple(items)
+
+    def _leader_below_lines(self, cols: int) -> list[Line]:
+        """One armed-only Space follower row above the info line at 80+ columns."""
+        followers = self._leader_followers()
+        budget = max(cols - INFO_INSET - 5, 1)  # `SPC: ` is 5 cells
+        full_width = sum(cell_width(f"{k} {d}") for k, d in followers) + 3 * max(len(followers) - 1, 0)
+        shown: Sequence[tuple[str, str]]
+        omitted = 0
+        if full_width <= budget:
+            shown = followers
+        else:
+            esc = followers[-1]
+            head = followers[:-1]
+            chosen: list[tuple[str, str]] = [esc]
+            omitted = len(head)
+            for k in range(len(head), -1, -1):
+                cand = [*head[:k], esc]
+                rem = len(head) - k
+                suffix = f"+{rem} in Vim help" if rem else ""
+                width = sum(cell_width(f"{key} {desc}") for key, desc in cand) + 3 * max(len(cand) - 1, 0)
+                if suffix:
+                    width += 3 + cell_width(suffix)
+                if width <= budget:
+                    chosen = cand
+                    omitted = rem
+                    break
+            shown = chosen
+        spans: list[Span] = [Span(" " * INFO_INSET), Span("SPC:", self.theme.label), Span(" ")]
+        for index, (key, desc) in enumerate(shown):
+            if index:
+                spans.append(Span(" · ", self.theme.dim))
+            spans.append(Span(key, self.theme.user))
+            spans.append(Span(f" {desc}", self.theme.hint))
+        if omitted:
+            spans.append(Span(" · ", self.theme.dim))
+            spans.append(Span(f"+{omitted} in Vim help", self.theme.hint))
+        return [truncate_line(tuple(spans), cols)]
+
+    def _leader_inline_forms(self) -> tuple[str, ...]:
+        """Compact Space follower forms for narrow widths or tiny terminals, longest first."""
+        followers = self._leader_followers()
+        head = followers[:-1]
+        esc = followers[-1]
+        forms: list[str] = [" · ".join(f"{k} {d}" for k, d in followers)]
+        for k in range(len(head), 0, -1):
+            rem = len(head) - k
+            parts = [*(f"{key} {desc}" for key, desc in head[:k]), f"{esc[0]} {esc[1]}"]
+            if rem:
+                parts.append(f"+{rem} in Vim help")
+            forms.append(" · ".join(parts))
+        if head:
+            first_key, first_desc = head[0]
+            forms.append(f"{first_key} {first_desc} · {esc[0]} {esc[1]} · +{len(head) - 1}" if len(head) > 1
+                         else f"{first_key} {first_desc} · {esc[0]} {esc[1]}")
+            forms.append(f"{esc[0]} {esc[1]} · +{len(head)} in Vim help")
+            forms.append(f"{esc[0]} {esc[1]} · +{len(head)}")
+        forms.append(f"{esc[0]} {esc[1]}")
+        forms.append(f"+{len(followers)} in Vim help")
+        return tuple(dict.fromkeys(forms))
+
     def _search_open_key(self, event: Key | Paste) -> bool:
         """Ctrl+R opens the search over the composer's history in the slot; in vim mode's NORMAL it is the composer's
         redo."""
@@ -9057,9 +9188,11 @@ class App(ModesMixin, AgentViewMixin):
         return True
 
     def _keys(self, arg: str) -> None:
-        """The key list on the alternate screen; q or Esc leaves, f toggles overview/full."""
-        full = arg.strip().lower() in ("full", "all", "ref", "reference")
-        self._show_pager(KeysPager(self.size[0], self.theme, full=full))
+        """The key list on the alternate screen; q or Esc leaves, f toggles overview/full, v Vim help."""
+        word = arg.strip().lower()
+        vim = word in ("vim", "vi")
+        full = word in ("full", "all", "ref", "reference")
+        self._show_pager(KeysPager(self.size[0], self.theme, full=full, vim=vim))
 
     def _quit(self, arg: str) -> None:
         """Close the session first, so Hermes ends its runtime before the gateway reads end of input."""
@@ -11747,7 +11880,18 @@ class App(ModesMixin, AgentViewMixin):
             # The plan breathes: a blank row over it (where the tail does not end blank) and one between it and the rule.
             gaps=(self.panel_shown, self.panel_shown),
             gap_reserve=1 + int(rows >= TIP_MIN_ROWS),  # the working row and its tip, kept free as the turn ends
-            below=self.menu_under,  # read after `_slot_lines` made it
+            below=(
+                self._leader_below_lines(cols)
+                if (
+                    not self.menu_under
+                    and not self._menu_rows()
+                    and self._leader_armed()
+                    and cols >= 80
+                    and not is_tiny(rows, cols)
+                    and not self._composer_hidden()
+                )
+                else self.menu_under  # read after `_slot_lines` made it
+            ),
             agents=self._drawn("the agent view", lambda: self._agent_view(cols, rows), cols),
             tail_floor=self._working_rows(),
             known_slash=self.known_slash,
@@ -11920,6 +12064,25 @@ class App(ModesMixin, AgentViewMixin):
             or self.search is not None or self.launch_picker is not None
         )
 
+    _VIM_PENDING_MAX_CELLS = 8
+
+    def _vim_editing_label(self) -> str:
+        """Editing mode and bounded pending Vim grammar when the composer owns keys."""
+        owns = self._composer_open() or (
+            self.picker is not None and self.picker.waiting
+            and self.slot is None and self.search is None and self.rewind_picker is None
+            and self.model_picker is None and self.list_selected is None and self.tree_selected is None
+            and self.launch_picker is None
+        )
+        if not owns:
+            return ""
+        label = self.composer.vim_label
+        pending = self.composer.vim_pending
+        if not label or not pending or (label == VIM_REPLACE and pending == "r"):
+            return label
+        cue = pending if cell_width(pending) <= self._VIM_PENDING_MAX_CELLS else "…"
+        return f"{label}{LABEL_SEPARATOR}{cue}"
+
     def _info_line(self, cols: int) -> Line:
         """The info line, saying what the next key does when that is not the usual (a rewind, Esc's or Ctrl+C's second press).
 
@@ -11982,6 +12145,8 @@ class App(ModesMixin, AgentViewMixin):
                 say = proofread.HINT_CORRECT
             else:
                 say = proofread.HINT_REMOVE if spelling.word in self.proofread_words else proofread.HINT_ADD
+        if not say and self._leader_armed() and (cols < 80 or is_tiny(self.size[1], cols)):
+            say = self._leader_inline_forms()
         if not say and self._busy() and self._composer_open():
             say = self._busy_send_keys()
         badge = self._badge_forms()
@@ -11989,8 +12154,8 @@ class App(ModesMixin, AgentViewMixin):
         background = self._background_forms() if badge and not self._background_hidden() else ()
         # The count is sized on the whole line: the badge, the branch and the background-process row give way before
         # the count does (`info_line`).
-        # Vim mode's INSERT or NORMAL, while the main composer has the keys (a question's or a tell row's has none).
-        editing = self.composer.vim_label if self._composer_open() else ""
+        # Vim mode's INSERT or NORMAL (with bounded pending grammar), while the main composer owns keys.
+        editing = self._vim_editing_label()
         # While a yolo call is out, the mode Shift+Tab presses lead to, dimmed (`mode_label`); the shell's own label wins.
         mode = self._display_mode()
         pending = mode != MODE_SHELL and bool(self.mode_pending)

@@ -1078,6 +1078,15 @@ class Composer:
         return bool(self._count or self._operator or self._op_count or self._prefix or self._leader)
 
     @property
+    def vim_pending(self) -> str:
+        """Read-only recognized partial Vim grammar (e.g. '2di', 'f', 'g'); empty outside pending NORMAL/VISUAL."""
+        if not self.vim or self.masked or not self.normal:
+            return ""
+        if self._leader and not self.visual:
+            return ""
+        return self._count + self._operator + self._op_count + self._prefix
+
+    @property
     def visual(self) -> bool:
         return self.visual_anchor is not None
 

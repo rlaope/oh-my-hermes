@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI Vim mode shows what it is waiting for.** A half-typed command such as `2di` or `f` now shows on the status
+  line until it finishes or Esc drops it, and Space lists the keys that can follow it (in a narrow pane, the ones that
+  fit plus `+N in Vim help`). `/keys vim` opens a short Vim guide; `v` switches between it and the full key list
+  (#3440 by @DanRioDev).
 - **TUI and CLI: Shift+Tab no longer turns approvals off, and `/yolo on` asks first.** Shift+Tab now switches only
   between normal and plan mode; `/yolo on` opens a local confirmation with "Keep approvals on" selected, and a
   confirmation left open or queued is dropped when the session changes. The 80-column status line keeps the approval
