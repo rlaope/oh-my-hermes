@@ -1089,6 +1089,7 @@ def _term_folder(v) -> str:
 
 MEDIA_MAX = 25 * 1024 * 1024   # larger files come back as `too_big` and are never read
 MEDIA_SCAN = 50                # newest assistant rows naming the path that are checked line by line
+MEDIA_RECENT = 20000           # newest message rows looked at first (a file the bot just sent is there)
 MEDIA_READY_PREFIX = "OMHER_MEDIA_SERVED "  # stdout line the app reads: the only paths it may open
 _MEDIA_LINE = re.compile(r"^[ \t]*MEDIA:[ \t]*(.+?)[ \t]*$")
 _MEDIA_PATH = re.compile(r"^(?:/|~/|[A-Za-z]:[\\/])")
@@ -1132,20 +1133,25 @@ def media_named(profile_dir: Path, path: str) -> bool:
     db = profile_dir / "state.db"
     if not path or not db.is_file():
         return False
+    sql = ("SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id"
+           f" WHERE m.role = 'assistant' AND instr(m.content, ?) > 0 AND {_MEDIA_SESSIONS}{{recent}}"
+           " ORDER BY m.id DESC LIMIT ?")
+    args = (path, BOT_CHAT_TITLE, THREAD_PREFIX, "subagent", "oneshot", *sorted(LOCAL_SOURCES), "subagent", "oneshot")
+    hit = lambda rows: any(isinstance(c, str) and path in media_paths(c) for (c,) in rows)
     try:
         con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
         try:
-            rows = con.execute(
-                "SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id"
-                f" WHERE m.role = 'assistant' AND instr(m.content, ?) > 0 AND {_MEDIA_SESSIONS}"
-                " ORDER BY m.id DESC LIMIT ?",
-                (path, BOT_CHAT_TITLE, THREAD_PREFIX, "subagent", "oneshot", *sorted(LOCAL_SOURCES), "subagent",
-                 "oneshot", MEDIA_SCAN)).fetchall()
+            # the newest rows first: a rowid range, so a long history is not read for a file the bot just sent
+            # (a 1.5 GB state.db took ~110 ms per file, every tile, every time a chat opened); then the whole table
+            if hit(con.execute(sql.format(recent=" AND m.id > (SELECT MAX(id) FROM messages) - ?"),
+                               (*args, MEDIA_RECENT, MEDIA_SCAN)).fetchall()):
+                return True
+            rows = con.execute(sql.format(recent=""), (*args, MEDIA_SCAN)).fetchall()
         finally:
             con.close()
     except sqlite3.Error:
         return False
-    return any(isinstance(c, str) and path in media_paths(c) for (c,) in rows)
+    return hit(rows)
 
 
 def media_file(path: str) -> str | None:
