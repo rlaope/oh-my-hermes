@@ -778,7 +778,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
         real_dir = self.home.parent / "real-export"
         real_dir.mkdir()
         link_dir = self.home.parent / "link-export"
-        link_dir.symlink_to(real_dir)
+        link_dir.symlink_to(real_dir, target_is_directory=True)
         status, _out, err = run_cli(
             ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(link_dir)]
         )

@@ -1038,7 +1038,7 @@ def _write_bytes_no_symlink(dest: Path, data: bytes) -> None:
     if dest.exists() and dest.is_dir():
         raise OmhError(f"refusing to overwrite directory: {dest}")
     tmp_path = dest.parent / f".{dest.name}.omh-tmp-{os.getpid()}-{secrets.token_hex(6)}"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(str(tmp_path), flags, 0o644)
     replaced = False
     try:
