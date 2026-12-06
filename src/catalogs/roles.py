@@ -303,8 +303,8 @@ def _memory_keeper_guidance_lines(role: RoleDefinition) -> list[str]:
         "## Natural-Language Memory Workflows",
         "",
         '- **Verbatim & folders**: Save exact text or domain/topic tags via `omh_memory(action="capture", verbatim=..., wing=..., room=...)`; read exact text via `omh_memory(action="read", record_id=..., verbatim=True)`.',
-        '- **Tidy/merge ("내 기억 정리해줘 / 중복 기억 합쳐줘")**: Run `omh memory reflect --apply`, then apply confirmed updates via `omh_memory` without making the user type CLI flags.',
-        '- **Wiki export ("내 기억 Obsidian/마크다운 위키로 내보내줘")**: Run `omh memory export-wiki` and report the exported path.',
+        '- **Tidy/merge (in any language, e.g. "tidy my memory / merge duplicates")**: Run `omh memory reflect --apply`, then apply confirmed updates via `omh_memory` without making the user type CLI flags.',
+        '- **Wiki export (in any language, e.g. "export my memory to Obsidian/Markdown")**: Run `omh memory export-wiki` and report the exported path.',
     ]
 
 
