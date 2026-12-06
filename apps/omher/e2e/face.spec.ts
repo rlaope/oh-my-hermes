@@ -193,7 +193,7 @@ test.skip("a SESSIONS chat keeps the agent's mark in the face column the same wa
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", session, ...extra });
 
   await emit(ev("status", { text: STATUS }));
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS);
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS_TEXT);
   await emit(ev("tool.start", { tool_id: "fs1", name: "terminal", detail: "ls /home/you/work/api" }));
   await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toContainText("ls /home/you/work/api");
   await emit(ev("tool.end", { tool_id: "fs1", name: "terminal", ok: true }));
@@ -242,7 +242,7 @@ test.describe("screenshots", () => {
       await expect(tl.getByTestId("typing")).toBeVisible();
       await shot("1-typing");
       await emit({ event: "status", bot: "kami", text: STATUS });
-      await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS);
+      await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS_TEXT);
       await shot("2-status");
       await emit(
         { event: "tool.start", bot: "kami", tool_id: "fx1", name: "terminal", detail: "grep 502 gateway.log" },
