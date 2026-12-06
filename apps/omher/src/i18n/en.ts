@@ -1828,7 +1828,7 @@ export const en = {
   "act.errorDropped": "Its text is no longer kept: a chat keeps it for its newest {n} failed steps only.",
   "act.raw": "Raw",
   "act.rawTitle": "Show the text as it came, escape codes included",
-  "act.worked0": "Worked for {t}",
+  "act.skills": "Skills: {s}",
   "act.worked1": "Worked for {t} · 1 step",
   "act.worked": "Worked for {t} · {n} steps",
   "act.stopped": "Stopped after {t}",

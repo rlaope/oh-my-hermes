@@ -1,11 +1,13 @@
 // The one activity line per turn (design rule 6). Tool/skill calls never get their own timeline rows:
-// while the turn runs, this line's text slides up in place; when it ends it collapses to
-// "Worked for 2m 41s · 6 steps" ("· 2 of 6 steps failed" when some failed) and a click opens the steps: runs of one
-// tool as one row each (groups.ts), a failed step with its reason's first line and whether the turn carried on.
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+// while the turn runs, the line says only "Working · 7m 12s" (the bot face's ring is the one moving mark; the step
+// being run and the skills used show on hover or focus); when it ends it collapses to "Worked for 2m 41s · 6 steps"
+// ("· 2 of 6 steps failed" when some failed) and a click opens the steps: runs of one tool as one row each
+// (groups.ts), a failed step with its reason's first line and whether the turn carried on. A finished turn that ran
+// no step draws no line.
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SlotProps } from "../../features";
 import { activityText, askOpen, ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, useStore, WORKING, type Step, type Turn } from "../../state/store";
-import { ChevronRight, OmhBookIcon, Spinner } from "../../ui";
+import { ChevronRight, OmhBookIcon } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
@@ -45,15 +47,6 @@ interface Label {
 /** A placeholder status word the store keeps in English, said in the current language. */
 const shownLabel = (l: Label): Label => (l.verb === WORKING ? { ...l, verb: tr("act.working") } : l.verb === THINKING ? { ...l, verb: tr("row.thinking") } : l);
 
-const labelText = (l: Label) => {
-  if (l.code) return `${l.verb} ${l.code}`;
-  return parseOmhRecallStatus(l.verb)?.text ?? l.verb;
-};
-
-/** How much of a command the live line shows: a glance, not the whole line across the chat (full text on hover). */
-const CODE_MAX = 24;
-const clipCode = (l: Label): Label => (l.code && l.code.length > CODE_MAX ? { ...l, code: `${l.code.slice(0, CODE_MAX - 1).trimEnd()}…` } : l);
-
 function LabelView({ label }: { label: Label }) {
   const recall = !label.code ? parseOmhRecallStatus(label.verb) : null;
   if (recall) {
@@ -74,29 +67,6 @@ function LabelView({ label }: { label: Label }) {
         </>
       )}
     </>
-  );
-}
-
-/** Old text moves up and fades, new text comes from below (220 ms; none under reduced motion). */
-function Ticker({ label }: { label: Label }) {
-  const text = labelText(label);
-  const [cur, setCur] = useState({ label, text, k: 0 });
-  const [prev, setPrev] = useState<{ label: Label; k: number } | null>(null);
-  if (text !== cur.text) {
-    setPrev({ label: cur.label, k: cur.k });
-    setCur({ label, text, k: cur.k + 1 });
-  }
-  return (
-    <span className="act-tick">
-      {prev && (
-        <span key={`p${prev.k}`} className="act-tick-t out" aria-hidden onAnimationEnd={() => setPrev(null)}>
-          <LabelView label={prev.label} />
-        </span>
-      )}
-      <span key={`c${cur.k}`} className={`act-tick-t${cur.k > 0 ? " in" : ""}`} data-testid="activity-text">
-        <LabelView label={cur.label} />
-      </span>
-    </span>
   );
 }
 
@@ -397,59 +367,76 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
 
   const failed = failedSteps(t.steps);
   const warn = state === "done" && failed > 0;
+  // the skills the turn used: never chips on the line, only where a hover shows them
+  const skills = t.skills.map((s) => `/${s}`).join(" ");
+  // while it runs the line says only that the bot works (or what it waits on) and for how long; what it does now is
+  // the hover/focus tip the line's button points at
+  const tipId = useId();
+  const word = waits && (t.status === tr("live.waitApproval") || t.status === tr("live.waitAnswer")) ? t.status : tr("ui.working");
+  // a finished turn that ran no step has no line (the Timeline drops its row unless thinking shows under it)
+  const bare = state === "done" && n === 0;
   let summary: ReactNode = "";
   if (warn) summary = tx("act.workedFailed", { t: total, fail: <span className="act-fail-n">{tr("act.nFailed", { k: failed, n })}</span> });
-  else if (state === "done") summary = n === 0 ? tr("act.worked0", { t: total }) : n === 1 ? tr("act.worked1", { t: total }) : tr("act.worked", { t: total, n });
+  else if (state === "done") summary = n === 1 ? tr("act.worked1", { t: total }) : tr("act.worked", { t: total, n });
   else if (state === "interrupted") summary = tr("act.stopped", { t: total });
   else if (state === "ended") summary = tr("act.ended", { t: total });
   else if (state === "error") summary = `${tr("act.failedAfter", { t: total })}${t.error ? ` · ${t.error}` : ""}`;
 
   return (
     <div className={`act${open ? " open" : ""}`} data-testid="activity" data-state={state} data-failed={failed || undefined}>
-      <button
-        type="button"
-        className="act-h"
-        data-testid="activity-toggle"
-        aria-expanded={canOpen ? open : undefined}
-        disabled={!canOpen}
-        onClick={() => setOpen((o) => !o)}
-      >
-        {waits ? (
-          <span className="act-ic waiting" data-testid="activity-waiting" aria-hidden />
-        ) : state === "live" ? (
-          <Spinner size={11} label={tr("ui.working")} />
-        ) : (
-          <span className={`act-ic ${warn ? "warn" : state}`} data-testid="activity-icon" aria-hidden>
-            {warn || state === "error" ? "!" : state === "done" ? "✓" : "■"}
+      {!bare && (
+        <button
+          type="button"
+          className="act-h"
+          data-testid="activity-toggle"
+          aria-expanded={canOpen ? open : undefined}
+          aria-describedby={live ? tipId : undefined}
+          title={!live && skills ? tr("act.skills", { s: skills }) : undefined}
+          disabled={!canOpen}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {waits ? (
+            <span className="act-ic waiting" data-testid="activity-waiting" aria-hidden />
+          ) : live ? null : (
+            <span className={`act-ic ${warn ? "warn" : state}`} data-testid="activity-icon" aria-hidden>
+              {warn || state === "error" ? "!" : state === "done" ? "✓" : "■"}
+            </span>
+          )}
+          {live ? (
+            <span className="act-live" data-testid="activity-text">
+              {word}
+            </span>
+          ) : (
+            <span className={`act-sum${state === "error" ? " wrap" : ""}`} data-testid="activity-text">
+              {summary}
+            </span>
+          )}
+          {live && (
+            <span className="act-el" data-testid="activity-elapsed">
+              {shownTime}
+            </span>
+          )}
+          {canOpen && (
+            <span className="act-chev" aria-hidden>
+              <ChevronRight size={10} />
+            </span>
+          )}
+        </button>
+      )}
+      {/* what the bot does now and the skills it used: shown while the face's ring or the line is hovered, or the
+          line has focus (activity.css, chat.css) */}
+      {live && (
+        <span className="act-now" id={tipId} role="tooltip" data-testid="activity-now">
+          <span className="act-now-t" data-testid="activity-now-text">
+            <LabelView label={shownLabel(liveLabel(t))} />
           </span>
-        )}
-        {live ? (
-          <span className="act-live" title={labelText(shownLabel(liveLabel(t)))}>
-            <Ticker label={clipCode(shownLabel(liveLabel(t)))} />
-          </span>
-        ) : (
-          <span className={`act-sum${state === "error" ? " wrap" : ""}`} data-testid="activity-text">
-            {summary}
-          </span>
-        )}
-        {live && (
-          <span className="act-el" data-testid="activity-elapsed">
-            {shownTime}
-          </span>
-        )}
-        {/* the skills the turn used: quiet outlined chips, kept on the finished line too; the colour and motion are the
-            spinner's and the running step's */}
-        {t.skills.map((s) => (
-          <span key={s} className="act-skill" data-testid="activity-skill">
-            /{s}
-          </span>
-        ))}
-        {canOpen && (
-          <span className="act-chev" aria-hidden>
-            <ChevronRight size={10} />
-          </span>
-        )}
-      </button>
+          {skills && (
+            <span className="act-now-sk" data-testid="activity-now-skills">
+              {skills}
+            </span>
+          )}
+        </span>
+      )}
       {t.thinking && <ThinkingText text={t.thinking} />}
       {t.fanouts?.map((f) => (
         <FanoutCard key={f.key} fan={f} live={live || now - f.updatedAt < FANOUT_QUIET_MS} bot={bot} />

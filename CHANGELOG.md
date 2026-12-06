@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: the running activity line says only "Working · 7m 12s", with one moving mark.** The line lost its own
+  spinner beside the bot face's ring, its skill chips (which shrank to `/oh- /or /or` on the capped line) and the step
+  sentence. The step being run and the skills used now show in a small tip above the line while the face's ring or
+  the line is hovered or focused; a click still opens the steps, and a finished turn still reads "Worked for 2m ·
+  6 steps" (its skills in the line's hover title). A turn that ran no tool leaves no "Worked for <1s" line at all.
+  The ring turns in omher's running violet, the sidebar's `--term-run`, instead of the pink-coral accent, and the
+  tip neither slides nor fades under reduced motion (`apps/omher/src/chat/activity/Activity.slot.tsx`,
+  `apps/omher/src/chat/activity/activity.css`, `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/ui/ui.css`,
+  `apps/omher/src/i18n`).
 - **Qwen4-35B-A3B is onboarded, and local model ids reach their family and contract.** Alibaba released the open
   Qwen4-35B-A3B on 2026-12-04. `qwen4-35b-a3b` now has an exact contract read from docs.qwencloud.com and the Hugging
   Face card: 1M context, hybrid thinking on by default, and the card's `off` / `low` / `high` / `xhigh` ladder with

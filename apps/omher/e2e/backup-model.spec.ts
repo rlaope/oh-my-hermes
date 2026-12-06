@@ -200,7 +200,8 @@ test("a switch to the backup model during a turn leaves a notice row in that cha
   // the passing status line still says it while the turn runs
   await expect(page.getByTestId("activity").last()).toContainText("Model fallback");
   await mock("mock.emit", { events: [ev("status", { text: "Retrying (2/3)" }), ev("turn.end", { outcome: "done" })] });
-  await expect(page.getByTestId("activity").last()).toHaveAttribute("data-state", "done");
+  // the turn ran no tool: once it ends it leaves no line, and the notice row stays
+  await expect(page.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
   await expect(notice).toHaveCount(1);
   await shot(page, "backup-notice.png");
 
