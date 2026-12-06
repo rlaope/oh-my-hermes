@@ -95,6 +95,15 @@ All notable changes will be documented here.
   `apps/omher/src/sidebar/autoSplit.ts`, `apps/omher/src/elsewhere/Details.slot.tsx`,
   `apps/omher/src/settings/Settings.slot.tsx`, `apps/omher/src/sessions/SessionsSection.tsx`,
   `apps/omher/src/sessions/sessions.css`, `apps/omher/e2e/boot-render.spec.ts`)
+- **Skill bodies state shared rules once, in a rail, instead of in every body.** The generated Runtime Evidence
+  tail no longer repeats a second `skill-common-rail.md` pointer; the Workflow Lane line already names the rail.
+  The 34 operator-surface skills built by `_feature_surface_skill` (connector, gateway, browser, command, files,
+  memory, observability, readiness) replace their three shared quality-bar lines with one pointer to the new
+  family rail `omh-routing/references/skill-rail-operator-surface.md` (1,044 bytes). Each body keeps its own
+  boundary, handoff policy, safety rules, When to Use, Do Not Use and extra bar lines, and the definitions,
+  capability rows and portable projection are unchanged. Measured with tiktoken o200k over `skills/*/SKILL.md`
+  on base 46ffba7f03 and HEAD: 296,724 -> 289,260 tokens (-7,464, -2.5%), and lines of 60+ chars repeated across
+  skills of the same category 44,828 -> 39,826 excess tokens. (`src/skills/render.py`, `src/skills/catalog_types.py`)
 
 ## 5.0.3 - 2026-12-04
 
