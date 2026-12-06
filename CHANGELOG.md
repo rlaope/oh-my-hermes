@@ -6,8 +6,9 @@ All notable changes will be documented here.
 
 - **TUI: delete a session blocked by a lost turn without opening it.** If `/sessions` cannot delete the
   highlighted session because a lost turn holds its queue, a third Ctrl+D confirms discarding that turn
-  and the queued inputs counted on the row. Ordinary deletion still takes two presses, and the current
-  session cannot be deleted from the picker.
+  and the queued inputs counted on the row. Ordinary deletion still takes two presses, any other key (Esc and
+  Enter included) only takes the offer back, and the current session cannot be deleted from the picker.
+  (#3411 by @TyphooN-)
 
 - **TUI: resuming a session restores saved DAG snapshots inline.** On main-session resume, switch, or rewind, a
   bounded background reader checks local DAG records and Hermes `state.db` lineage for structured run-changing

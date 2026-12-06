@@ -9,7 +9,7 @@ from _tui_lines import line_text
 from test_tui_modes import SID, answer, make_app, notices, type_text
 from omh.tui.app import App
 from omh.tui.gateway import Event
-from omh.tui.keys import CHAR, DOWN, ENTER, Key, UP
+from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, Key, UP
 from omh.tui.session_picker import SessionPicker, SessionRow
 from omh.tui.theme import DEFAULT_THEME
 
@@ -279,6 +279,28 @@ class PendingQueueTests(unittest.TestCase):
                 self.assertEqual(self.client.calls, [ordinary])
                 self.app._on_input(CTRL_D)
                 self.assertEqual(self.client.calls, [ordinary, ordinary])
+
+    def test_esc_or_enter_on_the_discard_offer_only_takes_it_back(self) -> None:
+        # The offer is a confirmation like the first Ctrl+D: Esc must not close the picker and Enter must not
+        # switch into the session the person was deleting; either key only takes the offer back.
+        for key in (Key(ESCAPE), Key(ENTER)):
+            with self.subTest(key=key.name):
+                self.app, self.client = make_app()
+                self.resume()
+                row = SessionRow("stored-paused", "Paused session", "", 1, 5, profile="night")
+                picker = self.app.picker = SessionPicker([row], current=SID, profiles=("night",))
+                self.app._on_input(CTRL_D)
+                self.app._on_input(CTRL_D)
+                ordinary = ("session.delete", {"session_id": row.id})
+                answer(self.app, self.client, error={"code": 4001, "message": "unknown_execution", "data": {
+                    "reason": "unknown_execution",
+                    "lost_turn": {"session_id": row.id, "admission_id": "lost", "execution_generation": 7},
+                }})
+                self.app._on_input(key)
+                self.assertIs(self.app.picker, picker)
+                self.assertEqual(self.client.calls, [ordinary])
+                self.app._on_input(CTRL_D)
+                self.assertEqual(self.client.calls, [ordinary], "a later Ctrl+D starts over at the first press")
 
     def test_delete_refusal_without_a_lost_admission_still_points_to_queue_recovery(self) -> None:
         self.resume()

@@ -597,9 +597,10 @@ class SessionPicker:
         if not deleting:
             self.awaiting_discard = ""
         discard, self.discard = self.discard, None
-        if discard is not None and deleting:
+        if discard is not None:  # as a first Ctrl+D: any other key takes the offer back and does nothing more
             row = self.selected()
-            if row is not None and row.id == discard.session_id and not row.read_only and not self._current(row):
+            if (deleting and row is not None and row.id == discard.session_id and not row.read_only
+                    and not self._current(row)):
                 return discard
             return None
         if self.renaming:
