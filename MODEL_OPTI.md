@@ -61,10 +61,10 @@ identical prompt. Nothing else about the pipeline changes per model.
 | `kimi` | `kimi-` | `kimi-k3`, `kimi-k3-ultrafast`, `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`, `moonshotai/kimi-k3.1-pro` |
 | `glm` | `glm-` | `glm-5.3`, `glm-5.3-flash`, `glm-5.2-ultrafast` |
 | `grok` | `grok-` | `grok-build-0.1` |
-| `qwen` | `qwen-`, aliases `qwen3-`, `qwen3.`, `qwen4-`, and `qwen4.` | `qwen3-coder`, `qwen/qwen3.8-flash`, `qwen4-max`, `qwen/qwen4-max`, `qwen4-max-preview` |
+| `qwen` | `qwen-`, aliases `qwen3-`, `qwen3.`, `qwen4-`, and `qwen4.`; Ollama `qwen3:<tag>` / `qwen4:<tag>` | `qwen3-coder`, `qwen/qwen3.8-flash`, `qwen4-max`, `qwen/qwen4-max`, `qwen4-max-preview`, `qwen4-35b-a3b`, `qwen4:35b-a3b`, `qwen3:8b` |
 | `deepseek` | `deepseek-` | `deepseek-v4.1-flash`, `deepseek-flash` (the first-party pointer), `deepseek/deepseek-v4.1-flash` |
 | `mistral` | `mistral-` | Mistral Large / Medium ids |
-| `llama` | `llama-` | open-weights Llama ids, any serving host |
+| `llama` | `llama-`; Ollama `llama3:<tag>`, `llama3.1`-`llama3.3:<tag>`, `llama4:<tag>` | open-weights Llama ids, any serving host, `llama3.3:70b` |
 | `codestral` | `codestral-` | Codestral coding ids |
 | `solar` | `solar-` | Upstage Solar Pro ids |
 | `minimax` | `minimax-` | `MiniMax-M3`, `MiniMax-M2.7` (recognized, uncalibrated — see the coverage matrix) |
@@ -1842,6 +1842,15 @@ effort, in both lanes, the shared final order included.
   DashScope `preserve_thinking` list stops at qwen3.8 and its context table
   reads the id through the 131,072-token `qwen` catch-all. Ollama publishes
   the model under `qwen4:*` tags (contract `surface_notes.ollama`).
+- **Local spellings:** ollama.com/library/qwen4/tags (read 2026-12-06)
+  lists `qwen4:latest` and `qwen4:35b-a3b` (one digest), `-q4_K_M`,
+  `-bf16`, `-gguf-bf16`, `-mlx-bf16`, and `-nvfp4`; no `qwen4:35b` tag.
+  Those tags and the MLX / GGUF / FP8 / BF16 packaging shapes are written
+  out in `QWEN4_35B_A3B_LOCAL_SPELLINGS` as declared projections at a
+  `local` service tier: they reach this contract and override, but never
+  the QwenCloud list price, so a local run reports only what Hermes
+  recorded. There is no suffix stripper; an unlisted quant, `qwen4:35b`,
+  and `qwen4-35b-a3bx` keep the family block (or `unknown`).
 - **Model trait:** hybrid thinking on by default, so the family block's
   non-thinking rule contradicts the served contract; earlier thinking stays
   in the reasoning channel. Observed (heise.de, labeled reported, not
