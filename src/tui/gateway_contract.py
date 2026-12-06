@@ -48,7 +48,8 @@ DRIFT_ERROR_CODES = frozenset({PARAM_REJECTED, METHOD_NOT_FOUND})
 # reads a picker row Hermes lists as not resumable (another runtime holds it open): a Hermes without it says so in a
 # notice, and no stock Hermes lists such a row. The two queue controls only act on a pending row Hermes showed.
 OPTIONAL_METHODS = frozenset({
-    "commands.catalog", "config.get", "image.render", "model.options", "prompt.cancel", "prompt.resolve_unknown",
+    "commands.catalog", "config.get", "image.render", "model.disconnect", "model.options", "model.save_key",
+    "prompt.cancel", "prompt.resolve_unknown",
     "session.active_list", "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
 })
 
@@ -99,6 +100,11 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # as `config.set model`. Asked without a session, the answer's `model` and `provider` are the profile's
     # configured default.
     "model.options": frozenset({"session_id", "refresh", "include_unconfigured"}),
+    # Inline provider key setup and disconnect inside `/model` (`ModelSaveKeyParams` / `ModelDisconnectParams`
+    # in `tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py`). Optional so older Hermes builds
+    # return METHOD_NOT_FOUND cleanly on the picker's notice bar without ending the session.
+    "model.save_key": frozenset({"slug", "api_key", "session_id"}),
+    "model.disconnect": frozenset({"slug", "session_id"}),
     # Read-only: the last 16 KB of one child's live transcript, for the agent log view. See `call_problem`.
     "subagent.tail": frozenset({"session_id", "subagent_id"}),
     # The two actions on one subagent, each on the person's keypress in the agent list
@@ -525,6 +531,20 @@ def call_problem(method: str, params: dict[str, object]) -> str:
     if method == "shell.exec":
         command = params.get("command")
         return "" if isinstance(command, str) and command.strip() else "shell.exec needs the command the person typed"
+    if method == "model.save_key":
+        slug, api_key = params.get("slug"), params.get("api_key")
+        if not (isinstance(slug, str) and slug.strip() and isinstance(api_key, str) and api_key.strip()):
+            return "model.save_key needs a nonempty slug and api_key"
+        if "session_id" in params and not (isinstance(params["session_id"], str) and params["session_id"].strip()):
+            return "model.save_key session_id must be a nonempty string when sent"
+        return ""
+    if method == "model.disconnect":
+        slug = params.get("slug")
+        if not (isinstance(slug, str) and slug.strip()):
+            return "model.disconnect needs a nonempty slug"
+        if "session_id" in params and not (isinstance(params["session_id"], str) and params["session_id"].strip()):
+            return "model.disconnect session_id must be a nonempty string when sent"
+        return ""
     if method in ("subagent.tail", "subagent.interrupt", "subagent.steer"):
         needed = ("session_id", "subagent_id", "text") if method == "subagent.steer" else ("session_id", "subagent_id")
         missing = [key for key in needed if not (isinstance(params.get(key), str) and params[key].strip())]
