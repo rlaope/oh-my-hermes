@@ -185,6 +185,43 @@ def hermes_skill_search_roots() -> list[tuple[int, Path]] | None:
     return None
 
 
+# Hermes binds the agent running the current turn here for the whole turn
+# (`agent/turn_facade.py` wraps `run_conversation` in `bind_subagent_parent`),
+# so a hook running inside that turn can read the tools it sends the model.
+HERMES_TURN_AGENT_MODULE = "agent.subagent_lifecycle"
+HERMES_TURN_AGENT_READER = "get_active_subagent_parent"
+SKILL_LOAD_TOOL = "skill_view"
+
+
+def hermes_session_tool_names(passed: object = None) -> frozenset[str] | None:
+    """The tool names this turn's agent sends the model; `None` when they cannot be read.
+
+    A Hermes that passes `tool_names` to `pre_llm_call` is read first. Otherwise
+    the agent bound to the running turn is read from Hermes' own module, which
+    is already loaded, so nothing is imported. Outside Hermes, with no agent
+    bound, or when the reader raises (this runs inside `pre_llm_call`), the
+    answer is `None` and the caller keeps what it rendered before this check.
+    """
+    if isinstance(passed, (list, tuple, set, frozenset)):
+        return frozenset(str(name) for name in passed)
+    module = sys.modules.get(HERMES_TURN_AGENT_MODULE)
+    reader = getattr(module, HERMES_TURN_AGENT_READER, None)
+    if not callable(reader):
+        return None
+    try:
+        agent = reader()
+        names = getattr(agent, "valid_tool_names", None) if agent is not None else None
+        return frozenset(str(name) for name in names) if names is not None else None
+    # A dead weakref, a non-iterable attribute, or a reader that fails its own lookup.
+    except (AttributeError, LookupError, ReferenceError, RuntimeError, TypeError):
+        return None
+
+
+def session_can_load_skills(tool_names: frozenset[str] | None) -> bool:
+    """False only when the session's tools are known and `skill_view` is not one of them."""
+    return tool_names is None or SKILL_LOAD_TOOL in tool_names
+
+
 def _root_signature(tier: int, root: Path) -> tuple[object, ...]:
     try:
         stat = root.stat()
@@ -275,17 +312,22 @@ __all__ = [
     "HERMES_EXTERNAL_DIRS_READER",
     "HERMES_SEARCH_ROOTS_READER",
     "HERMES_SKILL_UTILS_MODULE",
+    "HERMES_TURN_AGENT_MODULE",
+    "HERMES_TURN_AGENT_READER",
     "MANIFEST_NAME",
+    "SKILL_LOAD_TOOL",
     "TIER_CREATE_DIR",
     "TIER_EXTERNAL",
     "TIER_LOCAL",
     "TIER_PROJECT",
     "hermes_loadable_skill_names",
+    "hermes_session_tool_names",
     "hermes_skill_search_roots",
     "installed_skill_labels",
     "installed_skill_names",
     "reset_installed_skill_cache",
     "routable_skill_names",
+    "session_can_load_skills",
     "skill_label_copies",
     "skill_not_installed",
 ]
