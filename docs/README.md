@@ -172,6 +172,7 @@ findable only by knowing its filename.
 | What the omher desktop app and its bridge send, write, and may import | [omher Boundary](OMHER-BOUNDARY.md) |
 | Full text of every scoped exception to core OMH's no-network rule (summarized in `AGENTS.md`) | [Implementation Boundaries](IMPLEMENTATION-BOUNDARIES.md) |
 | Long form of the engineering pitfalls `CLAUDE.md` lists one line each | [Engineering Pitfalls](ENGINEERING-PITFALLS.md) |
+| Repo-wide CI invariants, bundle/SQLite/Desktop rules, and fast pre-push contract gate for multi-session agents | [Multi-Session Agent Contributor Invariants](AGENT-INVARIANTS.md) |
 | What fix commits that replaced another pull request's recent lines taught, and which of it became a review rule | [Lessons from re-fixed commits](LESSONS.md) |
 
 ## Documentation Checks

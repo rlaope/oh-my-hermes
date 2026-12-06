@@ -311,7 +311,7 @@ Hermes Agent는 이미 루프를 돌립니다. OMH는 그 루프에 무엇을 �
 | 🖥️ **네이티브 TUI 표면** | OMH HUD(카테고리·턴·비용·캐시가 붙은 실시간 행), 프롬프트 위 phase todo, `parallel shot ×N`, full-row diff 밴드, 직접 고르는 테마를 `omh`가 여는 OMH TUI에서 보여주며 Hermes를 패치하지 않습니다. |
 | ⚡ **관측 가능한 병렬 작업** | 독립적인 작업을 파일 소유권이 겹치지 않는 fanout unit으로 나누고, provider 부하에 따른 admission control, 타입이 있는 결과 sidecar, 돌아온 결과를 읽는 verification gate를 붙입니다. |
 | 💸 **가격이 붙은 비용 텔레메트리** | 모든 HUD 행과 run summary에 토큰 수와 달러 금액을 표시합니다. 출처를 밝힌 요금표로 계산하고, 계산할 수 없는 run은 `$0`이 아니라 `unknown`으로 읽힙니다. |
-| 🧠 **장기 프로젝트 메모리** | Hermes가 로드하는 파일 기반 memory provider, admission·retention 정책, 리뷰어가 승인하는 쓰기, freshness와 budget이 있는 recall pack을 제공합니다. Hermes 자체 메모리는 건드리지 않습니다. |
+| ◫ **장기 프로젝트 메모리** | 정규 JSON 저장소에 증분 SQLite FTS5/하이브리드 사이드카, 온디맨드 원문 drawer(`wing`/`room` 계층 및 Obsidian 위키 내보내기), 이시점(bitemporal) 엔티티 그래프, 리뷰어 승인 기반 admission·retention 정책, 그리고 Cursor·Claude Code·Codex·Hermes 간 MCP 공유 메모리를 제공합니다. Hermes 자체 메모리는 건드리지 않습니다([프로젝트 메모리](docs/MEMORY.md)). |
 | 🔎 **구조적 코드 검색** | 측정 기반 `ast-grep` 플레이북(28개 언어, grep 폴백)과 저장소 전체 아키텍처 그림을 그리는 `omh codegraph uml`을 executor가 코드를 읽는 지점에 주입합니다. `omh codegraph tests --changed`는 변경이 닿는 테스트를 알려줍니다([codegraph 명령](docs/CODEGRAPH.md)). |
 | 🛡️ **직접 쓰는 가드레일** | 규칙을 어긴 tool call을 사용자의 규칙 텍스트로 차단하는 toolcall rules, stub과 skip된 테스트를 증거로 인정하지 않는 completion-integrity gate, 위험한 작업을 위한 approval tier를 제공합니다. |
 | ♾️ **울트라 워크플로 엔진** | 병렬 전달 lane, ledger와 실제 완료 gate로 도는 측정 루프, 엔진 실행 전의 decision-frontier 인터뷰를 제공합니다. 목록은 위 울트라 스킬 섹션에 있습니다. |
