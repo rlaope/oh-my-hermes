@@ -516,3 +516,9 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Validate and report planned wiki pages without writing to disk.",
     )
     export_wiki.set_defaults(func=memory.cmd_memory_export_wiki)
+
+    reindex = memory_sub.add_parser(
+        "reindex",
+        help="Rebuild the disposable SQLite sidecar index (FTS5 + file cache) from canonical JSON files.",
+    )
+    reindex.set_defaults(func=memory.cmd_memory_reindex)

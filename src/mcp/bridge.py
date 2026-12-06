@@ -4,6 +4,7 @@ import json
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, TextIO
 
 from ..coding.worktree_creator import WORKTREE_CLAIM_BOUNDARY, list_worktree_records
@@ -17,6 +18,40 @@ from ..plugin_bundle.omh.capability_off import disabled_skill_families
 from ..plugin_bundle.omh.delegation_graph import DAG_ACTIVE_STATES, dag_graph_name
 from ..plugin_bundle.omh.delegation_ledger import read_ledger
 from ..plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from ..plugin_bundle.omh.memory_admission import (
+    ALLOWED_SCOPE_KINDS,
+    MODEL_CAPTURE_SOURCE,
+    PROJECT_MEMORY_RECORD_TYPES,
+    capture_project_memory_candidate as _capture_memory_candidate,
+)
+from ..plugin_bundle.omh.memory_blocks import read_memory_blocks, select_memory_blocks
+from ..plugin_bundle.omh.memory_governance import contains_credential_like_material
+from ..plugin_bundle.omh.memory_origin import origin_session_id, resolve_origin
+from ..plugin_bundle.omh.memory_principals import principal_recall_decision
+from ..plugin_bundle.omh.memory_recall_settings import configured_recall_mode
+from ..plugin_bundle.omh.memory_recall_support import (
+    _record_staleness,
+    _retention_class,
+    normalize_memory_subject,
+    point_in_time_cue,
+    record_attention_tier,
+    record_subject,
+)
+from ..plugin_bundle.omh.memory_records import (
+    prefetch_required_scope_kinds,
+    prefetch_scope_allowlist,
+)
+from ..plugin_bundle.omh.memory_store_io import (
+    _SAFE_REF,
+    assert_under_memory_root,
+    memory_record_path,
+    read_json_object_result,
+    validate_project_memory_record,
+)
+from ..plugin_bundle.omh.project_identity import (
+    ProjectIdentityResolution,
+    resolve_project_identity,
+)
 from ..probe import probe_capabilities
 from ..routing.chat import recommend_route_summary
 from ..routing.recommend import recommend_skills
@@ -24,6 +59,13 @@ from ..routing.route_plan import build_workflow_route_plan, public_workflow_iden
 from ..runtime.artifacts import list_runs, read_state_result, show_run, update_state
 from ..skills.catalog_types import omh_skill_display_name
 from ..version import __version__
+from ..workflows.memory import (
+    _evaluate_memory_artifact,
+    _project_memory_review_resolver,
+    _read_project_memory_records,
+    build_project_memory_recall_pack,
+    build_project_memory_status,
+)
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MCP_BRIDGE_SCHEMA_VERSION = "omh_mcp_bridge/v1"
@@ -53,10 +95,35 @@ _MCP_HOST_CONFIG_RECIPE_ALIASES = {
 
 MCP_BRIDGE_CLAIM_BOUNDARY = (
     "The OMH MCP bridge exposes allowlisted local status, recommendation, probe, DAG planning, "
-    "DAG status, worktree listing, and local evidence summary tools only. "
-    "It is read-only planning and local-state inspection — not arbitrary shell access, connector execution, "
-    "coding dispatch, implementation, verification, review, CI, merge, or proof that a specific Hermes host loaded the bridge."
+    "DAG status, worktree listing, local evidence summary, and governed OMH long-term memory tools only. "
+    "Memory recall, read, and status are read-only and memory capture routes strictly through OMH admission and safety gates — "
+    "not arbitrary shell access, connector execution, coding dispatch, implementation, verification, "
+    "review, CI, merge, or proof that a specific Hermes host loaded the bridge."
 )
+
+MEMORY_RECALL_CLAIM_BOUNDARY = (
+    "OMH memory recall is read-only selection over locally stored OMH memory records only. "
+    "It is prepared context, not proof of execution, verification, review, CI, merge, or Hermes internal-memory use."
+)
+
+MEMORY_READ_CLAIM_BOUNDARY = (
+    "OMH memory read inspects locally stored approved OMH records, revision history, and replay-eligible blocks only. "
+    "Ineligible block values are withheld; reads never mutate memory or prove execution, review, CI, or merge."
+)
+
+MEMORY_STATUS_CLAIM_BOUNDARY = (
+    "OMH memory status reflects local OMH memory store metadata, policy, and counts only. "
+    "It is not execution, verification, review, CI, merge, or Hermes internal-memory evidence."
+)
+
+MEMORY_CAPTURE_CLAIM_BOUNDARY = (
+    "OMH memory capture routes strictly through OMH admission, policy, duplicate, and safety gates into OMH's local store only. "
+    "Blocked or review-held captures never enter approved recall, and Hermes internal memory files are never modified."
+)
+
+_MEMORY_RECALL_QUERY_MAX_CHARS = 500
+_MEMORY_CAPTURE_SUMMARY_MAX_CHARS = 500
+_MEMORY_CAPTURE_MAX_TAGS = 8
 
 DAG_PLAN_CLAIM_BOUNDARY = (
     "This multi-lane DAG plan is routing and planning guidance only — no lanes were dispatched, executed, "
@@ -213,6 +280,88 @@ def mcp_tool_definitions() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
             "outputSchema": _tool_result_schema("omh_evidence_summary_result/v1"),
+        },
+        {
+            "name": "omh_memory_recall",
+            "title": "OMH Memory Recall",
+            "description": "Search approved OMH long-term memory records read-only using the canonical OMH recall pipeline.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "default": ""},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20,
+                        "default": 6,
+                    },
+                    "scope": {"type": "string"},
+                    "query_intent": {
+                        "type": "string",
+                        "enum": ["general", "temporal"],
+                    },
+                    "include_archived": {"type": "boolean", "default": False},
+                    "repo_root": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_memory_recall_result/v1"),
+        },
+        {
+            "name": "omh_memory_read",
+            "title": "OMH Memory Read",
+            "description": "Read an approved OMH memory record by ID (with optional revision history) or list/read OMH memory blocks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "record_id": {"type": "string"},
+                    "block_label": {"type": "string"},
+                    "include_history": {"type": "boolean", "default": False},
+                    "repo_root": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_memory_read_result/v1"),
+        },
+        {
+            "name": "omh_memory_status",
+            "title": "OMH Memory Status",
+            "description": "Return OMH long-term memory store health, counts, admission policy mode, and recall settings.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo_root": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_memory_status_result/v1"),
+        },
+        {
+            "name": "omh_memory_capture",
+            "title": "OMH Memory Capture",
+            "description": "Capture a fact, decision, episode, lesson, or procedure through OMH's governed memory admission pipeline.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "summary": {"type": "string", "minLength": 1},
+                    "record_type": {
+                        "type": "string",
+                        "enum": ["fact", "decision", "episode", "lesson", "procedure"],
+                        "default": "fact",
+                    },
+                    "scope": {"type": "string", "default": "project"},
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "subject": {"type": "string"},
+                    "replaces": {"type": "string"},
+                    "repo_root": {"type": "string"},
+                },
+                "required": ["summary"],
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_memory_capture_result/v1"),
         },
     ]
 
@@ -538,8 +687,8 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
                 "serverInfo": {"name": "omh", "version": __version__},
                 "instructions": (
                     "Use OMH tools for local status, workflow recommendation, capability probes, read-only DAG planning, "
-                    "local DAG status, worktree observation, and local evidence summaries only. "
-                    "Do not treat bridge output as execution, review, CI, or merge evidence."
+                    "local DAG status, worktree observation, local evidence summaries, and governed OMH long-term memory "
+                    "recall/read/status/capture only. Do not treat bridge output as execution, review, CI, or merge evidence."
                 ),
             },
         )
@@ -635,6 +784,14 @@ def _validate_tool_arguments(tool_def: dict[str, Any], raw_arguments: Any) -> di
             if not isinstance(value, bool):
                 raise ValueError(f"{name}.{key} must be a boolean")
             validated[key] = value
+        elif expected_type == "array":
+            if not isinstance(value, list):
+                raise ValueError(f"{name}.{key} must be an array")
+            item_spec = spec.get("items")
+            if isinstance(item_spec, dict) and item_spec.get("type") == "string":
+                if not all(isinstance(item, str) for item in value):
+                    raise ValueError(f"{name}.{key} items must be strings")
+            validated[key] = value
         else:
             validated[key] = value
     return validated
@@ -717,6 +874,56 @@ def _call_tool(paths: OmhPaths, name: str, raw_arguments: Any) -> dict[str, Any]
             "omh_evidence_summary_result/v1",
             "omh_evidence_summary",
             _build_evidence_summary_payload(paths, limit=limit),
+        )
+    if name == "omh_memory_recall":
+        return _tool_result(
+            "omh_memory_recall_result/v1",
+            "omh_memory_recall",
+            _build_memory_recall_payload(
+                paths,
+                query=str(arguments.get("query") or ""),
+                limit=int(arguments["limit"]),
+                scope=arguments.get("scope"),
+                query_intent=arguments.get("query_intent"),
+                include_archived=bool(arguments["include_archived"]),
+                repo_root=arguments.get("repo_root"),
+            ),
+        )
+    if name == "omh_memory_read":
+        return _tool_result(
+            "omh_memory_read_result/v1",
+            "omh_memory_read",
+            _build_memory_read_payload(
+                paths,
+                record_id=arguments.get("record_id"),
+                block_label=arguments.get("block_label"),
+                include_history=bool(arguments["include_history"]),
+                repo_root=arguments.get("repo_root"),
+            ),
+        )
+    if name == "omh_memory_status":
+        return _tool_result(
+            "omh_memory_status_result/v1",
+            "omh_memory_status",
+            _build_memory_status_payload(
+                paths,
+                repo_root=arguments.get("repo_root"),
+            ),
+        )
+    if name == "omh_memory_capture":
+        return _tool_result(
+            "omh_memory_capture_result/v1",
+            "omh_memory_capture",
+            _build_memory_capture_payload(
+                paths,
+                summary=str(arguments["summary"]),
+                record_type=str(arguments["record_type"]),
+                scope=str(arguments["scope"]),
+                tags=arguments.get("tags"),
+                subject=arguments.get("subject"),
+                replaces=arguments.get("replaces"),
+                repo_root=arguments.get("repo_root"),
+            ),
         )
     raise ValueError(f"Unknown tool: {name}")
 
@@ -1263,6 +1470,710 @@ def _build_evidence_summary_payload(paths: OmhPaths, *, limit: int) -> dict[str,
         "errors": errors,
         "claim_boundary": EVIDENCE_SUMMARY_CLAIM_BOUNDARY,
     }
+
+
+def _resolve_memory_repo_root(
+    repo_root: str | None,
+) -> tuple[Path | None, ProjectIdentityResolution | None]:
+    if repo_root is None:
+        return None, None
+    cleaned = str(repo_root).strip()
+    if not cleaned:
+        return None, None
+    if "\x00" in cleaned:
+        raise ValueError("repo_root must not contain NUL characters")
+    if contains_credential_like_material(cleaned):
+        raise ValueError("credential-like repo_root is not allowed")
+    try:
+        repo_path = Path(cleaned).expanduser().resolve()
+        is_dir = repo_path.is_dir()
+    except OSError as exc:
+        raise ValueError("invalid repo_root") from exc
+    if not is_dir:
+        raise ValueError("repo_root must be an existing directory")
+    return repo_path, resolve_project_identity(repo_path)
+
+
+def _mcp_memory_scope_allowlist(
+    repo_identity: ProjectIdentityResolution | None,
+) -> tuple[list[dict[str, str]], tuple[str, ...]]:
+    """Fail-closed explicit scope allowlist for MCP memory operations.
+
+    When `repo_root` resolves a project identity, allow that project and
+    `user-global`. Otherwise allow `user-global` only -- never a wildcard.
+    """
+    identity = (
+        repo_identity.identity
+        if repo_identity is not None and repo_identity.state == "resolved" and repo_identity.identity
+        else ""
+    )
+    return (
+        list(prefetch_scope_allowlist(project_identity=identity)),
+        prefetch_required_scope_kinds(identity),
+    )
+
+
+def _resolve_memory_scope_arg(
+    paths: OmhPaths,
+    scope: str,
+    repo_path: Path | None,
+    repo_identity: ProjectIdentityResolution | None,
+    *,
+    allow_fallback_parent_identity: bool = False,
+) -> tuple[str, str]:
+    cleaned = str(scope or "").strip()
+    if not cleaned:
+        raise ValueError("scope must be non-empty")
+    if "\x00" in cleaned:
+        raise ValueError("scope must not contain NUL characters")
+    if contains_credential_like_material(cleaned):
+        raise ValueError("credential-like scope is not allowed")
+    lowered = cleaned.lower()
+    if lowered in {"user-global", "user"}:
+        return "user-global", "default"
+    if lowered == "project":
+        resolution = (
+            repo_identity
+            if repo_path is not None
+            else (resolve_project_identity(paths.omh_home.parent) if allow_fallback_parent_identity else None)
+        )
+        if resolution is None or resolution.state != "resolved" or not resolution.identity:
+            raise ValueError(
+                "project scope could not be resolved; pass repo_root for an identified repository or use scope='user-global'"
+            )
+        return "project", resolution.identity
+    if ":" in cleaned:
+        kind_raw, ref_raw = cleaned.split(":", 1)
+        kind = kind_raw.strip().lower()
+        ref = ref_raw.strip()
+        if kind not in ALLOWED_SCOPE_KINDS or not ref:
+            raise ValueError(
+                f"scope must be 'project', 'user-global', or '<kind>:<ref>' with kind in {', '.join(ALLOWED_SCOPE_KINDS)}"
+            )
+        return kind, ref
+    raise ValueError("scope must be 'project', 'user-global', 'user', or '<kind>:<ref>'")
+
+
+def _is_credential_ref(value: str) -> bool:
+    return contains_credential_like_material(value) or contains_credential_like_material(value.replace("_", " "))
+
+
+def _safe_memory_record_path(paths: OmhPaths, record_id: str) -> Path:
+    try:
+        record_path = memory_record_path(paths.omh_home, record_id)
+        assert_under_memory_root(paths.omh_home, record_path)
+    except (ValueError, OSError) as exc:
+        raise ValueError("invalid memory path") from exc
+    return record_path
+
+
+def _record_in_mcp_lens(record: dict[str, Any], allowed_scopes: list[dict[str, str]]) -> bool:
+    if not principal_recall_decision(record, None, shared_surface=False)["allowed"]:
+        return False
+    scope = record.get("scope")
+    return isinstance(scope, dict) and scope in allowed_scopes
+
+
+def _record_origin(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any] | None:
+    session_id = origin_session_id(str(record.get("source_ref", "") or ""))
+    if not session_id:
+        return None
+    captured_at = str(record.get("created_at", "") or record.get("approved_at", "") or "")
+    return resolve_origin(paths.hermes_home, session_id, captured_at)
+
+
+def _public_block_replay(evaluation: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "eligible": bool(evaluation.get("eligible")),
+        "reason_code": str(evaluation.get("reason_code", "ineligible")),
+        "admission_state": evaluation.get("admission_state"),
+        "source_class": evaluation.get("source_class"),
+        "retention_class": evaluation.get("retention_class"),
+    }
+
+
+def _count_safe_json_files(directory: Path) -> int:
+    if not directory.exists() or directory.is_symlink() or not directory.is_dir():
+        return 0
+    try:
+        return sum(
+            1
+            for entry in directory.iterdir()
+            if entry.is_file() and entry.suffix == ".json" and not entry.is_symlink()
+        )
+    except OSError:
+        return 0
+
+
+def _read_record_history(
+    paths: OmhPaths,
+    record_id: str,
+    *,
+    allowed_scopes: list[dict[str, str]],
+    allow_summaries: bool,
+) -> list[dict[str, Any]]:
+    history_dir = paths.memory_dir / "history"
+    if not history_dir.exists() or history_dir.is_symlink() or not history_dir.is_dir():
+        return []
+    entries: list[dict[str, Any]] = []
+    prefix = f"{record_id}.r"
+    try:
+        candidates = sorted(
+            (entry for entry in history_dir.iterdir() if entry.is_file() and entry.suffix == ".json" and not entry.is_symlink()),
+            key=lambda p: p.name,
+        )
+    except OSError:
+        return []
+    for path in candidates:
+        try:
+            assert_under_memory_root(paths.omh_home, path)
+        except (ValueError, OSError):
+            continue
+        data, error = read_json_object_result(path)
+        if error or not isinstance(data, dict):
+            continue
+        if not _record_in_mcp_lens(data, allowed_scopes):
+            continue
+        hist_record_id = str(data.get("record_id", "") or "")
+        superseded_by = data.get("superseded_by")
+        superseded_target = (
+            str(superseded_by.get("id", "") or "")
+            if isinstance(superseded_by, dict)
+            else str(superseded_by or "")
+        )
+        if path.name.startswith(prefix) or hist_record_id == record_id or superseded_target == record_id:
+            admission = data.get("admission") if isinstance(data.get("admission"), dict) else {}
+            safety = data.get("safety") if isinstance(data.get("safety"), dict) else {}
+            hist_safe = (
+                allow_summaries
+                and admission.get("state") in {"approved_manual", "approved_auto_safe"}
+                and str(safety.get("status", "safe") or "safe") == "safe"
+                and not validate_project_memory_record(data)
+            )
+            entry: dict[str, Any] = {
+                "record_id": hist_record_id,
+                "revision": int(data.get("revision", 0) or 0),
+                "record_type": str(data.get("record_type", "") or ""),
+                "approved_at": str(data.get("approved_at", "") or ""),
+                "updated_at": str(data.get("updated_at", "") or ""),
+                "superseded_by": superseded_by if isinstance(superseded_by, (dict, str)) else None,
+                "history_file": path.name,
+            }
+            if hist_safe:
+                entry["summary"] = str(data.get("summary", "") or "")
+            else:
+                entry["summary_withheld"] = True
+            entries.append(entry)
+    entries.sort(key=lambda item: (int(item["revision"]), str(item["updated_at"]), str(item["record_id"]), str(item["history_file"])))
+    return entries
+
+
+def _build_memory_recall_payload(
+    paths: OmhPaths,
+    *,
+    query: str,
+    limit: int,
+    scope: str | None,
+    query_intent: str | None,
+    include_archived: bool,
+    repo_root: str | None,
+) -> dict[str, Any]:
+    cleaned_query = " ".join(str(query or "").split())
+    if "\x00" in cleaned_query:
+        raise ValueError("omh_memory_recall.query must not contain NUL characters")
+    if len(cleaned_query) > _MEMORY_RECALL_QUERY_MAX_CHARS:
+        raise ValueError(f"omh_memory_recall.query must be at most {_MEMORY_RECALL_QUERY_MAX_CHARS} characters")
+    clamped_limit = max(1, min(20, int(limit)))
+    repo_path, repo_identity = _resolve_memory_repo_root(repo_root)
+
+    if query_intent is None:
+        mapped_intent: str | None = None
+    elif query_intent == "general":
+        mapped_intent = "default"
+    elif query_intent == "temporal":
+        mapped_intent = "temporal"
+    else:
+        raise ValueError("omh_memory_recall.query_intent must be one of: general, temporal")
+
+    if configured_recall_mode(paths.hermes_home) == "off":
+        return {
+            "enabled": False,
+            "reason": "recall_disabled",
+            "query_intent": mapped_intent or "default",
+            "limit": clamped_limit,
+            "include_archived": bool(include_archived),
+            "record_count": 0,
+            "items": [],
+            "freshness_warnings": [],
+            "attention": {},
+            "claim_boundary": MEMORY_RECALL_CLAIM_BOUNDARY,
+        }
+
+    base_allowed, base_required = _mcp_memory_scope_allowlist(repo_identity)
+    allowed_scopes = base_allowed
+    required_scope_kinds = base_required
+    if scope is not None and str(scope).strip():
+        scope_kind, scope_ref = _resolve_memory_scope_arg(paths, scope, repo_path, repo_identity)
+        requested = {"kind": scope_kind, "ref": scope_ref}
+        if requested not in base_allowed:
+            raise ValueError("requested scope is outside the resolved allowlist")
+        allowed_scopes = [requested]
+        required_scope_kinds = (scope_kind,)
+
+    pack = build_project_memory_recall_pack(
+        paths,
+        cleaned_query,
+        executor_target="mcp",
+        limit=clamped_limit,
+        include_archived=bool(include_archived),
+        query_intent=mapped_intent,
+        allowed_scopes=allowed_scopes,
+        required_scope_kinds=required_scope_kinds,
+        inspection=False,
+        principal_context=None,
+        shared_surface=False,
+    )
+
+    records_by_id = {
+        str(record.get("record_id", "")): record
+        for record in _read_project_memory_records(paths)
+        if isinstance(record, dict) and record.get("record_id")
+    }
+    items: list[dict[str, Any]] = []
+    for raw_item in pack.get("included_records", []) or ():
+        if not isinstance(raw_item, dict):
+            continue
+        record_id = str(raw_item.get("record_id", ""))
+        staleness = raw_item.get("staleness") if isinstance(raw_item.get("staleness"), dict) else {}
+        item: dict[str, Any] = {
+            "record_id": record_id,
+            "record_type": str(raw_item.get("record_type", "")),
+            "summary": str(raw_item.get("summary", "")),
+            "tags": list(raw_item.get("tags") or []),
+            "scope": dict(raw_item.get("scope") or {}),
+            "freshness": {
+                "state": str(staleness.get("state", "unknown") or "unknown"),
+                "reason": str(staleness.get("reason", "") or ""),
+                "approved_at": str(raw_item.get("approved_at", "") or ""),
+                "review_due_at": str(staleness.get("review_due_at", "") or ""),
+                "expires_at": str(staleness.get("expires_at", "") or ""),
+                "attention_tier": str(raw_item.get("attention_tier", "active") or "active"),
+                "eligibility_reason": str(raw_item.get("eligibility_reason", "") or ""),
+            },
+            "score": int(raw_item.get("score", 0) or 0),
+        }
+        if isinstance(raw_item.get("ranking"), dict):
+            item["ranking"] = dict(raw_item["ranking"])
+        if raw_item.get("subject"):
+            item["subject"] = str(raw_item["subject"])
+        if raw_item.get("resolution_marker"):
+            item["resolution_marker"] = str(raw_item["resolution_marker"])
+        source_record = records_by_id.get(record_id)
+        if source_record is not None:
+            origin = _record_origin(paths, source_record)
+            if origin is not None:
+                item["origin"] = origin
+        items.append(item)
+
+    return {
+        "enabled": bool(pack.get("enabled", False)),
+        "query_intent": str(pack.get("query_intent", "default") or "default"),
+        "limit": clamped_limit,
+        "include_archived": bool(include_archived),
+        "record_count": len(items),
+        "items": items,
+        "freshness_warnings": list(pack.get("freshness_warnings") or []),
+        "attention": dict(pack.get("attention") or {}),
+        "claim_boundary": MEMORY_RECALL_CLAIM_BOUNDARY,
+    }
+
+
+def _build_memory_read_payload(
+    paths: OmhPaths,
+    *,
+    record_id: str | None,
+    block_label: str | None,
+    include_history: bool,
+    repo_root: str | None,
+) -> dict[str, Any]:
+    _repo_path, repo_identity = _resolve_memory_repo_root(repo_root)
+    allowed_scopes, _required = _mcp_memory_scope_allowlist(repo_identity)
+    cleaned_record_id = str(record_id or "").strip()
+    cleaned_block_label = str(block_label or "").strip()
+    if cleaned_record_id and cleaned_block_label:
+        raise ValueError("omh_memory_read accepts either record_id or block_label, not both")
+
+    if cleaned_record_id:
+        if _is_credential_ref(cleaned_record_id) or not _SAFE_REF.fullmatch(cleaned_record_id):
+            raise ValueError("invalid record_id")
+        record_path = _safe_memory_record_path(paths, cleaned_record_id)
+        if record_path.is_symlink() or not record_path.is_file():
+            history = (
+                _read_record_history(paths, cleaned_record_id, allowed_scopes=allowed_scopes, allow_summaries=True)
+                if include_history
+                else None
+            )
+            payload: dict[str, Any] = {
+                "mode": "record",
+                "found": False,
+                "record_id": cleaned_record_id,
+                "reason": "record_not_found",
+                "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+            }
+            if history is not None:
+                payload["history"] = history
+                payload["history_count"] = len(history)
+            return payload
+
+        record, error = read_json_object_result(record_path)
+        if (
+            error
+            or not isinstance(record, dict)
+            or str(record.get("record_id", "")) != cleaned_record_id
+            or validate_project_memory_record(record)
+        ):
+            payload = {
+                "mode": "record",
+                "found": False,
+                "record_id": cleaned_record_id,
+                "reason": "record_unreadable",
+                "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+            }
+            if include_history:
+                payload["history"] = []
+                payload["history_count"] = 0
+            return payload
+
+        if not _record_in_mcp_lens(record, allowed_scopes):
+            payload = {
+                "mode": "record",
+                "found": False,
+                "record_id": cleaned_record_id,
+                "reason": "record_not_in_scope",
+                "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+            }
+            if include_history:
+                payload["history"] = []
+                payload["history_count"] = 0
+            return payload
+
+        now = datetime.now(timezone.utc)
+        evaluation = _evaluate_memory_artifact(
+            record,
+            paths=paths,
+            now=now,
+            review_resolver=_project_memory_review_resolver(paths),
+        )
+        eligible = bool(evaluation.get("eligible", False))
+        staleness = _record_staleness(record, now=now)
+        history = (
+            _read_record_history(paths, cleaned_record_id, allowed_scopes=allowed_scopes, allow_summaries=eligible)
+            if include_history
+            else None
+        )
+        eligibility_info = {
+            "eligible": eligible,
+            "reason_code": str(evaluation.get("reason_code", "unknown")),
+            "admission_mode": str(evaluation.get("admission_mode", "")),
+            "source_class": str(evaluation.get("source_class", "")),
+            "retention_class": str(evaluation.get("retention_class", "")),
+        }
+        record_view: dict[str, Any] = {
+            "record_id": cleaned_record_id,
+            "record_type": str(record.get("record_type", "")),
+            "revision": int(record.get("revision", 0) or 0),
+            "scope": dict(record.get("scope") or {}) if isinstance(record.get("scope"), dict) else {},
+            "attention_tier": record_attention_tier(record),
+            "approved_at": str(record.get("approved_at", "")),
+            "created_at": str(record.get("created_at", "")),
+            "updated_at": str(record.get("updated_at", "")),
+            "retention": dict(record.get("retention") or {}) if isinstance(record.get("retention"), dict) else {},
+            "freshness": staleness,
+            "eligibility": eligibility_info,
+        }
+        if eligible:
+            record_view["summary"] = str(record.get("summary", ""))
+            record_view["tags"] = list(record.get("tags") or [])
+            record_view["source"] = str(record.get("source", ""))
+            record_view["derived_from"] = list(record.get("derived_from") or [])
+            if subject := record_subject(record):
+                record_view["subject"] = subject
+            origin = _record_origin(paths, record)
+            if origin is not None:
+                record_view["origin"] = origin
+        else:
+            record_view["summary_withheld"] = True
+        payload = {
+            "mode": "record",
+            "found": True,
+            "eligible": eligible,
+            "record_id": cleaned_record_id,
+            "record": record_view,
+            "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+        }
+        if history is not None:
+            payload["history"] = history
+            payload["history_count"] = len(history)
+        return payload
+
+    blocks = read_memory_blocks(paths.omh_home)
+    selection = select_memory_blocks(blocks, omh_home=paths.omh_home)
+
+    if cleaned_block_label:
+        if "\x00" in cleaned_block_label or _is_credential_ref(cleaned_block_label):
+            raise ValueError("invalid block_label")
+        for block in blocks:
+            if block.label != cleaned_block_label:
+                continue
+            replay = _public_block_replay(selection.evaluations[block.block_id])
+            if not replay["eligible"]:
+                return {
+                    "mode": "block",
+                    "found": True,
+                    "label": block.label,
+                    "eligible": False,
+                    "block": block.to_summary(),
+                    "replay": replay,
+                    "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+                }
+            return {
+                "mode": "block",
+                "found": True,
+                "label": block.label,
+                "eligible": True,
+                "block": block.to_dict(),
+                "replay": replay,
+                "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+            }
+        return {
+            "mode": "block",
+            "found": False,
+            "label": cleaned_block_label,
+            "reason": "unknown_label",
+            "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+        }
+
+    rows: list[dict[str, Any]] = []
+    for block in blocks:
+        row = block.to_summary()
+        row["replay"] = _public_block_replay(selection.evaluations[block.block_id])
+        rows.append(row)
+    return {
+        "mode": "blocks",
+        "block_count": len(rows),
+        "blocks": rows,
+        "claim_boundary": MEMORY_READ_CLAIM_BOUNDARY,
+    }
+
+
+def _build_memory_status_payload(
+    paths: OmhPaths,
+    *,
+    repo_root: str | None,
+) -> dict[str, Any]:
+    _repo_path, repo_identity = _resolve_memory_repo_root(repo_root)
+    status = build_project_memory_status(paths)
+    policy = status.get("policy") if isinstance(status.get("policy"), dict) else {}
+    raw_counts = dict(status.get("counts") or {}) if isinstance(status.get("counts"), dict) else {}
+    blocks = read_memory_blocks(paths.omh_home)
+    system_blocks = sum(1 for block in blocks if block.tier == "system")
+    reference_blocks = sum(1 for block in blocks if block.tier == "reference")
+    records = _read_project_memory_records(paths)
+    archived_tier = sum(1 for record in records if record_attention_tier(record) == "archive")
+    retired_archive = _count_safe_json_files(paths.memory_dir / "archive")
+    history_revisions = _count_safe_json_files(paths.memory_dir / "history")
+
+    counts = {
+        **raw_counts,
+        "blocks": len(blocks),
+        "system_blocks": system_blocks,
+        "reference_blocks": reference_blocks,
+        "archived": archived_tier + retired_archive,
+        "archived_tier": archived_tier,
+        "retired_archive": retired_archive,
+        "history_revisions": history_revisions,
+    }
+    unreadable_count = int(counts.get("unreadable_records", 0) or 0)
+    if unreadable_count > 0:
+        health = "degraded"
+    elif not bool(policy.get("capture_enabled", True)) and not bool(policy.get("recall_enabled", True)):
+        health = "disabled"
+    else:
+        health = "healthy"
+
+    payload: dict[str, Any] = {
+        "health": health,
+        "admission_mode": str(policy.get("mode", "") or ""),
+        "policy": policy,
+        "counts": counts,
+        "recall_settings": dict(status.get("recall_settings") or {}),
+        "store": dict(status.get("store") or {}),
+        "unreadable_records": list(status.get("unreadable_records") or []),
+        "claim_boundary": MEMORY_STATUS_CLAIM_BOUNDARY,
+    }
+    if repo_identity is not None:
+        payload["project_identity"] = {
+            "state": repo_identity.state,
+            "identity": repo_identity.identity,
+            "evidence": repo_identity.evidence,
+        }
+    return payload
+
+
+def _build_memory_capture_payload(
+    paths: OmhPaths,
+    *,
+    summary: str,
+    record_type: str,
+    scope: str,
+    tags: list[str] | None,
+    subject: str | None,
+    replaces: str | None,
+    repo_root: str | None,
+) -> dict[str, Any]:
+    cleaned_summary = " ".join(str(summary or "").split())
+    if not cleaned_summary:
+        raise ValueError("omh_memory_capture.summary is required")
+    if "\x00" in cleaned_summary:
+        raise ValueError("omh_memory_capture.summary must not contain NUL characters")
+    if len(cleaned_summary) > _MEMORY_CAPTURE_SUMMARY_MAX_CHARS:
+        raise ValueError(
+            f"omh_memory_capture.summary must be at most {_MEMORY_CAPTURE_SUMMARY_MAX_CHARS} characters"
+        )
+
+    cleaned_type = str(record_type or "fact").strip().lower()
+    if cleaned_type not in PROJECT_MEMORY_RECORD_TYPES:
+        raise ValueError(f"omh_memory_capture.record_type must be one of: {', '.join(PROJECT_MEMORY_RECORD_TYPES)}")
+
+    cleaned_tags = list(tags) if tags is not None else []
+    if len(cleaned_tags) > _MEMORY_CAPTURE_MAX_TAGS:
+        raise ValueError(f"omh_memory_capture.tags must have at most {_MEMORY_CAPTURE_MAX_TAGS} items")
+    if any("\x00" in tag for tag in cleaned_tags):
+        raise ValueError("omh_memory_capture.tags must not contain NUL characters")
+
+    normalized_subject = normalize_memory_subject(subject)
+    repo_path, repo_identity = _resolve_memory_repo_root(repo_root)
+    base_allowed, _required = _mcp_memory_scope_allowlist(repo_identity)
+    scope_kind, scope_ref = _resolve_memory_scope_arg(paths, scope, repo_path, repo_identity)
+    resolved_scope = {"kind": scope_kind, "ref": scope_ref}
+    if resolved_scope not in base_allowed:
+        raise ValueError("requested capture scope is outside the resolved allowlist")
+
+    cleaned_replaces = str(replaces or "").strip()
+    derived_from: list[str] = []
+    correction_of = ""
+    correction_revision: int | None = None
+    retention_class = "durable"
+
+    if cleaned_replaces:
+        if _is_credential_ref(cleaned_replaces) or not _SAFE_REF.fullmatch(cleaned_replaces):
+            raise ValueError("invalid replaces reference")
+        target_path = _safe_memory_record_path(paths, cleaned_replaces)
+        if target_path.is_symlink() or not target_path.is_file():
+            raise ValueError("replaces record not found")
+        loaded, error = read_json_object_result(target_path)
+        if (
+            error
+            or not isinstance(loaded, dict)
+            or str(loaded.get("record_id", "")) != cleaned_replaces
+            or validate_project_memory_record(loaded)
+        ):
+            raise ValueError("replaces record is unreadable")
+        if loaded.get("superseded_by"):
+            raise ValueError("replaces record is already superseded")
+        if not principal_recall_decision(loaded, None, shared_surface=False)["allowed"]:
+            raise ValueError("replaces target is outside caller principal scope")
+        if loaded.get("scope") != resolved_scope:
+            raise ValueError("replaces target scope does not match capture scope")
+        derived_from = [cleaned_replaces]
+        correction_of = cleaned_replaces
+        raw_rev = loaded.get("revision")
+        correction_revision = int(raw_rev) if isinstance(raw_rev, int) and not isinstance(raw_rev, bool) and raw_rev >= 1 else 1
+        retention_class = _retention_class(loaded) or "durable"
+        if not normalized_subject:
+            normalized_subject = record_subject(loaded)
+
+    result = _capture_memory_candidate(
+        paths.omh_home,
+        cleaned_summary,
+        record_type=cleaned_type,
+        scope_kind=scope_kind,
+        scope_ref=scope_ref,
+        source=MODEL_CAPTURE_SOURCE,
+        source_ref="mcp:omh_memory_capture",
+        tags=cleaned_tags,
+        retention_class=retention_class,
+        derived_from=derived_from,
+        on_duplicate="skip",
+        correction_of=correction_of,
+        correction_revision=correction_revision,
+        subject=normalized_subject,
+    )
+
+    policy = result.get("policy") if isinstance(result.get("policy"), dict) else {}
+    candidate = result.get("candidate") if isinstance(result.get("candidate"), dict) else {}
+    record = result.get("record") if isinstance(result.get("record"), dict) else {}
+    safety = (
+        candidate.get("safety")
+        if isinstance(candidate.get("safety"), dict)
+        else (result.get("safety") if isinstance(result.get("safety"), dict) else {})
+    )
+    safety_status = str(safety.get("status", "safe") or "safe")
+    captured = bool(result.get("captured", False))
+    auto_approved = bool(result.get("auto_approved", False))
+    reason = str(result.get("reason", "") or "")
+    review_reason = str(result.get("review_reason", "") or "")
+    supersession = result.get("supersession") if isinstance(result.get("supersession"), dict) else {}
+
+    if not captured:
+        if reason == "duplicate":
+            capture_status = "already_remembered"
+        elif safety_status == "blocked" or reason == "unsafe_project_memory_metadata":
+            capture_status = "blocked"
+        else:
+            capture_status = "refused"
+    elif safety_status == "blocked":
+        capture_status = "blocked"
+    elif auto_approved:
+        capture_status = "corrected" if supersession.get("state") == "superseded" else "remembered"
+    else:
+        capture_status = "pending_review"
+
+    record_id = (
+        str(record.get("record_id", "") or "")
+        or str(result.get("duplicate_of", "") or "")
+        or None
+    )
+    candidate_id = str(candidate.get("candidate_id", "") or "") or None
+    payload: dict[str, Any] = {
+        "capture_status": capture_status,
+        "captured": captured,
+        "auto_approved": auto_approved,
+        "admission_mode": str(policy.get("mode", "") or ""),
+        "safety_status": safety_status,
+        "record_id": record_id,
+        "candidate_id": candidate_id,
+        "claim_boundary": MEMORY_CAPTURE_CLAIM_BOUNDARY,
+    }
+    if reason:
+        payload["reason"] = reason
+    if review_reason:
+        payload["review_reason"] = review_reason
+    if result.get("duplicate_of"):
+        payload["duplicate_of"] = str(result["duplicate_of"])
+    if result.get("instruction_cue"):
+        payload["instruction_cue"] = str(result["instruction_cue"])
+    if supersession.get("state") == "superseded" and supersession.get("record_id"):
+        payload["superseded_record_id"] = str(supersession["record_id"])
+    if auto_approved and record_id and point_in_time_cue(cleaned_summary, cleaned_type):
+        payload["point_in_time"] = {
+            "record_id": record_id,
+            "next_action": (
+                f"When this state changes, call omh_memory_capture with replaces='{record_id}' "
+                "so the old snapshot moves to history."
+            ),
+        }
+    return payload
 
 
 def _tool_result(result_schema_version: str, tool: str, payload: dict[str, Any]) -> dict[str, Any]:

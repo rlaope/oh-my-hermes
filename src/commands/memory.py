@@ -1262,6 +1262,21 @@ def _required_positive_int(value: int | None, flag: str) -> int:
     return result
 
 
+def cmd_memory_reindex(args: argparse.Namespace) -> int:
+    """Rebuild the derived SQLite sidecar index from canonical JSON files."""
+    from ..workflows.memory_index import rebuild_memory_sqlite_index
+
+    try:
+        payload = rebuild_memory_sqlite_index(
+            _paths(args),
+            include_embeddings=bool(getattr(args, "embeddings", False)),
+        )
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0
+
+
 def _add_memory_commands(sub) -> None:
     from .memory_parser import add_memory_commands
 

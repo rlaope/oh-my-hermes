@@ -244,21 +244,14 @@ REMEMBER_TOOL_SCHEMA = {
 OMH_MEMORY_SCHEMA = {
     "name": "omh_memory",
     "description": (
-        "Read and add to OMH's durable memory. Call action='capture' yourself, without asking, when "
-        "the user states something worth knowing in a later session: a lasting preference, a decision, "
-        "a fact about their setup or project, or a lesson learned. One fact per call, as one or two "
-        "sentences with absolute dates (never 'yesterday' or 'next week'). Never capture secrets, raw "
-        "logs, transcripts, or task progress. Safe captures are remembered at once; the result's status "
-        "says remembered, already_remembered, pending_review, or refused. Call 'status' first only when "
-        "unsure what is already held. 'status' compares Hermes' built-in memory (MEMORY.md, USER.md) "
-        "with OMH's approved records; 'blocks' lists blocks with admission and replay state; 'read' "
-        "returns a replay-eligible block's value; 'consolidation' reads the latest reminder without "
-        "evaluating it; with resolve='nothing_needed' it closes a brief that needed no change. 'demote' copies one Hermes entry (entry_sha256) into OMH; only if status is "
-        "demoted or already_covered, remove it with Hermes' memory tool per remove_from_hermes. Hermes "
-        "entries are otherwise only counted and hashed. 'recall' searches OMH records. With a record_id: "
-        "'confirm' one that proved true or useful, 'correct' it (summary), 'retire' it (reason) when it no "
-        "longer holds. After capture, demote, correct or retire, tell the user in one short line; "
-        "display_line is suggested wording."
+        "Read/write OMH durable memory. Call action='capture' without asking for a lasting preference, decision, "
+        "setup/project fact, or lesson (1-2 sentences, absolute dates; never secrets, raw logs, transcripts, or "
+        "task progress). Safe captures save immediately. 'status' compares Hermes memory (MEMORY.md, USER.md) "
+        "with OMH records; 'blocks' lists blocks; 'read' returns a block (label) or record+drawer (record_id, "
+        "verbatim=true); 'consolidation' reads latest reminder (resolve='nothing_needed' closes it); 'demote' "
+        "copies a Hermes entry (entry_sha256) into OMH; 'recall' searches records (optional wing/room). With "
+        "record_id: 'confirm', 'correct' (summary), 'retire' (reason). Report writes in one short line "
+        "(display_line)."
     ),
     "parameters": {
         "type": "object",
@@ -266,58 +259,58 @@ OMH_MEMORY_SCHEMA = {
             "action": {
                 "type": "string",
                 "enum": list(MEMORY_ACTIONS),
-                "description": "Defaults to 'status'. capture, demote, confirm, correct and retire write OMH memory.",
+                "description": "Default 'status'.",
             },
             "label": {
                 "type": "string",
-                "description": "Block label, required by the 'read' action.",
+                "description": "read: block label.",
             },
             "summary": {
                 "type": "string",
-                "description": "capture: the fact itself, self-contained, at most 500 characters.",
+                "description": "capture: fact, max 500 chars.",
             },
             "record_type": {
                 "type": "string",
                 "enum": list(CAPTURE_RECORD_TYPES),
-                "description": "capture: defaults to 'fact'.",
+                "description": "capture: default 'fact'.",
             },
             "tags": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "capture: up to 8 short topic tags.",
+                "description": "capture: up to 8 tags.",
             },
             "subject": {
                 "type": "string",
-                "description": "capture/correct: optional slug naming what the fact is about (deploy-branch).",
+                "description": "capture/correct: topic slug.",
             },
             "wing": {
                 "type": "string",
-                "description": "capture/recall: optional top-level domain or project slug (payments, frontend).",
+                "description": "capture/recall: domain slug.",
             },
             "room": {
                 "type": "string",
-                "description": "capture/recall: optional sub-topic or module slug (stripe-webhook, design-mode).",
+                "description": "capture/recall: sub-topic slug.",
             },
             "verbatim": {
-                "description": "capture: optional verbatim evidence excerpt stored in the drawer; read: true to attach the drawer for record_id.",
+                "description": "capture: drawer text; read: true to attach drawer.",
             },
             "source_label": {
                 "type": "string",
-                "description": "capture: optional short label naming the verbatim drawer's source.",
+                "description": "capture: drawer source label.",
             },
             "scope": {
                 "type": "string",
                 "enum": list(CAPTURE_SCOPES),
-                "description": "capture: defaults to 'project' inside an identified repository.",
+                "description": "capture: default 'project' in a repo.",
             },
             "retention_class": {
                 "type": "string",
                 "enum": list(CAPTURE_RETENTION_CLASSES),
-                "description": "capture: defaults to 'durable'; 'volatile' expires within a week.",
+                "description": "capture: default 'durable'.",
             },
             "entry_sha256": {
                 "type": "string",
-                "description": "demote: the entry's sha256 or a unique 12+ hex prefix.",
+                "description": "demote: sha256 or 12+ hex prefix.",
             },
             "query": {"type": "string"},
             "limit": {"type": "integer", "description": "recall: 1-6."},
@@ -1020,7 +1013,7 @@ def _recallable_ids(lens: "_SessionLens") -> set[str]:
     attention tier, subject collapse -- so a hint's "recalls" or "does not
     recall" is computed by the same code a turn runs, never assumed.
     """
-    snapshot = read_record_store_snapshot(lens.homes)
+    snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
     selection = select_prefetch_records(
         snapshot,
         "",
@@ -1667,7 +1660,7 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             "recall", "refused", reason="recall_disabled",
             next_action="Recall is turned off for this profile; nothing was searched.",
         )
-    snapshot = read_record_store_snapshot(lens.homes)
+    snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
     spatial_filtered = bool(wing_filter or room_filter)
 
     def _matches_spatial(item: dict[str, object]) -> bool:
@@ -1676,7 +1669,6 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
         if room_filter and str(item.get("room", "") or "") != room_filter:
             return False
         return True
-
     # A record label ("decision mem_...", "deploy-branch") must read a
     # record, and the selector never matches a
     # subject. A query made only of record ids looks those records up and
