@@ -267,3 +267,24 @@ button.ui-pill:hover {
 [data-theme="light"] .pr-ic[data-state="draft"] {
   color: #59636e;
 }
+
+/* OMH memory recall line: crisp open-book line-art mark beside "OMH — recalled …" across activity, NowLine and sidebar. */
+.omh-recall-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+}
+.omh-recall-ic {
+  flex: none;
+  opacity: 0.85;
+  transform: translateY(-0.5px);
+}
+.omh-recall-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

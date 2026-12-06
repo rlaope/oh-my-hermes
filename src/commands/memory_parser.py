@@ -498,6 +498,31 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     recall_mode.add_argument("--dry-run", action="store_true", help="Report the change without writing Hermes config.")
     recall_mode.set_defaults(func=memory.cmd_memory_recall_mode)
 
+    recall_glyph = memory_sub.add_parser(
+        "recall-glyph",
+        help="Show or set the OMH memory recall icon/glyph per surface, or export the open-book icon assets.",
+    )
+    recall_glyph.add_argument(
+        "--platform",
+        default="default",
+        help="Target surface (default, console, cli, tui, desktop, discord, slack, telegram, or custom platform name).",
+    )
+    recall_glyph.add_argument(
+        "--set",
+        dest="glyph_value",
+        default=None,
+        metavar="GLYPH",
+        help="Set the recall glyph for --platform (e.g. '◫', '<:omh_book:ID>', ':omh_book:').",
+    )
+    recall_glyph.add_argument(
+        "--export-icon",
+        default=None,
+        metavar="DIR",
+        help="Copy omh-memory-book.svg and omh-memory-book.png into DIR with Discord/Slack upload instructions.",
+    )
+    recall_glyph.add_argument("--dry-run", action="store_true", help="Report the change without writing Hermes config.")
+    recall_glyph.set_defaults(func=memory.cmd_memory_recall_glyph)
+
     reindex = memory_sub.add_parser(
         "reindex",
         help="Rebuild the disposable SQLite sidecar index (FTS5 + file cache) from canonical JSON files.",

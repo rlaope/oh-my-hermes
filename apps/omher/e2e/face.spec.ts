@@ -11,7 +11,8 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (FACE_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.FACE_SHOTS || "test-results/face-shots";
 const TAG = process.env.FACE_TAG || "after";
-const STATUS = "🧠 OMH — recalled 2 memories";
+const STATUS = "◫ OMH — recalled 2 memories";
+const STATUS_TEXT = "OMH — recalled 2 memories";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -124,7 +125,9 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   await expect(tl.getByTestId("typing")).toBeVisible();
 
   await emit({ event: "status", bot: "kami", text: STATUS });
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS);
+  const liveText = tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text");
+  await expect(liveText).toHaveText(STATUS_TEXT);
+  await expect(liveText.getByTestId("omh-recall-status").locator("svg")).toHaveCount(1);
   // the line takes the dots' place and the one ringed face: the dots never show beside it
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await expect(tl.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
@@ -190,7 +193,7 @@ test.skip("a SESSIONS chat keeps the agent's mark in the face column the same wa
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", session, ...extra });
 
   await emit(ev("status", { text: STATUS }));
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS);
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS_TEXT);
   await emit(ev("tool.start", { tool_id: "fs1", name: "terminal", detail: "ls /home/you/work/api" }));
   await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toContainText("ls /home/you/work/api");
   await emit(ev("tool.end", { tool_id: "fs1", name: "terminal", ok: true }));
@@ -239,7 +242,7 @@ test.describe("screenshots", () => {
       await expect(tl.getByTestId("typing")).toBeVisible();
       await shot("1-typing");
       await emit({ event: "status", bot: "kami", text: STATUS });
-      await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS);
+      await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS_TEXT);
       await shot("2-status");
       await emit(
         { event: "tool.start", bot: "kami", tool_id: "fx1", name: "terminal", detail: "grep 502 gateway.log" },

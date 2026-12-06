@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import type { Bot, PlatformsRead } from "../lib/protocol";
 import { RowPlatforms } from "../platforms/PlatformSection";
 import { askText, liveLabel, type Ask, type Chat } from "../state/store";
-import { Avatar, LiveRing, Ticker, TypingDots } from "../ui";
+import { Avatar, LiveRing, OmhBookIcon, Ticker, TypingDots } from "../ui";
+import { parseOmhRecallStatus } from "../chat/activity/recallStatus";
 import { AskLine } from "./Needs";
 import { elapsed, shortTime } from "../app/time";
 import { liveSpan } from "../lib/runs";
@@ -41,12 +42,18 @@ export function preview(bot: Bot, chat: Chat | undefined): { text: string; live:
 /** The live step as the activity line shows it: the command or path of the latest tool in a code span. */
 function LiveStep({ chat, text }: { chat: Chat | undefined; text: string }) {
   const l = chat?.turn ? liveLabel(chat.turn) : null;
+  const recall = !l?.code ? parseOmhRecallStatus(text) : null;
   return (
-    <Ticker text={text}>
+    <Ticker text={recall ? recall.text : text}>
       {l?.code ? (
         <>
           {l.verb} <code>{l.code}</code>
         </>
+      ) : recall ? (
+        <span className="omh-recall-status" data-testid="omh-recall-status">
+          <OmhBookIcon size={12} className="omh-recall-ic" />
+          <span className="omh-recall-t">{recall.text}</span>
+        </span>
       ) : (
         text
       )}
@@ -334,7 +341,23 @@ export function BotRow({
           </span>
           <span className="bot-r2">
             <span className={`bot-p${live ? " live" : ""}${needs ? " ask" : ""}`} data-testid="bot-sub">
-              {needs ? <AskLine text={text} /> : live ? <LiveStep chat={chat} text={text} /> : text}
+              {needs ? (
+                <AskLine text={text} />
+              ) : live ? (
+                <LiveStep chat={chat} text={text} />
+              ) : p.live ? (() => {
+                const recall = parseOmhRecallStatus(text);
+                return recall ? (
+                  <span className="omh-recall-status" data-testid="omh-recall-status">
+                    <OmhBookIcon size={12} className="omh-recall-ic" />
+                    <span className="omh-recall-t">{recall.text}</span>
+                  </span>
+                ) : (
+                  text
+                );
+              })() : (
+                text
+              )}
             </span>
             {live && <TypingDots size={3} testId="bot-typing" />}
             <RowPlatforms bot={bot.name} read={platforms} />

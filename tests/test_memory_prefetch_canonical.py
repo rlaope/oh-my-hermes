@@ -42,7 +42,7 @@ from omh.plugin_bundle.omh.memory_dreaming import (
     record_turn,
     write_dreaming_state,
 )
-from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider, RecallStatus
+from omh.plugin_bundle.omh.memory_provider import DEFAULT_RECALL_GLYPH, OmhMemoryProvider, RecallStatus
 from omh.workflows import memory
 
 NOW = datetime(2026, 9, 11, tzinfo=timezone.utc)
@@ -281,7 +281,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertEqual([item["record_id"] for item in rendering["rendered_records"]], rendered_ids(pack))
             self.assertEqual(rendering["rendered_count"], len(rendered_ids(pack)))
             self.assertEqual(rendering["rendered_block_count"], 0)
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=rendering["rendered_count"]))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=rendering["rendered_count"], glyph=DEFAULT_RECALL_GLYPH))
             not_rendered = selection["selected_record_ids"][rendering["rendered_count"] :]
             self.assertEqual(
                 rendering["selected_not_rendered"],
@@ -304,19 +304,19 @@ class CanonicalPrefetchTests(unittest.TestCase):
             live = provider(root)
             query = "fact build tests"
             serve(live, query)
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2, glyph=DEFAULT_RECALL_GLYPH))
             (root / ".omh" / "memory" / "records" / f"{first['record_id']}.json").unlink()
             # A compaction: the conversation no longer holds what was served, so
             # the next serve may carry the same records again.
             live.on_session_switch(SESSION, reset=False)
             live.queue_prefetch(query, now=NOW)
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2), "queueing is not serving")
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2, glyph=DEFAULT_RECALL_GLYPH), "queueing is not serving")
             stale = live.latest_prefetch_receipt()
             assert stale is not None
             self.assertIn(first["record_id"], stale["selection"]["selected_record_ids"])
             pack = live.prefetch(query)
             self.assertEqual(rendered_ids(pack), [second["record_id"]])
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
             current = live.latest_prefetch_receipt()
             assert current is not None
             self.assertEqual(current["selection"]["selected_record_ids"], [second["record_id"]])
@@ -464,7 +464,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             pack = serve(live, "reviewed record beside a block")
             self.assertLess(pack.index("<memory_blocks>"), pack.index("<memory_records>"))
             self.assertLess(pack.index("<memory_records>"), pack.index("<memory_consolidation"))
-            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2))
+            self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2, glyph=DEFAULT_RECALL_GLYPH))
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
             self.assertEqual(receipt["rendering"]["rendered_count"], 1)

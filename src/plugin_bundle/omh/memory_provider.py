@@ -30,6 +30,15 @@ provider reads OMH's own store, renders it, and records what it saw.
 from __future__ import annotations
 
 from . import runtime_paths
+from .memory_recall_settings import (
+    DEFAULT_RECALL_GLYPH as DEFAULT_RECALL_GLYPH,
+    configured_recall_glyph,
+    configured_recall_line,
+    configured_recall_mode,
+    per_turn_recall_enabled,
+    recall_line_shown,
+    recent_work_enabled,
+)
 
 import hashlib
 import json
@@ -117,7 +126,6 @@ from .memory_prefetch_receipt import (
 )
 from .memory_principals import principal_recall_decision
 from .memory_query_sanitizer import sanitize_memory_query
-from .memory_recall_settings import configured_recall_line, configured_recall_mode, per_turn_recall_enabled, recall_line_shown, recent_work_enabled
 from .memory_recent_work import profile_timezone, render_recent_work, select_recent_episodes
 from .memory_recall_selector import recall_revision, resolve_scope_allowlist
 from .memory_recall_support import _memory_query_split, _record_perspective_matches
@@ -958,8 +966,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
     def recall_status(self) -> RecallStatus | None:
         """What the last prefetch put into the turn, for Hermes' recall line.
 
-        Hermes prints ``🧠 OMH — recalled N memories`` through its status
-        channel, on the surfaces the profile's `recall_line` admits (by default
+        Hermes prints ``◫ OMH — recalled N memories`` (or the profile's
+        configured ``recall_glyph``) through its status channel, on the
+        surfaces the profile's `recall_line` admits (by default
         cli/tui/desktop), right after the prefetch that carried it, so the user sees memory was used even when
         the model says nothing about it. Nothing served, nothing said. Only
         what is new to the conversation counts: records it did not already
@@ -975,7 +984,11 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # still served, and the receipt still records it.
         if not recall_line_shown(configured_recall_line(self._profile_home), self._platform, OPERATOR_CONSOLE_PLATFORMS):
             return None
-        return RecallStatus(provider_label=PROVIDER_LABEL, count=self._served_count)
+        return RecallStatus(
+            provider_label=PROVIDER_LABEL,
+            count=self._served_count,
+            glyph=configured_recall_glyph(self._profile_home, self._platform),
+        )
 
     def latest_prefetch_receipt(self) -> dict[str, Any] | None:
         """The record-bound receipt of what the LAST prefetch returned; None otherwise.
