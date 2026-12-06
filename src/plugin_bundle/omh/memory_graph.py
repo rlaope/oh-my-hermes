@@ -8,17 +8,24 @@ reviewed memory records or explicit structured triples.
 Governance and safety guarantees:
 - Strict scope isolation: every entity and edge is bound to a canonical
   ``scope_key`` (``<kind>:<ref>``) and queries never cross scope boundaries.
-- Credential exclusion: credential-like strings are never indexed as entities
-  or edge endpoints.
-- Symlink safety: ``memory_dir``, ``graph.sqlite``, ``-wal``, and ``-shm`` are
-  lstat-checked before every open or write; symlinks and junctions fail closed
-  with ``OSError(ELOOP)``.
-- Read-only discipline: ``no_disk_writes=True`` uses ``immutable=1`` when no
-  ``-wal`` sidecar exists, creating zero ``-shm``/``-wal`` sidecars on disk.
+  Scoped rebuilds delete only the requested ``scope_keys`` and never wipe
+  other projects' graph data.
+- Full-text credential exclusion: ``contains_credential_like_material`` screens
+  the full text before any entity or edge is extracted, plus per-token checks.
+- Symlink safety: ``memory_dir``, ``graph.sqlite``, ``-wal``, ``-shm``, and
+  ``-journal`` are lstat-checked before every open, mkdir, chmod, or write;
+  symlinks and junctions fail closed with ``OSError(ELOOP)``.
+- Read-only discipline: ``no_disk_writes=True`` refuses warm ``-wal``/``-journal``
+  sidecars (returning empty without creating ``-shm``) and opens clean stores
+  via ``sqlite_readonly.connect_readonly(..., immutable=True)``.
 - Self-healing without data loss on contention: ``sqlite3.OperationalError``
   (e.g., locked/busy DB) NEVER unlinks an active database; only true file
   corruption (``sqlite3.DatabaseError`` that is not ``OperationalError``) is
   rebuilt during writable operations.
+- Bitemporal correctness: canonical microsecond UTC timestamps avoid same-second
+  ``[T, T)`` collapse, malformed timestamps fail closed (never silently fall back
+  to ``utc_now()``), and out-of-order inserts split enclosing intervals cleanly
+  without overlapping conflicting edges.
 """
 
 from __future__ import annotations
@@ -33,7 +40,6 @@ import re
 import sqlite3
 import stat
 from typing import Any
-from urllib.parse import quote
 
 from .iso_datetime import strict_fromisoformat
 from .memory_governance import contains_credential_like_material
@@ -41,12 +47,13 @@ from .memory_store_io import (
     _is_link_stat,
     _store_refusal,
     ensure_private_dir,
-    utc_now,
 )
+from .sqlite_readonly import connect_readonly
 
 GRAPH_SCHEMA_VERSION = "omh_memory_graph/v1"
 GRAPH_DB_FILENAME = "graph.sqlite"
 GRAPH_BUSY_TIMEOUT_MS = 500
+_GRAPH_SIDECAR_SUFFIXES = ("", "-wal", "-shm", "-journal")
 
 VALID_RELATIONS = (
     "uses",
@@ -142,7 +149,6 @@ _KOREAN_STOPWORDS = frozenset(
 )
 
 # Deterministic English & Korean relation extraction rules.
-# Each pattern yields (src, relation, dst).
 _SWITCH_FROM_TO_RE = re.compile(
     rf"(?i)\b(?:switched|migrated|moved)\s+(?P<src>{_ENTITY_TOKEN})\s+from\s+(?P<old>{_ENTITY_TOKEN})\s+to\s+(?P<new>{_ENTITY_TOKEN})"
 )
@@ -274,7 +280,6 @@ def _strip_korean_particle(token: str) -> str:
     for particle in _KOREAN_PARTICLES:
         if cleaned.endswith(particle) and len(cleaned) - len(particle) >= 2:
             stem = cleaned[: -len(particle)]
-            # Avoid stripping when stem ends in punctuation only.
             if stem and stem[-1].isalnum():
                 return stem
     return cleaned
@@ -314,7 +319,6 @@ def normalize_entity_name(raw: str) -> str:
     lowered = text.lower()
     if lowered in _ENGLISH_STOPWORDS or lowered in _KOREAN_STOPWORDS:
         return ""
-    # Reject bare numbers unless versioned or scoped (e.g., 3.12, v2, port-8080).
     if lowered.isdigit():
         return ""
     return lowered
@@ -338,21 +342,44 @@ def _edge_id(
     return f"edge_{digest}"
 
 
-def normalize_timestamp(value: str | datetime | None, *, default: str | None = None) -> str:
-    """Normalize an ISO timestamp or datetime to canonical UTC ``YYYY-MM-DDTHH:MM:SSZ``."""
+def _format_utc_microseconds(dt: datetime) -> str:
+    utc_dt = dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def parse_timestamp(value: str | datetime | None) -> str | None:
+    """Parse an ISO timestamp or datetime into canonical fixed-width UTC ``YYYY-MM-DDTHH:MM:SS.ffffffZ``.
+
+    Returns ``None`` when ``value`` is missing or malformed (never falls back to ``utc_now()``).
+    Fixed-width 6-digit microseconds guarantee exact lexicographical ordering in SQLite
+    and preserve subsecond transitions without collapsing into ``[T, T)`` intervals.
+    """
     if isinstance(value, datetime):
-        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    text = str(value or "").strip()
+        return _format_utc_microseconds(value)
+    if value is None:
+        return None
+    text = str(value).strip()
     if not text:
-        return default if default is not None else utc_now()
+        return None
     try:
         dt = strict_fromisoformat(text)
     except ValueError:
-        return default if default is not None else utc_now()
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        return None
+    return _format_utc_microseconds(dt)
+
+
+def _now_timestamp() -> str:
+    return _format_utc_microseconds(datetime.now(timezone.utc))
+
+
+def normalize_timestamp(value: str | datetime | None, *, default: str | None = None) -> str:
+    """Normalize an ISO timestamp or datetime, raising ``ValueError`` when explicitly malformed."""
+    if value is None:
+        return default if default is not None else _now_timestamp()
+    parsed = parse_timestamp(value)
+    if parsed is None:
+        raise ValueError(f"invalid ISO timestamp: {value!r}")
+    return parsed
 
 
 def extract_entities_from_text(
@@ -363,12 +390,19 @@ def extract_entities_from_text(
 ) -> list[tuple[str, str]]:
     """Deterministically extract ``(canonical_name, entity_type)`` pairs without any LLM.
 
-    Credential-like substrings are skipped before any entity is emitted.
+    Full-text credential screening runs first: if ``text`` contains credential-like
+    material (including multi-token forms such as ``password = ...``), extraction
+    skips the text completely.
     """
     source_text = str(text or "")
+    if contains_credential_like_material(source_text):
+        return []
+
     entities: dict[str, str] = {}
 
     def _add(raw_name: str, entity_type: str) -> None:
+        if contains_credential_like_material(raw_name):
+            return
         name = normalize_entity_name(raw_name)
         if not name:
             return
@@ -381,7 +415,6 @@ def extract_entities_from_text(
     for tag in tags:
         _add(str(tag), "tag")
 
-    # Mask obvious credential assignments before regex scanning so secrets never become entities.
     scrubbed_tokens: list[str] = []
     for part in source_text.split():
         if is_credential_like_token(part.strip(",.;:()[]{}\"'")):
@@ -416,7 +449,8 @@ def extract_relations_from_text(
     """Deterministically extract ``(src_entity, relation, dst_entity)`` triples.
 
     Accepts optional structured ``triples`` alongside zero-LLM text extraction.
-    Credential-like tokens are excluded from all triple endpoints.
+    Full-text credential screening skips any text containing credential-like
+    material before pattern matching; structured triple endpoints are also screened.
     """
     source_text = str(text or "")
     results: list[tuple[str, str, str]] = []
@@ -425,6 +459,8 @@ def extract_relations_from_text(
     def _emit(raw_src: str, relation: str, raw_dst: str) -> None:
         rel = str(relation or "").strip().lower()
         if rel not in _VALID_RELATION_SET:
+            return
+        if contains_credential_like_material(f"{raw_src} {raw_dst}"):
             return
         src = normalize_entity_name(raw_src)
         dst = normalize_entity_name(raw_dst)
@@ -440,7 +476,9 @@ def extract_relations_from_text(
             if len(item) == 3:
                 _emit(item[0], item[1], item[2])
 
-    # Scrub credential-like tokens before pattern matching.
+    if contains_credential_like_material(source_text):
+        return results
+
     safe_words = [
         word for word in source_text.split()
         if not is_credential_like_token(word.strip(",.;:()[]{}\"'"))
@@ -486,8 +524,47 @@ def _guard_file_not_link(path: Path) -> None:
         raise _store_refusal(path, "a graph file that is a link or not a regular file")
 
 
+def _ensure_non_memory_private_dir(directory: Path) -> None:
+    """Create ``directory`` safely while lstat-checking its parent and target before mkdir/chmod."""
+    parent = directory.parent
+    try:
+        parent_info = os.lstat(parent)
+    except FileNotFoundError:
+        _ensure_non_memory_private_dir(parent)
+        parent_info = os.lstat(parent)
+    if _is_link_stat(parent_info):
+        raise _store_refusal(parent, "a symlinked or junctioned parent directory")
+    if not stat.S_ISDIR(parent_info.st_mode):
+        raise _store_refusal(parent, "a non-directory parent on the graph path", errno.ENOTDIR)
+
+    try:
+        info = os.lstat(directory)
+    except FileNotFoundError:
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            pass
+        info = os.lstat(directory)
+    if _is_link_stat(info):
+        raise _store_refusal(directory, "a symlinked or junctioned directory")
+    if not stat.S_ISDIR(info.st_mode):
+        raise _store_refusal(directory, "a non-directory on the graph path", errno.ENOTDIR)
+    nofollow, directory_flag = getattr(os, "O_NOFOLLOW", 0), getattr(os, "O_DIRECTORY", 0)
+    if nofollow and directory_flag and hasattr(os, "fchmod"):
+        fd = os.open(directory, os.O_RDONLY | nofollow | directory_flag)
+        try:
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
+    else:
+        try:
+            directory.chmod(0o700)
+        except OSError:
+            pass
+
+
 def _guard_graph_paths(memory_dir: Path, *, create_dir: bool) -> Path:
-    """Validate ``memory_dir`` and ``graph.sqlite`` + WAL/SHM sidecars against symlinks."""
+    """Validate ``memory_dir`` and ``graph.sqlite`` + ``-wal``/``-shm``/``-journal`` against symlinks."""
     directory = Path(os.path.abspath(Path(memory_dir).expanduser()))
     try:
         dir_info = os.lstat(directory)
@@ -497,11 +574,7 @@ def _guard_graph_paths(memory_dir: Path, *, create_dir: bool) -> Path:
         if directory.name == "memory":
             ensure_private_dir(directory)
         else:
-            directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-            try:
-                directory.chmod(0o700)
-            except OSError:
-                pass
+            _ensure_non_memory_private_dir(directory)
         dir_info = os.lstat(directory)
     if _is_link_stat(dir_info):
         raise _store_refusal(directory, "a symlinked or junctioned memory directory")
@@ -511,15 +584,14 @@ def _guard_graph_paths(memory_dir: Path, *, create_dir: bool) -> Path:
         ensure_private_dir(directory)
 
     db_path = directory / GRAPH_DB_FILENAME
-    wal_path = Path(f"{db_path}-wal")
-    shm_path = Path(f"{db_path}-shm")
-    for candidate in (db_path, wal_path, shm_path):
-        _guard_file_not_link(candidate)
+    for suffix in _GRAPH_SIDECAR_SUFFIXES:
+        _guard_file_not_link(Path(f"{db_path}{suffix}"))
     return db_path
 
 
 def _chmod_graph_files(db_path: Path) -> None:
-    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+    for suffix in _GRAPH_SIDECAR_SUFFIXES:
+        candidate = Path(f"{db_path}{suffix}")
         try:
             info = os.lstat(candidate)
         except FileNotFoundError:
@@ -572,7 +644,8 @@ def _init_schema(conn: sqlite3.Connection) -> None:
 
 
 def _unlink_corrupt_graph_files(db_path: Path) -> None:
-    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+    for suffix in _GRAPH_SIDECAR_SUFFIXES:
+        candidate = Path(f"{db_path}{suffix}")
         _guard_file_not_link(candidate)
         try:
             candidate.unlink()
@@ -607,14 +680,21 @@ def _open_readonly_graph(memory_dir: Path, *, no_disk_writes: bool = True) -> sq
     if not db_path.exists():
         return None
     wal_exists = Path(f"{db_path}-wal").exists()
-    encoded = quote(str(db_path), safe="/:")
-    if no_disk_writes and not wal_exists:
-        uri = f"file:{encoded}?mode=ro&immutable=1"
-    else:
-        uri = f"file:{encoded}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=GRAPH_BUSY_TIMEOUT_MS / 1000.0)
-    if not (no_disk_writes and not wal_exists):
+    journal_exists = Path(f"{db_path}-journal").exists()
+    timeout_s = GRAPH_BUSY_TIMEOUT_MS / 1000.0
+    if no_disk_writes:
+        # Never drop immutable=True when a warm WAL or rollback journal is present:
+        # opening a WAL store with mode=ro without immutable=1 would create -shm on disk.
+        if wal_exists or journal_exists:
+            return None
+        return connect_readonly(db_path, timeout=timeout_s, immutable=True)
+
+    conn = connect_readonly(db_path, timeout=timeout_s, immutable=False)
+    try:
         conn.execute(f"PRAGMA busy_timeout={GRAPH_BUSY_TIMEOUT_MS};")
+    except sqlite3.Error:
+        conn.close()
+        raise
     return conn
 
 
@@ -662,6 +742,8 @@ def _upsert_bitemporal_edge(
     src_type: str = "entity",
     dst_type: str = "entity",
 ) -> str | None:
+    if contains_credential_like_material(f"{src_name} {dst_name}"):
+        return None
     norm_src = normalize_entity_name(src_name)
     norm_dst = normalize_entity_name(dst_name)
     rel = str(relation or "").strip().lower()
@@ -683,35 +765,48 @@ def _upsert_bitemporal_edge(
     if existing_same is not None:
         return new_edge_id
 
-    # Check active edges for the same (scope_key, src_entity, relation).
-    active_rows = conn.execute(
+    # 1. Shorten any conflicting predecessor edge whose validity interval covers `valid_from`
+    #    (both open-ended active edges and previously closed [T1, T3) intervals when inserting T2).
+    covering_rows = conn.execute(
         """
-        SELECT edge_id, dst_entity, valid_from
+        SELECT edge_id, dst_entity
         FROM edges
-        WHERE scope_key = ? AND src_entity = ? AND relation = ? AND valid_to IS NULL
+        WHERE scope_key = ?
+          AND src_entity = ?
+          AND relation = ?
+          AND valid_from <= ?
+          AND (valid_to IS NULL OR valid_to > ?)
         ORDER BY valid_from ASC, edge_id ASC
         """,
-        (scope_key, src_id, rel),
+        (scope_key, src_id, rel, valid_from, valid_from),
     ).fetchall()
 
-    new_valid_to: str | None = None
-    new_superseded_by: str | None = None
-
-    for prior_edge_id, prior_dst_id, prior_valid_from in active_rows:
-        if prior_dst_id == dst_id:
+    for prior_edge_id, prior_dst_id in covering_rows:
+        if str(prior_dst_id) == dst_id:
             continue
-        prior_vf = str(prior_valid_from)
-        if prior_vf <= valid_from:
-            # New state supersedes the prior active edge.
-            conn.execute(
-                "UPDATE edges SET valid_to = ?, superseded_by = ? WHERE edge_id = ?",
-                (valid_from, new_edge_id, prior_edge_id),
-            )
-        else:
-            # Incoming historical edge is older than an already-active newer state.
-            if new_valid_to is None or prior_vf < new_valid_to:
-                new_valid_to = prior_vf
-                new_superseded_by = str(prior_edge_id)
+        conn.execute(
+            "UPDATE edges SET valid_to = ?, superseded_by = ? WHERE edge_id = ?",
+            (valid_from, new_edge_id, str(prior_edge_id)),
+        )
+
+    # 2. Cap the new edge at the earliest conflicting successor edge (for out-of-order historical inserts).
+    successor = conn.execute(
+        """
+        SELECT edge_id, valid_from
+        FROM edges
+        WHERE scope_key = ?
+          AND src_entity = ?
+          AND relation = ?
+          AND dst_entity != ?
+          AND valid_from > ?
+        ORDER BY valid_from ASC, edge_id ASC
+        LIMIT 1
+        """,
+        (scope_key, src_id, rel, dst_id, valid_from),
+    ).fetchone()
+
+    new_valid_to = str(successor[1]) if successor is not None else None
+    new_superseded_by = str(successor[0]) if successor is not None else None
 
     conn.execute(
         """
@@ -770,15 +865,19 @@ def upsert_entity_edge(
     return edge_id
 
 
-def _record_valid_from(record: Mapping[str, Any]) -> str:
+def _record_valid_from(record: Mapping[str, Any]) -> str | None:
+    """Canonical UTC timestamp for a record, or ``None`` when missing/malformed."""
     admission = record.get("admission") if isinstance(record.get("admission"), Mapping) else {}
-    raw = (
-        record.get("approved_at")
-        or admission.get("admitted_at")
-        or record.get("created_at")
-        or record.get("updated_at")
-    )
-    return normalize_timestamp(str(raw or ""))
+    for raw in (
+        record.get("approved_at"),
+        admission.get("admitted_at"),
+        record.get("created_at"),
+        record.get("updated_at"),
+    ):
+        parsed = parse_timestamp(str(raw or ""))
+        if parsed is not None:
+            return parsed
+    return None
 
 
 def _record_entities_and_triples(
@@ -805,9 +904,9 @@ def ingest_record_to_graph(
     """Extract entities and bitemporal edges from one record and upsert into ``graph.sqlite``."""
     scope_key = scope_key_for_record(record)
     record_id = str(record.get("record_id", "") or "").strip()
-    if not scope_key or not record_id:
-        return {"ingested": False, "entity_count": 0, "edge_count": 0}
     valid_from = _record_valid_from(record)
+    if not scope_key or not record_id or valid_from is None:
+        return {"ingested": False, "entity_count": 0, "edge_count": 0}
     rec_at = normalize_timestamp(recorded_at)
     entities, extracted_triples = _record_entities_and_triples(record, extra_triples=triples)
     entity_types = dict(entities)
@@ -857,24 +956,45 @@ def sync_records_to_graph(
     records: Iterable[Mapping[str, Any]],
     *,
     rebuild: bool = False,
+    scope_keys: Sequence[str] | None = None,
     record_triples: Mapping[str, Sequence[tuple[str, str, str]]] | None = None,
     recorded_at: str | datetime | None = None,
 ) -> dict[str, Any]:
-    """Sync a batch of records chronologically into ``<memory_dir>/graph.sqlite``."""
-    ordered = sorted(
-        (rec for rec in records if scope_key_for_record(rec) and str(rec.get("record_id", "") or "").strip()),
-        key=lambda rec: (_record_valid_from(rec), str(rec.get("record_id", "") or "")),
-    )
+    """Sync a batch of records chronologically into ``<memory_dir>/graph.sqlite``.
+
+    When ``scope_keys`` is provided with ``rebuild=True``, only entities and edges
+    belonging to those ``scope_keys`` are deleted and rebuilt; other scopes in the
+    shared ``graph.sqlite`` are preserved untouched.
+    """
+    normalized_scopes: tuple[str, ...] | None = None
+    if scope_keys is not None:
+        normalized_scopes = tuple(dict.fromkeys(str(s).strip() for s in scope_keys if str(s or "").strip()))
+
+    prepared: list[tuple[str, str, str, Mapping[str, Any]]] = []
+    for rec in records:
+        scope_key = scope_key_for_record(rec)
+        record_id = str(rec.get("record_id", "") or "").strip()
+        valid_from = _record_valid_from(rec)
+        if not scope_key or not record_id or valid_from is None:
+            continue
+        if normalized_scopes is not None and scope_key not in normalized_scopes:
+            continue
+        prepared.append((valid_from, record_id, scope_key, rec))
+    prepared.sort(key=lambda item: (item[0], item[1]))
+
     rec_at = normalize_timestamp(recorded_at)
     conn, db_path = _open_writable_graph(Path(memory_dir))
     try:
         if rebuild:
-            conn.execute("DELETE FROM edges;")
-            conn.execute("DELETE FROM entities;")
-        for record in ordered:
-            scope_key = scope_key_for_record(record)
-            record_id = str(record.get("record_id", "") or "").strip()
-            valid_from = _record_valid_from(record)
+            if normalized_scopes is None:
+                conn.execute("DELETE FROM edges;")
+                conn.execute("DELETE FROM entities;")
+            elif normalized_scopes:
+                placeholders = ",".join("?" for _ in normalized_scopes)
+                conn.execute(f"DELETE FROM edges WHERE scope_key IN ({placeholders});", normalized_scopes)
+                conn.execute(f"DELETE FROM entities WHERE scope_key IN ({placeholders});", normalized_scopes)
+
+        for valid_from, record_id, scope_key, record in prepared:
             extra = record_triples.get(record_id) if record_triples else None
             entities, triples = _record_entities_and_triples(record, extra_triples=extra)
             entity_types = dict(entities)
@@ -900,9 +1020,27 @@ def sync_records_to_graph(
                     dst_type=entity_types.get(dst_name, "entity"),
                 )
         conn.commit()
-        entity_count = int(conn.execute("SELECT COUNT(*) FROM entities;").fetchone()[0])
-        edge_count = int(conn.execute("SELECT COUNT(*) FROM edges;").fetchone()[0])
-        active_edge_count = int(conn.execute("SELECT COUNT(*) FROM edges WHERE valid_to IS NULL;").fetchone()[0])
+        if normalized_scopes is not None:
+            if normalized_scopes:
+                placeholders = ",".join("?" for _ in normalized_scopes)
+                entity_count = int(
+                    conn.execute(f"SELECT COUNT(*) FROM entities WHERE scope_key IN ({placeholders});", normalized_scopes).fetchone()[0]
+                )
+                edge_count = int(
+                    conn.execute(f"SELECT COUNT(*) FROM edges WHERE scope_key IN ({placeholders});", normalized_scopes).fetchone()[0]
+                )
+                active_edge_count = int(
+                    conn.execute(
+                        f"SELECT COUNT(*) FROM edges WHERE scope_key IN ({placeholders}) AND valid_to IS NULL;",
+                        normalized_scopes,
+                    ).fetchone()[0]
+                )
+            else:
+                entity_count = edge_count = active_edge_count = 0
+        else:
+            entity_count = int(conn.execute("SELECT COUNT(*) FROM entities;").fetchone()[0])
+            edge_count = int(conn.execute("SELECT COUNT(*) FROM edges;").fetchone()[0])
+            active_edge_count = int(conn.execute("SELECT COUNT(*) FROM edges WHERE valid_to IS NULL;").fetchone()[0])
         superseded_edge_count = edge_count - active_edge_count
     finally:
         conn.close()
@@ -910,7 +1048,8 @@ def sync_records_to_graph(
     return {
         "schema_version": GRAPH_SCHEMA_VERSION,
         "db_path": str(db_path),
-        "records_synced": len(ordered),
+        "scope_keys": list(normalized_scopes) if normalized_scopes is not None else None,
+        "records_synced": len(prepared),
         "entity_count": entity_count,
         "edge_count": edge_count,
         "active_edge_count": active_edge_count,
@@ -928,10 +1067,16 @@ def build_in_memory_graph_snapshot(
     Used by dry-run reflection so dry runs observe identical entity counts,
     active state tables, and contradiction transitions without touching disk.
     """
-    ordered = sorted(
-        (rec for rec in records if scope_key_for_record(rec) and str(rec.get("record_id", "") or "").strip()),
-        key=lambda rec: (_record_valid_from(rec), str(rec.get("record_id", "") or "")),
-    )
+    prepared: list[tuple[str, str, str, Mapping[str, Any]]] = []
+    for rec in records:
+        scope_key = scope_key_for_record(rec)
+        record_id = str(rec.get("record_id", "") or "").strip()
+        valid_from = _record_valid_from(rec)
+        if not scope_key or not record_id or valid_from is None:
+            continue
+        prepared.append((valid_from, record_id, scope_key, rec))
+    prepared.sort(key=lambda item: (item[0], item[1]))
+
     conn = sqlite3.connect(":memory:")
     try:
         conn.execute(
@@ -962,11 +1107,8 @@ def build_in_memory_graph_snapshot(
             );
             """
         )
-        rec_at = utc_now()
-        for record in ordered:
-            scope_key = scope_key_for_record(record)
-            record_id = str(record.get("record_id", "") or "").strip()
-            valid_from = _record_valid_from(record)
+        rec_at = _now_timestamp()
+        for valid_from, record_id, scope_key, record in prepared:
             extra = record_triples.get(record_id) if record_triples else None
             entities, triples = _record_entities_and_triples(record, extra_triples=extra)
             entity_types = dict(entities)
@@ -1037,7 +1179,7 @@ def build_in_memory_graph_snapshot(
     active_edges = [edge for edge in edges_out if edge["valid_to"] is None]
     return {
         "schema_version": GRAPH_SCHEMA_VERSION,
-        "records_synced": len(ordered),
+        "records_synced": len(prepared),
         "entity_count": len(entities_out),
         "edge_count": len(edges_out),
         "active_edge_count": len(active_edges),
@@ -1059,6 +1201,8 @@ def _normalize_query_terms(query_terms: Iterable[str] | str) -> tuple[str, ...]:
             terms.append(norm)
 
     if isinstance(query_terms, str):
+        if contains_credential_like_material(query_terms):
+            return ()
         for name, _etype in extract_entities_from_text(query_terms):
             _add_term(name)
         for piece in re.findall(r"[A-Za-z0-9가-힣\u4e00-\u9fff][A-Za-z0-9가-힣\u4e00-\u9fff_.:/\-]{1,79}", query_terms):
@@ -1066,6 +1210,8 @@ def _normalize_query_terms(query_terms: Iterable[str] | str) -> tuple[str, ...]:
     else:
         for raw in query_terms:
             text = str(raw or "")
+            if contains_credential_like_material(text):
+                continue
             _add_term(text)
             for piece in re.findall(r"[A-Za-z0-9가-힣\u4e00-\u9fff][A-Za-z0-9가-힣\u4e00-\u9fff_.:/\-]{1,79}", text):
                 _add_term(piece)
@@ -1108,25 +1254,29 @@ def query_entity_neighbors(
 ) -> dict[str, Any]:
     """Perform scope-isolated 1-hop entity graph expansion with optional bitemporal ``as_of``.
 
-    Returns matching seed entities, 1-hop neighbor entities, matching edges
-    (annotated with ``hop=0`` for direct incident edges and ``hop=1`` for
-    1-hop neighbor edges), and deduplicated ``record_ids``.
+    Raises ``ValueError`` when ``as_of`` is supplied but malformed, and ``OSError``
+    when the graph directory or any SQLite sidecar is a symlink.
     """
     normalized_scopes = tuple(dict.fromkeys(str(s).strip() for s in scope_keys if str(s or "").strip()))
-    as_of_iso = normalize_timestamp(as_of) if as_of is not None else None
+    as_of_iso: str | None = None
+    if as_of is not None:
+        as_of_iso = parse_timestamp(as_of)
+        if as_of_iso is None:
+            raise ValueError(f"invalid as_of timestamp: {as_of!r}")
+
     if not normalized_scopes:
         return _empty_neighbor_result((), as_of_iso)
 
-    conn = _open_readonly_graph(Path(memory_dir), no_disk_writes=no_disk_writes)
-    if conn is None:
-        return _empty_neighbor_result(normalized_scopes, as_of_iso)
-
-    terms = _normalize_query_terms(query_terms)
-    if not terms:
-        conn.close()
-        return _empty_neighbor_result(normalized_scopes, as_of_iso)
-
+    conn: sqlite3.Connection | None = None
     try:
+        conn = _open_readonly_graph(Path(memory_dir), no_disk_writes=no_disk_writes)
+        if conn is None:
+            return _empty_neighbor_result(normalized_scopes, as_of_iso)
+
+        terms = _normalize_query_terms(query_terms)
+        if not terms:
+            return _empty_neighbor_result(normalized_scopes, as_of_iso)
+
         scope_placeholders = ",".join("?" for _ in normalized_scopes)
         entity_rows = conn.execute(
             f"""
@@ -1178,7 +1328,8 @@ def query_entity_neighbors(
     except sqlite3.Error:
         return _empty_neighbor_result(normalized_scopes, as_of_iso)
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
     seed_set = set(seed_ids)
     neighbor_ids: set[str] = set()

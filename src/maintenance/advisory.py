@@ -1369,7 +1369,7 @@ def check_dreaming_mode_setting(hermes_home: str | Path | None = None) -> Advice
         "overlay is not read."
     )
     remediation = (
-        "Set `plugins.entries.omh.settings.dreaming_mode` to `off` or `reminder`, written in "
+        "Set `plugins.entries.omh.settings.dreaming_mode` to `off`, `reminder`, or `background`, written in "
         "block style in this profile's config.yaml. Any other value, or a file OMH cannot read, "
         "keeps `reminder`."
     )
@@ -1384,7 +1384,7 @@ def check_dreaming_mode_setting(hermes_home: str | Path | None = None) -> Advice
         )
         return AdviceEntry(MODE_SETTING_UNRECOGNIZED, "ok", remediation, evidence_boundary, observed)
     observed = (
-        f"dreaming_mode is {setting['raw']!r}, which is not off or reminder; {setting['mode']} is in force"
+        f"dreaming_mode is {setting['raw']!r}, which is not off or reminder (or opt-in background); {setting['mode']} is in force"
         if setting.get("reason") == "unknown_value"
         else (
             "config.yaml could not be read by OMH's block-style scan (a tab indent, an inline section, "

@@ -1,16 +1,24 @@
 """Offline, deterministic background reflection and consolidation pass for OMH memory.
 
 Runs strictly offline with zero LLM or network calls:
-1. Refreshes (or previews in dry-run) the bitemporal entity graph (`graph.sqlite`).
-2. Detects intra-scope duplicate / near-duplicate clusters (token Jaccard >= 0.65).
-3. Detects intra-scope contradiction and state-transition candidates (graph relation
+1. Resolves an explicit, fail-closed scope allowlist (never wildcards across all
+   projects/channels when ``repo_root`` and ``scope_keys`` are omitted: defaults
+   strictly to ``("user-global:default",)``).
+2. Enforces principal isolation (``principal_recall_decision(..., None, shared_surface=False)``)
+   and canonical review/replay/operation eligibility (``evaluate_memory_replay`` +
+   immutable ``reviews`` + completed ``operation_states``).
+3. Refreshes (or previews in dry-run) ONLY the resolved ``scope_keys`` in the
+   bitemporal entity graph (``graph.sqlite``), never wiping other scopes.
+4. Detects intra-scope duplicate / near-duplicate clusters (token Jaccard >= 0.65)
+   with full-text credential screening before token extraction.
+5. Detects intra-scope contradiction and state-transition candidates (graph relation
    transitions and same-subject conflicts).
-4. Synthesizes structured reflection insights (`reflect_summary`): recurring topics,
+6. Synthesizes structured reflection insights (``reflect_summary``): recurring topics,
    active entity state table, stale/expiring cleanup plan, and promotion/demotion
    recommendations.
-5. Writes a compact `reflect_report/v1` artifact under
-   `<memory_root>/profiles/<slot>/reflect.json` only when `dry_run=False`, using
-   `guard_store_write` + `atomic_write_json`.
+7. Writes a compact ``reflect_report/v1`` artifact under
+   ``<memory_root>/profiles/<slot>/reflect.json`` only when ``dry_run=False``, using
+   ``guard_store_write`` + ``atomic_write_json``.
 """
 
 from __future__ import annotations
@@ -33,6 +41,9 @@ from ..plugin_bundle.omh.memory_dreaming import (
 )
 from ..plugin_bundle.omh.memory_governance import (
     DEADLINE_RESOLVED,
+    PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+    PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+    contains_credential_like_material,
     resolve_record_expiry_deadline,
 )
 from ..plugin_bundle.omh.memory_graph import (
@@ -43,6 +54,8 @@ from ..plugin_bundle.omh.memory_graph import (
     scope_key_for_record,
     sync_records_to_graph,
 )
+from ..plugin_bundle.omh.memory_principals import principal_recall_decision
+from ..plugin_bundle.omh.memory_recall_selector import _evaluate_memory_artifact
 from ..plugin_bundle.omh.memory_recall_support import (
     _EXPIRES_SOON_DAYS,
     _record_attention_tier,
@@ -54,6 +67,7 @@ from ..plugin_bundle.omh.memory_store_io import atomic_write_json, guard_store_w
 from ..plugin_bundle.omh.project_identity import resolve_project_identity
 
 DEFAULT_DUPLICATE_JACCARD_THRESHOLD = 0.65
+DEFAULT_REFLECT_SCOPE_KEYS = ("user-global:default",)
 _TOKEN_RE = re.compile(r"[A-Za-z0-9가-힣\u4e00-\u9fff][A-Za-z0-9가-힣\u4e00-\u9fff_.:/\-]*")
 _REFLECT_STOPWORDS = frozenset(
     {
@@ -62,6 +76,7 @@ _REFLECT_STOPWORDS = frozenset(
         "that", "this", "it", "we", "our", "not", "no", "but", "so", "if",
     }
 )
+_EXPIRED_REASONS = frozenset({"expired_standard", "expired_volatile", "expired_durable", "unresolved_expired"})
 
 
 def _utc_now(now: datetime | None) -> datetime:
@@ -86,8 +101,11 @@ def _parse_iso(raw: object) -> datetime | None:
 
 
 def _summary_tokens(summary: str) -> frozenset[str]:
+    text = str(summary or "")
+    if contains_credential_like_material(text):
+        return frozenset()
     tokens: set[str] = set()
-    for raw in _TOKEN_RE.findall(str(summary or "")):
+    for raw in _TOKEN_RE.findall(text):
         cleaned = raw.strip(".,;:!?`'\"()[]{}").lower()
         if not cleaned or len(cleaned) < 2 or cleaned in _REFLECT_STOPWORDS:
             continue
@@ -283,67 +301,123 @@ def _detect_contradiction_candidates(
     return candidates
 
 
+def _has_valid_review_and_operation(
+    record: Mapping[str, Any],
+    *,
+    reviews: Mapping[str, Mapping[str, object]],
+    operation_states: Mapping[str, str],
+) -> bool:
+    schema_version = str(record.get("schema_version", "") or "")
+    if schema_version not in (PROJECT_MEMORY_RECORD_SCHEMA_VERSION, PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION):
+        return False
+    admission = record.get("admission")
+    review_id = admission.get("review_id") if isinstance(admission, Mapping) else ""
+    if not isinstance(review_id, str) or not review_id or review_id not in reviews:
+        return False
+    operation_id = record.get("operation_id")
+    if isinstance(operation_id, str) and operation_id:
+        if operation_states.get(operation_id) != "completed":
+            return False
+    return True
+
+
 def _classify_cleanup_and_active(
     records: list[dict[str, Any]],
     *,
+    reviews: dict[str, dict[str, object]],
+    operation_states: dict[str, str],
     now: datetime,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Filter records by principal isolation and canonical replay/review/operation eligibility."""
     eligible_active: list[dict[str, Any]] = []
     cleanup_plan: list[dict[str, Any]] = []
+    excluded_count = 0
     soon_cutoff = now + timedelta(days=_EXPIRES_SOON_DAYS)
 
     for record in records:
         record_id = str(record.get("record_id", "") or "")
         if not record_id:
+            excluded_count += 1
             continue
+
+        # Principal isolation: never admit principal-bound v3 records into shared graph/reflect.
+        identity_decision = principal_recall_decision(record, None, shared_surface=False)
+        if not bool(identity_decision.get("allowed")):
+            excluded_count += 1
+            continue
+
         if str(record.get("superseded_by", "") or "").strip():
+            excluded_count += 1
             continue
         if _record_attention_tier(record) == "archive":
+            excluded_count += 1
             continue
+
+        # Canonical immutable review & operation-completion gate.
+        if not _has_valid_review_and_operation(record, reviews=reviews, operation_states=operation_states):
+            excluded_count += 1
+            continue
+
+        scope_dict = record.get("scope") if isinstance(record.get("scope"), dict) else None
+        replay = _evaluate_memory_artifact(
+            record,
+            operation_states=operation_states,
+            now=now,
+            requested_scope=scope_dict,
+            review_resolver=reviews,
+        )
         scope_key = scope_key_for_record(record)
-        expiry_dt, expiry_status = resolve_record_expiry_deadline(record)
-        if expiry_status == DEADLINE_RESOLVED and expiry_dt is not None:
-            if expiry_dt <= now:
+        reason_code = str(replay.get("reason_code", "") or "")
+
+        if not bool(replay.get("eligible")):
+            if reason_code in _EXPIRED_REASONS:
+                expiry_dt, expiry_status = resolve_record_expiry_deadline(record)
+                deadline_str = _iso_utc(expiry_dt) if (expiry_status == DEADLINE_RESOLVED and expiry_dt is not None) else ""
                 cleanup_plan.append(
                     {
                         "record_id": record_id,
                         "scope_key": scope_key,
                         "status": "expired",
-                        "deadline": _iso_utc(expiry_dt),
+                        "deadline": deadline_str,
                         "recommended_action": "retire",
                     }
                 )
-                continue
-            if expiry_dt <= soon_cutoff:
+            elif reason_code == "stale_review_required":
+                revalidation = record.get("revalidation") if isinstance(record.get("revalidation"), Mapping) else {}
+                staleness = record.get("staleness") if isinstance(record.get("staleness"), Mapping) else {}
+                review_due = _parse_iso(
+                    revalidation.get("deadline") or staleness.get("review_due_at") or staleness.get("stale_after")
+                )
                 cleanup_plan.append(
                     {
                         "record_id": record_id,
                         "scope_key": scope_key,
-                        "status": "expiring_soon",
-                        "deadline": _iso_utc(expiry_dt),
-                        "recommended_action": "re-capture",
+                        "status": "stale_review_due",
+                        "deadline": _iso_utc(review_due) if review_due is not None else "",
+                        "recommended_action": "confirm",
                     }
                 )
+            else:
+                excluded_count += 1
+            continue
 
-        revalidation = record.get("revalidation") if isinstance(record.get("revalidation"), Mapping) else {}
-        staleness = record.get("staleness") if isinstance(record.get("staleness"), Mapping) else {}
-        review_due_raw = revalidation.get("deadline") or staleness.get("review_due_at") or staleness.get("stale_after")
-        review_due = _parse_iso(review_due_raw)
-        if review_due is not None and review_due <= now:
+        # Eligible active record: also note approaching expiry within window.
+        expiry_dt, expiry_status = resolve_record_expiry_deadline(record)
+        if expiry_status == DEADLINE_RESOLVED and expiry_dt is not None and expiry_dt <= soon_cutoff:
             cleanup_plan.append(
                 {
                     "record_id": record_id,
                     "scope_key": scope_key,
-                    "status": "stale_review_due",
-                    "deadline": _iso_utc(review_due),
-                    "recommended_action": "confirm",
+                    "status": "expiring_soon",
+                    "deadline": _iso_utc(expiry_dt),
+                    "recommended_action": "re-capture",
                 }
             )
 
         eligible_active.append(record)
 
     cleanup_plan.sort(key=lambda item: (str(item["status"]), str(item["deadline"]), str(item["record_id"])))
-    return eligible_active, cleanup_plan
+    return eligible_active, cleanup_plan, excluded_count
 
 
 def _resolve_scope_filter(
@@ -351,14 +425,14 @@ def _resolve_scope_filter(
     repo_root: Path | None,
     scope_keys: Iterable[str] | None,
 ) -> tuple[str, ...]:
+    """Fail-closed scope allowlist: never wildcards across projects or channels."""
     if scope_keys is not None:
         return tuple(dict.fromkeys(str(item).strip() for item in scope_keys if str(item or "").strip()))
-    if repo_root is None:
-        return ()
-    identity = resolve_project_identity(repo_root)
-    if identity.identity:
-        return (f"project:{identity.identity}", "user-global:default")
-    return ("user-global:default",)
+    if repo_root is not None:
+        identity = resolve_project_identity(repo_root)
+        if identity.identity:
+            return (f"project:{identity.identity}", *DEFAULT_REFLECT_SCOPE_KEYS)
+    return DEFAULT_REFLECT_SCOPE_KEYS
 
 
 def run_memory_reflect(
@@ -371,11 +445,13 @@ def run_memory_reflect(
     scope_keys: Iterable[str] | None = None,
     jaccard_threshold: float = DEFAULT_DUPLICATE_JACCARD_THRESHOLD,
 ) -> dict[str, Any]:
-    """Run a deterministic offline reflection/consolidation pass over approved memory records.
+    """Run a deterministic offline reflection/consolidation pass over eligible memory records.
 
     Never invokes an LLM or network endpoint and never mutates approved memory
-    records. When ``dry_run=False``, updates ``<memory_root>/graph.sqlite`` (if
-    ``apply_graph=True``) and persists ``<memory_root>/profiles/<slot>/reflect.json``.
+    records. Fails closed on scope (defaults to ``("user-global:default",)`` when
+    neither ``repo_root`` nor ``scope_keys`` is supplied), enforces principal and
+    canonical review/replay eligibility, and rebuilds only the resolved scopes in
+    ``<memory_root>/graph.sqlite`` when ``dry_run=False``.
     """
     moment = _utc_now(now)
     snapshot = read_record_store_snapshot((paths.omh_home,))
@@ -384,11 +460,16 @@ def run_memory_reflect(
     scoped_records = [
         dict(rec)
         for rec in snapshot.records
-        if not scope_filter or scope_key_for_record(rec) in scope_filter
+        if scope_filter and scope_key_for_record(rec) in scope_filter
     ]
-    eligible_records, cleanup_plan = _classify_cleanup_and_active(scoped_records, now=moment)
+    eligible_records, cleanup_plan, excluded_count = _classify_cleanup_and_active(
+        scoped_records,
+        reviews=snapshot.reviews,
+        operation_states=snapshot.operation_states,
+        now=moment,
+    )
 
-    # 1. Build/preview bitemporal entity graph.
+    # 1. Build/preview bitemporal entity graph strictly for resolved scope_filter.
     in_memory_graph = build_in_memory_graph_snapshot(eligible_records)
     graph_applied = False
     graph_db_location = str(paths.memory_dir / "graph.sqlite")
@@ -397,12 +478,13 @@ def run_memory_reflect(
             paths.memory_dir,
             eligible_records,
             rebuild=True,
+            scope_keys=scope_filter,
             recorded_at=moment,
         )
         graph_applied = True
         graph_db_location = str(sync_result["db_path"])
 
-    # 2. Duplicate / near-duplicate cluster detection (intra-scope).
+    # 2. Duplicate / near-duplicate cluster detection (intra-scope, credential-screened).
     duplicate_clusters = _detect_duplicate_clusters(eligible_records, threshold=float(jaccard_threshold))
 
     # 3. Contradiction / state-transition candidates (intra-scope).
@@ -467,6 +549,7 @@ def run_memory_reflect(
         "dreaming_mode": str(mode_setting["mode"]),
         "scope_filter": list(scope_filter),
         "record_count": len(eligible_records),
+        "excluded_record_count": excluded_count,
         "graph": {
             "applied": graph_applied,
             "db_path": graph_db_location,
@@ -488,8 +571,8 @@ def run_memory_reflect(
         },
         "claim_boundary": (
             "Offline deterministic reflection report only: zero LLM calls and zero mutations to "
-            "approved memory records. Applying writes only the disposable entity graph and this "
-            "profile-scoped reflect.json summary."
+            "approved memory records. Applying writes only the resolved scopes in the disposable "
+            "entity graph and this profile-scoped reflect.json summary."
         ),
     }
 

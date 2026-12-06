@@ -874,6 +874,11 @@ def _run_scenario(scenario: Mapping[str, Any], *, now: datetime) -> dict[str, An
     }
 
 
+def _format_utc_clock(moment: datetime) -> str:
+    dt = moment.astimezone(timezone.utc) if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+    return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
 def run_multisession_benchmark(
     *,
     scenarios: Sequence[Mapping[str, Any]] | None = None,
@@ -908,7 +913,7 @@ def run_multisession_benchmark(
     return {
         "schema_version": BENCHMARK_SCHEMA_VERSION,
         "corpus_version": BENCHMARK_CORPUS_VERSION,
-        "clock": BENCHMARK_CLOCK_ISO,
+        "clock": _format_utc_clock(now),
         "scenario_count": len(results),
         "passed": failed_count == 0,
         "accuracy": {
