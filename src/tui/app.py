@@ -237,17 +237,21 @@ from .modes import (
 )
 from .pager import ALT_SCREEN_OFF, ALT_SCREEN_ON, ROW_END, HistoryPager, Pager, Selection, forget_cells, reversed_cells
 from .pending_queue import PendingInput, PendingQueue
-from .model_picker import EXPLORER_KEYS as MODEL_EXPLORER_KEYS
+from .model_picker import DISCONNECT_PROVIDER as MODEL_DISCONNECT_PROVIDER
 from .model_picker import KEYS as MODEL_PICKER_KEYS
+from .model_picker import OPEN_ROLES as MODEL_OPEN_ROLES
 from .model_picker import PICK as MODEL_PICK
+from .model_picker import SAVE_KEY as MODEL_SAVE_KEY
 from .model_picker import (
     ModelPicker,
+    RoleRow,
     model_rows,
     provider_entries,
     read_recent,
     record_recent,
     typed_switch_value,
 )
+from .model_speed import read_speed_stats, record_speed_sample
 from . import dag_block
 from .dag_history import DagHistoryContext, context_valid
 from .dag_resume_reader import (
@@ -2362,6 +2366,61 @@ def picker_key(event: Key | Paste | Mouse) -> str:
     return plain_key(event.char)
 
 
+def load_model_chain_roles(environ: Mapping[str, str]) -> list[RoleRow]:
+    """Read OMH model-chain categories read-only for `/model`'s Roles view (zero disk writes)."""
+    omh_home = (environ.get("OMH_HOME") or "").strip()
+    if not omh_home:
+        return []
+    from ..catalogs.model_chain_table import CHAIN_SURFACE_PURPOSES, MODEL_DISPLAY_LABELS
+    from ..coding.model_contracts import contract_effort_option
+    from ..commands.model_chain_picker import effort_bar, row_status
+    from ..plugin_bundle.omh.model_chain_picker import chain_from_entries, picker_rows
+
+    hermes_home = (environ.get("HERMES_HOME") or "").strip() or None
+    try:
+        payload = picker_rows(
+            omh_home,
+            hermes_home=hermes_home,
+            labels=MODEL_DISPLAY_LABELS,
+            purposes=CHAIN_SURFACE_PURPOSES,
+            contract_option=contract_effort_option,
+        )
+    except (OSError, ValueError):
+        return []
+    models_by_alias = {
+        str(item["alias"]): item
+        for item in payload.get("models", [])
+        if isinstance(item, Mapping) and item.get("alias")
+    }
+    roles: list[RoleRow] = []
+    for row in payload.get("rows", []):
+        if not isinstance(row, Mapping):
+            continue
+        chain_entries_list = row.get("chain")
+        if not isinstance(chain_entries_list, list) or not chain_entries_list:
+            continue
+        chain = chain_from_entries(chain_entries_list)
+        head_alias, head_effort = chain[0]
+        head_label = MODEL_DISPLAY_LABELS.get(head_alias, head_alias)
+        model_info = models_by_alias.get(head_alias, {})
+        allowed = tuple(model_info.get("efforts") or ())
+        bar = effort_bar(head_effort, allowed) if allowed else "fixed"
+        is_custom = row.get("type") == "custom"
+        category = f"custom:{row['category']}" if is_custom else str(row.get("category") or "")
+        state = row_status(row, chain, bool(row.get("enabled", True)))
+        customized = (row.get("origin") == "override") or is_custom
+        roles.append(RoleRow(
+            category=category,
+            purpose=str(row.get("purpose") or ""),
+            head_model=head_label,
+            effort=head_effort,
+            effort_bar=bar,
+            state=state,
+            customized=customized,
+        ))
+    return roles
+
+
 def run_model_chain_picker(
     environ: Mapping[str, str], theme: Theme, *, read_key: Callable[[], str], write: Callable[[str], None], width: int
 ) -> str:
@@ -2579,6 +2638,7 @@ class App(ModesMixin, AgentViewMixin):
         self.side_tasks: dict[str, str] = {}  # a `/bg` or `/btw` task whose answer has not arrived -> its session
         self.opened_ids: list[str] = []  # the sessions this launch had open before `stored_id`, oldest first
         self.model = ""
+        self.model_provider = ""
         self.context_percent: float | None = None
         self.context_used: float | None = None  # the tokens the context holds and the most it can, with the percent
         self.context_max: float | None = None
@@ -2817,6 +2877,10 @@ class App(ModesMixin, AgentViewMixin):
         self.last_session_row: Any = None  # the last stored session, for the card while it is live
         self.redraw_at: float | None = None  # when a settled resize redraws everything
         self.busy_since = 0.0  # when the running turn (or the prompt still waiting for it) started
+        self.turn_speed_start: float | None = None  # wall-monotonic start for observed TTFT telemetry
+        self.turn_first_token_at: float | None = None  # first streamed token timestamp for TTFT & decode tok/s
+        self.turn_usage_seen = False  # True once a real turn usage block with output tokens arrived
+        self.turn_had_tool = False  # True once a tool event ran in this turn (excludes tool latency from tok/s)
         self.tip_turn: float | None = None  # the turn (its `busy_since`) whose working row shows TIPS[tip_index]
         self.tip_index = -1  # moves on as the next turn's working row first shows a tip
         self.turn_waited = 0.0  # the part of that turn questions waited on the person, the waits that ended
@@ -3494,6 +3558,7 @@ class App(ModesMixin, AgentViewMixin):
             self.pending_queue.update(result, self.sid)
         info = result.get("info")
         self.model = as_text(info.get("model")) if isinstance(info, dict) else ""
+        self.model_provider = as_text(info.get("provider")).strip() if isinstance(info, dict) else ""
         # The next session.usage says how full this session is.
         self.context_percent = self.context_used = self.context_max = None
         # The token counter is the session's own. An answer with none opened a session in which no API call has ended
@@ -3520,6 +3585,10 @@ class App(ModesMixin, AgentViewMixin):
         self.hermes_next_due = None  # a wait for the left session's next turn
         self.turn_unknown = None  # the drift watch was for a turn of the session being left
         self.busy_since = self.clock()
+        self.turn_speed_start = None
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.turn_waited = 0.0
         # Accept belongs to the session being left; this one says its own, here or in its first session.info.
         # Plan is the TUI's flag and stays as it was.
@@ -3536,8 +3605,9 @@ class App(ModesMixin, AgentViewMixin):
         self.notification = None  # Hermes' notices are the session's
         self.session_title = ""
         self.rewind = self.rewind_picker = None  # a rewind names a row of the session being left
-        if self.model_picker is not None and self.model_picker.loading:
-            self.model_picker = None  # its list was asked of the session being left
+        if self.model_picker is not None:
+            self.model_picker._cancel_key_entry()
+            self.model_picker = None  # belongs to the session being left (clears in-flight key entry/busy state)
         self.model_deferred = None
         self._leave_tell()  # what to tell Hermes was for a turn of the session being left
         self.approvals_off = self.yolo_by_tui = self.hermes_approvals_said = False
@@ -4510,6 +4580,11 @@ class App(ModesMixin, AgentViewMixin):
         if steers:
             self.transcript.add_notice(STEER_LOST_NOTICE.format(count=steers, s="" if steers == 1 else "s"), NOTICE_WARN)
         self._pause_calls_lost()  # a pause is said even when its interrupts will never be answered
+        if self.model_picker is not None and self.model_picker.busy_provider:
+            self.model_picker.busy_provider = ""
+            self.model_picker.busy_message = ""
+            self.model_picker.notice = ""
+            self.dirty = True
         self._settle_switch_held()
 
     # ── a restart onto the generation `omh update` installed ──
@@ -4995,7 +5070,7 @@ class App(ModesMixin, AgentViewMixin):
         elif event.type == "session.replay_gap":
             self._resume_after_gap()
         elif event.type == "session.usage":
-            self._take_usage(payload.get("usage"))
+            self._take_usage(payload.get("usage"), from_turn=True)
         elif event.type == "connection.request":
             self._on_connection_request(payload)
         elif event.type == "error":
@@ -5048,6 +5123,8 @@ class App(ModesMixin, AgentViewMixin):
                 self._note_turn(self._turn_end(payload))
                 self.transcript.hermes_resuming = self._arm_auto_continue(payload)
             self.transcript.apply(event)
+            if event.type in ("tool.generating", "tool.start", "tool.complete"):
+                self.turn_had_tool = True
             if event.type == "tool.complete" and self.slot is not None:
                 self.transcript.freeze_chart()
             self._track_sent_now(event.type)
@@ -5074,7 +5151,8 @@ class App(ModesMixin, AgentViewMixin):
                 self.turn_pending = False
             elif event.type == "message.complete":
                 self.turn_pending = False
-                self._take_usage(payload.get("usage"))
+                self._take_usage(payload.get("usage"), from_turn=True)
+                self._record_turn_speed(payload)
                 self._dag_ends_due()
                 self._retire_finished_plan()  # above the done line: the turn that finished the plan ends here
                 seconds = self.clock() - self.busy_since
@@ -5313,8 +5391,14 @@ class App(ModesMixin, AgentViewMixin):
                 self._invalidate_diff_pager("session workspace changed" if new_cwd else "session workspace unknown")
         self._take_skills(payload)
         self._take_title(payload)
-        self.model = as_text(payload.get("model")) or self.model
-        route = (as_text(payload.get("model")).strip(), as_text(payload.get("provider")).strip())
+        new_model = as_text(payload.get("model")).strip()
+        provider_word = as_text(payload.get("provider")).strip()
+        if provider_word:
+            self.model_provider = provider_word
+        elif new_model and new_model != self.model:
+            self.model_provider = ""
+        self.model = new_model or self.model
+        route = (new_model, provider_word)
         if all(route):
             self.info_routes.append(route)
             if len(self.info_routes) > INFO_ROUTES_KEPT:
@@ -5358,7 +5442,7 @@ class App(ModesMixin, AgentViewMixin):
         self.session_skills = rows
         self.dirty = True
 
-    def _take_usage(self, usage: object) -> None:
+    def _take_usage(self, usage: object, *, from_turn: bool = False) -> None:
         """A usage block with context figures replaces the shown ones; one without leaves them. Its `output` counts tokens.
 
         A block with a `cost_usd` number replaces the session's cost (`cost_label`); one without leaves it.
@@ -5392,6 +5476,8 @@ class App(ModesMixin, AgentViewMixin):
         if output != self.usage_output:
             self.turn_streamed = 0.0
         self.usage_output, self.usage_calls = output, calls
+        if from_turn:
+            self.turn_usage_seen = True
         self._raise_shown()
 
     def _count_from_here(self) -> None:
@@ -5399,7 +5485,48 @@ class App(ModesMixin, AgentViewMixin):
         self.turn_output_base = 0 if self.usage_restarts else self.usage_output
         self.turn_calls_base = 0 if self.usage_restarts else self.usage_calls
         self.turn_streamed, self.turn_shown = 0.0, 0
+        self.turn_speed_start = self.busy_since
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.spinner_verb = ""
+
+    def _current_provider(self) -> str:
+        """The live session's active provider slug, when known from `session.info` or a confirmed switch."""
+        if self.model_provider:
+            return self.model_provider
+        if self.model:
+            return next((prov for named, prov in reversed(self.info_routes) if named == self.model), "")
+        return ""
+
+    def _record_turn_speed(self, payload: object) -> None:
+        """Record real observed TTFT and decode tok/s on clean single-call turn completion."""
+        if not isinstance(payload, Mapping) or not self.turn_usage_seen:
+            return
+        if self.interrupting or self.stop_asked or self.turn_had_tool or self._turn_wait() > 0:
+            return
+        if (
+            self.usage_calls is not None
+            and self.turn_calls_base is not None
+            and (self.usage_calls - self.turn_calls_base) > 1
+        ):
+            return
+        status = as_text(payload.get("status"))
+        if status not in ("", "complete") or payload.get("partial") or payload.get("paused"):
+            return
+        home = self._omh_home()
+        model = self.model.strip()
+        provider = self._current_provider()
+        started = self.turn_speed_start
+        first_at = self.turn_first_token_at
+        tokens = self._turn_tokens()
+        if home is None or not model or not provider or started is None or first_at is None or tokens is None or tokens <= 0:
+            return
+        ttft_s = first_at - started
+        decode_s = self.clock() - first_at
+        if ttft_s <= 0 or decode_s <= 0:
+            return
+        record_speed_sample(home, model, provider, ttft_s, tokens / decode_s)
 
     def _count_streamed(self, event_type: str, payload: object) -> None:
         """What the model wrote, as it reaches the TUI during a turn: the reply and the reasoning as they stream,
@@ -5410,8 +5537,12 @@ class App(ModesMixin, AgentViewMixin):
         """
         if not self._busy() or not isinstance(payload, Mapping):
             return
-        if event_type in ("message.delta", "reasoning.delta"):
+        if event_type in ("message.delta", "reasoning.delta", "thinking.delta"):
             text = as_text(payload.get("text"))
+            if text and self.turn_speed_start is not None and self.turn_first_token_at is None:
+                self.turn_first_token_at = self.clock()
+            if event_type == "thinking.delta":
+                return
         elif event_type == "message.interim" and not payload.get("already_streamed"):
             text = as_text(payload.get("text"))
         elif event_type == "tool.start" and payload.get("args"):
@@ -6822,6 +6953,8 @@ class App(ModesMixin, AgentViewMixin):
             heard = self.info_routes[max(since - self.info_routes_dropped, 0):]
             provider = next((said for named, said in reversed(heard) if named == model), "")
         provider = provider or (contract.model_switch_parts(value) or ("", ""))[1]
+        if provider:
+            self.model_provider = provider
         if home is not None and provider:
             record_recent(home, model, provider)
 
@@ -7139,12 +7272,16 @@ class App(ModesMixin, AgentViewMixin):
         if self._picker_taken("/model"):
             return
         home = self._omh_home()
-        rows = model_rows(result)
+        speed = read_speed_stats(home) if home is not None else {}
+        rows = model_rows(result, speed_stats=speed)
+        roles = load_model_chain_roles(self.environ) if home is not None else []
         self.model_picker = ModelPicker(
             rows,
             current=as_text(result.get("model")) or self.model,
             recent=read_recent(home) if home is not None else [],
             providers=provider_entries(result, rows),
+            roles=roles,
+            speed_stats=speed,
         )
         if query:
             self.model_picker.query = query
@@ -7152,13 +7289,22 @@ class App(ModesMixin, AgentViewMixin):
         self._settle_list()
 
     def _model_picker_key(self, event: Key | Paste | Mouse) -> None:
-        """A key for the open model picker: the model picked becomes this session's (`_switch_model`), one echo that
-        names the model as the row does. The row already current switches nothing."""
+        """A key for the open model picker: pick a model, open `/omh-model` Roles, or connect/disconnect a provider."""
         picker = self.model_picker
         if picker is None or isinstance(event, Mouse):
             return
         action = picker.handle_key(event)
         if action is None:
+            return
+        if action.kind == MODEL_OPEN_ROLES:
+            self.model_picker = None
+            self._omh_model("")
+            return
+        if action.kind == MODEL_SAVE_KEY:
+            self._model_save_key(picker, action.provider_slug, action.secret)
+            return
+        if action.kind == MODEL_DISCONNECT_PROVIDER:
+            self._model_disconnect(picker, action.provider_slug)
             return
         self.model_picker = None
         row = action.row
@@ -7169,6 +7315,98 @@ class App(ModesMixin, AgentViewMixin):
             return
         value = row.arg
         self._as_command(f"/model {row.model}", lambda: self._switch_model(value))
+
+    def _model_save_key(self, picker: ModelPicker, slug: str, secret: str) -> None:
+        """Send `model.save_key` to Hermes for an unconfigured provider without logging or storing the secret."""
+        sid = self.sid
+        entry = next((p for p in picker.providers if p.slug == slug), None)
+        name = entry.name if entry is not None else slug
+        picker.busy_provider = slug
+        picker.busy_message = f"Connecting {name}…"
+        picker.notice = picker.busy_message
+        params: dict[str, Any] = {"slug": slug, "api_key": secret}
+        if sid:
+            params["session_id"] = sid
+
+        def on_result(result: dict[str, Any]) -> None:
+            if self.sid != sid or self.model_picker is not picker:
+                return
+            provider_data = result.get("provider")
+            if isinstance(provider_data, Mapping):
+                picker.apply_connected_provider(provider_data)
+            else:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = f"Connected {name}"
+            self.dirty = True
+
+        def on_error(error: dict[str, Any]) -> bool:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                if error.get("code") == contract.METHOD_NOT_FOUND:
+                    picker.notice = "This Hermes version does not support inline key setup — run `hermes model`"
+                else:
+                    picker.notice = plain_sentence(as_text(error.get("message"))) or f"Could not connect {name}."
+                self.dirty = True
+            return True
+
+        def on_expiry(seconds: float) -> None:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = f"Connecting {name} timed out after {int(seconds)}s"
+                self.dirty = True
+
+        sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
+        if sent is None and self.model_picker is picker:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            picker.notice = ""
+            self.dirty = True
+
+    def _model_disconnect(self, picker: ModelPicker, slug: str) -> None:
+        """Send `model.disconnect` to Hermes after 2-press Ctrl+D confirmation in `/model`."""
+        sid = self.sid
+        entry = next((p for p in picker.providers if p.slug == slug), None)
+        name = entry.name if entry is not None else slug
+        picker.busy_provider = slug
+        picker.busy_message = f"Disconnecting {name}…"
+        picker.notice = picker.busy_message
+        params: dict[str, Any] = {"slug": slug}
+        if sid:
+            params["session_id"] = sid
+
+        def on_result(result: dict[str, Any]) -> None:
+            if self.sid != sid or self.model_picker is not picker:
+                return
+            picker.apply_disconnected_provider(slug, as_text(result.get("name")) or name)
+            self.dirty = True
+
+        def on_error(error: dict[str, Any]) -> bool:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                if error.get("code") == contract.METHOD_NOT_FOUND:
+                    picker.notice = "This Hermes version does not support inline disconnect — run `hermes model`"
+                else:
+                    picker.notice = plain_sentence(as_text(error.get("message"))) or f"Could not disconnect {name}."
+                self.dirty = True
+            return True
+
+        def on_expiry(seconds: float) -> None:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = f"Disconnecting {name} timed out after {int(seconds)}s"
+                self.dirty = True
+
+        sent = self._request("model.disconnect", params, on_result, on_error, on_expiry)
+        if sent is None and self.model_picker is picker:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            picker.notice = ""
+            self.dirty = True
 
     def _reasoning_command(self, arg: str) -> None:
         """`/reasoning <level>` sets this session's effort as `/effort <level>` does: `slash.exec` would run it in a
@@ -7687,6 +7925,10 @@ class App(ModesMixin, AgentViewMixin):
         self._forget_waits()  # a turn starts: the last wait and its end line were the idle session's
         self.turn_unknown, self.turn_unknown_count = [], 0
         self.busy_since = self.clock()
+        self.turn_speed_start = None
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.turn_waited = 0.0
         self._count_from_here()
         self.staged, self.claim = list(paths), CLAIM_SUBMITTED
@@ -7980,6 +8222,10 @@ class App(ModesMixin, AgentViewMixin):
         """
         self.tell_turn_runs = False  # an open tell field now says what to do after this turn, not in it
         self.stop_asked = False  # whichever way the turn ended, a stop asked for it is spent
+        self.turn_speed_start = None
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.turns_ended += 1
         # A turn ended before Hermes admitted it (refused, cancelled while the agent built) left what was staged for
         # it: detached. After `message.start` nothing is left (`_claimed` emptied `staged`).
@@ -12253,7 +12499,7 @@ class App(ModesMixin, AgentViewMixin):
         if picker is self.search:
             return SEARCH_HINTS
         if picker is self.model_picker:
-            return MODEL_EXPLORER_KEYS if self._model_explorer() else MODEL_PICKER_KEYS
+            return self.model_picker.keys(explorer=self._model_explorer())
         return REWIND_PICKER_KEYS if picker is self.rewind_picker else MODEL_PICKER_KEYS
 
     def _interrupt_hint(self) -> str:

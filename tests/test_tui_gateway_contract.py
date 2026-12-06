@@ -160,7 +160,8 @@ class ClientMethodTests(unittest.TestCase):
         self.assertEqual(contract.undeclared_params("voice.toggle", {"on": True}), ["on"])
 
     def test_only_the_calls_a_session_does_without_are_optional(self) -> None:
-        optional = {"commands.catalog", "config.get", "image.render", "model.options", "session.active_list",
+        optional = {"commands.catalog", "config.get", "image.render", "model.disconnect", "model.options",
+                    "model.save_key", "session.active_list",
                     "session.list", "skills.reload",
                     "session.title", "session.delete",  # these two only rename or delete a picker row
                     "prompt.cancel", "prompt.resolve_unknown",  # explicit edits of gateway-held queue rows
@@ -170,7 +171,35 @@ class ClientMethodTests(unittest.TestCase):
                          {"session_id", "order", "limit", "subagent_id", "cursor"})
         self.assertEqual(contract.CLIENT_METHODS["session.title"], {"session_id", "title"})
         self.assertEqual(contract.CLIENT_METHODS["session.delete"], {"session_id", "discard_lost_turn"})
+        self.assertEqual(contract.CLIENT_METHODS["model.save_key"], {"slug", "api_key", "session_id"})
+        self.assertEqual(contract.CLIENT_METHODS["model.disconnect"], {"slug", "session_id"})
         self.assertLessEqual(contract.OPTIONAL_METHODS, set(contract.CLIENT_METHODS))
+
+    def test_model_save_key_and_disconnect_validate_required_params(self) -> None:
+        self.assertEqual(contract.call_problem("model.save_key", {"slug": "deepseek", "api_key": "sk-test"}), "")
+        self.assertEqual(
+            contract.call_problem("model.save_key", {"slug": "deepseek", "api_key": "sk-test", "session_id": "s1"}),
+            "",
+        )
+        for bad in (
+            {"slug": "", "api_key": "sk-test"},
+            {"slug": "deepseek", "api_key": "   "},
+            {"slug": "deepseek"},
+            {"slug": "deepseek", "api_key": "sk-test", "session_id": ""},
+            {"slug": "deepseek", "api_key": "sk-test", "extra": True},
+        ):
+            with self.subTest(bad=bad):
+                self.assertNotEqual(contract.call_problem("model.save_key", bad), "")
+        self.assertEqual(contract.call_problem("model.disconnect", {"slug": "deepseek"}), "")
+        self.assertEqual(contract.call_problem("model.disconnect", {"slug": "deepseek", "session_id": "s1"}), "")
+        for bad in (
+            {"slug": ""},
+            {},
+            {"slug": "deepseek", "session_id": "  "},
+            {"slug": "deepseek", "force": True},
+        ):
+            with self.subTest(bad=bad):
+                self.assertNotEqual(contract.call_problem("model.disconnect", bad), "")
 
     def test_delete_with_discard_requires_the_complete_lost_turn_identity(self) -> None:
         target = {"session_id": "stored-1"}
