@@ -657,6 +657,171 @@ def _report_provider_record(args: argparse.Namespace, omh_home, provider_id: str
     return 0
 
 
+_PRESET_NAMES = ("local-only", "hybrid-saver")
+_HEAVY_PRESET_CATEGORIES = frozenset(
+    {
+        "ultrabrain",
+        "architect",
+        "deep",
+        "deep-work",
+        "capable",
+        "unspecified-high",
+        "visual-engineering",
+        "artistry",
+        "forensics",
+        "review",
+        "synthesize",
+    }
+)
+_FAST_PRESET_CATEGORIES = frozenset(
+    {
+        "quick",
+        "simple-work",
+        "writing",
+        "unspecified-low",
+        "swarm",
+    }
+)
+
+
+def _validate_preset_model(model: str, flag_name: str) -> str:
+    cleaned = str(model or "").strip()
+    if not cleaned or not _MODEL_ENTRY_RE.fullmatch(cleaned):
+        raise ValueError(f"{flag_name} {model!r} is not a plain model identifier")
+    _head, sep, tail = cleaned.rpartition(":")
+    if sep and tail.casefold() in _CHAIN_EFFORTS:
+        raise ValueError(
+            f"{flag_name} {model!r} looks like it carries a trailing ':{tail}' effort token; pass the model id only"
+        )
+    if model_class(cleaned) == NON_GENERATIVE_MODEL_CLASS:
+        raise ValueError(f"{cleaned!r} is a non-generative model and cannot be placed in coding chains")
+    return cleaned
+
+
+def _effort_for_preset_model(model: str, preferred_effort: str) -> str:
+    from ..plugin_bundle.omh.local_model_profiles import local_model_profile
+
+    profile = local_model_profile(model)
+    if not profile.get("supports_reasoning_effort", True):
+        return ""
+    allowed = tuple(profile.get("allowed_efforts") or ())
+    if not preferred_effort:
+        return ""
+    if allowed and preferred_effort not in allowed:
+        if preferred_effort in {"max", "xhigh"} and "high" in allowed:
+            return "high"
+        return allowed[0]
+    return preferred_effort
+
+
+def build_local_preset_overrides(
+    preset: str,
+    *,
+    local_model: str,
+    fast_model: str = "",
+    cloud_model: str = "",
+) -> dict[str, list[dict[str, str]]]:
+    """Build per-category chain overrides for ``local-only`` or ``hybrid-saver`` presets."""
+    if preset not in _PRESET_NAMES:
+        raise ValueError(f"unknown preset {preset!r}; choose one of {', '.join(_PRESET_NAMES)}")
+    if preset == "local-only" and cloud_model.strip():
+        raise ValueError("--cloud-model is only valid with the 'hybrid-saver' preset")
+    primary_local = _validate_preset_model(local_model, "--local-model")
+    fast_local = _validate_preset_model(fast_model, "--fast-model") if fast_model.strip() else primary_local
+    heavy_local_effort = _effort_for_preset_model(primary_local, "high")
+    fast_local_effort = _effort_for_preset_model(fast_local, "low")
+
+    overrides: dict[str, list[dict[str, str]]] = {}
+    if preset == "local-only":
+        for category in HERMES_MIXTURE_CATEGORY_CHAINS:
+            if category in _FAST_PRESET_CATEGORIES:
+                entry = {"model": fast_local}
+                if fast_local_effort:
+                    entry["reasoning_effort"] = fast_local_effort
+                overrides[category] = [entry]
+            else:
+                entry = {"model": primary_local}
+                if heavy_local_effort:
+                    entry["reasoning_effort"] = heavy_local_effort
+                overrides[category] = [entry]
+        return overrides
+
+    # hybrid-saver (Architect/Editor + Lead/Worker): cloud frontier leads heavy
+    # reasoning/review lanes; local model leads fast/routine lanes at $0 with
+    # cloud escalation fallback.
+    explicit_cloud = _validate_preset_model(cloud_model, "--cloud-model") if cloud_model.strip() else ""
+    for category, shipped_chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
+        head_model, head_effort = shipped_chain[0] if shipped_chain else ("claude-opus-5-5", "high")
+        if explicit_cloud:
+            cloud_entry_model = explicit_cloud
+            desired_cloud_effort = "high" if category in _HEAVY_PRESET_CATEGORIES else "low"
+            cloud_entry_effort = _effort_for_preset_model(explicit_cloud, desired_cloud_effort)
+        else:
+            cloud_entry_model = head_model
+            cloud_entry_effort = head_effort or ("high" if category in _HEAVY_PRESET_CATEGORIES else "low")
+        cloud_entry = {"model": cloud_entry_model}
+        if cloud_entry_effort:
+            cloud_entry["reasoning_effort"] = cloud_entry_effort
+
+        local_entry_model = fast_local if category in _FAST_PRESET_CATEGORIES else primary_local
+        local_eff = fast_local_effort if category in _FAST_PRESET_CATEGORIES else heavy_local_effort
+        local_entry = {"model": local_entry_model}
+        if local_eff:
+            local_entry["reasoning_effort"] = local_eff
+
+        if local_entry_model.casefold() == cloud_entry_model.casefold():
+            overrides[category] = [local_entry] if category in _FAST_PRESET_CATEGORIES else [cloud_entry]
+        elif category in _FAST_PRESET_CATEGORIES:
+            overrides[category] = [local_entry, cloud_entry]
+        else:
+            overrides[category] = [cloud_entry, local_entry]
+    return overrides
+
+
+def cmd_model_chains_preset(args: argparse.Namespace) -> int:
+    """Apply a zero-config local or hybrid (Architect/Editor) mixture chain preset."""
+    paths = _paths(args)
+    preset = str(args.preset)
+    try:
+        categories = build_local_preset_overrides(
+            preset,
+            local_model=str(args.local_model or ""),
+            fast_model=str(getattr(args, "fast_model", "") or ""),
+            cloud_model=str(getattr(args, "cloud_model", "") or ""),
+        )
+    except ValueError as exc:
+        print(f"omh: {exc}", file=sys.stderr)
+        return 2
+
+    document: dict[str, object] = {
+        "schema_version": "mixture_chain_overrides/v1",
+        "categories": categories,
+    }
+    _, validation_status = parse_mixture_chain_overrides(document)
+    if validation_status.startswith("invalid"):
+        print(f"omh: refused invalid preset document: {validation_status}", file=sys.stderr)
+        return 2
+    if getattr(args, "dry_run", False):
+        payload = {"status": "dry_run", "preset": preset, "categories": categories}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
+        else:
+            print(f"Dry run for preset '{preset}' ({len(categories)} categories); nothing written.")
+        return 0
+    try:
+        path = _write_document(paths.omh_home, document)
+    except ValueError as exc:
+        print(f"omh: refused to write an invalid preset document: {exc}", file=sys.stderr)
+        return 2
+    if getattr(args, "json", False):
+        payload = {"status": "applied", "preset": preset, "path": path, "category_count": len(categories)}
+        print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
+    else:
+        print(f"Applied '{preset}' preset across {len(categories)} categories in {path}.")
+        _print_state(_state(paths.omh_home, paths.hermes_home))
+    return 0
+
+
 def _add_model_chains_commands(sub) -> None:
     chains = sub.add_parser(
         "model-chains",
@@ -713,3 +878,15 @@ def _add_model_chains_commands(sub) -> None:
     provider_clear.add_argument("provider", help="Provider id to stop recording.")
     provider_clear.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
     provider_clear.set_defaults(func=cmd_model_chains_provider_clear)
+
+    preset_cmd = chains_sub.add_parser(
+        "preset",
+        help="Apply a local-only ($0) or hybrid-saver (cloud architect + local worker) chain preset.",
+    )
+    preset_cmd.add_argument("preset", choices=_PRESET_NAMES, help="Preset name: local-only or hybrid-saver.")
+    preset_cmd.add_argument("--local-model", required=True, help="Primary local model id (e.g. qwen4:35b-a3b, gemma4:31b).")
+    preset_cmd.add_argument("--fast-model", default="", help="Optional smaller/faster local model for quick/routine lanes.")
+    preset_cmd.add_argument("--cloud-model", default="", help="Optional cloud frontier model for hybrid-saver heavy lanes.")
+    preset_cmd.add_argument("--dry-run", action="store_true", help="Print the preset without writing model-chains.json.")
+    preset_cmd.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
+    preset_cmd.set_defaults(func=cmd_model_chains_preset)

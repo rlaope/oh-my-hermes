@@ -38,12 +38,13 @@ from typing import Any
 
 from . import runtime_paths
 from .jev_consent import MESSAGING_ATTENDED_PLATFORMS, message_requests_jev
+from .local_runtime import local_flush_deferred
 from .memory_recall_settings import _read_setting
 
 _LOG = logging.getLogger(__name__)
 
 MEMORY_FLUSH_SETTING = "memory_flush"
-MEMORY_FLUSH_MODES = ("auto", "off")
+MEMORY_FLUSH_MODES = ("auto", "on", "off")
 DEFAULT_MEMORY_FLUSH_MODE = "auto"
 
 FLUSH_TOOLS = ("omh_memory",)
@@ -196,7 +197,18 @@ def post_llm_call(
     except ValueError:  # RuntimeBindingError / UnattributableSessionError
         _log_once("home", "omh memory flush skipped: profile home unresolved")
         return
-    if configured_flush_mode(home) == "off":
+    flush_mode = configured_flush_mode(home)
+    if flush_mode == "off":
+        return
+    if flush_mode == "auto" and local_flush_deferred(
+        home,
+        model=kwargs.get("model"),
+        provider=kwargs.get("provider"),
+        base_url=kwargs.get("base_url"),
+    ):
+        # Single-slot local servers (Ollama/llama.cpp/MLX) stall or evict the
+        # active session's KV prefix cache if a background fork runs mid-turn.
+        _log_once("local_single_slot", "omh memory flush deferred on single-slot local runtime")
         return
     fork = getattr(ctx, "fork_session", None)
     if not callable(fork):

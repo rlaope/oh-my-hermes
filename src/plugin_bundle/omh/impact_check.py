@@ -31,9 +31,10 @@ from collections import Counter
 from typing import Any, Final
 
 from . import lsp_bridge, lsp_nav, runtime_paths
+from .local_runtime import is_local_profile_active
 from .lsp_bridge import BridgeError
 from .lsp_nav import LspNavError
-from .tools.lsp_nav_tool import _lsp_tools_enabled, _workspace_root, workspace_relative
+from .tools.lsp_nav_tool import _local_lsp_binary_available, _lsp_tools_enabled, _workspace_root, workspace_relative
 
 IMPACT_ENV: Final = "OMH_IMPACT_CHECK"
 IMPACT_SETTING: Final = "impact_check"
@@ -60,6 +61,7 @@ _EDIT_TOOLS: Final = frozenset({"patch", "write_file"})
 # still resolve against the old copy and the check would wrongly stay silent.
 _V4A_HEADER: Final = re.compile(r"^\*\*\*\s*Update\s+File:\s*(.+)$", re.MULTILINE)
 _ON: Final = ("1", "true", "on", "yes")
+_OFF: Final = ("0", "false", "off", "no")
 _SEVERITY_ERROR: Final = 1
 
 _LOG = logging.getLogger("omh.impact_check")
@@ -69,15 +71,29 @@ _sessions: dict[str, dict[str, Any]] = {}
 
 
 def enabled() -> bool:
-    """True when env ``OMH_IMPACT_CHECK`` or the profile setting ``impact_check`` is on; read failures are off."""
-    if os.environ.get(IMPACT_ENV, "").strip().lower() in _ON:
+    """True when env ``OMH_IMPACT_CHECK`` or profile setting ``impact_check`` is on, or auto-on for local profiles with LSP."""
+    env_val = os.environ.get(IMPACT_ENV, "").strip().lower()
+    if env_val in _ON:
         return True
     try:
-        text = (runtime_paths.default_hermes_home() / "config.yaml").read_text(encoding="utf-8")
-        value = runtime_paths.plugin_setting_text(text, IMPACT_SETTING)
+        home = runtime_paths.default_hermes_home()
+        config_path = home / "config.yaml"
+        if config_path.is_file():
+            text = config_path.read_text(encoding="utf-8")
+            value = runtime_paths.plugin_setting_text(text, IMPACT_SETTING)
+        else:
+            value = None
     except Exception:  # noqa: BLE001 - fail closed: an unreadable config leaves the check off
         return False
-    return value is not None and value.strip().lower() in _ON
+    if value is not None:
+        normalized = value.strip().lower()
+        if normalized in _ON:
+            return True
+        if normalized in _OFF:
+            return False
+    if env_val in _OFF:
+        return False
+    return is_local_profile_active(home) and _local_lsp_binary_available()
 
 
 def host_hook_timeout() -> float:

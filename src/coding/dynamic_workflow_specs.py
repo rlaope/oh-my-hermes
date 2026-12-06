@@ -78,6 +78,7 @@ _TARGET_TYPES: Final[dict[str, str]] = {
     "hermes": "wrapper",
 }
 _MODEL_TARGET_PREFIXES: Final[tuple[str, ...]] = (
+    "gpt-oss-",
     "gpt-",
     "glm-",
     "claude-",
@@ -92,6 +93,10 @@ _MODEL_TARGET_PREFIXES: Final[tuple[str, ...]] = (
     "llama-",
     "deepseek-",
     "codestral-",
+    "devstral-",
+    "gemma-",
+    "phi-",
+    "nemotron-",
     "solar-",
     "jev-",
     "ergo-",
