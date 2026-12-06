@@ -572,6 +572,7 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
     checks.append(_provider_entitlements_check(paths))
     checks.append(_prompt_cache_route_check(paths))
     checks.append(_jev_sidekick_check(paths))
+    checks.append(_local_llm_posture_check(paths))
     profile_installs = state.get("last_team_profile_install") if isinstance(state, dict) else None
     if not profile_installs:
         checks.append(Check("team_profile_packs", True, f"optional OMH team profile packs are not installed at {paths.hermes_agents_dir}"))
@@ -597,6 +598,125 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
     checks.append(_trigger_language_pack_check(paths))
     checks.append(_security_posture_check())
     return checks
+
+
+def _local_llm_posture_check(paths: OmhPaths) -> Check:
+    """Read-only diagnostic of local-LLM configuration, KV-cache hygiene, and engine flags."""
+    from ..plugin_bundle.omh.local_model_profiles import DEFAULT_LOCAL_MIN_CTX, engine_launch_recipes, local_model_profile
+    from ..plugin_bundle.omh.local_runtime import local_flush_deferred, read_local_runtime_posture
+    from ..plugin_bundle.omh.tools.lsp_nav_tool import _local_lsp_binary_available, _lsp_tools_enabled
+
+    posture = read_local_runtime_posture(paths.hermes_home)
+    model = str(posture.get("model") or "")
+    provider_key = str(posture.get("provider") or "").strip().casefold()
+    profile = local_model_profile(model)
+    recipes = engine_launch_recipes(model)
+    lsp_available = _local_lsp_binary_available()
+    lsp_auto_active = bool(posture["active"] and lsp_available and _lsp_tools_enabled())
+    flush_deferred = local_flush_deferred(paths.hermes_home)
+
+    if provider_key in {"llamacpp", "llama.cpp", "llama-cpp"}:
+        engine_recipe_key = "llama_cpp"
+    elif provider_key in {"vllm", "sglang"}:
+        engine_recipe_key = "vllm"
+    elif provider_key in {"mlx", "mlx-lm", "mlx_lm", "omlx"}:
+        engine_recipe_key = "omlx"
+    else:
+        engine_recipe_key = "ollama"
+
+    detail: dict[str, object] = {
+        "schema_version": "local_llm_posture/v1",
+        "active": bool(posture["active"]),
+        "mode": posture["mode"],
+        "detected_local": bool(posture["detected_local"]),
+        "reasons": list(posture["reasons"]),
+        "provider": posture["provider"],
+        "model": model,
+        "base_url": posture["base_url"],
+        "toolset_mode": posture["toolset_mode"],
+        "context_length": posture["context_length"],
+        "tool_search": posture["tool_search"],
+        "context_engine": posture["context_engine"],
+        "max_turns": posture["max_turns"],
+        "reasoning_effort": posture["reasoning_effort"],
+        "concurrent_slots": posture["concurrent_slots"],
+        "memory_flush_deferred": flush_deferred,
+        "local_middleware_mode": posture["local_middleware_mode"],
+        "local_context_engine_mode": posture["local_context_engine_mode"],
+        "lsp_binary_available": lsp_available,
+        "lsp_auto_active": lsp_auto_active,
+        "profile_family": profile.get("family", "generic"),
+        "supports_reasoning_effort": bool(profile.get("supports_reasoning_effort", True)),
+        "min_recommended_ctx": int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX),
+        "preserve_thinking": bool(profile.get("preserve_thinking", False)),
+        "warnings": [],
+        "launch_recipes": recipes,
+        "claim_boundary": (
+            "Read-only posture derived from Hermes config.yaml and local PATH; "
+            "OMH never probes local HTTP servers or proves live model availability."
+        ),
+    }
+
+    if posture["mode"] == "off":
+        return Check(
+            "local_llm_posture",
+            True,
+            "optional: local LLM optimizations explicitly disabled (local_profile=off)",
+            detail=detail,
+        )
+
+    if not posture["active"] and not posture["detected_local"]:
+        return Check(
+            "local_llm_posture",
+            True,
+            "optional: no local LLM provider/endpoint configured in Hermes config; local optimizations stay dormant (auto)",
+            detail=detail,
+        )
+
+    warnings: list[str] = []
+    next_steps: list[str] = []
+    min_ctx = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
+    ctx_len = posture.get("context_length")
+    if ctx_len is None or (isinstance(ctx_len, int) and ctx_len < min_ctx):
+        trunc_note = (
+            "risk of silent Ollama 4k/8k truncation"
+            if engine_recipe_key == "ollama"
+            else f"recommended >= {min_ctx} context for agent loops"
+        )
+        warnings.append(f"context_length={ctx_len or 'unset'} (< {min_ctx}; {trunc_note})")
+        next_steps.append(f"Ensure >= {min_ctx} context on your local server ({recipes[engine_recipe_key]}).")
+    if posture.get("tool_search") == "off" and posture.get("toolset_mode") == "full":
+        warnings.append("tools.tool_search.enabled=off with full OMH toolset adds ~14k-24k schema tokens/call")
+        next_steps.append("Run `hermes config set tools.tool_search.enabled auto` or keep `local_toolset: lean`.")
+    max_turns = posture.get("max_turns")
+    if max_turns is None or (isinstance(max_turns, int) and max_turns > 100):
+        warnings.append(f"agent.max_turns={max_turns or 'unset'} (risk of runaway token loops on local models)")
+        next_steps.append("Cap turn loops with `hermes config set agent.max_turns 50`.")
+    if posture.get("reasoning_effort") and not profile.get("supports_reasoning_effort", True):
+        if posture.get("local_middleware_mode") == "off":
+            warnings.append(
+                f"reasoning_effort={posture['reasoning_effort']} on non-reasoning family '{profile['family']}' "
+                "with local_middleware=off (HTTP 400 risk)"
+            )
+            next_steps.append("Enable `local_middleware: auto` or unset `model.reasoning_effort`.")
+
+    detail["warnings"] = warnings
+    summary = (
+        f"local_profile={'on' if posture['active'] else 'off'} ({', '.join(posture['reasons']) or posture['mode']}); "
+        f"family={profile.get('family', 'generic')}; toolset={posture['toolset_mode']}; "
+        f"flush_deferred={flush_deferred}; lsp_auto={lsp_auto_active}; "
+        f"middleware={posture['local_middleware_mode']}"
+    )
+    if warnings:
+        return Check(
+            "local_llm_posture",
+            True,
+            f"{summary} | warnings: {'; '.join(warnings)}",
+            severity="warning",
+            next_action=" ".join(next_steps),
+            detail=detail,
+        )
+    return Check("local_llm_posture", True, summary, detail=detail)
 
 
 def _security_posture_check() -> Check:

@@ -1298,6 +1298,7 @@ print(json.dumps(observed, ensure_ascii=False))
                 "        _TOOLSET,\n"
                 "        OMH_PROBE_SCHEMA,\n"
                 "        omh_probe_handler,\n"
+                '        check_fn=make_local_tool_check("omh_probe"),\n'
                 '        description=OMH_PROBE_SCHEMA["description"],\n'
                 "    )\n",
                 "",

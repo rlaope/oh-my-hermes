@@ -98,6 +98,26 @@ HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "small and explicit, and prove the change with the repository's own check commands instead "
         "of prose explanation."
     ),
+    "devstral": (
+        "High-effort calibration: work in focused, file-scoped edits rather than open-ended "
+        "exploration, keep tool arguments literal and schema-clean, and prove the change with "
+        "one passing repository check command before stopping."
+    ),
+    "gemma": (
+        "High-effort calibration: call tools through the runtime's native function interface "
+        "rather than writing markup in prose, check every stated criterion against observed "
+        "tool output, and stop after one passing verification run."
+    ),
+    "gpt-oss": (
+        "High-effort calibration: use your Harmony reasoning depth only on unresolved choices "
+        "within this unit, place the final answer in visible text rather than only in reasoning, "
+        "and stop after one passing verification run."
+    ),
+    "phi": (
+        "High-effort calibration: execute one small explicit step at a time within the available "
+        "context budget, report a missing constraint rather than guessing, and stop after one "
+        "passing verification run."
+    ),
     "solar": (
         "High-effort calibration: an efficient instruction-follower, not a long-horizon reasoner — "
         "follow the one explicit plan you were given in bounded steps instead of deriving a new "
@@ -189,6 +209,25 @@ MAIN_AGENT_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
         "Composition calibration: route codestral units as narrow, file-scoped implementation "
         "slices with exact verification commands; investigation, review, and synthesis belong on a "
         "generalist lane, and a unit that mixes them belongs split."
+    ),
+    "devstral": (
+        "Composition calibration: give each devstral unit a narrow file scope, exact criteria, "
+        "and one explicit check command, keeping architecture and cross-repo investigation on a "
+        "generalist lane."
+    ),
+    "gemma": (
+        "Composition calibration: write plain, self-contained unit contracts without markup "
+        "tool examples so native tool tokens stay intact, and state exact boundaries and one "
+        "verification command per unit."
+    ),
+    "gpt-oss": (
+        "Composition calibration: route gpt-oss units within its low, medium, or high Harmony "
+        "effort rungs, state exact file scopes and numbered criteria, and validate once before "
+        "dispatch."
+    ),
+    "phi": (
+        "Composition calibration: keep each phi unit tightly scoped with one explicit step list "
+        "and minimal file context so small-context local execution stays reliable."
     ),
     "solar": (
         "Composition calibration: put the depth in the composition, not the unit — give each solar "
@@ -448,13 +487,35 @@ MODEL_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
 # Ollama `name:tag` classifies by its library name, and only these names in
 # only that shape. The parity test pins both tables.
 OLLAMA_LIBRARY_FAMILIES: Final[dict[str, str]] = {
+    "qwen2.5": "qwen",
+    "qwen2.5-coder": "qwen",
     "qwen3": "qwen",
+    "qwen3-coder": "qwen",
+    "qwen3.5": "qwen",
+    "qwen3.6": "qwen",
     "qwen4": "qwen",
     "llama3": "llama",
     "llama3.1": "llama",
     "llama3.2": "llama",
     "llama3.3": "llama",
     "llama4": "llama",
+    "deepseek-r1": "deepseek",
+    "deepseek-v3": "deepseek",
+    "deepseek-v4": "deepseek",
+    "deepseek-coder": "deepseek",
+    "glm4": "glm",
+    "glm5": "glm",
+    "gemma2": "gemma",
+    "gemma3": "gemma",
+    "gemma4": "gemma",
+    "devstral": "devstral",
+    "codestral": "codestral",
+    "mistral": "mistral",
+    "mixtral": "mistral",
+    "gpt-oss": "gpt-oss",
+    "phi3": "phi",
+    "phi4": "phi",
+    "nemotron": "nemotron",
 }
 _OLLAMA_TAG: Final = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
@@ -472,9 +533,28 @@ def _calibration_family(model: str) -> str:
     name, colon, tag = key.partition(":")
     if colon and name in OLLAMA_LIBRARY_FAMILIES and _OLLAMA_TAG.fullmatch(tag):
         return OLLAMA_LIBRARY_FAMILIES[name]
-    for prefix, family in (("openai-gpt-", "gpt"), ("anthropic-claude-", "claude"),
-                           ("qwen3-", "qwen"), ("qwen3.", "qwen"),
-                           ("qwen4-", "qwen"), ("qwen4.", "qwen")):
+    if key.startswith("gpt-oss-"):
+        return "gpt-oss"
+    for prefix, family in (
+        ("openai-gpt-", "gpt"),
+        ("anthropic-claude-", "claude"),
+        ("qwen2.5-", "qwen"),
+        ("qwen2.5.", "qwen"),
+        ("qwen3-", "qwen"),
+        ("qwen3.", "qwen"),
+        ("qwen4-", "qwen"),
+        ("qwen4.", "qwen"),
+        ("gemma2-", "gemma"),
+        ("gemma3-", "gemma"),
+        ("gemma3.", "gemma"),
+        ("gemma4-", "gemma"),
+        ("gemma4.", "gemma"),
+        ("phi3-", "phi"),
+        ("phi4-", "phi"),
+        ("glm4-", "glm"),
+        ("glm5-", "glm"),
+        ("nemotron-", "nemotron"),
+    ):
         if key.startswith(prefix):
             return family
     for family in HIGH_EFFORT_CALIBRATIONS:

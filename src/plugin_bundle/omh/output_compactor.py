@@ -32,14 +32,37 @@ from typing import Any, Final
 
 from . import runtime_paths
 from .awareness_delivery import _with_windows_retry
+from .local_runtime import is_local_profile_active
 
 COMPACTABLE_TOOLS: Final[frozenset[str]] = frozenset({"terminal", "search_files"})
+LOCAL_COMPACTABLE_TOOLS: Final[frozenset[str]] = frozenset({"terminal", "search_files", "web_extract", "execute_code"})
 COMPACT_ENV_VAR: Final = "OMH_COMPACT_OUTPUT"
 _FALSY: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 
 COMPACT_MIN_CHARS: Final = 12_000
 COMPACT_MIN_LINES: Final = 220
 MAX_COMPACT_CHARS: Final = 5_000
+
+LOCAL_COMPACT_MIN_CHARS: Final = 4_000
+LOCAL_COMPACT_MIN_LINES: Final = 90
+LOCAL_MAX_COMPACT_CHARS: Final = 2_000
+
+_ANSI_ESCAPE_RE: Final = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+_GIT_DIFF_MARKER_RE: Final = re.compile(r"^diff --git a/.+ b/.+$", re.MULTILINE)
+_GIT_STATUS_MARKER_RE: Final = re.compile(
+    r"^(?:On branch |HEAD detached |Changes to be committed:|Changes not staged for commit:|Untracked files:)",
+    re.MULTILINE,
+)
+_BUILD_LOG_MARKER_RE: Final = re.compile(
+    r"(?:^\s*Compiling\s+\S+\s+v\d|^\s*Downloading\s+\S+|^\s*Installing\s+|"
+    r"^added \d+ packages|^Resolved \d+ packages|^Prepared \d+ packages|^#\d+\s+\[)",
+    re.MULTILINE,
+)
+_BUILD_SIGNAL_RE: Final = re.compile(
+    r"(?:^error(?:\[[^\]]+\])?:|^\s*ERR!|\bERROR\b|\bFAILED\b|\bwarning(?:\[[^\]]+\])?:|"
+    r"Finished\s+`|built in \d|Successfully built|Successfully installed|Audited \d+ packages)",
+    re.IGNORECASE,
+)
 
 _HEAD_LINES: Final = 40
 _TAIL_LINES: Final = 80
@@ -354,6 +377,88 @@ def _looks_like_grep(lines: list[str]) -> bool:
     return hits * 2 >= len(sample)
 
 
+def _strip_ansi_and_progress(text: str) -> str:
+    """Strip ANSI color escapes and collapse carriage-return progress-bar overwrites."""
+    if "\x1b" in text:
+        text = _ANSI_ESCAPE_RE.sub("", text)
+    if "\r" in text:
+        cleaned_lines: list[str] = []
+        for raw_line in text.split("\n"):
+            if "\r" in raw_line:
+                parts = [p for p in raw_line.split("\r") if p]
+                cleaned_lines.append(parts[-1] if parts else "")
+            else:
+                cleaned_lines.append(raw_line)
+        text = "\n".join(cleaned_lines)
+    return text
+
+
+def _compact_git_output(lines: list[str], budget: int) -> tuple[str, int]:
+    """Preserve git diff file headers/hunks or git status section headers within budget."""
+    kept: list[str] = []
+    hunk_lines = 0
+    for line in lines:
+        if line.startswith(("diff --git ", "--- ", "+++ ", "@@ ", "On branch ", "HEAD ", "Changes ", "Untracked ")):
+            kept.append(line)
+            hunk_lines = 0
+        elif hunk_lines < 8:
+            kept.append(line)
+            hunk_lines += 1
+        elif hunk_lines == 8:
+            kept.append("... [hunk truncated] ...")
+            hunk_lines += 1
+    return _clip_lines_with_count(kept, budget)
+
+
+def _compact_build_output(lines: list[str], budget: int) -> tuple[str, int]:
+    """Keep build/install warnings, errors, and final summary lines while stripping progress spam."""
+    total = len(lines)
+    tail_lines = lines[max(0, total - 15) :]
+    tail_text, tail_count = _tail_within_budget(tail_lines, min(budget // 3, 700))
+    tail_start = max(0, total - tail_count)
+    signals = [lines[i] for i in range(tail_start) if _BUILD_SIGNAL_RE.search(lines[i])]
+    if not signals:
+        signals = lines[: min(10, tail_start)]
+    sep = "\n... [build progress elided] ...\n"
+    head_budget = max(budget - len(tail_text) - len(sep), 300)
+    head_text, head_count = _clip_lines_with_count(signals, head_budget)
+    if head_text and tail_text:
+        return f"{head_text}{sep}{tail_text}", head_count + tail_count
+    return (head_text or tail_text), (head_count + tail_count)
+
+
+def _compact_json_body(raw_body: str, budget: int) -> tuple[str, int] | None:
+    stripped = raw_body.strip()
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(parsed, list):
+        summary_lines = [f"JSON array ({len(parsed)} items):"]
+        for idx, item in enumerate(parsed[:5]):
+            preview = json.dumps(item, ensure_ascii=False)
+            if len(preview) > 220:
+                preview = preview[:217] + "..."
+            summary_lines.append(f"  [{idx}] {preview}")
+        if len(parsed) > 5:
+            summary_lines.append(f"  ... ({len(parsed) - 5} more items)")
+        return _clip_lines_with_count(summary_lines, budget)
+    if isinstance(parsed, dict):
+        keys = list(parsed.keys())
+        summary_lines = [f"JSON object ({len(keys)} keys: {', '.join(str(k) for k in keys[:12])}):"]
+        for key in keys[:10]:
+            preview = json.dumps(parsed[key], ensure_ascii=False)
+            if len(preview) > 220:
+                preview = preview[:217] + "..."
+            summary_lines.append(f"  {key}: {preview}")
+        if len(keys) > 10:
+            summary_lines.append(f"  ... ({len(keys) - 10} more keys)")
+        return _clip_lines_with_count(summary_lines, budget)
+    return None
+
+
 def compact_text(
     text: str,
     *,
@@ -361,24 +466,42 @@ def compact_text(
     omh_home: str = "",
     session_id: str = "",
     tool_call_id: str = "",
+    min_chars: int = COMPACT_MIN_CHARS,
+    min_lines: int = COMPACT_MIN_LINES,
+    max_chars: int = MAX_COMPACT_CHARS,
+    strip_short_ansi: bool = False,
 ) -> str | None:
     """Compact an oversized raw output string, preserving any trailing OMH directives."""
     raw_body, omh_suffix = _split_omh_suffix(text)
-    lines = raw_body.splitlines()
-    if len(raw_body) < COMPACT_MIN_CHARS and len(lines) < COMPACT_MIN_LINES:
+    cleaned_body = _strip_ansi_and_progress(raw_body)
+    lines = cleaned_body.splitlines()
+    if len(cleaned_body) < min_chars and len(lines) < min_lines:
+        if strip_short_ansi and len(cleaned_body) + 256 < len(raw_body):
+            return cleaned_body + omh_suffix
         return None
     footer_reserve = 280
-    body_budget = max(MAX_COMPACT_CHARS - footer_reserve, 1_000)
-    if _TEST_MARKER_RE.search(raw_body):
+    body_budget = max(max_chars - footer_reserve, 800)
+    if _TEST_MARKER_RE.search(cleaned_body):
         body, kept = _compact_test_output(lines, body_budget)
         kind = "test"
     elif tool_name == "search_files" or _looks_like_grep(lines):
         body, kept = _compact_grep_output(lines, body_budget)
         kind = "search"
+    elif _GIT_DIFF_MARKER_RE.search(cleaned_body) or _GIT_STATUS_MARKER_RE.search(cleaned_body):
+        body, kept = _compact_git_output(lines, body_budget)
+        kind = "git"
+    elif _BUILD_LOG_MARKER_RE.search(cleaned_body):
+        body, kept = _compact_build_output(lines, body_budget)
+        kind = "build"
     else:
-        body, kept = _compact_generic_output(lines, body_budget)
-        kind = "output"
-    spill, truncated = _write_spill_file(raw_body, omh_home=omh_home, session_id=session_id, tool_call_id=tool_call_id)
+        json_compacted = _compact_json_body(cleaned_body, body_budget)
+        if json_compacted is not None:
+            body, kept = json_compacted
+            kind = "json"
+        else:
+            body, kept = _compact_generic_output(lines, body_budget)
+            kind = "output"
+    spill, truncated = _write_spill_file(cleaned_body, omh_home=omh_home, session_id=session_id, tool_call_id=tool_call_id)
     if spill:
         label = f"First {_MAX_SPILL_BYTES // 1024}KB saved to" if truncated else "Full output saved to"
         pointer = f" {label} {spill} (inspect with read_file offset/limit)."
@@ -399,17 +522,25 @@ def compact_large_tool_output(
     session_id: object = "",
     tool_call_id: object = "",
     omh_home: str = "",
+    hermes_home: str = "",
 ) -> str | None:
-    """``transform_tool_result`` pass: compact oversized `terminal`/`search_files` output while keeping all keys intact."""
+    """``transform_tool_result`` pass: compact oversized outputs with local-adaptive budgets."""
     name = str(tool_name or "")
-    if name not in COMPACTABLE_TOOLS or not isinstance(result, str) or not result:
+    local_active = is_local_profile_active(hermes_home or None)
+    allowed_tools = LOCAL_COMPACTABLE_TOOLS if local_active else COMPACTABLE_TOOLS
+    if name not in allowed_tools or not isinstance(result, str) or not result:
         return None
     if not _compaction_enabled():
         return None
+    min_chars = LOCAL_COMPACT_MIN_CHARS if local_active else COMPACT_MIN_CHARS
+    min_lines = LOCAL_COMPACT_MIN_LINES if local_active else COMPACT_MIN_LINES
+    max_chars = LOCAL_MAX_COMPACT_CHARS if local_active else MAX_COMPACT_CHARS
+    has_ansi = "\x1b" in result or "\\u001b" in result or "\\u001B" in result
     if (
-        len(result) < COMPACT_MIN_CHARS
-        and result.count("\n") < COMPACT_MIN_LINES
-        and result.count("\\n") < COMPACT_MIN_LINES
+        len(result) < min_chars
+        and result.count("\n") < min_lines
+        and result.count("\\n") < min_lines
+        and not (local_active and has_ansi)
     ):
         return None
     sid = str(session_id or "")
@@ -421,12 +552,57 @@ def compact_large_tool_output(
     if parsed is not None:
         if not isinstance(parsed, dict):
             return None  # Never corrupt valid non-object JSON (arrays, strings, primitives).
-        output = parsed.get("output")
-        if not isinstance(output, str):
+        # Real Hermes `web_extract` returns `{"results": [{"url": ..., "content": "..."}]}`.
+        if name == "web_extract" and isinstance(parsed.get("results"), list):
+            changed = False
+            new_results: list[Any] = []
+            for idx, item in enumerate(parsed["results"]):
+                if isinstance(item, dict) and isinstance(item.get("content"), str):
+                    compacted_item = compact_text(
+                        item["content"],
+                        tool_name=name,
+                        omh_home=omh_home,
+                        session_id=sid,
+                        tool_call_id=f"{cid}:{idx}" if cid else str(idx),
+                        min_chars=min_chars,
+                        min_lines=min_lines,
+                        max_chars=max_chars,
+                        strip_short_ansi=local_active,
+                    )
+                    if compacted_item is not None:
+                        new_results.append({**item, "content": compacted_item})
+                        changed = True
+                        continue
+                new_results.append(item)
+            if not changed:
+                return None
+            return json.dumps({**parsed, "results": new_results}, ensure_ascii=False)
+        field = "output" if isinstance(parsed.get("output"), str) else ("content" if isinstance(parsed.get("content"), str) else "")
+        if not field:
             return None
-        compacted = compact_text(output, tool_name=name, omh_home=omh_home, session_id=sid, tool_call_id=cid)
+        compacted = compact_text(
+            parsed[field],
+            tool_name=name,
+            omh_home=omh_home,
+            session_id=sid,
+            tool_call_id=cid,
+            min_chars=min_chars,
+            min_lines=min_lines,
+            max_chars=max_chars,
+            strip_short_ansi=local_active,
+        )
         if compacted is None:
             return None
-        updated = {**parsed, "output": compacted}
+        updated = {**parsed, field: compacted}
         return json.dumps(updated, ensure_ascii=False)
-    return compact_text(result, tool_name=name, omh_home=omh_home, session_id=sid, tool_call_id=cid)
+    return compact_text(
+        result,
+        tool_name=name,
+        omh_home=omh_home,
+        session_id=sid,
+        tool_call_id=cid,
+        min_chars=min_chars,
+        min_lines=min_lines,
+        max_chars=max_chars,
+        strip_short_ansi=local_active,
+    )

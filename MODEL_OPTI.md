@@ -55,6 +55,7 @@ identical prompt. Nothing else about the pipeline changes per model.
 
 | Family | Matched by | Example ids |
 | --- | --- | --- |
+| `gpt-oss` | `gpt-oss-`; Ollama `gpt-oss:<tag>` (matched before `gpt-`) | `gpt-oss-20b`, `gpt-oss-120b`, `gpt-oss:20b` |
 | `gpt` | `gpt-`; design-qualified alias `openai-gpt-` | `gpt-6-astra`, `gpt-6.1-terra`, `gpt-5.6-sol`, `digitalocean/openai-gpt-5.6-sol` |
 | `claude` | `claude-`; design-qualified alias `anthropic-claude-`; bare tiers `opus`/`sonnet`/`haiku`/`fable`/`mythos` | `claude-fable-5-2`, `claude-mythos-5-2`, `claude-fable-5-1`, `digitalocean/anthropic-claude-opus-5` |
 | `gemini` | `gemini-` | `gemini-4-argon`, `google/gemini-4-argon`, `gemini-3.1-pro` |
@@ -65,7 +66,11 @@ identical prompt. Nothing else about the pipeline changes per model.
 | `deepseek` | `deepseek-` | `deepseek-v4.1-flash`, `deepseek-flash` (the first-party pointer), `deepseek/deepseek-v4.1-flash` |
 | `mistral` | `mistral-` | Mistral Large / Medium ids |
 | `llama` | `llama-`; Ollama `llama3:<tag>`, `llama3.1`-`llama3.3:<tag>`, `llama4:<tag>` | open-weights Llama ids, any serving host, `llama3.3:70b` |
-| `codestral` | `codestral-` | Codestral coding ids |
+| `codestral` | `codestral-`; Ollama `codestral:<tag>` | Codestral coding ids, `codestral:22b` |
+| `devstral` | `devstral-`; Ollama `devstral:<tag>` | `devstral-small-2`, `devstral:24b` |
+| `gemma` | `gemma-`, aliases `gemma2-`/`gemma3-`/`gemma4-`; Ollama `gemma2`/`gemma3`/`gemma4:<tag>` | `gemma-4-31b`, `gemma4:31b`, `gemma3:27b` |
+| `phi` | `phi-`, aliases `phi3-`/`phi4-`; Ollama `phi3`/`phi4:<tag>` | `phi-4`, `phi4:14b` |
+| `nemotron` | `nemotron-`; Ollama `nemotron:<tag>` | `nemotron-3-super-120b-a12b`, `nemotron:70b` |
 | `solar` | `solar-` | Upstage Solar Pro ids |
 | `minimax` | `minimax-` | `MiniMax-M3`, `MiniMax-M2.7` (recognized, uncalibrated — see the coverage matrix) |
 | `ergo` | `ergo-`; Bedrock's `amazon.` vendor segment strips like `anthropic.` | `ergo-1.0`, `amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`, `amazon/ergo-1.0` (recognized, uncalibrated — see the coverage matrix) |
@@ -2213,6 +2218,34 @@ effort, in both lanes, the shared final order included.
   block does not fire there), and any claim beyond this corpus. Records,
   manifests and analysis scripts are archived outside git and linked from
   the pull request that added this entry.
+
+### `devstral` (Mistral Devstral coding line)
+
+- **Model trait:** open-weight agentic coding specialist focused on concrete repository edits; non-reasoning endpoints reject `reasoning_effort`.
+- **What OMH injects (subagent):** work in focused, file-scoped edits rather than open-ended exploration, keep tool arguments literal and schema-clean, and prove the change with one passing repository check command before stopping.
+- **What OMH injects (composer):** give each devstral unit a narrow file scope, exact criteria, and one explicit check command, keeping architecture and cross-repo investigation on a generalist lane.
+- **Source:** Mistral Devstral open-weight positioning and local serving contracts; editorial, live local benchmark validation pending.
+
+### `gemma` (Google open-weight Gemma 2 / 3 / 4 line)
+
+- **Model trait:** open-weight dense/E-series models using native tokenized tool calling (`<|tool_call>`); generic XML tool-call examples in system prompts can poison native token emission.
+- **What OMH injects (subagent):** call tools through the runtime's native function interface rather than writing markup in prose, check every stated criterion against observed tool output, and stop after one passing verification run.
+- **What OMH injects (composer):** write plain, self-contained unit contracts without markup tool examples so native tool tokens stay intact, and state exact boundaries and one verification command per unit.
+- **Source:** Google Gemma 3/4 model cards and local tool-calling parser guidance; editorial, live local benchmark validation pending.
+
+### `gpt-oss` (OpenAI open-weight Harmony line)
+
+- **Model trait:** open-weight Harmony-formatted reasoning models (`gpt-oss-20b`, `gpt-oss-120b`) with `low`/`medium`/`high` effort rungs; separated from frontier `gpt-` so local runs never inherit GPT-6 Astra calibration or unsupported rungs.
+- **What OMH injects (subagent):** use your Harmony reasoning depth only on unresolved choices within this unit, place the final answer in visible text rather than only in reasoning, and stop after one passing verification run.
+- **What OMH injects (composer):** route gpt-oss units within its low, medium, or high Harmony effort rungs, state exact file scopes and numbered criteria, and validate once before dispatch.
+- **Source:** OpenAI `gpt-oss` Harmony format specification; editorial, live local benchmark validation pending.
+
+### `phi` (Microsoft open-weight Phi line)
+
+- **Model trait:** compact open-weight models suited to short, bounded local context windows where oversized multi-step plans degrade accuracy.
+- **What OMH injects (subagent):** execute one small explicit step at a time within the available context budget, report a missing constraint rather than guessing, and stop after one passing verification run.
+- **What OMH injects (composer):** keep each phi unit tightly scoped with one explicit step list and minimal file context so small-context local execution stays reliable.
+- **Source:** Microsoft Phi-4 open-weight model positioning; editorial, live local benchmark validation pending.
 
 ### `solar` (Upstage Solar Pro)
 

@@ -134,6 +134,81 @@ def _register_optional_hook(ctx: _PluginContext, hook_name: str, callback: objec
         return
 
 
+def _context_managers(ctx: object) -> list[object]:
+    """Return the plugin manager(s) reachable from ``ctx`` (including the memory-provider collector path)."""
+    candidates = [ctx]
+    inner = getattr(ctx, "_plugin_context", None)
+    if callable(inner):
+        try:
+            candidates.append(inner())
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass
+    managers: list[object] = []
+    for candidate in candidates:
+        manager = getattr(candidate, "_manager", None)
+        if manager is not None and manager not in managers:
+            managers.append(manager)
+    return managers
+
+
+def _middleware_already_registered(ctx: object, kind: str, callback: object) -> bool:
+    """Prevent duplicate middleware registrations when Hermes calls ``register()`` on both plugin and memory loaders."""
+    for manager in _context_managers(ctx):
+        mw = getattr(manager, "_middleware", None)
+        if isinstance(mw, dict):
+            existing = mw.get(kind)
+            if isinstance(existing, list) and callback in existing:
+                return True
+    return False
+
+
+def _context_engine_slot_occupied(ctx: object) -> bool:
+    """True when any reachable Hermes plugin manager already holds a registered context engine."""
+    return any(getattr(manager, "_context_engine", None) is not None for manager in _context_managers(ctx))
+
+
+def _register_optional_middleware(ctx: object, kind: str, callback: object) -> None:
+    if _middleware_already_registered(ctx, kind, callback):
+        return
+    _register_optional_surface(ctx, "register_middleware", kind, callback)
+
+
+def _register_local_context_engine(
+    ctx: object,
+    *,
+    build_engine: object,
+    read_posture: object,
+) -> None:
+    """Register OMH's KV-cache-safe epoch observation-masking ContextEngine only when explicitly selected.
+
+    Hermes allows only ONE plugin ContextEngine globally. Never squat the slot
+    unless ``context.engine: omh_local`` is configured in ``config.yaml`` or
+    ``OMH_LOCAL_CONTEXT_ENGINE=on`` / ``local_context_engine: on`` is set.
+    """
+    if not callable(getattr(ctx, "register_context_engine", None)):
+        return
+    if _context_engine_slot_occupied(ctx):
+        return
+    if not callable(build_engine) or not callable(read_posture):
+        return
+    posture = read_posture()
+    if not isinstance(posture, dict):
+        return
+    mode = posture.get("local_context_engine_mode")
+    selected_engine = str(posture.get("context_engine") or "").strip().casefold()
+    if mode == "off" or (mode != "on" and selected_engine != "omh_local"):
+        return
+    try:
+        ce_mod = import_module("agent.context_engine")
+        base_cls = getattr(ce_mod, "ContextEngine", None)
+    except ModuleNotFoundError:
+        return
+    if base_cls is None:
+        return
+    ctx_len = posture["context_length"] if isinstance(posture.get("context_length"), int) else 32_768
+    _register_optional_surface(ctx, "register_context_engine", build_engine(base_cls, context_length=ctx_len))
+
+
 def register(ctx: _PluginContext) -> None:
     """Register the OMH thin native bridge with Hermes.
 
@@ -228,6 +303,7 @@ def register(ctx: _PluginContext) -> None:
     from .hooks.session_hooks import on_session_end, on_session_start, subagent_start, subagent_stop
     from .hooks.tool_hooks import post_tool_call, pre_tool_call
     from .hooks.verify_hooks import post_api_request, pre_verify
+    from .local_runtime import make_local_tool_check
     from .tools.agent_board_tool import OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler
     from .tools.capability_tool import OMH_CAPABILITIES_SCHEMA, omh_capabilities_handler
     from .tools.chat_tool import OMH_INTERACT_SCHEMA, omh_interact_handler
@@ -272,6 +348,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_AGENT_BOARD_SCHEMA,
         omh_agent_board_handler,
+        check_fn=make_local_tool_check("omh_agent_board"),
         description=OMH_AGENT_BOARD_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -279,6 +356,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_CAPABILITIES_SCHEMA,
         omh_capabilities_handler,
+        check_fn=make_local_tool_check("omh_capabilities"),
         description=OMH_CAPABILITIES_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -286,6 +364,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_CONTEXT_SCHEMA,
         omh_context_handler,
+        check_fn=make_local_tool_check("omh_context"),
         description=OMH_CONTEXT_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -293,6 +372,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_DAG_SCHEMA,
         omh_dag_handler,
+        check_fn=make_local_tool_check("omh_dag"),
         description=OMH_DAG_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -307,6 +387,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_DECISION_GATE_SCHEMA,
         omh_decision_gate_handler,
+        check_fn=make_local_tool_check("omh_decision_gate"),
         description=OMH_DECISION_GATE_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -314,6 +395,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_DOCUMENT_PLAN_SCHEMA,
         omh_document_plan_handler,
+        check_fn=make_local_tool_check("omh_document_plan"),
         description=OMH_DOCUMENT_PLAN_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -321,6 +403,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_EVIDENCE_SCHEMA,
         omh_evidence_handler,
+        check_fn=make_local_tool_check("omh_gather_evidence"),
         description=OMH_EVIDENCE_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -328,6 +411,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_HUD_SCHEMA,
         omh_hud_handler,
+        check_fn=make_local_tool_check("omh_hud"),
         description=OMH_HUD_SCHEMA["description"],
     )
     # Opt-in semantic navigation tools over Hermes' own LSP service. A
@@ -385,6 +469,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_INTERACT_SCHEMA,
         omh_interact_handler,
+        check_fn=make_local_tool_check("omh_interact"),
         description=OMH_INTERACT_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -392,6 +477,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_LOOP_SCHEMA,
         omh_loop_handler,
+        check_fn=make_local_tool_check("omh_loop"),
         description=OMH_LOOP_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -415,6 +501,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_PROBE_SCHEMA,
         omh_probe_handler,
+        check_fn=make_local_tool_check("omh_probe"),
         description=OMH_PROBE_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -429,6 +516,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_RESUME_SCHEMA,
         omh_resume_handler,
+        check_fn=make_local_tool_check("omh_resume"),
         description=OMH_RESUME_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -436,6 +524,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_ROLE_SCHEMA,
         omh_role_handler,
+        check_fn=make_local_tool_check("omh_role"),
         description=OMH_ROLE_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -443,6 +532,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_ROUTE_ANSWER_SCHEMA,
         omh_route_answer_handler,
+        check_fn=make_local_tool_check("omh_route_answer"),
         description=OMH_ROUTE_ANSWER_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -450,6 +540,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_RUN_SUMMARY_SCHEMA,
         omh_run_summary_handler,
+        check_fn=make_local_tool_check("omh_run_summary"),
         description=OMH_RUN_SUMMARY_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -457,6 +548,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_SOURCE_TRUST_SCHEMA,
         omh_source_trust_handler,
+        check_fn=make_local_tool_check("omh_source_trust"),
         description=OMH_SOURCE_TRUST_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -464,6 +556,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_SEARCH_SCHEMA,
         omh_search_handler,
+        check_fn=make_local_tool_check("omh_search"),
         description=OMH_SEARCH_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -478,6 +571,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_TEAM_SCHEMA,
         omh_team_handler,
+        check_fn=make_local_tool_check("omh_team"),
         description=OMH_TEAM_SCHEMA["description"],
     )
     _ = ctx.register_tool(
@@ -492,6 +586,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_UI_SCHEMA,
         omh_ui_handler,
+        check_fn=make_local_tool_check("omh_ui"),
         description=OMH_UI_SCHEMA["description"],
     )
     _ = ctx.register_hook("on_session_end", on_session_end)
@@ -557,6 +652,26 @@ def register(ctx: _PluginContext) -> None:
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     _register_optional_hook(ctx, "post_llm_call", partial(memory_flush_post_llm_call, ctx))
+    # Official Hermes middleware (`hermes_cli/middleware.py`) & context engine
+    # for local LLM wire safety, tool-call self-healing, and epoch observation
+    # masking. Every middleware is a zero-cost no-op on cloud sessions (`auto`
+    # mode), and `omh_local` activates only when `context.engine: omh_local`.
+    from .local_context_engine import build_local_context_engine
+    from .local_middleware import (
+        local_llm_execution_middleware,
+        local_llm_request_middleware,
+        local_tool_request_middleware,
+    )
+    from .local_runtime import read_local_runtime_posture
+
+    _register_optional_middleware(ctx, "llm_request", local_llm_request_middleware)
+    _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
+    _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
+    _register_local_context_engine(
+        ctx,
+        build_engine=build_local_context_engine,
+        read_posture=read_local_runtime_posture,
+    )
     get_config = getattr(ctx, "get_config", None)
     browser_config = get_config("browser_adapter", {}) if callable(get_config) else {}
     if isinstance(browser_config, dict) and browser_config.get("enabled") is True:

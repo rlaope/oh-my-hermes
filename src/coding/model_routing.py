@@ -651,6 +651,9 @@ TASK_SCALE_CHAINS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] = _de
 # users name the run that way in chat ("use fable") and the family-level
 # calibration must attach to it rather than the generic fallback.
 _MODEL_FAMILY_PREFIXES: Final[tuple[tuple[str, str], ...]] = (
+    # OpenAI open-weight Harmony models (`gpt-oss-20b`, `gpt-oss-120b`) must
+    # resolve before `gpt-` so they never inherit frontier GPT-6 calibration.
+    ("gpt-oss-", "gpt-oss"),
     ("gpt-", "gpt"),
     ("glm-", "glm"),
     ("claude-", "claude"),
@@ -663,6 +666,10 @@ _MODEL_FAMILY_PREFIXES: Final[tuple[tuple[str, str], ...]] = (
     ("llama-", "llama"),
     ("deepseek-", "deepseek"),
     ("codestral-", "codestral"),
+    ("devstral-", "devstral"),
+    ("gemma-", "gemma"),
+    ("phi-", "phi"),
+    ("nemotron-", "nemotron"),
     ("solar-", "solar"),
     # TypeSafe's Jev (docs.typesafe.ai/models, read 2026-09-21): recognized
     # like any other family so its ids get a contract, a price, and a named
@@ -676,29 +683,61 @@ _MODEL_FAMILY_PREFIXES: Final[tuple[tuple[str, str], ...]] = (
 _MODEL_FAMILY_ALIASES: Final[tuple[tuple[str, str], ...]] = (
     ("openai-gpt-", "gpt"),
     ("anthropic-claude-", "claude"),
+    ("qwen2.5-", "qwen"),
+    ("qwen2.5.", "qwen"),
     ("qwen3-", "qwen"),
     ("qwen3.", "qwen"),
     # Qwen4-Max (2026-11-16) opens the Qwen4 generation; bounded the same way
     # as Qwen3, so `qwen4x-max` and a bare `qwen4` stay unknown.
     ("qwen4-", "qwen"),
     ("qwen4.", "qwen"),
+    ("gemma2-", "gemma"),
+    ("gemma3-", "gemma"),
+    ("gemma3.", "gemma"),
+    ("gemma4-", "gemma"),
+    ("gemma4.", "gemma"),
+    ("phi3-", "phi"),
+    ("phi4-", "phi"),
+    ("glm4-", "glm"),
+    ("glm5-", "glm"),
 )
 _MODEL_FAMILY_ALIAS_EXCLUSIONS: Final[tuple[str, ...]] = ("openai-gpt-image-",)
-# Ollama names a local model `name:tag` (`qwen4:35b-a3b`, `llama3.3:70b`),
-# where the name is a library entry, not a vendor id with a dash after it.
-# Only names read on ollama.com/library (2026-12-06) are listed, and only the
-# `name:tag` shape with a non-empty tag classifies: a bare `qwen4` is still
-# the malformed-concatenation case the alias table above rejects, and a name
-# outside this table (`gemma3`, `foo`, `qwen4x`) stays unknown. No family is
-# added here; each name maps to a family the prefix tables already know.
+# Ollama names a local model `name:tag` (`qwen4:35b-a3b`, `llama3.3:70b`,
+# `gemma4:31b`), where the name is a library entry, not a vendor id with a dash
+# after it. Only explicit library names in `name:tag` shape with a non-empty
+# tag classify: a bare generation word (`qwen4`) or an unknown library name
+# (`foo`, `qwen4x`, `unknownlib`) stays unknown. Every target family exists in
+# `_MODEL_FAMILY_PREFIXES`.
 OLLAMA_LIBRARY_FAMILIES: Final[Mapping[str, str]] = {
+    "qwen2.5": "qwen",
+    "qwen2.5-coder": "qwen",
     "qwen3": "qwen",
+    "qwen3-coder": "qwen",
+    "qwen3.5": "qwen",
+    "qwen3.6": "qwen",
     "qwen4": "qwen",
     "llama3": "llama",
     "llama3.1": "llama",
     "llama3.2": "llama",
     "llama3.3": "llama",
     "llama4": "llama",
+    "deepseek-r1": "deepseek",
+    "deepseek-v3": "deepseek",
+    "deepseek-v4": "deepseek",
+    "deepseek-coder": "deepseek",
+    "glm4": "glm",
+    "glm5": "glm",
+    "gemma2": "gemma",
+    "gemma3": "gemma",
+    "gemma4": "gemma",
+    "devstral": "devstral",
+    "codestral": "codestral",
+    "mistral": "mistral",
+    "mixtral": "mistral",
+    "gpt-oss": "gpt-oss",
+    "phi3": "phi",
+    "phi4": "phi",
+    "nemotron": "nemotron",
 }
 _OLLAMA_TAG: Final = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _CLAUDE_TIER_ALIASES: Final[frozenset[str]] = frozenset({"opus", "sonnet", "haiku", "fable", "mythos"})

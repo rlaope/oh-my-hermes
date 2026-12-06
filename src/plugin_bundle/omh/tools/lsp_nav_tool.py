@@ -13,10 +13,12 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 from pathlib import PurePath
 from typing import Any
 
 from .. import lsp_bridge, lsp_nav, runtime_paths
+from ..local_runtime import is_local_profile_active
 from ..lsp_bridge import BridgeError
 from ..lsp_nav import LspNavError
 
@@ -82,24 +84,46 @@ OMH_LSP_DIAGNOSTICS_SCHEMA = {
 }
 
 _ON = ("1", "true", "on", "yes")
+_OFF = ("0", "false", "off", "no")
+_LSP_BINARIES = ("pyright-langserver", "basedpyright-langserver", "pyright")
+
+
+def _local_lsp_binary_available() -> bool:
+    return any(shutil.which(binary) is not None for binary in _LSP_BINARIES)
 
 
 def _lsp_tools_enabled() -> bool:
     """`check_fn`: True when env `OMH_LSP_TOOLS` or the active profile's
-    `plugins.entries.omh.settings.lsp_tools` setting is on.
+    `plugins.entries.omh.settings.lsp_tools` setting is on, or automatically on
+    local LLM profiles when a supported language server is on PATH (unless
+    explicitly set off).
 
     The gateway builds tool definitions in its own process, so a client's env never
     reaches this check; the profile setting is read from the profile's `config.yaml`
     text. Any read failure is off.
     """
-    if os.environ.get("OMH_LSP_TOOLS", "").strip().lower() in _ON:
+    env_val = os.environ.get("OMH_LSP_TOOLS", "").strip().lower()
+    if env_val in _ON:
         return True
     try:
-        text = (runtime_paths.default_hermes_home() / "config.yaml").read_text(encoding="utf-8")
-        value = runtime_paths.plugin_setting_text(text, "lsp_tools")
+        home = runtime_paths.default_hermes_home()
+        config_path = home / "config.yaml"
+        if config_path.is_file():
+            text = config_path.read_text(encoding="utf-8")
+            value = runtime_paths.plugin_setting_text(text, "lsp_tools")
+        else:
+            value = None
     except Exception:
         return False
-    return value is not None and value.strip().lower() in _ON
+    if value is not None:
+        normalized = value.strip().lower()
+        if normalized in _ON:
+            return True
+        if normalized in _OFF:
+            return False
+    if env_val in _OFF:
+        return False
+    return is_local_profile_active(home) and _local_lsp_binary_available()
 
 
 def _workspace_root(task_id: object) -> str | None:
