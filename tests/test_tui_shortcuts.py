@@ -254,6 +254,34 @@ class GuideKeyTests(unittest.TestCase):
         assert app.pager is not None
         self.assertTrue(all(line_width(line) <= 20 for line in app.pager.lines))
 
+    def test_keys_pager_toggles_vim_help_and_slash_keys_vim(self) -> None:
+        from omh.tui.shortcuts import KeysPager, vim_shortcut_lines
+
+        pager = KeysPager(80, DEFAULT_THEME)
+        self.assertFalse(pager.vim)
+        self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
+        self.assertTrue(pager.vim)
+        self.assertEqual(pager.title, "keys (vim)")
+        self.assertEqual(len(pager.lines), len(vim_shortcut_lines(80, DEFAULT_THEME)))
+        footer = "".join(span.text for span in pager.footer("1-24/30", DEFAULT_THEME)[0])
+        self.assertIn("v keys", footer)
+        rendered = "\n".join("".join(span.text for span in line) for line in pager.lines)
+        self.assertIn("normal/accept all/plan", rendered)
+        self.assertIn("Pending (2di, f, g)", rendered)
+
+        self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
+        self.assertFalse(pager.vim)
+        self.assertEqual(pager.title, "keys")
+
+        app, _client = make_app()
+        type_text(app, "/keys vim")
+        app._on_input(Key(ENTER))
+        self.assertIsInstance(app.pager, KeysPager)
+        assert isinstance(app.pager, KeysPager)
+        self.assertTrue(app.pager.vim)
+        app._on_input(Key(CHAR, "q"))
+        self.assertIsNone(app.pager)
+
 
 class CtrlNPNavigationTests(unittest.TestCase):
     def test_helper_mapping(self) -> None:

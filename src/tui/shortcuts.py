@@ -12,6 +12,8 @@ A row is `(keys, what they do)`. Keys that only work in one place say where.
 
 from __future__ import annotations
 
+from .keys import CHAR, Key, Paste
+from .pager import FOOTER_KEYS, Pager
 from .style import Line, Span
 from .theme import Theme
 from .width import cell_width, wrap_line
@@ -168,8 +170,57 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
 )
 
 TITLE = "OMH TUI keys"
+VIM_SUBTITLE = "Vim mode (press v for all keys)"
 _COLUMN_GAP = 2
 _MIN_TEXT_CELLS = 24  # under this the description goes on the rows below its keys
+
+VIM_SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Modes & pending", (
+        ("Esc", "INSERT -> NORMAL; in NORMAL drops pending command or Space leader"),
+        ("i, a, I, A, o, O", "Enter INSERT at/after cursor, line start/end, or new line below/above"),
+        ("v, V, gv", "Character VISUAL, linewise VISUAL LINE, or restore last selection"),
+        ("r <char>", "REPLACE one character (steady underline); non-char cancels, no R"),
+        ("Pending (2di, f, g)", "Info line shows active count/operator/prefix before target"),
+    )),
+    ("Motions & text objects", (
+        ("h/j/k/l, 0/^/$, gg/G", "Move by char/line (j/k clamp to draft), line edges, or ends"),
+        ("w/W, b/B, e/E, ge/gE", "Move by word or WORD start/end"),
+        ("f/F/t/T <c>, ; / ,", "Find/till char on line; repeat same or opposite direction"),
+        ("iw/aw, i/a quote/bracket", "Inner/around word, quote (\" ' `), or balanced () [] {}"),
+    )),
+    ("Edit, repeat & undo", (
+        ("d/c/y + motion, dd/D/C/cc/S/s/x/X", "Delete, change, or yank into local register"),
+        ("p / P, .", "Put after/before; repeat last local change ([n]. overrides count)"),
+        ("u, Ctrl+R", "Undo or redo edit (INSERT/change session is one undo step)"),
+    )),
+    ("Space leader (NORMAL)", (
+        ("Space s, b, r / /", "Open sessions, bot board, or search history"),
+        ("Space m, t, p", "Cycle input mode (normal/accept all/plan), effort, or fold/expand plan"),
+        ("Space Enter", "Send or steer typed text, or send oldest eligible queued prompt"),
+        ("Space c", "Interrupt running turn, or clear draft into history"),
+        ("Space Esc", "Cancel Space leader (Ctrl+C/O/L/Z also cancel and run)"),
+    )),
+    ("Send, focus & cancel", (
+        ("Enter", "Send or steer in any mode; Space is not a leader in VISUAL"),
+        ("Esc Esc", "Between turns clears draft or opens /rewind; 2x Esc interrupts"),
+        ("Pickers & menus", "Waiting session picker keeps Vim keys until ↑/↓/Ctrl+N/P/Esc"),
+    )),
+)
+
+
+def _render_table(rows: tuple[tuple[str, str], ...], width: int, theme: Theme, column: int) -> list[Line]:
+    beside = width - column >= _MIN_TEXT_CELLS
+    indent = column if beside else _COLUMN_GAP
+    lines: list[Line] = []
+    for keys, does in rows:
+        text = wrap_line((Span(does, theme.text),), max(width - indent, 1))
+        if beside:
+            lines.append((Span(keys, theme.user), Span(" " * (column - cell_width(keys))), *text[0]))
+            text = text[1:]
+        else:
+            lines.extend(wrap_line((Span(keys, theme.user),), max(width, 1)))
+        lines.extend((Span(" " * indent), *row) for row in text)
+    return lines
 
 
 def shortcut_lines(width: int, theme: Theme) -> list[Line]:
@@ -179,15 +230,54 @@ def shortcut_lines(width: int, theme: Theme) -> list[Line]:
     description indented under them.
     """
     column = max(cell_width(keys) for keys, _does in SHORTCUTS) + _COLUMN_GAP
-    beside = width - column >= _MIN_TEXT_CELLS
-    indent = column if beside else _COLUMN_GAP
     lines: list[Line] = [(Span(TITLE, theme.heading),), ()]
-    for keys, does in SHORTCUTS:
-        text = wrap_line((Span(does, theme.text),), max(width - indent, 1))
-        if beside:
-            lines.append((Span(keys, theme.user), Span(" " * (column - cell_width(keys))), *text[0]))
-            text = text[1:]
-        else:
-            lines.extend(wrap_line((Span(keys, theme.user),), max(width, 1)))
-        lines.extend((Span(" " * indent), *row) for row in text)
+    lines.extend(_render_table(SHORTCUTS, width, theme, column))
     return lines
+
+
+def vim_shortcut_lines(width: int, theme: Theme) -> list[Line]:
+    """Grouped Vim mode reference at `width`: modes, pending, motions, edits, and Space leader."""
+    column = max(cell_width(keys) for _cat, rows in VIM_SHORTCUT_GROUPS for keys, _does in rows) + _COLUMN_GAP
+    lines: list[Line] = list(wrap_line((Span(f"{TITLE} — {VIM_SUBTITLE}", theme.heading),), max(width, 1)))
+    for category, rows in VIM_SHORTCUT_GROUPS:
+        lines.append(())
+        lines.extend(wrap_line((Span(category, theme.heading),), max(width, 1)))
+        lines.extend(_render_table(rows, width, theme, column))
+    return lines
+
+
+class KeysPager(Pager):
+    """Pager for `?` and `/keys`: starts on the key table and toggles Vim mode help with `v`."""
+
+    def __init__(self, cols: int, theme: Theme, *, vim: bool = False) -> None:
+        self._cols = cols
+        self._theme = theme
+        self.vim = vim
+        super().__init__(title=self._title(), lines=self._build_lines(cols))
+
+    def _title(self) -> str:
+        return "keys (vim)" if self.vim else "keys"
+
+    def _build_lines(self, cols: int) -> list[Line]:
+        return vim_shortcut_lines(cols, self._theme) if self.vim else shortcut_lines(cols, self._theme)
+
+    def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt and event.char == "v":
+            self.vim = not self.vim
+            self.title = self._title()
+            self.lines = self._build_lines(self._cols)
+            self.top = 0
+            self.invalidate()
+            return True
+        return super().handle_key(event, rows)
+
+    def frame(self, cols: int, rows: int, theme: Theme, ground: str | None = None) -> str:
+        if cols != self._cols:
+            self._cols = cols
+            self.lines = self._build_lines(cols)
+            self.invalidate()
+        return super().frame(cols, rows, theme, ground)
+
+    def footer(self, position: str, theme: Theme) -> list[Line]:
+        toggle = "v keys" if self.vim else "v vim"
+        return [(Span(f" {self.title} · {position} · {toggle} · {FOOTER_KEYS} ", theme.status),)]

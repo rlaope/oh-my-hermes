@@ -1504,8 +1504,8 @@ wake pipe on real Windows pipes.
   after the new one opened, so a session that cannot be opened (for example
   one another process holds) leaves you where you were.
 
-Keys (`?` on an empty composer, or `/keys`, shows this list in the TUI; q or
-Esc closes it):
+Keys (`?` on an empty composer, or `/keys`, shows this list in the TUI; `v`
+toggles Vim mode help, `/keys vim` opens it directly, and `q` or Esc closes it):
 
 | Key | Does |
 | --- | --- |
