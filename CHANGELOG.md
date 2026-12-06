@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bot's row no longer repeats what it said in a thread.** The second line of a bot in the sidebar showed
+  the newest line said in any of its threads, so an answer given in a thread also appeared under the bot as if it had
+  been said in the main chat. The bot row now shows only its main chat's own last line; the thread's answer stays on
+  that thread's row right under it (`apps/omher/src/sidebar/BotRow.tsx`, `apps/omher/src/sidebar/Sidebar.tsx`).
+
 - **omher: pictures the bot sends show sooner, and Open and Show in Finder wait for hover.** The bridge checked each file
   against the whole message history before serving it; on a long history (a 1.5 GB `state.db`) that took about
   110 ms per file, every tile, every time a chat opened. It now looks at the newest rows first (about 11 ms) and
