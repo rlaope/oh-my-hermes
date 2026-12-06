@@ -219,6 +219,23 @@ All notable changes will be documented here.
   (`src/plugin_bundle/omh/installed_skills.py`, `src/plugin_bundle/omh/hooks/llm_hooks.py`,
   `tests/test_skill_line_needs_skill_view.py`)
 
+- **Recognized concept definitions no longer prepare a workflow just because its cue phrase matches.** The per-turn
+  plain-question reader admits a closed set of concept subjects and domain qualifiers, including tool names and
+  task nouns; an article or a question prefix alone is not evidence of a definition. Awareness
+  withholds phrase hints as well as token hints for explicit definitions and comparisons. "What is threat modeling?"
+  no longer prepares a threat model, and "claude code가 뭐야" no longer prepares coding delivery. On the shipped
+  1,632-case negative corpus, turns with preparation hints fall from 292 to 281; this is not a claim that all remaining
+  hints are errors, since negatives forbid a particular candidate and may ask for other legitimate work. Both bundle
+  import modes retain every hint and nonempty candidate line over 1,337 dispatch positives, 20 new task-shaped
+  requests and 25 separate adversarial requests; the deterministic router's 3,128 verdicts are unchanged. Live/status
+  questions, explicit invocations, work objects, and task clauses keep their existing handling. Parent probes also
+  preserve pending/next/deadline/latest-release questions and a qualified request such as "Define a design system
+  for the checkout page"; their base workflow hints remain present. Closed subject forms also keep CI outcomes,
+  specific currency-pair lookups, deictic app targets and attached/possessive/in-progress Korean requests out of
+  definition quieting; no open-ended prefix fallback can re-admit those requests.
+  (`src/plugin_bundle/omh/plain_question_cues.py`, `src/plugin_bundle/omh/awareness.py`,
+  `tests/test_hint_negative_admission.py`)
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
