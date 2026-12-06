@@ -264,7 +264,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
                 counters = [n for n in reference.nodes if 'data-skn' in n.attrs]
                 ref_count = int(counters[0].attrs['data-skn']) if counters else count
                 ref_wanted = normalized(substitute(patch['expect']['text'], ref_count))
-                accepted_generated_change = reference.text(ref_node) == ref_wanted and semantic_source(expected_source or source, page_path) == semantic_source(reference_source, page_path)
+                accepted_generated_change = reference.text(ref_node) == ref_wanted and semantic_source(expected_source or source, page_path) == semantic_source(model_reference(reference_source, page_path), page_path)
             require(accepted_generated_change, f"stale patch {patch['selector']}: expected {wanted!r}, observed {expected.text(before)!r}")
         if has_content:
             value = escape(substitute(patch["text"], count)) if "text" in patch else substitute(patch["inner_html"], count)

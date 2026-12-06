@@ -723,8 +723,7 @@
           },
           "attrs": {
             "aria-label": "fallback 예시"
-          },
-          "inner_html": "\n  <span class=\"g-fall__lab caps\"><code>deep</code></span>\n  <div class=\"g-fall__step g-fall__step--no\"><span class=\"g-model\"><img src=\"../assets/models/claude-color.svg\" alt=\"\" width=\"20\" height=\"20\"><span>Claude Opus 5.5</span><em class=\"g-eff g-eff--high\">high</em></span><small data-i18n=\"guide.route.no\">provider가 거절</small></div>\n  <span class=\"g-fall__arrow\" aria-hidden=\"true\"></span>\n  <div class=\"g-fall__step g-fall__step--go\"><span class=\"g-model\"><img src=\"../assets/models/openai.svg\" alt=\"\" width=\"20\" height=\"20\"><span>GPT-6.2 Sol</span><em class=\"g-eff g-eff--high\">high</em></span><small data-i18n=\"guide.route.runs\">다음 순위가 실행</small></div>\n"
+          }
         },
         {
           "selector": ".g-graph--v",

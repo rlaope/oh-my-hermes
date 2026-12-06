@@ -34,7 +34,14 @@ The other eight pages reuse the English shell and replace exactly one main.
   data contracts and typewriter text are validated before applying edits.
   Attribute-only patches may change nonempty alt/title/aria-label/placeholder
   values without copying SVG or film children. URLs, IDs, classes, ARIA IDREFs
-  and event/script attributes remain forbidden.
+  and event/script attributes remain forbidden. The guide fallback patch is
+  attribute-only in every catalog: its two display sentences come from the
+  existing `guide.route.no` / `guide.route.runs` dictionaries, while the model
+  names, order, logos and efforts remain producer-owned. If generated values
+  change an attribute-only target's text, the original `expect.text` must still
+  match the authenticated pinned node AND the entire current page must match
+  its narrowly producer-rebound reference. Expectations are neither emptied
+  nor replaced by the current input; content patches receive no such exception.
 - `{skill_count}` stays dynamic in both expectations and runtime targets. The
   numeric English mascot key is canonicalized to this placeholder. Runtime
   extraction is limited to explicit mascot/scalar labels, graph/lane titles

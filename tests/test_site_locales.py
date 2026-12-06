@@ -1,6 +1,7 @@
-"""Static locale infrastructure tests; all translated inputs are temporary fixtures.
+"""Static locale fixtures and reviewed fallback-patch regression tests.
 
-No real translation catalog is required, skipped, or fabricated in site/.
+Fixture builds use temporary translations; reviewed patches are read-only inputs.
+No fabricated translation is written to site/, and no byte-freshness gate is used.
 """
 from __future__ import annotations
 
@@ -74,6 +75,73 @@ class PhaseBPatchTests(unittest.TestCase):
         for selector,expect in [('svg', ''),('[data-missing=""]',''),('[data-graph=""]','stale')]:
             with self.subTest(selector=selector), self.assertRaises(mod.LocaleError):
                 mod.apply_patches(source, [{'selector': selector, 'expect': {'text': expect}, 'attrs': {'aria-label': '그래프'}}], 1)
+
+
+class ReviewedModelPatchTests(unittest.TestCase):
+    """Exercise reviewed patches, without imposing generated-byte CI gates."""
+
+    def test_reviewed_fallbacks_keep_updated_model_order_values_and_effort(self):
+        import render_site_guide as producer
+        mod = renderer()
+        source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(), '/guide/')
+        dictionary = {**mod.read_dictionary((ROOT / 'site/i18n.js').read_text()), **mod.read_dictionary((ROOT / 'site/guide/guide-i18n.js').read_text())}
+        for variant in ['order', 'value-effort', 'addition']:
+            updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
+            chain = updated['categories']['deep']
+            if variant == 'order':
+                chain[0], chain[1] = chain[1], chain[0]
+            elif variant == 'value-effort':
+                chain[0] = copy.deepcopy(updated['categories']['quick'][0])
+                chain[0]['reasoning_effort'] = 'low'
+                chain[1]['reasoning_effort'] = ''
+            else:
+                chain.append(copy.deepcopy(chain[0]))
+            with patch.object(producer, 'SHIPPED_MODEL_RECOMMENDATIONS', updated):
+                changed = producer.apply(source)
+                expected = mod.Document(changed)
+                models = [expected.outer(n) for n in expected.select('.g-model')]
+                for locale in ['ko', 'ja', 'zh']:
+                    with self.subTest(variant=variant, locale=locale):
+                        catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text())
+                        strings = {k: dict(v) for k, v in dictionary.items()}
+                        for key, value in catalog['i18n_overrides'].items():
+                            strings[key][locale] = value
+                        reference = mod.git_blob(ROOT, catalog['source_commit'], 'site/guide/index.html').decode()
+                        localized = mod.bake_i18n(changed, strings, locale)
+                        result = mod.apply_patches(localized, catalog['pages']['/guide/']['patches'], 148, expected_source=changed, reference_source=reference, page_path='/guide/')
+                        doc = mod.Document(result)
+                        self.assertEqual([doc.outer(n) for n in doc.select('.g-model')], models)
+                        for key in ['guide.route.no', 'guide.route.runs']:
+                            self.assertEqual(doc.text(doc.one('[data-i18n="' + key + '"]')), strings[key][locale])
+
+
+    def test_fallback_attribute_exception_keeps_pinned_expect_and_semantic_guards(self):
+        import render_site_guide as producer
+        mod = renderer()
+        source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(), '/guide/')
+        updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
+        chain = updated['categories']['deep']
+        chain[0], chain[1] = chain[1], chain[0]
+        with patch.object(producer, 'SHIPPED_MODEL_RECOMMENDATIONS', updated):
+            changed = producer.apply(source)
+            for locale in ['ko', 'ja', 'zh']:
+                catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text())
+                fallback = next(p for p in catalog['pages']['/guide/']['patches'] if p['selector'] in {'.g-fall', '[data-fall=""]'})
+                self.assertNotIn('inner_html', fallback)
+                self.assertNotIn('text', fallback)
+                reference = mod.git_blob(ROOT, catalog['source_commit'], 'site/guide/index.html').decode()
+                stale = copy.deepcopy(fallback)
+                stale['expect']['text'] = 'An unpinned expectation'
+                for label, value, item in [
+                    ('stale-expect', changed, stale),
+                    ('prose', changed.replace('Provider said no', 'Unapproved new claim'), fallback),
+                    ('node', changed.replace('<ol class="g-chain">', '<ol class="g-chain"><p>Another claim.</p>', 1), fallback),
+                    ('url', changed.replace('../assets/models/openai.svg', '../assets/models/changed.svg', 1), fallback),
+                ]:
+                    with self.subTest(locale=locale, case=label), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
+                        mod.apply_patches(value, [item], 148, expected_source=value, reference_source=reference, page_path='/guide/')
+                with self.subTest(locale=locale, case='missing-reference'), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
+                    mod.apply_patches(changed, [fallback], 148, expected_source=changed, page_path='/guide/')
 
 
 class SpanEditingTests(unittest.TestCase):
