@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Read back push and PR claims without changing the repository.
 
-Usage: verify_landed.py REPO BRANCH [--claimed-sha SHA] [--pr N] [--base BRANCH]
+Usage: verify_landed.py REPO BRANCH [--claimed-sha SHA] [--pr N] [--pr-repo OWNER/NAME] [--base BRANCH]
 
 Exit codes: 0 verified, 1 claim mismatch, 2 not checked, 3 usage/read error.
 The JSON report separates disproved claims (mismatches) from unavailable
 evidence (not_checked) and includes a SHA-256 digest over the observed facts.
+The remote head is the local `origin/<branch>` tracking ref: run `git fetch`
+first, or the report describes the remote as of the last fetch.
 """
 
 from __future__ import annotations
@@ -18,24 +20,48 @@ import subprocess
 import sys
 from pathlib import Path
 
-SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
-GH_TIMEOUT_S = 30
+SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+TIMEOUT_S = 30
 
 
-def git(repo: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=check,
-    )
+class ReadError(Exception):
+    """git could not be started or did not answer in time: evidence unavailable, not a mismatch."""
+
+
+def _run(repo: Path, argv: list[str]) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(argv, cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReadError(f"{argv[0]} unavailable: {type(exc).__name__}") from exc
+
+
+# Every git argv is a literal with its subcommand spelled out, repository-configured
+# fsmonitor hooks disabled, and no remote named: local and read-only.
+def git_status(repo: Path) -> subprocess.CompletedProcess:
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain"])
+
+
+def git_head(repo: Path) -> subprocess.CompletedProcess:
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "rev-parse", "--verify", "HEAD^{commit}"])
+
+
+def git_ref(repo: Path, ref: str) -> subprocess.CompletedProcess:
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "rev-parse", "--verify", ref])
+
+
+def git_is_ancestor(repo: Path, commit: str, ref: str) -> subprocess.CompletedProcess:
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "merge-base", "--is-ancestor", commit, ref])
+
+
+def git_origin_url(repo: Path) -> subprocess.CompletedProcess:
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "config", "--get", "remote.origin.url"])
 
 
 def github_slug(repo: Path) -> str | None:
-    done = git(repo, "remote", "get-url", "origin")
+    done = git_origin_url(repo)
     if done.returncode != 0:
         return None
     match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", done.stdout.strip())
@@ -44,8 +70,8 @@ def github_slug(repo: Path) -> str | None:
     return f"{match.group(1)}/{match.group(2)}"
 
 
-def read_pr(repo: Path, number: int) -> tuple[dict | None, str | None]:
-    slug = github_slug(repo)
+def read_pr(repo: Path, number: int, pr_repo: str | None) -> tuple[dict | None, str | None]:
+    slug = pr_repo or github_slug(repo)
     if not slug:
         return None, "github_origin_unreadable"
     try:
@@ -54,10 +80,10 @@ def read_pr(repo: Path, number: int) -> tuple[dict | None, str | None]:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=GH_TIMEOUT_S,
+            timeout=TIMEOUT_S,
             check=False,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+    except (subprocess.TimeoutExpired, OSError):
         return None, "pr_read_failed"
     if done.returncode != 0:
         return None, "pr_read_failed"
@@ -71,10 +97,10 @@ def read_pr(repo: Path, number: int) -> tuple[dict | None, str | None]:
 
 
 def base_contains_head(repo: Path, base: str, head: str) -> tuple[bool | None, str | None]:
-    done = git(repo, "rev-parse", "--verify", f"origin/{base}")
-    if done.returncode != 0:
+    ref = f"refs/remotes/origin/{base}"
+    if git_ref(repo, ref).returncode != 0:
         return None, "base_remote_ref_unreadable"
-    ancestry = git(repo, "merge-base", "--is-ancestor", head, f"origin/{base}")
+    ancestry = git_is_ancestor(repo, head, ref)
     if ancestry.returncode == 0:
         return True, None
     if ancestry.returncode == 1:
@@ -83,7 +109,7 @@ def base_contains_head(repo: Path, base: str, head: str) -> tuple[bool | None, s
 
 
 def verify(repo: Path, branch: str, claimed: str | None, pr_number: int | None,
-           base: str | None) -> tuple[int, dict]:
+           base: str | None, pr_repo: str | None = None) -> tuple[int, dict]:
     facts: dict = {
         "repo": str(repo),
         "branch": branch,
@@ -99,24 +125,22 @@ def verify(repo: Path, branch: str, claimed: str | None, pr_number: int | None,
     if not repo.is_dir():
         return 3, {"verdict": "usage_error", "error": "repository directory not found"}
 
-    status = git(repo, "status", "--porcelain")
+    status = git_status(repo)
     if status.returncode != 0:
         return 3, {"verdict": "usage_error", "error": "not a git worktree"}
     facts["worktree_clean"] = status.stdout == ""
     if not facts["worktree_clean"]:
         mismatches.append("worktree_not_clean")
 
-    local = git(repo, "rev-parse", "--verify", "HEAD")
+    local = git_head(repo)
     if local.returncode == 0:
         facts["local_head"] = local.stdout.strip()
     else:
         not_checked.append("local_head_unreadable")
 
-    remote = git(repo, "rev-parse", "--verify", f"origin/{branch}")
+    remote = git_ref(repo, f"refs/remotes/origin/{branch}")
     if remote.returncode == 0:
         facts["remote_head"] = remote.stdout.strip()
-    else:
-        mismatches.append("branch_not_pushed")
 
     local_head = facts["local_head"]
     remote_head = facts["remote_head"]
@@ -128,8 +152,9 @@ def verify(repo: Path, branch: str, claimed: str | None, pr_number: int | None,
         if not (local_head == expected or local_head.startswith(expected)):
             mismatches.append("claimed_sha_mismatch")
 
+    merged_at_local_head = False
     if pr_number is not None and local_head:
-        pr, error = read_pr(repo, pr_number)
+        pr, error = read_pr(repo, pr_number, pr_repo)
         if error:
             not_checked.append(error)
         else:
@@ -142,6 +167,7 @@ def verify(repo: Path, branch: str, claimed: str | None, pr_number: int | None,
                     mismatches.append("pr_head_mismatch")
             elif state == "MERGED":
                 contained = local_head == pr_head
+                merged_at_local_head = contained
                 if base and not contained:
                     contained, error = base_contains_head(repo, base, local_head)
                     if error:
@@ -155,6 +181,11 @@ def verify(repo: Path, branch: str, claimed: str | None, pr_number: int | None,
                 mismatches.append("pr_closed_unmerged")
             else:
                 not_checked.append("pr_state_unrecognized")
+
+    # A merged PR whose head branch was deleted afterwards (GitHub's auto-delete, then a
+    # pruning fetch) has landed: the PR's own head is the pushed head.
+    if facts["remote_head"] is None and not merged_at_local_head:
+        mismatches.append("branch_not_pushed")
 
     canonical = json.dumps(facts, sort_keys=True, separators=(",", ":")).encode("utf-8")
     report = {
@@ -179,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("branch")
     parser.add_argument("--claimed-sha")
     parser.add_argument("--pr", type=int)
+    parser.add_argument("--pr-repo", help="OWNER/NAME holding the PR (default: origin; set it for a fork checkout)")
     parser.add_argument("--base")
     args = parser.parse_args(argv)
 
@@ -188,10 +220,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("claimed SHA must contain 7-64 hexadecimal characters")
     if args.pr is not None and not 1 <= args.pr <= 10**9:
         parser.error("invalid PR number")
+    if args.pr_repo and (not SLUG_RE.fullmatch(args.pr_repo) or ".." in args.pr_repo):
+        parser.error("invalid PR repository")
     if args.base and (not BRANCH_RE.fullmatch(args.base) or ".." in args.base):
         parser.error("invalid base branch")
 
-    code, report = verify(args.repo, args.branch, args.claimed_sha, args.pr, args.base)
+    try:
+        code, report = verify(args.repo, args.branch, args.claimed_sha, args.pr, args.base, args.pr_repo)
+    except ReadError as exc:
+        code, report = 3, {"verdict": "usage_error", "error": str(exc)}
     print(json.dumps(report, indent=2, sort_keys=True))
     return code
 

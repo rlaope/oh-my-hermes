@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _platform_support import requires_posix
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "src/skills/pr_watch_toolkit/scripts/verify_landed.py"
 SPEC = importlib.util.spec_from_file_location("verify_landed", SCRIPT)
@@ -15,6 +17,7 @@ verify_landed = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify_landed)
 
 
+@requires_posix  # the fake `gh` is a shebang script on a ':'-joined PATH
 class VerifyLandedTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -55,6 +58,7 @@ class VerifyLandedTest(unittest.TestCase):
         kwargs["claimed"] = kwargs.pop("claimed_sha", None)
         kwargs.setdefault("pr_number", None)
         kwargs.setdefault("base", None)
+        kwargs.setdefault("pr_repo", None)
         return verify_landed.verify(self.work, kwargs.pop("branch", "feature"), **kwargs)
 
     def fake_gh(self, payload: dict | None):
@@ -141,6 +145,60 @@ class VerifyLandedTest(unittest.TestCase):
         self.assertEqual(report["verdict"], "not_checked")
         self.assertIn("pr_read_failed", report["not_checked"])
         self.assertEqual(report["mismatches"], [])
+
+    def test_merged_pr_with_deleted_head_branch_verifies(self):
+        head = self.head()
+        self.git(self.work, "update-ref", "-d", "refs/remotes/origin/feature")  # auto-delete, then fetch --prune
+        payload = {"state": "MERGED", "headRefOid": head, "baseRefName": "main"}
+        with self.fake_gh(payload):
+            code, report = self.verify(pr_number=42)
+        self.assertEqual(code, 0, report)
+        self.assertNotIn("branch_not_pushed", report["mismatches"])
+
+    def test_deleted_branch_without_merged_pr_is_not_pushed(self):
+        self.git(self.work, "update-ref", "-d", "refs/remotes/origin/feature")
+        code, report = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("branch_not_pushed", report["mismatches"])
+
+    def test_pr_repo_overrides_origin_for_a_fork(self):
+        log = self.base / "gh-argv.txt"
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        gh = bin_dir / "gh"
+        gh.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "open(os.environ['GH_LOG'], 'w').write(json.dumps(sys.argv[1:]))\n"
+            "print(os.environ['GH_JSON'])\n",
+            encoding="utf-8",
+        )
+        gh.chmod(0o755)
+        payload = {"state": "OPEN", "headRefOid": self.head(), "baseRefName": "main"}
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GH_JSON": json.dumps(payload), "GH_LOG": str(log)}
+        with patch.dict(os.environ, env):
+            code, report = self.verify(pr_number=7, pr_repo="upstream-owner/widgets")
+        self.assertEqual(code, 0, report)
+        argv = json.loads(log.read_text(encoding="utf-8"))
+        self.assertEqual(argv[argv.index("--repo") + 1], "upstream-owner/widgets")
+
+    def test_repository_fsmonitor_hook_is_not_run(self):
+        marker = self.base / "hook-ran"
+        hook = self.base / "hook.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.git(self.work, "config", "core.fsmonitor", str(hook))
+        self.verify()
+        self.assertFalse(marker.exists())
+
+    def test_missing_git_is_a_read_error_not_a_mismatch(self):
+        with patch.dict(os.environ, {"PATH": str(self.base / "no-such-bin")}), patch("sys.stdout"):
+            code = verify_landed.main([str(self.work), "feature"])
+        self.assertEqual(code, 3)
+
+    def test_uppercase_claimed_sha_is_accepted(self):
+        with patch("sys.stdout"):
+            code = verify_landed.main([str(self.work), "feature", "--claimed-sha", self.head().upper()])
+        self.assertEqual(code, 0)
 
     def test_skill_projection_matches_canonical_script(self):
         rendered = (

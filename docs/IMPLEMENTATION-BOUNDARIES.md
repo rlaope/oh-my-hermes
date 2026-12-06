@@ -141,6 +141,11 @@ check-then-use window remains under the per-user temp root.
   anything on the forge. Config, output and exit codes are in their
   `README.md`; `tests/test_pr_watch_toolkit.py` runs both on fixture payloads,
   hostile ones included, and the monitor against a fake `gh`.
+  `verify_landed.py` ships beside them the same way and is run by hand after a
+  push or PR claim: local read-only git argv (fsmonitor off, no remote named,
+  pinned in INVARIANT 3's `GIT_ARGV_ALLOWLIST`) and, with `--pr`, one fixed
+  `gh pr view` argv pinned in `GH_INVOCATION_EXCEPTIONS`; it is in INVARIANT 1's
+  `PROCESS_SPAWN_ALLOWLIST` and writes nothing (`tests/test_verify_landed.py`).
 - **Monitor-recipe scripts**: `src/skills/monitor_watch_toolkit/scripts/api_watch.py`,
   `google_watch.py` and `vault_watch.py` ship as inert package data under
   `automation-blueprint`'s `toolkit/monitors/`, the same class of scoped

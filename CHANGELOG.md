@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **github-event-ops: read back a push or PR claim before repeating it.** `toolkit/scripts/verify_landed.py REPO
+  BRANCH [--claimed-sha] [--pr] [--pr-repo] [--base]` compares the local head, the fetched remote head, worktree
+  cleanliness and the PR's state and head, and answers verified (0), mismatch (1) or not checked (2), with
+  `follow_up_needed` when a PR merged before the latest commits. Local read-only git with fsmonitor off and one
+  optional `gh pr view`; it writes nothing. (#3410 by @NginxL)
+
 - **TUI: resuming a session restores saved DAG snapshots inline.** On main-session resume, switch, or rewind, a
   bounded background reader checks local DAG records and Hermes `state.db` lineage for structured run-changing
   `omh_dag` calls and inserts non-live `Saved DAG snapshot` blocks under their latest tool group, with no gateway RPC.

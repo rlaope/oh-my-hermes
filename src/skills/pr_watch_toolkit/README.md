@@ -160,12 +160,21 @@ python3 scripts/verify_landed.py /path/to/checkout my-branch \
   --claimed-sha "$(git rev-parse HEAD)" --pr 42
 ```
 
+The remote head is the already-fetched `origin/<branch>` tracking ref, so run
+`git fetch` first. On a fork checkout pass `--pr-repo OWNER/NAME` for the
+repository that holds the PR; the default is `origin`. A merged PR whose head
+branch was deleted afterwards still verifies when the local head is the PR's
+head.
+
 The JSON report records the local and remote heads, worktree cleanliness, PR
 state and head, mismatches, and evidence that could not be read. Exit `0` means
 verified, `1` means a claim mismatch, and `2` means the available evidence was
 insufficient (`not_checked`). A merged PR followed by unpushed or later work
-sets `follow_up_needed: true`. The checker performs no writes and no network
-calls beyond the optional read-only `gh pr view`.
+sets `follow_up_needed: true`. Exit `3` is a usage or read error, including
+`git` missing or timing out. The checker performs no writes, runs git with
+repository fsmonitor hooks off, and makes no network call beyond the optional
+read-only `gh pr view`. The digest covers the facts only; it shows the saved
+facts were not edited, not that the verdict is right.
 
 ## Event guard: `scripts/pr_event_guard.py`
 
