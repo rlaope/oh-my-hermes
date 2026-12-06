@@ -297,7 +297,7 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   // same thing at once) and the one ringed face, in the same spot, the line in the bubble's text column
   await emit(ev("kami", "tool.start", { tool_id: "k1", name: "terminal", detail: "pnpm test" }));
   const line = tl.locator("[data-testid=activity][data-state=live]");
-  await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
+  await expect(line.getByTestId("activity-now-text")).toHaveText("Running a command");
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
   const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
@@ -332,6 +332,7 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
 test("chat: an answer with no tool: the typing bubble alone, then the first token", async ({ page }) => {
   await open(page);
   const tl = page.getByTestId("timeline");
+  const lines = await tl.getByTestId("activity").count();
   await emit(ev("kami", "turn.start"), ev("kami", "thinking"));
   await expect(tl.getByTestId("typing")).toBeVisible();
   await expect(tl.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
@@ -343,8 +344,10 @@ test("chat: an answer with no tool: the typing bubble alone, then the first toke
   await expect(tl.getByTestId("bubble-streaming")).toContainText("Short answer");
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await emit(ev("kami", "message", { id: "k-a2", text: "Short answer." }), ev("kami", "turn.end", { outcome: "done" }));
-  // the finished turn still collapses to its summary line
-  await expect(tl.getByTestId("activity").last()).toHaveAttribute("data-state", "done");
+  // a turn that ran no tool leaves no line ("Worked for <1s" is gone): the answer is the last row
+  await expect(tl.locator(":scope > .row").last()).toHaveAttribute("data-kind", "assistant");
+  await expect(tl.getByTestId("bubble-bot").last()).toHaveText("Short answer.");
+  await expect(tl.getByTestId("activity")).toHaveCount(lines);
 });
 
 test("chat: an approval card replaces the typing bubble while the bot waits on you", async ({ page }) => {
@@ -363,7 +366,9 @@ test("chat: while an ask waits on the person, the activity line shows the needs 
   const tl = page.getByTestId("timeline");
   await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "w1", name: "terminal", detail: "ls" }));
   const act = tl.getByTestId("activity").last();
-  await expect(act.locator(".ui-spin")).toHaveCount(1);
+  // working: the face's ring is the one moving mark, the line draws no spinner of its own
+  await expect(tl.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
+  await expect(act.locator(".ui-spin")).toHaveCount(0);
   await emit(ev("kami", "approval.request", { request_id: "ap-w", title: "Run shell command", command: "rm -rf build/", choices: ["once", "deny"] }));
   await expect(tl.locator('[data-kind="approval"]')).toBeVisible();
   // blocked, not busy: no spinner and no turning ring, as the sidebar row (amber dot, ring off)
@@ -375,9 +380,10 @@ test("chat: while an ask waits on the person, the activity line shows the needs 
     page.getByTestId("bot-kami").getByTestId("needs").evaluate((e) => getComputedStyle(e).backgroundColor),
   ]);
   expect(dot).toBe(row);
-  // answered: the turn works again, the spinner and the ring come back
+  // answered: the turn works again, the ring comes back (and still no spinner on the line)
   await emit(ev("kami", "prompt.expired", { request_id: "ap-w", reason: "timeout" }));
-  await expect(act.locator(".ui-spin")).toHaveCount(1);
+  await expect(act.getByTestId("activity-waiting")).toHaveCount(0);
+  await expect(act.locator(".ui-spin")).toHaveCount(0);
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(1);
   await emit(ev("kami", "turn.end", { outcome: "done" }));
 });
@@ -471,9 +477,9 @@ test("chat: a message sent while the answer is written joins that turn: it stays
   expect((await sent.boundingBox())!.y).toBeLessThan((await writing.boundingBox())!.y);
   await emit(ev("kami", "message", { id: "mid-a1", text: "Line one.\nline two." }), ev("kami", "turn.end", { outcome: "done" }));
   await expect(tl.getByTestId("bubble-streaming")).toHaveCount(0);
-  // the message, then the turn's work line, then its answer
+  // both messages, then the answer: the turn ran no tool, so it leaves no work line between them
   const last3 = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-3).map((r) => r.getAttribute("data-kind")));
-  await expect.poll(last3).toEqual(["user", "activity", "assistant"]);
+  await expect.poll(last3).toEqual(["user", "user", "assistant"]);
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("line two.");
   void before;
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem, type Turn } from "../../state/store";
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
@@ -35,6 +35,11 @@ function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | nu
 
 /** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run). */
 const botSpoke = (it?: TimelineItem) => it?.kind === "progress" || (it?.kind === "assistant" && !it.command);
+
+/** A finished turn that ran no tool and has nothing else to show under its line (thinking, a plan, a fan-out): it
+ *  leaves no row at all, never a "Worked for <1s" line. A stopped, ended or failed turn keeps its line. */
+const bareTurn = (t: Turn) =>
+  (t.outcome === undefined || t.outcome === "done") && t.steps.length === 0 && !t.thinking && !t.plan?.length && !t.fanouts?.length;
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
@@ -393,6 +398,7 @@ export function Timeline({
         const out: ReactNode[] = [];
         if (it.id === slotId && writingRow) out.push(writingRow);
         if (it.id === slotId && !aboveLine && typingRow) out.push(typingRow);
+        if (it.kind === "activity" && chat?.turn?.id !== it.turn.id && bareTurn(it.turn)) return out;
         if (label)
           out.push(
             <div key={`day-${it.id}`} className="day">

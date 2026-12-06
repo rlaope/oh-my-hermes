@@ -41,7 +41,9 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
   const act = page.locator("[data-testid=activity][data-state=done]").last();
   await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 1 of 11 steps failed$/, { timeout: 10_000 });
   await expect(act.getByTestId("activity-icon")).toHaveText("!");
-  await expect(act.getByTestId("activity-skill")).toHaveText("/vg-code-reel");
+  // no skill chip on the line: the skill is only the line's hover title
+  await expect(act.getByTestId("activity-skill")).toHaveCount(0);
+  await expect(act.getByTestId("activity-toggle")).toHaveAttribute("title", "Skills: /vg-code-reel");
   await act.getByTestId("activity-toggle").click();
 
   // three labelled-or-plain commands in a row are one row; three reads of one batch another
@@ -94,11 +96,13 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
 test("while it runs, the header, the sidebar row and the running step name the work, not the shell line", async ({ page }) => {
   await send(page, "/steps live");
   const live = page.locator("[data-testid=activity][data-state=live]");
-  await expect(live.getByTestId("activity-text")).toHaveText("Trying the capture script", { timeout: 10_000 });
+  await expect(live.getByTestId("activity-now-text")).toHaveText("Trying the capture script", { timeout: 10_000 });
+  await expect(live.getByTestId("activity-text")).toHaveText("Working");
   await expect(page.getByTestId("bot-kami").getByTestId("tick-text")).toHaveText("Trying the capture script");
   await expect(page.getByTestId("bot-kami")).not.toContainText("node capture/director2.mjs");
-  // the skill chip is quiet: no brand gradient
-  expect(await live.getByTestId("activity-skill").evaluate((el) => getComputedStyle(el).backgroundImage)).toBe("none");
+  // no skill chip on the live line: the skill is in the hover tip only
+  await expect(live.getByTestId("activity-skill")).toHaveCount(0);
+  await expect(live.getByTestId("activity-now-skills")).toHaveText("/vg-code-reel");
   // opened, the running step has the breathing dot; the failed one is not "carried on" yet decided by the end
   await live.getByTestId("activity-toggle").click();
   await expect(live.getByTestId("activity-step-now")).toHaveCount(1);

@@ -1,5 +1,6 @@
-/* Activity line: one row per turn, ticker slides up, click for step details. */
+/* Activity line: one row per turn ("Working · 7m 12s" while it runs, the summary after), click for step details. */
 .act {
+  position: relative;
   display: flex;
   flex-direction: column;
   margin: 2px 0;
@@ -26,7 +27,7 @@
   cursor: default;
   opacity: 1;
 }
-.act-h:not(:disabled):hover .act-tick,
+.act-h:not(:disabled):hover .act-live,
 .act-h:not(:disabled):hover .act-sum {
   color: var(--body);
 }
@@ -65,71 +66,17 @@
   background: var(--needs);
 }
 
-/* skill chip: a quiet outlined tag, on the running and the finished line alike; the line's colour and motion belong to
-   the spinner and the running step's pulse, not to the skill's name */
-.act-skill {
-  display: inline-flex;
-  align-items: center;
-  height: 16px;
-  padding: 0 5px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--muted);
-  background: none;
-  /* on the capped live line the chips give way first: the running step's words stay whole */
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  animation: pop 0.22s ease both;
-}
-.act[data-state="live"] .act-tick {
-  color: var(--body);
-}
-
-/* the live line stays short: a capped width with one line and an ellipsis; the full text is the hover title */
+/* the live line stays short: that the bot works and for how long; the one moving mark is the face's ring */
 .act[data-state="live"] > .act-h {
   max-width: min(40%, 340px);
 }
 .act-live {
-  display: block;
-  flex: 0 0 auto;
-  max-width: 72%;
   min-width: 0;
-  overflow: hidden;
-}
-
-/* ticker: old text leaves upward, new text arrives from below */
-.act-tick {
-  position: relative;
-  display: block;
-  height: 18px;
-  overflow: hidden;
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--muted);
-}
-.act-tick-t {
-  display: block;
-  height: 18px;
-  line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--body);
 }
-.act-tick-t.out {
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: 100%;
-  animation: act-out 0.22s ease forwards;
-}
-.act-tick-t.in {
-  animation: act-in 0.22s ease both;
-}
-.act-tick code,
 .act-det code {
   font-family: var(--mono);
   font-size: 11px;
@@ -137,25 +84,54 @@
   padding: 0;
   color: var(--body);
 }
-@keyframes act-out {
-  from {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
+
+/* what the bot does now (and the skills it used): a small tip above the line while the face's ring or the line is
+   hovered, or the line has keyboard focus; it takes no room and never covers the line itself */
+.act-now {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(520px, 80vw);
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--raise);
+  color: var(--body);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    visibility 0.12s;
 }
-@keyframes act-in {
-  from {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
+.act-now-t,
+.act-now-sk {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.act-now code {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: none;
+  padding: 0;
+}
+.act-now-sk {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.act-h:hover ~ .act-now,
+.act-h:focus-visible ~ .act-now,
+.row-activity.live-line:has(> .ui-ring-w:hover) .act-now {
+  visibility: visible;
+  opacity: 1;
 }
 
 .act-sum {
@@ -176,6 +152,10 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   flex: none;
+}
+/* "Working · 7m 12s": the dot is drawn, so the time's own text stays the number alone */
+.act-el::before {
+  content: "· ";
 }
 .act-chev {
   display: inline-flex;
@@ -360,13 +340,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .act-tick-t.in,
-  .act-skill,
   .act-pulse {
     animation: none !important;
   }
-  .act-tick-t.out {
-    display: none;
+  .act-now {
+    transition: none;
   }
   .act-chev,
   .act-grp .act-chev,

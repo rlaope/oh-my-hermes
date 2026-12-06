@@ -1825,7 +1825,7 @@ export const ko: Record<Key, string> = {
   "act.errorDropped": "이 내용은 더 이상 보관하지 않아요. 채팅마다 실패한 단계 중 최근 {n}개만 보관해요.",
   "act.raw": "원문",
   "act.rawTitle": "이스케이프 코드를 포함해 받은 그대로 보기",
-  "act.worked0": "{t} 동안 작업",
+  "act.skills": "스킬: {s}",
   "act.worked1": "{t} 동안 작업 · 1단계",
   "act.worked": "{t} 동안 작업 · {n}단계",
   "act.stopped": "{t} 후 멈춤",

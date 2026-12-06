@@ -203,7 +203,7 @@ test("a computer_use step in the chat reads as its action and app", async ({ pag
     events: [ev("turn.start"), ev("tool.start", { tool_id: "c1", name: "computer_use", detail: "Safari", action: "click" })],
   });
   const act = page.getByTestId("activity").last();
-  await expect(act.getByTestId("activity-text")).toHaveText("Clicking in Safari");
+  await expect(act.getByTestId("activity-now-text")).toHaveText("Clicking in Safari");
   await mock("mock.emit", {
     events: [
       ev("tool.end", { tool_id: "c1", name: "computer_use", ok: true, ms: 10 }),
