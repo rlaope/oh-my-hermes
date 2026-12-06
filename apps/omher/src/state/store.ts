@@ -1339,6 +1339,12 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       const said = i.text.trim();
       return !server.some((s) => s.kind === "assistant" && s.text.trim() === said);
     }
+    // a streamed turn's answer the app kept at turn.end (`<turn>-a`, Hermes sent no final message): once the history
+    // has the saved row with the same words, that row is the answer and the local copy goes (it was drawn twice)
+    if (i.kind === "assistant" && /-t\d+-a$/.test(i.id)) {
+      const said = i.text.trim();
+      if (server.some((s) => s.kind === "assistant" && s.text.trim() === said)) return false;
+    }
     if (i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;
       const twin = server.find((s) => s.kind === "user" && s.text === sent && s.ts >= i.ts - 120);
