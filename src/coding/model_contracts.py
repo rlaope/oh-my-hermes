@@ -2251,6 +2251,152 @@ _QWEN4_MAX: Final[dict[str, object]] = {
     "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
+# Qwen4-35B-A3B (QwenCloud and open weights, released 2026-12-04), the first
+# open model of the Qwen4 family: MoE, 35B total with about 3B active, Apache
+# 2.0. Read on 2026-12-06 from the QwenCloud model page (limits, capabilities,
+# price), the thinking guide (which lists the id as hybrid but has a dedicated
+# configuration section only for Qwen4-Max), the model change log, and the
+# Hugging Face model card (the effort ladder, `preserve_thinking`, sampling).
+#
+# The ladder is the card's: `xhigh`, `high` (default), `low`, and `off`, with
+# `enable_thinking=False` equal to `off`. `off` is a rung here, so it is
+# recorded as `none` (the spelling the Hermes boundary reads as disabled) and
+# the id is NOT in `_THINKING_DISABLE_WITHOUT_A_RUNG`. No vendor page maps the
+# undocumented rungs for this model -- the Qwen4-Max mapping table is that
+# model's own section -- so `minimal` and `medium` are raised on record to the
+# lowest documented rung above them, as GPT-6 Luna raises `minimal`.
+_QWEN4_35B_A3B: Final[dict[str, object]] = {
+    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+    "model_id": "qwen4-35b-a3b",
+    "reasoning_mode": "thinking",
+    "service_tier": "standard",
+    "family": "qwen",
+    "generation": "qwen4",
+    "released": "2026-12-04",
+    "rollout": (
+        "served by QwenCloud from 2026-12-04 in Singapore (International), Beijing, and the Global "
+        "regions, and published as open weights (Apache-2.0) on Hugging Face as "
+        "`Qwen/Qwen4-35B-A3B`; a released id is not account-level readiness evidence, and open "
+        "weights are not evidence that any local runtime serves them"
+    ),
+    "served_ids": {
+        "first_party": "qwen4-35b-a3b",
+        "huggingface": "Qwen/Qwen4-35B-A3B",
+        "ollama": "qwen4:35b-a3b",
+    },
+    "knowledge_cutoff": "",
+    # The model page prints the limits rounded (991K, 983K, 128K, 256K); the
+    # card's recommended output budgets are 131,072 for the final answer and
+    # 262,144 for reasoning, which is what 128K and 256K name. The input field
+    # carries the thinking-mode ceiling (the default mode) at the rounded value
+    # the page prints, never a guessed exact count.
+    "context_window_tokens": 1_000_000,
+    "max_input_tokens": 983_000,
+    "max_output_tokens": 131_072,
+    "limits_note": (
+        "1,000,000-token context (the card: 1,048,576 natively); max input 983K with thinking (the "
+        "default) and 991K without, as the page rounds them; max output 128K without thinking and "
+        "256K with thinking, max chain of thought 256K; input and output cannot both reach their "
+        "maximum in one request; the card recommends 262,144 for reasoning and 131,072 for the final "
+        "answer"
+    ),
+    "reasoning_efforts": ("none", "low", "high", "xhigh"),
+    "effort_floor": "none",
+    "effort_default": "high",
+    "unsupported_efforts": {
+        "minimal": (
+            "not in the card's ladder (`xhigh`, `high`, `low`, `off`); no vendor mapping is "
+            "published for this model"
+        ),
+        "medium": (
+            "not in the card's ladder (`xhigh`, `high`, `low`, `off`); no vendor mapping is "
+            "published for this model"
+        ),
+    },
+    "effort_ladder_source": (
+        "the Hugging Face card's Thinking Control section: `xhigh` for complex tasks, `high` for "
+        "common tasks (default), `low` for fast responses, `off` disables thinking, and "
+        "`enable_thinking=False` equals `off`; recorded as `none`, the spelling the Hermes boundary "
+        "reads as disabled. The QwenCloud thinking guide lists the id as hybrid without a "
+        "configuration section of its own, so Qwen4-Max's mapping table is not inherited"
+    ),
+    "tool_calling": {
+        "api": "chat_completions",
+        "note": (
+            "function calling, structured output, web search, and streaming are supported on "
+            "QwenCloud; the card's Chat Completions example passes `reasoning_effort` and "
+            "`preserve_thinking` in `chat_template_kwargs`. `preserve_thinking` is on by default, so "
+            "every earlier assistant turn's thinking goes back in its `reasoning_content` field, "
+            "never in `content`"
+        ),
+    },
+    "unsupported_parameters": (),
+    "runtime_mechanisms": {
+        "reasoning_content_passback": "documented_not_observed",
+        "explicit_prompt_cache": "documented_not_observed",
+        "native_image_input": "documented_not_observed",
+        "json_output": "documented_not_observed",
+    },
+    "surface_notes": {
+        "huggingface": (
+            "the card recommends `temperature=1.0`, `top_p=0.95`, `top_k=20`, "
+            "`presence_penalty=0.0` with thinking and `temperature=0.7`, `top_p=0.80`, `top_k=20`, "
+            "`presence_penalty=1.5` without, and names SGLang, vLLM, TokenSpeed, llama.cpp, Ollama, "
+            "and mlx-vlm as runtimes"
+        ),
+        "ollama": (
+            "ollama.com/library/qwen4/tags (read 2026-12-06) lists `qwen4:latest` and "
+            "`qwen4:35b-a3b` (one digest), `qwen4:35b-a3b-q4_K_M`, `-bf16`, `-gguf-bf16`, "
+            "`-mlx-bf16`, and `-nvfp4`; no `qwen4:35b` tag is listed"
+        ),
+        "hermes": (
+            "Hermes Agent at a6d60eda2a (2026-12-01) has no qwen4 row: its DashScope "
+            "`preserve_thinking` list stops at qwen3.8 and its context table reads the id through "
+            "the 131,072-token `qwen` catch-all; its local-runtime GGUF reader knows the `qwen4exp` "
+            "architecture; observed in the Hermes source, not a vendor statement"
+        ),
+        "community": (
+            "heise.de reports long thinking at the default `high` even on simple questions and "
+            "Chinese characters slipping into English output; reported, not observed here"
+        ),
+    },
+    "documented_traits": (
+        "hybrid thinking, on by default at `high`; the ladder is `xhigh`, `high`, `low`, `off`, and "
+        "the model may answer a task it judges simple without thinking at any rung but `off`",
+        "in multi-turn agentic tasks a lower effort can raise total time and tokens through "
+        "insufficient analysis, failures, and retries (the card's own warning)",
+        "`preserve_thinking` is on by default: earlier thinking is returned in `reasoning_content`, "
+        "never in `content`",
+        "sparse MoE, 35B total with about 3B active per step, plus a 20B n-gram embedding and a 2B "
+        "MTP layer; open weights under Apache-2.0",
+        "input text, image, and video; output text",
+    ),
+    # QwenCloud list price, Singapore (International) deployment, from the
+    # model page (read 2026-12-06), which shows the original price without
+    # promotions. The cache hit is a twentieth of input, not the default tenth.
+    "pricing_usd_per_mtok": {
+        "input": 0.06,
+        "cached_input": 0.003,
+        "cache_write_5m": 0.075,
+        "cache_write_1h": 0.12,
+        "output": 0.36,
+        "regional": (
+            "Beijing and the Global deployments bill input 0.057, output 0.339, cache write 0.071 "
+            "(5m) and 0.113 (1h), and cache read 0.003; batch calls in Beijing are half price"
+        ),
+    },
+    "data_handling": _DATA_HANDLING_NOT_READ,
+    "sources": (
+        "https://docs.qwencloud.com/models/qwen4-35b-a3b",
+        "https://docs.qwencloud.com/developer-guides/text-generation/thinking",
+        "https://docs.qwencloud.com/changelog/models",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+        "https://ollama.com/library/qwen4/tags",
+    ),
+    "sources_read": "2026-12-06",
+    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+}
+
 MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "gpt-6-astra": _GPT_6_ASTRA,
     "gpt-6-sol": _GPT_6_SOL,
@@ -2271,6 +2417,7 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "gemini-4-argon": _GEMINI_4_ARGON,
     "grok-4.7": _GROK_4_7,
     "qwen4-max": _QWEN4_MAX,
+    "qwen4-35b-a3b": _QWEN4_35B_A3B,
     "jev-1.13.0": _JEV_1_13,
 }
 

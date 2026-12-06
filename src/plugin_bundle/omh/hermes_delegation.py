@@ -620,7 +620,7 @@ EXACT_MODEL_CONTRACT_ALIASES: frozenset[str] = frozenset(
         "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-fable-5-2",
         "deepseek-v4.1-flash",
         "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "gemini-4-argon", "grok-4.7",
-        "qwen4-max",
+        "qwen4-max", "qwen4-35b-a3b",
         "jev-1.13.0",
     }
 )
@@ -1882,6 +1882,13 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # Token Plan only with no per-token price, so it has no row. No provider
     # row, on the Qwen 3.8 terms above. Recognition-only, in no shipped chain.
     "qwen4-max": (1.5, 4.5),
+    # QwenCloud list price (docs.qwencloud.com/models/qwen4-35b-a3b, Singapore
+    # (International), original price without promotions, read 2026-12-06):
+    # Qwen4-35B-A3B 0.06/0.36, cache hit 0.003 (its ratio row below), cache
+    # writes 5m 0.075 and 1h 0.12 in `src/coding/model_contracts.py`. Beijing
+    # and Global bill 0.057/0.339. No provider row, on the Qwen 3.8 terms
+    # above. Recognition-only, in no shipped chain.
+    "qwen4-35b-a3b": (0.06, 0.36),
     # Upstage list price (upstage.ai pricing, 2026-08): every Solar Pro 2
     # version reached end of service on 2026-10-30 KST, and Upstage
     # recommends Solar Pro 4 (upstage.ai/pricing and
@@ -2145,6 +2152,9 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # (Singapore; docs.qwencloud.com explicit-cache-qwen4 billing, read
     # 2026-11-19). Beijing/Global's 0.071 against 1.413 is the same 5%.
     "qwen4-max": 0.05,
+    # Qwen4-35B-A3B cache hit 0.003 against 0.06 input (Singapore list price,
+    # docs.qwencloud.com/models/qwen4-35b-a3b, read 2026-12-06): a twentieth.
+    "qwen4-35b-a3b": 0.05,
     # Amazon Ergo-1.0 cache read 0.03 against 1.00 (Global) and 0.033 against
     # 1.10 (US) on the Bedrock model card (read 2026-12-02): 3% on both.
     "ergo-1.0": 0.03,
