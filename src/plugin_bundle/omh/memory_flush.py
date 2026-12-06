@@ -29,6 +29,7 @@ The hook never waits on the fork handle and never logs user text.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -105,6 +106,60 @@ def configured_flush_mode(hermes_home: str | Path | None) -> str:
     return str(_read_setting(hermes_home, MEMORY_FLUSH_SETTING, MEMORY_FLUSH_MODES, DEFAULT_MEMORY_FLUSH_MODE)["value"])
 
 
+_CONTEXT_RATIO_KEYS = ("context_ratio", "context_usage_ratio", "context_fill_ratio")
+_CONTEXT_PERCENT_KEYS = ("context_percent",)
+_CONTEXT_TOKEN_PAIRS = (
+    ("context_tokens", "max_context_tokens"),
+    ("prompt_tokens", "context_window"),
+    ("context_tokens", "context_window"),
+    ("prompt_tokens", "max_context_tokens"),
+)
+_MAX_CONTEXT_RATIO = 1.5
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    return numeric if math.isfinite(numeric) else None
+
+
+def _extract_context_ratio(review_signals: Mapping[str, Any] | None, kwargs: Mapping[str, Any] | None) -> float | None:
+    """Read context fill ratio from hook kwargs or ``review_signals``, or None when absent/invalid."""
+    sources: tuple[Mapping[str, Any], ...] = tuple(
+        source for source in (kwargs, review_signals) if isinstance(source, Mapping)
+    )
+    if not sources:
+        return None
+    for key in _CONTEXT_RATIO_KEYS:
+        for source in sources:
+            if key not in source:
+                continue
+            value = _finite_number(source.get(key))
+            if value is not None and 0.0 <= value <= _MAX_CONTEXT_RATIO:
+                return value
+    for key in _CONTEXT_PERCENT_KEYS:
+        for source in sources:
+            if key not in source:
+                continue
+            value = _finite_number(source.get(key))
+            if value is not None and 0.0 <= value <= 100.0:
+                return value / 100.0
+    for used_key, limit_key in _CONTEXT_TOKEN_PAIRS:
+        used = None
+        limit = None
+        for source in sources:
+            if used is None and used_key in source:
+                used = _finite_number(source.get(used_key))
+            if limit is None and limit_key in source:
+                limit = _finite_number(source.get(limit_key))
+        if used is not None and limit is not None and used >= 0.0 and limit > 0.0:
+            ratio = used / limit
+            if math.isfinite(ratio):
+                return min(ratio, _MAX_CONTEXT_RATIO)
+    return None
+
+
 def post_llm_call(
     ctx: Any,
     session_id: Any = None,
@@ -112,7 +167,7 @@ def post_llm_call(
     platform: Any = None,
     side_question_token: Any = None,
     review_signals: Any = None,
-    **_kwargs: Any,
+    **kwargs: Any,
 ) -> None:
     """Fork the session once per window to save unreviewed turns; every failure is a no-op."""
     if not isinstance(review_signals, Mapping):
@@ -126,7 +181,8 @@ def post_llm_call(
     if not side_question_token:
         return
     platform_id = str(platform or "").strip().casefold()
-    due, _reason = flush_due(review_signals, state, platform=platform_id, context_ratio=None)
+    context_ratio = _extract_context_ratio(review_signals, kwargs)
+    due, _reason = flush_due(review_signals, state, platform=platform_id, context_ratio=context_ratio)
     if not due:
         return
     if message_requests_jev(user_message, messaging=platform_id in MESSAGING_ATTENDED_PLATFORMS):

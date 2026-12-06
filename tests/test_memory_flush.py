@@ -176,6 +176,114 @@ class FlushHookTests(unittest.TestCase):
         self._call(ctx, platform="cli")
         self.assertEqual(ctx.calls, [])
 
+    def test_console_platforms_trigger_flush_at_or_above_context_ratio_threshold(self) -> None:
+        for platform in ("cli", "tui", "desktop"):
+            with self.subTest(platform=platform, source="kwargs_ratio"):
+                memory_flush.reset_windows()
+                ctx = FakeCtx()
+                post_llm_call(
+                    ctx,
+                    session_id=f"sess-{platform}-kw",
+                    user_message="we decided to ship on Friday",
+                    platform=platform,
+                    side_question_token="tok",
+                    review_signals=_signals(3),
+                    context_ratio=0.8,
+                )
+                self.assertEqual(len(ctx.calls), 1)
+
+            with self.subTest(platform=platform, source="signals_ratio"):
+                memory_flush.reset_windows()
+                ctx = FakeCtx()
+                signals = {**_signals(3), "context_usage_ratio": 0.91}
+                post_llm_call(
+                    ctx,
+                    session_id=f"sess-{platform}-sig",
+                    user_message="we decided to ship on Friday",
+                    platform=platform,
+                    side_question_token="tok",
+                    review_signals=signals,
+                )
+                self.assertEqual(len(ctx.calls), 1)
+
+    def test_console_platforms_do_not_trigger_below_threshold_or_when_ratio_invalid(self) -> None:
+        for platform in ("cli", "tui", "desktop"):
+            for extra_kwargs, extra_signals in (
+                ({"context_ratio": 0.79}, {}),
+                ({"context_fill_ratio": 0.0}, {}),
+                ({"context_percent": 79.9}, {}),
+                ({"context_tokens": 79_000, "max_context_tokens": 100_000}, {}),
+                ({"prompt_tokens": 50_000, "context_window": 128_000}, {}),
+                ({"context_ratio": None}, {}),
+                ({"context_ratio": True}, {}),
+                ({"context_ratio": "0.9"}, {}),
+                ({"context_ratio": float("nan")}, {}),
+                ({"context_ratio": float("inf")}, {}),
+                ({"context_ratio": -0.2}, {}),
+                ({"context_ratio": 85}, {}),
+                ({}, {"context_tokens": 100_000, "max_context_tokens": 0}),
+            ):
+                with self.subTest(platform=platform, extra_kwargs=extra_kwargs, extra_signals=extra_signals):
+                    memory_flush.reset_windows()
+                    ctx = FakeCtx()
+                    post_llm_call(
+                        ctx,
+                        session_id="sess-low",
+                        user_message="we decided to ship on Friday",
+                        platform=platform,
+                        side_question_token="tok",
+                        review_signals={**_signals(3), **extra_signals},
+                        **extra_kwargs,
+                    )
+                    self.assertEqual(ctx.calls, [])
+
+    def test_console_platforms_trigger_from_percent_and_token_count_pairs(self) -> None:
+        cases = (
+            ({"context_percent": 80}, {}),
+            ({"context_percent": 92.5}, {}),
+            ({"context_fill_ratio": 0.85}, {}),
+            ({"context_tokens": 102_400, "max_context_tokens": 128_000}, {}),
+            ({"prompt_tokens": 110_000, "context_window": 128_000}, {}),
+            ({}, {"context_tokens": 140_000, "max_context_tokens": 128_000}),
+        )
+        for idx, (extra_kwargs, extra_signals) in enumerate(cases):
+            with self.subTest(case=idx, extra_kwargs=extra_kwargs, extra_signals=extra_signals):
+                memory_flush.reset_windows()
+                ctx = FakeCtx()
+                post_llm_call(
+                    ctx,
+                    session_id=f"sess-pair-{idx}",
+                    user_message="we decided to ship on Friday",
+                    platform="tui",
+                    side_question_token="tok",
+                    review_signals={**_signals(3), **extra_signals},
+                    **extra_kwargs,
+                )
+                self.assertEqual(len(ctx.calls), 1)
+
+    def test_extract_context_ratio_edge_cases(self) -> None:
+        extract = memory_flush._extract_context_ratio
+        self.assertIsNone(extract(None, None))
+        self.assertIsNone(extract({}, {}))
+        self.assertEqual(extract({}, {"context_ratio": 0.82}), 0.82)
+        self.assertEqual(extract({"context_usage_ratio": 0.9}, {}), 0.9)
+        self.assertEqual(extract({}, {"context_fill_ratio": 1.2}), 1.2)
+        self.assertIsNone(extract({}, {"context_ratio": 85}))
+        self.assertAlmostEqual(extract({}, {"context_percent": 85}) or 0.0, 0.85)
+        self.assertIsNone(extract({}, {"context_percent": 101}))
+        self.assertAlmostEqual(
+            extract({}, {"context_tokens": 80_000, "max_context_tokens": 100_000}) or 0.0,
+            0.8,
+        )
+        self.assertEqual(
+            extract({}, {"prompt_tokens": 300_000, "context_window": 100_000}),
+            1.5,
+        )
+        self.assertIsNone(extract({}, {"prompt_tokens": -1, "context_window": 100_000}))
+        self.assertIsNone(extract({}, {"prompt_tokens": 100, "context_window": 0}))
+        self.assertIsNone(extract({"context_ratio": float("nan")}, {}))
+        self.assertIsNone(extract({"context_ratio": True}, {}))
+
     def test_off_switch_never_forks(self) -> None:
         (self.home / "config.yaml").write_text(
             "plugins:\n  entries:\n    omh:\n      settings:\n        memory_flush: off\n", encoding="utf-8"
