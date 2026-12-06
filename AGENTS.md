@@ -6,7 +6,8 @@ product boundaries, delivery grain, PR reports, commit trailers. `CLAUDE.md`
 holds the engineering manual (commands, gates, the generated-artifact map,
 pitfalls) for all of them; read it before running gates or editing generated
 output. `CONTEXT.md` is the glossary. Detail lives in
-`docs/IMPLEMENTATION-BOUNDARIES.md` and `docs/ENGINEERING-PITFALLS.md`.
+`docs/IMPLEMENTATION-BOUNDARIES.md`, `docs/ENGINEERING-PITFALLS.md`, and
+[`docs/AGENT-INVARIANTS.md`](docs/AGENT-INVARIANTS.md).
 
 ## Product Direction
 
@@ -206,8 +207,10 @@ and evidence obvious to a reviewer reading the PR without the chat history.
 
 Use the smallest check that proves the claim, then broaden when the touched
 surface is shared. Before claiming done, run the gates listed in `CLAUDE.md`
-(Build & Test) and the full suite; for a docs or contract change those include
-`uv run python -m omh.cli docs navigation --check` and
+(Build & Test) and the full suite; for multi-session CI invariants and the
+one-line pre-push contract gate, see
+[`docs/AGENT-INVARIANTS.md`](docs/AGENT-INVARIANTS.md). For a docs or contract
+change those include `uv run python -m omh.cli docs navigation --check` and
 `uv run python -m omh.cli docs claims --check --json`. For direction, docs,
 generated skill, wrapper contract, lifecycle, or runtime artifact changes, add
 or update tests that lock the public contract.
