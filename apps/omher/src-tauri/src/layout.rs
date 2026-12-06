@@ -67,7 +67,9 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
   \"sidebar\": {
     \"hidden\": false,
     \"compact\": false,
-    \"width\": 248
+    \"width\": 248,
+    \"mode\": \"classic\",
+    \"rail\": false
   },
   \"kanban\": {
     \"columns\": [\"working\", \"needs_you\", \"done\"]
@@ -86,6 +88,8 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
 - `sidebar.hidden`: boolean (default `false`).
 - `sidebar.compact`: boolean (default `false`).
 - `sidebar.width`: optional integer px, automatically clamped to `180..480`.
+- `sidebar.mode`: `\"classic\"` | `\"spaces-agents\"` (default `\"classic\"`) — `\"spaces-agents\"` organizes folders into Space badges with nested Git worktrees and agent rows.
+- `sidebar.rail`: boolean (default `false`) — enables the 36px Hyprland-style Space Rail (`1..9`).
 - `kanban.columns`: ordered non-empty subset of `[\"working\", \"needs_you\", \"done\"]`.
 - `accent`: optional 6-digit hex color matching `^#[0-9a-fA-F]{6}$`.
 
@@ -183,6 +187,14 @@ impl Default for TopBarConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SidebarMode {
+    #[default]
+    Classic,
+    SpacesAgents,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarConfig {
@@ -192,6 +204,10 @@ pub struct SidebarConfig {
     pub compact: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
+    #[serde(default)]
+    pub mode: SidebarMode,
+    #[serde(default)]
+    pub rail: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -966,6 +982,32 @@ mod tests {
         assert_eq!(too_big.sidebar.width, Some(SIDEBAR_MAX));
         let in_range = parse_config(r#"{"version":1,"sidebar":{"width":320}}"#).unwrap();
         assert_eq!(in_range.sidebar.width, Some(320));
+    }
+
+    #[test]
+    fn sidebar_mode_and_rail_are_backward_compatible_and_validated() {
+        // Legacy payload without mode/rail deserializes identically with Classic + rail: false
+        let legacy = parse_config(r#"{"version":1,"sidebar":{"hidden":false,"compact":true,"width":240}}"#).unwrap();
+        assert_eq!(legacy.sidebar.mode, SidebarMode::Classic);
+        assert!(!legacy.sidebar.rail);
+
+        // New fields parse and round-trip in kebab-case / camelCase
+        let spaces = parse_config(r#"{"version":1,"sidebar":{"mode":"spaces-agents","rail":true}}"#).unwrap();
+        assert_eq!(spaces.sidebar.mode, SidebarMode::SpacesAgents);
+        assert!(spaces.sidebar.rail);
+        let serialized = serde_json::to_string(&spaces).unwrap();
+        assert!(serialized.contains(r#""mode":"spaces-agents""#));
+        assert!(serialized.contains(r#""rail":true"#));
+        assert_eq!(parse_config(&serialized).unwrap(), spaces);
+
+        // Invalid sidebar.mode is rejected
+        assert!(parse_config(r#"{"version":1,"sidebar":{"mode":"unknown"}}"#).is_err());
+        assert!(parse_config(r#"{"version":1,"sidebar":{"mode":"spaces_agents"}}"#).is_err());
+
+        // LAYOUT_GUIDE documents both fields
+        assert!(LAYOUT_GUIDE.contains("sidebar.mode"));
+        assert!(LAYOUT_GUIDE.contains("spaces-agents"));
+        assert!(LAYOUT_GUIDE.contains("sidebar.rail"));
     }
 
     #[test]

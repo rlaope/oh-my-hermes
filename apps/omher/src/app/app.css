@@ -6,7 +6,7 @@
   grid-template-columns: var(--side-w) minmax(0, 1fr) 0px;
   grid-template-rows: minmax(0, 1fr);
   background: var(--bg);
-  transition: grid-template-columns 0.25s ease;
+  transition: grid-template-columns var(--dur-panel) var(--ease-snappy);
   overflow: hidden;
   /* clip, not just hide: the closed panel's 1px border (and, under 1100px, the panel parked off to the right) made
      .window 1px wider than the screen, and a scroll into view could shift the whole app 1px left */
@@ -14,6 +14,12 @@
 }
 .window.panel-open {
   grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w);
+}
+.window[data-space-rail="true"] {
+  grid-template-columns: 36px var(--side-w) minmax(0, 1fr) 0px;
+}
+.window[data-space-rail="true"].panel-open {
+  grid-template-columns: 36px var(--side-w) minmax(0, 1fr) var(--panel-w);
 }
 .main {
   display: flex;
@@ -122,7 +128,7 @@
    so the chat column folds to 0 inside the same grid. The chat stays mounted, hidden and inert, and is hidden only
    once the panel has covered it. No handle while maximised. */
 .window.panel-maxing {
-  transition: grid-template-columns 0.18s ease-out;
+  transition: grid-template-columns var(--dur-panel) var(--ease-snappy);
 }
 .window.panel-max .main {
   visibility: hidden;
@@ -135,9 +141,12 @@
   border-left-color: transparent;
 }
 @media (prefers-reduced-motion: reduce) {
+  .window,
+  .window .side,
   .window.panel-maxing,
   .window.panel-maxing .details,
-  .window.panel-max .main {
+  .window.panel-max .main,
+  .details {
     transition: none;
   }
 }
@@ -145,6 +154,9 @@
 @media (max-width: 1099px) {
   .window.panel-open {
     grid-template-columns: var(--side-w) minmax(0, 1fr) 0px;
+  }
+  .window[data-space-rail="true"].panel-open {
+    grid-template-columns: 36px var(--side-w) minmax(0, 1fr) 0px;
   }
   .details {
     position: absolute;
@@ -154,7 +166,7 @@
     width: var(--panel-w);
     z-index: 20;
     box-shadow: var(--pop-shadow);
-    transition: transform 0.25s ease;
+    transition: transform var(--dur-panel) var(--ease-snappy);
   }
   .window:not(.panel-open) .details {
     transform: translateX(100%);

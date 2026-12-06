@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { clampRatio, equalize, MAX_PANES, moveToEdge, neighbor, paneKey, panesOf, paneRects, parseLayout, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type Layout } from "./layout";
+import { AUTO_SPLIT_ASPECT, autoSplitDir, clampRatio, equalize, MAX_PANES, moveToEdge, neighbor, paneKey, panesOf, paneRects, parseLayout, removePane, resizePane, setRatioAt, splitLayout, stepPane, swapPanes, type Layout } from "./layout";
 
-const key = (k: Partial<{ key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...k });
+const key = (k: Partial<{ key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState: (m: string) => boolean }>) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...k });
 
 describe("a panel tab's pane layout", () => {
   it("splits a pane right or down, half each, and keeps reading order", () => {
@@ -181,5 +181,124 @@ describe("a panel tab's pane layout", () => {
       const one: Layout = { pane: 1 };
       expect(moveToEdge(one, 1, "down")).toBe(one);
     });
+  });
+
+  it("autoSplitDir picks row for wide panes and col for tall/square panes, falling back to row for invalid sizes", () => {
+    expect(AUTO_SPLIT_ASPECT).toBe(1.25);
+    expect(autoSplitDir({ w: 1250, h: 1000 })).toBe("row"); // exact aspect threshold
+    expect(autoSplitDir({ w: 1600, h: 900 })).toBe("row"); // wide
+    expect(autoSplitDir({ w: 1000, h: 1000 })).toBe("col"); // square
+    expect(autoSplitDir({ w: 1249, h: 1000 })).toBe("col"); // just under threshold
+    expect(autoSplitDir({ w: 600, h: 900 })).toBe("col"); // tall
+    // degenerate / invalid dimensions fall back safely to "row"
+    for (const bad of [{ w: 0, h: 500 }, { w: 500, h: 0 }, { w: 0, h: 0 }, { w: -100, h: 500 }, { w: 500, h: -100 }, { w: NaN, h: 500 }, { w: 500, h: Infinity }]) {
+      expect(autoSplitDir(bad)).toBe("row");
+    }
+  });
+
+  it("resizePane nudges the nearest matching-axis ancestor in the pressed direction, clamped to [0.15, 0.85]", () => {
+    const twoRow: Layout = { dir: "row", ratio: 0.5, a: { pane: 1 }, b: { pane: 2 } };
+    // right increases ratio, left decreases ratio regardless of whether target is in a or b
+    expect(resizePane(twoRow, 1, "right")).toMatchObject({ ratio: expect.closeTo(0.56) });
+    expect(resizePane(twoRow, 2, "right")).toMatchObject({ ratio: expect.closeTo(0.56) });
+    expect(resizePane(twoRow, 1, "left")).toMatchObject({ ratio: expect.closeTo(0.44) });
+    expect(resizePane(twoRow, 2, "left")).toMatchObject({ ratio: expect.closeTo(0.44) });
+    // no matching vertical ancestor -> unchanged reference
+    expect(resizePane(twoRow, 1, "up")).toBe(twoRow);
+    expect(resizePane(twoRow, 1, "down")).toBe(twoRow);
+
+    // nested: 1 | (2 / 3)
+    const nested: Layout = { dir: "row", ratio: 0.5, a: { pane: 1 }, b: { dir: "col", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } };
+    expect(resizePane(nested, 2, "down")).toMatchObject({ ratio: 0.5, b: { ratio: expect.closeTo(0.56) } });
+    expect(resizePane(nested, 3, "up")).toMatchObject({ ratio: 0.5, b: { ratio: expect.closeTo(0.44) } });
+    // horizontal resize on pane 2 walks past the inner col split to the outer row split
+    expect(resizePane(nested, 2, "right")).toMatchObject({ ratio: expect.closeTo(0.56), b: { ratio: 0.5 } });
+    expect(resizePane(nested, 1, "down")).toBe(nested);
+
+    // same-axis nesting: 1 | (2 | 3) — pane 2 adjusts the nearest (inner) row split, not the outer
+    const row3: Layout = { dir: "row", ratio: 0.4, a: { pane: 1 }, b: { dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } };
+    expect(resizePane(row3, 2, "left", 0.1)).toMatchObject({ ratio: 0.4, b: { ratio: expect.closeTo(0.4) } });
+    expect(resizePane(row3, 1, "right", 0.1)).toMatchObject({ ratio: expect.closeTo(0.5), b: { ratio: 0.5 } });
+
+    // clamping to [0.15, 0.85]
+    expect(resizePane({ dir: "row", ratio: 0.83, a: { pane: 1 }, b: { pane: 2 } }, 1, "right")).toMatchObject({ ratio: 0.85 });
+    expect(resizePane({ dir: "col", ratio: 0.17, a: { pane: 1 }, b: { pane: 2 } }, 2, "up")).toMatchObject({ ratio: 0.15 });
+    const atMax: Layout = { dir: "row", ratio: 0.85, a: { pane: 1 }, b: { pane: 2 } };
+    expect(resizePane(atMax, 1, "right")).toBe(atMax);
+
+    // missing target, lone pane, zero or non-finite delta -> unchanged
+    expect(resizePane(twoRow, 9, "right")).toBe(twoRow);
+    const lone: Layout = { pane: 1 };
+    expect(resizePane(lone, 1, "right")).toBe(lone);
+    expect(resizePane(twoRow, 1, "right", 0)).toBe(twoRow);
+    expect(resizePane(twoRow, 1, "right", Number.NaN)).toBe(twoRow);
+  });
+
+  it("reads auto-split (⌘⇧\\ / Ctrl+Shift+\\) and keyboard resize (⌘⌃arrows / Alt+Shift+arrows)", () => {
+    // macOS auto-split
+    expect(paneKey(key({ key: "|", code: "Backslash", metaKey: true, shiftKey: true }), true)).toEqual({ kind: "auto-split" });
+    expect(paneKey(key({ key: "₩", code: "Backslash", metaKey: true, shiftKey: true }), true)).toEqual({ kind: "auto-split" }); // Korean layout
+    expect(paneKey(key({ key: "\\", metaKey: true, shiftKey: true }), true)).toEqual({ kind: "auto-split" });
+    expect(paneKey(key({ key: "|", metaKey: true, shiftKey: true }), true)).toEqual({ kind: "auto-split" });
+    expect(paneKey(key({ key: "\\", code: "Backslash", metaKey: true }), true)).toBeNull(); // needs Shift
+    expect(paneKey(key({ key: "|", code: "IntlBackslash", metaKey: true, shiftKey: true }), true)).toBeNull();
+
+    // Win/Linux auto-split
+    expect(paneKey(key({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "auto-split" });
+    expect(paneKey(key({ key: "\\", ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "auto-split" });
+    expect(paneKey(key({ key: "|", code: "Backslash", ctrlKey: true, altKey: true, shiftKey: true }), false)).toBeNull();
+
+    // macOS resize: ⌘⌃←↑↓→
+    expect(paneKey(key({ key: "ArrowLeft", metaKey: true, ctrlKey: true }), true)).toEqual({ kind: "resize", dir: "left" });
+    expect(paneKey(key({ key: "ArrowRight", metaKey: true, ctrlKey: true }), true)).toEqual({ kind: "resize", dir: "right" });
+    expect(paneKey(key({ key: "ArrowUp", metaKey: true, ctrlKey: true }), true)).toEqual({ kind: "resize", dir: "up" });
+    expect(paneKey(key({ key: "ArrowDown", metaKey: true, ctrlKey: true }), true)).toEqual({ kind: "resize", dir: "down" });
+    expect(paneKey(key({ key: "ArrowRight", metaKey: true, ctrlKey: true, shiftKey: true }), true)).toBeNull();
+    expect(paneKey(key({ key: "ArrowRight", metaKey: true, ctrlKey: true, altKey: true }), true)).toBeNull();
+
+    // Win/Linux resize: Alt+Shift+←↑↓→ (skipping AltGraph)
+    expect(paneKey(key({ key: "ArrowLeft", altKey: true, shiftKey: true }), false)).toEqual({ kind: "resize", dir: "left" });
+    expect(paneKey(key({ key: "ArrowDown", altKey: true, shiftKey: true }), false)).toEqual({ kind: "resize", dir: "down" });
+    expect(paneKey(key({ key: "ArrowUp", altKey: true, shiftKey: true, ctrlKey: true }), false)).toEqual({ kind: "move", dir: "up" });
+    expect(paneKey(key({ key: "ArrowRight", altKey: true, shiftKey: true, metaKey: true }), false)).toBeNull();
+    expect(paneKey(key({ key: "ArrowRight", altKey: true, shiftKey: true, getModifierState: (m) => m === "AltGraph" }), false)).toBeNull();
+  });
+
+  it("optional Vim H/J/K/L pane focus and move keys work only when vimKeys is enabled, honor physical e.code, and skip AltGraph", () => {
+    // OFF by default and when explicitly false
+    expect(paneKey(key({ key: "h", code: "KeyH", metaKey: true, altKey: true }), true)).toBeNull();
+    expect(paneKey(key({ key: "h", code: "KeyH", metaKey: true, altKey: true }), true, { vimKeys: false })).toBeNull();
+    expect(paneKey(key({ key: "l", code: "KeyL", ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(paneKey(key({ key: "L", code: "KeyL", ctrlKey: true, altKey: true, shiftKey: true }), false, { vimKeys: false })).toBeNull();
+
+    // macOS ON: ⌘⌥H/J/K/L focus, ⌘⇧⌥H/J/K/L move
+    const macDirs = [
+      ["h", "KeyH", "left"],
+      ["j", "KeyJ", "down"],
+      ["k", "KeyK", "up"],
+      ["l", "KeyL", "right"],
+    ] as const;
+    for (const [k, code, dir] of macDirs) {
+      expect(paneKey(key({ key: k, code, metaKey: true, altKey: true }), true, { vimKeys: true })).toEqual({ kind: "focus", dir });
+      expect(paneKey(key({ key: k.toUpperCase(), code, metaKey: true, altKey: true, shiftKey: true }), true, { vimKeys: true })).toEqual({ kind: "move", dir });
+    }
+    // Korean layout / macOS Option dead-key glyph via physical e.code
+    expect(paneKey(key({ key: "ㅗ", code: "KeyH", metaKey: true, altKey: true }), true, { vimKeys: true })).toEqual({ kind: "focus", dir: "left" });
+    expect(paneKey(key({ key: "∆", code: "KeyJ", metaKey: true, altKey: true, shiftKey: true }), true, { vimKeys: true })).toEqual({ kind: "move", dir: "down" });
+    // fallback without e.code
+    expect(paneKey(key({ key: "k", metaKey: true, altKey: true }), true, { vimKeys: true })).toEqual({ kind: "focus", dir: "up" });
+
+    // Win/Linux ON: Ctrl+Alt+H/J/K/L focus, Ctrl+Alt+Shift+H/J/K/L move
+    for (const [k, code, dir] of macDirs) {
+      expect(paneKey(key({ key: k, code, ctrlKey: true, altKey: true }), false, { vimKeys: true })).toEqual({ kind: "focus", dir });
+      expect(paneKey(key({ key: k.toUpperCase(), code, ctrlKey: true, altKey: true, shiftKey: true }), false, { vimKeys: true })).toEqual({ kind: "move", dir });
+    }
+    // Korean layout on Win/Linux
+    expect(paneKey(key({ key: "ㅣ", code: "KeyL", ctrlKey: true, altKey: true }), false, { vimKeys: true })).toEqual({ kind: "focus", dir: "right" });
+    // AltGraph rejected on Win/Linux
+    const altGr = (k: string, code: string, shiftKey = false) =>
+      key({ key: k, code, ctrlKey: true, altKey: true, shiftKey, getModifierState: (m) => m === "AltGraph" });
+    expect(paneKey(altGr("h", "KeyH"), false, { vimKeys: true })).toBeNull();
+    expect(paneKey(altGr("L", "KeyL", true), false, { vimKeys: true })).toBeNull();
   });
 });

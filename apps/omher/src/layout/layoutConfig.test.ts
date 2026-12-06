@@ -58,7 +58,7 @@ describe("layoutConfig validator & normalizer", () => {
     expect(res.config.topBar.title).toBe("Live Ops");
     expect(res.config.topBar.showCpu).toBe(false);
     expect(res.config.topBar.quickLinks).toHaveLength(3);
-    expect(res.config.sidebar).toEqual({ hidden: false, compact: true, width: 260 });
+    expect(res.config.sidebar).toEqual({ hidden: false, compact: true, width: 260, mode: "classic", rail: false });
     expect(res.config.kanban.columns).toEqual(["needs_you", "working"]);
     expect(res.config.accent).toBe("#3a7fe0");
   });
@@ -67,6 +67,33 @@ describe("layoutConfig validator & normalizer", () => {
     expect(normalizeLayoutConfig({ version: 1, sidebar: { width: 80 } }).config.sidebar.width).toBe(SIDEBAR_MIN);
     expect(normalizeLayoutConfig({ version: 1, sidebar: { width: 999 } }).config.sidebar.width).toBe(SIDEBAR_MAX);
     expect(normalizeLayoutConfig({ version: 1, sidebar: { width: 248.4 } }).config.sidebar.width).toBe(248);
+  });
+
+  it("validates sidebar.mode and sidebar.rail with backward-compatible defaults", () => {
+    // Existing payloads omitting mode/rail default cleanly to classic + rail: false
+    const legacy = normalizeLayoutConfig({ version: 1, sidebar: { hidden: false, compact: false } });
+    expect(legacy.error).toBeNull();
+    expect(legacy.config.sidebar.mode).toBe("classic");
+    expect(legacy.config.sidebar.rail).toBe(false);
+
+    // Explicit spaces-agents + rail: true
+    const spaces = normalizeLayoutConfig({ version: 1, sidebar: { mode: "spaces-agents", rail: true } });
+    expect(spaces.error).toBeNull();
+    expect(spaces.config.sidebar.mode).toBe("spaces-agents");
+    expect(spaces.config.sidebar.rail).toBe(true);
+
+    // Explicit classic
+    const classic = normalizeLayoutConfig({ version: 1, sidebar: { mode: "classic", rail: false } });
+    expect(classic.error).toBeNull();
+    expect(classic.config.sidebar.mode).toBe("classic");
+    expect(classic.config.sidebar.rail).toBe(false);
+
+    // Invalid sidebar.mode rejected cleanly with safe fallback
+    for (const bad of ["unknown", "", "spaces_agents", 123, null]) {
+      const res = normalizeLayoutConfig({ version: 1, sidebar: { mode: bad } });
+      expect(res.error, String(bad)).toContain("invalid sidebar.mode");
+      expect(res.config).toEqual(DEFAULT_LAYOUT);
+    }
   });
 
   it("rejects invalid quickLink URLs and allows http/https/omher only", () => {

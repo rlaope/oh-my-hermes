@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "../terminal/layout";
-import { edgeIn, equalizeIn, getSplit, groupOf, groupSessions, leaveIn, mapHeightIn, moveIn, paneKeyIn, paneOf, parseSplits, pruneIn, ratioIn, resetSplit, serializeSplits, setMapHeight, setSplit, splitIn, zoomIn, type SplitGroup } from "./splitState";
+import { edgeIn, equalizeIn, getSplit, groupOf, groupSessions, leaveIn, mapHeightIn, moveIn, paneKeyIn, paneOf, parseSplits, pruneIn, ratioIn, resetSplit, resizeIn, serializeSplits, setMapHeight, setSplit, splitIn, stepWorkspaceSession, zoomIn, type SplitGroup } from "./splitState";
 
 const row = (a: Layout, b: Layout, ratio = 0.5): Layout => ({ dir: "row", ratio, a, b });
 const col = (a: Layout, b: Layout, ratio = 0.5): Layout => ({ dir: "col", ratio, a, b });
@@ -178,5 +178,73 @@ describe("TERMINALS splits", () => {
     expect(edgeIn(three, "s1", "left")).toBe(three);
     expect(edgeIn(three, "s9", "down")).toBe(three);
     expect(edgeIn(three, "x", "down")).toBe(three);
+  });
+
+  it("resizes a pane inside its split, un-zooming so the change is visible, and handles resize pane keys", () => {
+    const groups: SplitGroup[] = [
+      { layout: row(P(1), col(P(2), P(3), 0.5), 0.5), zoom: true, mapH: 110 },
+      { layout: row(P(7), P(8), 0.5) },
+    ];
+    const r = resizeIn(groups, "s2", "down");
+    expect(r[0]).toEqual({ layout: row(P(1), col(P(2), P(3), expect.closeTo(0.56)), 0.5), mapH: 110 });
+    expect(r[0].zoom).toBeUndefined();
+    expect(r[1]).toBe(groups[1]);
+
+    // custom delta along outer row axis
+    const r2 = resizeIn(groups, "s1", "left", 0.1);
+    expect(r2[0].layout).toMatchObject({ ratio: expect.closeTo(0.4) });
+    expect(r2[0].zoom).toBeUndefined();
+
+    // no matching axis or not in a split -> unchanged reference (zoom kept)
+    expect(resizeIn(groups, "s1", "up")).toBe(groups);
+    expect(resizeIn(groups, "s9", "right")).toBe(groups);
+    expect(resizeIn(groups, "x", "right")).toBe(groups);
+
+    // paneKeyIn resize
+    const pk = paneKeyIn(groups, "s2", { kind: "resize", dir: "right" });
+    expect(pk).toMatchObject({ focus: null, took: true });
+    expect(pk.groups[0].layout).toMatchObject({ ratio: expect.closeTo(0.56) });
+    expect(pk.groups[0].zoom).toBeUndefined();
+    // no matching axis still consumes the key inside a split, outside a split it does not
+    expect(paneKeyIn(groups, "s1", { kind: "resize", dir: "up" })).toEqual({ groups, focus: null, took: true });
+    expect(paneKeyIn(groups, "s9", { kind: "resize", dir: "right" })).toEqual({ groups, focus: null, took: false });
+  });
+
+  it("steps between workspace units: each split group counts once, skipping sibling panes already on screen", () => {
+    const groups: SplitGroup[] = [
+      { layout: row(P(1), P(2)) },
+      { layout: col(P(5), P(4)) },
+    ];
+    const order = ["s1", "s2", "s3", "s4", "s5", "s6"];
+    // units: [group{s1,s2}, s3, group{s4,s5}, s6]
+    // from either pane of {s1,s2}, +1 skips sibling to s3 and -1 wraps to s6
+    expect(stepWorkspaceSession(order, groups, "s1", 1)).toBe("s3");
+    expect(stepWorkspaceSession(order, groups, "s2", 1)).toBe("s3");
+    expect(stepWorkspaceSession(order, groups, "s2", -1)).toBe("s6");
+    // from s3, +1 lands on first member in orderedIds of {s4,s5} (s4, even though layout has P(5) first)
+    expect(stepWorkspaceSession(order, groups, "s3", 1)).toBe("s4");
+    expect(stepWorkspaceSession(order, groups, "s3", -1)).toBe("s1");
+    // from s5 (second member of {s4,s5}), +1 goes to s6 and -1 goes to s3
+    expect(stepWorkspaceSession(order, groups, "s5", 1)).toBe("s6");
+    expect(stepWorkspaceSession(order, groups, "s5", -1)).toBe("s3");
+    // wrap from s6 back to first group
+    expect(stepWorkspaceSession(order, groups, "s6", 1)).toBe("s1");
+
+    // non-adjacent members of a split group: unit sits at the position of its first member in orderedIds
+    const interleaved = ["s1", "s3", "s2", "s6"];
+    // units: [group{s1,s2}, s3, s6]
+    expect(stepWorkspaceSession(interleaved, [{ layout: row(P(1), P(2)) }], "s2", 1)).toBe("s3");
+    expect(stepWorkspaceSession(interleaved, [{ layout: row(P(1), P(2)) }], "s3", 1)).toBe("s6");
+    expect(stepWorkspaceSession(interleaved, [{ layout: row(P(1), P(2)) }], "s6", 1)).toBe("s1");
+
+    // single workspace unit (all sessions in one split): stays on current pane
+    expect(stepWorkspaceSession(["s1", "s2"], [{ layout: row(P(1), P(2)) }], "s2", 1)).toBe("s2");
+    expect(stepWorkspaceSession(["s1", "s2"], [{ layout: row(P(1), P(2)) }], "s2", -1)).toBe("s2");
+
+    // none open or gone: +1 picks first unit, -1 picks last unit; empty list is null
+    expect(stepWorkspaceSession(order, groups, null, 1)).toBe("s1");
+    expect(stepWorkspaceSession(order, groups, null, -1)).toBe("s6");
+    expect(stepWorkspaceSession(order, groups, "gone", 1)).toBe("s1");
+    expect(stepWorkspaceSession([], groups, null, 1)).toBeNull();
   });
 });

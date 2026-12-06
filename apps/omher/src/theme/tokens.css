@@ -88,6 +88,21 @@
   --src-telegram: #2aabee;
   --src-cron: var(--quiet);
 
+  /* space badge tones: cool, muted palette avoiding yellow/amber (reserved for Needs you / Blocked) */
+  --sp-0: #a6aebc;
+  --sp-1: #a99df0;
+  --sp-2: #6dc8c4;
+  --sp-3: #86cb9f;
+  --sp-4: #82b4f2;
+  --sp-5: #e092ac;
+
+  /* motion (Hyprland-inspired snappy deceleration) */
+  --ease-snappy: cubic-bezier(0.05, 0.9, 0.1, 1);
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --dur-focus: 140ms;
+  --dur-pane: 160ms;
+  --dur-panel: 180ms;
+
   /* text size (Settings > Appearance): messages and the composer only */
   --fs-msg: 13px;
   --lh-msg: 1.55;
@@ -181,6 +196,14 @@
   --ansi-15: #2c2630;
 
   --src-slack: #d08a1e;
+
+  /* space badge tones: deeper shades keeping 4.5:1+ on light side/bg surfaces */
+  --sp-0: #4b5563;
+  --sp-1: #5849b8;
+  --sp-2: #0f6664;
+  --sp-3: #1d673f;
+  --sp-4: #1e5ba8;
+  --sp-5: #9e315b;
 
   --shadow: 0 30px 80px rgba(40, 20, 40, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --pop-shadow: 0 12px 32px rgba(40, 20, 40, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.05);

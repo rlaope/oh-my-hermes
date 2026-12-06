@@ -192,6 +192,199 @@ export function folderSummary(statuses: readonly ("busy" | "news" | "bell" | "ok
   return { count: statuses.length, busy: statuses.includes("busy"), needs: statuses.includes("bell"), news: statuses.includes("news"), failed: statuses.includes("err") };
 }
 
+// ---- pure Space badge & Git worktree grouping -------------------------------------------------------------------
+
+function firstGrapheme(s: string): string {
+  if (!s) return "";
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    for (const part of seg.segment(s)) return part.segment;
+  }
+  return Array.from(s)[0] ?? "";
+}
+
+function leafName(cwd: string): string {
+  const p = pathSpelling(cwd).normalize("NFC");
+  if (!p) return "";
+  if (p === "/" || p === "~") return p;
+  if (/^[A-Za-z]:\\$/.test(p)) return p[0].toUpperCase();
+  const win = p.startsWith("\\\\") || /^[A-Za-z]:\\/.test(p);
+  const parts = p.split(win ? "\\" : "/").filter(Boolean);
+  return parts[parts.length - 1] ?? p;
+}
+
+function hashTone(key: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) % 6;
+}
+
+/** Clean 1–2 character Space badge initials and deterministic neutral/cool tone index (`0..5`, never warning amber)
+ *  derived purely from `cwd`. */
+export function spaceBadge(cwd: string): { initials: string; tone: number } {
+  const tone = hashTone(pathKey(cwd));
+  const raw = leafName(cwd).trim();
+  if (!raw) return { initials: "?", tone };
+  if (raw === "/" || raw === "~") return { initials: raw, tone };
+
+  const stripped = raw.replace(/^\.+/, "");
+  const name = stripped || raw;
+
+  const lead = firstGrapheme(name);
+  if (!/^[\x00-\x7F]+$/.test(lead)) {
+    return { initials: lead.toLocaleUpperCase(), tone };
+  }
+
+  const words = name
+    .split(/[-_.\s]+/)
+    .map((w) => w.replace(/^[^A-Za-z0-9]+/, ""))
+    .filter(Boolean);
+
+  if (words.length >= 2) {
+    const a = firstGrapheme(words[0]);
+    const b = firstGrapheme(words[words.length - 1]);
+    if (/^[A-Za-z0-9]$/.test(a) && /^[A-Za-z0-9]$/.test(b)) {
+      return { initials: (a + b).toUpperCase(), tone };
+    }
+    if (!/^[\x00-\x7F]+$/.test(a)) {
+      return { initials: a.toLocaleUpperCase(), tone };
+    }
+  }
+
+  if (words.length >= 1) {
+    const first = words[0];
+    const g0 = firstGrapheme(first);
+    if (!/^[\x00-\x7F]+$/.test(g0)) {
+      return { initials: g0.toLocaleUpperCase(), tone };
+    }
+    const alnum = first.replace(/[^A-Za-z0-9]/g, "");
+    if (alnum.length > 0) {
+      return { initials: alnum.slice(0, 2).toUpperCase(), tone };
+    }
+  }
+
+  return { initials: lead.toUpperCase(), tone };
+}
+
+interface ParsedWorktree {
+  parentName: string;
+  worktreeLabel: string;
+  parentPath: string;
+}
+
+function splitPathParts(cwd: string): { prefix: string; sep: "/" | "\\"; segments: string[] } | null {
+  if (!cwd || isTildePath(cwd)) return null;
+  const p = pathSpelling(cwd);
+  if (!p) return null;
+  if (p.startsWith("\\\\")) {
+    const parts = p.slice(2).split("\\").filter(Boolean);
+    if (parts.length < 3) return null;
+    return { prefix: `\\\\${parts[0]}\\${parts[1]}`, sep: "\\", segments: parts.slice(2) };
+  }
+  if (/^[A-Za-z]:\\/.test(p)) {
+    const rest = p.slice(3);
+    if (!rest) return null;
+    return { prefix: p.slice(0, 3), sep: "\\", segments: rest.split("\\").filter(Boolean) };
+  }
+  if (p === "/") return null;
+  if (p.startsWith("/")) {
+    return { prefix: "/", sep: "/", segments: p.slice(1).split("/").filter(Boolean) };
+  }
+  return { prefix: "", sep: "/", segments: p.split("/").filter(Boolean) };
+}
+
+function joinPathParts(prefix: string, sep: "/" | "\\", segments: readonly string[]): string {
+  const tail = segments.join(sep);
+  if (!prefix) return tail;
+  if (prefix === "/" || prefix.endsWith("\\")) return `${prefix}${tail}`;
+  return tail ? `${prefix}${sep}${tail}` : prefix;
+}
+
+function parseWorktreePath(cwd: string): ParsedWorktree | null {
+  const parts = splitPathParts(cwd);
+  if (!parts || parts.segments.length < 2) return null;
+  const { prefix, sep, segments } = parts;
+
+  for (let i = 0; i < segments.length - 1; i++) {
+    const seg = segments[i];
+    if (seg === ".worktrees" || seg === ".git-worktrees") {
+      if (i === 0) continue;
+      const parentName = segments[i - 1];
+      const worktreeLabel = segments.slice(i + 1).join("/");
+      if (!parentName || !worktreeLabel) continue;
+      const parentPath = joinPathParts(prefix, sep, segments.slice(0, i));
+      return { parentName, worktreeLabel, parentPath };
+    }
+    for (const suffix of ["-worktrees", "-wt"] as const) {
+      if (seg.endsWith(suffix) && seg.length > suffix.length) {
+        const parentName = seg.slice(0, -suffix.length);
+        const worktreeLabel = segments.slice(i + 1).join("/");
+        if (!parentName || !worktreeLabel) continue;
+        const parentPath = joinPathParts(prefix, sep, [...segments.slice(0, i), parentName]);
+        return { parentName, worktreeLabel, parentPath };
+      }
+    }
+  }
+  return null;
+}
+
+/** Pure path-based detection for common Git worktree conventions (`<parent>-worktrees/<rest>`, `<parent>-wt/<rest>`,
+ *  `<parent>/.worktrees/<rest>`, `<parent>/.git-worktrees/<rest>`). Zero filesystem I/O, cross-platform `/` and `\`. */
+export function worktreeParentName(cwd: string): { parentName: string; worktreeLabel: string } | null {
+  const parsed = parseWorktreePath(cwd);
+  return parsed ? { parentName: parsed.parentName, worktreeLabel: parsed.worktreeLabel } : null;
+}
+
+export interface SpaceGroup<T> {
+  cwd: string;
+  rows: T[];
+  worktrees: { cwd: string; label: string; rows: T[] }[];
+}
+
+/** Group flat folder groups into top-level Spaces with nested Git worktrees.
+ *  Nests a worktree group under its matching parent Space (by normalized `pathKey`) when that parent exists in
+ *  `groups`. Never creates a phantom parent folder: unmatched worktrees stay standalone top-level Spaces in
+ *  their original caller order, and no row is ever dropped. */
+export function groupSpaces<T>(groups: readonly { cwd: string; rows: T[] }[]): SpaceGroup<T>[] {
+  const items = groups.map((g) => ({
+    key: pathKey(g.cwd),
+    space: { cwd: g.cwd, rows: g.rows, worktrees: [] } as SpaceGroup<T>,
+    wt: parseWorktreePath(g.cwd),
+  }));
+
+  const byKey = new Map<string, (typeof items)[number]>();
+  for (const item of items) {
+    if (!byKey.has(item.key)) byKey.set(item.key, item);
+  }
+
+  const parentOf = new Map<(typeof items)[number], (typeof items)[number]>();
+  for (const item of items) {
+    if (!item.wt) continue;
+    const parentKey = pathKey(item.wt.parentPath);
+    if (parentKey === item.key) continue;
+    const parent = byKey.get(parentKey);
+    if (parent) parentOf.set(item, parent);
+  }
+
+  const topLevel: SpaceGroup<T>[] = [];
+  for (const item of items) {
+    const parent = parentOf.get(item);
+    if (parent && !parentOf.has(parent) && item.wt) {
+      parent.space.worktrees.push({
+        cwd: item.space.cwd,
+        label: item.wt.worktreeLabel,
+        rows: item.space.rows,
+      });
+    } else {
+      topLevel.push(item.space);
+    }
+  }
+  return topLevel;
+}
+
 // ---- the store --------------------------------------------------------------------------------------------------
 
 let prefs: FolderPrefs = EMPTY;

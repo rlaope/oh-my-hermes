@@ -123,6 +123,12 @@ export interface TermSettings {
   /** Opt-in local persistent PTY daemon (`~/.omher/agent-cli.json`, mode 0600;
    *  `omher daemon/attach/kill` over `~/.omher/daemon.sock`). Off by default. */
   agentCli: boolean;
+  /** When on, ⌘T / quick-new-shell auto-tiles into the open terminal split along the wider axis (up to MAX_PANES). Off by default. */
+  autoTileSplit: boolean;
+  /** Enables Vim H/J/K/L pane focus and move keys alongside arrows. Off by default. */
+  vimPaneKeys: boolean;
+  /** Draws a subtle 1.5px active focus accent border and 140ms pulse on the focused split pane. On by default. */
+  focusBorder: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -229,6 +235,9 @@ export const TERM_DEFAULTS: TermSettings = {
   overlapWarn: true,
   claudeHooks: false,
   agentCli: false,
+  autoTileSplit: false,
+  vimPaneKeys: false,
+  focusBorder: true,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -310,6 +319,9 @@ export function parseTermSettings(raw: unknown): TermSettings {
     overlapWarn: bool(o.overlapWarn, d.overlapWarn),
     claudeHooks: bool(o.claudeHooks, d.claudeHooks),
     agentCli: bool(o.agentCli, d.agentCli),
+    autoTileSplit: bool(o.autoTileSplit, d.autoTileSplit),
+    vimPaneKeys: bool(o.vimPaneKeys, d.vimPaneKeys),
+    focusBorder: bool(o.focusBorder, d.focusBorder),
   };
 }
 

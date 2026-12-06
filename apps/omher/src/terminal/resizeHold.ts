@@ -28,6 +28,9 @@ export interface ResizeHold {
    *  a move with no button down, or the window losing focus, or when the function returned is called. Ending it twice
    *  is ending it once. */
   begin(): () => void;
+  /** A programmatic transition hold (e.g. a FLIP layout animation): held until the returned disposer is called
+   *  (idempotent), with no pointer/blur listeners so stray mouse movement never drops it prematurely. */
+  hold(): () => void;
 }
 
 type Win = Pick<Window, "addEventListener" | "removeEventListener">;
@@ -70,12 +73,23 @@ export function createResizeHold(win: Win | undefined): ResizeHold {
       win?.addEventListener("blur", end);
       return end;
     },
+    hold() {
+      open++;
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        open--;
+        if (open === 0) releaseAll();
+      };
+    },
   };
 }
 
 /** The page's one hold: every resizer begins its drags on it, every terminal's size waits on it. */
 export const resizeHold = createResizeHold(typeof window === "undefined" ? undefined : window);
 export const beginResizeDrag = (): (() => void) => resizeHold.begin();
+export const beginTransitionHold = (): (() => void) => resizeHold.hold();
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown;
