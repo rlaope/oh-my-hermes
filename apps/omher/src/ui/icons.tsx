@@ -55,25 +55,22 @@ export const PanelIcon = ({ size = 15 }: { size?: number }) => (
 export const ExpandIcon = ({ size = 14 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...s} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" /></svg>
 );
-/** Editorial line-art open book (codex): OMH memory recall indicator. */
+/** Star Codex (closed mythic line-art book with 4-point star emblem): OMH memory recall indicator. */
 export const OmhBookIcon = ({ size = 13, className }: { size?: number; className?: string }) => (
   <svg
     width={size}
     height={size}
     viewBox="0 0 24 24"
     {...s}
-    strokeWidth="1.65"
+    strokeWidth="1.55"
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
     aria-hidden="true"
   >
-    <path d="M12 7.2V19.2" />
-    <path d="M12 7.2C10.25 5.6 7.5 4.85 4.25 5.05A1.5 1.5 0 0 0 2.75 6.55V16.65A1.5 1.5 0 0 0 4.25 18.15C7.45 17.95 10.15 18.25 12 19.2" />
-    <path d="M12 7.2C13.75 5.6 16.5 4.85 19.75 5.05A1.5 1.5 0 0 1 21.25 6.55V16.65A1.5 1.5 0 0 1 19.75 18.15C16.55 17.95 13.85 18.25 12 19.2" />
-    <path d="M5.9 9.35C7.15 9.25 8.4 9.45 9.45 9.95" strokeWidth="1.35" />
-    <path d="M5.9 13.05C7.15 12.95 8.4 13.15 9.45 13.65" strokeWidth="1.35" />
-    <path d="M18.1 9.35C16.85 9.25 15.6 9.45 14.55 9.95" strokeWidth="1.35" />
-    <path d="M18.1 13.05C16.85 12.95 15.6 13.15 14.55 13.65" strokeWidth="1.35" />
+    <path d="M5 19.2V5.3A2.3 2.3 0 0 1 7.3 3H18.5a1 1 0 0 1 1 1v13H7.2A2.2 2.2 0 0 0 5 19.2Z" />
+    <path d="M5 19.2A2.2 2.2 0 0 0 7.2 21.3H19.5V17" />
+    <path d="M8.2 3v14" />
+    <path d="M13.8 7.3l.75 2.05 2.05.75-2.05.75-.75 2.05-.75-2.05-2.05-.75 2.05-.75Z" />
   </svg>
 );

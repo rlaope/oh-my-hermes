@@ -30,6 +30,7 @@ import { Toggle } from "../pages/kit";
 import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { AgentsPage } from "./agents/AgentsPage";
 import { ComputerPage } from "./computer/ComputerPage";
+import { MemoryPage } from "./memory/MemoryPage";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { BotSections } from "./BotSections";
 import { BackupModel } from "./BackupModel";
@@ -50,6 +51,7 @@ const APP_PAGES: { id: string; label: Key }[] = [
   { id: "terminal", label: "set.terminal" },
   { id: "agents", label: "set.agents" },
   { id: "providers", label: "set.providers" },
+  { id: "memory", label: "set.memory" },
   { id: "computer", label: "set.computer" },
 ];
 
@@ -252,6 +254,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
           <AccountsPage />
         ) : current === "bots" ? (
           <BotsPage />
+        ) : current === "memory" ? (
+          <MemoryPage />
         ) : current === "terminal" ? (
           <TerminalPage />
         ) : current === "agents" ? (
