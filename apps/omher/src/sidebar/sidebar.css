@@ -318,6 +318,9 @@
   height: 17px;
   line-height: 17px;
 }
+.bot-p .omh-recall-status {
+  height: 17px;
+}
 /* the typing dots end the preview text (not the row): the live preview only takes the width it needs */
 .bot-p.live {
   flex: 0 1 auto;

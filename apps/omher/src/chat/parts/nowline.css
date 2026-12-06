@@ -44,6 +44,9 @@
 .now-t code {
   font-size: 11px;
 }
+.now-t .omh-recall-status {
+  height: 28px;
+}
 .now-el {
   flex: none;
   color: var(--muted);

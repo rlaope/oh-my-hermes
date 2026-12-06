@@ -2015,6 +2015,18 @@ def streamed_tokens(text: str) -> float:
     return (len(text) - wide) / CHARS_PER_TOKEN + wide
 
 
+OMH_RECALL_GLYPH = "◫"
+_OMH_RECALL_STATUS_RE = re.compile(
+    r"^(?:(?:<a?:[A-Za-z0-9_]+:\d+>|:[A-Za-z0-9_+-]+:|[^\sA-Za-z0-9]{1,8})\s+)?(OMH\s+[—–-]\s+recalled\b.*)$"
+)
+
+
+def omh_recall_status_text(text: str) -> str | None:
+    """Return ``'OMH — recalled …'`` when `text` is an OMH recall status line, else None."""
+    match = _OMH_RECALL_STATUS_RE.match(text.strip())
+    return match.group(1) if match else None
+
+
 def working_verb(text: str) -> str:
     """Hermes' activity text as the working row's verb, its first letter capitalised; "" when no words are left.
 
@@ -12013,11 +12025,13 @@ class App(ModesMixin, AgentViewMixin):
             lines.append(truncate_line(row, cols))
         elif self._busy():
             # The verb slot keeps Hermes' spinner verb (the last one this turn while a status says more); a status it
-            # reports (`🧠 OMH — recalled 4 memories`) goes after the facts, dim, and is the first to give way.
+            # reports (`◫ OMH — recalled 4 memories`) goes after the facts, dim, and is the first to give way.
             spun = working_verb(self.transcript.activity) if spinner_shaped(self.transcript.activity) else ""
             self.spinner_verb = spun or self.spinner_verb
             verb = self.spinner_verb or WORKING_VERB
-            said = working_verb(self.transcript.status) or ("" if spun else working_verb(self.transcript.activity))
+            raw_status = self.transcript.status if self.transcript.status.strip() else ("" if spun else self.transcript.activity)
+            recall_text = omh_recall_status_text(raw_status)
+            said = recall_text or working_verb(self.transcript.status) or ("" if spun else working_verb(self.transcript.activity))
             text = f"{verb}…"
             if self.transcript.moa:
                 text = f"{text} · {self.transcript.moa}"
@@ -12033,7 +12047,16 @@ class App(ModesMixin, AgentViewMixin):
             # A narrow row drops whole facts, the effort first (the info line says it where it has room), then the
             # tokens, the time, and the interrupt last; only a verb too long for the row alone is cut at the edge.
             row: Line = lead
-            status = (Span(f" · {said}", self.theme.faint),) if said else ()
+            if recall_text:
+                status: Line = (
+                    Span(" · ", self.theme.faint),
+                    Span(OMH_RECALL_GLYPH, self.theme.accent),
+                    Span(f" {recall_text}", self.theme.faint),
+                )
+            elif said:
+                status = (Span(f" · {said}", self.theme.faint),)
+            else:
+                status = ()
             silent = now - max(self.inbound_at, self.busy_since or now)
             if silent >= GATEWAY_SILENCE_SECONDS and not self.transcript.tool_running():  # in place of the status
                 status = (Span(f" · {GATEWAY_SILENCE.format(seconds=int(silent))}", self.theme.warn),)

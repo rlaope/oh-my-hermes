@@ -75,6 +75,7 @@ from omh.plugin_bundle.omh.memory_dreaming import (
 from omh.plugin_bundle.omh.memory_eviction import build_eviction_plan, eviction_plan_summary
 from omh.plugin_bundle.omh.memory_provider import (
     CONSOLIDATION_RENDER_BUDGET_CHARS,
+    DEFAULT_RECALL_GLYPH,
     PROVIDER_LABEL,
     PROVIDER_NAME,
     OmhMemoryProvider,
@@ -3083,8 +3084,24 @@ class RecallIndicatorTests(unittest.TestCase):
 
     def test_the_status_matches_the_hermes_contract_field_for_field(self) -> None:
         status = RecallStatus(provider_label="OMH", count=2)
-        self.assertEqual((status.provider_label, status.count, status.glyph), ("OMH", 2, "🧠"))
+        self.assertEqual((status.provider_label, status.count, status.glyph), ("OMH", 2, DEFAULT_RECALL_GLYPH))
+        self.assertEqual(DEFAULT_RECALL_GLYPH, "◫")
         self.assertEqual(PROVIDER_LABEL, "OMH")
+
+    def test_recall_status_passes_configured_glyph_explicitly(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hermes = root / ".hermes"
+            hermes.mkdir(parents=True)
+            (hermes / "config.yaml").write_text(
+                "plugins:\n  entries:\n    omh:\n      settings:\n        recall_glyph_cli: '◈'\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes.")))
+            provider = self._provider(root)
+            provider.prefetch("hello")
+            self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph="◈"))
 
     def test_nothing_served_means_no_indicator(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -319,15 +319,20 @@ class WorkingRowTests(unittest.TestCase):
         app, clock = self.busy()
         app.effort = "high"
         app.transcript.activity = "(⌐■_■) pondering..."
-        app.transcript.status = "🧠 OMH — recalled 4 memories"
+        app.transcript.status = "◫ OMH — recalled 4 memories"
         clock.now += 1086
         app.inbound_at = clock.now  # the status just came from the gateway: no silence to name
         rows = working_rows(app, 140)
         self.assertEqual(rows[0][2:], "Pondering… (18m 6s · thinking with high effort · esc to interrupt) · "
-                                      "OMH — recalled 4 memories")
-        app.transcript.activity = "🧠 OMH — recalled 4 memories"  # the same words on the activity channel
+                                      "◫ OMH — recalled 4 memories")
+        # The book glyph renders in the theme's accent style, never dropped or shown as 🧠.
+        book_spans = [span for span in app._tail(140)[-2] if span.text == "◫"]
+        self.assertEqual(len(book_spans), 1)
+        self.assertEqual(book_spans[0].style, THEME.accent)
+        app.transcript.activity = "🧠 OMH — recalled 4 memories"  # legacy glyph on the activity channel
         app.transcript.status = ""
-        self.assertTrue(working_rows(app, 140)[0][2:].startswith("Pondering… (18m 6s"))  # the verb holds
+        self.assertEqual(working_rows(app, 140)[0][2:], "Pondering… (18m 6s · thinking with high effort · esc to interrupt) · "
+                                                        "◫ OMH — recalled 4 memories")  # the verb holds and normalizes to ◫
         self.assertEqual(working_rows(app, 60)[0][2:], "Pondering… (18m 6s · esc to interrupt)")  # status goes first
 
     def test_a_stall_notice_keeps_its_cause_and_how_long_on_the_row(self) -> None:
