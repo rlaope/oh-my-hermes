@@ -137,7 +137,7 @@
 
         <section class="docs-section" id="models">
           <h2>No model or provider API calls of its own</h2>
-          <p>omher makes no LLM call itself, calls no provider's API and holds no API key. Every model call is made by Hermes. Its one HTTP use is voice: Hermes' own transcribe and speak routes on the bot's own gateway, over loopback, which use the provider Hermes' config names.</p>
+          <p>omher makes no LLM call itself and holds no model-provider API key. Every model call is made by Hermes. Voice uses Hermes' transcribe and speak routes on the bot's gateway, with the provider named in Hermes' configuration. Other network paths are documented separately: GitHub Releases for app updates and downloads, opt-in SSH for remote bots, and GitHub/GitLab features using their configured credentials.</p>
         </section>
 
         <section class="docs-section" id="writes">
