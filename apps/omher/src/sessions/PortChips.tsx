@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
+import { openPreview } from "../preview/state";
 import { getHost } from "./host";
 import { getSessions } from "./sessions";
 import { onTermSettings, readTermSettings } from "./term/settings";
@@ -56,9 +57,13 @@ export function portsWidth(ports: readonly TermPort[]): number {
   return [...shown.map((p) => chip(`:${p.port}`, p.wide)), ...(more ? [chip(`+${more}`)] : [])].reduce((a, w) => a + w + 2, 6);
 }
 
-/** Open port `p` of this computer in the system browser: `http://localhost:<port>` and nothing else (rule 22's link
- *  opener). */
+/** Open port `p` of this computer: when opt-in `term.preview` is enabled, opens the built-in split preview inside
+ *  omher; otherwise (default OFF) opens `http://localhost:<port>` in the system browser (rule 22's link opener). */
 const openPort = (p: TermPort) => {
+  if (readTermSettings().preview) {
+    openPreview(p.port, p.name);
+    return;
+  }
   void openExternal(portUrl(p.port));
 };
 

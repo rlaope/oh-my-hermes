@@ -1657,6 +1657,13 @@ impl Sessions {
         Some((l.master.as_raw_fd()?, l.master.process_group_leader()))
     }
 
+    /// Latest osc7501 status event reported by the program running in session `id`.
+    pub fn osc7501_state(&self, id: u32) -> Option<crate::osc7501::Osc7501Event> {
+        let out = self.live.lock().unwrap().get(&id)?.out.clone();
+        let st = out.osc_state.lock().unwrap().clone();
+        st
+    }
+
     /// Bytes session `id`'s page was handed and has not acknowledged.
     #[cfg(all(test, unix))]
     pub(crate) fn unacked(&self, id: u32) -> Option<u64> {
@@ -1821,6 +1828,7 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
             let out = out.clone();
             move || {
                 let mut buf = [0u8; 16 * 1024];
+                let mut osc = crate::osc7501::Scanner::new();
                 // Once the session is closed, what is left is read and dropped instead of handed on: closing a
                 // pseudo-terminal can wait until its output has been read (ConPTY, documented for ClosePseudoConsole).
                 let mut forward = true;
@@ -1834,6 +1842,10 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                         if let Some(t) = resume.as_mut() {
                             t.feed(&back);
                         }
+                        osc.feed(&back, &mut |ev| {
+                            let mut st = out.osc_state.lock().unwrap();
+                            *st = if ev.clear { None } else { Some(ev) };
+                        });
                         forward = forward && out.pipe.push(&back);
                     }
                     forward = forward && out.flow.may_read();
@@ -1859,6 +1871,10 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                             if let Some(t) = resume.as_mut() {
                                 t.feed(&buf[..n]);
                             }
+                            osc.feed(&buf[..n], &mut |ev| {
+                                let mut st = out.osc_state.lock().unwrap();
+                                *st = if ev.clear { None } else { Some(ev) };
+                            });
                             forward = forward && out.pipe.push(&buf[..n]);
                         }
                     }
@@ -1890,11 +1906,19 @@ struct Out {
     io: AtomicU64,
     /// Restart to update with terminals kept (rule 69): what the reader holds for the keeper instead of handing on.
     hold: Hold,
+    /// Latest osc7501 status event observed in this session's PTY output stream.
+    osc_state: Mutex<Option<crate::osc7501::Osc7501Event>>,
 }
 
 impl Out {
     fn new(marks: (u64, u64)) -> Arc<Out> {
-        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0), hold: Hold::default() })
+        Arc::new(Out {
+            pipe: Pipe::new(COALESCE_BYTES),
+            flow: Flow::new(marks),
+            io: AtomicU64::new(0),
+            hold: Hold::default(),
+            osc_state: Mutex::new(None),
+        })
     }
 
     /// Everything handed on so far is drawn: nothing waits to go to the page and the page acknowledged it all.

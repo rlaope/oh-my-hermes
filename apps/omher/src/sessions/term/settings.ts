@@ -106,6 +106,9 @@ export interface TermSettings {
   /** A TERMINALS row shows the TCP ports its programs listen on (termPorts.ts, rule 61). Off: the shell's listing tool
    *  is never run. */
   ports: boolean;
+  /** Opt-in built-in localhost preview & Design Mode element picker (src/preview/). Off by default: clicking a port
+   *  chip opens the external OS browser and no preview pane or proxy runs. */
+  preview: boolean;
   /** Each TERMINALS folder header shows its repository's branch, changed files and ahead/behind (folderGit.ts,
    *  BOUNDARY rule 62). Off: nothing is looked at or read; the header keeps the branch from `.git/HEAD`. On by default. */
   folderGit: boolean;
@@ -117,6 +120,9 @@ export interface TermSettings {
    *  hooks key and no hook record is read. Off by default: that Claude Code adds these hooks beside the person's own is
    *  from its documentation, not observed in a session (review S4). */
   claudeHooks: boolean;
+  /** Opt-in bidirectional agent CLI control and local persistent PTY daemon (`~/.omher/agent-cli.json`, mode 0600;
+   *  `omher run/wait/read/send/attach` over `~/.omher/daemon.sock`). Off by default. */
+  agentCli: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -218,9 +224,11 @@ export const TERM_DEFAULTS: TermSettings = {
   edits: { dark: null, light: null },
   agentAsks: true,
   ports: true,
+  preview: false,
   folderGit: true,
   overlapWarn: true,
   claudeHooks: false,
+  agentCli: false,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -297,9 +305,11 @@ export function parseTermSettings(raw: unknown): TermSettings {
     })(),
     agentAsks: bool(o.agentAsks, d.agentAsks),
     ports: bool(o.ports, d.ports),
+    preview: bool(o.preview, d.preview),
     folderGit: bool(o.folderGit, d.folderGit),
     overlapWarn: bool(o.overlapWarn, d.overlapWarn),
     claudeHooks: bool(o.claudeHooks, d.claudeHooks),
+    agentCli: bool(o.agentCli, d.agentCli),
   };
 }
 

@@ -11,6 +11,7 @@ mod claude_usage;
 mod cli;
 mod cpu;
 mod custom_agents;
+mod daemon;
 mod disk;
 mod dsh_chat;
 mod fg;
@@ -23,10 +24,13 @@ mod gh_me;
 mod git_branch;
 mod hermes_auth;
 mod keep;
+mod layout;
+mod osc7501;
 mod past_chats;
 mod peers;
 mod ports;
 mod power;
+mod preview;
 mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
@@ -1257,7 +1261,72 @@ async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Re
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        Ok(agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home)))
+        let mut out = agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home));
+        for f in &mut out {
+            agent_state::apply_osc7501(f, sessions.osc7501_state(f.pty));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Local persistent PTY daemon status (`~/.omher/daemon.sock`, opt-in state, session count).
+#[tauri::command]
+async fn daemon_status() -> Result<daemon::DaemonStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(daemon::status(&user_home()?, None)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// List surviving sessions held by the local persistent PTY daemon (empty if the daemon is not running).
+#[tauri::command]
+async fn daemon_list() -> Result<Vec<daemon::DaemonSessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let sock = daemon::default_socket_path(&user_home()?);
+        Ok(daemon::list(&sock).unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ensure the local persistent PTY daemon is running (detached) and return its status.
+/// Refuses unless opt-in is enabled in `~/.omher/agent-cli.json`.
+#[tauri::command]
+async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        if !daemon::is_agent_cli_enabled_in_file(&home) {
+            return Err("agent CLI control is disabled (opt-in off)".into());
+        }
+        let sock = daemon::default_socket_path(&home);
+        daemon::ensure_running(&sock, Some(&home))?;
+        Ok(daemon::status(&home, Some(&sock)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Read the opt-in state of bidirectional agent CLI control (`~/.omher/agent-cli.json`, default OFF).
+#[tauri::command]
+async fn get_agent_cli_enabled() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(daemon::is_agent_cli_enabled_in_file(&user_home()?)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Write the opt-in toggle (`~/.omher/agent-cli.json`, mode 0600) from Settings › Terminal.
+/// When disabled, also shuts down any running local daemon (best-effort).
+#[tauri::command]
+async fn set_agent_cli_enabled(enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        let res = daemon::set_agent_cli_enabled(&home, enabled)?;
+        if !enabled {
+            let sock = daemon::default_socket_path(&home);
+            let _ = daemon::shutdown(&sock);
+        }
+        Ok(res)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1667,8 +1736,15 @@ pub fn run() {
             session_open_terminal,
             conversation_state,
             agent_state,
+            daemon_status,
+            daemon_list,
+            daemon_ensure,
+            get_agent_cli_enabled,
+            set_agent_cli_enabled,
             term_ports,
             term_port_stop,
+            preview::preview_proxy_start,
+            preview::preview_proxy_stop,
             codex_conversation,
             claude_conversation,
             agy_conversation,
@@ -1717,7 +1793,11 @@ pub fn run() {
             report::report_system,
             updates::update_failed,
             session_end::session_end_state,
-            session_end::session_end_saved
+            session_end::session_end_saved,
+            layout::layout_read,
+            layout::layout_write,
+            layout::layout_reset,
+            layout::layout_write_guide
         ])
         .setup(|app| {
             // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
@@ -1766,11 +1846,18 @@ pub fn run() {
                 }
             }
             app.manage(Arc::new(tasks::Tasks::default()));
+            let bridge_for_preview = Arc::clone(&bridge);
+            let remote_for_preview = Arc::clone(&remote);
+            app.manage(Arc::new(preview::PreviewProxies::with_forbidden_check(move |port| {
+                bridge_for_preview.ready_port() == Some(port) || remote_for_preview.ready_port() == Some(port)
+            })));
             app.manage(Arc::new(gh_me::Me::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
             // another app keeping a CPU core busy, read every 5 s once the page turns it on (cpu.rs)
             app.manage(cpu::Cpu::start(app.handle().clone()));
+            // Shape by Asking: watch ~/.omher/layout.json for live edits (layout.rs)
+            app.manage(layout::LayoutWatcher::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
             app.manage(updates::Updates::new(updates::this_mode()));
@@ -1857,6 +1944,12 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     session_end::exiting();
     if let Some(power) = handle.try_state::<power::Power>() {
         power.quit();
+    }
+    if let Some(proxies) = handle.try_state::<Arc<preview::PreviewProxies>>() {
+        proxies.stop_all();
+    }
+    if let Some(watcher) = handle.try_state::<layout::LayoutWatcher>() {
+        watcher.quit();
     }
     if let Some(shell) = handle.try_state::<Shell>() {
         // Restart to update with terminals kept (rule 69): the rows the keeper takes are not stopped; everything else

@@ -2,19 +2,28 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from typing import Any, TextIO
 
-from ..version import __version__
+from ..coding.worktree_creator import WORKTREE_CLAIM_BOUNDARY, list_worktree_records
+from ..core.failure_mender import decide_failure
+from ..evidence.labels import status_label as evidence_status_label
 from ..hud import build_hud_payload
 from ..local_store import ensure_dir, ensure_file, read_jsonl_objects, utc_now
 from ..paths import OmhPaths
+from ..plugin_bundle.omh import dag_run
 from ..plugin_bundle.omh.capability_off import disabled_skill_families
+from ..plugin_bundle.omh.delegation_graph import DAG_ACTIVE_STATES, dag_graph_name
+from ..plugin_bundle.omh.delegation_ledger import read_ledger
+from ..plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
 from ..probe import probe_capabilities
 from ..routing.chat import recommend_route_summary
 from ..routing.recommend import recommend_skills
-from ..runtime.artifacts import update_state
-from ..core.failure_mender import decide_failure
+from ..routing.route_plan import build_workflow_route_plan, public_workflow_identifier
+from ..runtime.artifacts import list_runs, read_state_result, show_run, update_state
+from ..skills.catalog_types import omh_skill_display_name
+from ..version import __version__
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MCP_BRIDGE_SCHEMA_VERSION = "omh_mcp_bridge/v1"
@@ -43,9 +52,26 @@ _MCP_HOST_CONFIG_RECIPE_ALIASES = {
 }
 
 MCP_BRIDGE_CLAIM_BOUNDARY = (
-    "The OMH MCP bridge exposes allowlisted local status, recommendation, and probe tools only. "
-    "It is not arbitrary shell access, connector execution, coding dispatch, implementation, "
-    "verification, review, CI, merge, or proof that a specific Hermes host loaded the bridge."
+    "The OMH MCP bridge exposes allowlisted local status, recommendation, probe, DAG planning, "
+    "DAG status, worktree listing, and local evidence summary tools only. "
+    "It is read-only planning and local-state inspection — not arbitrary shell access, connector execution, "
+    "coding dispatch, implementation, verification, review, CI, merge, or proof that a specific Hermes host loaded the bridge."
+)
+
+DAG_PLAN_CLAIM_BOUNDARY = (
+    "This multi-lane DAG plan is routing and planning guidance only — no lanes were dispatched, executed, "
+    "verified, reviewed, or merged."
+)
+
+DAG_STATUS_CLAIM_BOUNDARY = (
+    "DAG status reflects locally recorded OMH DAG runtime artifacts only. "
+    "It is not proof of external host execution, verification, review, CI, or merge."
+)
+
+EVIDENCE_SUMMARY_CLAIM_BOUNDARY = (
+    "This evidence summary reflects locally recorded OMH runtime state and evidence artifacts only. "
+    "Unverified stages indicate no local observation was recorded; summaries do not execute checks, "
+    "approve reviews, pass CI, or merge."
 )
 
 MCP_HOST_SESSION_CLAIM_BOUNDARY = (
@@ -114,6 +140,80 @@ def mcp_tool_definitions() -> list[dict[str, Any]]:
             },
             "outputSchema": _tool_result_schema("omh_probe_result/v1"),
         },
+        {
+            "name": "omh_dag_plan",
+            "title": "OMH Multi-Lane DAG Plan",
+            "description": "Generate a read-only multi-lane DAG plan from a goal using OMH routing, categories, and skill recommendations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "goal": {"type": "string", "minLength": 1},
+                    "max_lanes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8,
+                        "default": 4,
+                    },
+                },
+                "required": ["goal"],
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_dag_plan_result/v1"),
+        },
+        {
+            "name": "omh_dag_status",
+            "title": "OMH DAG Status",
+            "description": "Read local OMH DAG runtime artifacts and report active or recent DAG runs with per-lane statuses.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20,
+                        "default": 5,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_dag_status_result/v1"),
+        },
+        {
+            "name": "omh_worktree_list",
+            "title": "OMH Worktree List",
+            "description": "List local OMH workspace-isolation worktree observation records and any ledger read errors.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "default": 20,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_worktree_list_result/v1"),
+        },
+        {
+            "name": "omh_evidence_summary",
+            "title": "OMH Evidence Summary",
+            "description": "Summarize local OMH verification, review, CI, and merge evidence across recent runtime artifacts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20,
+                        "default": 5,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "outputSchema": _tool_result_schema("omh_evidence_summary_result/v1"),
+        },
     ]
 
 
@@ -159,6 +259,7 @@ def build_mcp_manifest(paths: OmhPaths, *, command: str = "omh", include_absolut
             "operator_command": f"{command} mcp manifest",
             "server_command": " ".join([command, *args]),
             "host_config_recipes_command": f"{command} mcp config-recipe --host <host>",
+            "host_config_install_command": f"{command} mcp install --host <host>",
             "host_observation_command": (
                 f"{command} mcp observe-host --host <host> --session <session-id> "
                 "--event host_load --status observed --evidence-ref <host-log-or-session-ref>"
@@ -304,13 +405,14 @@ def _toml_array(values: list[str]) -> str:
 
 
 def _codex_mcp_toml(command: str, args: list[str]) -> str:
+    tools = [tool["name"] for tool in mcp_tool_definitions()]
     return "\n".join(
         [
             "[mcp_servers.omh]",
             f"command = {_toml_string(command)}",
             f"args = {_toml_array(args)}",
             "enabled = true",
-            'enabled_tools = ["omh_status", "omh_recommend", "omh_probe"]',
+            f"enabled_tools = {_toml_array(tools)}",
         ]
     ) + "\n"
 
@@ -435,7 +537,8 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "omh", "version": __version__},
                 "instructions": (
-                    "Use OMH tools for local status, workflow recommendation, and capability probes only. "
+                    "Use OMH tools for local status, workflow recommendation, capability probes, read-only DAG planning, "
+                    "local DAG status, worktree observation, and local evidence summaries only. "
                     "Do not treat bridge output as execution, review, CI, or merge evidence."
                 ),
             },
@@ -453,24 +556,99 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
     return _error_response(request_id, -32601, f"Method not found: {method}")
 
 
+handle_mcp_request = handle_mcp_message
+
+
 def _handle_tool_call(paths: OmhPaths, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
     name = str(params.get("name", ""))
     raw_arguments = params.get("arguments")
-    arguments: dict[str, Any] = raw_arguments if isinstance(raw_arguments, dict) else {}
     try:
-        structured = _call_tool(paths, name, arguments)
+        structured = _call_tool(paths, name, raw_arguments)
     except ValueError as exc:
         return _tool_response(request_id, _error_tool_result(name, str(exc)), is_error=True)
     _record_tool_call(paths, name)
     return _tool_response(request_id, structured, is_error=False)
 
 
-def _call_tool(paths: OmhPaths, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def _tool_definition_by_name(name: str) -> dict[str, Any] | None:
+    for tool in mcp_tool_definitions():
+        if tool.get("name") == name:
+            return tool
+    return None
+
+
+def _validate_tool_arguments(tool_def: dict[str, Any], raw_arguments: Any) -> dict[str, Any]:
+    name = str(tool_def.get("name") or "")
+    schema = tool_def.get("inputSchema")
+    if not isinstance(schema, dict):
+        return {}
+    if raw_arguments is None:
+        arguments: dict[str, Any] = {}
+    elif isinstance(raw_arguments, dict):
+        arguments = raw_arguments
+    else:
+        raise ValueError(f"{name} arguments must be a JSON object")
+
+    properties = schema.get("properties")
+    prop_map: dict[str, dict[str, Any]] = properties if isinstance(properties, dict) else {}
+    if schema.get("additionalProperties") is False:
+        unknown = sorted(key for key in arguments if key not in prop_map)
+        if unknown:
+            raise ValueError(f"{name} received unknown argument(s): {', '.join(unknown)}")
+
+    required = schema.get("required")
+    if isinstance(required, list):
+        for req_key in required:
+            if req_key not in arguments or arguments[req_key] is None:
+                raise ValueError(f"{name}.{req_key} is required")
+
+    validated: dict[str, Any] = {}
+    for key, spec in prop_map.items():
+        if key not in arguments or arguments[key] is None:
+            if "default" in spec:
+                validated[key] = spec["default"]
+            continue
+        value = arguments[key]
+        expected_type = spec.get("type")
+        if expected_type == "string":
+            if not isinstance(value, str):
+                raise ValueError(f"{name}.{key} must be a string")
+            min_len = spec.get("minLength")
+            if isinstance(min_len, int) and len(value.strip()) < min_len:
+                raise ValueError(f"{name}.{key} is required")
+            enum_values = spec.get("enum")
+            if isinstance(enum_values, list) and value not in enum_values:
+                allowed = ", ".join(str(item) for item in enum_values)
+                raise ValueError(f"{name}.{key} must be one of: {allowed}")
+            validated[key] = value
+        elif expected_type == "integer":
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name}.{key} must be an integer")
+            minimum = spec.get("minimum")
+            maximum = spec.get("maximum")
+            if isinstance(minimum, int) and value < minimum:
+                raise ValueError(f"{name}.{key} must be between {minimum} and {maximum}")
+            if isinstance(maximum, int) and value > maximum:
+                raise ValueError(f"{name}.{key} must be between {minimum} and {maximum}")
+            validated[key] = value
+        elif expected_type == "boolean":
+            if not isinstance(value, bool):
+                raise ValueError(f"{name}.{key} must be a boolean")
+            validated[key] = value
+        else:
+            validated[key] = value
+    return validated
+
+
+def _call_tool(paths: OmhPaths, name: str, raw_arguments: Any) -> dict[str, Any]:
+    tool_def = _tool_definition_by_name(name)
+    if tool_def is None:
+        raise ValueError(f"Unknown tool: {name}")
+    arguments = _validate_tool_arguments(tool_def, raw_arguments)
+
     if name == "omh_status":
-        preset = str(arguments.get("preset") or "focused")
-        if preset not in {"minimal", "focused", "full"}:
-            raise ValueError("omh_status.preset must be minimal, focused, or full")
-        limit = _bounded_int(arguments.get("limit"), default=3, minimum=1, maximum=20)
+        preset = str(arguments["preset"])
+        limit = int(arguments["limit"])
         hud = build_hud_payload(paths, preset=preset, limit=limit, delegation_graph=False)
         return _tool_result(
             "omh_status_result/v1",
@@ -481,10 +659,8 @@ def _call_tool(paths: OmhPaths, name: str, arguments: dict[str, Any]) -> dict[st
             },
         )
     if name == "omh_recommend":
-        message = str(arguments.get("message") or "").strip()
-        if not message:
-            raise ValueError("omh_recommend.message is required")
-        limit = _bounded_int(arguments.get("limit"), default=5, minimum=1, maximum=10)
+        message = str(arguments["message"]).strip()
+        limit = int(arguments["limit"])
         # A skill of a capability family this home turned off is not offered.
         disabled = disabled_skill_families(getattr(paths, "omh_home", None))
         recommendations = [
@@ -502,11 +678,591 @@ def _call_tool(paths: OmhPaths, name: str, arguments: dict[str, Any]) -> dict[st
             },
         )
     if name == "omh_probe":
-        include_parity = bool(arguments.get("include_parity", False))
-        include_roadmap = bool(arguments.get("include_roadmap", False))
+        include_parity = bool(arguments["include_parity"])
+        include_roadmap = bool(arguments["include_roadmap"])
         probe = probe_capabilities(paths, include_parity=include_parity, include_roadmap=include_roadmap)
         return _tool_result("omh_probe_result/v1", "omh_probe", {"probe": probe})
+    if name == "omh_dag_plan":
+        goal = str(arguments["goal"]).strip()
+        max_lanes = int(arguments["max_lanes"])
+        return _tool_result(
+            "omh_dag_plan_result/v1",
+            "omh_dag_plan",
+            _build_dag_plan_payload(paths, goal=goal, max_lanes=max_lanes),
+        )
+    if name == "omh_dag_status":
+        limit = int(arguments["limit"])
+        return _tool_result(
+            "omh_dag_status_result/v1",
+            "omh_dag_status",
+            _build_dag_status_payload(paths, limit=limit),
+        )
+    if name == "omh_worktree_list":
+        limit = int(arguments["limit"])
+        records, errors = list_worktree_records(paths, limit=limit)
+        return _tool_result(
+            "omh_worktree_list_result/v1",
+            "omh_worktree_list",
+            {
+                "limit": limit,
+                "count": len(records),
+                "worktrees": records,
+                "errors": errors,
+                "claim_boundary": WORKTREE_CLAIM_BOUNDARY,
+            },
+        )
+    if name == "omh_evidence_summary":
+        limit = int(arguments["limit"])
+        return _tool_result(
+            "omh_evidence_summary_result/v1",
+            "omh_evidence_summary",
+            _build_evidence_summary_payload(paths, limit=limit),
+        )
     raise ValueError(f"Unknown tool: {name}")
+
+
+_STAGE_LANE_TEMPLATES: dict[str, dict[str, str]] = {
+    "clarify": {
+        "id": "clarify",
+        "title": "Clarify scope and constraints",
+        "category": "quick",
+        "write_scope_hint": "read-only (requirements and acceptance criteria)",
+        "verification_gate": "Confirm explicit scope, non-goals, and checkable outcomes before edits.",
+    },
+    "triage": {
+        "id": "triage",
+        "title": "Triage failure signals and root cause",
+        "category": "forensics",
+        "write_scope_hint": "read-only (reproduction notes and triage findings)",
+        "verification_gate": "Isolate reproducible symptom, affected files, and verified root cause.",
+    },
+    "research": {
+        "id": "research",
+        "title": "Research codebase and external constraints",
+        "category": "deep",
+        "write_scope_hint": "read-only (codebase and source inspection)",
+        "verification_gate": "Cite inspected files, contracts, and risks needed by downstream lanes.",
+    },
+    "plan": {
+        "id": "plan",
+        "title": "Author implementation plan and lane boundaries",
+        "category": "architect",
+        "write_scope_hint": "read-only (plan, dependencies, and write-scope map)",
+        "verification_gate": "Confirm disjoint lane write scopes, dependencies, and verification gates.",
+    },
+    "deliver": {
+        "id": "implement",
+        "title": "Implement scoped changes",
+        "category": "deep",
+        "write_scope_hint": "isolated worktree (target implementation paths owned by this lane)",
+        "verification_gate": "Run targeted tests covering modified paths and record observed exit status.",
+    },
+    "review": {
+        "id": "review",
+        "title": "Review diff, contracts, and edge cases",
+        "category": "review",
+        "write_scope_hint": "read-only (diff, contract, and failure-mode review)",
+        "verification_gate": "Confirm changes match scope with no regressions, swallowed errors, or boundary drift.",
+    },
+    "verify": {
+        "id": "verify",
+        "title": "Run verification gate and collect evidence",
+        "category": "unspecified-high",
+        "write_scope_hint": "read-only (test execution and observed_check_results/v1)",
+        "verification_gate": "Record observed_check_results/v1 (command, source, exit status, summary, scope, freshness).",
+    },
+    "learn": {
+        "id": "learn",
+        "title": "Capture follow-up lessons",
+        "category": "writing",
+        "write_scope_hint": "read-only (learning trace notes only)",
+        "verification_gate": "Record traceable lessons without silently mutating installed skills.",
+    },
+}
+
+_STAGE_SKILLS_EXCLUDED_FROM_PARALLEL_IMPL = frozenset(
+    {
+        "oh-my-hermes",
+        "plan",
+        "ralplan",
+        "ulw-plan",
+        "deep-interview",
+        "ulw-interview",
+        "code-review",
+        "ultraqa",
+        "ulw-qa",
+        "verification-gate",
+        "workflow-learning",
+        "feedback-triage",
+        "research",
+        "ulw-research",
+        "web-research",
+        "source-finder",
+        "ultrawork",
+        "ulw-work",
+    }
+)
+
+
+def _canonical_dag_category(category: str) -> str:
+    return category if category in HERMES_MIXTURE_CATEGORY_CHAINS else "deep"
+
+
+def _infer_category_for_skills(skills: list[str], *, default: str = "deep") -> str:
+    joined = " ".join(skills).lower()
+    if any(token in joined for token in ("frontend", "visual", "design", "apple-design", "award-bar", "ui")):
+        return _canonical_dag_category("visual-engineering")
+    if any(token in joined for token in ("debug", "triage", "incident", "failure-signal", "forensic")):
+        return _canonical_dag_category("forensics")
+    if any(token in joined for token in ("threat", "security", "adversarial", "refactor-plan", "architecture")):
+        return _canonical_dag_category("ultrabrain")
+    if any(token in joined for token in ("review", "audit")):
+        return _canonical_dag_category("review")
+    if any(token in joined for token in ("docs", "content", "writing", "report", "commit-pr", "wiki", "materials")):
+        return _canonical_dag_category("writing")
+    return _canonical_dag_category(default)
+
+
+def _disabled_skill_identifiers(disabled: dict[str, str]) -> frozenset[str]:
+    names: set[str] = set()
+    for skill in disabled:
+        cleaned = str(skill or "").strip()
+        if not cleaned:
+            continue
+        names.add(cleaned)
+        for alias in (omh_skill_display_name(cleaned), public_workflow_identifier(cleaned)):
+            alias_cleaned = str(alias or "").strip()
+            if alias_cleaned:
+                names.add(alias_cleaned)
+    return frozenset(names)
+
+
+def _dedupe_skills(skills: list[str], *, disabled: frozenset[str] = frozenset()) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for skill in skills:
+        cleaned = str(skill or "").strip()
+        if not cleaned or cleaned in seen:
+            continue
+        if disabled and (
+            cleaned in disabled
+            or public_workflow_identifier(cleaned) in disabled
+            or omh_skill_display_name(cleaned) in disabled
+        ):
+            continue
+        seen.add(cleaned)
+        ordered.append(cleaned)
+    return ordered
+
+
+def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> dict[str, Any]:
+    disabled = disabled_skill_families(getattr(paths, "omh_home", None))
+    disabled_names = _disabled_skill_identifiers(disabled)
+    recommendations = [
+        row
+        for row in recommend_skills(goal, limit=12 + len(disabled))
+        if str(row.get("skill") or "") not in disabled_names
+    ][:12]
+    route = recommend_route_summary(goal, disabled_skills=disabled or None)
+    route_plan = build_workflow_route_plan(
+        goal,
+        recommendations,
+        selected_skill=str(route.get("selected_skill") or ""),
+        action=str(route.get("action") or ""),
+    )
+
+    public_top_skills = _dedupe_skills(
+        [public_workflow_identifier(str(row.get("skill") or "")) for row in recommendations],
+        disabled=disabled_names,
+    )
+    if not public_top_skills:
+        public_top_skills = ["oh-my-hermes"]
+
+    stage_skills: dict[str, list[str]] = {}
+    if isinstance(route_plan, dict):
+        for step in route_plan.get("steps") or ():
+            if not isinstance(step, dict):
+                continue
+            stage = str(step.get("stage") or "").strip()
+            raw_skill = str(step.get("skill") or "").strip()
+            skill = public_workflow_identifier(raw_skill)
+            if stage and skill and raw_skill not in disabled_names and skill not in disabled_names:
+                stage_skills.setdefault(stage, [])
+                if skill not in stage_skills[stage]:
+                    stage_skills[stage].append(skill)
+
+    domain_impl_skills = [
+        skill
+        for skill in public_top_skills
+        if skill not in _STAGE_SKILLS_EXCLUDED_FROM_PARALLEL_IMPL
+    ]
+    primary_impl_skills = _dedupe_skills(
+        stage_skills.get("deliver", []) + domain_impl_skills[:2] + (public_top_skills[:2] if not domain_impl_skills else []),
+        disabled=disabled_names,
+    )[:3] or [public_top_skills[0]]
+
+    if max_lanes == 1:
+        lanes = [
+            {
+                "id": "execute-and-verify",
+                "title": "Plan, implement, and verify scoped goal",
+                "category": _infer_category_for_skills(primary_impl_skills, default="deep"),
+                "recommended_skills": _dedupe_skills(
+                    primary_impl_skills + ["verification-gate"],
+                    disabled=disabled_names,
+                )[:3],
+                "depends_on": [],
+                "write_scope_hint": "isolated worktree (bounded target files only)",
+                "verification_gate": _STAGE_LANE_TEMPLATES["verify"]["verification_gate"],
+            }
+        ]
+    else:
+        lanes: list[dict[str, Any]] = []
+        pre_ids: list[str] = []
+
+        # Include discovery/triage/clarify lane if route_plan detected it and budget allows.
+        for pre_stage in ("clarify", "triage", "research"):
+            if pre_stage in stage_skills and len(lanes) + 3 <= max_lanes:
+                template = _STAGE_LANE_TEMPLATES[pre_stage]
+                lane_id = template["id"]
+                lanes.append(
+                    {
+                        "id": lane_id,
+                        "title": template["title"],
+                        "category": _canonical_dag_category(template["category"]),
+                        "recommended_skills": _dedupe_skills(
+                            stage_skills[pre_stage],
+                            disabled=disabled_names,
+                        )[:3],
+                        "depends_on": list(pre_ids[-1:]),
+                        "write_scope_hint": template["write_scope_hint"],
+                        "verification_gate": template["verification_gate"],
+                    }
+                )
+                pre_ids.append(lane_id)
+
+        # Include explicit planning lane when max_lanes >= 3 (or route_plan asked for plan).
+        if max_lanes >= 3 or "plan" in stage_skills:
+            if len(lanes) + 3 <= max_lanes:
+                plan_skills = _dedupe_skills(
+                    stage_skills.get("plan", []) + ["ulw-plan"],
+                    disabled=disabled_names,
+                )[:3]
+                plan_template = _STAGE_LANE_TEMPLATES["plan"]
+                lanes.append(
+                    {
+                        "id": plan_template["id"],
+                        "title": plan_template["title"],
+                        "category": _canonical_dag_category(plan_template["category"]),
+                        "recommended_skills": plan_skills,
+                        "depends_on": list(pre_ids[-1:]),
+                        "write_scope_hint": plan_template["write_scope_hint"],
+                        "verification_gate": plan_template["verification_gate"],
+                    }
+                )
+                pre_ids.append(plan_template["id"])
+
+        # Reserve tail slots for review (when max_lanes >= 4 and space allows) and verify (always when max_lanes >= 2).
+        include_review = max_lanes >= 4 and (len(lanes) + 3 <= max_lanes)
+        reserved_tail = 2 if include_review else 1
+        available_impl_slots = max(1, max_lanes - len(lanes) - reserved_tail)
+
+        impl_deps = list(pre_ids[-1:])
+        impl_ids: list[str] = []
+        if available_impl_slots > 1 and len(domain_impl_skills) >= 2:
+            parallel_count = min(available_impl_slots, len(domain_impl_skills))
+            for idx in range(parallel_count):
+                skill = domain_impl_skills[idx]
+                lane_id = f"implement-{idx + 1}"
+                lane_skills = _dedupe_skills(
+                    [skill] + stage_skills.get("deliver", []),
+                    disabled=disabled_names,
+                )[:3]
+                lanes.append(
+                    {
+                        "id": lane_id,
+                        "title": f"Implement {skill} workstream",
+                        "category": _infer_category_for_skills([skill], default="deep"),
+                        "recommended_skills": lane_skills,
+                        "depends_on": list(impl_deps),
+                        "write_scope_hint": f"isolated worktree (disjoint write scope for {lane_id} / {skill})",
+                        "verification_gate": _STAGE_LANE_TEMPLATES["deliver"]["verification_gate"],
+                    }
+                )
+                impl_ids.append(lane_id)
+        else:
+            deliver_template = _STAGE_LANE_TEMPLATES["deliver"]
+            lanes.append(
+                {
+                    "id": deliver_template["id"],
+                    "title": deliver_template["title"],
+                    "category": _infer_category_for_skills(primary_impl_skills, default="deep"),
+                    "recommended_skills": _dedupe_skills(
+                        primary_impl_skills,
+                        disabled=disabled_names,
+                    )[:3],
+                    "depends_on": list(impl_deps),
+                    "write_scope_hint": deliver_template["write_scope_hint"],
+                    "verification_gate": deliver_template["verification_gate"],
+                }
+            )
+            impl_ids.append(deliver_template["id"])
+
+        verify_deps = list(impl_ids)
+        if include_review and len(lanes) + 2 <= max_lanes:
+            review_template = _STAGE_LANE_TEMPLATES["review"]
+            review_skills = _dedupe_skills(
+                stage_skills.get("review", []) + ["code-review"],
+                disabled=disabled_names,
+            )[:3]
+            lanes.append(
+                {
+                    "id": review_template["id"],
+                    "title": review_template["title"],
+                    "category": _canonical_dag_category(review_template["category"]),
+                    "recommended_skills": review_skills,
+                    "depends_on": list(impl_ids),
+                    "write_scope_hint": review_template["write_scope_hint"],
+                    "verification_gate": review_template["verification_gate"],
+                }
+            )
+            verify_deps = [review_template["id"]]
+
+        verify_template = _STAGE_LANE_TEMPLATES["verify"]
+        verify_skills = _dedupe_skills(
+            stage_skills.get("verify", []) + ["verification-gate", "ulw-qa"],
+            disabled=disabled_names,
+        )[:3]
+        lanes.append(
+            {
+                "id": verify_template["id"],
+                "title": verify_template["title"],
+                "category": _canonical_dag_category(verify_template["category"]),
+                "recommended_skills": verify_skills,
+                "depends_on": verify_deps,
+                "write_scope_hint": verify_template["write_scope_hint"],
+                "verification_gate": verify_template["verification_gate"],
+            }
+        )
+
+    return {
+        "goal_summary": f"{len(goal)} characters; raw goal not stored by the bridge",
+        "execution_status": "planned_not_executed",
+        "max_lanes": max_lanes,
+        "lane_count": len(lanes),
+        "route": route,
+        "recommended_skills": public_top_skills[:6],
+        "lanes": lanes,
+        "claim_boundary": DAG_PLAN_CLAIM_BOUNDARY,
+    }
+
+
+def _build_dag_status_payload(paths: OmhPaths, *, limit: int) -> dict[str, Any]:
+    dag_root = paths.runtime_dir / dag_run.DAG_DIRNAME
+    if not dag_root.exists() or dag_root.is_symlink() or not dag_root.is_dir():
+        return {
+            "state": "idle",
+            "active_count": 0,
+            "total_runs": 0,
+            "limit": limit,
+            "runs": [],
+            "errors": [],
+            "claim_boundary": DAG_STATUS_CLAIM_BOUNDARY,
+        }
+
+    now = time.time()
+    ledgers_by_session: dict[str, list[dict[str, Any]]] = {}
+    parsed_runs: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    try:
+        session_dirs = sorted(
+            (entry for entry in dag_root.iterdir() if entry.is_dir() and not entry.is_symlink()),
+            key=lambda p: p.name,
+        )
+    except OSError as exc:
+        return {
+            "state": "unavailable",
+            "active_count": 0,
+            "total_runs": 0,
+            "limit": limit,
+            "runs": [],
+            "errors": [f"unreadable_dag_dir:{type(exc).__name__}"],
+            "claim_boundary": DAG_STATUS_CLAIM_BOUNDARY,
+        }
+
+    for session_dir in session_dirs:
+        try:
+            run_files = sorted(
+                (entry for entry in session_dir.iterdir() if entry.is_file() and entry.suffix == ".json" and not entry.is_symlink()),
+                key=lambda p: p.name,
+            )
+        except OSError as exc:
+            errors.append(f"unreadable_session_dir:{session_dir.name}:{type(exc).__name__}")
+            continue
+        for run_file in run_files:
+            record = dag_run.read_run(run_file)
+            if record is None:
+                errors.append(f"unreadable_dag_record:{session_dir.name}/{run_file.name}")
+                continue
+            session_id = str(record.get("session_id") or "")
+            if session_id and session_id not in ledgers_by_session:
+                ledger = read_ledger(paths.omh_home, session_id)
+                raw_children = ledger.get("children") if isinstance(ledger, dict) else []
+                ledgers_by_session[session_id] = [
+                    child for child in (raw_children or ()) if isinstance(child, dict)
+                ]
+            children = ledgers_by_session.get(session_id, [])
+            derived = dag_run.derive(record, children, now)
+            state = dag_run.run_state(record, derived)
+            active = state in DAG_ACTIVE_STATES
+            lanes: list[dict[str, Any]] = []
+            lane_counts: dict[str, int] = {}
+            for node in record.get("nodes") or ():
+                if not isinstance(node, dict):
+                    continue
+                node_id = str(node.get("id") or "")
+                info = derived.get(node_id, {})
+                lane_state = str(info.get("state") or "pending")
+                lane_counts[lane_state] = lane_counts.get(lane_state, 0) + 1
+                lanes.append(
+                    {
+                        "id": node_id,
+                        "label": str(node.get("label") or node_id),
+                        "category": str(node.get("category") or ""),
+                        "role": str(node.get("role") or ""),
+                        "state": lane_state,
+                        "attempts": int(info.get("attempts") or 0),
+                        "depends_on": list(node.get("depends_on") or []),
+                        "waits_on": list(info.get("waits_on") or []),
+                    }
+                )
+            updated_raw = record.get("updated_at")
+            updated_at = (
+                float(updated_raw)
+                if isinstance(updated_raw, (int, float)) and not isinstance(updated_raw, bool)
+                else 0.0
+            )
+            parsed_runs.append(
+                {
+                    "run_id": str(record.get("run") or run_file.stem),
+                    "name": dag_graph_name(record),
+                    "session_id": session_id,
+                    "state": state,
+                    "active": active,
+                    "updated_at": updated_at,
+                    "lane_count": len(lanes),
+                    "lane_counts": lane_counts,
+                    "lanes": lanes,
+                }
+            )
+
+    parsed_runs.sort(key=lambda item: (0 if item["active"] else 1, -float(item["updated_at"]), str(item["run_id"])))
+    active_count = sum(1 for item in parsed_runs if item["active"])
+    top_state = "active" if active_count > 0 else ("recent" if parsed_runs else "idle")
+    return {
+        "state": top_state,
+        "active_count": active_count,
+        "total_runs": len(parsed_runs),
+        "limit": limit,
+        "runs": parsed_runs[:limit],
+        "errors": errors,
+        "claim_boundary": DAG_STATUS_CLAIM_BOUNDARY,
+    }
+
+
+_EVIDENCE_STAGE_KEYS = (
+    ("verification", "verification_observed"),
+    ("review", "review_observed"),
+    ("ci", "ci_observed"),
+    ("merge_gate", "merge_gate_observed"),
+    ("merge", "merge_observed"),
+)
+
+
+def _build_evidence_summary_payload(paths: OmhPaths, *, limit: int) -> dict[str, Any]:
+    errors: list[str] = []
+    state, state_error = read_state_result(paths)
+    if state_error:
+        errors.append(state_error)
+
+    hud = build_hud_payload(paths, preset="focused", limit=limit, delegation_graph=False)
+    raw_runs = list(reversed(list_runs(paths, limit=limit)))
+
+    verified_stage_counts = {stage: 0 for stage, _flag in _EVIDENCE_STAGE_KEYS}
+    unverified_stage_counts = {stage: 0 for stage, _flag in _EVIDENCE_STAGE_KEYS}
+    runs_with_verification = 0
+    runs_without_verification = 0
+    summarized_runs: list[dict[str, Any]] = []
+
+    for run_record in raw_runs:
+        run_id = str(run_record.get("run_id") or "")
+        if not run_id:
+            continue
+        try:
+            shown = show_run(paths, run_id, history_limit=10)
+        except (FileNotFoundError, OSError, ValueError, TypeError) as exc:
+            errors.append(f"unreadable_run:{run_id}:{type(exc).__name__}")
+            continue
+        lifecycle = shown.get("lifecycle") if isinstance(shown.get("lifecycle"), dict) else {}
+        observation_status = str(lifecycle.get("observation_status") or run_record.get("observation_status") or "unknown")
+        verified_stages: list[str] = []
+        unverified_stages: list[str] = []
+        stage_status: dict[str, str] = {
+            "execution": "observed" if bool(lifecycle.get("execution_observed")) else "unverified",
+        }
+        for stage, flag in _EVIDENCE_STAGE_KEYS:
+            observed = bool(lifecycle.get(flag))
+            if observed:
+                stage_status[stage] = "verified"
+                verified_stages.append(stage)
+                verified_stage_counts[stage] += 1
+            else:
+                stage_status[stage] = "unverified"
+                unverified_stages.append(stage)
+                unverified_stage_counts[stage] += 1
+        if bool(lifecycle.get("verification_observed")):
+            runs_with_verification += 1
+        else:
+            runs_without_verification += 1
+        summarized_runs.append(
+            {
+                "run_id": run_id,
+                "workflow": str(lifecycle.get("workflow") or run_record.get("skill") or ""),
+                "observation_status": observation_status,
+                "status_label": evidence_status_label(observation_status),
+                "verified_stages": verified_stages,
+                "unverified_stages": unverified_stages,
+                "stages": stage_status,
+                "evidence_files": list(shown.get("evidence") or []),
+                "updated_at": str(run_record.get("updated_at") or ""),
+            }
+        )
+
+    last_mcp_bridge = state.get("last_mcp_bridge") if isinstance(state, dict) else None
+    last_mcp_host = state.get("last_mcp_host_observed") if isinstance(state, dict) else None
+    state_summary = {
+        "state_present": isinstance(state, dict),
+        "last_mcp_bridge_tool": str(last_mcp_bridge.get("tool") or "") if isinstance(last_mcp_bridge, dict) else "",
+        "last_mcp_host_observed": str(last_mcp_host.get("host") or "") if isinstance(last_mcp_host, dict) else "",
+        "last_setup_present": isinstance(state, dict) and isinstance(state.get("last_setup"), dict),
+    }
+
+    return {
+        "limit": limit,
+        "hud_line": str(hud.get("display", {}).get("line", "")),
+        "state_summary": state_summary,
+        "counts": {
+            "runs_inspected": len(summarized_runs),
+            "runs_with_verification": runs_with_verification,
+            "runs_without_verification": runs_without_verification,
+            "verified_stage_counts": verified_stage_counts,
+            "unverified_stage_counts": unverified_stage_counts,
+        },
+        "runs": summarized_runs,
+        "errors": errors,
+        "claim_boundary": EVIDENCE_SUMMARY_CLAIM_BOUNDARY,
+    }
 
 
 def _tool_result(result_schema_version: str, tool: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -566,14 +1322,6 @@ def _record_tool_call(paths: OmhPaths, tool: str) -> None:
 def _params(message: dict[str, Any]) -> dict[str, Any]:
     params = message.get("params")
     return params if isinstance(params, dict) else {}
-
-
-def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        parsed = default
-    return min(max(parsed, minimum), maximum)
 
 
 def _result_response(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:
