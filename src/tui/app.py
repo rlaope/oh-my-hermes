@@ -152,7 +152,7 @@ from ..skin_pack import (
 )
 from . import gateway_contract as contract
 from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
-from .frame import INFO_INSET, MODE_NORMAL, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
+from .frame import INFO_INSET, MODE_ACCEPT, MODE_ACCEPT_PLAN, MODE_NORMAL, MODE_PLAN, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
 from .git_status import GitWatcher
 from .inline_image import MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, preview_from
 from .history import SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_HINTS, HistorySearch, append_entry, history_path, load_history
@@ -221,9 +221,11 @@ from .aura import aura_ranges
 from .layout import Budget, choice_cap, is_tiny, slot_cap, tall_cap
 from .markdown import clean_text
 from .modes import (
+    COMPACT_MODEL_CELLS,
     HERMES_OWN_CYCLE,
     INFO_SEPARATOR,
     LABEL_SEPARATOR,
+    NEXT_MODE,
     NO_SESSION_NOTICE,
     PENDING_MARK,
     ModesMixin,
@@ -235,17 +237,21 @@ from .modes import (
 )
 from .pager import ALT_SCREEN_OFF, ALT_SCREEN_ON, ROW_END, HistoryPager, Pager, Selection, forget_cells, reversed_cells
 from .pending_queue import PendingInput, PendingQueue
-from .model_picker import EXPLORER_KEYS as MODEL_EXPLORER_KEYS
+from .model_picker import DISCONNECT_PROVIDER as MODEL_DISCONNECT_PROVIDER
 from .model_picker import KEYS as MODEL_PICKER_KEYS
+from .model_picker import OPEN_ROLES as MODEL_OPEN_ROLES
 from .model_picker import PICK as MODEL_PICK
+from .model_picker import SAVE_KEY as MODEL_SAVE_KEY
 from .model_picker import (
     ModelPicker,
+    RoleRow,
     model_rows,
     provider_entries,
     read_recent,
     record_recent,
     typed_switch_value,
 )
+from .model_speed import read_speed_stats, record_speed_sample
 from . import dag_block
 from .dag_history import DagHistoryContext, context_valid
 from .dag_resume_reader import (
@@ -298,7 +304,7 @@ from .rewind_picker import KEYS as REWIND_PICKER_KEYS
 from .rewind_picker import PICK as REWIND_PICK
 from .rewind_picker import RewindPicker, rewind_rows
 from .onboarding import ONBOARDING_NAMES, onboarding_prompt
-from .shortcuts import shortcut_lines
+from .shortcuts import KeysPager
 from .silent_lead import read_silent_lead
 from .launch_card import Facts as LaunchFacts
 from .live_sessions import DROPPED as SESSION_DROPPED
@@ -1358,8 +1364,8 @@ UNKNOWN_EVENTS_NOTICE = (
     "Esc interrupts the turn."
 )
 YOLO_NOTE = (
-    "Hermes commands go to Hermes as you type them. /yolo turns off Hermes' approval prompts for this session, "
-    "as Shift+Tab's accept all does, so the OMH TUI then has none to show."
+    "Hermes commands go to Hermes as you type them. /yolo on turns off Hermes' approval prompts for this session "
+    "after confirmation, so the OMH TUI then has none to show; Shift+Tab cycles normal <-> plan and exits accept."
 )
 # The commands only Hermes' classic CLI runs, which completion leaves out (`slash.CLASSIC`).
 CLASSIC_HELP = "Only Hermes' classic CLI (`hermes --cli`) runs {names}; typed here, Hermes says where to run each."
@@ -1367,10 +1373,16 @@ CLASSIC_HELP = "Only Hermes' classic CLI (`hermes --cli`) runs {names}; typed he
 HELP_KEYS = "Keys: ? on an empty composer, or /keys, lists every key."
 # What Enter does while a turn runs, whatever Hermes' `display.busy_input_mode` says (`App._run_slash`).
 BUSY_HELP = (
-    "During a turn, Enter queues what you send, a command too, for the turn's end; /stop, /steer, /queue, /btw, /bg "
-    "and the commands about this terminal run at once. Esc (with a draft too, which stays) or /stop interrupts the "
-    "turn."
+    "During a turn, Enter steers typed text into the turn (or queues slash commands, ! lines, images, plan mode, "
+    "and prompts behind queued lines); /stop, /steer, /queue, /btw, /bg and the commands about this terminal run at "
+    "once. Esc (with a draft too, which stays) or /stop interrupts the turn."
 )
+MENU_ENGAGED_KEYS = ("↑↓/^N^P move · Tab/Enter take · Esc closes", "↑↓ move · Tab take · Esc", "Tab take · Esc")
+MENU_MIDLINE_KEYS = ("↓/^N menu · Tab take · Esc", "↓ menu · Tab take · Esc", "Tab take · Esc")
+STEER_NOW_SAY = ("Enter steers turn", "Enter steers")
+QUEUE_ON_ENTER_SAY = ("Enter queues for turn end", "Enter queues")
+QUEUE_PLAN_SAY = ("Enter queues in plan mode", "Enter queues")
+TYPE_TO_STEER_SAY = ("Type to steer · /plan queues", "Type to steer")
 SKILL_COMMANDS_NOTE = "{count} skill commands available: type / and part of a skill's name to find one."
 # Hermes 6c61c3e27d's note for a skill whose name a built-in command takes (`agent/skill_commands.py`,
 # `skill_command_collision_note`): the skill has no `/<name>` and runs as `/skill <name>`. `commands.catalog` joins
@@ -2354,6 +2366,61 @@ def picker_key(event: Key | Paste | Mouse) -> str:
     return plain_key(event.char)
 
 
+def load_model_chain_roles(environ: Mapping[str, str]) -> list[RoleRow]:
+    """Read OMH model-chain categories read-only for `/model`'s Roles view (zero disk writes)."""
+    omh_home = (environ.get("OMH_HOME") or "").strip()
+    if not omh_home:
+        return []
+    from ..catalogs.model_chain_table import CHAIN_SURFACE_PURPOSES, MODEL_DISPLAY_LABELS
+    from ..coding.model_contracts import contract_effort_option
+    from ..commands.model_chain_picker import effort_bar, row_status
+    from ..plugin_bundle.omh.model_chain_picker import chain_from_entries, picker_rows
+
+    hermes_home = (environ.get("HERMES_HOME") or "").strip() or None
+    try:
+        payload = picker_rows(
+            omh_home,
+            hermes_home=hermes_home,
+            labels=MODEL_DISPLAY_LABELS,
+            purposes=CHAIN_SURFACE_PURPOSES,
+            contract_option=contract_effort_option,
+        )
+    except (OSError, ValueError):
+        return []
+    models_by_alias = {
+        str(item["alias"]): item
+        for item in payload.get("models", [])
+        if isinstance(item, Mapping) and item.get("alias")
+    }
+    roles: list[RoleRow] = []
+    for row in payload.get("rows", []):
+        if not isinstance(row, Mapping):
+            continue
+        chain_entries_list = row.get("chain")
+        if not isinstance(chain_entries_list, list) or not chain_entries_list:
+            continue
+        chain = chain_from_entries(chain_entries_list)
+        head_alias, head_effort = chain[0]
+        head_label = MODEL_DISPLAY_LABELS.get(head_alias, head_alias)
+        model_info = models_by_alias.get(head_alias, {})
+        allowed = tuple(model_info.get("efforts") or ())
+        bar = effort_bar(head_effort, allowed) if allowed else "fixed"
+        is_custom = row.get("type") == "custom"
+        category = f"custom:{row['category']}" if is_custom else str(row.get("category") or "")
+        state = row_status(row, chain, bool(row.get("enabled", True)))
+        customized = (row.get("origin") == "override") or is_custom
+        roles.append(RoleRow(
+            category=category,
+            purpose=str(row.get("purpose") or ""),
+            head_model=head_label,
+            effort=head_effort,
+            effort_bar=bar,
+            state=state,
+            customized=customized,
+        ))
+    return roles
+
+
 def run_model_chain_picker(
     environ: Mapping[str, str], theme: Theme, *, read_key: Callable[[], str], write: Callable[[str], None], width: int
 ) -> str:
@@ -2571,6 +2638,7 @@ class App(ModesMixin, AgentViewMixin):
         self.side_tasks: dict[str, str] = {}  # a `/bg` or `/btw` task whose answer has not arrived -> its session
         self.opened_ids: list[str] = []  # the sessions this launch had open before `stored_id`, oldest first
         self.model = ""
+        self.model_provider = ""
         self.context_percent: float | None = None
         self.context_used: float | None = None  # the tokens the context holds and the most it can, with the percent
         self.context_max: float | None = None
@@ -2596,6 +2664,7 @@ class App(ModesMixin, AgentViewMixin):
         self.mode_request_open = False  # a yolo call is out: Shift+Tab presses wait for its answer
         self.mode_asked = ""  # the mode the yolo call out leads to (`ModesMixin.mode_pending`)
         self.mode_target: str | None = None  # where Shift+Tab presses made while it is out lead (`_settle_mode_target`)
+        self.yolo_confirm_id: str | None = None  # pending local confirmation for `/yolo on`
         self.yolo_reported: bool | None = None  # `session.info`'s yolo since the last yolo call went out
         self.yolo_confirmed_at: float | None = None  # when Hermes confirmed the TUI's on; None once one session.info was held
         self.effort_asked = ""  # the newest effort still waiting for Hermes' answer; the next Ctrl+T steps on from it
@@ -2808,6 +2877,10 @@ class App(ModesMixin, AgentViewMixin):
         self.last_session_row: Any = None  # the last stored session, for the card while it is live
         self.redraw_at: float | None = None  # when a settled resize redraws everything
         self.busy_since = 0.0  # when the running turn (or the prompt still waiting for it) started
+        self.turn_speed_start: float | None = None  # wall-monotonic start for observed TTFT telemetry
+        self.turn_first_token_at: float | None = None  # first streamed token timestamp for TTFT & decode tok/s
+        self.turn_usage_seen = False  # True once a real turn usage block with output tokens arrived
+        self.turn_had_tool = False  # True once a tool event ran in this turn (excludes tool latency from tok/s)
         self.tip_turn: float | None = None  # the turn (its `busy_since`) whose working row shows TIPS[tip_index]
         self.tip_index = -1  # moves on as the next turn's working row first shows a tip
         self.turn_waited = 0.0  # the part of that turn questions waited on the person, the waits that ended
@@ -2895,7 +2968,7 @@ class App(ModesMixin, AgentViewMixin):
         self.shown_title: str | None = None  # the terminal title last written
         self.title_words = ""  # what that title was cut from: the same words need no new cut
         # The info line's right side last composed: what it showed, and the theme and HUD snapshot it was composed with.
-        self.info_held: tuple[tuple[object, ...], Theme, HudSnapshot | None, tuple[Line, ...]] | None = None
+        self.info_held: tuple[tuple[object, ...], Theme, HudSnapshot | None, tuple[Line, ...], frozenset[Line]] | None = None
         self.title_pushed = False
         self.progress_shown = False  # OSC 9;4 working was the last progress written (`_write_progress`)
         self.herdr = HerdrReporter(self.environ)  # the title's state, told to herdr inside a herdr pane
@@ -3485,6 +3558,7 @@ class App(ModesMixin, AgentViewMixin):
             self.pending_queue.update(result, self.sid)
         info = result.get("info")
         self.model = as_text(info.get("model")) if isinstance(info, dict) else ""
+        self.model_provider = as_text(info.get("provider")).strip() if isinstance(info, dict) else ""
         # The next session.usage says how full this session is.
         self.context_percent = self.context_used = self.context_max = None
         # The token counter is the session's own. An answer with none opened a session in which no API call has ended
@@ -3511,17 +3585,29 @@ class App(ModesMixin, AgentViewMixin):
         self.hermes_next_due = None  # a wait for the left session's next turn
         self.turn_unknown = None  # the drift watch was for a turn of the session being left
         self.busy_since = self.clock()
+        self.turn_speed_start = None
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.turn_waited = 0.0
         # Accept belongs to the session being left; this one says its own, here or in its first session.info.
         # Plan is the TUI's flag and stays as it was.
         self.mode_request_open = False
         self.mode_target = None
+        if self.yolo_confirm_id is not None:
+            confirm_id, self.yolo_confirm_id = self.yolo_confirm_id, None
+            self.local_questions.pop(confirm_id, None)
+            # It may still wait behind a question Hermes asked; it must not open in the session switched to.
+            self.waiting_requests = deque(request for request in self.waiting_requests if request.id != confirm_id)
+            if self.slot is not None and self.slot.request_id == confirm_id:
+                self._close_slot()
         self.yolo_reported = None
         self.notification = None  # Hermes' notices are the session's
         self.session_title = ""
         self.rewind = self.rewind_picker = None  # a rewind names a row of the session being left
-        if self.model_picker is not None and self.model_picker.loading:
-            self.model_picker = None  # its list was asked of the session being left
+        if self.model_picker is not None:
+            self.model_picker._cancel_key_entry()
+            self.model_picker = None  # belongs to the session being left (clears in-flight key entry/busy state)
         self.model_deferred = None
         self._leave_tell()  # what to tell Hermes was for a turn of the session being left
         self.approvals_off = self.yolo_by_tui = self.hermes_approvals_said = False
@@ -4494,6 +4580,11 @@ class App(ModesMixin, AgentViewMixin):
         if steers:
             self.transcript.add_notice(STEER_LOST_NOTICE.format(count=steers, s="" if steers == 1 else "s"), NOTICE_WARN)
         self._pause_calls_lost()  # a pause is said even when its interrupts will never be answered
+        if self.model_picker is not None and self.model_picker.busy_provider:
+            self.model_picker.busy_provider = ""
+            self.model_picker.busy_message = ""
+            self.model_picker.notice = ""
+            self.dirty = True
         self._settle_switch_held()
 
     # ── a restart onto the generation `omh update` installed ──
@@ -4841,6 +4932,7 @@ class App(ModesMixin, AgentViewMixin):
         """Close the open question and drop the waiting ones without an answer: the gateway that asked is gone."""
         self.waiting_requests.clear()
         self.local_questions.clear()  # a model confirmation is about a switch the old gateway never made
+        self.yolo_confirm_id = None
         slot = self.slot
         if slot is not None:
             self._close_slot()
@@ -4978,7 +5070,7 @@ class App(ModesMixin, AgentViewMixin):
         elif event.type == "session.replay_gap":
             self._resume_after_gap()
         elif event.type == "session.usage":
-            self._take_usage(payload.get("usage"))
+            self._take_usage(payload.get("usage"), from_turn=True)
         elif event.type == "connection.request":
             self._on_connection_request(payload)
         elif event.type == "error":
@@ -5031,6 +5123,8 @@ class App(ModesMixin, AgentViewMixin):
                 self._note_turn(self._turn_end(payload))
                 self.transcript.hermes_resuming = self._arm_auto_continue(payload)
             self.transcript.apply(event)
+            if event.type in ("tool.generating", "tool.start", "tool.complete"):
+                self.turn_had_tool = True
             if event.type == "tool.complete" and self.slot is not None:
                 self.transcript.freeze_chart()
             self._track_sent_now(event.type)
@@ -5057,7 +5151,8 @@ class App(ModesMixin, AgentViewMixin):
                 self.turn_pending = False
             elif event.type == "message.complete":
                 self.turn_pending = False
-                self._take_usage(payload.get("usage"))
+                self._take_usage(payload.get("usage"), from_turn=True)
+                self._record_turn_speed(payload)
                 self._dag_ends_due()
                 self._retire_finished_plan()  # above the done line: the turn that finished the plan ends here
                 seconds = self.clock() - self.busy_since
@@ -5296,8 +5391,14 @@ class App(ModesMixin, AgentViewMixin):
                 self._invalidate_diff_pager("session workspace changed" if new_cwd else "session workspace unknown")
         self._take_skills(payload)
         self._take_title(payload)
-        self.model = as_text(payload.get("model")) or self.model
-        route = (as_text(payload.get("model")).strip(), as_text(payload.get("provider")).strip())
+        new_model = as_text(payload.get("model")).strip()
+        provider_word = as_text(payload.get("provider")).strip()
+        if provider_word:
+            self.model_provider = provider_word
+        elif new_model and new_model != self.model:
+            self.model_provider = ""
+        self.model = new_model or self.model
+        route = (new_model, provider_word)
         if all(route):
             self.info_routes.append(route)
             if len(self.info_routes) > INFO_ROUTES_KEPT:
@@ -5341,7 +5442,7 @@ class App(ModesMixin, AgentViewMixin):
         self.session_skills = rows
         self.dirty = True
 
-    def _take_usage(self, usage: object) -> None:
+    def _take_usage(self, usage: object, *, from_turn: bool = False) -> None:
         """A usage block with context figures replaces the shown ones; one without leaves them. Its `output` counts tokens.
 
         A block with a `cost_usd` number replaces the session's cost (`cost_label`); one without leaves it.
@@ -5375,6 +5476,8 @@ class App(ModesMixin, AgentViewMixin):
         if output != self.usage_output:
             self.turn_streamed = 0.0
         self.usage_output, self.usage_calls = output, calls
+        if from_turn:
+            self.turn_usage_seen = True
         self._raise_shown()
 
     def _count_from_here(self) -> None:
@@ -5382,7 +5485,48 @@ class App(ModesMixin, AgentViewMixin):
         self.turn_output_base = 0 if self.usage_restarts else self.usage_output
         self.turn_calls_base = 0 if self.usage_restarts else self.usage_calls
         self.turn_streamed, self.turn_shown = 0.0, 0
+        self.turn_speed_start = self.busy_since
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.spinner_verb = ""
+
+    def _current_provider(self) -> str:
+        """The live session's active provider slug, when known from `session.info` or a confirmed switch."""
+        if self.model_provider:
+            return self.model_provider
+        if self.model:
+            return next((prov for named, prov in reversed(self.info_routes) if named == self.model), "")
+        return ""
+
+    def _record_turn_speed(self, payload: object) -> None:
+        """Record real observed TTFT and decode tok/s on clean single-call turn completion."""
+        if not isinstance(payload, Mapping) or not self.turn_usage_seen:
+            return
+        if self.interrupting or self.stop_asked or self.turn_had_tool or self._turn_wait() > 0:
+            return
+        if (
+            self.usage_calls is not None
+            and self.turn_calls_base is not None
+            and (self.usage_calls - self.turn_calls_base) > 1
+        ):
+            return
+        status = as_text(payload.get("status"))
+        if status not in ("", "complete") or payload.get("partial") or payload.get("paused"):
+            return
+        home = self._omh_home()
+        model = self.model.strip()
+        provider = self._current_provider()
+        started = self.turn_speed_start
+        first_at = self.turn_first_token_at
+        tokens = self._turn_tokens()
+        if home is None or not model or not provider or started is None or first_at is None or tokens is None or tokens <= 0:
+            return
+        ttft_s = first_at - started
+        decode_s = self.clock() - first_at
+        if ttft_s <= 0 or decode_s <= 0:
+            return
+        record_speed_sample(home, model, provider, ttft_s, tokens / decode_s)
 
     def _count_streamed(self, event_type: str, payload: object) -> None:
         """What the model wrote, as it reaches the TUI during a turn: the reply and the reasoning as they stream,
@@ -5393,8 +5537,12 @@ class App(ModesMixin, AgentViewMixin):
         """
         if not self._busy() or not isinstance(payload, Mapping):
             return
-        if event_type in ("message.delta", "reasoning.delta"):
+        if event_type in ("message.delta", "reasoning.delta", "thinking.delta"):
             text = as_text(payload.get("text"))
+            if text and self.turn_speed_start is not None and self.turn_first_token_at is None:
+                self.turn_first_token_at = self.clock()
+            if event_type == "thinking.delta":
+                return
         elif event_type == "message.interim" and not payload.get("already_streamed"):
             text = as_text(payload.get("text"))
         elif event_type == "tool.start" and payload.get("args"):
@@ -6138,6 +6286,136 @@ class App(ModesMixin, AgentViewMixin):
             self._on_composer(self._edit(self.composer, event), event)
         return True
 
+    def _leader_armed(self) -> bool:
+        """Whether Vim NORMAL Space leader currently owns the next keystroke."""
+        return (
+            self.composer.normal
+            and self.composer.leader
+            and self.slot is None
+            and self.proofread_review is None
+            and self._front_picker() is None
+            and self.list_selected is None
+            and self.tree_selected is None
+        )
+
+    def _leader_mode_label(self) -> str:
+        """What `Space m` (`_cycle_mode`) will do next on main's normal -> accept -> plan -> normal cycle."""
+        if self.mode_request_open:
+            next_mode = NEXT_MODE.get(self.mode_target or self.mode_asked, MODE_NORMAL)
+            return {
+                MODE_NORMAL: "normal mode",
+                MODE_ACCEPT: "accept (no approvals)",
+                MODE_ACCEPT_PLAN: "plan mode",
+                MODE_PLAN: "plan mode",
+            }.get(next_mode, "normal mode")
+        if self.approvals_off_by_hermes:
+            return "normal mode" if self.plan_mode else "plan mode"
+        if self.approvals_off:
+            return "exit accept"
+        if self.plan_mode:
+            return "normal mode"
+        return "accept (no approvals)"
+
+    def _leader_followers(self) -> tuple[tuple[str, str], ...]:
+        """Applicable Space leader followers in fixed order, matching actual dispatch predicates."""
+        items: list[tuple[str, str]] = []
+        if self.picker is None:
+            items.append(("s", "sessions"))
+        items.append(("r", "history"))
+        menu_open = bool(self._menu_rows())
+        if not menu_open:
+            items.append(("m", self._leader_mode_label()))
+        items.append(("b", "bots"))
+        payload = self.hud.payload if self.hud is not None else None
+        if not menu_open and plan_state(payload) == "open" and self.panel_shown and not self.plan_room_collapsed:
+            items.append(("p", "expand plan" if self.plan_folded else "fold plan"))
+        items.append(("t", "effort"))
+        if self.viewing is None and (self._busy() or bool(self.composer.text)):
+            items.append(("c", "interrupt" if self._busy() else "clear"))
+        if not self.composer.text.strip():
+            if not self.composer.text and self._steer_keys_live() and self._queue_head_steers() and self.viewing is None:
+                items.append(("Enter", "steer queued"))
+        else:
+            seen = self.composer.shown()
+            if (
+                self.viewing is None
+                and not (self.tell_draft is not None and self.agent_steer is None and self.rewind is None)
+                and self._busy()
+                and bool(seen.strip())
+                and parse_slash(seen) is None
+                and not seen.startswith(SHELL_PREFIX)
+            ):
+                if not self.composer.images:
+                    enter_label = "steer"
+                elif self.sid and self.agent_steer is None and self.rewind is None and self.cut_in is None:
+                    enter_label = "send now"
+                else:
+                    enter_label = "send"
+            else:
+                enter_label = "send"
+            items.append(("Enter", enter_label))
+        items.append(("Esc", "cancel"))
+        return tuple(items)
+
+    def _leader_below_lines(self, cols: int) -> list[Line]:
+        """One armed-only Space follower row above the info line at 80+ columns."""
+        followers = self._leader_followers()
+        budget = max(cols - INFO_INSET - 5, 1)  # `SPC: ` is 5 cells
+        full_width = sum(cell_width(f"{k} {d}") for k, d in followers) + 3 * max(len(followers) - 1, 0)
+        shown: Sequence[tuple[str, str]]
+        omitted = 0
+        if full_width <= budget:
+            shown = followers
+        else:
+            esc = followers[-1]
+            head = followers[:-1]
+            chosen: list[tuple[str, str]] = [esc]
+            omitted = len(head)
+            for k in range(len(head), -1, -1):
+                cand = [*head[:k], esc]
+                rem = len(head) - k
+                suffix = f"+{rem} in Vim help" if rem else ""
+                width = sum(cell_width(f"{key} {desc}") for key, desc in cand) + 3 * max(len(cand) - 1, 0)
+                if suffix:
+                    width += 3 + cell_width(suffix)
+                if width <= budget:
+                    chosen = cand
+                    omitted = rem
+                    break
+            shown = chosen
+        spans: list[Span] = [Span(" " * INFO_INSET), Span("SPC:", self.theme.label), Span(" ")]
+        for index, (key, desc) in enumerate(shown):
+            if index:
+                spans.append(Span(" · ", self.theme.dim))
+            spans.append(Span(key, self.theme.user))
+            spans.append(Span(f" {desc}", self.theme.hint))
+        if omitted:
+            spans.append(Span(" · ", self.theme.dim))
+            spans.append(Span(f"+{omitted} in Vim help", self.theme.hint))
+        return [truncate_line(tuple(spans), cols)]
+
+    def _leader_inline_forms(self) -> tuple[str, ...]:
+        """Compact Space follower forms for narrow widths or tiny terminals, longest first."""
+        followers = self._leader_followers()
+        head = followers[:-1]
+        esc = followers[-1]
+        forms: list[str] = [" · ".join(f"{k} {d}" for k, d in followers)]
+        for k in range(len(head), 0, -1):
+            rem = len(head) - k
+            parts = [*(f"{key} {desc}" for key, desc in head[:k]), f"{esc[0]} {esc[1]}"]
+            if rem:
+                parts.append(f"+{rem} in Vim help")
+            forms.append(" · ".join(parts))
+        if head:
+            first_key, first_desc = head[0]
+            forms.append(f"{first_key} {first_desc} · {esc[0]} {esc[1]} · +{len(head) - 1}" if len(head) > 1
+                         else f"{first_key} {first_desc} · {esc[0]} {esc[1]}")
+            forms.append(f"{esc[0]} {esc[1]} · +{len(head)} in Vim help")
+            forms.append(f"{esc[0]} {esc[1]} · +{len(head)}")
+        forms.append(f"{esc[0]} {esc[1]}")
+        forms.append(f"+{len(followers)} in Vim help")
+        return tuple(dict.fromkeys(forms))
+
     def _search_open_key(self, event: Key | Paste) -> bool:
         """Ctrl+R opens the search over the composer's history in the slot; in vim mode's NORMAL it is the composer's
         redo."""
@@ -6675,6 +6953,8 @@ class App(ModesMixin, AgentViewMixin):
             heard = self.info_routes[max(since - self.info_routes_dropped, 0):]
             provider = next((said for named, said in reversed(heard) if named == model), "")
         provider = provider or (contract.model_switch_parts(value) or ("", ""))[1]
+        if provider:
+            self.model_provider = provider
         if home is not None and provider:
             record_recent(home, model, provider)
 
@@ -6992,12 +7272,16 @@ class App(ModesMixin, AgentViewMixin):
         if self._picker_taken("/model"):
             return
         home = self._omh_home()
-        rows = model_rows(result)
+        speed = read_speed_stats(home) if home is not None else {}
+        rows = model_rows(result, speed_stats=speed)
+        roles = load_model_chain_roles(self.environ) if home is not None else []
         self.model_picker = ModelPicker(
             rows,
             current=as_text(result.get("model")) or self.model,
             recent=read_recent(home) if home is not None else [],
             providers=provider_entries(result, rows),
+            roles=roles,
+            speed_stats=speed,
         )
         if query:
             self.model_picker.query = query
@@ -7005,13 +7289,22 @@ class App(ModesMixin, AgentViewMixin):
         self._settle_list()
 
     def _model_picker_key(self, event: Key | Paste | Mouse) -> None:
-        """A key for the open model picker: the model picked becomes this session's (`_switch_model`), one echo that
-        names the model as the row does. The row already current switches nothing."""
+        """A key for the open model picker: pick a model, open `/omh-model` Roles, or connect/disconnect a provider."""
         picker = self.model_picker
         if picker is None or isinstance(event, Mouse):
             return
         action = picker.handle_key(event)
         if action is None:
+            return
+        if action.kind == MODEL_OPEN_ROLES:
+            self.model_picker = None
+            self._omh_model("")
+            return
+        if action.kind == MODEL_SAVE_KEY:
+            self._model_save_key(picker, action.provider_slug, action.secret)
+            return
+        if action.kind == MODEL_DISCONNECT_PROVIDER:
+            self._model_disconnect(picker, action.provider_slug)
             return
         self.model_picker = None
         row = action.row
@@ -7022,6 +7315,98 @@ class App(ModesMixin, AgentViewMixin):
             return
         value = row.arg
         self._as_command(f"/model {row.model}", lambda: self._switch_model(value))
+
+    def _model_save_key(self, picker: ModelPicker, slug: str, secret: str) -> None:
+        """Send `model.save_key` to Hermes for an unconfigured provider without logging or storing the secret."""
+        sid = self.sid
+        entry = next((p for p in picker.providers if p.slug == slug), None)
+        name = entry.name if entry is not None else slug
+        picker.busy_provider = slug
+        picker.busy_message = f"Connecting {name}…"
+        picker.notice = picker.busy_message
+        params: dict[str, Any] = {"slug": slug, "api_key": secret}
+        if sid:
+            params["session_id"] = sid
+
+        def on_result(result: dict[str, Any]) -> None:
+            if self.sid != sid or self.model_picker is not picker:
+                return
+            provider_data = result.get("provider")
+            if isinstance(provider_data, Mapping):
+                picker.apply_connected_provider(provider_data)
+            else:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = f"Connected {name}"
+            self.dirty = True
+
+        def on_error(error: dict[str, Any]) -> bool:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                if error.get("code") == contract.METHOD_NOT_FOUND:
+                    picker.notice = "This Hermes version does not support inline key setup — run `hermes model`"
+                else:
+                    picker.notice = plain_sentence(as_text(error.get("message"))) or f"Could not connect {name}."
+                self.dirty = True
+            return True
+
+        def on_expiry(seconds: float) -> None:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = f"Connecting {name} timed out after {int(seconds)}s"
+                self.dirty = True
+
+        sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
+        if sent is None and self.model_picker is picker:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            picker.notice = ""
+            self.dirty = True
+
+    def _model_disconnect(self, picker: ModelPicker, slug: str) -> None:
+        """Send `model.disconnect` to Hermes after 2-press Ctrl+D confirmation in `/model`."""
+        sid = self.sid
+        entry = next((p for p in picker.providers if p.slug == slug), None)
+        name = entry.name if entry is not None else slug
+        picker.busy_provider = slug
+        picker.busy_message = f"Disconnecting {name}…"
+        picker.notice = picker.busy_message
+        params: dict[str, Any] = {"slug": slug}
+        if sid:
+            params["session_id"] = sid
+
+        def on_result(result: dict[str, Any]) -> None:
+            if self.sid != sid or self.model_picker is not picker:
+                return
+            picker.apply_disconnected_provider(slug, as_text(result.get("name")) or name)
+            self.dirty = True
+
+        def on_error(error: dict[str, Any]) -> bool:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                if error.get("code") == contract.METHOD_NOT_FOUND:
+                    picker.notice = "This Hermes version does not support inline disconnect — run `hermes model`"
+                else:
+                    picker.notice = plain_sentence(as_text(error.get("message"))) or f"Could not disconnect {name}."
+                self.dirty = True
+            return True
+
+        def on_expiry(seconds: float) -> None:
+            if self.sid == sid and self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = f"Disconnecting {name} timed out after {int(seconds)}s"
+                self.dirty = True
+
+        sent = self._request("model.disconnect", params, on_result, on_error, on_expiry)
+        if sent is None and self.model_picker is picker:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            picker.notice = ""
+            self.dirty = True
 
     def _reasoning_command(self, arg: str) -> None:
         """`/reasoning <level>` sets this session's effort as `/effort <level>` does: `slash.exec` would run it in a
@@ -7540,6 +7925,10 @@ class App(ModesMixin, AgentViewMixin):
         self._forget_waits()  # a turn starts: the last wait and its end line were the idle session's
         self.turn_unknown, self.turn_unknown_count = [], 0
         self.busy_since = self.clock()
+        self.turn_speed_start = None
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.turn_waited = 0.0
         self._count_from_here()
         self.staged, self.claim = list(paths), CLAIM_SUBMITTED
@@ -7833,6 +8222,10 @@ class App(ModesMixin, AgentViewMixin):
         """
         self.tell_turn_runs = False  # an open tell field now says what to do after this turn, not in it
         self.stop_asked = False  # whichever way the turn ended, a stop asked for it is spent
+        self.turn_speed_start = None
+        self.turn_first_token_at = None
+        self.turn_usage_seen = False
+        self.turn_had_tool = False
         self.turns_ended += 1
         # A turn ended before Hermes admitted it (refused, cancelled while the agent built) left what was staged for
         # it: detached. After `message.start` nothing is left (`_claimed` emptied `staged`).
@@ -8978,7 +9371,29 @@ class App(ModesMixin, AgentViewMixin):
         rows.append(BUSY_HELP)
         rows.append(HELP_KEYS)
         rows.append(BARE_HERMES_NOTE)
+        if self.terminal.size()[0] < 80:
+            telemetry = self._telemetry_detail()
+            if telemetry:
+                rows.append(telemetry)
         self._show_output("/help", "\n".join(rows), whole=True)
+
+    def _telemetry_detail(self) -> str:
+        """Full session telemetry for narrow terminals where the bottom line hides or compacts fields."""
+        parts: list[str] = []
+        if self.model:
+            parts.append(f"model {self.model}")
+        if self.context_percent is not None:
+            ctx = f"ctx {self.context_percent:.0f}%"
+            if self.context_used is not None and self.context_max is not None:
+                ctx += f" ({compact_count(self.context_used)}/{compact_count(self.context_max)})"
+            parts.append(ctx)
+        if self.effort_shown:
+            parts.append(effort_words(self.effort_shown))
+        if self.approvals_off:
+            parts.append("approvals off (accept all)")
+        if self.plan_mode:
+            parts.append("plan mode on")
+        return "Session: " + " · ".join(parts) if parts else ""
 
     def _whats_new_command(self, arg: str) -> None:
         """`/whats-new`: this version's What's new under the echo, whenever it is asked for."""
@@ -9019,11 +9434,16 @@ class App(ModesMixin, AgentViewMixin):
         return True
 
     def _keys(self, arg: str) -> None:
-        """The key list on the alternate screen; q or Esc leaves, as in every pager."""
-        self._open_pager("keys", shortcut_lines(self.size[0], self.theme))
+        """The key list on the alternate screen; q or Esc leaves, f toggles overview/full, v Vim help."""
+        word = arg.strip().lower()
+        vim = word in ("vim", "vi")
+        full = word in ("full", "all", "ref", "reference")
+        self._show_pager(KeysPager(self.size[0], self.theme, full=full, vim=vim))
 
     def _quit(self, arg: str) -> None:
         """Close the session first, so Hermes ends its runtime before the gateway reads end of input."""
+        self.yolo_confirm_id = None
+        self.local_questions.clear()
         if self.sid:
             self._turn_off_yolo_set_here(self.sid)
             self._request("session.close", {"session_id": self.sid}, lambda result: None, lambda error: True)
@@ -10817,14 +11237,19 @@ class App(ModesMixin, AgentViewMixin):
         )
         look, paint = self._shown_look(), self._launch_paint()
         # What's new under the card, a blank row between: its longest form the card still fits beside in some form.
-        for news in whats_new_forms(self.whats_new, self.theme, cols) if self.whats_new else []:
-            card = launch_card(look, facts, paint, cols, room - len(news) - 1, self.session_skills)
-            if card:
-                home = self._omh_home()
-                if not self.whats_new_recorded and home is not None:  # said: drawn, in either form; tried once
-                    record_shown(home, self.whats_new)
-                    self.whats_new_recorded = True
-                return [*card, (), *news]
+        news_forms = whats_new_forms(self.whats_new, self.theme, cols) if self.whats_new else ()
+        for compact_fallback in (False, True):
+            for news in news_forms:
+                card = launch_card(
+                    look, facts, paint, cols, room - len(news) - 1, self.session_skills,
+                    compact_fallback=compact_fallback,
+                )
+                if card:
+                    home = self._omh_home()
+                    if not self.whats_new_recorded and home is not None:  # said: drawn, in either form; tried once
+                        record_shown(home, self.whats_new)
+                        self.whats_new_recorded = True
+                    return [*card, (), *news]
         return launch_card(look, facts, paint, cols, room, self.session_skills)
 
     def _launch_swatches(self) -> dict[str, tuple[Style, ...]]:
@@ -10933,6 +11358,9 @@ class App(ModesMixin, AgentViewMixin):
             self.launch_picker = None
             if picker.highlighted != picker.current:
                 self._close_launch_preview()
+        elif action is not None:
+            self.dirty = True
+            return
         self.dirty = True
 
     def _take_launch_clickable(self, budget: Budget, cols: int, rows: int) -> None:
@@ -11698,7 +12126,18 @@ class App(ModesMixin, AgentViewMixin):
             # The plan breathes: a blank row over it (where the tail does not end blank) and one between it and the rule.
             gaps=(self.panel_shown, self.panel_shown),
             gap_reserve=1 + int(rows >= TIP_MIN_ROWS),  # the working row and its tip, kept free as the turn ends
-            below=self.menu_under,  # read after `_slot_lines` made it
+            below=(
+                self._leader_below_lines(cols)
+                if (
+                    not self.menu_under
+                    and not self._menu_rows()
+                    and self._leader_armed()
+                    and cols >= 80
+                    and not is_tiny(rows, cols)
+                    and not self._composer_hidden()
+                )
+                else self.menu_under  # read after `_slot_lines` made it
+            ),
             agents=self._drawn("the agent view", lambda: self._agent_view(cols, rows), cols),
             tail_floor=self._working_rows(),
             known_slash=self.known_slash,
@@ -11871,6 +12310,25 @@ class App(ModesMixin, AgentViewMixin):
             or self.search is not None or self.launch_picker is not None
         )
 
+    _VIM_PENDING_MAX_CELLS = 8
+
+    def _vim_editing_label(self) -> str:
+        """Editing mode and bounded pending Vim grammar when the composer owns keys."""
+        owns = self._composer_open() or (
+            self.picker is not None and self.picker.waiting
+            and self.slot is None and self.search is None and self.rewind_picker is None
+            and self.model_picker is None and self.list_selected is None and self.tree_selected is None
+            and self.launch_picker is None
+        )
+        if not owns:
+            return ""
+        label = self.composer.vim_label
+        pending = self.composer.vim_pending
+        if not label or not pending or (label == VIM_REPLACE and pending == "r"):
+            return label
+        cue = pending if cell_width(pending) <= self._VIM_PENDING_MAX_CELLS else "…"
+        return f"{label}{LABEL_SEPARATOR}{cue}"
+
     def _info_line(self, cols: int) -> Line:
         """The info line, saying what the next key does when that is not the usual (a rewind, Esc's or Ctrl+C's second press).
 
@@ -11918,6 +12376,8 @@ class App(ModesMixin, AgentViewMixin):
         elif self._restart_running():
             seconds = int(self.clock() - self.gateway_restart.started)  # type: ignore[union-attr]
             say, say_style = tuple(form.format(seconds=seconds) for form in GATEWAY_RESTARTING_SAY), self.theme.warn
+        elif self._menu_rows():
+            say = self._menu_focus_keys()
         elif self._newline_keys_due():
             say = NEWLINE_KEYS
         if not say and (dock := self._chart_dock()) is not None:
@@ -11931,27 +12391,34 @@ class App(ModesMixin, AgentViewMixin):
                 say = proofread.HINT_CORRECT
             else:
                 say = proofread.HINT_REMOVE if spelling.word in self.proofread_words else proofread.HINT_ADD
+        if not say and self._leader_armed() and (cols < 80 or is_tiny(self.size[1], cols)):
+            say = self._leader_inline_forms()
+        if not say and self._busy() and self._composer_open():
+            say = self._busy_send_keys()
         badge = self._badge_forms()
         # A tiny terminal keeps its one line for the keys, as it does without the badge (`_badge_forms`).
         background = self._background_forms() if badge and not self._background_hidden() else ()
         # The count is sized on the whole line: the badge, the branch and the background-process row give way before
         # the count does (`info_line`).
-        # Vim mode's INSERT or NORMAL, while the main composer has the keys (a question's or a tell row's has none).
-        editing = self.composer.vim_label if self._composer_open() else ""
+        # Vim mode's INSERT or NORMAL (with bounded pending grammar), while the main composer owns keys.
+        editing = self._vim_editing_label()
         # While a yolo call is out, the mode Shift+Tab presses lead to, dimmed (`mode_label`); the shell's own label wins.
         mode = self._display_mode()
         pending = mode != MODE_SHELL and bool(self.mode_pending)
         mode = self.mode_pending if pending else mode
         room = cols - inset - chip_column(mode, self.theme, editing, pending)
-        if isinstance(say, tuple):
+        if isinstance(say, tuple) and say:
             room -= cell_width(LABEL_SEPARATOR + say[max(len(say) - 2, 0)])
         listing = self.list_selected is not None or self.tree_selected is not None
         chip = self._agent_chip(room) if not listing or self.slot is not None else ()
+        right_forms, right_full = self._info_right_with_full_count()
+        if self._busy():
+            right_full = frozenset()
         line = info_line(
             mode=mode,
             width=cols - inset,
             theme=self.theme,
-            right=self._info_right(),
+            right=right_forms,
             chip=chip,
             say=say,
             say_style=say_style,
@@ -11961,6 +12428,7 @@ class App(ModesMixin, AgentViewMixin):
             branch=branch_forms(self.git.state, self.theme) if self.git is not None and badge else (),
             background=background,
             right_spare=int(bool(self.session_title)),  # the title goes before the row does (`_compose_info_right`)
+            right_full=right_full,
             editing=editing,
             notice=self._update_notice(),
             pending=pending,
@@ -11995,6 +12463,28 @@ class App(ModesMixin, AgentViewMixin):
         picker = self._front_picker()
         return picker.caret if picker is not None and picker is not self.launch_picker else None  # type: ignore[attr-defined]
 
+    def _menu_focus_keys(self) -> tuple[str, ...]:
+        """Keys for an open `/` or `@` completion menu on the info line."""
+        entries, token = self._menu_entries(), self._menu_token()
+        if entries and token is not None and not self._menu_engaged(token):
+            return MENU_MIDLINE_KEYS
+        return MENU_ENGAGED_KEYS
+
+    def _busy_send_keys(self) -> tuple[str, ...]:
+        """Active-turn send/steer/queue cue on the info line when the composer is open."""
+        seen = self.composer.shown()
+        if self.composer.text.strip():
+            can_steer = (
+                self.transcript.running and self._steer_keys_live() and not self.plan_mode and not self.queued
+                and not seen.startswith(("/", "!")) and not self.composer.images
+            )
+            return STEER_NOW_SAY if can_steer else QUEUE_ON_ENTER_SAY
+        if self.plan_mode:
+            return QUEUE_PLAN_SAY
+        if self.transcript.running and self._steer_keys_live() and not self.queued:
+            return TYPE_TO_STEER_SAY
+        return ()
+
     def _picker_keys(self) -> tuple[str, ...]:
         """The open picker's or search's keys, said on the info line in place of the composer's; () with neither open."""
         if self.proofread_review is not None:
@@ -12009,7 +12499,7 @@ class App(ModesMixin, AgentViewMixin):
         if picker is self.search:
             return SEARCH_HINTS
         if picker is self.model_picker:
-            return MODEL_EXPLORER_KEYS if self._model_explorer() else MODEL_PICKER_KEYS
+            return self.model_picker.keys(explorer=self._model_explorer())
         return REWIND_PICKER_KEYS if picker is self.rewind_picker else MODEL_PICKER_KEYS
 
     def _interrupt_hint(self) -> str:
@@ -12600,7 +13090,7 @@ class App(ModesMixin, AgentViewMixin):
             Span(f" {percent:.0f}%", style),
         )
         gauge: Line = tuple(span for span in spans if span.text)
-        forms = [gauge, (Span(f"ctx {percent:.0f}%", style),)]
+        forms = [gauge, (Span(f"ctx {percent:.0f}%", style),), (Span(f"{percent:.0f}%", style),)]
         if self.context_used is not None and self.context_max is not None:
             counts = f" {compact_count(self.context_used)}/{compact_count(self.context_max)}"
             forms.insert(0, (*gauge, Span(counts, self.theme.muted)))
@@ -12611,29 +13101,27 @@ class App(ModesMixin, AgentViewMixin):
 
         Its forms are the same at every width; `info_line` picks the one that fits.
         """
+        return self._info_right_with_full_count()[0]
+
+    def _info_right_with_full_count(self) -> tuple[tuple[Line, ...], frozenset[Line]]:
+        """Cached right-side forms and the subset keeping full telemetry."""
         shown = (self.model, self.context_percent, self.context_used, self.context_max, self.effort_shown, self.effort_asked,
                  self._busy(), self.slot is not None, self.session_title, self.show_cost and self.session_cost)
         held = self.info_held
         if held is not None and held[0] == shown and held[1] is self.theme and held[2] is self.hud:
-            return held[3]
-        forms = self._compose_info_right()
-        self.info_held = (shown, self.theme, self.hud, forms)
-        return forms
+            return held[3], held[4]
+        forms, full_set = self._compose_info_right_with_full_count()
+        self.info_held = (shown, self.theme, self.hud, forms, full_set)
+        return forms, full_set
 
     def _compose_info_right(self) -> tuple[Line, ...]:
         """The right side's forms, longest first: the session's title, the HUD's chips, the model, the context and the
-        effort, then less.
+        effort, then less."""
+        forms, _full_count = self._compose_info_right_with_full_count()
+        return forms
 
-        The title (Hermes' `session.title`, cut to `INFO_TITLE_CELLS`) goes
-        first; the model then shortens (`model_forms`), then the context
-        shortens (`_context_forms`) and goes, then the effort, and only then
-        the model, so a line wide enough for its shortest name always names
-        it; the HUD's chips (`hud_chips`: a repeating call, the tool calls in
-        flight) go last. An effort Hermes has not confirmed yet shows dimmed,
-        with `PENDING_MARK`. Under Hermes' `display.show_cost`, the session's
-        cost Hermes' usage says goes after the effort in the longest form
-        only, so it goes before anything else does (the title aside).
-        """
+    def _compose_info_right_with_full_count(self) -> tuple[tuple[Line, ...], frozenset[Line]]:
+        """The right side's forms, longest first, and the subset keeping full telemetry (model, context, effort)."""
         payload = self.hud.payload if self.hud is not None else None
         chips = list(hud_chips(payload, self.theme, turn_runs=self._busy(), question_waits=self.slot is not None))
         contexts = self._context_forms() or [()]
@@ -12642,16 +13130,33 @@ class App(ModesMixin, AgentViewMixin):
             (Span(effort_words(asked) + PENDING_MARK, self.theme.dim),) if asked
             else (Span(effort_words(self.effort_shown), self.theme.muted),)
         )
+        effort_compact: Line = (
+            (Span(effort_words(asked, compact=True) + PENDING_MARK, self.theme.dim),) if asked
+            else (Span(effort_words(self.effort_shown, compact=True), self.theme.muted),)
+        )
         models: list[Line] = [(Span(name, self.theme.muted),) for name in model_forms(self.model)]
         short = models[-1] if models else ()
-        fields = [[*chips, model, contexts[0], effort] for model in models]
-        fields += [*([*chips, short, context, effort] for context in contexts[1:]), [*chips, short, effort], [*chips, short]]
-        fields += [[*chips, contexts[0], effort], *([*chips, context] for context in contexts), chips]
+        compact_name = truncate(model_forms(self.model)[-1], COMPACT_MODEL_CELLS) if models else ""
+        compact_model: Line = (Span(compact_name, self.theme.muted),) if compact_name else ()
+        model_variants = [short] if not compact_model or compact_model == short else [short, compact_model]
+        full_fields = [[*chips, model, contexts[0], effort] for model in models]
+        full_fields += [[*chips, short, context, effort] for context in contexts[1:-1]]
+        compact_full_fields = [
+            *([[*chips, short, contexts[-1], effort]] if len(contexts) > 1 else []),
+            *([*chips, m, context, effort_compact] for m in model_variants for context in contexts[1:]),
+        ]
+        degraded_fields = [
+            [*chips, short, effort],
+            [*chips, short],
+            [*chips, contexts[0], effort],
+            *([*chips, context] for context in contexts[:-1]),
+            chips,
+        ]
         if self.show_cost and self.session_cost:
             cost: Line = (Span(self.session_cost, self.theme.muted),)
-            fields = [[*fields[0], cost], *fields]
+            full_fields = [[*full_fields[0], cost], *full_fields]
         forms: list[Line] = []
-        for parts in fields:
+        for parts in [*full_fields, *degraded_fields, *compact_full_fields]:
             joined: Line = ()
             for part in (part for part in parts if part):
                 joined += ((Span(INFO_SEPARATOR, self.theme.dim),) if joined else ()) + part
@@ -12660,7 +13165,16 @@ class App(ModesMixin, AgentViewMixin):
         if self.session_title:
             title: Line = (Span(truncate(self.session_title, INFO_TITLE_CELLS), self.theme.muted),)
             forms.insert(0, (*title, Span(INFO_SEPARATOR, self.theme.dim), *forms[0]) if forms else title)
-        return tuple(forms)
+        full_set = set()
+        for parts in [*full_fields, *compact_full_fields]:
+            joined = ()
+            for part in (part for part in parts if part):
+                joined += ((Span(INFO_SEPARATOR, self.theme.dim),) if joined else ()) + part
+            if joined:
+                full_set.add(joined)
+        if self.session_title and forms:
+            full_set.add(forms[0])
+        return tuple(forms), frozenset(full_set)
 
 
 # ── entry point ───────────────────────────────────────────────────────────
@@ -12792,18 +13306,33 @@ class _LaunchWait:
         self.phase = LAUNCH_DRAINING.format(work=work, cap=duration_text(self.drain_cap), seconds="{seconds}")
         return True
 
+    def _tty_columns(self) -> int | None:
+        try:
+            return os.get_terminal_size(self.stream.fileno()).columns
+        except (OSError, ValueError, AttributeError):
+            return None
+
     def __call__(self) -> bool:
         waited = self.waited()
         if waited < LAUNCH_WAIT_QUIET_SECONDS or self.broken:
             return False
-        line = self.phase.format(seconds=int(waited))
+        seconds = int(waited)
+        line = self.phase.format(seconds=seconds)
         tty = _is_tty(self.stream)
+        cols = self._tty_columns() if tty else None
+        display = line
+        if cols is not None and cell_width(line) >= cols:
+            # Keep the live counter visible even when the description is clipped.
+            prefix = f"{seconds}s · "
+            width = max(cols - 1, 0)
+            detail = self.phase.removeprefix("omh: ").split(" ({seconds}s)", 1)[0]
+            display = truncate(prefix, width) + truncate(detail, max(width - cell_width(prefix), 0))
         if not self.said or self.said[-1] != self.phase:
             self.said.append(self.phase)
-        elif not tty or line == self.shown:
+        elif not tty or display == self.shown:
             return False
-        self._write(f"\r\x1b[2K{line}" if tty else line + "\n")
-        self.shown = line if tty and not self.broken else ""
+        self._write(f"\r\x1b[2K{display}" if tty else line + "\n")
+        self.shown = display if tty and not self.broken else ""
         return False
 
     def _write(self, text: str) -> None:

@@ -912,8 +912,8 @@ export interface OpMap {
   };
   /** The title a Claude Code or Codex conversation has in the agent's own session files (`""` when none yet). */
   "cli.title": { params: { agent: "claude" | "codex"; session: string; cwd?: string }; result: { title: string; model?: string; started?: number } };
-  /** Subscription usage of the CLIs on this machine, from their own session files (read-only). */
-  "usage.read": { params: Record<string, never>; result: { providers: UsageProvider[] } };
+  /** Subscription usage of the CLIs on this machine (from their own session files) and local API-key usage (read-only). */
+  "usage.read": { params: Record<string, never>; result: UsageResult };
   /** The coding CLIs on this computer with their logins: the CLI's own home first, then omher's added ones. */
   "accounts.list": { params: Record<string, never>; result: { groups: AccountGroup[] } };
   /** A bot's Hermes credential pool (`hermes -p <bot> auth list`, BOUNDARY rule 73): rows only, nothing token-shaped. */
@@ -1010,8 +1010,42 @@ export interface UsageWindow {
   limited?: boolean;
 }
 
+export interface UsageActivityBucket {
+  tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  calls: number;
+}
+
+export interface UsageActivity {
+  day: UsageActivityBucket;
+  week: UsageActivityBucket;
+  model?: string | null;
+}
+
+export interface ApiUsageWindow {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cost_usd: number | null;
+}
+
+export interface ApiUsageProvider {
+  provider: string;
+  day: ApiUsageWindow;
+  month: ApiUsageWindow;
+  models: string[];
+}
+
+export interface UsageResult {
+  providers: UsageProvider[];
+  api_providers?: ApiUsageProvider[];
+}
+
 export interface UsageProvider {
-  id: "codex" | "claude" | "grok" | "gemini";
+  id: "codex" | "claude" | "grok" | "gemini" | "agy";
   plan?: string;
   windows: UsageWindow[];
   state: UsageState;
@@ -1019,6 +1053,8 @@ export interface UsageProvider {
   source_mtime: number | null;
   /** Claude only, with two or more logins on this computer: each one and only its own usage record. */
   accounts?: UsageAccount[];
+  /** Local token and turn totals when the CLI writes transcript usage but no percentage quota (Antigravity). */
+  activity?: UsageActivity;
 }
 
 export interface UsageAccount {

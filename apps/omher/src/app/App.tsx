@@ -9,6 +9,7 @@ import { MentionContext, type Mentions } from "../chat/parts/Mention";
 import { botResolver } from "../chat/parts/mentions";
 import { slots } from "../features";
 import { Sidebar } from "../sidebar/Sidebar";
+import { SpaceRail, useSpaceJump } from "../sidebar/SpaceRail";
 import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
@@ -23,6 +24,8 @@ import { ThreadsOverview } from "../threads/ThreadsOverview";
 import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
+import { useMruTracker } from "./mru";
+import { GotoPicker } from "./GotoPicker";
 import { startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
 import { useServerMode } from "./remote";
@@ -54,6 +57,8 @@ export function App() {
   useLookAttributes(s.ui.look);
   useShortcuts();
   useAsksBadge();
+  useMruTracker();
+  useSpaceJump();
   const term = useTermPanel();
   const preview = usePreview();
   const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
@@ -136,10 +141,12 @@ export function App() {
       data-layout-view={layout.config.view}
       data-sidebar-compact={layout.config.sidebar.compact ? "true" : undefined}
       data-sidebar-hidden={layout.config.sidebar.hidden ? "true" : undefined}
+      data-space-rail={layout.config.sidebar.rail ? "true" : undefined}
       data-custom-accent={layout.config.accent ? "true" : undefined}
       style={winStyle}
       lang={s.ui.lang}
     >
+      {layout.config.sidebar.rail && <SpaceRail />}
       <Sidebar />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
         {layout.error && (
@@ -273,6 +280,7 @@ export function App() {
             <DetailsFallback bot={bot} onClose={close} />
           ))}
       </aside>
+      <GotoPicker />
     </div>
     </MentionContext.Provider>
   );

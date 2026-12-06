@@ -2,7 +2,7 @@
 // "New folder…" are parsed defensively, listed once, put at the top of the saved order, and removed without
 // touching the rest.
 import { describe, expect, it } from "vitest";
-import { addFolder, addedFolders, allCollapsed, folderSummary, goneFolders, isFolderGone, ranElsewhere, setFolderGone, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, isCollapsed, moveFolder, orderFolders, parseFolderPrefs, removeFolder, setAllFolders, toggleFolder, withAdded, type FolderPrefs } from "./folders";
+import { addFolder, addedFolders, allCollapsed, folderSummary, goneFolders, groupSpaces, isFolderGone, ranElsewhere, setFolderGone, spaceBadge, worktreeParentName, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, isCollapsed, moveFolder, orderFolders, parseFolderPrefs, removeFolder, setAllFolders, toggleFolder, withAdded, type FolderPrefs, type SpaceGroup } from "./folders";
 
 const NONE: FolderPrefs = { collapsed: [], order: [] };
 const shown = (p: FolderPrefs, sessions: string[]) => orderFolders(withAdded(sessions.map((cwd) => ({ cwd, rows: [cwd] })), addedFolders(p)), p.order).map((g) => g.cwd);
@@ -348,5 +348,158 @@ describe("folderSummary", () => {
     expect(folderSummary(["bell", "busy"])).toEqual({ count: 2, busy: true, needs: true, news: false, failed: false });
     expect(folderSummary(["news", "bell", "err"])).toEqual({ count: 3, busy: false, needs: true, news: true, failed: true });
     expect(folderSummary([])).toEqual({ count: 0, busy: false, needs: false, news: false, failed: false });
+  });
+});
+
+describe("spaceBadge", () => {
+  it("derives clean 1-2 character uppercase initials across ASCII, hyphenated, root, tilde, and non-ASCII names", () => {
+    expect(spaceBadge("/Users/x/Desktop/khope/oh-my-hermes").initials).toBe("OH");
+    expect(spaceBadge("/Users/x/Desktop/khope").initials).toBe("KH");
+    expect(spaceBadge("/Users/x/app").initials).toBe("AP");
+    expect(spaceBadge("/Users/x/a").initials).toBe("A");
+    expect(spaceBadge("/").initials).toBe("/");
+    expect(spaceBadge("~").initials).toBe("~");
+    expect(spaceBadge("/Users/x/한글폴더").initials).toBe("한");
+    expect(spaceBadge("/Users/x/.config").initials).toBe("CO");
+    expect(spaceBadge("C:\\Users\\you\\my_repo").initials).toBe("MR");
+    expect(spaceBadge("C:\\").initials).toBe("C");
+    expect(spaceBadge("").initials).toBe("?");
+  });
+
+  it("computes a deterministic tone in 0..5 keyed by normalized pathKey", () => {
+    const paths = [
+      "/Users/x/Desktop/khope/oh-my-hermes",
+      "/Users/x/Desktop/khope",
+      "/Users/x/app",
+      "/",
+      "~",
+      "/Users/x/한글폴더",
+      "C:\\Users\\you\\my_repo",
+    ];
+    for (const p of paths) {
+      const b = spaceBadge(p);
+      expect(Number.isInteger(b.tone)).toBe(true);
+      expect(b.tone).toBeGreaterThanOrEqual(0);
+      expect(b.tone).toBeLessThanOrEqual(5);
+      expect(spaceBadge(p)).toEqual(b);
+    }
+    // Equivalent spellings / NFC vs NFD / Windows drive casing produce identical badge + tone
+    expect(spaceBadge("/Users/x/app/")).toEqual(spaceBadge("/Users/x/app"));
+    const nfc = "/Users/x/한글폴더";
+    expect(spaceBadge(nfc.normalize("NFD"))).toEqual(spaceBadge(nfc));
+    expect(spaceBadge("c:/users/you/my_repo/")).toEqual(spaceBadge("C:\\Users\\you\\my_repo"));
+  });
+});
+
+describe("worktreeParentName", () => {
+  it("detects -worktrees, -wt, .worktrees, and .git-worktrees across POSIX and Windows paths", () => {
+    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes-worktrees/feat/foo")).toEqual({
+      parentName: "oh-my-hermes",
+      worktreeLabel: "feat/foo",
+    });
+    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes-wt/fix-1/")).toEqual({
+      parentName: "oh-my-hermes",
+      worktreeLabel: "fix-1",
+    });
+    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes/.worktrees/feat/bar")).toEqual({
+      parentName: "oh-my-hermes",
+      worktreeLabel: "feat/bar",
+    });
+    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes/.git-worktrees/hotfix")).toEqual({
+      parentName: "oh-my-hermes",
+      worktreeLabel: "hotfix",
+    });
+    // Cross-platform Windows drive + UNC paths
+    expect(worktreeParentName("C:\\code\\my-repo-worktrees\\feat\\win")).toEqual({
+      parentName: "my-repo",
+      worktreeLabel: "feat/win",
+    });
+    expect(worktreeParentName("C:/code/my-repo/.worktrees/fix")).toEqual({
+      parentName: "my-repo",
+      worktreeLabel: "fix",
+    });
+    expect(worktreeParentName("\\\\server\\share\\repo-wt\\exp")).toEqual({
+      parentName: "repo",
+      worktreeLabel: "exp",
+    });
+  });
+
+  it("returns null for ordinary folders, roots, tilde paths, or empty worktree rest", () => {
+    for (const p of [
+      "",
+      "/",
+      "C:\\",
+      "~",
+      "~/oh-my-hermes-worktrees/feat/foo",
+      "/Users/x/Desktop/khope/oh-my-hermes",
+      "/Users/x/Desktop/khope/oh-my-hermes-worktrees",
+      "/Users/x/Desktop/khope/oh-my-hermes-worktrees/",
+      "/Users/x/Desktop/khope/oh-my-hermes-wt",
+      "/Users/x/Desktop/khope/oh-my-hermes/.worktrees",
+      "/Users/x/Desktop/khope/oh-my-hermes/.git-worktrees/",
+      "/Users/x/-worktrees/foo",
+      "/Users/x/-wt/foo",
+      "/.worktrees/foo",
+    ]) {
+      expect(worktreeParentName(p), p).toBeNull();
+    }
+  });
+});
+
+describe("groupSpaces", () => {
+  it("nests matching worktrees under their parent Space while preserving caller ordering", () => {
+    const groups = [
+      { cwd: "/Users/x/code/other", rows: ["o1"] },
+      { cwd: "/Users/x/code/oh-my-hermes-worktrees/feat/a", rows: ["w1"] },
+      { cwd: "/Users/x/code/oh-my-hermes", rows: ["m1", "m2"] },
+      { cwd: "/Users/x/code/oh-my-hermes/.worktrees/fix/b", rows: ["w2"] },
+      { cwd: "/Users/x/code/oh-my-hermes-wt/exp", rows: ["w3"] },
+    ];
+    const spaces: SpaceGroup<string>[] = groupSpaces(groups);
+    expect(spaces).toEqual([
+      { cwd: "/Users/x/code/other", rows: ["o1"], worktrees: [] },
+      {
+        cwd: "/Users/x/code/oh-my-hermes",
+        rows: ["m1", "m2"],
+        worktrees: [
+          { cwd: "/Users/x/code/oh-my-hermes-worktrees/feat/a", label: "feat/a", rows: ["w1"] },
+          { cwd: "/Users/x/code/oh-my-hermes/.worktrees/fix/b", label: "fix/b", rows: ["w2"] },
+          { cwd: "/Users/x/code/oh-my-hermes-wt/exp", label: "exp", rows: ["w3"] },
+        ],
+      },
+    ]);
+  });
+
+  it("matches parents via normalized pathKey (trailing slash, NFD/NFC, Windows drive case) and never matches different dirs with the same leaf", () => {
+    const nfc = "/Users/x/문서/앱";
+    const nfdWt = `${nfc.normalize("NFD")}-worktrees/feat/1`;
+    const spaces = groupSpaces([
+      { cwd: `${nfc}/`, rows: ["main"] },
+      { cwd: nfdWt, rows: ["wt1"] },
+      { cwd: "/elsewhere/앱-worktrees/feat/2", rows: ["other-dir-wt"] },
+      { cwd: "C:\\Code\\Repo", rows: ["win-main"] },
+      { cwd: "c:/code/repo-wt/fix", rows: ["win-wt"] },
+    ]);
+    expect(spaces).toHaveLength(3);
+    expect(spaces[0].cwd).toBe(`${nfc}/`);
+    expect(spaces[0].worktrees).toEqual([{ cwd: nfdWt, label: "feat/1", rows: ["wt1"] }]);
+    // Different directory with same leaf stays standalone
+    expect(spaces[1]).toEqual({ cwd: "/elsewhere/앱-worktrees/feat/2", rows: ["other-dir-wt"], worktrees: [] });
+    // Windows case-insensitive match
+    expect(spaces[2].cwd).toBe("C:\\Code\\Repo");
+    expect(spaces[2].worktrees).toEqual([{ cwd: "c:/code/repo-wt/fix", label: "fix", rows: ["win-wt"] }]);
+  });
+
+  it("creates no phantom parent folder when parent repo is absent and keeps unmatched worktrees standalone without dropping rows", () => {
+    const spaces = groupSpaces([
+      { cwd: "/Users/x/code/orphan-worktrees/feat/a", rows: ["a1"] },
+      { cwd: "/Users/x/code/orphan-worktrees/feat/b", rows: ["b1", "b2"] },
+      { cwd: "/Users/x/code/solo-wt/only", rows: ["s1"] },
+    ]);
+    expect(spaces).toEqual([
+      { cwd: "/Users/x/code/orphan-worktrees/feat/a", rows: ["a1"], worktrees: [] },
+      { cwd: "/Users/x/code/orphan-worktrees/feat/b", rows: ["b1", "b2"], worktrees: [] },
+      { cwd: "/Users/x/code/solo-wt/only", rows: ["s1"], worktrees: [] },
+    ]);
   });
 });

@@ -134,7 +134,7 @@ test("the background menu makes a folder group that survives a reload; the heade
   await expect(made).toBeVisible();
   await expect(made.locator(".tg-n")).toHaveText("new-app");
   await expect(made.locator(".tg-chev svg")).toBeVisible();
-  await expect(made.locator(".tg-ic svg")).toBeVisible();
+  await expect(made.locator(".tg-ic .tg-space-badge")).toBeVisible();
   await expect(made.getByTestId("term-group-branch")).toHaveText("feature/checkout-flow");
   await expect(made.getByTestId("term-group-toggle")).toHaveAttribute("aria-expanded", "true");
   await expect(made.getByTestId("term-group-empty")).toHaveText("No terminals · right-click to add");

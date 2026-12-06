@@ -43,6 +43,7 @@ import type {
   TerminalRun,
   Worktree,
   UsageProvider,
+  UsageResult,
   WorktreeDiff,
   MediaFile,
   SubagentState,
@@ -2903,8 +2904,8 @@ export interface Actions {
   runsCli(params?: { agent?: CliAgent; cwd?: string; since?: number }): Promise<{ runs: AgentRunSummary[] }>;
   /** A SESSIONS chat's title from the agent's own session files (`cli.title`). */
   cliTitle(agent: "claude" | "codex", session: string, cwd?: string): Promise<{ title: string; model?: string; started?: number }>;
-  /** Subscription usage meters (sidebar); the meter keeps its own copy. */
-  usage(): Promise<{ providers: UsageProvider[] }>;
+  /** Subscription and local API-key usage meters (sidebar); the meter keeps its own copy. */
+  usage(): Promise<UsageResult>;
   /** TERMINALS folder headers' git state (rule 62, folderGit.ts): the stamps of `folders`, then one folder's read. */
   gitStamps(folders: string[]): Promise<{ stamps: Record<string, string | null> }>;
   gitStatus(folder: string): Promise<{ state: FolderGitState | null; later?: boolean }>;

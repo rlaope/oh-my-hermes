@@ -249,13 +249,13 @@ Bare `/resume` and Ctrl+X use this table; the launcher's resume picker keeps
 its gateway-only scope. Exact-title lookups still go through the gateway.
 
 Leaving a session (`/new`, a switch) declines that session's open requests and
-says so in the new transcript. Shift+Tab is the one key that changes what
-Hermes asks; the approval answers above change it only for the commands they
-match. Shift+Tab may turn on Hermes' per-session yolo, the switch it sets in
-Hermes' own TUI, which stops Hermes from sending approval requests for that
-session; the TUI still answers none, because Hermes then sends none. It does
-this only on the person's keypress, with a `config.set` that names the session
-and an explicit value and never a `scope`, so it never writes the global
+says so in the new transcript. `/yolo` (with explicit local confirmation) is
+what turns on Hermes' per-session yolo, the switch it sets in Hermes' own TUI,
+which stops Hermes from sending approval requests for that session; the TUI
+still answers none, because Hermes then sends none. Shift+Tab cycles between
+normal and plan only, and exits TUI-owned accept all when active, never turning
+yolo on. Turning yolo on sends a `config.set` that names the session and an
+explicit value and never a `scope`, so it never writes the global
 `approvals.mode` and never sets the switch for the gateway process. Leaving a
 session it turned yolo on for, or whose yolo call is still unanswered (`/new`,
 a switch, `/quit`, any exit), it first sends that session an explicit off,

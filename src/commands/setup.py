@@ -178,7 +178,14 @@ from ..team_profiles import (
     list_team_profile_packs,
     operating_model_ids,
 )
-from .common import _action_label, _paths, _print_json, _wants_json
+from .common import (
+    _action_label,
+    _paths,
+    _print_json,
+    _print_wrapped,
+    _terminal_columns,
+    _wants_json,
+)
 from .language import LANGUAGE_CODES, language_from_env, normalize_language, tr
 from .profile_isolation import add_doctor_profile_isolation_argument
 from .model_setup_flow import (
@@ -5908,6 +5915,7 @@ def _provider_summary_line(providers: dict[str, object], *, language: str) -> st
 
 def _print_doctor_summary(payload: dict[str, object], *, language: str = "en") -> None:
     use_color = _use_color()
+    width = _terminal_columns()
     checks = payload.get("checks", [])
     if not isinstance(checks, list):
         checks = []
@@ -5918,30 +5926,41 @@ def _print_doctor_summary(payload: dict[str, object], *, language: str = "en") -
     passing = int(summary.get("passing", sum(1 for check in checks if isinstance(check, dict) and check.get("ok"))))
     total = int(summary.get("total", len(checks)))
     title_key = "doctor_complete" if ok else "doctor_needs_attention"
-    print(_color(tr(language, title_key), "1;36" if ok else "1;33", use_color))
-    print(_color(tr(language, "summary"), "1;32", use_color))
-    print(f"  {tr(language, 'doctor_status', status=tr(language, 'doctor_status_ok' if ok else 'doctor_status_needs_attention'))}")
-    print(f"  {tr(language, 'doctor_checks', passing=passing, total=total)}")
-    print(
-        f"  {tr(language, 'doctor_issue_counts', blocking=summary.get('blocking', 0), warnings=summary.get('warnings', 0))}"
+    _print_wrapped(tr(language, title_key), width=width, color_code="1;36" if ok else "1;33", use_color=use_color)
+    _print_wrapped(tr(language, "summary"), width=width, color_code="1;32", use_color=use_color)
+    _print_wrapped(
+        tr(language, "doctor_status", status=tr(language, "doctor_status_ok" if ok else "doctor_status_needs_attention")),
+        width=width,
+        indent="  ",
+    )
+    _print_wrapped(tr(language, "doctor_checks", passing=passing, total=total), width=width, indent="  ")
+    _print_wrapped(
+        tr(language, "doctor_issue_counts", blocking=summary.get("blocking", 0), warnings=summary.get("warnings", 0)),
+        width=width,
+        indent="  ",
     )
     build_identity = payload.get("build_identity", {})
     if isinstance(build_identity, dict) and build_identity.get("summary"):
-        print(f"  {tr(language, 'doctor_build_identity', identity=build_identity['summary'])}")
+        _print_wrapped(
+            tr(language, "doctor_build_identity", identity=build_identity["summary"]),
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
     delivery = payload.get("pr_delivery", {})
     granted = [row for row in (delivery.get("profiles", []) if isinstance(delivery, dict) else [])
                if isinstance(row, dict) and row.get("state") == "on"]
     for row in granted:
         line = tr(language, "doctor_pr_delivery_on", profile=row.get("hermes_home", ""),
                   prefix=row.get("branch_prefix", ""), since=row.get("granted_at", ""))
-        print(f"  {line}")
+        _print_wrapped(line, width=width, indent="  ", subsequent_indent="    ")
     if isinstance(delivery, dict) and not granted:
-        print(f"  {tr(language, 'doctor_pr_delivery_off')}")
+        _print_wrapped(tr(language, "doctor_pr_delivery_off"), width=width, indent="  ", subsequent_indent="    ")
     for shared in (delivery.get("shared_prefixes", []) if isinstance(delivery, dict) else []):
         if isinstance(shared, dict):
             line = tr(language, "doctor_pr_delivery_shared_prefix", count=len(shared.get("profiles", [])),
                       prefix=shared.get("branch_prefix", ""))
-            print(f"  {line}")
+            _print_wrapped(line, width=width, indent="  ", subsequent_indent="    ")
     groups = summary.get("groups", [])
     if isinstance(groups, list):
         for group in groups:
@@ -5949,77 +5968,152 @@ def _print_doctor_summary(payload: dict[str, object], *, language: str = "en") -
                 continue
             group_key = "doctor_group_" + str(group.get("name", "unknown"))
             status_key = "doctor_group_status_" + str(group.get("status", "ok"))
-            print(
-                f"  {tr(language, group_key)}: {tr(language, status_key)} "
-                f"({group.get('passing', 0)}/{group.get('total', 0)})"
+            _print_wrapped(
+                f"{tr(language, group_key)}: {tr(language, status_key)} "
+                f"({group.get('passing', 0)}/{group.get('total', 0)})",
+                width=width,
+                indent="  ",
+                subsequent_indent="    ",
             )
     observation_lines = _doctor_observation_boundary_lines(checks, language=language)
     if observation_lines:
-        print(_color(tr(language, "doctor_observation_boundaries"), "1;32", use_color))
+        _print_wrapped(tr(language, "doctor_observation_boundaries"), width=width, color_code="1;32", use_color=use_color)
         for line in observation_lines:
-            print(f"  {line}")
+            _print_wrapped(line, width=width, indent="  ", subsequent_indent="    ")
     state_log = payload.get("state_log", {})
     if isinstance(state_log, dict) and state_log.get("path") and state_log.get("entry"):
-        print(f"  {tr(language, 'state_log', path=state_log.get('path'), entry=state_log.get('entry'))}")
-    _print_doctor_privacy_controls(payload)
-    _print_doctor_gateway_health(checks, language=language, use_color=use_color)
-    _print_doctor_prompt_cache(checks, language=language, use_color=use_color)
-    for check in checks:
-        if not isinstance(check, dict) or (check.get("ok") and check.get("severity") != "warning"):
-            continue
-        if check.get("name") in {"gateway_health", "prompt_cache_route"}:
-            continue  # printed whole, as its own section, above
-        name = check.get("name", "unknown")
-        message = check.get("message", "")
-        remediation = check.get("remediation", "") or check.get("next_action", "")
-        print(f"  - {name}: {message}")
-        if remediation:
-            print(f"    {tr(language, 'doctor_fix')}: {remediation}")
-    _print_doctor_advice(payload, use_color=use_color)
+        _print_wrapped(
+            tr(language, "state_log", path=state_log.get("path"), entry=state_log.get("entry")),
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
+    _print_doctor_privacy_controls(payload, width=width)
+    blocking_checks = [
+        check
+        for check in checks
+        if isinstance(check, dict)
+        and check.get("name") not in {"gateway_health", "prompt_cache_route"}
+        and not check.get("ok")
+        and check.get("severity") != "warning"
+    ]
+    warning_checks = [
+        check
+        for check in checks
+        if isinstance(check, dict)
+        and check.get("name") not in {"gateway_health", "prompt_cache_route"}
+        and check.get("severity") == "warning"
+    ]
+    if blocking_checks:
+        _print_wrapped(tr(language, "doctor_blocking_issues"), width=width, color_code="1;31", use_color=use_color)
+        for check in blocking_checks:
+            name = check.get("name", "unknown")
+            message = check.get("message", "")
+            remediation = check.get("remediation", "") or check.get("next_action", "")
+            _print_wrapped(f"- {name}: {message}", width=width, indent="  ", subsequent_indent="    ")
+            if remediation:
+                _print_wrapped(
+                    f"{tr(language, 'doctor_fix')}: {remediation}",
+                    width=width,
+                    indent="    ",
+                    subsequent_indent="      ",
+                )
+    if warning_checks:
+        _print_wrapped(tr(language, "doctor_warnings"), width=width, color_code="1;33", use_color=use_color)
+        for check in warning_checks:
+            name = check.get("name", "unknown")
+            message = check.get("message", "")
+            remediation = check.get("remediation", "") or check.get("next_action", "")
+            _print_wrapped(f"- {name}: {message}", width=width, indent="  ", subsequent_indent="    ")
+            if remediation:
+                _print_wrapped(
+                    f"{tr(language, 'doctor_fix')}: {remediation}",
+                    width=width,
+                    indent="    ",
+                    subsequent_indent="      ",
+                )
+    _print_doctor_gateway_health(checks, language=language, use_color=use_color, width=width)
+    _print_doctor_prompt_cache(checks, language=language, use_color=use_color, width=width)
+    _print_doctor_advice(payload, use_color=use_color, width=width)
     next_action = str(payload.get("recommended_next_action", "")).strip()
-    print(_color(tr(language, "next"), "1;32", use_color))
+    _print_wrapped(tr(language, "next"), width=width, color_code="1;32", use_color=use_color)
     if next_action:
-        print(f"  {_doctor_human_next_action(next_action, language=language)}")
-    print(f"  {tr(language, 'doctor_boundary')}")
-    print(f"  {tr(language, 'machine_readable')}")
+        _print_wrapped(
+            _doctor_human_next_action(next_action, language=language),
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
+    _print_wrapped(tr(language, "doctor_boundary"), width=width, indent="  ", subsequent_indent="    ")
+    _print_wrapped(tr(language, "machine_readable"), width=width, indent="  ", subsequent_indent="    ")
 
 
-def _print_doctor_gateway_health(checks: list[object], *, language: str, use_color: bool) -> None:
+def _print_doctor_gateway_health(
+    checks: list[object],
+    *,
+    language: str,
+    use_color: bool,
+    width: int | None = None,
+) -> None:
     """The `gateway_health` row's report, every line of it, whatever its severity: absence is said, not hidden."""
     check = next((item for item in checks if isinstance(item, dict) and item.get("name") == "gateway_health"), None)
     detail = check.get("detail") if check else None
     if not isinstance(detail, dict):
         return
-    print(_color(tr(language, "doctor_gateway_health"), "1;32", use_color))
+    cols = _terminal_columns() if width is None else width
+    _print_wrapped(tr(language, "doctor_gateway_health"), width=cols, color_code="1;32", use_color=use_color)
     for line in detail.get("lines", []):
-        print(f"  {line}")
+        _print_wrapped(str(line), width=cols, indent="  ", subsequent_indent="    ")
     for action in detail.get("next_actions", []) if detail.get("findings") else []:
-        print(f"    {tr(language, 'doctor_fix')}: {action}")
+        _print_wrapped(
+            f"{tr(language, 'doctor_fix')}: {action}",
+            width=cols,
+            indent="    ",
+            subsequent_indent="      ",
+        )
 
 
-def _print_doctor_prompt_cache(checks: list[object], *, language: str, use_color: bool) -> None:
+def _print_doctor_prompt_cache(
+    checks: list[object],
+    *,
+    language: str,
+    use_color: bool,
+    width: int | None = None,
+) -> None:
     """The `prompt_cache_route` row's report, every line: route TTL, fixes, warmer stop reasons."""
     check = next((item for item in checks if isinstance(item, dict) and item.get("name") == "prompt_cache_route"), None)
     detail = check.get("detail") if check else None
     if not isinstance(detail, dict):
         return
-    print(_color(tr(language, "doctor_prompt_cache"), "1;32", use_color))
+    cols = _terminal_columns() if width is None else width
+    _print_wrapped(tr(language, "doctor_prompt_cache"), width=cols, color_code="1;32", use_color=use_color)
     for line in detail.get("lines", []):
-        print(f"  {line}")
+        _print_wrapped(str(line), width=cols, indent="  ", subsequent_indent="    ")
 
 
-def _print_doctor_privacy_controls(payload: dict[str, object]) -> None:
+def _print_doctor_privacy_controls(payload: dict[str, object], *, width: int | None = None) -> None:
     """Say, under the summary, what a privacy control left unread or unwritten."""
     controls = payload.get("privacy_controls")
     if not isinstance(controls, dict):
         return
+    cols = _terminal_columns() if width is None else width
     if controls.get("state_write") == "disabled":
-        print("  State write: disabled (--no-state-write); runtime/state.json was not written and no write probe ran.")
+        _print_wrapped(
+            "State write: disabled (--no-state-write); runtime/state.json was not written and no write probe ran.",
+            width=cols,
+            indent="  ",
+            subsequent_indent="    ",
+        )
     if controls.get("personal_files") == "not_read":
-        print("  Personal files: not read (--no-personal-files); SOUL.md, memories/MEMORY.md and memories/USER.md were not opened.")
+        _print_wrapped(
+            "Personal files: not read (--no-personal-files); SOUL.md, memories/MEMORY.md and memories/USER.md were not opened.",
+            width=cols,
+            indent="  ",
+            subsequent_indent="    ",
+        )
 
 
-def _print_doctor_advice(payload: dict[str, object], *, use_color: bool) -> None:
+def _print_doctor_advice(payload: dict[str, object], *, use_color: bool, width: int | None = None) -> None:
     """Render the read-only Advice lane, separate from doctor checks.
 
     Advice never affects the doctor status or exit code; it is a default-on,
@@ -6041,16 +6135,22 @@ def _print_doctor_advice(payload: dict[str, object], *, use_color: bool) -> None
     skipped = [entry for entry in entries if isinstance(entry, dict) and entry.get("status") == "skipped"]
     if not actionable and not skipped:
         return
-    print(_color("Advice (read-only; does not affect doctor status)", "1;36", use_color))
+    cols = _terminal_columns() if width is None else width
+    _print_wrapped("Advice (read-only; does not affect doctor status)", width=cols, color_code="1;36", use_color=use_color)
     for entry in actionable:
         check_id = entry.get("check_id", "unknown")
         observed = entry.get("observed", "")
         remediation = entry.get("remediation", "")
-        print(f"  - {check_id}: {observed}")
+        _print_wrapped(f"- {check_id}: {observed}", width=cols, indent="  ", subsequent_indent="    ")
         if remediation:
-            print(f"    Suggestion: {remediation}")
+            _print_wrapped(f"Suggestion: {remediation}", width=cols, indent="    ", subsequent_indent="      ")
     for entry in skipped:
-        print(f"  - {entry.get('check_id', 'unknown')}: skipped ({entry.get('reason', '')})")
+        _print_wrapped(
+            f"- {entry.get('check_id', 'unknown')}: skipped ({entry.get('reason', '')})",
+            width=cols,
+            indent="  ",
+            subsequent_indent="    ",
+        )
 
 
 def _doctor_human_next_action(next_action: str, *, language: str) -> str:
@@ -6759,6 +6859,7 @@ def _print_profile_inspect_summary(payload: dict[str, object]) -> None:
 
 def _print_probe_summary(payload: dict[str, object]) -> None:
     use_color = _use_color()
+    width = _terminal_columns()
     capabilities = payload.get("capabilities", [])
     if not isinstance(capabilities, list):
         capabilities = []
@@ -6767,60 +6868,78 @@ def _print_probe_summary(payload: dict[str, object]) -> None:
         if isinstance(capability, dict):
             status = str(capability.get("status", "unknown"))
             counts[status] = counts.get(status, 0) + 1
-    print(_color("OMH capability probe", "1;36", use_color))
-    print(_color("Summary", "1;32", use_color))
-    print(f"  OMH home: {payload.get('omh_home', '')}")
-    print(f"  Hermes home: {payload.get('hermes_home', '')}")
-    print(
-        "  Capabilities: "
+    _print_wrapped("OMH capability probe", width=width, color_code="1;36", use_color=use_color)
+    _print_wrapped("Summary", width=width, color_code="1;32", use_color=use_color)
+    _print_wrapped(f"OMH home: {payload.get('omh_home', '')}", width=width, indent="  ", subsequent_indent="    ")
+    _print_wrapped(f"Hermes home: {payload.get('hermes_home', '')}", width=width, indent="  ", subsequent_indent="    ")
+    _print_wrapped(
+        "Capabilities: "
         f"{counts.get('available', 0)} available, "
         f"{counts.get('missing', 0)} missing, "
         f"{counts.get('unknown', 0)} unknown, "
-        f"{counts.get('unverified', 0)} unverified"
+        f"{counts.get('unverified', 0)} unverified",
+        width=width,
+        indent="  ",
+        subsequent_indent="    ",
     )
     topology = payload.get("target_topology", {})
     if isinstance(topology, dict):
-        print(
-            "  Target topology: "
+        _print_wrapped(
+            "Target topology: "
             f"{topology.get('mode', 'unknown')} "
-            f"({topology.get('known_target_count', 0)} known target(s))"
+            f"({topology.get('known_target_count', 0)} known target(s))",
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
         )
-    print(f"  Plugin distribution ready: {payload.get('plugin_distribution_ready', False)}")
-    print(f"  Native integration claim ready: {payload.get('native_integration_claim_ready', False)}")
-    print(_color("Details", "1;32", use_color))
+    _print_wrapped(
+        f"Plugin distribution ready: {payload.get('plugin_distribution_ready', False)}",
+        width=width,
+        indent="  ",
+    )
+    _print_wrapped(
+        f"Native integration claim ready: {payload.get('native_integration_claim_ready', False)}",
+        width=width,
+        indent="  ",
+    )
+    _print_wrapped("Details", width=width, color_code="1;32", use_color=use_color)
     for capability in capabilities:
         if not isinstance(capability, dict):
             continue
         status = str(capability.get("status", "unknown"))
         name = str(capability.get("name", "unknown"))
         message = _short_summary(str(capability.get("message", "")), limit=120)
-        print(f"  - {name}: {status}")
+        _print_wrapped(f"- {name}: {status}", width=width, indent="  ", subsequent_indent="    ")
         if message:
-            print(f"    {message}")
+            _print_wrapped(message, width=width, indent="    ", subsequent_indent="    ")
     boundary = str(payload.get("claim_boundary", "")).strip()
     if boundary:
-        print(_color("Boundary", "1;32", use_color))
-        print(f"  {boundary}")
+        _print_wrapped("Boundary", width=width, color_code="1;32", use_color=use_color)
+        _print_wrapped(boundary, width=width, indent="  ", subsequent_indent="  ")
     parity = payload.get("parity_matrix")
     if isinstance(parity, dict):
-        _print_probe_parity_summary(parity, use_color=use_color)
+        _print_probe_parity_summary(parity, use_color=use_color, width=width)
     roadmap = payload.get("capability_gap_roadmap")
     if isinstance(roadmap, dict):
-        _print_probe_roadmap_summary(roadmap, use_color=use_color)
-    print(f"  {tr('en', 'machine_readable')}")
+        _print_probe_roadmap_summary(roadmap, use_color=use_color, width=width)
+    _print_wrapped(tr("en", "machine_readable"), width=width, indent="  ", subsequent_indent="    ")
 
 
-def _print_probe_parity_summary(payload: dict[str, object], *, use_color: bool) -> None:
+def _print_probe_parity_summary(payload: dict[str, object], *, use_color: bool, width: int | None = None) -> None:
+    cols = _terminal_columns() if width is None else width
     summary = payload.get("summary", {})
     if not isinstance(summary, dict):
         summary = {}
-    print(_color("Parity matrix", "1;32", use_color))
-    print(
-        "  Common oh-my runtime axes: "
+    _print_wrapped("Parity matrix", width=cols, color_code="1;32", use_color=use_color)
+    _print_wrapped(
+        "Common oh-my runtime axes: "
         f"{summary.get('available', 0)} available, "
         f"{summary.get('partial', 0)} partial, "
         f"{summary.get('planned', 0)} planned, "
-        f"{summary.get('deferred', 0)} deferred"
+        f"{summary.get('deferred', 0)} deferred",
+        width=cols,
+        indent="  ",
+        subsequent_indent="    ",
     )
     capabilities = payload.get("capabilities", [])
     if not isinstance(capabilities, list):
@@ -6831,25 +6950,29 @@ def _print_probe_parity_summary(payload: dict[str, object], *, use_color: bool) 
         title = str(capability.get("title", "unknown"))
         status = str(capability.get("status", "unknown"))
         missing = _short_summary(str(capability.get("missing_piece", "")), limit=108)
-        print(f"  - {title}: {status}")
+        _print_wrapped(f"- {title}: {status}", width=cols, indent="  ", subsequent_indent="    ")
         if missing:
-            print(f"    Gap: {missing}")
+            _print_wrapped(f"Gap: {missing}", width=cols, indent="    ", subsequent_indent="      ")
     boundary = str(payload.get("claim_boundary", "")).strip()
     if boundary:
-        print(_color("Parity boundary", "1;32", use_color))
-        print(f"  {_short_summary(boundary, limit=132)}")
+        _print_wrapped("Parity boundary", width=cols, color_code="1;32", use_color=use_color)
+        _print_wrapped(_short_summary(boundary, limit=132), width=cols, indent="  ", subsequent_indent="  ")
 
 
-def _print_probe_roadmap_summary(payload: dict[str, object], *, use_color: bool) -> None:
+def _print_probe_roadmap_summary(payload: dict[str, object], *, use_color: bool, width: int | None = None) -> None:
+    cols = _terminal_columns() if width is None else width
     summary = payload.get("summary", {})
     if not isinstance(summary, dict):
         summary = {}
-    print(_color("Capability roadmap", "1;32", use_color))
-    print(
-        "  Gaps: "
+    _print_wrapped("Capability roadmap", width=cols, color_code="1;32", use_color=use_color)
+    _print_wrapped(
+        "Gaps: "
         f"{summary.get('baseline_product_gaps', 0)} product setup, "
         f"{summary.get('evidence_gaps', 0)} evidence, "
-        f"{summary.get('optional_or_host_unknowns', 0)} optional/host unknown"
+        f"{summary.get('optional_or_host_unknowns', 0)} optional/host unknown",
+        width=cols,
+        indent="  ",
+        subsequent_indent="    ",
     )
     actions = payload.get("next_actions", [])
     if not isinstance(actions, list):
@@ -6860,12 +6983,17 @@ def _print_probe_roadmap_summary(payload: dict[str, object], *, use_color: bool)
         label = str(action.get("label", "Next action"))
         kind = str(action.get("kind", "unknown"))
         next_step = _short_summary(_roadmap_next_step(action), limit=100)
-        print(f"  - {label} ({kind})")
+        _print_wrapped(f"- {label} ({kind})", width=cols, indent="  ", subsequent_indent="    ")
         if next_step:
-            print(f"    Next: {next_step}")
+            _print_wrapped(f"Next: {next_step}", width=cols, indent="    ", subsequent_indent="      ")
     boundary = str(payload.get("claim_boundary", "")).strip()
     if boundary:
-        print(f"  Boundary: {_short_summary(boundary, limit=132)}")
+        _print_wrapped(
+            f"Boundary: {_short_summary(boundary, limit=132)}",
+            width=cols,
+            indent="  ",
+            subsequent_indent="    ",
+        )
 
 
 def _roadmap_next_step(action: dict[str, object]) -> str:

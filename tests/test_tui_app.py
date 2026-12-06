@@ -2384,7 +2384,10 @@ class LocalCommandTests(AppTestCase):
         self.assertNotIn("skill commands available", pager)  # the recording lists none
         # The keys live in one table that ? and /keys draw; /help points there.
         self.assertIn("Keys: ? on an empty composer, or /keys, lists every key.", pager)
-        self.assertIn("/yolo turns off Hermes' approval prompts for this session, as Shift+Tab's accept all does", pager)
+        self.assertIn(
+            "/yolo on turns off Hermes' approval prompts for this session after confirmation",
+            pager,
+        )
         # The banner no longer says it, so /help is where the way back to Hermes' own terminal stays.
         self.assertIn("Bare `hermes` opens Hermes' own terminal.", pager)
         self.assertIn("┃ ❯ /help\n┃   ⎿  OMH TUI commands:", terminal.history())

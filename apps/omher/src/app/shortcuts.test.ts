@@ -1,4 +1,5 @@
-// Ctrl+` (the bottom terminal panel) on every OS, by the physical key, and never while an input method composes.
+// App-wide keyboard shortcuts: Ctrl+` on every OS, cross-platform tiling/navigation chords, non-Latin physical keys,
+// and never while an input method composes.
 import { describe, expect, it } from "vitest";
 import { shortcutFor } from "./shortcuts";
 
@@ -23,8 +24,8 @@ describe("Ctrl+` opens the terminal panel", () => {
     expect(shortcutFor(k("`", undefined, { ctrlKey: true }), false)).toEqual({ kind: "terminal" });
   });
 
-  it("is not ⌘`, Ctrl+Shift+`, Ctrl+Alt+` or a plain `", () => {
-    expect(shortcutFor(k("`", "Backquote", { metaKey: true }), true)).toBeNull();
+  it("is not ⌘`, Ctrl+Shift+` (on macOS), Ctrl+Alt+` or a plain `", () => {
+    expect(shortcutFor(k("`", "Backquote", { metaKey: true }), true)).toEqual({ kind: "prev-target" });
     expect(shortcutFor(k("~", "Backquote", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
     expect(shortcutFor(k("`", "Backquote", { ctrlKey: true, altKey: true }), false)).toBeNull();
     expect(shortcutFor(k("`", "Backquote", { ctrlKey: true, metaKey: true }), true)).toBeNull();
@@ -41,6 +42,62 @@ describe("Ctrl+` opens the terminal panel", () => {
   it("leaves ⌘J as next-ask (not the terminal)", () => {
     expect(shortcutFor(k("j", "KeyJ", { metaKey: true }), true)).toEqual({ kind: "next-ask" });
     expect(shortcutFor(k("j", "KeyJ", { ctrlKey: true }), false)).toEqual({ kind: "next-ask" });
+  });
+});
+
+describe("cross-platform navigation and tiling shortcuts", () => {
+  it("maps ⌘T / Ctrl+Shift+T to new-shell and keeps ⌘N / Ctrl+N as new-session", () => {
+    expect(shortcutFor(k("n", "KeyN", { metaKey: true }), true)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(k("n", "KeyN", { ctrlKey: true }), false)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(k("t", "KeyT", { metaKey: true }), true)).toEqual({ kind: "new-shell" });
+    expect(shortcutFor(k("T", "KeyT", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "new-shell" });
+    // Ctrl+T without Shift on Win/Linux is left to the terminal/program
+    expect(shortcutFor(k("t", "KeyT", { ctrlKey: true }), false)).toBeNull();
+  });
+
+  it("maps ⌘B / Ctrl+Shift+B to toggle-sidebar, ⌘P / Ctrl+Shift+P to goto-picker, ⌘` / Ctrl+Shift+` to prev-target", () => {
+    expect(shortcutFor(k("b", "KeyB", { metaKey: true }), true)).toEqual({ kind: "toggle-sidebar" });
+    expect(shortcutFor(k("B", "KeyB", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "toggle-sidebar" });
+    expect(shortcutFor(k("p", "KeyP", { metaKey: true }), true)).toEqual({ kind: "goto-picker" });
+    expect(shortcutFor(k("P", "KeyP", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "goto-picker" });
+    expect(shortcutFor(k("`", "Backquote", { metaKey: true }), true)).toEqual({ kind: "prev-target" });
+    expect(shortcutFor(k("~", "Backquote", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "prev-target" });
+  });
+
+  it("maps ⌘⌥1..9 / Ctrl+Alt+1..9 to space jump and skips AltGraph", () => {
+    // macOS Option+1 produces "¡" on US layout
+    expect(shortcutFor(k("¡", "Digit1", { metaKey: true, altKey: true }), true)).toEqual({ kind: "space", index: 0 });
+    expect(shortcutFor(k("9", "Digit9", { ctrlKey: true, altKey: true }), false)).toEqual({ kind: "space", index: 8 });
+    expect(
+      shortcutFor(k("1", "Digit1", { ctrlKey: true, altKey: true, getModifierState: (m) => m === "AltGraph" }), false),
+    ).toBeNull();
+    // European Windows AltGr / Ctrl+Alt printable punctuation (e.g. German Ctrl+Alt+7 -> "{") without AltGraph flag
+    expect(shortcutFor(k("{", "Digit7", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(shortcutFor(k("[", "Digit8", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(shortcutFor(k("]", "Digit9", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(shortcutFor(k("@", "Digit2", { ctrlKey: true, altKey: true }), false)).toBeNull();
+  });
+
+  it("maps Ctrl+Shift+J and Ctrl+Shift+G on Win/Linux for terminal-safe access", () => {
+    expect(shortcutFor(k("J", "KeyJ", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "next-ask" });
+    expect(shortcutFor(k("G", "KeyG", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "graph" });
+    expect(shortcutFor(k("G", "KeyG", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "graph" });
+  });
+
+  it("works on Korean/Japanese/Russian layouts via physical e.code fallback (when not composing)", () => {
+    // Korean 2-set: ㅔ=KeyP, ㅠ=KeyB, ㅅ=KeyT, ㅏ=KeyK, ㅓ=KeyJ, ㅎ=KeyG
+    expect(shortcutFor(k("ㅔ", "KeyP", { metaKey: true }), true)).toEqual({ kind: "goto-picker" });
+    expect(shortcutFor(k("ㅠ", "KeyB", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "toggle-sidebar" });
+    expect(shortcutFor(k("ㅅ", "KeyT", { metaKey: true }), true)).toEqual({ kind: "new-shell" });
+    expect(shortcutFor(k("ㅏ", "KeyK", { metaKey: true }), true)).toEqual({ kind: "search" });
+    expect(shortcutFor(k("ㅓ", "KeyJ", { metaKey: true }), true)).toEqual({ kind: "next-ask" });
+    expect(shortcutFor(k("ㅎ", "KeyG", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "graph" });
+    // Russian: ю=Period, б=Comma, ₩=Backquote
+    expect(shortcutFor(k("ю", "Period", { metaKey: true }), true)).toEqual({ kind: "details" });
+    expect(shortcutFor(k("б", "Comma", { metaKey: true }), true)).toEqual({ kind: "settings" });
+    expect(shortcutFor(k("₩", "Backquote", { metaKey: true }), true)).toEqual({ kind: "prev-target" });
+    // Composing Korean still returns null
+    expect(shortcutFor(k("ㅔ", "KeyP", { metaKey: true, isComposing: true }), true)).toBeNull();
   });
 });
 

@@ -254,6 +254,37 @@ class GuideKeyTests(unittest.TestCase):
         assert app.pager is not None
         self.assertTrue(all(line_width(line) <= 20 for line in app.pager.lines))
 
+    def test_keys_pager_toggles_vim_help_and_slash_keys_vim(self) -> None:
+        from omh.tui.shortcuts import KeysPager, vim_shortcut_lines
+
+        pager = KeysPager(80, DEFAULT_THEME)
+        self.assertFalse(pager.vim)
+        self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
+        self.assertTrue(pager.vim)
+        self.assertEqual(pager.title, "keys (vim)")
+        self.assertEqual(len(pager.lines), len(vim_shortcut_lines(80, DEFAULT_THEME)))
+        footer = "".join(span.text for span in pager.footer("1-24/30", DEFAULT_THEME)[0])
+        self.assertIn("v keys", footer)
+        rendered = "\n".join("".join(span.text for span in line) for line in pager.lines)
+        self.assertIn("normal/accept all/plan", rendered)
+        self.assertIn("Pending (2di, f, g)", rendered)
+
+        self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
+        self.assertFalse(pager.vim)
+        self.assertEqual(pager.title, "keys (overview)")  # v goes back to where `?` starts since #3439
+        self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
+        self.assertTrue(pager.handle_key(Key(CHAR, "f"), 24))  # f from Vim help opens the full reference
+        self.assertEqual((pager.vim, pager.full, pager.title), (False, True, "keys (full)"))
+
+        app, _client = make_app()
+        type_text(app, "/keys vim")
+        app._on_input(Key(ENTER))
+        self.assertIsInstance(app.pager, KeysPager)
+        assert isinstance(app.pager, KeysPager)
+        self.assertTrue(app.pager.vim)
+        app._on_input(Key(CHAR, "q"))
+        self.assertIsNone(app.pager)
+
 
 class CtrlNPNavigationTests(unittest.TestCase):
     def test_helper_mapping(self) -> None:
@@ -994,7 +1025,12 @@ class PendingCharSearchShortcutTests(unittest.TestCase):
                         self.assertEqual((app.composer.text, app.composer.caret, app.composer._register), before)
                         self.assertFalse(app.plan_mode)
                     else:
-                        self.assertEqual([method for method, _params in client.calls], ["config.set"])
+                        if event == Key(TAB, shift=True):
+                            self.assertEqual(client.calls, [])
+                            self.assertTrue(app.plan_mode)
+                        else:
+                            self.assertEqual([method for method, _params in client.calls], ["config.set"])
+                            self.assertFalse(app.plan_mode)
                         self.assertTrue(app.composer.pending)
 
 
@@ -1144,7 +1180,10 @@ class LeaderShortcutTests(unittest.TestCase):
         from omh.tui.keys import TAB
         control._on_input(Key(TAB, shift=True))
         self.assertEqual(leader_client.calls, control_client.calls)
-        self.assertEqual(leader_client.calls, [("config.set", {"key": "yolo", "session_id": leader.sid, "value": "on"})])
+        self.assertEqual(leader_client.calls, [])
+        self.assertTrue(leader.plan_mode)
+        self.assertTrue(control.plan_mode)
+        self.assertFalse(leader.approvals_off)
         self.assertFalse(leader.composer.leader)
 
     def test_leader_t_steps_effort(self) -> None:
@@ -1220,14 +1259,15 @@ class LeaderShortcutTests(unittest.TestCase):
         return app, client
 
     def assert_fresh_mode_chord(self, app: App, client: RecordingClient) -> None:
-        before = len(client.named("config.set"))
+        before_calls = len(client.named("config.set"))
+        before_plan = app.plan_mode
         app._on_input(Key(CHAR, "m"))
-        self.assertEqual(len(client.named("config.set")), before)
+        self.assertEqual(app.plan_mode, before_plan)
+        self.assertEqual(len(client.named("config.set")), before_calls)
         self.arm(app)
         app._on_input(Key(CHAR, "m"))
-        self.assertEqual(client.named("config.set")[before:], [
-            {"key": "yolo", "session_id": app.sid, "value": "on"},
-        ])
+        self.assertEqual(app.plan_mode, not before_plan)
+        self.assertEqual(client.named("config.set")[before_calls:], [])
 
     def test_delayed_session_answer_dismissal_cancels_rearmed_leader(self) -> None:
         app, client = self.normal_app()
@@ -1331,9 +1371,12 @@ class LeaderShortcutTests(unittest.TestCase):
                     app.turn_pending = busy
                     self.arm(app)
                     app._on_input(Key(CHAR, "m"))
-                    self.assertEqual(client.named("config.set"), [
-                        {"key": "yolo", "session_id": app.sid, "value": "on"},
-                    ])
+                    self.assertTrue(app.plan_mode)
+                    self.assertEqual(client.named("config.set"), [])
+                    self.arm(app)
+                    app._on_input(Key(CHAR, "m"))
+                    self.assertFalse(app.plan_mode)
+                    self.assertEqual(client.named("config.set"), [])
                     self.assertTrue(app.picker.waiting)
                     if leader_enter:
                         self.arm(app)
@@ -1380,7 +1423,8 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertTrue(app.composer.leader)
                 self.assertEqual(app.composer.text, "draft")
                 app._on_input(Key(CHAR, "m"))
-                self.assertEqual(len(client.named("config.set")), 1)
+                self.assertTrue(app.plan_mode)
+                self.assertEqual(client.named("config.set"), [])
                 self.arm(app)
                 app._on_input(Key(CHAR, "s"))
                 retry_id = len(client.calls)
@@ -1403,6 +1447,7 @@ class LeaderShortcutTests(unittest.TestCase):
             self.assertIsNone(app.picker)
             self.assertFalse(app.composer.pending)
             app._on_input(Key(CHAR, "m"))
+            self.assertFalse(app.plan_mode)
             self.assertEqual(client.named("config.set"), [])
         self.assert_fresh_mode_chord(app, client)
 
@@ -1582,6 +1627,172 @@ class LeaderShortcutTests(unittest.TestCase):
         self.assertFalse(app.composer.leader)
         self.assertEqual(app.composer.text, "draft")
         self.assertEqual(client.named("input.detect_drop"), [{"session_id": "live-1", "text": "/Users/example/image.png"}])
+
+
+class DiscoveryAndFocusTests(unittest.TestCase):
+    def test_overview_fits_80x24_and_has_category_headings(self) -> None:
+        from omh.tui.shortcuts import OVERVIEW_GROUPS, shortcut_overview_lines
+
+        lines = shortcut_overview_lines(80, DEFAULT_THEME)
+        self.assertLessEqual(len(lines), 40)
+        rendered = "\n".join("".join(span.text for span in line) for line in lines)
+        for category, _rows in OVERVIEW_GROUPS:
+            self.assertIn(category, rendered)
+
+    def test_keys_pager_toggles_overview_and_full_and_rebuilds_on_resize(self) -> None:
+        from omh.tui.shortcuts import KeysPager, shortcut_lines, shortcut_overview_lines
+
+        pager = KeysPager(80, DEFAULT_THEME)
+        self.assertFalse(pager.full)
+        self.assertEqual(pager.title, "keys (overview)")
+        self.assertEqual(len(pager.lines), len(shortcut_overview_lines(80, DEFAULT_THEME)))
+        footer = "".join(span.text for span in pager.footer("1-24/39", DEFAULT_THEME)[0])
+        self.assertIn("f full", footer)
+
+        pager.top = 5
+        self.assertTrue(pager.handle_key(Key(CHAR, "f"), 24))
+        self.assertTrue(pager.full)
+        self.assertEqual(pager.title, "keys (full)")
+        self.assertEqual(pager.top, 0)
+        self.assertEqual(len(pager.lines), len(shortcut_lines(80, DEFAULT_THEME)))
+        footer_full = "".join(span.text for span in pager.footer("1-24/404", DEFAULT_THEME)[0])
+        self.assertIn("f overview", footer_full)
+
+        # Resize rebuilds lines at the new width
+        pager.frame(60, 24, DEFAULT_THEME)
+        self.assertEqual(len(pager.lines), len(shortcut_lines(60, DEFAULT_THEME)))
+
+        self.assertTrue(pager.handle_key(Key(CHAR, "f"), 24))
+        self.assertFalse(pager.full)
+        self.assertEqual(len(pager.lines), len(shortcut_overview_lines(60, DEFAULT_THEME)))
+
+    def test_question_mark_and_slash_keys_open_overview_and_full(self) -> None:
+        from omh.tui.shortcuts import KeysPager
+
+        app, _client = make_app()
+        app._on_input(Key(CHAR, "?"))
+        self.assertIsInstance(app.pager, KeysPager)
+        assert isinstance(app.pager, KeysPager)
+        self.assertFalse(app.pager.full)
+        app._on_input(Key(CHAR, "q"))
+        self.assertIsNone(app.pager)
+
+        type_text(app, "/keys")
+        app._on_input(Key(ENTER))
+        self.assertIsInstance(app.pager, KeysPager)
+        assert isinstance(app.pager, KeysPager)
+        self.assertFalse(app.pager.full)
+        app._on_input(Key(CHAR, "f"))
+        self.assertTrue(app.pager.full)
+        app._on_input(Key(ESCAPE))
+        self.assertIsNone(app.pager)
+
+        type_text(app, "/keys full")
+        app._on_input(Key(ENTER))
+        self.assertIsInstance(app.pager, KeysPager)
+        assert isinstance(app.pager, KeysPager)
+        self.assertTrue(app.pager.full)
+        app._on_input(Key(CHAR, "q"))
+        self.assertIsNone(app.pager)
+
+    def test_menu_focus_cues_and_ctrl_p_menu_vs_plan_fold(self) -> None:
+        from omh.tui.app import MENU_ENGAGED_KEYS, MENU_MIDLINE_KEYS
+        from omh.tui.keys import DOWN, UP
+        from omh.tui.panels import HudSnapshot
+        from test_tui_modes import drawn
+        from test_tui_panels import hud_payload
+
+        plan = [{"text": f"Step {n}", "state": "done" if n < 5 else "active" if n == 5 else "pending"} for n in range(7)]
+        app, _client = make_app(rows=30, cols=80)
+        app.hud = HudSnapshot(app.stored_id, hud_payload(plan), 0.0)
+        drawn(app)
+        self.assertFalse(app.plan_folded)
+
+        # Without an open menu, Ctrl+P folds/unfolds the plan
+        app._on_input(Key(CHAR, "p", ctrl=True))
+        self.assertTrue(app.plan_folded)
+        app._on_input(Key(CHAR, "p", ctrl=True))
+        self.assertFalse(app.plan_folded)
+
+        # Open `/` completion menu: info line shows engaged menu cue, Ctrl+P moves menu instead of folding plan
+        type_text(app, "/")
+        self.assertTrue(app._menu_rows())
+        info = "".join(span.text for span in app._info_line(120))
+        self.assertTrue(any(form in info for form in MENU_ENGAGED_KEYS))
+        before_sel = app.menu_index
+        app._on_input(Key(CHAR, "n", ctrl=True))
+        self.assertNotEqual(app.menu_index, before_sel)
+        app._on_input(Key(CHAR, "p", ctrl=True))
+        self.assertEqual(app.menu_index, before_sel)
+        self.assertFalse(app.plan_folded)
+        app._on_input(Key(ESCAPE))
+        self.assertFalse(app._menu_rows())
+
+        # Mid-line menu after space shows MENU_MIDLINE_KEYS until DOWN engages it
+        app.catalog = [("commit", "Commit changes"), ("clean", "Clean tree")]
+        app.catalog_skills = frozenset({"commit", "clean"})
+        type_text(app, "please /c")
+        self.assertTrue(app._menu_rows())
+        info_unengaged = "".join(span.text for span in app._info_line(120))
+        self.assertTrue(any(form in info_unengaged for form in MENU_MIDLINE_KEYS))
+        app._on_input(Key(DOWN))
+        info_engaged = "".join(span.text for span in app._info_line(120))
+        self.assertTrue(any(form in info_engaged for form in MENU_ENGAGED_KEYS))
+        app._on_input(Key(UP))
+
+    def test_busy_send_steer_queue_cues_emacs_and_vim(self) -> None:
+        from omh.tui.app import QUEUE_ON_ENTER_SAY, STEER_NOW_SAY
+
+        for vim in (False, True):
+            with self.subTest(vim=vim):
+                app, _client = make_app()
+                app.composer.set_vim(vim)
+
+                # Idle: no busy send/queue cue
+                idle_info = "".join(span.text for span in app._info_line(120))
+                self.assertFalse(any(form in idle_info for form in STEER_NOW_SAY))
+                self.assertFalse(any(form in idle_info for form in QUEUE_ON_ENTER_SAY))
+                if vim:
+                    self.assertIn("INSERT", idle_info)
+
+                # Active turn with typed text -> steer cue
+                app.turn_pending = True
+                app.transcript.running = True
+                type_text(app, "check this")
+                steer_info = "".join(span.text for span in app._info_line(120))
+                self.assertTrue(any(form in steer_info for form in STEER_NOW_SAY))
+
+                # Active turn in plan mode -> queue cue
+                app.plan_mode = True
+                queue_info = "".join(span.text for span in app._info_line(120))
+                self.assertTrue(any(form in queue_info for form in QUEUE_ON_ENTER_SAY))
+
+                if vim:
+                    app._on_input(Key(ESCAPE))
+                    self.assertTrue(app.composer.normal)
+                    vim_info = "".join(span.text for span in app._info_line(120))
+                    self.assertIn("NORMAL", vim_info)
+
+    def test_agent_list_and_dag_tree_focus_cues(self) -> None:
+        from omh.tui.keys import DOWN
+        from omh.tui.subagents import Roster
+        from tests.test_tui_dag_tree import tree_app
+
+        # Agent list focus via DOWN on empty composer
+        app, _client = make_app()
+        app.roster = Roster()
+        app.roster.apply("subagent.start", {"subagent_id": "sub1", "goal": "Sub1"}, 1.0)
+        app._on_input(Key(DOWN))
+        self.assertIsNotNone(app.list_selected)
+        agent_info = "".join(span.text for span in app._info_line(120))
+        self.assertIn("↑↓", agent_info)
+
+        # DAG tree focus via Ctrl+N on empty composer
+        tapp, _tclient = tree_app()
+        tapp._on_input(Key(CHAR, "n", ctrl=True))
+        self.assertIsNotNone(tapp.tree_selected)
+        tree_info = "".join(span.text for span in tapp._info_line(120))
+        self.assertIn("↑↓", tree_info)
 
 
 

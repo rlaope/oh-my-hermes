@@ -2104,7 +2104,7 @@
     },
     "usage.read": {
       "params": {},
-      "result": "{ providers: UsageProvider[] }"
+      "result": "UsageResult"
     },
     "voice.info": {
       "params": {

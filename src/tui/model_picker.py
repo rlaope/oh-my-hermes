@@ -32,7 +32,7 @@ of a highlighted provider or picks the highlighted model; Esc or Ctrl+C closes.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from pathlib import Path
 from urllib.parse import urlparse
@@ -41,6 +41,7 @@ from .escapes import strip_escapes
 from .frame import RULE
 from .fuzzy import subsequence_tail
 from .gateway_contract import MODEL_PROVIDER_FLAG, MODEL_SESSION_FLAG, model_switch_value, plain_word
+from .model_speed import SpeedStat, compact_tps, compact_ttft
 from ..system.local_store import atomic_write_json, read_json_object_result
 from .keys import (
     BACKSPACE,
@@ -66,6 +67,9 @@ from .width import cell_width, clusters, truncate, truncate_line
 
 PICK = "pick"
 CLOSE = "close"
+OPEN_ROLES = "open_roles"
+SAVE_KEY = "save_key"
+DISCONNECT_PROVIDER = "disconnect_provider"
 # Its keys, longest first: on the info line while it is open.
 KEYS = ("↑↓ move · enter switches this session · esc closes", "↑↓ enter switches · esc closes", "esc closes")
 EXPLORER_KEYS = (
@@ -74,6 +78,7 @@ EXPLORER_KEYS = (
     "↑↓ enter switches · esc closes",
     "esc closes",
 )
+KEY_ENTRY_KEYS = ("enter submits · esc cancels", "esc cancels")
 TITLE = " Model ({count})"
 TITLE_AT = " Model ({at}/{count})"  # once the list has more rows than it shows
 TITLE_LOADING = " Model"
@@ -82,6 +87,10 @@ CURRENT_MARK = "●"
 UNCONFIGURED_MARK = "○"
 FEATURED_MARK = "★"
 ALL_MODELS_MARK = "✦"
+ROLES_MARK = "◈"
+ROLES_GROUP = "Roles"
+SIDEBAR_ROLES = "__roles__"
+MASK_GLYPH = "•"
 SEARCH_GLYPH = "⌕ "
 # Explorer layout thresholds (falls back to compact single-pane `lines` below either).
 EXPLORER_MIN_COLS = 90
@@ -98,6 +107,8 @@ KIND_FAST = "fast"
 KIND_FREE = "free"
 KIND_LOCAL = "local"
 KIND_VISION = "vision"
+KIND_EMBEDDING = "embedding"
+KIND_IMAGE = "image"
 CORE_KINDS = (KIND_ALL, KIND_REASONING, KIND_FAST, KIND_FREE, KIND_LOCAL)
 # Local provider slugs and loopback hosts used to classify `local` models.
 _LOCAL_SLUGS = frozenset({"ollama", "lm-studio", "lmstudio", "local", "vllm", "mlx", "llama-cpp", "llamacpp"})
@@ -133,11 +144,26 @@ class ModelRow:
     unavailable: bool = False
     limited_until: str = ""
     local: bool = False
+    embedding: bool = False
+    image: bool = False
+    ttft_s: float | None = None
+    tok_per_s: float | None = None
 
     @property
     def arg(self) -> str:
         """What `config.set model` takes to switch this session, and only this session, to this row."""
         return model_switch_value(self.model, self.provider)
+
+
+@dataclass(frozen=True)
+class RoleRow:
+    category: str
+    purpose: str
+    head_model: str
+    effort: str
+    effort_bar: str
+    state: str
+    customized: bool
 
 
 @dataclass(frozen=True)
@@ -158,8 +184,10 @@ class ProviderEntry:
 
 @dataclass(frozen=True)
 class ModelAction:
-    kind: str  # PICK or CLOSE
+    kind: str  # PICK, CLOSE, OPEN_ROLES, SAVE_KEY, or DISCONNECT_PROVIDER
     row: ModelRow | None = None
+    provider_slug: str = ""
+    secret: str = field(default="", repr=False)
 
 
 def _name(value: object, fallback: str) -> str:
@@ -258,6 +286,10 @@ def capability_glyphs(row: ModelRow) -> str:
         marks.append("◆")
     if row.vision:
         marks.append("◎")
+    if row.embedding:
+        marks.append("≡")
+    if row.image:
+        marks.append("◫")
     if row.unavailable:
         marks.append("⊘")
     elif row.limited_until:
@@ -350,6 +382,22 @@ def record_recent(omh_home: Path, model: str, provider: str) -> bool:
     return True
 
 
+def _has_modality(caps_dict: Mapping[str, object], meta_dict: Mapping[str, object], bool_keys: tuple[str, ...], word: str) -> bool:
+    for source in (caps_dict, meta_dict):
+        for key in bool_keys:
+            if source.get(key) is True:
+                return True
+        for key in ("modality", "type", "kind"):
+            val = source.get(key)
+            if isinstance(val, str) and word in val.lower():
+                return True
+        for key in ("modalities", "output_modalities"):
+            vals = source.get(key)
+            if isinstance(vals, list) and any(isinstance(item, str) and word in item.lower() for item in vals):
+                return True
+    return False
+
+
 def _model_row_from_provider(
     listed: str,
     slug: str,
@@ -362,10 +410,14 @@ def _model_row_from_provider(
     account_limit: str,
     model_limits: Mapping[str, object],
     local: bool,
+    speed_stats: Mapping[tuple[str, str], SpeedStat] | None = None,
 ) -> ModelRow:
     caps_map = entry.get("capabilities")
     caps = caps_map.get(listed) if isinstance(caps_map, Mapping) else None
     caps_dict = caps if isinstance(caps, Mapping) else {}
+    meta_map = entry.get("model_metadata")
+    meta = meta_map.get(listed) if isinstance(meta_map, Mapping) else None
+    meta_dict = meta if isinstance(meta, Mapping) else {}
     pricing_map = entry.get("pricing")
     price = pricing_map.get(listed) if isinstance(pricing_map, Mapping) else None
     price_dict = price if isinstance(price, Mapping) else {}
@@ -385,6 +437,7 @@ def _model_row_from_provider(
         or listed in free_models
         or (price_in.lower() == "free" and price_out.lower() in ("free", ""))
     )
+    stat = speed_stats.get((listed, slug)) if speed_stats else None
     return ModelRow(
         listed,
         slug,
@@ -407,10 +460,58 @@ def _model_row_from_provider(
         unavailable=listed in unavailable_set,
         limited_until=limited,
         local=local,
+        embedding=_has_modality(caps_dict, meta_dict, ("embedding", "embeddings"), "embedding"),
+        image=_has_modality(caps_dict, meta_dict, ("image", "image_generation"), "image"),
+        ttft_s=stat.ttft_s if stat is not None else None,
+        tok_per_s=stat.tok_per_s if stat is not None else None,
     )
 
 
-def model_rows(result: Mapping[str, object]) -> list[ModelRow]:
+def _rows_for_provider_entry(
+    entry: Mapping[str, object],
+    current_model: object,
+    current_provider_slug: object,
+    speed_stats: Mapping[tuple[str, str], SpeedStat] | None = None,
+) -> list[ModelRow]:
+    slug, models = plain_word(entry.get("slug")), entry.get("models")
+    if not slug or not isinstance(models, list):
+        return []
+    name = _name(entry.get("name"), slug)
+    aliases = entry.get("aliases")
+    current_provider = (
+        slug == current_provider_slug or entry.get("is_current") is True
+        or (isinstance(aliases, list) and isinstance(current_provider_slug, str) and current_provider_slug in aliases)
+    )
+    featured_raw = entry.get("featured_models")
+    featured_set = frozenset(m for m in featured_raw if isinstance(m, str)) if isinstance(featured_raw, list) else frozenset()
+    unavail_raw = entry.get("unavailable_models")
+    unavailable_set = frozenset(m for m in unavail_raw if isinstance(m, str)) if isinstance(unavail_raw, list) else frozenset()
+    free_raw = entry.get("usage_free_models")
+    free_models = frozenset(m for m in free_raw if isinstance(m, str)) if isinstance(free_raw, list) else frozenset()
+    limit_obj = entry.get("limit")
+    account_limit = ""
+    model_limits: Mapping[str, object] = {}
+    if isinstance(limit_obj, Mapping):
+        if limit_obj.get("scope") == "account":
+            account_limit = _clean_text(limit_obj.get("resets_at")) or "limited"
+        elif isinstance(limit_obj.get("models"), Mapping):
+            model_limits = limit_obj["models"]
+    local = _is_local_provider(slug, entry.get("api_url"))
+    rows: list[ModelRow] = []
+    for listed in map(plain_word, models):
+        if listed:
+            rows.append(_model_row_from_provider(
+                listed, slug, name, current_provider and listed == current_model,
+                entry, featured_set, unavailable_set, free_models,
+                account_limit, model_limits, local, speed_stats,
+            ))
+    return rows
+
+
+def model_rows(
+    result: Mapping[str, object],
+    speed_stats: Mapping[tuple[str, str], SpeedStat] | None = None,
+) -> list[ModelRow]:
     """Every connected provider's models in a `model.options` answer, in Hermes' order; malformed or unsafe names are
     skipped, along with unconfigured providers (`authenticated: false`).
 
@@ -427,42 +528,17 @@ def model_rows(result: Mapping[str, object]) -> list[ModelRow]:
             continue
         if entry.get("authenticated") is False:
             continue
-        slug, models = plain_word(entry.get("slug")), entry.get("models")
-        if not slug or not isinstance(models, list):
-            continue
-        name = _name(entry.get("name"), slug)
-        aliases = entry.get("aliases")
-        current_provider = (
-            slug == provider or entry.get("is_current") is True
-            or (isinstance(aliases, list) and isinstance(provider, str) and provider in aliases)
-        )
-        featured_raw = entry.get("featured_models")
-        featured_set = frozenset(m for m in featured_raw if isinstance(m, str)) if isinstance(featured_raw, list) else frozenset()
-        unavail_raw = entry.get("unavailable_models")
-        unavailable_set = frozenset(m for m in unavail_raw if isinstance(m, str)) if isinstance(unavail_raw, list) else frozenset()
-        free_raw = entry.get("usage_free_models")
-        free_models = frozenset(m for m in free_raw if isinstance(m, str)) if isinstance(free_raw, list) else frozenset()
-        limit_obj = entry.get("limit")
-        account_limit = ""
-        model_limits: Mapping[str, object] = {}
-        if isinstance(limit_obj, Mapping):
-            if limit_obj.get("scope") == "account":
-                account_limit = _clean_text(limit_obj.get("resets_at")) or "limited"
-            elif isinstance(limit_obj.get("models"), Mapping):
-                model_limits = limit_obj["models"]
-        local = _is_local_provider(slug, entry.get("api_url"))
-        for listed in map(plain_word, models):
-            if listed:
-                rows.append(_model_row_from_provider(
-                    listed, slug, name, current_provider and listed == model,
-                    entry, featured_set, unavailable_set, free_models,
-                    account_limit, model_limits, local,
-                ))
+        rows.extend(_rows_for_provider_entry(entry, model, provider, speed_stats))
     running, running_provider = plain_word(model), plain_word(provider)
     if running and running_provider and not any(row.current for row in rows):
         name = next((row.provider_name for row in rows if row.provider == running_provider), running_provider)
         local = _is_local_provider(running_provider, None)
-        rows.insert(0, ModelRow(running, running_provider, name, True, local=local))
+        stat = speed_stats.get((running, running_provider)) if speed_stats else None
+        rows.insert(0, ModelRow(
+            running, running_provider, name, True, local=local,
+            ttft_s=stat.ttft_s if stat is not None else None,
+            tok_per_s=stat.tok_per_s if stat is not None else None,
+        ))
     return rows
 
 
@@ -558,7 +634,22 @@ def _matches_kind(row: ModelRow, kind: str) -> bool:
         return row.local
     if kind == KIND_VISION:
         return row.vision
+    if kind == KIND_EMBEDDING:
+        return row.embedding
+    if kind == KIND_IMAGE:
+        return row.image
     return True
+
+
+def _ctrl(event: Key, char: str) -> bool:
+    return (
+        event.name == CHAR
+        and event.ctrl
+        and not event.alt
+        and not event.shift
+        and not event.reported_shift
+        and event.char == char
+    )
 
 
 def _pad_line(line: Line, width: int, fill_style: Style = Style()) -> Line:
@@ -582,23 +673,51 @@ class ModelPicker:
     loading: bool = False  # opened before Hermes' list came: no rows yet, the filter already takes what is typed
     recent: list[tuple[str, str]] = field(default_factory=list)  # `read_recent`'s pairs, newest first
     providers: list[ProviderEntry] = field(default_factory=list)  # sidebar providers (connected, then unconfigured)
-    selected_provider: str = ""  # "" = All models, else a provider slug
+    roles: list[RoleRow] = field(default_factory=list)  # OMH model-chain roles for the Roles sidebar view
+    speed_stats: Mapping[tuple[str, str], SpeedStat] = field(default_factory=dict)  # observed TTFT & tok/s
+    selected_provider: str = ""  # "" = All models (or Roles when roles_active), else a provider slug
     provider_index: int = 0  # highlighted index in `sidebar_items()`
     pane: str = PANE_MODELS  # PANE_MODELS or PANE_PROVIDERS
     kind: str = KIND_ALL  # active kind filter
+    roles_active: bool = False  # True when `Roles` is selected in the left sidebar
     notice: str = ""  # transient detail-bar note (e.g. locked model refusal)
     explorer_active: bool = False  # set by `explorer_lines` / `lines` so `keys()` matches what is on screen
     compact_mode: bool = False  # True once `lines()` rendered compact view: disables invisible explorer keys
     sidebar_page: int = 1  # visible rows in the left provider sidebar; PageUp/PageDown step by this when focused
+    key_entry_slug: str = ""  # nonempty while inline masked API key input is open for this provider
+    key_buffer: str = field(default="", repr=False)  # never echoed or logged; wiped immediately on submit/cancel
+    busy_provider: str = ""  # provider slug with an in-flight connect/disconnect RPC
+    busy_message: str = ""  # status text shown while `busy_provider` is in flight
+    disconnect_armed: str = ""  # provider slug armed for 2-press Ctrl+D disconnect
 
     def __post_init__(self) -> None:
+        if self.speed_stats and self.rows:
+            self.rows = [
+                replace(row, ttft_s=stat.ttft_s, tok_per_s=stat.tok_per_s)
+                if row.ttft_s is None and (stat := self.speed_stats.get((row.model, row.provider))) is not None
+                else row
+                for row in self.rows
+            ]
         if not self.providers and self.rows:
             self.providers = _providers_from_rows(self.rows)
-        if self.selected_provider:
+        default_all_idx = 1 if self.roles else 0
+        if self.roles_active and self.roles:
+            self.provider_index = 0
+            self.selected_provider = ""
+        elif self.selected_provider:
             items = self.sidebar_items()
             self.provider_index = next(
-                (i for i, item in enumerate(items) if item is not None and item.slug == self.selected_provider), 0
+                (
+                    i for i, item in enumerate(items)
+                    if isinstance(item, ProviderEntry) and item.slug == self.selected_provider
+                ),
+                default_all_idx,
             )
+            if self.provider_index == default_all_idx:
+                self.selected_provider = ""
+        else:
+            self.roles_active = False
+            self.provider_index = default_all_idx
         if self.index < 0:
             self.index = next((number for number, row in enumerate(self.visible()) if row.current), 0)
 
@@ -606,25 +725,49 @@ class ModelPicker:
         """Whether the 2-pane Model Explorer fits in `(width, max_rows)`."""
         return not self.loading and width >= EXPLORER_MIN_COLS and max_rows >= EXPLORER_MIN_ROWS
 
-    def keys(self) -> tuple[str, ...]:
-        """Info-line key hints matching the active layout (2-pane explorer vs compact single-pane)."""
-        return EXPLORER_KEYS if self.explorer_active else KEYS
+    def keys(self, *, explorer: bool | None = None) -> tuple[str, ...]:
+        """Info-line key hints matching the active layout (key entry, 2-pane explorer, or compact single-pane)."""
+        if self.key_entry_slug:
+            return KEY_ENTRY_KEYS
+        active = self.explorer_active if explorer is None else explorer
+        return EXPLORER_KEYS if active else KEYS
 
     def available_kinds(self) -> tuple[str, ...]:
         """The kind filter pills offered in the explorer header."""
+        kinds = list(CORE_KINDS)
         if any(row.vision for row in self.rows):
-            return (*CORE_KINDS, KIND_VISION)
-        return CORE_KINDS
+            kinds.append(KIND_VISION)
+        if any(row.embedding for row in self.rows):
+            kinds.append(KIND_EMBEDDING)
+        if any(row.image for row in self.rows):
+            kinds.append(KIND_IMAGE)
+        return tuple(kinds)
 
-    def sidebar_items(self) -> list[ProviderEntry | None]:
-        """Selectable left-pane entries: `None` (`All models`), connected providers, then unconfigured providers."""
+    def sidebar_items(self) -> list[ProviderEntry | str | None]:
+        """Selectable left-pane entries: optional `Roles`, `None` (`All models`), connected then unconfigured providers."""
+        if self.roles:
+            return [SIDEBAR_ROLES, None, *self.providers]
         return [None, *self.providers]
 
     def selected_provider_entry(self) -> ProviderEntry | None:
-        """The selected `ProviderEntry`, or `None` when `All models` is active."""
-        if not self.selected_provider:
+        """The selected `ProviderEntry`, or `None` when `All models` or `Roles` is active."""
+        if not self.selected_provider or self.roles_active:
             return None
         return next((entry for entry in self.providers if entry.slug == self.selected_provider), None)
+
+    @staticmethod
+    def can_inline_connect(entry: ProviderEntry) -> bool:
+        """Whether an unconfigured provider supports inline masked API key setup inside `/model`."""
+        return (not entry.authenticated) and entry.auth_type in ("", "api_key") and bool(entry.key_env)
+
+    @staticmethod
+    def can_inline_disconnect(entry: ProviderEntry) -> bool:
+        """Whether a connected provider can be disconnected via 2-press Ctrl+D inside `/model`."""
+        return (
+            entry.authenticated
+            and (not entry.is_user_defined)
+            and entry.auth_type not in ("none", "local", "virtual")
+        )
 
     def _scoped_rows(self) -> list[ModelRow]:
         """Rows matching the currently selected provider (or all rows for `All models`)."""
@@ -675,6 +818,12 @@ class ModelPicker:
             return [*self.recent_rows(), *scoped]
         return subsequence_tail(scoped, self.query, lambda row: (row.model, row.provider, row.provider_name))
 
+    def visible_roles(self) -> list[RoleRow]:
+        """Role rows matching the fuzzy filter (by category, purpose, or head model)."""
+        if not self.query:
+            return list(self.roles)
+        return subsequence_tail(self.roles, self.query, lambda row: (row.category, row.purpose, row.head_model))
+
     def _cycle_kind(self, step: int) -> None:
         kinds = self.available_kinds()
         pos = kinds.index(self.kind) if self.kind in kinds else 0
@@ -687,12 +836,167 @@ class ModelPicker:
             return
         self.provider_index = min(max(new_index, 0), len(items) - 1)
         picked = items[self.provider_index]
-        self.selected_provider = "" if picked is None else picked.slug
+        if picked == SIDEBAR_ROLES:
+            self.roles_active = True
+            self.selected_provider = ""
+        elif picked is None:
+            self.roles_active = False
+            self.selected_provider = ""
+        else:
+            self.roles_active = False
+            self.selected_provider = picked.slug
         self.index = 0
 
-    def handle_key(self, event: Key | Paste) -> ModelAction | None:
-        """Apply one key; a `ModelAction` when the person picked a model or closed the picker."""
+    def _start_key_entry(self, entry: ProviderEntry) -> None:
+        self.key_entry_slug = entry.slug
+        self.key_buffer = ""
+        self.disconnect_armed = ""
+        self.pane = PANE_MODELS
+        if entry.key_env:
+            self.notice = f"Enter {entry.key_env} to connect {entry.name} (Esc cancels)"
+        else:
+            self.notice = f"Enter API key to connect {entry.name} (Esc cancels)"
+
+    def _cancel_key_entry(self) -> None:
+        self.key_buffer = ""
+        self.key_entry_slug = ""
+
+    def _handle_key_entry(self, event: Key | Paste) -> ModelAction | None:
         self.notice = ""
+        if isinstance(event, Paste):
+            cleaned = "".join(
+                ch for ch in strip_escapes(event.text).replace("\r", "").replace("\n", "")
+                if ch.isprintable()
+            ).strip()
+            if cleaned:
+                self.key_buffer += cleaned
+            return None
+        if event.name == ESCAPE:
+            self._cancel_key_entry()
+            return None
+        if _ctrl(event, "c"):
+            self._cancel_key_entry()
+            return ModelAction(CLOSE)
+        if event.name == BACKSPACE:
+            self.key_buffer = self.key_buffer[:-1]
+            return None
+        if _ctrl(event, "u"):
+            self.key_buffer = ""
+            return None
+        if event.name == ENTER:
+            secret = self.key_buffer.strip()
+            if not secret:
+                self.notice = "Paste or type an API key first (Esc cancels)"
+                return None
+            slug = self.key_entry_slug
+            self._cancel_key_entry()
+            return ModelAction(SAVE_KEY, provider_slug=slug, secret=secret)
+        if event.name == CHAR and not event.ctrl and not event.alt:
+            if event.char.isprintable() and not event.char.isspace():
+                self.key_buffer += event.char
+            return None
+        return None
+
+    def apply_connected_provider(self, provider_data: Mapping[str, object]) -> None:
+        """Merge a freshly connected `model.save_key` provider row into the live open picker and focus its models."""
+        self.busy_provider = ""
+        self.busy_message = ""
+        self.disconnect_armed = ""
+        slug = plain_word(provider_data.get("slug"))
+        if not slug:
+            return
+        existing = next((entry for entry in self.providers if entry.slug == slug), None)
+        merged_data: dict[str, object] = dict(provider_data)
+        merged_data["authenticated"] = True
+        if existing is not None:
+            if not merged_data.get("key_env"):
+                merged_data["key_env"] = existing.key_env
+            if not merged_data.get("auth_type"):
+                merged_data["auth_type"] = existing.auth_type
+        new_rows = _rows_for_provider_entry(merged_data, self.current, "", self.speed_stats)
+        self.rows = [row for row in self.rows if row.provider != slug] + new_rows
+        limit_obj = merged_data.get("limit")
+        limit_resets = ""
+        if isinstance(limit_obj, Mapping) and limit_obj.get("scope") == "account":
+            limit_resets = _clean_text(limit_obj.get("resets_at")) or "limited"
+        updated = ProviderEntry(
+            slug=slug,
+            name=_name(merged_data.get("name"), existing.name if existing is not None else slug),
+            authenticated=True,
+            model_count=len(new_rows),
+            is_current=merged_data.get("is_current") is True or any(r.current for r in new_rows),
+            is_user_defined=merged_data.get("is_user_defined") is True,
+            auth_type=_clean_text(merged_data.get("auth_type")),
+            key_env=_clean_text(merged_data.get("key_env")),
+            warning=_clean_text(merged_data.get("warning")),
+            limit_resets_at=limit_resets,
+            usage_summary=_format_usage_summary(merged_data),
+            local=_is_local_provider(slug, merged_data.get("api_url")),
+        )
+        connected = [entry for entry in self.providers if entry.authenticated and entry.slug != slug]
+        unconfigured = [entry for entry in self.providers if not entry.authenticated and entry.slug != slug]
+        connected.append(updated)
+        self.providers = [*connected, *unconfigured]
+        self.roles_active = False
+        self.selected_provider = slug
+        items = self.sidebar_items()
+        self.provider_index = next(
+            (i for i, item in enumerate(items) if isinstance(item, ProviderEntry) and item.slug == slug),
+            1 if self.roles else 0,
+        )
+        self.pane = PANE_MODELS
+        self.query = ""
+        self.kind = KIND_ALL
+        self.index = 0
+        self.notice = (
+            f"Connected {updated.name} ({len(new_rows)} models)" if new_rows else f"Connected {updated.name}"
+        )
+
+    def apply_disconnected_provider(self, slug: str, name: str = "") -> None:
+        """Flip a disconnected provider from connected (`●`) to unconfigured (`○`) in the live open picker."""
+        self.busy_provider = ""
+        self.busy_message = ""
+        self.disconnect_armed = ""
+        existing = next((entry for entry in self.providers if entry.slug == slug), None)
+        display_name = name or (existing.name if existing is not None else slug)
+        self.rows = [row for row in self.rows if row.provider != slug]
+        if existing is not None:
+            flipped = replace(
+                existing,
+                authenticated=False,
+                model_count=0,
+                is_current=False,
+                usage_summary="",
+                limit_resets_at="",
+            )
+            connected = [entry for entry in self.providers if entry.authenticated and entry.slug != slug]
+            unconfigured = [entry for entry in self.providers if not entry.authenticated and entry.slug != slug]
+            unconfigured.insert(0, flipped)
+            self.providers = [*connected, *unconfigured]
+            items = self.sidebar_items()
+            self.provider_index = next(
+                (i for i, item in enumerate(items) if isinstance(item, ProviderEntry) and item.slug == slug),
+                1 if self.roles else 0,
+            )
+            self.selected_provider = slug
+        self.index = 0
+        self.notice = f"Disconnected {display_name}"
+
+    def handle_key(self, event: Key | Paste) -> ModelAction | None:
+        """Apply one key; a `ModelAction` when the person picked a model, opened roles, connected/disconnected, or closed."""
+        if self.key_entry_slug:
+            return self._handle_key_entry(event)
+
+        armed_disconnect = self.disconnect_armed
+        self.disconnect_armed = ""
+        self.notice = ""
+
+        if self.busy_provider:
+            if isinstance(event, Key) and (event.name == ESCAPE or _ctrl(event, "c")):
+                return ModelAction(CLOSE)
+            self.notice = self.busy_message
+            return None
+
         if isinstance(event, Paste):
             self.pane = PANE_MODELS
             self._filter(self.query + event.text.split("\n", 1)[0])
@@ -700,18 +1004,19 @@ class ModelPicker:
         if event.name == ESCAPE or (event.name == CHAR and event.ctrl and event.char == "c"):
             return ModelAction(CLOSE)
         explorer_keys_enabled = not self.loading and not self.compact_mode
-        # Kind filter cycling (Tab / Shift+Tab, or Alt+Left / Alt+Right).
-        if explorer_keys_enabled and event.name == TAB and not event.ctrl and not event.alt:
+        # Kind filter cycling (Tab / Shift+Tab, or Alt+Left / Alt+Right) — only on model views.
+        if explorer_keys_enabled and not self.roles_active and event.name == TAB and not event.ctrl and not event.alt:
             self._cycle_kind(-1 if event.shift else 1)
             return None
-        if explorer_keys_enabled and event.alt and not event.ctrl and event.name in (LEFT, RIGHT):
+        if explorer_keys_enabled and not self.roles_active and event.alt and not event.ctrl and event.name in (LEFT, RIGHT):
             self._cycle_kind(-1 if event.name == LEFT else 1)
             return None
-        # Pane switching (unmodified Left/Right when explorer or providers sidebar is present).
-        if explorer_keys_enabled and event.name == LEFT and not event.ctrl and not event.alt and not event.shift and self.providers:
+        # Pane switching (unmodified Left/Right when explorer sidebar is present).
+        has_sidebar = bool(self.providers or self.roles)
+        if explorer_keys_enabled and event.name == LEFT and not event.ctrl and not event.alt and not event.shift and has_sidebar:
             self.pane = PANE_PROVIDERS
             return None
-        if explorer_keys_enabled and event.name == RIGHT and not event.ctrl and not event.alt and not event.shift and self.providers:
+        if explorer_keys_enabled and event.name == RIGHT and not event.ctrl and not event.alt and not event.shift and has_sidebar:
             self.pane = PANE_MODELS
             return None
 
@@ -720,9 +1025,26 @@ class ModelPicker:
 
         if self.pane == PANE_PROVIDERS and explorer_keys_enabled:
             sidebar_steps = {UP: -1, DOWN: 1, PAGE_UP: -self.sidebar_page, PAGE_DOWN: self.sidebar_page}
+            entry = self.selected_provider_entry()
+            if _ctrl(event, "d"):
+                if entry is not None and self.can_inline_disconnect(entry):
+                    if armed_disconnect == entry.slug:
+                        return ModelAction(DISCONNECT_PROVIDER, provider_slug=entry.slug)
+                    self.disconnect_armed = entry.slug
+                    self.notice = f"Press Ctrl+D again to disconnect {entry.name}"
+                elif entry is not None and entry.authenticated:
+                    self.notice = f"{entry.name} cannot be disconnected here"
+                return None
             if event.name == ENTER:
+                if entry is not None and self.can_inline_connect(entry):
+                    self._start_key_entry(entry)
+                    return None
                 self.pane = PANE_MODELS
                 return None
+            if event.name == CHAR and not event.ctrl and not event.alt and event.char == "c":
+                if entry is not None and self.can_inline_connect(entry):
+                    self._start_key_entry(entry)
+                    return None
             if arc:
                 self._select_sidebar(self.provider_index + arc)
                 return None
@@ -739,10 +1061,30 @@ class ModelPicker:
                 return None
             return None
 
+        if self.roles_active and explorer_keys_enabled:
+            shown_roles = self.visible_roles()
+            if event.name == ENTER:
+                return ModelAction(OPEN_ROLES)
+            if arc and shown_roles:
+                self.index = min(max(self.index + arc, 0), len(shown_roles) - 1)
+            elif event.name in steps and shown_roles:
+                self.index = min(max(self.index + steps[event.name], 0), len(shown_roles) - 1)
+            elif event.name == BACKSPACE:
+                self._filter(self.query[:-1])
+            elif event.name == CHAR and not event.ctrl and not event.alt:
+                self._filter(self.query + event.char)
+            return None
+
         shown = self.visible()
+        entry = self.selected_provider_entry()
+        if explorer_keys_enabled and not shown and entry is not None and self.can_inline_connect(entry):
+            if event.name == ENTER or (
+                event.name == CHAR and not event.ctrl and not event.alt and event.char == "c" and not self.query
+            ):
+                self._start_key_entry(entry)
+                return None
         if event.name == ENTER:
             if not shown:
-                entry = self.selected_provider_entry()
                 if entry is not None and not entry.authenticated:
                     self.notice = self._unconfigured_hint(entry)
                 return None
@@ -781,9 +1123,13 @@ class ModelPicker:
         self.explorer_active = False
         self.compact_mode = True
         self.pane = PANE_MODELS
-        if self.selected_provider or self.kind != KIND_ALL:
+        if self.key_entry_slug:
+            self._cancel_key_entry()
+        self.disconnect_armed = ""
+        if self.roles_active or self.selected_provider or self.kind != KIND_ALL:
+            self.roles_active = False
             self.selected_provider = ""
-            self.provider_index = 0
+            self.provider_index = 1 if self.roles else 0
             self.kind = KIND_ALL
             self.index = 0
         shown = self.visible()
@@ -845,7 +1191,12 @@ class ModelPicker:
         inner_rows = max_rows - 2  # top border + bottom border
 
         left_lines = self._render_sidebar(left_w, inner_rows, theme, edge)
-        right_lines, caret_in_right = self._render_right_pane(right_w, inner_rows, theme, edge)
+        if self.key_entry_slug:
+            right_lines, caret_in_right = self._render_key_entry_pane(right_w, inner_rows, theme, edge)
+        elif self.roles_active and self.roles:
+            right_lines, caret_in_right = self._render_roles_pane(right_w, inner_rows, theme, edge)
+        else:
+            right_lines, caret_in_right = self._render_right_pane(right_w, inner_rows, theme, edge)
 
         # Top border: `╭─ Models ───┬───...───╮`
         left_title = " Models "
@@ -864,7 +1215,7 @@ class ModelPicker:
             lines.append(truncate_line((Span("│", edge), *left_cell, Span("│", edge), *right_cell, Span("│", edge)), width))
         lines.append(truncate_line(bottom, width))
 
-        if caret_in_right is not None and self.pane == PANE_MODELS:
+        if caret_in_right is not None and (self.pane == PANE_MODELS or bool(self.key_entry_slug)):
             caret_row, caret_col = caret_in_right
             self.caret = (caret_row + 1, min(1 + left_w + 1 + caret_col, max(width - 1, 0)))
         else:
@@ -872,21 +1223,26 @@ class ModelPicker:
         return lines
 
     def _render_sidebar(self, width: int, height: int, theme: Theme, edge: Style) -> list[Line]:
-        """Left pane: `All models`, connected providers (`●`), hairline rule, unconfigured providers (`○`)."""
+        """Left pane: optional `Roles`, `All models`, connected providers (`●`), hairline, unconfigured (`○`)."""
         self.sidebar_page = max(height, 1)
         items = self.sidebar_items()
         self.provider_index = min(max(self.provider_index, 0), max(len(items) - 1, 0))
         focused = self.pane == PANE_PROVIDERS
-        # Build visual entries with hairline dividers separating All models / connected / unconfigured.
-        visual: list[tuple[int | None, ProviderEntry | None, str]] = []  # (selectable_idx, entry, kind)
+        # Build visual entries with hairline dividers separating meta (`Roles`/`All models`) / connected / unconfigured.
+        visual: list[tuple[int | None, ProviderEntry | str | None, str]] = []
         seen_connected = False
         seen_unconfigured = False
+        has_providers = bool(self.providers)
         for idx, entry in enumerate(items):
+            if entry == SIDEBAR_ROLES:
+                visual.append((idx, SIDEBAR_ROLES, "roles"))
+                continue
             if entry is None:
                 visual.append((idx, None, "all"))
-                if len(items) > 1:
+                if has_providers:
                     visual.append((None, None, "rule"))
                 continue
+            assert isinstance(entry, ProviderEntry)
             if entry.authenticated:
                 seen_connected = True
                 visual.append((idx, entry, "connected"))
@@ -901,6 +1257,7 @@ class ModelPicker:
         window = visual[start:start + height]
         out: list[Line] = []
         total_models = len(self.rows)
+        customized_roles = sum(1 for r in self.roles if r.customized)
         for s_idx, entry, kind in window:
             if kind == "rule":
                 out.append((Span(" " + RULE * max(width - 2, 0) + " ", edge),))
@@ -908,19 +1265,26 @@ class ModelPicker:
             is_selected = s_idx == self.provider_index
             pointer_text = CHOICE_MARK if (is_selected and focused) else ("› " if is_selected else "  ")
             pointer_style = theme.menu_current if (is_selected and focused) else (theme.accent if is_selected else theme.muted)
-            if entry is None:
+            if entry == SIDEBAR_ROLES:
+                mark = ROLES_MARK
+                mark_style = theme.accent if is_selected else theme.muted
+                label = ROLES_GROUP
+                count_str = f"{customized_roles}/{len(self.roles)}"
+                label_style = theme.menu_current if is_selected else theme.menu
+            elif entry is None:
                 mark = ALL_MODELS_MARK
                 mark_style = theme.accent if is_selected else theme.muted
                 label = ALL_GROUP
                 count_str = str(total_models)
                 label_style = theme.menu_current if is_selected else theme.menu
-            elif entry.authenticated:
+            elif isinstance(entry, ProviderEntry) and entry.authenticated:
                 mark = CURRENT_MARK
                 mark_style = theme.ok
                 label = entry.slug
                 count_str = str(entry.model_count)
                 label_style = theme.menu_current if is_selected else theme.menu
             else:
+                assert isinstance(entry, ProviderEntry)
                 mark = UNCONFIGURED_MARK
                 mark_style = theme.muted
                 label = entry.slug
@@ -941,6 +1305,171 @@ class ModelPicker:
             ))
         while len(out) < height:
             out.append(())
+        return out
+
+    def _render_search_row(self, width: int, theme: Theme, placeholder: str) -> tuple[Line, int]:
+        search_prefix = f" {SEARCH_GLYPH}"
+        search_room = max(width - cell_width(search_prefix) - 1, 1)
+        query_clusters = clusters(self.query)
+        trimmed = False
+        while query_clusters and cell_width(("…" if trimmed else "") + "".join(query_clusters)) > search_room - 1:
+            query_clusters.pop(0)
+            trimmed = True
+        typed = ("…" + "".join(query_clusters)) if trimmed else "".join(query_clusters)
+        if self.query:
+            row: Line = (Span(search_prefix, theme.accent if self.pane == PANE_MODELS else theme.muted), Span(typed, theme.text))
+            return row, cell_width(search_prefix) + cell_width(typed)
+        row = (
+            Span(search_prefix, theme.accent if self.pane == PANE_MODELS else theme.muted),
+            Span(truncate(placeholder, search_room), theme.muted),
+        )
+        return row, cell_width(search_prefix)
+
+    def _render_key_entry_pane(
+        self, width: int, height: int, theme: Theme, edge: Style,
+    ) -> tuple[list[Line], tuple[int, int] | None]:
+        """Inline masked API key input for an unconfigured `api_key` provider (zero plaintext ever echoed)."""
+        entry = next((p for p in self.providers if p.slug == self.key_entry_slug), None)
+        name = entry.name if entry is not None else self.key_entry_slug
+        key_env = entry.key_env if entry is not None else ""
+        left_head = f" {name} · connect"
+        right_badge = f"{key_env} " if key_env else ""
+        head_gap = max(width - cell_width(left_head) - cell_width(right_badge), 1)
+        if right_badge and cell_width(left_head) + cell_width(right_badge) + 1 <= width:
+            row0: Line = (Span(left_head, theme.heading), Span(" " * head_gap), Span(right_badge, theme.muted))
+        else:
+            row0 = (Span(truncate(left_head, width), theme.heading),)
+
+        rule_line: Line = (Span(" " + RULE * max(width - 2, 0) + " ", edge),)
+        body_h = max(height - 4, 1)
+        label = f"  API key ({key_env}): " if key_env else "  API key: "
+        mask_room = max(width - cell_width(label) - 2, 4)
+        mask_count = len(self.key_buffer)
+        if mask_count > mask_room:
+            masked = "…" + MASK_GLYPH * max(mask_room - 1, 0)
+        else:
+            masked = MASK_GLYPH * mask_count
+        input_line: Line = (
+            Span(label, theme.accent),
+            Span(masked, theme.text) if masked else Span(truncate("paste or type key…", mask_room), theme.muted),
+        )
+        caret_col = cell_width(label) + cell_width(masked)
+        body: list[Line] = [
+            (),
+            (Span(f"  {UNCONFIGURED_MARK} ", theme.muted), Span(name, theme.heading), Span("  (API key setup)", theme.muted)),
+            (),
+            input_line,
+            (),
+            (Span(truncate("  Enter saves to Hermes · Esc cancels · key stays masked", width), theme.muted),),
+        ]
+        while len(body) < body_h:
+            body.append(())
+        room = max(width - 1, 1)
+        detail_text = self.notice or "Enter submits · Esc cancels · key is never shown or stored by OMH"
+        detail_style = theme.warn if self.notice else theme.muted
+        detail_line: Line = (Span(truncate(f" {detail_text}", room), detail_style),)
+        # Rows: row0 (0), rule (1), body[0..] (2..), rule, detail. Input is body[3] -> row 5.
+        out = [row0, rule_line, *body[:body_h], rule_line, detail_line]
+        caret_pos = (5, caret_col) if body_h > 3 else None
+        return out, caret_pos
+
+    def _render_roles_pane(
+        self, width: int, height: int, theme: Theme, edge: Style,
+    ) -> tuple[list[Line], tuple[int, int] | None]:
+        """Right pane for `◈ Roles`: OMH model-chain categories, fuzzy search, aligned specs, Enter opens `/omh-model`."""
+        shown = self.visible_roles()
+        self.index = min(self.index, max(len(shown) - 1, 0))
+        customized = sum(1 for r in self.roles if r.customized)
+        if self.query:
+            left_head = f" {ROLES_GROUP} · {len(shown)}/{len(self.roles)} categories"
+        else:
+            left_head = f" {ROLES_GROUP} · {len(self.roles)} categories ({customized} customized)"
+        right_badge = "/omh-model "
+        head_gap = max(width - cell_width(left_head) - cell_width(right_badge), 1)
+        if cell_width(left_head) + cell_width(right_badge) + 1 <= width:
+            row0: Line = (Span(left_head, theme.heading), Span(" " * head_gap), Span(right_badge, theme.muted))
+        else:
+            row0 = (Span(truncate(left_head, width), theme.heading),)
+
+        row1: Line = (Span(truncate(" Enter opens /omh-model to edit routing chains & efforts", width), theme.muted),)
+        row2, caret_col = self._render_search_row(width, theme, "type to filter roles…")
+        rule_line: Line = (Span(" " + RULE * max(width - 2, 0) + " ", edge),)
+        body_h = max(height - 6, 1)
+        self.page = body_h
+
+        if not shown:
+            body_lines: list[Line] = [(Span(truncate(f" No roles match `{self.query}`", width), theme.muted),)]
+        else:
+            body_lines = self._render_role_list(shown, width, body_h, theme)
+        while len(body_lines) < body_h:
+            body_lines.append(())
+
+        room = max(width - 1, 1)
+        if self.notice:
+            detail_line: Line = (Span(truncate(f" {self.notice}", room), theme.warn),)
+        elif shown:
+            hl = shown[self.index]
+            parts = [hl.category]
+            if hl.purpose:
+                parts.append(hl.purpose)
+            parts.append("Enter opens /omh-model to edit")
+            detail_line = (Span(truncate(f" {' · '.join(parts)}", room), theme.muted),)
+        else:
+            detail_line = (Span(truncate(" Enter opens /omh-model to edit", room), theme.muted),)
+
+        out = [row0, row1, row2, rule_line, *body_lines[:body_h], rule_line, detail_line]
+        return out, (2, caret_col)
+
+    def _render_role_list(
+        self, shown: Sequence[RoleRow], width: int, height: int, theme: Theme,
+    ) -> list[Line]:
+        start = min(max(self.index - height + 1, 0), max(len(shown) - height, 0))
+        window = shown[start:start + height]
+        cat_w = min(max((cell_width(r.category) for r in window), default=8), 18)
+        model_w = min(max((cell_width(r.head_model) for r in window), default=8), 24)
+        eff_texts = [f"{r.effort_bar} {r.effort or '-'}".strip() for r in window]
+        eff_w = min(max((cell_width(t) for t in eff_texts), default=6), 16)
+        state_w = min(max((cell_width(r.state) for r in window), default=8), 11)
+        # Decide whether purpose fits cleanly beside category + head_model + effort + state.
+        fixed_w = 2 + cat_w + 2 + model_w + 2 + eff_w + 2 + state_w + 1
+        purpose_room = width - fixed_w - 2
+        show_purpose = purpose_room >= 12
+        purpose_w = min(max((cell_width(r.purpose) for r in window), default=0), min(purpose_room, 28)) if show_purpose else 0
+        focused = self.pane == PANE_MODELS
+        out: list[Line] = []
+        for offset, role in enumerate(window):
+            is_hl = (start + offset) == self.index
+            ptr = CHOICE_MARK if (is_hl and focused) else ("› " if is_hl else "  ")
+            ptr_style = theme.menu_current if (is_hl and focused) else (theme.accent if is_hl else theme.muted)
+            cat_style = theme.menu_current if (is_hl and focused) else (theme.text if is_hl else theme.menu)
+            shown_cat = truncate(role.category, cat_w)
+            cat_pad = " " * max(cat_w - cell_width(shown_cat), 0)
+            spans: list[Span] = [Span(ptr, ptr_style), Span(shown_cat + cat_pad, cat_style)]
+            if show_purpose and purpose_w:
+                shown_purp = truncate(role.purpose, purpose_w)
+                purp_pad = " " * max(purpose_w - cell_width(shown_purp), 0)
+                spans.append(Span("  " + shown_purp + purp_pad, theme.muted))
+            shown_model = truncate(role.head_model, model_w)
+            model_pad = " " * max(model_w - cell_width(shown_model), 0)
+            spans.append(Span("  " + shown_model + model_pad, theme.text if is_hl else theme.menu))
+            # Effort bar + effort word
+            eff_word = role.effort or "-"
+            bar = role.effort_bar
+            filled = bar.count("■")
+            eff_display = truncate(f"{bar} {eff_word}".strip(), eff_w)
+            eff_pad = " " * max(eff_w - cell_width(eff_display), 0)
+            spans.append(Span("  "))
+            if filled and cell_width(bar) + 1 + cell_width(eff_word) <= eff_w:
+                spans.append(Span(bar[:filled], theme.accent))
+                spans.append(Span(bar[filled:], theme.dim))
+                spans.append(Span(f" {eff_word}" + eff_pad, theme.text if is_hl else theme.muted))
+            else:
+                spans.append(Span(eff_display + eff_pad, theme.text if is_hl else theme.muted))
+            shown_state = truncate(role.state, state_w)
+            state_pad = " " * max(state_w - cell_width(shown_state), 0)
+            state_style = theme.accent if role.customized else theme.muted
+            spans.append(Span("  " + shown_state + state_pad + " ", state_style))
+            out.append(tuple(spans))
         return out
 
     def _render_right_pane(
@@ -988,23 +1517,7 @@ class ModelPicker:
         row1 = self._render_kind_bar(width, theme)
 
         # Row 2: `⌕ <query>` with caret tracked cleanly (trimmed by grapheme cluster, never mid-Hangul).
-        search_prefix = f" {SEARCH_GLYPH}"
-        search_room = max(width - cell_width(search_prefix) - 1, 1)
-        query_clusters = clusters(self.query)
-        trimmed = False
-        while query_clusters and cell_width(("…" if trimmed else "") + "".join(query_clusters)) > search_room - 1:
-            query_clusters.pop(0)
-            trimmed = True
-        typed = ("…" + "".join(query_clusters)) if trimmed else "".join(query_clusters)
-        if self.query:
-            row2: Line = (Span(search_prefix, theme.accent if self.pane == PANE_MODELS else theme.muted), Span(typed, theme.text))
-            caret_col = cell_width(search_prefix) + cell_width(typed)
-        else:
-            row2 = (
-                Span(search_prefix, theme.accent if self.pane == PANE_MODELS else theme.muted),
-                Span(truncate("type to filter models…", search_room), theme.muted),
-            )
-            caret_col = cell_width(search_prefix)
+        row2, caret_col = self._render_search_row(width, theme, "type to filter models…")
 
         rule_line: Line = (Span(" " + RULE * max(width - 2, 0) + " ", edge),)
         # Header takes 4 rows (row0, row1, row2, rule), footer takes 2 rows (rule, detail).
@@ -1012,7 +1525,9 @@ class ModelPicker:
         self.page = body_h
 
         body_lines: list[Line] = []
-        if entry is not None and not entry.authenticated:
+        if self.busy_provider and entry is not None and entry.slug == self.busy_provider:
+            body_lines = [(), (Span(truncate(f"  {self.busy_message}", width), theme.accent),)]
+        elif entry is not None and not entry.authenticated:
             body_lines = self._render_unconfigured_body(entry, width, body_h, theme)
         elif not shown:
             empty_msg = (
@@ -1032,7 +1547,8 @@ class ModelPicker:
         detail_line = self._render_detail_bar(highlighted_row, entry, width, theme)
 
         out = [row0, row1, row2, rule_line, *body_lines[:body_h], rule_line, detail_line]
-        return out, (2, caret_col)
+        caret = None if self.busy_provider else (2, caret_col)
+        return out, caret
 
     def _render_kind_bar(self, width: int, theme: Theme) -> Line:
         kinds = self.available_kinds()
@@ -1061,8 +1577,13 @@ class ModelPicker:
             (),
             (Span(f"  {UNCONFIGURED_MARK} ", theme.muted), Span(entry.name, theme.heading), Span("  (not connected)", theme.muted)),
             (),
-            (Span(truncate(f"  {self._unconfigured_hint(entry)}", width), theme.text),),
         ]
+        if self.can_inline_connect(entry):
+            key_hint = f" ({entry.key_env})" if entry.key_env else ""
+            lines.append((Span(truncate(f"  Press Enter or c to paste API key{key_hint} inline", width), theme.accent),))
+            lines.append((Span(truncate(f"  {self._unconfigured_hint(entry)}", width), theme.muted),))
+        else:
+            lines.append((Span(truncate(f"  {self._unconfigured_hint(entry)}", width), theme.text),))
         if entry.warning:
             lines.append(())
             lines.append((Span(truncate(f"  {entry.warning}", width), theme.warn),))
@@ -1095,6 +1616,8 @@ class ModelPicker:
         caps_w = max((cell_width(capability_glyphs(row)) for row in visible_rows), default=0)
         ctx_w = max((cell_width(compact_context(row.context_length)) for row in visible_rows), default=0)
         price_w = max((cell_width(compact_price(row)) for row in visible_rows), default=0)
+        ttft_w = max((cell_width(compact_ttft(row.ttft_s)) for row in visible_rows), default=0)
+        tps_w = max((cell_width(compact_tps(row.tok_per_s)) for row in visible_rows), default=0)
         show_provider = not self.selected_provider
         focused = self.pane == PANE_MODELS
 
@@ -1105,7 +1628,7 @@ class ModelPicker:
                 continue
             is_hl = (start + offset) == hl_visual
             out.append(self._render_explorer_row(
-                item, is_hl, focused, width, caps_w, ctx_w, price_w, show_provider, theme,
+                item, is_hl, focused, width, caps_w, ctx_w, price_w, ttft_w, tps_w, show_provider, theme,
             ))
         return out
 
@@ -1118,6 +1641,8 @@ class ModelPicker:
         caps_w: int,
         ctx_w: int,
         price_w: int,
+        ttft_w: int,
+        tps_w: int,
         show_provider: bool,
         theme: Theme,
     ) -> Line:
@@ -1135,12 +1660,14 @@ class ModelPicker:
             theme.muted if row.unavailable else
             theme.text if highlighted else theme.menu
         )
-        # Assemble right-aligned spec columns (right to left: price, ctx, caps).
+        # Assemble right-aligned spec columns (left to right: caps, ctx, price, ttft, tps).
         right_spans: list[Span] = []
         right_w = 1  # trailing space
         caps_str = capability_glyphs(row)
         ctx_str = compact_context(row.context_length)
         price_str = compact_price(row)
+        ttft_str = compact_ttft(row.ttft_s)
+        tps_str = compact_tps(row.tok_per_s)
 
         if caps_w:
             pad = " " * (caps_w - cell_width(caps_str))
@@ -1156,6 +1683,14 @@ class ModelPicker:
             price_style = theme.ok if price_str == "free" else (theme.text if highlighted else theme.muted)
             right_spans.append(Span("  " + pad + price_str, price_style))
             right_w += 2 + price_w
+        if ttft_w:
+            pad = " " * (ttft_w - cell_width(ttft_str))
+            right_spans.append(Span("  " + pad + ttft_str, theme.text if highlighted else theme.muted))
+            right_w += 2 + ttft_w
+        if tps_w:
+            pad = " " * (tps_w - cell_width(tps_str))
+            right_spans.append(Span("  " + pad + tps_str, theme.accent if tps_str else theme.muted))
+            right_w += 2 + tps_w
         right_spans.append(Span(" "))
 
         lead_w = cell_width(ptr) + cell_width(mark)
@@ -1193,10 +1728,14 @@ class ModelPicker:
         theme: Theme,
     ) -> Line:
         room = max(width - 1, 1)
+        if self.busy_message:
+            return (Span(truncate(f" {self.busy_message}", room), theme.accent),)
         if self.notice:
             return (Span(truncate(f" {self.notice}", room), theme.warn),)
         if row is None:
             if entry is not None and not entry.authenticated:
+                if self.can_inline_connect(entry):
+                    return (Span(truncate(f" Not connected · Enter/c to paste API key · {self._unconfigured_hint(entry)}", room), theme.muted),)
                 return (Span(truncate(f" Not connected · {self._unconfigured_hint(entry)}", room), theme.muted),)
             return (Span(truncate(" Select a model or press ← to switch provider", room), theme.muted),)
         parts: list[str] = [row.model, row.provider_name]
@@ -1209,6 +1748,12 @@ class ModelPicker:
         price = compact_price(row)
         if price:
             parts.append(f"{price} per M" if price.startswith("$") else price)
+        ttft = compact_ttft(row.ttft_s)
+        tps = compact_tps(row.tok_per_s)
+        if ttft:
+            parts.append(f"TTFT {ttft}")
+        if tps:
+            parts.append(tps)
         if row.price_cache:
             parts.append(f"cache {_trim_price_token(row.price_cache)}")
         if row.reasoning:
@@ -1219,6 +1764,10 @@ class ModelPicker:
             parts.append("fast")
         if row.vision:
             parts.append("vision")
+        if row.embedding:
+            parts.append("embedding")
+        if row.image:
+            parts.append("image")
         if row.local:
             parts.append("local")
         if row.current:

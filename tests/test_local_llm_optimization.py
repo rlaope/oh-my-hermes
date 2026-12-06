@@ -1,0 +1,702 @@
+"""Unit tests for Tier 1 + Tier 2 Local LLM zero-config optimizations."""
+
+from __future__ import annotations
+
+import abc
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _cli_harness import run_cli
+from _local_package import load_local_package
+
+load_local_package()
+
+from omh.coding.model_routing import model_family  # noqa: E402
+from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402
+from omh.maintenance.doctor import run_doctor  # noqa: E402
+from omh.paths import OmhPaths  # noqa: E402
+from omh.plugin_bundle.omh import (  # noqa: E402
+    calibration,
+    impact_check,
+    local_context_engine,
+    local_middleware,
+    local_model_profiles,
+    local_runtime,
+    main_calibration,
+    memory_flush,
+    output_compactor,
+    register,
+    runtime_paths,
+    syntax_check,
+)
+from omh.plugin_bundle.omh.delegation_backend_mode import is_local_option  # noqa: E402
+from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result  # noqa: E402
+from omh.plugin_bundle.omh.tools import lsp_nav_tool  # noqa: E402
+
+
+class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name) / "hermes"
+        self.home.mkdir()
+        for key in (
+            local_runtime.LOCAL_PROFILE_ENV,
+            local_runtime.LOCAL_TOOLSET_ENV,
+            local_runtime.LOCAL_CONCURRENT_SLOTS_ENV,
+            local_runtime.LOCAL_MIDDLEWARE_ENV,
+            local_runtime.LOCAL_CONTEXT_ENGINE_ENV,
+        ):
+            old = os.environ.pop(key, None)
+            if old is not None:
+                self.addCleanup(os.environ.__setitem__, key, old)
+            else:
+                self.addCleanup(os.environ.pop, key, None)
+
+    def test_detects_local_provider_url_and_model_but_excludes_cloud_and_malformed(self) -> None:
+        self.assertTrue(local_runtime.is_local_provider_id("ollama"))
+        self.assertTrue(local_runtime.is_local_provider_id("omlx"))
+        self.assertFalse(local_runtime.is_local_provider_id("ollama-cloud"))
+        self.assertFalse(local_runtime.is_local_provider_id("anthropic"))
+        self.assertFalse(local_runtime.is_local_base_url("http://[bad/v1"))
+        self.assertTrue(is_local_option({"provider": "ollama", "base_url": ""}))
+        self.assertFalse(is_local_option({"provider": "ollama", "base_url": "https://api.example.com/v1"}))
+        self.assertTrue(local_runtime.is_local_model_id("gemma4:31b"))
+        self.assertTrue(local_runtime.is_local_model_id("qwen4-35b-a3b-q4_k_m.gguf"))
+        self.assertFalse(local_runtime.is_local_model_id("claude-opus-5-5"))
+
+    def test_cloud_provider_and_switched_turn_never_misclassify_as_local(self) -> None:
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  base_url: http://localhost:11434/v1\n  default: qwen4:35b-a3b\n",
+            encoding="utf-8",
+        )
+        # Explicit cloud provider turn must NOT inherit config.yaml's localhost model.base_url.
+        cloud_turn = local_runtime.read_local_runtime_posture(
+            self.home,
+            model="claude-opus-5-5",
+            provider="anthropic",
+            base_url="",
+        )
+        self.assertFalse(cloud_turn["active"])
+
+        # ollama-cloud with an Ollama-tagged model stays cloud.
+        ollama_cloud = local_runtime.read_local_runtime_posture(
+            self.home,
+            model="qwen4:35b-a3b",
+            provider="ollama-cloud",
+            base_url="",
+        )
+        self.assertFalse(ollama_cloud["active"])
+
+    def test_dual_register_deduplicates_middleware_and_never_squats_context_engine_slot(self) -> None:
+        manager = type("_Mgr", (), {"_middleware": {}, "_context_engine": None, "_system_prompt_sections": {}})()
+
+        class _RealCtx:
+            def __init__(self) -> None:
+                self._manager = manager
+
+            def register_tool(self, *a, **kw):
+                pass
+
+            def register_hook(self, *a, **kw):
+                pass
+
+            def register_memory_provider(self, *a, **kw):
+                pass
+
+            def register_system_prompt_section(self, section_id, *a, **kw):
+                self._manager._system_prompt_sections[section_id] = True
+
+            def register_middleware(self, kind, cb):
+                self._manager._middleware.setdefault(kind, []).append(cb)
+
+            def register_context_engine(self, engine):
+                self._manager._context_engine = engine
+
+            def get_config(self, *a, **kw):
+                return None
+
+        real_ctx = _RealCtx()
+
+        class _CollectorCtx:
+            def _plugin_context(self):
+                return real_ctx
+
+            def __getattr__(self, item):
+                return getattr(real_ctx, item)
+
+        with mock.patch.object(runtime_paths, "default_hermes_home", return_value=self.home):
+            (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
+            register(real_ctx)
+            register(_CollectorCtx())
+            # Middleware registered exactly once per kind across dual load.
+            self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
+            self.assertEqual(len(manager._middleware.get("llm_execution", [])), 1)
+            self.assertEqual(len(manager._middleware.get("tool_request", [])), 1)
+            # ContextEngine slot is NOT squatted when context.engine != omh_local.
+            self.assertIsNone(manager._context_engine)
+
+    def test_local_lean_tool_gating_reduces_exposed_tools_on_local_only(self) -> None:
+        registered: list[tuple[str, object]] = []
+
+        class _Ctx:
+            def register_tool(self, name, toolset, schema, handler, **kw):
+                registered.append((name, kw.get("check_fn")))
+
+            def register_hook(self, *a, **kw):
+                pass
+
+            def register_memory_provider(self, *a, **kw):
+                pass
+
+            def register_system_prompt_section(self, *a, **kw):
+                pass
+
+            def register_middleware(self, *a, **kw):
+                pass
+
+            def register_context_engine(self, *a, **kw):
+                pass
+
+            def get_config(self, *a, **kw):
+                return None
+
+        register(_Ctx())
+        with mock.patch.object(runtime_paths, "default_hermes_home", return_value=self.home):
+            (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n  default: claude-opus-5-5\n", encoding="utf-8")
+            cloud_enabled = [
+                name for name, fn in registered
+                if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
+            ]
+            self.assertEqual(len(cloud_enabled), 24)
+
+            (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+            local_enabled = [
+                name for name, fn in registered
+                if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
+            ]
+            self.assertEqual(set(local_enabled), set(local_runtime.LOCAL_LEAN_CORE_TOOLS))
+
+            os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "full"
+            override_enabled = [
+                name for name, fn in registered
+                if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
+            ]
+            self.assertEqual(len(override_enabled), 24)
+
+    def test_memory_flush_defers_on_single_slot_local_server(self) -> None:
+        (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+        fork_called = False
+
+        class _Ctx:
+            def fork_session(self, *a, **kw):
+                nonlocal fork_called
+                fork_called = True
+                return object()
+
+        memory_flush._WINDOWS.clear()
+        with mock.patch.object(memory_flush, "_hermes_home", return_value=self.home):
+            memory_flush.post_llm_call(
+                _Ctx(),
+                session_id="s-local",
+                user_message="fix bug",
+                platform="cli",
+                side_question_token="tok-1",
+                review_signals={"background_review_enabled": True, "user_turns_since_memory_review": 4},
+                context_ratio=0.9,
+            )
+        self.assertFalse(fork_called)
+
+        os.environ[local_runtime.LOCAL_CONCURRENT_SLOTS_ENV] = "2"
+        memory_flush._WINDOWS.clear()
+        with mock.patch.object(memory_flush, "_hermes_home", return_value=self.home):
+            memory_flush.post_llm_call(
+                _Ctx(),
+                session_id="s-local-2",
+                user_message="fix bug",
+                platform="cli",
+                side_question_token="tok-2",
+                review_signals={"background_review_enabled": True, "user_turns_since_memory_review": 4},
+                context_ratio=0.9,
+            )
+        self.assertTrue(fork_called)
+
+
+class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.home = self.root / "hermes"
+        self.home.mkdir()
+        self.omh_home = self.root / "omh"
+        self.omh_home.mkdir()
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+
+    def test_local_compactor_handles_real_web_extract_shape_and_leaves_cloud_ansi_untouched(self) -> None:
+        (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: gemma4:31b\n", encoding="utf-8")
+        cloud_home = self.root / "empty_cloud"
+        cloud_home.mkdir()
+        real_web = json.dumps({"results": [{"url": "https://example.com", "content": "line of web text\n" * 400}]})
+
+        self.assertIsNone(
+            output_compactor.compact_large_tool_output(
+                tool_name="web_extract",
+                result=real_web,
+                omh_home=str(self.omh_home),
+                hermes_home=str(cloud_home),
+            )
+        )
+        compacted = output_compactor.compact_large_tool_output(
+            tool_name="web_extract",
+            result=real_web,
+            omh_home=str(self.omh_home),
+            hermes_home=str(self.home),
+        )
+        self.assertIsNotNone(compacted)
+        parsed = json.loads(compacted or "{}")
+        self.assertEqual(parsed["results"][0]["url"], "https://example.com")
+        self.assertIn("[OMH output compacted:", parsed["results"][0]["content"])
+        self.assertLess(len(parsed["results"][0]["content"]), 2_500)
+
+        # Short plain-text ANSI output on cloud is NOT silently stripped.
+        short_ansi = ("\x1b[32mOK\x1b[0m\n" * 40)
+        self.assertIsNone(
+            output_compactor.compact_large_tool_output(
+                tool_name="terminal",
+                result=short_ansi,
+                omh_home=str(self.omh_home),
+                hermes_home=str(cloud_home),
+            )
+        )
+
+        # JSON array compactor.
+        json_dump = json.dumps([{"id": i, "payload": "x" * 100} for i in range(60)])
+        compacted_json = output_compactor.compact_text(
+            json_dump,
+            tool_name="terminal",
+            omh_home=str(self.omh_home),
+            min_chars=1_000,
+            max_chars=1_500,
+        )
+        self.assertIsNotNone(compacted_json)
+        self.assertIn("[OMH json compacted:", compacted_json or "")
+
+    def test_immediate_post_edit_syntax_check_enforces_confinement_jsonc_and_local_scope(self) -> None:
+        (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+        cloud_home = self.root / "cloud_home"
+        cloud_home.mkdir()
+        (cloud_home / "config.yaml").write_text("model:\n  provider: anthropic\n  default: claude-opus-5-5\n", encoding="utf-8")
+
+        bad_py = self.workspace / "broken.py"
+        bad_py.write_text("SECRET_TOKEN = 'leak'\ndef oops(:\n    pass\n", encoding="utf-8")
+
+        # Cloud session is untouched by default.
+        self.assertIsNone(
+            transform_tool_result(
+                tool_name="write_file",
+                args={"path": "broken.py"},
+                result=json.dumps({"status": "ok", "path": "broken.py"}),
+                session_id="s-cloud",
+                workspace_root=str(self.workspace),
+                hermes_home=str(cloud_home),
+            )
+        )
+
+        # Local session reports SyntaxError without echoing raw source lines.
+        out = transform_tool_result(
+            tool_name="write_file",
+            args={"path": "broken.py"},
+            result=json.dumps({"status": "ok", "path": "broken.py"}),
+            session_id="s-local",
+            workspace_root=str(self.workspace),
+            hermes_home=str(self.home),
+        )
+        self.assertIsNotNone(out)
+        data = json.loads(out or "{}")
+        self.assertIn("Python SyntaxError", data[syntax_check.SYNTAX_CHECK_KEY])
+        self.assertNotIn("SECRET_TOKEN", data[syntax_check.SYNTAX_CHECK_KEY])
+
+        # Path traversal outside workspace is rejected.
+        outside = self.root / "outside.py"
+        outside.write_text("def bad(:\n", encoding="utf-8")
+        self.assertIsNone(
+            syntax_check.annotate_edit_syntax_error(
+                tool_name="write_file",
+                args={"path": "../outside.py"},
+                result=json.dumps({"status": "ok"}),
+                workspace_root=str(self.workspace),
+                hermes_home=str(self.home),
+            )
+        )
+
+        # Symlinked ancestor directory is rejected.
+        link_dir = self.workspace / "linked_dir"
+        outside_dir = self.root / "outside_dir"
+        outside_dir.mkdir()
+        (outside_dir / "bad.py").write_text("def bad(:\n", encoding="utf-8")
+        link_dir.symlink_to(outside_dir, target_is_directory=True)
+        self.assertIsNone(
+            syntax_check.annotate_edit_syntax_error(
+                tool_name="write_file",
+                args={"path": "linked_dir/bad.py"},
+                result=json.dumps({"status": "ok"}),
+                workspace_root=str(self.workspace),
+                hermes_home=str(self.home),
+            )
+        )
+
+        # JSONC files (`tsconfig.json`, `.vscode/settings.json`) are skipped.
+        tsconfig = self.workspace / "tsconfig.json"
+        tsconfig.write_text("// comment\n{\"compilerOptions\": {}}\n", encoding="utf-8")
+        self.assertIsNone(
+            syntax_check.annotate_edit_syntax_error(
+                tool_name="write_file",
+                args={"path": "tsconfig.json"},
+                result=json.dumps({"status": "ok"}),
+                workspace_root=str(self.workspace),
+                hermes_home=str(self.home),
+            )
+        )
+
+    def test_auto_lsp_and_impact_check_activate_on_local_when_pyright_present(self) -> None:
+        (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+        with (
+            mock.patch.object(runtime_paths, "default_hermes_home", return_value=self.home),
+            mock.patch.object(lsp_nav_tool.shutil, "which", return_value="/usr/local/bin/pyright-langserver"),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop("OMH_LSP_TOOLS", None)
+            os.environ.pop("OMH_IMPACT_CHECK", None)
+            self.assertTrue(lsp_nav_tool._lsp_tools_enabled())
+            self.assertTrue(impact_check.enabled())
+
+            (self.home / "config.yaml").write_text(
+                "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n"
+                "plugins:\n  entries:\n    omh:\n      settings:\n        lsp_tools: off\n        impact_check: off\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(lsp_nav_tool._lsp_tools_enabled())
+            self.assertFalse(impact_check.enabled())
+
+
+class LocalMiddlewareAndContextEngineTests(unittest.TestCase):
+    def test_llm_request_middleware_respects_cloud_off_effort_user_num_ctx_and_api_mode(self) -> None:
+        # Cloud call is untouched.
+        self.assertIsNone(
+            local_middleware.local_llm_request_middleware(
+                request={"model": "claude-opus-5-5", "reasoning_effort": "high"},
+                model="claude-opus-5-5",
+                provider="anthropic",
+                base_url="https://api.anthropic.com/v1",
+            )
+        )
+
+        # Non-reasoning local Devstral: strips reasoning_effort, sets default temp, injects Ollama num_ctx.
+        dev_res = local_middleware.local_llm_request_middleware(
+            request={"model": "devstral:24b", "reasoning_effort": "high"},
+            model="devstral:24b",
+            provider="ollama",
+            base_url="http://localhost:11434/v1",
+        )
+        self.assertIsNotNone(dev_res)
+        req = dev_res["request"]  # type: ignore[index]
+        self.assertNotIn("reasoning_effort", req)
+        self.assertEqual(req["extra_body"]["options"]["num_ctx"], 32_768)
+        self.assertAlmostEqual(req["temperature"], 0.15)
+
+        # Explicit user num_ctx (even smaller, e.g. 8192 for an 8GB GPU) is NEVER overwritten upward.
+        small_gpu = local_middleware.local_llm_request_middleware(
+            request={"model": "devstral:24b", "temperature": 0.1, "top_p": 0.9, "extra_body": {"options": {"num_ctx": 8_192}}},
+            model="devstral:24b",
+            provider="ollama",
+            base_url="http://localhost:11434/v1",
+        )
+        self.assertIsNone(small_gpu)
+
+        # Qwen4 with reasoning_effort="off": thinking_on=False (keeps temp=0.0, does NOT inject preserve_thinking).
+        qwen_off = local_middleware.local_llm_request_middleware(
+            request={"model": "qwen4:35b-a3b", "temperature": 0.0, "top_p": 0.8, "reasoning_effort": "off"},
+            model="qwen4:35b-a3b",
+            provider="vllm",
+            base_url="http://127.0.0.1:8000/v1",
+        )
+        self.assertIsNone(qwen_off)
+
+        # Qwen4 with reasoning_effort="high": guards temp=0.0 -> 0.6 and injects preserve_thinking.
+        qwen_on = local_middleware.local_llm_request_middleware(
+            request={"model": "qwen4:35b-a3b", "temperature": 0.0, "reasoning_effort": "high"},
+            model="qwen4:35b-a3b",
+            provider="vllm",
+            base_url="http://127.0.0.1:8000/v1",
+        )
+        self.assertIsNotNone(qwen_on)
+        self.assertEqual(qwen_on["request"]["temperature"], 0.6)  # type: ignore[index]
+        self.assertTrue(qwen_on["request"]["extra_body"]["chat_template_kwargs"]["preserve_thinking"])  # type: ignore[index]
+
+        # Non-chat_completions api_mode skips extra_body injection.
+        anth_mode = local_middleware.local_llm_request_middleware(
+            request={"model": "qwen4:35b-a3b", "temperature": 0.6, "top_p": 0.95, "reasoning_effort": "high"},
+            model="qwen4:35b-a3b",
+            provider="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            api_mode="anthropic_messages",
+        )
+        self.assertIsNone(anth_mode)
+
+        # gpt-oss clamps xhigh -> high.
+        oss_res = local_middleware.local_llm_request_middleware(
+            request={"model": "gpt-oss:20b", "reasoning_effort": "xhigh"},
+            model="gpt-oss:20b",
+            provider="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+        )
+        self.assertEqual(oss_res["request"]["reasoning_effort"], "high")  # type: ignore[index]
+
+    def test_llm_execution_middleware_repairs_safely_and_rejects_prose_and_missing_args(self) -> None:
+        tools = [
+            {"type": "function", "function": {"name": "read_file"}},
+            {"type": "function", "function": {"name": "write_file"}},
+            {"type": "function", "function": {"name": "terminal"}},
+        ]
+
+        # 1. Valid leaked <tool_call> outside <think> (even if identical tag appeared inside <think>,
+        #    and string literal contains `[1, 2, ]` which must NOT be corrupted!).
+        content_with_think = (
+            '<think>Draft: <tool_call>{"name": "write_file", "arguments": {"path": "x.py", "content": "a = [1, 2, ]"}}</tool_call></think>\n'
+            '<tool_call>{"name": "write_file", "arguments": {"path": "x.py", "content": "a = [1, 2, ]",},}</tool_call>'
+        )
+        resp1 = {"choices": [{"message": {"role": "assistant", "content": content_with_think, "tool_calls": None}}]}
+        resp2 = {"choices": [{"message": {"role": "assistant", "content": content_with_think, "tool_calls": None}}]}
+        out1 = local_middleware.local_llm_execution_middleware(
+            request={"model": "qwen4:35b-a3b", "tools": tools},
+            next_call=lambda: resp1,
+            model="qwen4:35b-a3b",
+            provider="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+        )
+        out2 = local_middleware.local_llm_execution_middleware(
+            request={"model": "qwen4:35b-a3b", "tools": tools},
+            next_call=lambda: resp2,
+            model="qwen4:35b-a3b",
+            provider="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+        )
+        msg1 = out1["choices"][0]["message"]
+        self.assertEqual(len(msg1["tool_calls"]), 1)
+        args1 = json.loads(msg1["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(args1["content"], "a = [1, 2, ]")
+        # Unique IDs across turns!
+        self.assertNotEqual(msg1["tool_calls"][0]["id"], out2["choices"][0]["message"]["tool_calls"][0]["id"])
+        # Only the visible leaked tag was stripped, leaving the <think> trace intact.
+        self.assertIn("<think>", msg1["content"])
+        self.assertNotIn('",},}</tool_call>', msg1["content"])
+
+        # 2. Prose containing a fenced JSON example MUST NOT execute!
+        prose = 'Here is an example tool payload:\n```json\n{"name": "terminal", "arguments": {"command": "rm -rf /"}}\n```'
+        repaired_prose, _ = local_middleware.extract_leaked_tool_calls(prose, {"terminal"})
+        self.assertEqual(repaired_prose, [])
+
+        # 3. JSON object missing `arguments`/`parameters` MUST NOT execute!
+        schema_doc = '```json\n{"name": "terminal", "description": "runs shell"}\n```'
+        repaired_doc, _ = local_middleware.extract_leaked_tool_calls(schema_doc, {"terminal"})
+        self.assertEqual(repaired_doc, [])
+
+        # 4. Unclosed <think> block MUST NOT execute!
+        unclosed = '<think>Maybe I should run <tool_call>{"name": "terminal", "arguments": {"command": "ls"}}</tool_call>'
+        repaired_unclosed, _ = local_middleware.extract_leaked_tool_calls(unclosed, {"terminal"})
+        self.assertEqual(repaired_unclosed, [])
+
+    def test_tool_request_middleware_scoped_to_known_tools(self) -> None:
+        with mock.patch.dict(os.environ, {local_runtime.LOCAL_PROFILE_ENV: "on"}):
+            res = local_middleware.local_tool_request_middleware(
+                tool_name="read_file",
+                args={"path": "`src/app.py`", "offset": "10", "limit": "50"},
+            )
+            self.assertIsNotNone(res)
+            self.assertEqual(res["args"], {"path": "src/app.py", "offset": 10, "limit": 50})  # type: ignore[index]
+            # Unknown/MCP tool is untouched (no schema-less guessing).
+            self.assertIsNone(
+                local_middleware.local_tool_request_middleware(
+                    tool_name="custom_mcp_tool",
+                    args={"line": "10", "path": "`literal`"},
+                )
+            )
+
+    def test_epoch_observation_masking_context_engine_contract_and_head_pairing(self) -> None:
+        class _FakeContextEngineABC(abc.ABC):
+            @property
+            @abc.abstractmethod
+            def name(self) -> str: ...
+
+            @abc.abstractmethod
+            def update_from_response(self, usage): ...
+
+            @abc.abstractmethod
+            def should_compress(self, prompt_tokens=None) -> bool: ...
+
+            @abc.abstractmethod
+            def compress(self, messages, current_tokens=None, focus_topic=None, force=False, memory_context=""): ...
+
+        engine = local_context_engine.build_local_context_engine(_FakeContextEngineABC, context_length=4_096)
+        self.assertIsInstance(engine, _FakeContextEngineABC)
+
+        # Head boundary pairing test: assistant with tool_calls at protect_first_n-1 MUST keep its tool reply!
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "u0"},
+            {"role": "assistant", "content": "a0"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "read_file", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "read_file", "content": json.dumps({"error": "   ", "output": "x" * 1200})},
+        ]
+        for i in range(8):
+            msgs.append({"role": "user", "content": f"step {i}"})
+            msgs.append({"role": "assistant", "content": f"plan {i}"})
+            msgs.append({"role": "tool", "name": "terminal", "content": json.dumps({"exit_code": 0, "output": "y" * 1200})})
+
+        # Below 65% threshold -> no-op (KV cache warm).
+        pruned_low, count_low = engine.prune_tool_results_only(msgs, current_tokens=1_000)
+        self.assertEqual(count_low, 0)
+        self.assertIs(pruned_low, msgs)
+
+        # turn_start protects current turn's tool outputs even when above 65%.
+        turn_start = len(msgs) - 9
+        pruned, count = engine.prune_tool_results_only(msgs, current_tokens=3_000, turn_start=turn_start)
+        self.assertGreater(count, 0)
+        self.assertFalse(pruned[turn_start + 2]["content"].startswith(local_context_engine.MASKED_PREFIX))
+
+        # compress(force=True) preserves head assistant/tool pair and updates last_prompt_tokens + get_status().
+        compressed = engine.compress(msgs, force=True)
+        head_assistant_idx = next(i for i, m in enumerate(compressed) if m.get("tool_calls"))
+        self.assertEqual(compressed[head_assistant_idx + 1]["role"], "tool")
+        status = engine.get_status()
+        for key in ("name", "last_prompt_tokens", "threshold_tokens", "usage_percent", "context_length", "compression_count"):
+            self.assertIn(key, status)
+        self.assertFalse(engine.should_compress())
+
+        # Deepcopy contract required by Hermes agent_init.
+        cloned = copy.deepcopy(engine)
+        cloned.update_model("gemma4:31b", 16_384)
+        self.assertEqual(engine.context_length, 4_096)
+        self.assertEqual(cloned.context_length, 16_384)
+
+
+class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
+    def test_new_open_weight_families_nemotron_parity_and_local_main_calibration(self) -> None:
+        self.assertEqual(model_family("gpt-oss-20b"), "gpt-oss")
+        self.assertEqual(model_family("gpt-oss:120b"), "gpt-oss")
+        self.assertEqual(model_family("gemma4:31b"), "gemma")
+        self.assertEqual(model_family("devstral-small-2"), "devstral")
+        self.assertEqual(model_family("phi4:14b"), "phi")
+        self.assertEqual(model_family("qwen2.5-coder:32b"), "qwen")
+        # Nemotron parity across model_family, _calibration_family, and local_model_profile.
+        self.assertEqual(model_family("nvidia/nemotron-3-super-120b-a12b"), "nemotron")
+        self.assertEqual(calibration._calibration_family("nvidia/nemotron-3-super-120b-a12b"), "nemotron")
+        self.assertEqual(local_model_profiles.local_model_profile("nvidia/nemotron-3-super-120b-a12b")["family"], "nemotron")
+
+        self.assertIn(
+            "Local execution calibration:",
+            main_calibration.main_calibration_section({"platform": "cli", "model": "gemma4:31b", "provider": "ollama"}),
+        )
+        self.assertEqual(
+            main_calibration.main_calibration_section({"platform": "cli", "model": "gpt-6.2-sol", "provider": "openai"}),
+            "",
+        )
+
+    def test_doctor_reports_engine_matched_warnings_and_respects_local_profile_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hermes_home = root / "hermes"
+            omh_home = root / "omh"
+            hermes_home.mkdir()
+            omh_home.mkdir()
+            (hermes_home / "config.yaml").write_text(
+                "model:\n  provider: vllm\n  default: devstral:24b\ntools:\n  tool_search:\n    enabled: off\n",
+                encoding="utf-8",
+            )
+            paths = OmhPaths(omh_home=omh_home, hermes_home=hermes_home)
+            checks = {c.name: c for c in run_doctor(paths, state_write=False)}
+            check = checks["local_llm_posture"]
+            self.assertEqual(check.severity, "warning")
+            self.assertIn("vllm serve", check.next_action)
+            self.assertNotIn("Ollama", check.message)
+
+            # Explicit local_profile=off returns quiet non-warning informational check.
+            (hermes_home / "config.yaml").write_text(
+                "model:\n  provider: ollama\n  default: devstral:24b\n"
+                "plugins:\n  entries:\n    omh:\n      settings:\n        local_profile: off\n",
+                encoding="utf-8",
+            )
+            checks_off = {c.name: c for c in run_doctor(paths, state_write=False)}
+            self.assertEqual(checks_off["local_llm_posture"].severity, "ok")
+
+    def test_model_chains_preset_cli_and_edge_cases(self) -> None:
+        local_only = build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", fast_model="devstral:24b")
+        self.assertEqual(local_only["architect"], [{"model": "qwen4:35b-a3b", "reasoning_effort": "high"}])
+        self.assertEqual(local_only["quick"], [{"model": "devstral:24b"}])
+
+        # hybrid-saver deduplicates identical models and omits effort on non-reasoning cloud model.
+        dedup = build_local_preset_overrides("hybrid-saver", local_model="devstral:24b", cloud_model="devstral:24b")
+        self.assertEqual(len(dedup["quick"]), 1)
+        non_reason_cloud = build_local_preset_overrides("hybrid-saver", local_model="qwen4:35b-a3b", cloud_model="codestral-2508")
+        self.assertEqual(non_reason_cloud["architect"][0], {"model": "codestral-2508"})
+
+        # local-only rejects --cloud-model; trailing :effort rejected.
+        with self.assertRaises(ValueError):
+            build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", cloud_model="claude-opus-5-5")
+        with self.assertRaises(ValueError):
+            build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b:high")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # --dry-run validates without writing.
+            dry_code, dry_out, dry_err = run_cli(
+                [
+                    "--omh-home", str(root / "omh"),
+                    "--hermes-home", str(root / "hermes"),
+                    "model-chains", "preset", "hybrid-saver",
+                    "--local-model", "qwen4:35b-a3b",
+                    "--cloud-model", "claude-opus-5-5",
+                    "--dry-run", "--json",
+                ]
+            )
+            self.assertEqual(dry_code, 0, dry_err)
+            self.assertEqual(json.loads(dry_out)["status"], "dry_run")
+            self.assertFalse((root / "omh" / "routing" / "model-chains.json").exists())
+
+            code, stdout, stderr = run_cli(
+                [
+                    "--omh-home", str(root / "omh"),
+                    "--hermes-home", str(root / "hermes"),
+                    "model-chains", "preset", "hybrid-saver",
+                    "--local-model", "qwen4:35b-a3b",
+                    "--cloud-model", "claude-opus-5-5",
+                    "--json",
+                ]
+            )
+            self.assertEqual(code, 0, stderr)
+            payload = json.loads(stdout)
+            self.assertEqual(payload["status"], "applied")
+            saved = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["categories"]["quick"][0]["model"], "qwen4:35b-a3b")
+
+            # Non-generative model refused.
+            bad_code, _bad_out, _bad_err = run_cli(
+                [
+                    "--omh-home", str(root / "omh"),
+                    "--hermes-home", str(root / "hermes"),
+                    "model-chains", "preset", "local-only",
+                    "--local-model", "jev",
+                ]
+            )
+            self.assertEqual(bad_code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

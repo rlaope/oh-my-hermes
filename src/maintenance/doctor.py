@@ -572,6 +572,7 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
     checks.append(_provider_entitlements_check(paths))
     checks.append(_prompt_cache_route_check(paths))
     checks.append(_jev_sidekick_check(paths))
+    checks.append(_local_llm_posture_check(paths))
     profile_installs = state.get("last_team_profile_install") if isinstance(state, dict) else None
     if not profile_installs:
         checks.append(Check("team_profile_packs", True, f"optional OMH team profile packs are not installed at {paths.hermes_agents_dir}"))
@@ -597,6 +598,125 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
     checks.append(_trigger_language_pack_check(paths))
     checks.append(_security_posture_check())
     return checks
+
+
+def _local_llm_posture_check(paths: OmhPaths) -> Check:
+    """Read-only diagnostic of local-LLM configuration, KV-cache hygiene, and engine flags."""
+    from ..plugin_bundle.omh.local_model_profiles import DEFAULT_LOCAL_MIN_CTX, engine_launch_recipes, local_model_profile
+    from ..plugin_bundle.omh.local_runtime import local_flush_deferred, read_local_runtime_posture
+    from ..plugin_bundle.omh.tools.lsp_nav_tool import _local_lsp_binary_available, _lsp_tools_enabled
+
+    posture = read_local_runtime_posture(paths.hermes_home)
+    model = str(posture.get("model") or "")
+    provider_key = str(posture.get("provider") or "").strip().casefold()
+    profile = local_model_profile(model)
+    recipes = engine_launch_recipes(model)
+    lsp_available = _local_lsp_binary_available()
+    lsp_auto_active = bool(posture["active"] and lsp_available and _lsp_tools_enabled())
+    flush_deferred = local_flush_deferred(paths.hermes_home)
+
+    if provider_key in {"llamacpp", "llama.cpp", "llama-cpp"}:
+        engine_recipe_key = "llama_cpp"
+    elif provider_key in {"vllm", "sglang"}:
+        engine_recipe_key = "vllm"
+    elif provider_key in {"mlx", "mlx-lm", "mlx_lm", "omlx"}:
+        engine_recipe_key = "omlx"
+    else:
+        engine_recipe_key = "ollama"
+
+    detail: dict[str, object] = {
+        "schema_version": "local_llm_posture/v1",
+        "active": bool(posture["active"]),
+        "mode": posture["mode"],
+        "detected_local": bool(posture["detected_local"]),
+        "reasons": list(posture["reasons"]),
+        "provider": posture["provider"],
+        "model": model,
+        "base_url": posture["base_url"],
+        "toolset_mode": posture["toolset_mode"],
+        "context_length": posture["context_length"],
+        "tool_search": posture["tool_search"],
+        "context_engine": posture["context_engine"],
+        "max_turns": posture["max_turns"],
+        "reasoning_effort": posture["reasoning_effort"],
+        "concurrent_slots": posture["concurrent_slots"],
+        "memory_flush_deferred": flush_deferred,
+        "local_middleware_mode": posture["local_middleware_mode"],
+        "local_context_engine_mode": posture["local_context_engine_mode"],
+        "lsp_binary_available": lsp_available,
+        "lsp_auto_active": lsp_auto_active,
+        "profile_family": profile.get("family", "generic"),
+        "supports_reasoning_effort": bool(profile.get("supports_reasoning_effort", True)),
+        "min_recommended_ctx": int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX),
+        "preserve_thinking": bool(profile.get("preserve_thinking", False)),
+        "warnings": [],
+        "launch_recipes": recipes,
+        "claim_boundary": (
+            "Read-only posture derived from Hermes config.yaml and local PATH; "
+            "OMH never probes local HTTP servers or proves live model availability."
+        ),
+    }
+
+    if posture["mode"] == "off":
+        return Check(
+            "local_llm_posture",
+            True,
+            "optional: local LLM optimizations explicitly disabled (local_profile=off)",
+            detail=detail,
+        )
+
+    if not posture["active"] and not posture["detected_local"]:
+        return Check(
+            "local_llm_posture",
+            True,
+            "optional: no local LLM provider/endpoint configured in Hermes config; local optimizations stay dormant (auto)",
+            detail=detail,
+        )
+
+    warnings: list[str] = []
+    next_steps: list[str] = []
+    min_ctx = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
+    ctx_len = posture.get("context_length")
+    if ctx_len is None or (isinstance(ctx_len, int) and ctx_len < min_ctx):
+        trunc_note = (
+            "risk of silent Ollama 4k/8k truncation"
+            if engine_recipe_key == "ollama"
+            else f"recommended >= {min_ctx} context for agent loops"
+        )
+        warnings.append(f"context_length={ctx_len or 'unset'} (< {min_ctx}; {trunc_note})")
+        next_steps.append(f"Ensure >= {min_ctx} context on your local server ({recipes[engine_recipe_key]}).")
+    if posture.get("tool_search") == "off" and posture.get("toolset_mode") == "full":
+        warnings.append("tools.tool_search.enabled=off with full OMH toolset adds ~14k-24k schema tokens/call")
+        next_steps.append("Run `hermes config set tools.tool_search.enabled auto` or keep `local_toolset: lean`.")
+    max_turns = posture.get("max_turns")
+    if max_turns is None or (isinstance(max_turns, int) and max_turns > 100):
+        warnings.append(f"agent.max_turns={max_turns or 'unset'} (risk of runaway token loops on local models)")
+        next_steps.append("Cap turn loops with `hermes config set agent.max_turns 50`.")
+    if posture.get("reasoning_effort") and not profile.get("supports_reasoning_effort", True):
+        if posture.get("local_middleware_mode") == "off":
+            warnings.append(
+                f"reasoning_effort={posture['reasoning_effort']} on non-reasoning family '{profile['family']}' "
+                "with local_middleware=off (HTTP 400 risk)"
+            )
+            next_steps.append("Enable `local_middleware: auto` or unset `model.reasoning_effort`.")
+
+    detail["warnings"] = warnings
+    summary = (
+        f"local_profile={'on' if posture['active'] else 'off'} ({', '.join(posture['reasons']) or posture['mode']}); "
+        f"family={profile.get('family', 'generic')}; toolset={posture['toolset_mode']}; "
+        f"flush_deferred={flush_deferred}; lsp_auto={lsp_auto_active}; "
+        f"middleware={posture['local_middleware_mode']}"
+    )
+    if warnings:
+        return Check(
+            "local_llm_posture",
+            True,
+            f"{summary} | warnings: {'; '.join(warnings)}",
+            severity="warning",
+            next_action=" ".join(next_steps),
+            detail=detail,
+        )
+    return Check("local_llm_posture", True, summary, detail=detail)
 
 
 def _security_posture_check() -> Check:
@@ -817,28 +937,31 @@ def _tui_own_runtime_check(paths: OmhPaths) -> Check:
     if not status.built:
         return Check(
             name, True, f"the TUI's own runtime home at {status.home} is not built yet", severity="warning",
-            next_action="run `omh` (bare) once, or `omh update`; either builds it from the root Hermes home",
+            next_action=(
+                "run `omh` (bare) once (launches the TUI and builds its runtime home), "
+                "or `omh update` (mutates/builds its runtime home without launching)"
+            ),
             detail=detail,
         )
     problems: list[str] = []
     actions: list[str] = []
     if Path(status.built_from).resolve() != Path(paths.hermes_home).resolve():
         problems.append(f"built from {status.built_from}, not {paths.hermes_home}")
-        actions.append("run `omh update` to rebuild it from this Hermes home")
+        actions.append("run `omh update` (mutates TUI runtime home) to rebuild it from this Hermes home")
     if status.broken_links:
         problems.append(f"{len(status.broken_links)} skill link(s) point at skills that went ({', '.join(status.broken_links[:3])})")
-        actions.append("run `omh update` or `omh` to drop them")
+        actions.append("run `omh update` (mutates TUI runtime home) or `omh` (launches TUI and updates links) to drop them")
     credentials: list[str] = []
     if status.messaging_names:
         credentials.append(f"its .env carries messaging credentials ({', '.join(status.messaging_names[:3])})")
-        actions.append("run `omh update` to rebuild .env without them")
+        actions.append("run `omh update` (mutates TUI runtime home) to rebuild .env without them")
     if status.config_platform_credentials:
         credentials.append(f"the root config.yaml connects a platform ({', '.join(status.config_platform_credentials[:3])}), "
                            "so bare `omh` opens on the shared gateway")
-        actions.append("move that platform's credentials out of the root config.yaml (a profile's config, or .env)")
+        actions.append("move that platform's credentials out of the root config.yaml (mutates Hermes config; use a profile's config or .env)")
     if status.platforms:
         credentials.append(f"its gateway reports messaging adapters connected ({', '.join(status.platforms)})")
-        actions.append("remove those credentials from the root .env or config, then `omh update`")
+        actions.append("remove those credentials from the root .env or config (mutates Hermes config), then `omh update` (mutates TUI runtime home)")
     gateway = f"gateway running (pid {status.gateway_pid})" if status.gateway_live else "gateway not running (the next `omh` starts it)"
     if credentials:
         return Check(
@@ -3803,33 +3926,33 @@ def _plugin_bridge_next_action(plugin: dict) -> str:
 
 def _default_remediation(name: str) -> str:
     if name == "external_dir" or name == "runtime_context":
-        return "Run `omh setup` or `omh apply` with the same --hermes-home used by the Hermes or wrapper runtime."
+        return "Run `omh setup` or `omh apply` (mutates OMH/Hermes config) with the same --hermes-home used by the Hermes or wrapper runtime."
     if name.startswith("skill:") or name in {"manifest", "manifest_skills_dir", "skills_dir"}:
-        return "Run `omh setup` to install the managed skill pack, or reinstall with `omh install --force` if managed files drifted."
+        return "Run `omh setup` (mutates OMH state) to install the managed skill pack, or reinstall with `omh install --force` (mutates managed files) if managed files drifted."
     if name == "local_modifications":
-        return "Review local edits under the managed skill directory, then run `omh install --force` only if replacing managed files is intended."
+        return "Review local edits under the managed skill directory (read-only), then run `omh install --force` (mutates managed files) only if replacing managed files is intended."
     if name in {"runtime_artifacts", "workflow_state", "runtime_state"}:
-        return "Repair the local OMH runtime directory or rerun with an --omh-home path that can store metadata-only artifacts."
+        return "Repair the local OMH runtime directory (mutates OMH state) or rerun with an --omh-home path that can store metadata-only artifacts."
     if name.startswith("plugin_"):
-        return "Run `omh setup` to reinstall the managed plugin bridge, or `omh setup --force` if replacing local plugin edits is intended."
+        return "Run `omh setup` (mutates OMH/Hermes config) to reinstall the managed plugin bridge, or `omh setup --force` (mutates managed files) if replacing local plugin edits is intended."
     if name.startswith("target_"):
-        return "Repair the OMH target registry or rerun `omh setup` with the Hermes home used by the wrapper runtime."
+        return "Repair the OMH target registry (mutates OMH state) or rerun `omh setup` (mutates OMH/Hermes config) with the Hermes home used by the wrapper runtime."
     if name == "hermes_config":
-        return "Run `omh setup` to create or update the Hermes configuration for managed skill discovery."
-    return "Run `omh doctor` after repairing the reported path or configuration."
+        return "Run `omh setup` (mutates Hermes config) to create or update the Hermes configuration for managed skill discovery."
+    return "Run `omh doctor` (read-only) after repairing the reported path or configuration."
 
 
 def _default_next_action(name: str) -> str:
     if name == "external_dir" or name == "runtime_context":
-        return "Run `omh setup`, then restart or refresh Hermes Agent so it can reload the registered skill directory."
+        return "Run `omh setup` (mutates OMH/Hermes config), then restart or refresh Hermes Agent so it can reload the registered skill directory."
     if name == "local_modifications":
-        return "Inspect changed managed skill files; use `omh install --force` only when replacing those edits is acceptable."
+        return "Inspect changed managed skill files (read-only); use `omh install --force` (mutates managed files) only when replacing those edits is acceptable."
     if name.startswith("skill:") or name in {"manifest", "manifest_skills_dir", "skills_dir", "hermes_config"}:
-        return "Run `omh setup`, then `omh doctor` again."
+        return "Run `omh setup` (mutates OMH/Hermes config), then `omh doctor` again."
     if name.startswith("plugin_"):
-        return "Run `omh setup --force`, then `omh doctor` again."
+        return "Run `omh setup --force` (mutates managed files), then `omh doctor` again."
     if name.startswith("target_"):
-        return "Run `omh setup` for the current Hermes target, then rerun `omh doctor`."
+        return "Run `omh setup` (mutates OMH/Hermes config) for the current Hermes target, then rerun `omh doctor`."
     if name in {"runtime_artifacts", "workflow_state", "runtime_state"}:
-        return "Fix the OMH runtime path or choose a writable --omh-home, then rerun `omh doctor`."
-    return "Fix the reported check and rerun `omh doctor`."
+        return "Fix the OMH runtime path or choose a writable --omh-home (mutates OMH state), then rerun `omh doctor`."
+    return "Fix the reported check and rerun `omh doctor` (read-only)."

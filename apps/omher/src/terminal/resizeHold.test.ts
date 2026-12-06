@@ -167,4 +167,32 @@ describe("a terminal's size to its program", () => {
     c.run(RESIZE_SETTLE_MS);
     expect(got).toEqual([104, 60]);
   });
+
+  it("hold() stays held across stray pointermove (buttons===0) and pointerup, firing onRelease once on dispose", () => {
+    const { w, hold, s, sent } = setup();
+    let released = 0;
+    hold.onRelease(() => released++);
+    const dispose = hold.hold();
+    s.changed();
+    expect(hold.held()).toBe(true);
+
+    w.dispatchEvent(move(0));
+    w.dispatchEvent(new Event("pointerup"));
+    w.dispatchEvent(new Event("pointercancel"));
+    w.dispatchEvent(new Event("blur"));
+    expect(hold.held()).toBe(true);
+    expect(released).toBe(0);
+    expect(sent()).toBe(0);
+
+    dispose();
+    expect(hold.held()).toBe(false);
+    expect(released).toBe(1);
+    expect(sent()).toBe(1);
+
+    // idempotent: disposing again does not double-fire or underflow
+    dispose();
+    expect(hold.held()).toBe(false);
+    expect(released).toBe(1);
+    expect(sent()).toBe(1);
+  });
 });

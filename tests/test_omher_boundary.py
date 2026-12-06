@@ -541,6 +541,15 @@ RULES = (
     "a local CLIProxyAPI's Claude logins are listed, read-only, from its auth file names alone",
     "omher never opens those files, never calls CLIProxyAPI or its management API, and never starts a session with, switches to or removes such a login.",
     "The Claude meter also lists the Claude logins of rule 18 by name, each with only its own record;",
+    # rule 17: AGY local activity and Hermes state.db API-key usage observability (read-only, no symlinks, no secrets)
+    "For Antigravity (`agy`), omher also reads, read-only, the newest 32 transcript files modified in the last 7 days"
+    " under `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` (bounded tail-reads, skipping"
+    " symlinks, never reading auth files or tokens and making no network calls), tallying only local 24-hour and 7-day"
+    " token and turn counts and the latest model name, with no fabricated quota percentage.",
+    "For API-key usage observability (`api_providers` in `usage.read`), omher also reads `session_model_usage` read-only"
+    " from Hermes' local `state.db` files (`~/.hermes/state.db` and `~/.hermes/profiles/*/state.db`, skipping symlinks,"
+    " excluding `subscription_included` rows, never reading API keys or secrets and making no network calls), returning"
+    " only 24-hour and 30-day per-provider token, call, top-model and recorded-cost aggregates.",
     "The app runs only the CLIs' own status, sign-in and version commands, as fixed argv (`claude auth status --json`, `claude auth login`, `claude --version`,",
     "`codex --help`, `codex login status`, `codex login`, `codex --version`)",
     "and from `--version` only the version number (the first `digits.digits.digits` run with its suffix; never the rest of its text), shown beside the CLI's name.",
@@ -8976,3 +8985,21 @@ class BuiltInPreviewDesignMode(unittest.TestCase):
         self.assertIn("stopPreviewProxy(target.port)", pane_tsx)
         self.assertIn('"pointercancel"', pane_tsx)
         self.assertNotIn(', "*")', pane_tsx)
+
+
+class AgyAndApiKeyUsageBoundary(unittest.TestCase):
+    """Rule 17 additions: Antigravity local transcript activity and read-only Hermes state.db API-key usage."""
+
+    def test_agy_and_api_usage_readers_stay_read_only_symlink_safe_and_honest(self) -> None:
+        src = BRIDGE.read_text(encoding="utf-8")
+        agy_src = src[src.index("def _tail_lines_nofollow("):src.index("def _clean_api_provider(")]
+        api_src = src[src.index("def _clean_api_provider("):src.index("def read_usage(")]
+        self.assertIn("O_NOFOLLOW", agy_src)
+        self.assertIn("is_symlink()", agy_src)
+        self.assertIn('"windows": []', agy_src)
+        self.assertNotIn("used_percent", agy_src)
+        self.assertIn("ro_uri(db)", api_src)
+        self.assertIn("is_symlink()", api_src)
+        self.assertIn("subscription_included", api_src)
+        for banned in ("write_text", "write_bytes", "unlink", "auth.json", "http.client"):
+            self.assertNotIn(banned, agy_src + api_src, banned)

@@ -35,7 +35,8 @@ import { DiskChip } from "./DiskChip";
 import { CpuChip } from "./CpuChip";
 import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
-import { useLayoutConfig } from "../layout/layoutConfig";
+import { getLayoutSnapshot, useLayoutConfig, writeLayout } from "../layout/layoutConfig";
+import { AgentInbox } from "./AgentInbox";
 
 const sessionBackground = (target: EventTarget) => target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
 
@@ -116,12 +117,65 @@ export function Sidebar() {
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
   const split = useSideSplit(botSec, termSec);
-  const focusTerminals = useLayoutConfig().config.view === "focus-terminals";
-  // auto (nothing dragged, no search, not in focus-terminals): each region as tall as its rows, or cut on a whole row
-  useAutoSplit(botSec, termSec, SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null);
+  const layout = useLayoutConfig();
+  const focusTerminals = layout.config.view === "focus-terminals";
+  const sidebarHidden = layout.config.sidebar.hidden;
+  const [saTab, setSaTab] = useState<"spaces" | "agents">("spaces");
+  const mode: "classic" | "spaces" | "agents" =
+    !SESSIONS_ENTRY || focusTerminals
+      ? "classic"
+      : layout.config.sidebar.mode === "spaces-agents"
+        ? saTab
+        : "classic";
+  const switchMode = useCallback((next: "classic" | "spaces" | "agents") => {
+    const cur = getLayoutSnapshot().config;
+    if (next === "classic") {
+      if (cur.sidebar.mode !== "classic") {
+        void writeLayout({ ...cur, sidebar: { ...cur.sidebar, mode: "classic" } });
+      }
+      return;
+    }
+    setSaTab(next);
+    if (cur.sidebar.mode !== "spaces-agents") {
+      void writeLayout({ ...cur, sidebar: { ...cur.sidebar, mode: "spaces-agents" } });
+    }
+  }, []);
+  useEffect(() => {
+    const onMode = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === "classic" || detail === "spaces" || detail === "agents") {
+        switchMode(detail);
+      }
+    };
+    const onTab = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === "spaces" || detail === "agents") {
+        setSaTab(detail);
+      }
+    };
+    window.addEventListener("omher:sidebar-mode", onMode);
+    window.addEventListener("omher:sidebar-tab", onTab);
+    return () => {
+      window.removeEventListener("omher:sidebar-mode", onMode);
+      window.removeEventListener("omher:sidebar-tab", onTab);
+    };
+  }, [switchMode]);
+  const toggleRail = () => {
+    const cur = getLayoutSnapshot().config;
+    void writeLayout({ ...cur, sidebar: { ...cur.sidebar, rail: !cur.sidebar.rail } });
+  };
+  // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row
+  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null);
 
   return (
-    <aside className="side" data-testid="sidebar" data-searching={needle ? "true" : undefined}>
+    <aside
+      className="side"
+      data-testid="sidebar"
+      data-searching={needle ? "true" : undefined}
+      data-mode={mode}
+      aria-hidden={sidebarHidden || undefined}
+      inert={sidebarHidden}
+    >
       <div className="side-top">
         <div className="brand">
           <img src={logo} alt="" />
@@ -148,9 +202,58 @@ export function Sidebar() {
           onKeyDown={(e) => e.key === "Escape" && setQ("")}
         />
       </label>
+      {SESSIONS_ENTRY && !focusTerminals && (
+        <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "classic"}
+            className={`side-mode-btn${mode === "classic" ? " active" : ""}`}
+            onClick={() => switchMode("classic")}
+            data-testid="sidebar-mode-all"
+          >
+            {t("space.tabAll")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "spaces"}
+            className={`side-mode-btn${mode === "spaces" ? " active" : ""}`}
+            onClick={() => switchMode("spaces")}
+            data-testid="sidebar-mode-spaces"
+          >
+            {t("space.tabSpaces")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "agents"}
+            className={`side-mode-btn${mode === "agents" ? " active" : ""}`}
+            onClick={() => switchMode("agents")}
+            data-testid="sidebar-mode-agents"
+          >
+            {t("space.tabAgents")}
+          </button>
+          <button
+            type="button"
+            className={`side-rail-btn${layout.config.sidebar.rail ? " active" : ""}`}
+            aria-pressed={layout.config.sidebar.rail}
+            aria-label={t("space.railToggle")}
+            title={t("space.railToggle")}
+            onClick={toggleRail}
+            data-testid="sidebar-rail-toggle"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="1.5" y="2" width="13" height="12" rx="2" />
+              <path d="M5.5 2v12" />
+            </svg>
+          </button>
+        </div>
+      )}
       <TasksBar />
       <GhDashBar />
       <NeedsStrip asks={asks} prs={failing} />
+      {mode === "classic" && (
       <section ref={botSec} className={`side-sec${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={needle || focusTerminals ? undefined : split.bots}>
         {/* the overview (working · quiet) sits on the BOTS header's right: it adds no height, so the sidebar's two
             regions keep the sizes their rows give them (autoSplit) */}
@@ -209,13 +312,14 @@ export function Sidebar() {
           {!needle && listed.length === 0 && <FirstRunHint text={t("onb.botsHint")} testId="onb-hint-bots" />}
         </nav>
       </section>
-      {SESSIONS_ENTRY && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
-      {SESSIONS_ENTRY && (
+      )}
+      {mode === "classic" && SESSIONS_ENTRY && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
+      {SESSIONS_ENTRY && (mode === "classic" || mode === "spaces") && (
       <section
         ref={termSec}
-        className="side-sec"
+        className={`side-sec${mode === "spaces" ? " side-sec-full" : ""}`}
         data-testid="side-sessions"
-        style={needle || focusTerminals ? undefined : split.terms}
+        style={mode === "spaces" || needle || focusTerminals ? undefined : split.terms}
         tabIndex={-1}
         onPointerDown={(e) => {
           // Keep the previous focus available for Escape, before the right press can blur it.
@@ -235,7 +339,12 @@ export function Sidebar() {
         {sessionMenu && <SessionBackgroundMenu at={sessionMenu} onClose={closeSessionMenu} />}
       </section>
       )}
-      <Dock above={needle ? [] : above} />
+      {mode === "agents" && (
+      <section className="side-sec side-sec-full" data-testid="side-agents">
+        <AgentInbox needle={needle} />
+      </section>
+      )}
+      {mode === "classic" && <Dock above={needle ? [] : above} />}
       <div className="side-foot">
         {/* little disk space left on the home folder's volume (src/lib/disk.ts); nothing while it is fine */}
         <DiskChip />

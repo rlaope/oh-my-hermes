@@ -37,6 +37,12 @@
   flex: 0 0 auto;
   min-height: 0;
 }
+/* Full-height Spaces / Agents section: fills remaining sidebar height so empty space below the last Space still hits
+   SessionBackgroundMenu on right-click. */
+.side-sec.side-sec-full {
+  max-height: none;
+  flex: 1 1 auto;
+}
 .side-sec + .side-sec {
   margin-top: 6px;
   padding-top: 10px;
@@ -689,6 +695,29 @@ body.side-resizing * {
 .ss-split-side.dim > .ss-ended {
   opacity: var(--pane-dim);
 }
+/* Active focus border & 140ms GPU-composited opacity focus pulse for rapid keyboard focus hops in splits */
+.ss-split[data-focus-border="true"] .ss-split-side.focused::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.72;
+  box-shadow:
+    inset 0 2px 0 0 var(--accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+.ss-split[data-focus-border="true"] .ss-split-side.focus-pulse::after {
+  animation: focus-border-pulse var(--dur-focus) var(--ease-out-quint) both;
+}
+@keyframes focus-border-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.72;
+  }
+}
 .ss-split-zoomed {
   position: absolute;
   right: 10px;
@@ -862,6 +891,7 @@ body.split-dragging .xterm {
   cursor: col-resize;
   z-index: 2;
   user-select: none;
+  transition: background var(--dur-focus) var(--ease-out-quint);
 }
 .ss-split-divider.col {
   width: auto;
@@ -1665,6 +1695,7 @@ body.split-dragging .xterm {
   text-align: left;
   cursor: default;
   border-radius: 8px;
+  transition: background var(--dur-focus) var(--ease-out-quint);
 }
 .tg-open:hover {
   background: var(--hover);
@@ -1723,7 +1754,150 @@ body.split-dragging .xterm {
   width: 16px;
   height: 16px;
   overflow: visible;
-  color: #d9a03a;
+  color: var(--muted);
+}
+/* Space initial badge: 16x16 muted non-amber tone chip */
+.tg-space-badge {
+  --sp-tone: var(--sp-0);
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--sp-tone);
+  background: color-mix(in srgb, var(--sp-tone) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 32%, transparent);
+  user-select: none;
+}
+.tg-space-badge[data-tone="0"] {
+  --sp-tone: var(--sp-0);
+}
+.tg-space-badge[data-tone="1"] {
+  --sp-tone: var(--sp-1);
+}
+.tg-space-badge[data-tone="2"] {
+  --sp-tone: var(--sp-2);
+}
+.tg-space-badge[data-tone="3"] {
+  --sp-tone: var(--sp-3);
+}
+.tg-space-badge[data-tone="4"] {
+  --sp-tone: var(--sp-4);
+}
+.tg-space-badge[data-tone="5"] {
+  --sp-tone: var(--sp-5);
+}
+/* Always-visible compact Space rollup in header row 1 (.tg-run, .tg-dot, .tst) */
+.tg-rollup {
+  grid-column: 4;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+  transition: opacity var(--dur-focus) var(--ease-out-quint);
+}
+.tg-rollup .tg-dot,
+.tg-rollup .tst {
+  flex: none;
+}
+.tg-h:has(> .tg-plus):hover .tg-rollup,
+.tg-h:has(> .tg-plus:focus-visible) .tg-rollup {
+  opacity: 0;
+}
+/* Nested Git worktree container under parent Space */
+.tg-wt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: calc(var(--side-x) + 6px);
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+}
+.tg-wt-h {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  padding: 2px 6px 1px 2px;
+  color: var(--muted);
+  min-width: 0;
+}
+.tg-wt-tag {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 12px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--quiet);
+  user-select: none;
+}
+.tg-wt-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  border: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg-wt-plus {
+  margin-left: auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-focus) var(--ease-out-quint), background var(--dur-focus) var(--ease-out-quint);
+}
+.tg-wt-h:hover .tg-wt-plus,
+.tg-wt-plus:focus-visible {
+  opacity: 1;
+}
+.tg-wt-plus:hover {
+  background: var(--hover, rgba(127, 127, 127, 0.14));
+  color: var(--ink);
+}
+.tg-wt-plus:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
+.tg-wt .ss-row.tr .ss-open {
+  padding-left: var(--side-x);
 }
 .tg-n {
   font-size: 12px;
@@ -1769,9 +1943,6 @@ body.split-dragging .xterm {
 /* the first row of a group scrolls into view with its folder header */
 .tg > .tg-h + .ss-row {
   scroll-margin-top: 56px;
-}
-[data-theme="light"] .tg-ic {
-  color: #a8700f;
 }
 /* spacing (2026-11-16): each session is its own card, Orca's feel: 8px corners, a 1px edge that shows on hover and
    when selected, two lines (status, mark, name, age / the CLI and what it last printed, muted), and a thin violet
@@ -2006,14 +2177,22 @@ body.split-dragging .xterm {
   padding-left: 8px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .tst.busy svg {
+  .tst.busy svg,
+  .ss-split[data-focus-border="true"] .ss-split-side.focus-pulse::after {
     animation: none;
+  }
+  .ss-split-divider,
+  .tg-open,
+  .tg-rollup,
+  .tg-plus,
+  .tg-wt-plus {
+    transition: none;
   }
 }
 .tg-open:has(> .tg-sum) > .tg-b {
   grid-column: 3;
 }
-.tg-open:has(> .tg-sum) > .tg-n {
+.tg-open:has(> .tg-sum):not(:has(> .tg-rollup)) > .tg-n {
   grid-column: 3 / 5;
 }
 
@@ -2192,6 +2371,7 @@ body.split-dragging .xterm {
   color: var(--muted);
   cursor: pointer;
   opacity: 0;
+  transition: opacity var(--dur-focus) var(--ease-out-quint), background var(--dur-focus) var(--ease-out-quint);
 }
 .tg-h:hover .tg-plus,
 .tg-plus:focus-visible {

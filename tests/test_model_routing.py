@@ -272,16 +272,23 @@ class FamilyPrefixParityTests(unittest.TestCase):
             "ollama/qwen4:35b-a3b": "qwen",
             # Shapes that already classified keep their answer.
             "qwen3-coder:30b": "qwen",
-            "gpt-oss:20b": "gpt",
+            "qwen2.5-coder:32b": "qwen",
+            "gpt-oss:20b": "gpt-oss",
             "deepseek-r1:14b": "deepseek",
+            "gemma3:27b": "gemma",
+            "gemma4:31b": "gemma",
+            "devstral:24b": "devstral",
+            "glm4:9b": "glm",
+            "phi4:14b": "phi",
+            "nemotron:70b": "nemotron",
         }
         for model, family in expected.items():
             with self.subTest(model=model):
                 self.assertEqual(model_family(model), family)
         # Negative controls: a bare generation word, an empty or malformed
-        # tag, a near-miss name, an unrelated name, and a family OMH does not
-        # recognize (gemma) all stay unknown.
-        for model in ("qwen4", "qwen4:", "qwen4::35b", "qwen4: 35b", "qwen4x:35b", "foo:35b", "gemma3:27b", "custom:mine"):
+        # tag, a near-miss name, an unrelated name, and an unrecognized library
+        # all stay unknown.
+        for model in ("qwen4", "qwen4:", "qwen4::35b", "qwen4: 35b", "qwen4x:35b", "foo:35b", "unknownlib:27b", "custom:mine"):
             with self.subTest(model=model):
                 self.assertEqual(model_family(model), "unknown")
 
@@ -295,7 +302,7 @@ class FamilyPrefixParityTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(family, families)
                 self.assertEqual(calibration._calibration_family(f"{name}:tag"), model_family(f"{name}:tag"))
-        for model in ("qwen4", "qwen4x:35b", "foo:35b", "gemma3:27b"):
+        for model in ("qwen4", "qwen4x:35b", "foo:35b", "unknownlib:27b"):
             with self.subTest(model=model):
                 self.assertEqual(calibration._calibration_family(model), "generic")
 

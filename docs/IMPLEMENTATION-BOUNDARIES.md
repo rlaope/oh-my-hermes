@@ -309,6 +309,18 @@ check-then-use window remains under the per-user temp root.
     opens the session in the home it was recorded in. Full statement:
     [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md), "Coming back after a
     closed terminal".
+- **Local-LLM official plugin middleware and context engine**
+  (`src/plugin_bundle/omh/local_middleware.py`,
+  `src/plugin_bundle/omh/local_context_engine.py`): uses only Hermes' own
+  official `register_middleware` (`llm_request`, `llm_execution`,
+  `tool_request`) and `register_context_engine` (`omh_local`) plugin surfaces
+  with zero Hermes core patching, zero network calls, and zero LLM calls. In
+  default `auto` mode every middleware is a zero-cost no-op on cloud sessions
+  and activates only for detected local runtimes/endpoints/models
+  (`OMH_LOCAL_MIDDLEWARE=off` disables it); `omh_local` performs deterministic
+  KV-cache-safe epoch observation masking and activates only when the operator
+  selects `context.engine: omh_local` in Hermes `config.yaml`
+  (`OMH_LOCAL_CONTEXT_ENGINE=off` skips registration).
 - **omher** (apps/omher/, the Tauri desktop app for macOS, Windows and Linux) is not part of core omh and nothing in src/ imports it. "omher" names the app only; "OMH" and "oh-my-hermes" name the harness. It shows Hermes bots, one main chat each, and the bot's other sessions read-only; it sends only to a bot's main chat and to folder chats its bridge opened itself, reaches only the person's own loopback gateway through a local bridge, and makes no model or API call itself. Its SESSIONS start only allow-listed local agent CLIs, when the person asks. Every widening is a numbered rule in [docs/OMHER-BOUNDARY.md](OMHER-BOUNDARY.md), pinned by `tests/test_omher_boundary.py`; read it before touching the app.
 
 ## Short form

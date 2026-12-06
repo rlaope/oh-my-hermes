@@ -59,9 +59,25 @@ FAST_TIER_CATEGORIES = frozenset({"swarm", "quick", "simple-work"})
 _FAST_TIERS = frozenset({"fast", "priority", "ultrafast"})
 
 # Providers Hermes runs on this machine with no base_url of their own
-# (`hermes_cli/providers.py`: LM Studio's 127.0.0.1 default, the managed
-# llama.cpp server). Any other option is local only through its base_url.
-_LOCAL_PROVIDERS = frozenset({"lmstudio", "lm-studio", "lm_studio", "llamacpp", "llama.cpp", "llama-cpp"})
+# (`hermes_cli/providers.py`: Ollama's localhost default, LM Studio's 127.0.0.1
+# default, the managed llama.cpp server, and Apple Silicon MLX/oMLX runtimes).
+# Deliberately excludes `ollama-cloud`. Any other option is local only through
+# its base_url, and an explicit cloud base_url still outranks the provider name.
+_LOCAL_PROVIDERS = frozenset(
+    {
+        "ollama",
+        "lmstudio",
+        "lm-studio",
+        "lm_studio",
+        "llamacpp",
+        "llama.cpp",
+        "llama-cpp",
+        "mlx",
+        "mlx-lm",
+        "mlx_lm",
+        "omlx",
+    }
+)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 _CONTAINER_LOCAL_SUFFIXES = (".docker.internal", ".containers.internal", ".lima.internal", ".local")
 _TAILSCALE_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")

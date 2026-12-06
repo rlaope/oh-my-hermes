@@ -1,0 +1,552 @@
+"""Official Hermes plugin middleware for local-LLM wire safety and tool-call repair.
+
+Standalone stdlib-only module (no ``omh.*`` imports, no network calls, no LLM
+calls, no Hermes core patching). Consumes Hermes' official
+``ctx.register_middleware`` surface:
+
+1. ``llm_request``: strips unsupported ``reasoning_effort`` on non-reasoning
+   local models (preventing HTTP 400s like Codestral/Devstral/Llama), clamps
+   out-of-ladder efforts (e.g. ``gpt-oss`` ``xhigh`` -> ``high``), applies safe
+   sampling defaults when unset (avoiding Qwen3/4 thinking ``temperature=0``
+   repetition traps while respecting explicit ``reasoning_effort="off"``), and
+   injects local ``num_ctx`` / ``preserve_thinking`` hints ONLY when unset on
+   OpenAI-compatible ``chat_completions`` requests.
+2. ``llm_execution``: wraps ``next_call()`` once and repairs leaked
+   ``<tool_call>`` (or standalone-only fenced JSON) tool calls in visible
+   ``content`` outside ``<think>`` blocks when local servers fail to populate
+   structured ``tool_calls``. Never executes JSON embedded in prose, requires
+   explicit ``arguments``/``parameters``, never mutates JSON string literals,
+   and assigns unique per-repair ``tool_call_id``s.
+3. ``tool_request``: unwraps accidental markdown backticks/quotes on file path
+   arguments and coerces known scalar flags/ints strictly on built-in file/LSP
+   tools where the schema type is known.
+
+In default ``auto`` mode, every middleware is a zero-cost no-op unless the
+request targets a local runtime/model (``local_runtime.read_local_runtime_posture``).
+Set ``OMH_LOCAL_MIDDLEWARE=off`` or ``plugins.entries.omh.settings.local_middleware: off``
+to disable completely.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from collections.abc import Callable, Mapping
+from types import SimpleNamespace
+from typing import Any, Final
+
+from .local_model_profiles import DEFAULT_LOCAL_MIN_CTX, local_model_profile
+from .local_runtime import read_local_runtime_posture
+
+_THINK_CLOSED_RE: Final = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_THINK_UNCLOSED_RE: Final = re.compile(r"<think>.*$", re.DOTALL | re.IGNORECASE)
+_TOOL_CALL_TAG_RE: Final = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
+_FENCED_JSON_RE: Final = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+
+_CHAT_COMPLETIONS_MODES: Final[frozenset[str]] = frozenset({"", "chat_completions"})
+
+# Only coerce/unquote on known Hermes file/LSP/terminal tools whose schemas are fixed.
+_KNOWN_PATH_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "read_file",
+        "write_file",
+        "patch",
+        "search_files",
+        "lsp_definition",
+        "lsp_references",
+        "lsp_rename",
+        "lsp_diagnostics",
+    }
+)
+_KNOWN_INT_ARGS: Final[dict[str, frozenset[str]]] = {
+    "read_file": frozenset({"offset", "limit", "start_line", "end_line"}),
+    "search_files": frozenset({"max_results", "limit", "context"}),
+    "lsp_definition": frozenset({"line", "occurrence"}),
+    "lsp_references": frozenset({"line", "occurrence"}),
+    "lsp_rename": frozenset({"line", "occurrence"}),
+    "terminal": frozenset({"timeout"}),
+}
+_KNOWN_BOOL_ARGS: Final[dict[str, frozenset[str]]] = {
+    "lsp_rename": frozenset({"apply"}),
+    "search_files": frozenset({"case_sensitive", "include_hidden"}),
+}
+_PATH_ARG_KEYS: Final[frozenset[str]] = frozenset({"path", "file_path", "directory"})
+
+
+def _middleware_active(
+    *,
+    hermes_home: object = None,
+    model: object = None,
+    provider: object = None,
+    base_url: object = None,
+) -> tuple[bool, dict[str, Any]]:
+    posture = read_local_runtime_posture(
+        str(hermes_home) if hermes_home else None,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+    )
+    mode = posture["local_middleware_mode"]
+    if mode == "off":
+        return False, posture
+    if mode == "on":
+        return True, posture
+    return bool(posture["active"]), posture
+
+
+def _clamp_effort(effort: str, allowed: tuple[str, ...]) -> str:
+    key = effort.strip().casefold()
+    if not key or not allowed or key in allowed:
+        return key
+    if key in {"max", "xhigh", "ultra"}:
+        for candidate in ("xhigh", "high", "medium", "low"):
+            if candidate in allowed:
+                return candidate
+    if key in {"minimal", "none", "off"}:
+        for candidate in ("off", "none", "low", "medium"):
+            if candidate in allowed:
+                return candidate
+    if key == "medium":
+        for candidate in ("high", "low"):
+            if candidate in allowed:
+                return candidate
+    return allowed[0]
+
+
+def _is_ollama_endpoint(provider: str, base_url: str) -> bool:
+    if provider.strip().casefold() == "ollama":
+        return True
+    return ":11434" in base_url
+
+
+def local_llm_request_middleware(
+    *,
+    request: Any = None,
+    model: Any = "",
+    provider: Any = "",
+    base_url: Any = "",
+    api_mode: Any = "",
+    hermes_home: Any = None,
+    **_kwargs: Any,
+) -> dict[str, Any] | None:
+    """``llm_request`` middleware: normalize wire parameters for local LLM endpoints."""
+    if not isinstance(request, dict):
+        return None
+    eff_model = str(model or request.get("model") or "").strip()
+    eff_provider = str(provider or "").strip()
+    eff_base_url = str(base_url or "").strip()
+    eff_api_mode = str(api_mode or "").strip().casefold()
+    active, posture = _middleware_active(
+        hermes_home=hermes_home,
+        model=eff_model,
+        provider=eff_provider,
+        base_url=eff_base_url,
+    )
+    if not active:
+        return None
+
+    profile = local_model_profile(eff_model or posture.get("model"))
+    updated = dict(request)
+    changes: list[str] = []
+
+    # 1. reasoning_effort safety: strip for non-reasoning models, clamp out-of-ladder rungs.
+    if not profile.get("supports_reasoning_effort", True):
+        if "reasoning_effort" in updated:
+            updated.pop("reasoning_effort", None)
+            changes.append("strip_reasoning_effort")
+        extra = updated.get("extra_body")
+        if isinstance(extra, dict) and "reasoning_effort" in extra:
+            extra_copy = dict(extra)
+            extra_copy.pop("reasoning_effort", None)
+            updated["extra_body"] = extra_copy
+            changes.append("strip_extra_reasoning_effort")
+    else:
+        allowed = tuple(profile.get("allowed_efforts") or ())
+        current_effort = str(updated.get("reasoning_effort") or "").strip().casefold()
+        if allowed and current_effort and current_effort not in allowed:
+            clamped = _clamp_effort(current_effort, allowed)
+            updated["reasoning_effort"] = clamped
+            changes.append(f"clamp_effort:{current_effort}->{clamped}")
+
+    # 2. Safe sampling defaults when unset; honor explicit `reasoning_effort=off|none`.
+    effort_now = str(updated.get("reasoning_effort") or "").strip().casefold()
+    if effort_now in {"off", "none"}:
+        thinking_on = False
+    else:
+        thinking_on = bool(profile.get("preserve_thinking")) or (
+            bool(profile.get("supports_reasoning_effort")) and bool(effort_now)
+        )
+    sampling_table = profile.get("recommended_sampling") or {}
+    sampling = sampling_table.get("thinking" if thinking_on else "non_thinking") or sampling_table.get(
+        "non_thinking"
+    ) or sampling_table.get("thinking")
+    if isinstance(sampling, Mapping):
+        if "temperature" in sampling:
+            existing_temp = updated.get("temperature")
+            if existing_temp is None:
+                updated["temperature"] = sampling["temperature"]
+                changes.append("default_temperature")
+            elif (
+                thinking_on
+                and profile.get("family") == "qwen"
+                and isinstance(existing_temp, (int, float))
+                and not isinstance(existing_temp, bool)
+                and float(existing_temp) == 0.0
+            ):
+                updated["temperature"] = sampling["temperature"]
+                changes.append("guard_qwen_zero_temp")
+        if "top_p" in sampling and updated.get("top_p") is None:
+            updated["top_p"] = sampling["top_p"]
+            changes.append("default_top_p")
+
+    # 3 & 4 only touch `extra_body` on OpenAI-compatible chat_completions requests.
+    if eff_api_mode in _CHAT_COMPLETIONS_MODES:
+        # 3. Preserved thinking hint (GLM clear_thinking=False, Qwen hybrid preserve_thinking=True).
+        pt_kwarg = profile.get("preserve_thinking_kwarg")
+        if isinstance(pt_kwarg, tuple) and len(pt_kwarg) == 2 and thinking_on:
+            pt_key, pt_val = pt_kwarg
+            extra = dict(updated.get("extra_body")) if isinstance(updated.get("extra_body"), dict) else {}
+            chat_kwargs = (
+                dict(extra.get("chat_template_kwargs"))
+                if isinstance(extra.get("chat_template_kwargs"), dict)
+                else {}
+            )
+            if pt_key not in extra and pt_key not in chat_kwargs:
+                chat_kwargs[pt_key] = pt_val
+                extra["chat_template_kwargs"] = chat_kwargs
+                updated["extra_body"] = extra
+                changes.append(f"inject_{pt_key}")
+
+        # 4. Ollama num_ctx default ONLY when caller/user did not already set options.num_ctx.
+        if _is_ollama_endpoint(
+            eff_provider or str(posture.get("provider") or ""),
+            eff_base_url or str(posture.get("base_url") or ""),
+        ):
+            extra = dict(updated.get("extra_body")) if isinstance(updated.get("extra_body"), dict) else {}
+            options = dict(extra.get("options")) if isinstance(extra.get("options"), dict) else {}
+            if "num_ctx" not in options:
+                configured_ctx = posture.get("context_length")
+                min_ctx = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
+                target_ctx = int(configured_ctx) if isinstance(configured_ctx, int) and configured_ctx > 0 else min_ctx
+                options["num_ctx"] = target_ctx
+                extra["options"] = options
+                updated["extra_body"] = extra
+                changes.append(f"ollama_num_ctx:{target_ctx}")
+
+    if not changes:
+        return None
+    return {
+        "request": updated,
+        "source": "omh.local_middleware",
+        "reason": ",".join(changes),
+    }
+
+
+def _strip_trailing_commas_outside_strings(text: str) -> str:
+    """Remove trailing commas before ``}`` or ``]`` without mutating JSON string literals."""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def repair_json_text(raw: str) -> dict[str, Any] | None:
+    """Parse a JSON object with string-safe syntax recovery (one missing brace, then outer trailing commas)."""
+    text = raw.strip()
+    if not text:
+        return None
+    candidates: list[str] = [text]
+    if text.startswith("{") and not text.endswith("}"):
+        candidates.append(text + "}")
+    no_trailing = _strip_trailing_commas_outside_strings(text)
+    if no_trailing != text:
+        candidates.append(no_trailing)
+        if no_trailing.startswith("{") and not no_trailing.endswith("}"):
+            candidates.append(no_trailing + "}")
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
+
+
+def _declared_tool_names(request: Mapping[str, Any]) -> set[str]:
+    names: set[str] = set()
+    tools = request.get("tools")
+    if not isinstance(tools, list):
+        return names
+    for item in tools:
+        if not isinstance(item, Mapping):
+            continue
+        fn = item.get("function")
+        if isinstance(fn, Mapping) and isinstance(fn.get("name"), str) and fn["name"]:
+            names.add(fn["name"])
+        elif isinstance(item.get("name"), str) and item["name"]:
+            names.add(item["name"])
+    return names
+
+
+def _think_spans(content: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for match in _THINK_CLOSED_RE.finditer(content):
+        spans.append((match.start(), match.end()))
+        pos = match.end()
+    tail_match = _THINK_UNCLOSED_RE.search(content, pos)
+    if tail_match is not None:
+        spans.append((tail_match.start(), tail_match.end()))
+    return spans
+
+
+def _overlaps_spans(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start < s_end and end > s_start for s_start, s_end in spans)
+
+
+def _strip_spans(content: str, spans: list[tuple[int, int]]) -> str:
+    if not spans:
+        return content
+    ordered = sorted(spans)
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in ordered:
+        if start > cursor:
+            pieces.append(content[cursor:start])
+        cursor = max(cursor, end)
+    if cursor < len(content):
+        pieces.append(content[cursor:])
+    return "".join(pieces)
+
+
+def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[list[dict[str, Any]], str]:
+    """Extract leaked ``<tool_call>`` or standalone-only fenced JSON tool calls outside ``<think>`` blocks."""
+    if not content or not allowed_tools:
+        return [], content
+    think_spans = _think_spans(content)
+    tag_matches = [
+        m for m in _TOOL_CALL_TAG_RE.finditer(content) if not _overlaps_spans(m.start(), m.end(), think_spans)
+    ]
+
+    matches: list[re.Match[str]]
+    if tag_matches:
+        matches = tag_matches
+    else:
+        # Fenced JSON fallback ONLY when the entire non-think visible text consists strictly
+        # of fenced JSON block(s) and whitespace (never prose containing an example snippet).
+        fenced = [
+            m for m in _FENCED_JSON_RE.finditer(content) if not _overlaps_spans(m.start(), m.end(), think_spans)
+        ]
+        if not fenced:
+            return [], content
+        outside_all = _strip_spans(content, think_spans + [(m.start(), m.end()) for m in fenced])
+        if outside_all.strip():
+            return [], content
+        matches = fenced
+
+    nonce = secrets.token_hex(4)
+    extracted: list[dict[str, Any]] = []
+    remove_spans: list[tuple[int, int]] = []
+
+    for idx, match in enumerate(matches, start=1):
+        parsed = repair_json_text(match.group(1))
+        if not isinstance(parsed, dict):
+            continue
+        name = parsed.get("name")
+        if not isinstance(name, str) or name not in allowed_tools:
+            continue
+        # Require explicit `arguments` or `parameters` so schema/doc JSON objects never execute.
+        if "arguments" in parsed:
+            raw_args = parsed["arguments"]
+        elif "parameters" in parsed:
+            raw_args = parsed["parameters"]
+        else:
+            continue
+        if isinstance(raw_args, str):
+            repaired_args = repair_json_text(raw_args)
+            if repaired_args is None:
+                continue
+            args_str = json.dumps(repaired_args, ensure_ascii=False)
+        elif isinstance(raw_args, dict):
+            args_str = json.dumps(raw_args, ensure_ascii=False)
+        else:
+            continue
+        extracted.append(
+            {
+                "id": f"omh_repaired_{nonce}_{idx}",
+                "type": "function",
+                "function": {"name": name, "arguments": args_str},
+            }
+        )
+        remove_spans.append((match.start(), match.end()))
+
+    if not extracted:
+        return [], content
+    cleaned = _strip_spans(content, remove_spans).strip()
+    return extracted, cleaned
+
+
+def _repair_response_object(response: Any, allowed_tools: set[str]) -> Any:
+    if not allowed_tools or response is None:
+        return response
+    if isinstance(response, dict):
+        message = response.get("assistant_message")
+        if not isinstance(message, dict):
+            choices = response.get("choices")
+            if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                message = choices[0].get("message")
+        if isinstance(message, dict) and not message.get("tool_calls") and isinstance(message.get("content"), str):
+            repaired, cleaned = extract_leaked_tool_calls(message["content"], allowed_tools)
+            if repaired:
+                message["tool_calls"] = repaired
+                message["content"] = cleaned or None
+        return response
+
+    choices = getattr(response, "choices", None)
+    if not isinstance(choices, list) or not choices:
+        return response
+    message = getattr(choices[0], "message", None)
+    if message is None or getattr(message, "tool_calls", None):
+        return response
+    content = getattr(message, "content", None)
+    if not isinstance(content, str) or not content:
+        return response
+    repaired, cleaned = extract_leaked_tool_calls(content, allowed_tools)
+    if not repaired:
+        return response
+    try:
+        call_objs = [
+            SimpleNamespace(
+                id=item["id"],
+                type=item["type"],
+                function=SimpleNamespace(
+                    name=item["function"]["name"],
+                    arguments=item["function"]["arguments"],
+                ),
+            )
+            for item in repaired
+        ]
+        setattr(message, "tool_calls", call_objs)
+        setattr(message, "content", cleaned or None)
+    except (AttributeError, TypeError, ValueError):
+        return response
+    return response
+
+
+def local_llm_execution_middleware(
+    *,
+    request: Any = None,
+    next_call: Callable[..., Any],
+    model: Any = "",
+    provider: Any = "",
+    base_url: Any = "",
+    hermes_home: Any = None,
+    **_kwargs: Any,
+) -> Any:
+    """``llm_execution`` middleware: single-use ``next_call()`` wrapper with self-healing tool-call repair."""
+    response = next_call()
+    if not isinstance(request, Mapping):
+        return response
+    eff_model = str(model or request.get("model") or "").strip()
+    active, _posture = _middleware_active(
+        hermes_home=hermes_home,
+        model=eff_model,
+        provider=provider,
+        base_url=base_url,
+    )
+    if not active:
+        return response
+    allowed_tools = _declared_tool_names(request)
+    return _repair_response_object(response, allowed_tools)
+
+
+def local_tool_request_middleware(
+    *,
+    tool_name: Any = "",
+    args: Any = None,
+    model: Any = None,
+    provider: Any = None,
+    base_url: Any = None,
+    hermes_home: Any = None,
+    **_kwargs: Any,
+) -> dict[str, Any] | None:
+    """``tool_request`` middleware: normalize known path/scalar glitches on built-in file/LSP tools."""
+    name = str(tool_name or "").strip()
+    if not name or not isinstance(args, dict) or not args:
+        return None
+    if name not in _KNOWN_PATH_TOOLS and name not in _KNOWN_INT_ARGS and name not in _KNOWN_BOOL_ARGS:
+        return None
+    active, _posture = _middleware_active(
+        hermes_home=hermes_home,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+    )
+    if not active:
+        return None
+
+    int_keys = _KNOWN_INT_ARGS.get(name, frozenset())
+    bool_keys = _KNOWN_BOOL_ARGS.get(name, frozenset())
+    unwrap_paths = name in _KNOWN_PATH_TOOLS
+
+    updated = dict(args)
+    changes: list[str] = []
+    for key, value in args.items():
+        if not isinstance(value, str):
+            continue
+        stripped = value.strip()
+        if (
+            unwrap_paths
+            and key in _PATH_ARG_KEYS
+            and len(stripped) >= 2
+            and stripped[0] == stripped[-1]
+            and stripped[0] in {"`", "'", '"'}
+        ):
+            updated[key] = stripped[1:-1].strip()
+            changes.append(f"unquote:{key}")
+            continue
+        if key in int_keys and re.fullmatch(r"-?\d+", stripped):
+            updated[key] = int(stripped)
+            changes.append(f"int:{key}")
+            continue
+        if key in bool_keys and stripped.casefold() in {"true", "false"}:
+            updated[key] = stripped.casefold() == "true"
+            changes.append(f"bool:{key}")
+
+    if not changes:
+        return None
+    return {
+        "args": updated,
+        "source": "omh.local_middleware",
+        "reason": ",".join(changes),
+    }

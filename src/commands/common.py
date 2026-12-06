@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -80,6 +81,114 @@ def _print_json(data: object) -> None:
 def _wants_json(args: argparse.Namespace) -> bool:
     output = os.environ.get("OMH_OUTPUT", "").strip().lower()
     return bool(getattr(args, "json", False)) or output == "json"
+
+
+def add_text_or_json_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output.")
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default=None,
+        help="Output format (default: text on a terminal, json when piped).",
+    )
+
+
+def _wants_legacy_pipe_json(args: argparse.Namespace) -> bool:
+    fmt = getattr(args, "format", None)
+    explicit_json = bool(getattr(args, "json", False))
+    if explicit_json and fmt == "text":
+        raise OmhError("--json and --format text cannot be used together")
+    if explicit_json or fmt == "json":
+        return True
+    if fmt == "text":
+        return False
+    output = os.environ.get("OMH_OUTPUT", "").strip().lower()
+    if output == "json":
+        return True
+    if output == "text":
+        return False
+    return not sys.stdout.isatty()
+
+
+def _terminal_columns(default: int = 80) -> int:
+    return max(20, shutil.get_terminal_size((default, 24)).columns)
+
+
+def _wrap_plain(
+    text: str,
+    width: int,
+    *,
+    indent: str = "",
+    subsequent_indent: str | None = None,
+) -> list[str]:
+    from ..tui.width import cell_width, wrap
+
+    sub = indent if subsequent_indent is None else subsequent_indent
+    first_width = max(1, width - cell_width(indent))
+    sub_width = max(1, width - cell_width(sub))
+    if first_width == sub_width:
+        return [f"{indent}{row}" if row else "" for row in wrap(text, first_width)]
+    rows = wrap(text, first_width)
+    if not rows:
+        return [indent] if indent else []
+    result = [f"{indent}{rows[0]}" if rows[0] else ""]
+    if len(rows) > 1:
+        rest = " ".join(rows[1:])
+        for row in wrap(rest, sub_width):
+            result.append(f"{sub}{row}" if row else "")
+    return result
+
+
+def _print_wrapped(
+    text: str,
+    *,
+    width: int | None = None,
+    indent: str = "",
+    subsequent_indent: str | None = None,
+    color_code: str = "",
+    use_color: bool = False,
+) -> None:
+    cols = _terminal_columns() if width is None else max(20, width)
+    for line in _wrap_plain(text, cols, indent=indent, subsequent_indent=subsequent_indent):
+        if use_color and color_code and line:
+            print(f"\033[{color_code}m{line}\033[0m")
+        else:
+            print(line)
+
+
+def _print_label_value(
+    label: str,
+    value: str,
+    *,
+    width: int | None = None,
+    indent: str = "  ",
+    subsequent_indent: str = "    ",
+) -> None:
+    from ..tui.width import cell_width
+
+    cols = _terminal_columns() if width is None else max(20, width)
+    combined = f"{label}: {value}" if value else f"{label}:"
+    if cell_width(indent) + cell_width(combined) <= cols:
+        print(f"{indent}{combined}")
+        return
+    _print_wrapped(f"{label}:", width=cols, indent=indent, subsequent_indent=indent)
+    if value:
+        _print_wrapped(value, width=cols, indent=subsequent_indent, subsequent_indent=subsequent_indent)
+
+
+def _silence_broken_pipe() -> None:
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
+    try:
+        devnull = open(os.devnull, "w", encoding="utf-8")
+        try:
+            os.dup2(devnull.fileno(), sys.stdout.fileno())
+        finally:
+            devnull.close()
+    except (OSError, ValueError):
+        pass
 
 
 def _action_label_with_id(action: str, label: str = "") -> str:

@@ -117,7 +117,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("reasoning", LOCAL,
                  "Hermes' /reasoning: a level sets this session's effort as /effort does; anything else goes to Hermes"),
     SlashCommand("yolo", LOCAL,
-                 "Turn this session's approval prompts off or back on (/yolo [on|off]; Shift+Tab's accept all)"),
+                 "Turn this session's approval prompts off or back on (/yolo [on|off]; asks to confirm)"),
     SlashCommand("logs", LOCAL, "Show the gateway's recent stderr (kept in memory only)", echo_bare=False),
     SlashCommand("diff", LOCAL, "Show unstaged or staged Git diff in a pager", echo_bare=False),
     SlashCommand("dag", LOCAL, "Show the delegation graph whole, with full boxes, in a pager", echo_bare=False),
