@@ -125,9 +125,7 @@ Reasoning demand: `light`
 
 Quality bar:
 
-- Name the user-facing workflow objective, required context, next action, and stop condition.
-- Separate prepared guidance from observed platform, runtime, connector, file, memory, or delivery evidence.
-- Expose missing tools, credentials, targets, or observations as user-visible gaps.
+- Hold the operator-surface family quality bar: `skill_view(name='omh-routing', file_path='references/skill-rail-operator-surface.md')`.
 - State that Hermes-native and external provider/vector context is not_omh_reviewed, can nominate a candidate only, and may receive rendered OMH prefetch content through a configured Hermes runtime model request.
 - Send memory-provider lifecycle questions -- enabling, switching, pausing, retention, deletion, export, or failed synchronization -- to `omh-external-connector-readiness`, which owns the provider posture this review cannot establish.
 
@@ -176,5 +174,3 @@ Preserve workflow intent and stop conditions; verify before claiming completion.
 Reply in the user's own words and the host's own voice: its SOUL.md persona owns reply language, tone, speech level, and sentence endings, progress updates included (where it sets no language, use the one the user wrote in), and OMH shapes structure and content only. When the requested output is delivered, put any open points inside the result and end with no question or offer; only when the person asked to choose or decide and that choice is still theirs, end with one specific question about it, not a list, a generic offer, or a footer; the shared rail's Reply Language And Host Voice and Turn Ending sections hold the full rule.
 
 Use Hermes-native subagent/delegation features when available: native subagents -> Hermes delegation when available, otherwise sequential lanes.
-
-Shared product, compatibility, topology, memory, harness, and execution rules: `skill_view(name='omh-routing', file_path='references/skill-common-rail.md')`. Load it when applicable; otherwise name an unavailable capability.

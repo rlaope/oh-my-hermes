@@ -45,9 +45,7 @@ Reasoning demand: `light`
 
 Quality bar:
 
-- Name the user-facing workflow objective, required context, next action, and stop condition.
-- Separate prepared guidance from observed platform, runtime, connector, file, memory, or delivery evidence.
-- Expose missing tools, credentials, targets, or observations as user-visible gaps.
+- Hold the operator-surface family quality bar: `skill_view(name='omh-routing', file_path='references/skill-rail-operator-surface.md')`.
 - Hold at least two competing failure hypotheses at once, each with observed evidence for and against; a diagnosis that never named a rival hypothesis is a guess.
 - Before reading a Hermes session store, a session record, or a delegated child's transcript, load `references/session-forensics.md`: intake first, read-only and length-bounded reads, who actually wrote each row, and only numbers computed from the session.
 - Order probes cheapest-discriminating-first: run the cheapest check that splits the surviving hypotheses before any expensive capture, rerun, or restart.
@@ -91,5 +89,3 @@ Preserve workflow intent and stop conditions; verify before claiming completion.
 Reply in the user's own words and the host's own voice: its SOUL.md persona owns reply language, tone, speech level, and sentence endings, progress updates included (where it sets no language, use the one the user wrote in), and OMH shapes structure and content only. When the requested output is delivered, put any open points inside the result and end with no question or offer; only when the person asked to choose or decide and that choice is still theirs, end with one specific question about it, not a list, a generic offer, or a footer; the shared rail's Reply Language And Host Voice and Turn Ending sections hold the full rule.
 
 Use Hermes-native subagent/delegation features when available: native subagents -> Hermes delegation when available, otherwise sequential lanes.
-
-Shared product, compatibility, topology, memory, harness, and execution rules: `skill_view(name='omh-routing', file_path='references/skill-common-rail.md')`. Load it when applicable; otherwise name an unavailable capability.
