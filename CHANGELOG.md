@@ -155,6 +155,17 @@ All notable changes will be documented here.
   `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
   `tests/test_skill_lift_benchmark.py`)
 
+- **omher.app has category hub pages: one page per skill lane, a dag-ulw guide, and four use-case pages.**
+  `tools/render_site_skills.py` now also writes `site/docs/skills/<lane-slug>/index.html` for the six workflow
+  lanes in the same `--write`/`--check` run, each with a citable lane definition, that lane's cards and a
+  `BreadcrumbList`; the skill guide links to them next to its lane filters. The new
+  `tools/render_site_use_cases.py` writes `site/use-cases/` and `site/use-cases/{coding,company-ops,research,design}/`
+  from the skills' lane, category and shipped Good example prompts, and Pages re-renders both on every deploy.
+  `site/docs/dag-ulw/` explains parallel subagent runs from the dag-ulw SKILL.md and README, with an FAQ and
+  `FAQPage` JSON-LD. Every new page is in `site/sitemap.xml` and linked from the docs focused guides
+  (`site/docs/skills/`, `site/use-cases/`, `site/docs/dag-ulw/index.html`, `site/styles.css`,
+  `.github/workflows/pages.yml`, `tests/test_site_category_hubs.py`).
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
