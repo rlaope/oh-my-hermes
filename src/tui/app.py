@@ -2895,7 +2895,7 @@ class App(ModesMixin, AgentViewMixin):
         self.shown_title: str | None = None  # the terminal title last written
         self.title_words = ""  # what that title was cut from: the same words need no new cut
         # The info line's right side last composed: what it showed, and the theme and HUD snapshot it was composed with.
-        self.info_held: tuple[tuple[object, ...], Theme, HudSnapshot | None, tuple[Line, ...]] | None = None
+        self.info_held: tuple[tuple[object, ...], Theme, HudSnapshot | None, tuple[Line, ...], frozenset[Line]] | None = None
         self.title_pushed = False
         self.progress_shown = False  # OSC 9;4 working was the last progress written (`_write_progress`)
         self.herdr = HerdrReporter(self.environ)  # the title's state, told to herdr inside a herdr pane
@@ -10820,14 +10820,19 @@ class App(ModesMixin, AgentViewMixin):
         )
         look, paint = self._shown_look(), self._launch_paint()
         # What's new under the card, a blank row between: its longest form the card still fits beside in some form.
-        for news in whats_new_forms(self.whats_new, self.theme, cols) if self.whats_new else []:
-            card = launch_card(look, facts, paint, cols, room - len(news) - 1, self.session_skills)
-            if card:
-                home = self._omh_home()
-                if not self.whats_new_recorded and home is not None:  # said: drawn, in either form; tried once
-                    record_shown(home, self.whats_new)
-                    self.whats_new_recorded = True
-                return [*card, (), *news]
+        news_forms = whats_new_forms(self.whats_new, self.theme, cols) if self.whats_new else ()
+        for compact_fallback in (False, True):
+            for news in news_forms:
+                card = launch_card(
+                    look, facts, paint, cols, room - len(news) - 1, self.session_skills,
+                    compact_fallback=compact_fallback,
+                )
+                if card:
+                    home = self._omh_home()
+                    if not self.whats_new_recorded and home is not None:  # said: drawn, in either form; tried once
+                        record_shown(home, self.whats_new)
+                        self.whats_new_recorded = True
+                    return [*card, (), *news]
         return launch_card(look, facts, paint, cols, room, self.session_skills)
 
     def _launch_swatches(self) -> dict[str, tuple[Style, ...]]:
@@ -11957,7 +11962,9 @@ class App(ModesMixin, AgentViewMixin):
             room -= cell_width(LABEL_SEPARATOR + say[max(len(say) - 2, 0)])
         listing = self.list_selected is not None or self.tree_selected is not None
         chip = self._agent_chip(room) if not listing or self.slot is not None else ()
-        right_forms, right_full = self._compose_info_right_with_full_count() if not self._busy() else (self._info_right(), frozenset())
+        right_forms, right_full = self._info_right_with_full_count()
+        if self._busy():
+            right_full = frozenset()
         line = info_line(
             mode=mode,
             width=cols - inset,
@@ -12633,14 +12640,18 @@ class App(ModesMixin, AgentViewMixin):
 
         Its forms are the same at every width; `info_line` picks the one that fits.
         """
+        return self._info_right_with_full_count()[0]
+
+    def _info_right_with_full_count(self) -> tuple[tuple[Line, ...], frozenset[Line]]:
+        """Cached right-side forms and the subset keeping full telemetry."""
         shown = (self.model, self.context_percent, self.context_used, self.context_max, self.effort_shown, self.effort_asked,
                  self._busy(), self.slot is not None, self.session_title, self.show_cost and self.session_cost)
         held = self.info_held
         if held is not None and held[0] == shown and held[1] is self.theme and held[2] is self.hud:
-            return held[3]
-        forms = self._compose_info_right()
-        self.info_held = (shown, self.theme, self.hud, forms)
-        return forms
+            return held[3], held[4]
+        forms, full_set = self._compose_info_right_with_full_count()
+        self.info_held = (shown, self.theme, self.hud, forms, full_set)
+        return forms, full_set
 
     def _compose_info_right(self) -> tuple[Line, ...]:
         """The right side's forms, longest first: the session's title, the HUD's chips, the model, the context and the
