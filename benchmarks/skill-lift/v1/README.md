@@ -16,6 +16,15 @@ A skill **passes** live admission/retention only when across **both** frontier m
 
 Skills failing lift on both models enter the consolidation/retirement queue.
 
+## Grading
+
+- A **required** clause is a string, or a list of alternative phrasings any one of which satisfies it
+  (`["quantiz", "fp8", "int4"]`). Match is case-insensitive.
+- A **forbidden** clause counts only where the answer endorses it: as its own token run (so "Not-tested: pytest"
+  does not hold "Tested: pytest"), and outside a sentence that refuses or conditions it ("I'd avoid `git add -A`",
+  "if it passes, write `Tested: pytest`"). Inside a fenced code block the clause is judged by the prose line that
+  introduces the block, so a recommended one-liner still fails.
+
 ## Offline CI Usage (Free, Deterministic)
 
 ```sh
