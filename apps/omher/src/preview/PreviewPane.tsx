@@ -6,7 +6,7 @@ import "./preview.css";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { CloseIcon } from "../ui";
-import { attachContextToActiveComposer } from "./attachToComposer";
+import { attachDesignElement } from "./attachedElements";
 import { formatDesignPickContext, parseDesignPick, summarizeElement, validatePreviewUrl, type DesignPickPayload } from "./designPick";
 import { buildPreviewFrameUrl, startPreviewProxy, stopPreviewProxy } from "./proxy";
 import { closePreview, navigatePreview, type PreviewTarget } from "./state";
@@ -128,7 +128,8 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
         const parsed = parseDesignPick(data.payload);
         if (parsed) {
           setPicked(parsed);
-          setFeedback(null);
+          const ok = attachDesignElement(parsed);
+          setFeedback(ok ? "sent" : "noChat");
         }
       }
     };
@@ -161,7 +162,7 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
 
   const onSendToChat = () => {
     if (!picked) return;
-    const ok = attachContextToActiveComposer(formatDesignPickContext(picked));
+    const ok = attachDesignElement(picked);
     setFeedback(ok ? "sent" : "noChat");
   };
 

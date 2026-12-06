@@ -311,3 +311,73 @@
 .msg.u > .msg-line + .att-sent {
   margin-top: 6px;
 }
+
+/* composer top-row pills: Reply-there chip alongside Design Mode element chips */
+.composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.composer-chips .reply-chip {
+  margin: 0;
+}
+.design-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(100%, 340px);
+  height: 24px;
+  padding: 0 3px 0 7px;
+  border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--raise2));
+  font-size: 11.5px;
+  color: var(--ink);
+  min-width: 0;
+  animation: pop 0.14s ease both;
+}
+.design-chip .dc-ic {
+  flex: none;
+  color: var(--accent);
+}
+.design-chip .dc-el {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.design-chip .dc-src {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+  min-width: 0;
+}
+.design-chip .dc-x {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+.design-chip .dc-x:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-chip {
+    animation: none;
+  }
+}
