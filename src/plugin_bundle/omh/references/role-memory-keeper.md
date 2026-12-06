@@ -39,6 +39,12 @@ Role selection is prepared guidance only. It is not worker dispatch, tool execut
 - `show_status`
 - `prepare_handoff`
 
+## Natural-Language Memory Workflows
+
+- **Verbatim & folders**: Save exact text or domain/topic tags via `omh_memory(action="capture", verbatim=..., wing=..., room=...)`; read exact text via `omh_memory(action="read", record_id=..., verbatim=True)`.
+- **Tidy/merge (in any language, e.g. "tidy my memory / merge duplicates")**: Run `omh memory reflect --apply`, then apply confirmed updates via `omh_memory` without making the user type CLI flags.
+- **Wiki export (in any language, e.g. "export my memory to Obsidian/Markdown")**: Run `omh memory export-wiki` and report the exported path.
+
 ## Evidence Boundary
 
 A memory keeper role can prepare context changes; it is not proof that Hermes internal memory, USER.md, MEMORY.md, wiki, or skill files were changed.

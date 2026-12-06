@@ -83,6 +83,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import sqlite3
 
 from ..awareness_delivery import _with_windows_retry
 from ..degradation import safe_error_type as _safe_error_type
@@ -114,6 +115,7 @@ from ..memory_drawer import (
     write_drawer,
 )
 from ..memory_governance import contains_credential_like_material
+from ..memory_graph import index_record_into_graph
 from ..memory_principals import principal_recall_decision
 from ..memory_session_lens import (
     OWNER_SURFACE_CLASSES,
@@ -852,6 +854,8 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
             result["wing"] = wing
         if room:
             result["room"] = room
+        if result.get("admission_state") in {"approved_auto_safe", "approved_manual"}:
+            _sync_live_graph_record(lens.lens_home, payload.get("record"))
         if verbatim_text and result.get("admission_state") in {"approved_auto_safe", "approved_manual"}:
             try:
                 drawer = _attach_verbatim_drawer(
@@ -869,6 +873,22 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
         if point_in_time_cue(summary, record_type):
             result["point_in_time"] = _point_in_time_advice(str(result["record_id"]))
     return result
+
+
+def _sync_live_graph_record(omh_home: Path, record: object) -> None:
+    """Incrementally index one newly approved record into ``graph.sqlite``.
+
+    Strictly delegates eligibility (approved state, non-superseded, non-archived,
+    principal isolation, credential screening) to ``memory_graph.index_record_into_graph``.
+    Never fails or blocks a live capture, correction, or demotion when ``graph.sqlite``
+    is read-only, locked, or symlinked.
+    """
+    if not isinstance(record, dict):
+        return
+    try:
+        index_record_into_graph(memory_dir(omh_home), record)
+    except (OSError, ValueError, sqlite3.Error):
+        return
 
 
 def _point_in_time_advice(record_id: str) -> dict[str, object]:
@@ -1374,6 +1394,7 @@ def _demote_entry(wanted: str, omh_home: Path, hermes_home: Path) -> dict[str, o
             review_reason=str(payload.get("review_reason", "") or "unknown"),
             next_action=_demote_held_next_action(str(payload.get("review_reason", "") or "")),
         )
+    _sync_live_graph_record(omh_home, record)
     return _demoted("demoted", reading, entry, siblings, fields, str(record.get("record_id", "") or ""))
 
 
@@ -2129,6 +2150,7 @@ def _correct(
             + " The old record stays active meanwhile.",
         )
     successor = payload.get("record") if isinstance(payload.get("record"), dict) else {}
+    _sync_live_graph_record(home, successor)
     new_id = str(successor.get("record_id", "")) or None
     supersession = payload.get("supersession") if isinstance(payload.get("supersession"), dict) else {}
     if supersession.get("state") != "superseded":

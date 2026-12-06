@@ -8,10 +8,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from .memory_governance import (
@@ -19,6 +21,11 @@ from .memory_governance import (
     canonical_memory_scope,
     contains_credential_like_material,
     evaluate_memory_replay,
+)
+from .memory_graph import (
+    graph_db_path,
+    query_entity_neighbors,
+    scope_key_for_scope,
 )
 from .memory_principals import audience_policy_digest, parse_principal_context, principal_recall_decision
 from .project_identity import RESOLVER_VERSION
@@ -136,6 +143,7 @@ def _selection_result(
     principal_decision: dict[str, object], audience_digest: str,
     query_fallback: bool = True,
     hybrid_semantic: bool = False,
+    graph_expansion: bool = False,
 ) -> MemoryRecallSelection:
     counts = hidden_exclusions.copy()
     counts.update(str(item["reason"]) for item in pack["excluded_records"])
@@ -162,6 +170,7 @@ def _selection_result(
         # configuration built with the fallback keeps its earlier identity.
         **({"query_fallback": "off"} if not query_fallback else {}),
         **({"hybrid_semantic": True} if hybrid_semantic else {}),
+        **({"graph_expansion": True} if graph_expansion else {}),
     }
     configuration_id = hashlib.sha256(json.dumps(configuration, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return MemoryRecallSelection(
@@ -457,6 +466,74 @@ def _apply_hybrid_rrf_ranking(
             ranking["semantic_score"] = round(float(semantic_scores[rid]), 4)
         if int(item.get("score", 0) or 0) <= 0 and rid in sem_map:
             item["score"] = max(1, round(sem_map[rid] * _RECALL_SCORE_SCALE))
+
+
+_GRAPH_EXPANSION_MAX_RECORDS = 12
+_GRAPH_DIRECT_RESCUE_SCORE = 2
+_GRAPH_HOP1_RESCUE_SCORE = 1
+
+
+def _resolve_graph_hops(
+    query: str,
+    *,
+    scopes: tuple[dict[str, str], ...],
+    memory_dirs: Sequence[Any],
+    record_memory_dirs: Mapping[str, Any] | None,
+) -> dict[str, int]:
+    """Read-only 1-hop entity graph expansion across existing ``graph.sqlite`` stores.
+
+    Strictly enforces ``no_disk_writes=True`` (zero ``-shm`` creation even on warm WAL),
+    never crosses resolved ``scopes``, and returns ``{}`` immediately when no
+    ``graph.sqlite`` file exists so fixture stores without a graph remain byte-identical.
+    """
+    if not str(query or "").strip() or not memory_dirs or not scopes:
+        return {}
+    scope_keys = tuple(
+        dict.fromkeys(
+            key for scope in scopes if (key := scope_key_for_scope(scope))
+        )
+    )
+    if not scope_keys:
+        return {}
+    owner_dirs: dict[str, str] = {}
+    if record_memory_dirs:
+        for rid, owner in record_memory_dirs.items():
+            owner_dirs[str(rid)] = os.path.abspath(Path(owner).expanduser())
+    seen_dirs: set[str] = set()
+    hops: dict[str, int] = {}
+    for raw_dir in memory_dirs:
+        mem_dir = Path(os.path.abspath(Path(raw_dir).expanduser()))
+        dir_key = str(mem_dir)
+        if dir_key in seen_dirs:
+            continue
+        seen_dirs.add(dir_key)
+        db_path = graph_db_path(mem_dir)
+        try:
+            os.lstat(db_path)
+        except OSError:
+            continue
+        try:
+            result = query_entity_neighbors(
+                mem_dir,
+                query,
+                scope_keys,
+                active_only=True,
+                no_disk_writes=True,
+                max_records=_GRAPH_EXPANSION_MAX_RECORDS,
+            )
+        except (OSError, ValueError):
+            continue
+        for hop, key in ((0, "direct_record_ids"), (1, "expanded_record_ids")):
+            for raw_id in result.get(key, ()) or ():
+                rid = str(raw_id or "")
+                if not rid:
+                    continue
+                if owner_dirs and rid in owner_dirs and owner_dirs[rid] != dir_key:
+                    continue
+                prev = hops.get(rid)
+                if prev is None or hop < prev:
+                    hops[rid] = hop
+    return hops
 
 
 def select_memory_recall(
@@ -759,27 +836,47 @@ def select_memory_recall(
         rid = str(candidates[index][0].get("record_id", ""))
         return resolved_semantic.get(rid, -1.0) >= semantic_threshold
 
+    resolved_graph_hops = _resolve_graph_hops(
+        query,
+        scopes=scopes,
+        memory_dirs=memory_dirs,
+        record_memory_dirs=record_memory_dirs,
+    )
+
+    def graph_match(index: int) -> bool:
+        if not resolved_graph_hops:
+            return False
+        rid = str(candidates[index][0].get("record_id", ""))
+        return rid in resolved_graph_hops
+
     raw_unqueried = not _memory_query_split(query)[0]
     any_semantic_match = bool(str(query or "").strip()) and any(
         semantic_match(index) for index in range(len(candidates)) if index not in replaced_by
     )
-    if raw_unqueried and any_semantic_match:
+    any_graph_match = bool(str(query or "").strip()) and any(
+        graph_match(index) for index in range(len(candidates)) if index not in replaced_by
+    )
+    if raw_unqueried and (any_semantic_match or any_graph_match):
         # Non-empty query whose lexical terms were all stopwords or non-indexed
-        # script, but semantic retrieval found high-confidence hits: clear the
-        # uniform unqueried lexical score of 1 so only genuine semantic hits
-        # (and pins) pass overlaps(), and do not mark the turn as unqueried.
+        # script, but semantic or graph retrieval found hits: clear the uniform
+        # unqueried lexical score of 1 so only genuine hits (and pins) pass
+        # overlaps(), and do not mark the turn as unqueried.
         scores = [0] * len(candidates)
         unstemmed = [False] * len(candidates)
         unstemmed_somewhere = False
 
+    def lexical_overlaps(index: int) -> bool:
+        return scores[index] > 0 and (unstemmed[index] or unstemmed_somewhere)
+
     def overlaps(index: int) -> bool:
-        return (scores[index] > 0 and (unstemmed[index] or unstemmed_somewhere)) or semantic_match(index)
+        return lexical_overlaps(index) or semantic_match(index) or graph_match(index)
 
     # No query, or one with no indexable terms ("야", an empty turn), scores
     # every record 1 above, so it serves the whole active and reference set
     # unranked: tool recall cuts it to pins, the live turn withholds it.
-    # A non-empty query rescued by semantic retrieval counts as queried.
-    unqueried = raw_unqueried and not any_semantic_match
+    # A non-empty query rescued by semantic or graph retrieval counts as queried.
+    unqueried = raw_unqueried and not any_semantic_match and not any_graph_match
+    graph_rescued_ids: set[str] = set()
 
     for kind, value in steps:
         if kind == "excluded":
@@ -787,6 +884,7 @@ def select_memory_recall(
             continue
         record, evaluation, staleness, attention_tier, inspection_only = candidates[value]
         score = scores[value]
+        record_id = str(record.get("record_id", ""))
         if value in replaced_by:
             exclusion = _recall_exclusion(record, evaluation, staleness=staleness, reason="superseded_by_subject")
             exclusion["superseded_by"] = _redacted_metadata_label(replaced_by[value])
@@ -794,7 +892,13 @@ def select_memory_recall(
             excluded.append(exclusion)
             continue
         if inspection_only:
-            if not query or overlaps(value) or str(record.get("record_id", "")) in pins:
+            if not query or overlaps(value) or record_id in pins:
+                if query and graph_match(value) and not lexical_overlaps(value) and not semantic_match(value) and record_id not in pins:
+                    graph_rescued_ids.add(record_id)
+                    score = max(
+                        score,
+                        _GRAPH_DIRECT_RESCUE_SCORE if resolved_graph_hops[record_id] == 0 else _GRAPH_HOP1_RESCUE_SCORE,
+                    )
                 included.append(
                     _recall_item(record, score=score, staleness=staleness, evaluation=evaluation, attention_tier=attention_tier)
                 )
@@ -803,10 +907,10 @@ def select_memory_recall(
             continue
         # A pinned anchor is always in context: it skips only the
         # no_query_overlap cut, never an eligibility check above.
-        if not query_fallback and unqueried and not semantic_match(value) and str(record.get("record_id", "")) not in pins:
+        if not query_fallback and unqueried and not semantic_match(value) and not graph_match(value) and record_id not in pins:
             excluded.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
             continue
-        if query and not overlaps(value) and str(record.get("record_id", "")) not in pins:
+        if query and not overlaps(value) and record_id not in pins:
             if common_only[value]:
                 # It met the query only on words most candidates hold
                 # (`_store_common_terms`): named apart, and never readmitted.
@@ -818,6 +922,12 @@ def select_memory_recall(
             if attention_tier == "active":
                 no_overlap_active.append((exclusion, record, evaluation, staleness, max(score, 1)))
             continue
+        if query and graph_match(value) and not lexical_overlaps(value) and not semantic_match(value) and record_id not in pins:
+            graph_rescued_ids.add(record_id)
+            score = max(
+                score,
+                _GRAPH_DIRECT_RESCUE_SCORE if resolved_graph_hops[record_id] == 0 else _GRAPH_HOP1_RESCUE_SCORE,
+            )
         included.append(_recall_item(record, score=score, staleness=staleness, evaluation=evaluation, attention_tier=attention_tier))
     # A chat message that shares no token with any record used to hand the
     # model an empty pack while approved active memories sat in the store,
@@ -907,6 +1017,17 @@ def select_memory_recall(
             recency_weight=recency_weight,
             temporal=query_intent == "temporal",
         )
+    graph_expansion_active = bool(graph_rescued_ids) and any(
+        str(item.get("record_id", "")) in graph_rescued_ids for item in included
+    )
+    if graph_expansion_active:
+        for item in included:
+            rid = str(item.get("record_id", ""))
+            ranking = item.get("ranking")
+            if rid in resolved_graph_hops and isinstance(ranking, dict):
+                ranking["graph_hop"] = resolved_graph_hops[rid]
+                if rid in graph_rescued_ids:
+                    ranking["graph_rescued"] = True
     # Pinned anchors lead, then attention tier, then relevance; the decayed
     # fused score orders records only within an equal relevance rank. A weaker
     # keyword match can therefore never displace a stronger unpinned one of
@@ -1017,4 +1138,5 @@ def select_memory_recall(
         audience_digest=audience_digest,
         query_fallback=query_fallback,
         hybrid_semantic=hybrid_active,
+        graph_expansion=graph_expansion_active,
     )
