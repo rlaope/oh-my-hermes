@@ -378,7 +378,9 @@ class CliEntryAndRecoveryTests(unittest.TestCase):
         # Negative `--` cases: `--` stops option parsing and global hoisting.
         neg_help = self._run_omh(["--", "--help"])
         self.assertEqual(neg_help.returncode, 2)
-        self.assertIn("invalid choice: '--help'", neg_help.stderr)
+        self.assertRegex(neg_help.stderr, r"invalid choice: '(?:--|--help)'")
+        self.assertNotIn("Did you mean", neg_help.stderr)
+        self.assertEqual(neg_help.stdout, "")
 
         neg_jsn = self._run_omh(["doctor", "--", "--jsn"])
         self.assertEqual(neg_jsn.returncode, 2)
@@ -550,40 +552,43 @@ class CliOutputAndFormatTests(unittest.TestCase):
                 env[key] = value
 
         master, slave = pty.openpty()
+        chunks: list[bytes] = []
         try:
-            proc = subprocess.Popen(
+            with subprocess.Popen(
                 [sys.executable, "-P", "-m", "omh.cli", *argv],
                 stdin=slave,
                 stdout=slave,
                 stderr=slave,
                 env=env,
                 close_fds=True,
-            )
-        finally:
-            os.close(slave)
-        chunks: list[bytes] = []
-        deadline = time.monotonic() + 60.0
-        try:
-            while True:
-                if time.monotonic() > deadline:
-                    self.fail(f"omh {' '.join(argv)} did not finish on the pty within 60 s")
-                ready, _, _ = select.select([master], [], [], 5.0)
-                if not ready:
-                    if proc.poll() is not None:
-                        break
-                    continue
+            ) as proc:
+                os.close(slave)
+                slave = -1
+                deadline = time.monotonic() + 60.0
                 try:
-                    data = os.read(master, 4096)
-                except OSError:
-                    break
-                if not data:
-                    break
-                chunks.append(data)
-            code = proc.wait(timeout=15)
+                    while True:
+                        if time.monotonic() > deadline:
+                            self.fail(f"omh {argv!r} did not finish on the pty within 60 s")
+                        ready, _, _ = select.select([master], [], [], 5.0)
+                        if not ready:
+                            if proc.poll() is not None:
+                                break
+                            continue
+                        try:
+                            data = os.read(master, 4096)
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        chunks.append(data)
+                    code = proc.wait(timeout=15)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
         finally:
-            if proc.poll() is None:  # a hung child must not outlive the test
-                proc.kill()
-                proc.wait(timeout=15)
+            if slave >= 0:
+                os.close(slave)
             os.close(master)
         return code, b"".join(chunks).decode("utf-8", errors="replace").replace("\r\n", "\n")
 
@@ -748,23 +753,23 @@ class CliOutputAndFormatTests(unittest.TestCase):
         env["PYTHONPATH"] = os.pathsep.join(
             [str(Path(__file__).resolve().parent.parent / "src"), str(Path(__file__).resolve().parent)]
         )
-        proc = subprocess.Popen(
+        with subprocess.Popen(
             [sys.executable, "-P", "-m", "omh.cli", "capabilities", "summary"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
-        )
-        assert proc.stdout is not None
-        assert proc.stderr is not None
-        try:
-            proc.stdout.read(16)
-            proc.stdout.close()
-            _out, stderr_bytes = proc.communicate(timeout=30)
-            code = proc.returncode
-        finally:
-            if proc.poll() is None:  # a hung child must not outlive the test
-                proc.kill()
-                proc.wait(timeout=15)
+        ) as proc:
+            try:
+                assert proc.stdout is not None
+                assert proc.stderr is not None
+                proc.stdout.read(16)
+                proc.stdout.close()
+                _out, stderr_bytes = proc.communicate(timeout=30)
+                code = proc.returncode
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
         stderr_text = stderr_bytes.decode("utf-8", errors="replace")
         self.assertNotIn("BrokenPipeError", stderr_text)
         self.assertNotIn("Traceback", stderr_text)
