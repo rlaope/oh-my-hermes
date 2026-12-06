@@ -4,7 +4,7 @@ All notable changes will be documented here.
 
 ## Unreleased
 
-- **omher: pictures the bot sends show sooner, and their row is one quiet line.** The bridge checked each file
+- **omher: pictures the bot sends show sooner, and Open and Show in Finder wait for hover.** The bridge checked each file
   against the whole message history before serving it; on a long history (a 1.5 GB `state.db`) that took about
   110 ms per file, every tile, every time a chat opened. It now looks at the newest rows first (about 11 ms) and
   reads the whole history only for an older file. The app keeps the files it already read, so a picture shown
