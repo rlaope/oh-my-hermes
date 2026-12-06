@@ -33,6 +33,7 @@ from .memory_governance import PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION, c
 from ._memory_principal_validation import memory_identity_errors
 from .memory_recall_support import (
     LEGACY_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+    MEMORY_SPATIAL_SLUG_PATTERN,
     MEMORY_SUBJECT_PATTERN,
     PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
     _redact_admitted_text,
@@ -73,6 +74,9 @@ _PROJECT_MEMORY_RECORD_KEYS = {
     "claim_boundary",
     "identity",
     "subject",
+    "wing",
+    "room",
+    "has_drawer",
 }
 _HANDOFF_CONTEXT_SCOPE_KEYS = {"kind", "ref"}
 # Perspective is honcho's peer paradigm reinterpreted deterministically: an
@@ -525,6 +529,18 @@ def validate_project_memory_record(value: Any, *, label: str = "project_memory_r
         _validate_perspective(value.get("perspective"), errors, f"{label}.perspective", require_observed=True)
     if "subject" in value and not (isinstance(value["subject"], str) and MEMORY_SUBJECT_PATTERN.fullmatch(value["subject"])):
         errors.append(f"{label}.subject must match [a-z0-9][a-z0-9-]{{0,47}}")
+    for spatial_key in ("wing", "room"):
+        if spatial_key in value and value[spatial_key] is not None:
+            slug = value[spatial_key]
+            if not (
+                isinstance(slug, str)
+                and ".." not in slug
+                and MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(slug)
+                and not contains_credential_like_material(slug)
+            ):
+                errors.append(f"{label}.{spatial_key} must match [a-z0-9][a-z0-9._-]{{0,47}}")
+    if "has_drawer" in value and not isinstance(value["has_drawer"], bool):
+        errors.append(f"{label}.has_drawer must be a boolean")
     if value.get("redaction_policy") != "metadata_only":
         errors.append(f"{label}.redaction_policy must be metadata_only")
     if _contains_sensitive_text(value):

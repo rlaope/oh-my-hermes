@@ -106,6 +106,14 @@ from ..memory_admission import (
     held_durable_user_global_record,
     read_project_memory_policy,
 )
+from ..memory_drawer import (
+    DRAWER_MAX_CHARS,
+    DrawerCredentialError,
+    read_drawer,
+    validate_drawer_text,
+    write_drawer,
+)
+from ..memory_governance import contains_credential_like_material
 from ..memory_principals import principal_recall_decision
 from ..memory_session_lens import (
     OWNER_SURFACE_CLASSES,
@@ -122,7 +130,7 @@ from ..memory_session_lens import (
     read_session_lens,
     surface_flags,
 )
-from ..memory_recall_selector import resolve_scope_allowlist
+from ..memory_recall_selector import _evaluate_memory_artifact, resolve_scope_allowlist
 from ..memory_recall_settings import configured_recall_mode, per_turn_recall_enabled
 from ..memory_recall_support import (
     PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
@@ -133,13 +141,18 @@ from ..memory_recall_support import (
     _record_resolution,
     _record_staleness,
     _retention_class,
+    normalize_memory_room,
     normalize_memory_subject,
+    normalize_memory_wing,
     point_in_time_cue,
+    record_room,
     record_subject,
+    record_wing,
 )
 from ..memory_records import (
     DEFAULT_RECORD_LIMIT,
     PREFETCH_EXECUTOR_TARGET,
+    RecordStoreSnapshot,
     SNAPSHOT_RULE,
     prefetch_required_scope_kinds,
     prefetch_scope_allowlist,
@@ -155,8 +168,10 @@ from ..memory_store_io import (
     memory_index_path,
     memory_record_path,
     memory_store_lock,
+    project_memory_review_resolver,
     read_json_object_result,
     read_project_memory_candidates,
+    recall_operation_states,
     utc_now,
     write_memory_index_unlocked,
     write_project_memory_candidate_unlocked,
@@ -276,6 +291,21 @@ OMH_MEMORY_SCHEMA = {
                 "type": "string",
                 "description": "capture/correct: optional slug naming what the fact is about (deploy-branch).",
             },
+            "wing": {
+                "type": "string",
+                "description": "capture/recall: optional top-level domain or project slug (payments, frontend).",
+            },
+            "room": {
+                "type": "string",
+                "description": "capture/recall: optional sub-topic or module slug (stripe-webhook, design-mode).",
+            },
+            "verbatim": {
+                "description": "capture: optional verbatim evidence excerpt stored in the drawer; read: true to attach the drawer for record_id.",
+            },
+            "source_label": {
+                "type": "string",
+                "description": "capture: optional short label naming the verbatim drawer's source.",
+            },
             "scope": {
                 "type": "string",
                 "enum": list(CAPTURE_SCOPES),
@@ -333,19 +363,29 @@ def omh_remember_handler(args: dict, *, session_id: str, **kwargs) -> str:
         # The same rule restated in other words: the correction path admits the
         # merged summary and moves the replaced record to history, inside this
         # session's lens, so a paraphrase does not become a second record.
-        payload = _lifecycle("correct", {"record_id": replaces, **{key: args[key] for key in ("summary", "subject", "tags") if key in args}}, kwargs)
+        payload = _lifecycle(
+            "correct",
+            {"record_id": replaces, **{key: args[key] for key in ("summary", "subject", "tags", "wing", "room") if key in args}},
+            kwargs,
+        )
         if payload.get("status") == "refused" and payload.get("reason") in _REPLACE_FALLBACK_REASONS:
             # A wrong or unreachable id must not cost the user's fact: save it
             # as a new record and say which replacement was skipped.
             skipped = str(payload.get("reason"))
-            payload = _capture({key: args[key] for key in ("summary", "record_type", "subject", "tags") if key in args}, kwargs)
+            payload = _capture(
+                {key: args[key] for key in ("summary", "record_type", "subject", "tags", "wing", "room", "verbatim", "source_label") if key in args},
+                kwargs,
+            )
             payload["replace_skipped"] = skipped
         payload["replaces"] = replaces
     elif action == "save":
-        payload = _capture({key: args[key] for key in ("summary", "record_type", "subject", "tags") if key in args}, kwargs)
+        payload = _capture(
+            {key: args[key] for key in ("summary", "record_type", "subject", "tags", "wing", "room", "verbatim", "source_label") if key in args},
+            kwargs,
+        )
         _point_hint_at_replaces(payload)
     elif action == "recall":
-        payload = _lifecycle("recall", {key: args[key] for key in ("query", "limit") if key in args}, kwargs)
+        payload = _lifecycle("recall", {key: args[key] for key in ("query", "limit", "wing", "room") if key in args}, kwargs)
     else:
         payload = _capture_result(
             "refused", reason="unknown_action", supported_actions=["save", "recall"],
@@ -365,7 +405,12 @@ def omh_memory_handler(args: dict, **kwargs) -> str:
     elif action == "blocks":
         payload, backend = _blocks(kwargs), "bundle_memory"
     elif action == "read":
-        payload, backend = _read_block(str((args or {}).get("label", "") or ""), kwargs), "bundle_memory"
+        record_id = str((args or {}).get("record_id", "") or "").strip()
+        label = str((args or {}).get("label", "") or "")
+        if record_id and not label:
+            payload, backend = _read_record(args or {}, kwargs), "bundle_memory"
+        else:
+            payload, backend = _read_block(label, kwargs), "bundle_memory"
     elif action == "consolidation":
         resolve = str((args or {}).get("resolve", "") or "").strip().lower()
         payload, backend = _resolve_consolidation(resolve, kwargs) if resolve else _consolidation(kwargs)
@@ -477,6 +522,144 @@ def _read_block(label: str, kwargs: dict) -> dict[str, object]:
     }
 
 
+def _read_record(args: dict, kwargs: dict) -> dict[str, object]:
+    """Read one approved, eligible, in-scope memory record and optionally its verbatim drawer.
+
+    Fails closed on unbound sessions, disabled recall, out-of-scope or
+    principal-denied records, unapproved records, and ineligible/expired/stale
+    records. Never exposes drawer content unless every gate passes.
+    """
+    record_id = str(args.get("record_id", "") or "").strip()
+    include_verbatim = args.get("verbatim") is True
+    try:
+        lens = _session_lens(kwargs)
+    except (OSError, ValueError) as exc:
+        return _lifecycle_result(
+            "read",
+            "error",
+            found=False,
+            record_id=record_id or None,
+            reason=_safe_error_type(type(exc).__name__),
+            next_action="Nothing was read; this session's OMH home could not be resolved.",
+        )
+    if not lens.bound:
+        return _lifecycle_result(
+            "read",
+            "refused",
+            found=False,
+            record_id=record_id or None,
+            reason="session_lens_unavailable",
+            next_action="The OMH memory provider has not described this session; nothing was read.",
+        )
+    try:
+        policy = read_project_memory_policy(lens.lens_home)
+    except (OSError, ValueError, RecursionError):
+        return _lifecycle_result(
+            "read",
+            "error",
+            found=False,
+            record_id=record_id or None,
+            reason="memory_policy_unreadable",
+            next_action="OMH could not read this profile's memory settings; nothing was read.",
+        )
+    if not policy.get("recall_enabled", True) or configured_recall_mode(lens.settings_home()) == "off":
+        return _lifecycle_result(
+            "read",
+            "refused",
+            found=False,
+            record_id=record_id or None,
+            reason="recall_disabled",
+            next_action="Recall is turned off for this profile; nothing was read.",
+        )
+    located = _locate_in_session("read", record_id, lens)
+    if isinstance(located, dict):
+        return {**located, "found": False}
+    home, record = located
+    admission = record.get("admission") if isinstance(record.get("admission"), dict) else {}
+    if admission.get("state") not in {"approved_auto_safe", "approved_manual"}:
+        return _lifecycle_result(
+            "read",
+            "refused",
+            found=True,
+            eligible=False,
+            record_id=record_id,
+            reason="record_not_approved",
+            next_action="Only approved, replay-eligible records can be read.",
+        )
+    now = datetime.now(timezone.utc)
+    try:
+        evaluation = _evaluate_memory_artifact(
+            record,
+            operation_states=recall_operation_states(home, [record]),
+            now=now,
+            requested_scope=record.get("scope"),
+            review_resolver=project_memory_review_resolver(home),
+        )
+        staleness = _record_staleness(record, now=now, due_soon_days=_cadence_value(policy, "due_soon_days"))
+    except (OSError, ValueError, RecursionError) as exc:
+        return _lifecycle_result(
+            "read",
+            "error",
+            found=False,
+            record_id=record_id,
+            reason=_safe_error_type(type(exc).__name__),
+            next_action="Nothing was read because eligibility could not be verified.",
+        )
+    source_state = str(staleness.get("source_state", ""))
+    if bool(evaluation.get("eligible")) and source_state in {"changed", "unreadable"}:
+        evaluation = {
+            **evaluation,
+            "eligible": False,
+            "reason_code": "source_changed" if source_state == "changed" else "source_unverifiable",
+        }
+    if not bool(evaluation.get("eligible")):
+        return _lifecycle_result(
+            "read",
+            "refused",
+            found=True,
+            eligible=False,
+            record_id=record_id,
+            reason=str(evaluation.get("reason_code", "ineligible")),
+            next_action="Ineligible, expired, or stale records never return content or verbatim drawers.",
+        )
+    record_view: dict[str, object] = {
+        "record_id": record_id,
+        "record_type": str(record.get("record_type", "")),
+        "summary": str(record.get("summary", "")),
+        "scope": record.get("scope", {}),
+        "tags": list(record.get("tags", [])),
+        "approved_at": str(record.get("approved_at", "")),
+        "has_drawer": bool(record.get("has_drawer", False)),
+        **({"subject": subject} if (subject := record_subject(record)) else {}),
+        **({"wing": wing} if (wing := record_wing(record)) else {}),
+        **({"room": room} if (room := record_room(record)) else {}),
+    }
+    extra: dict[str, object] = {}
+    if include_verbatim:
+        drawer = read_drawer(home, record_id)
+        extra["drawer"] = (
+            {
+                "text": drawer["text"],
+                "source_label": drawer["source_label"],
+                "source_ref": drawer["source_ref"],
+                "content_sha256": drawer["content_sha256"],
+                "char_count": drawer["char_count"],
+                "created_at": drawer["created_at"],
+            }
+            if drawer is not None
+            else None
+        )
+    return _lifecycle_result(
+        "read",
+        "found",
+        found=True,
+        eligible=True,
+        record_id=record_id,
+        record=record_view,
+        **extra,
+    )
+
+
 def _surface_read_refusal(lens: "_SessionLens") -> tuple[str, str] | None:
     """Why ``blocks`` and ``read`` may not run in this session, as (reason, next_action); None when they may.
 
@@ -586,6 +769,18 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
     subject = args.get("subject")
     if not _subject_ok(subject):
         return _capture_result("refused", reason="invalid_subject", next_action=SUBJECT_NEXT_ACTION)
+    wing_raw = args.get("wing")
+    room_raw = args.get("room")
+    spatial_refusal = _spatial_args_refusal(wing_raw, room_raw)
+    if spatial_refusal:
+        return _capture_result("refused", reason=spatial_refusal[0], next_action=spatial_refusal[1])
+    wing = normalize_memory_wing(wing_raw)
+    room = normalize_memory_room(room_raw)
+    verbatim_raw = args.get("verbatim")
+    source_label_raw = args.get("source_label")
+    verbatim_text, source_label, verbatim_refusal = _validate_capture_verbatim(verbatim_raw, source_label_raw)
+    if verbatim_refusal:
+        return _capture_result("refused", reason=verbatim_refusal[0], next_action=verbatim_refusal[1])
     try:
         lens = _session_lens(kwargs)
     except ValueError as exc:  # RuntimeBindingError is a ValueError
@@ -634,6 +829,8 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
             principal_context=principal_context,
             tags=list(tags),
             subject=subject or "",
+            wing=wing,
+            room=room,
             # Hints name only records this session's own lens admits, the
             # gates `recall` applies; with no published lens that is none.
             hint_admits=lambda record: _in_session_scope(record, lens),
@@ -648,8 +845,27 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
             next_action="Nothing is confirmed saved. Tell the user the capture failed; call action='status' to see what is held.",
         )
     result = _map_capture_payload(payload, lens)
-    if result["status"] == "remembered" and result.get("record_id") and point_in_time_cue(summary, record_type):
-        result["point_in_time"] = _point_in_time_advice(str(result["record_id"]))
+    if result["status"] == "remembered" and result.get("record_id"):
+        if wing:
+            result["wing"] = wing
+        if room:
+            result["room"] = room
+        if verbatim_text and result.get("admission_state") in {"approved_auto_safe", "approved_manual"}:
+            try:
+                drawer = _attach_verbatim_drawer(
+                    lens.lens_home,
+                    str(result["record_id"]),
+                    verbatim_text,
+                    source_label=source_label,
+                    source_ref=origin_source_ref(lens.session_id),
+                )
+            except (OSError, ValueError) as exc:
+                result["drawer_error"] = _safe_error_type(type(exc).__name__)
+            else:
+                result["has_drawer"] = True
+                result["drawer_sha256"] = drawer["content_sha256"]
+        if point_in_time_cue(summary, record_type):
+            result["point_in_time"] = _point_in_time_advice(str(result["record_id"]))
     return result
 
 
@@ -707,6 +923,85 @@ def _subject_ok(value: object) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _spatial_args_refusal(wing_raw: object, room_raw: object) -> tuple[str, str] | None:
+    """Validate optional ``wing`` / ``room`` slugs without echoing credentials."""
+    for field, raw, normalizer in (
+        ("wing", wing_raw, normalize_memory_wing),
+        ("room", room_raw, normalize_memory_room),
+    ):
+        if raw is None or raw == "":
+            continue
+        if isinstance(raw, str) and ("\x00" in raw or contains_credential_like_material(raw)):
+            return (
+                "unsafe_project_memory_metadata",
+                f"Nothing was saved. Remove credential-like material from {field} and retry.",
+            )
+        try:
+            normalizer(raw)
+        except ValueError:
+            return (
+                f"invalid_{field}",
+                f"Pass {field} as lowercase letters, digits, dots, underscores, or hyphens starting with a letter or digit (max 48 chars), or omit it.",
+            )
+    return None
+
+
+def _validate_capture_verbatim(
+    verbatim_raw: object,
+    source_label_raw: object,
+) -> tuple[str, str, tuple[str, str] | None]:
+    """Validate optional verbatim drawer text & source label before admission."""
+    if verbatim_raw is None or verbatim_raw == "":
+        return "", "", None
+    if not isinstance(verbatim_raw, str):
+        return "", "", ("invalid_verbatim", "Pass verbatim as a text string, or omit it.")
+    if "\x00" in verbatim_raw:
+        return "", "", ("control_character", "Remove NUL characters from verbatim text and retry.")
+    if not verbatim_raw.strip():
+        return "", "", None
+    if len(verbatim_raw) > DRAWER_MAX_CHARS:
+        return "", "", ("verbatim_too_long", f"Keep verbatim drawer text within {DRAWER_MAX_CHARS} characters.")
+    try:
+        validated = validate_drawer_text(verbatim_raw)
+    except DrawerCredentialError:
+        return "", "", ("unsafe_verbatim_content", "Nothing was saved. Remove credential-like material from verbatim text and retry.")
+    except ValueError:
+        return "", "", ("invalid_verbatim", "Nothing was saved. Provide valid verbatim text or omit it.")
+    source_label = ""
+    if source_label_raw is not None and source_label_raw != "":
+        if not isinstance(source_label_raw, str):
+            return "", "", ("invalid_source_label", "Pass source_label as a string, or omit it.")
+        if "\x00" in source_label_raw:
+            return "", "", ("control_character", "Remove NUL characters from source_label and retry.")
+        if contains_credential_like_material(source_label_raw):
+            return "", "", ("unsafe_project_memory_metadata", "Nothing was saved. Remove credential-like material from source_label and retry.")
+        source_label = " ".join(source_label_raw.split())[:160]
+    return validated, source_label, None
+
+
+def _attach_verbatim_drawer(
+    omh_home: Path,
+    record_id: str,
+    verbatim_text: str,
+    *,
+    source_label: str = "",
+    source_ref: str = "",
+) -> dict[str, object]:
+    """Persist drawer atomically and mark ``has_drawer: true`` on the approved record."""
+    drawer = write_drawer(
+        omh_home,
+        record_id,
+        verbatim_text,
+        source_label=source_label,
+        source_ref=source_ref,
+    )
+    with memory_store_lock(memory_index_path(omh_home)):
+        record, error = read_json_object_result(memory_record_path(omh_home, record_id))
+        if not error and isinstance(record, dict) and str(record.get("record_id", "")) == record_id:
+            write_project_memory_record(omh_home, {**record, "has_drawer": True})
+    return drawer
 
 
 def _recallable_ids(lens: "_SessionLens") -> set[str]:
@@ -1211,6 +1506,11 @@ def _lifecycle(action: str, args: dict, kwargs: dict) -> dict[str, object]:
             subject = args.get("subject")
             if not _subject_ok(subject):
                 return _lifecycle_result(action, "refused", record_id=record_id, reason="invalid_subject", next_action=SUBJECT_NEXT_ACTION)
+            spatial_refusal = _spatial_args_refusal(args.get("wing"), args.get("room"))
+            if spatial_refusal:
+                return _lifecycle_result(action, "refused", record_id=record_id, reason=spatial_refusal[0], next_action=spatial_refusal[1])
+            wing = normalize_memory_wing(args.get("wing"))
+            room = normalize_memory_room(args.get("room"))
         reason = str(args.get("reason", "") or "").strip().lower()
         if action == "retire" and reason not in RETIRE_REASONS:
             return _lifecycle_result(action, "refused", record_id=record_id, reason="unsupported_reason", next_action=f"Pass reason as one of: {', '.join(RETIRE_REASONS)}.")
@@ -1231,7 +1531,7 @@ def _lifecycle(action: str, args: dict, kwargs: dict) -> dict[str, object]:
         if action == "confirm":
             return _confirm(home, record, lens)
         if action == "correct":
-            return _correct(home, record, summary, tags, lens, subject=subject or "")
+            return _correct(home, record, summary, tags, lens, subject=subject or "", wing=wing, room=room)
         return _retire(home, record, reason, lens)
     except Exception as exc:
         # In-process inside Hermes' tool dispatch: a store fault is an error
@@ -1327,6 +1627,13 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
     limit = args.get("limit", RECALL_MAX_LIMIT)
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= RECALL_MAX_LIMIT:
         return _lifecycle_result("recall", "refused", reason="limit_invalid", next_action=f"Pass limit between 1 and {RECALL_MAX_LIMIT}.")
+    wing_raw = args.get("wing")
+    room_raw = args.get("room")
+    spatial_refusal = _spatial_args_refusal(wing_raw, room_raw)
+    if spatial_refusal:
+        return _lifecycle_result("recall", "refused", reason=spatial_refusal[0], next_action=spatial_refusal[1])
+    wing_filter = normalize_memory_wing(wing_raw)
+    room_filter = normalize_memory_room(room_raw)
     if not lens.bound:
         # Not "nothing matches": the provider never described this session,
         # so nothing was searched at all.
@@ -1352,6 +1659,23 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             next_action="Recall is turned off for this profile; nothing was searched.",
         )
     snapshot = read_record_store_snapshot(lens.homes)
+    if wing_filter or room_filter:
+        filtered_records = tuple(
+            record
+            for record in snapshot.records
+            if (not wing_filter or record_wing(record) == wing_filter)
+            and (not room_filter or record_room(record) == room_filter)
+        )
+        snapshot = RecordStoreSnapshot(
+            records=filtered_records,
+            reviews=snapshot.reviews,
+            operation_states=snapshot.operation_states,
+            usage=snapshot.usage,
+            pins=snapshot.pins,
+            home_digests=snapshot.home_digests,
+            unreadable=snapshot.unreadable,
+            store_read_error=snapshot.store_read_error,
+        )
     # A record label ("decision mem_...", "deploy-branch") must read a
     # record, and the selector never matches a
     # subject. A query made only of record ids looks those records up and
@@ -1394,7 +1718,7 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
         return list(selection.pack.get("included_records", []))
 
     if not query:
-        included = []
+        included = select("", unqueried=True) if (wing_filter or room_filter) else []
     elif by_id:
         included = [item for item in select("", unqueried=True) if str(item.get("record_id", "")) in named]
     else:
@@ -1410,11 +1734,22 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             row["resolution_marker"] = item["resolution_marker"]
         if item.get("subject"):
             row["subject"] = item["subject"]
+        if item.get("wing"):
+            row["wing"] = item["wing"]
+        if item.get("room"):
+            row["room"] = item["room"]
+        if item.get("has_drawer") is True:
+            row["has_drawer"] = True
         # The same mark the live pack carries: a later session learns here
         # that saving this thing's changed state should name it in `replaces`.
         if snapshot_marked(item):
             row["snapshot"] = "as-of"
         rows.append(row)
+    spatial_fields: dict[str, object] = {}
+    if wing_filter:
+        spatial_fields["wing"] = wing_filter
+    if room_filter:
+        spatial_fields["room"] = room_filter
     has_origin = _attach_origins(rows, snapshot.records, lens)
     if rows:
         # What this session has seen is what it may retire while it is live.
@@ -1426,7 +1761,7 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             next_action += " " + SNAPSHOT_RULE
         return _lifecycle_result(
             "recall", "found", records=rows, record_count=len(rows),
-            scope_status=scope_status, lens_state="provider", next_action=next_action,
+            scope_status=scope_status, lens_state="provider", next_action=next_action, **spatial_fields,
         )
     searched_scope_status = scope_status
     stored = select("", unqueried=True)
@@ -1435,6 +1770,10 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
         label = {key: item.get(key) for key in ("record_id", "record_type")}
         if item.get("subject"):
             label["subject"] = item["subject"]
+        if item.get("wing"):
+            label["wing"] = item["wing"]
+        if item.get("room"):
+            label["room"] = item["room"]
         labels.append(label)
     if not labels:
         next_action = "This session can recall no OMH record; nothing was counted."
@@ -1455,6 +1794,7 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
         scope_status=searched_scope_status if query else scope_status,
         lens_state="provider",
         next_action=next_action,
+        **spatial_fields,
     )
 
 
@@ -1489,7 +1829,7 @@ def _attach_origins(rows: list[dict[str, object]], records: tuple[dict, ...], le
 
 def _locate_in_session(action: str, record_id: str, lens: _SessionLens) -> tuple[Path, dict] | dict[str, object]:
     """The record from the first home that holds it (prefetch's order), or a refusal."""
-    if not _SAFE_RECORD_ID.fullmatch(record_id):
+    if not _SAFE_RECORD_ID.fullmatch(record_id) or ".." in record_id:
         return _lifecycle_result(action, "refused", record_id=None, reason="record_not_found", next_action="Nothing changed. Use a record_id from recall.")
     for home in lens.homes:
         path = memory_record_path(home, record_id)
@@ -1695,7 +2035,17 @@ def _correction_carryover(record: dict, retention: str) -> dict[str, object]:
     return carried
 
 
-def _correct(home: Path, record: dict, summary: str, tags: object, lens: _SessionLens, *, subject: str = "") -> dict[str, object]:
+def _correct(
+    home: Path,
+    record: dict,
+    summary: str,
+    tags: object,
+    lens: _SessionLens,
+    *,
+    subject: str = "",
+    wing: str = "",
+    room: str = "",
+) -> dict[str, object]:
     """Admit the corrected fact like a capture, linked to the record it replaces.
 
     The candidate carries ``derived_from`` and ``correction_of`` naming the old
@@ -1728,6 +2078,8 @@ def _correct(home: Path, record: dict, summary: str, tags: object, lens: _Sessio
             correction_revision=record.get("revision"),
             principal_context=lens.principal_context if scope.get("kind") == "user" else None,
             subject=subject or record_subject(record),
+            wing=wing or record_wing(record),
+            room=room or record_room(record),
             **_correction_carryover(record, retention),
         )
     except ValueError as exc:
@@ -1967,6 +2319,10 @@ def _retire(home: Path, located: dict, reason: str, lens: _SessionLens) -> dict[
 
 
 _LIFECYCLE_CLAIM_BOUNDARIES = {
+    "read": (
+        "A replay-eligible OMH memory record and optional verbatim drawer are prepared OMH-local context only; "
+        "this is not evidence that Hermes read, used, or mutated memory."
+    ),
     "recall": (
         "Recall lists OMH's own records under the lens the memory provider published for this session, as "
         "prefetch ranks them; it counts nothing as used and is not evidence that a record is true."
@@ -1984,6 +2340,7 @@ _LIFECYCLE_CLAIM_BOUNDARIES = {
 
 
 _LIFECYCLE_SCHEMA_VERSIONS = {
+    "read": "omh_memory_record_read/v1",
     "recall": "omh_memory_recall/v1",
     "confirm": "omh_memory_confirm/v1",
     "correct": "omh_memory_correct/v1",

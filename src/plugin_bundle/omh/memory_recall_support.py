@@ -86,6 +86,11 @@ _TEMPORAL_RELEVANCE_BANDS = 4
 # of one thing are recognized by a field, never by reading their text.
 MEMORY_SUBJECT_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 
+# Optional spatial hierarchy slugs (`wing` = top-level project/person/domain,
+# `room` = sub-topic/module). Strictly bounded lowercase slugs with no path
+# traversal, so they serve both recall filtering and Obsidian wiki paths safely.
+MEMORY_SPATIAL_SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+
 _SOURCE_EVIDENCE_MAX_BYTES = 4 * 1024 * 1024
 
 _FRESHNESS_WARNING_LIMIT = 12
@@ -533,6 +538,9 @@ def _recall_item(
         # Present only on a record that declares one, so every pack built from
         # records without a subject keeps its exact shape.
         **({"subject": subject} if (subject := record_subject(record)) else {}),
+        **({"wing": wing} if (wing := record_wing(record)) else {}),
+        **({"room": room} if (room := record_room(record)) else {}),
+        **({"has_drawer": True} if record.get("has_drawer") is True else {}),
         **_recall_evidence_fields(evidence),
     }
 
@@ -735,6 +743,89 @@ def normalize_memory_subject(value: object) -> str:
     if isinstance(value, str) and MEMORY_SUBJECT_PATTERN.fullmatch(value):
         return value
     raise ValueError("subject must match [a-z0-9][a-z0-9-]{0,47}")
+
+
+def _normalize_spatial_slug(value: object, *, field: str) -> str:
+    """Normalize an optional spatial hierarchy slug (`wing` or `room`).
+
+    Allows absent/None/empty (returning ""), strips whitespace, lowercases, and
+    enforces `[a-z0-9][a-z0-9._-]{0,47}` with no `..` and no credential-like
+    material. Never echoes raw values in error messages.
+    """
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must match [a-z0-9][a-z0-9._-]{{0,47}}")
+    if "\x00" in value or contains_credential_like_material(value):
+        raise ValueError(f"{field} contains unsafe or credential-like material")
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return ""
+    if ".." in cleaned or not MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(cleaned) or contains_credential_like_material(cleaned):
+        raise ValueError(f"{field} must match [a-z0-9][a-z0-9._-]{{0,47}}")
+    return cleaned
+
+
+def normalize_memory_wing(value: object) -> str:
+    """Normalize an optional top-level spatial wing slug, or "" when absent."""
+    return _normalize_spatial_slug(value, field="wing")
+
+
+def normalize_memory_room(value: object) -> str:
+    """Normalize an optional sub-topic spatial room slug, or "" when absent."""
+    return _normalize_spatial_slug(value, field="room")
+
+
+def _valid_spatial_slug(value: object) -> str:
+    if (
+        isinstance(value, str)
+        and ".." not in value
+        and MEMORY_SPATIAL_SLUG_PATTERN.fullmatch(value)
+        and not contains_credential_like_material(value)
+    ):
+        return value
+    return ""
+
+
+def record_wing(record: Mapping[str, object]) -> str:
+    """A stored record's validated wing slug, or "" when absent or invalid."""
+    return _valid_spatial_slug(record.get("wing"))
+
+
+def record_room(record: Mapping[str, object]) -> str:
+    """A stored record's validated room slug, or "" when absent or invalid."""
+    return _valid_spatial_slug(record.get("room"))
+
+
+def build_spatial_map(records: Iterable[Mapping[str, object]]) -> dict[str, object]:
+    """Summarize approved records by optional `wing` -> `room` counts (metadata only)."""
+    wings: dict[str, dict[str, Any]] = {}
+    unassigned = 0
+    for record in records:
+        wing = record_wing(record)
+        room = record_room(record)
+        if not wing and not room:
+            unassigned += 1
+            continue
+        wing_key = wing or "general"
+        entry = wings.setdefault(wing_key, {"record_count": 0, "rooms": {}})
+        entry["record_count"] += 1
+        if room:
+            rooms = entry["rooms"]
+            rooms[room] = int(rooms.get(room, 0)) + 1
+    ordered_wings = {
+        wing_name: {
+            "record_count": int(entry["record_count"]),
+            "rooms": dict(sorted(entry["rooms"].items())),
+        }
+        for wing_name, entry in sorted(wings.items())
+    }
+    return {
+        "wings": ordered_wings,
+        "wing_count": len(ordered_wings),
+        "room_count": sum(len(entry["rooms"]) for entry in ordered_wings.values()),
+        "unassigned_records": unassigned,
+    }
 
 # A fact that states how something stands at one moment: "As of 2026-10-30
 # (v0.1.7), nanran has ...", "nanran v0.1.13 added ...", "nanran v0.1.16:

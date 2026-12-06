@@ -61,6 +61,8 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         help="What this memory is about. An absolute path to a readable local file is also digested, so a later change to that file marks the record stale.",
     )
     capture.add_argument("--tag", action="append", default=[])
+    capture.add_argument("--wing", default="", help="Optional top-level spatial wing slug (e.g. payments, frontend).")
+    capture.add_argument("--room", default="", help="Optional sub-topic spatial room slug (e.g. stripe-webhook, design-mode).")
     capture.add_argument("--ttl-days", type=int, default=None)
     capture.add_argument("--stale-after-days", type=int, default=None)
     capture.add_argument(
@@ -497,3 +499,20 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     )
     recall_mode.add_argument("--dry-run", action="store_true", help="Report the change without writing Hermes config.")
     recall_mode.set_defaults(func=memory.cmd_memory_recall_mode)
+
+    export_wiki = memory_sub.add_parser(
+        "export-wiki",
+        help="Export approved, eligible OMH memory records as an Obsidian-compatible Markdown wiki.",
+    )
+    export_wiki.add_argument("output_dir", help="Destination directory for the exported Markdown wiki.")
+    export_wiki.add_argument(
+        "--include-drawers",
+        action="store_true",
+        help="Include collapsible verbatim evidence drawer excerpts where available.",
+    )
+    export_wiki.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate and report planned wiki pages without writing to disk.",
+    )
+    export_wiki.set_defaults(func=memory.cmd_memory_export_wiki)

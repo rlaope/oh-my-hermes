@@ -103,6 +103,7 @@ from ..workflows.memory_migration import (
     reactivate_memory_artifact,
     write_memory_migration_ledger,
 )
+from ..workflows.memory_wiki_export import export_memory_wiki
 from .common import _paths, _print_json
 
 
@@ -168,6 +169,8 @@ def cmd_memory_capture(args: argparse.Namespace) -> int:
             audience_principals=args.audience_principal or [],
             unresolved=bool(getattr(args, "unresolved", False)),
             on_duplicate=str(getattr(args, "on_duplicate", "") or "candidate"),
+            wing=str(getattr(args, "wing", "") or ""),
+            room=str(getattr(args, "room", "") or ""),
         )
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
@@ -1001,6 +1004,22 @@ def cmd_memory_recall_line(args: argparse.Namespace) -> int:
 def cmd_memory_recall_mode(args: argparse.Namespace) -> int:
     """Show or set whether this profile recalls memory every turn: auto, on_demand, or off."""
     return _cmd_memory_recall_setting(args, RECALL_MODE_SETTING, read_recall_mode_setting)
+
+
+def cmd_memory_export_wiki(args: argparse.Namespace) -> int:
+    """Export approved, eligible OMH memory records as an Obsidian-compatible Markdown wiki."""
+    try:
+        payload = export_memory_wiki(
+            _paths(args),
+            args.output_dir,
+            repo_root=Path.cwd(),
+            include_drawers=bool(args.include_drawers),
+            dry_run=bool(args.dry_run),
+        )
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0
 
 
 def _cmd_memory_recall_setting(args: argparse.Namespace, name: str, read_setting) -> int:

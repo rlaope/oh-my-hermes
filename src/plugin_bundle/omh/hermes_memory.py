@@ -552,6 +552,7 @@ def build_hermes_memory_bridge(omh_home: str | Path, hermes_home: str | Path) ->
         "schema_version": HERMES_MEMORY_BRIDGE_SCHEMA_VERSION,
         "files": [reading.to_dict() for reading in readings],
         "approved_records": len(records),
+        "spatial_map": _memory_recall_support.build_spatial_map(records),
         "already_in_hermes": already_present,
         "promotable": promotable,
         "hermes_entries_without_omh_record": _unsourced_entry_rows(entries, matched_entries),
@@ -785,3 +786,4 @@ def _demotion_file_summary(reading: HermesMemoryFile, rows: list[dict[str, objec
 # Module scope, not call time: Hermes can evict the bundle from sys.modules
 # while its callbacks stay live (#1979). Last, so an import cycle finds every name.
 from . import memory_governance as _memory_governance
+from . import memory_recall_support as _memory_recall_support
