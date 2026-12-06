@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,7 +29,7 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
+
   <title>Oh My Hermes｜よくある質問</title><link rel="canonical" href="https://omher.app/ja/faq/"><meta property="og:title" content="Oh My Hermes｜よくある質問"><meta name="twitter:title" content="Oh My Hermes｜よくある質問"><meta name="description" content="Oh My Hermes（OMH）と omher について、プロジェクトの文書に基づく回答をまとめています。Hermes Agent との関係、インストール、モデル、対応 OS、ライセンス、アクセス範囲、問い合わせ先を確認できます。"><meta property="og:description" content="Oh My Hermes（OMH）と omher について、プロジェクトの文書に基づく回答をまとめています。Hermes Agent との関係、インストール、モデル、対応 OS、ライセンス、アクセス範囲、問い合わせ先を確認できます。"><meta name="twitter:description" content="Oh My Hermes（OMH）と omher について、プロジェクトの文書に基づく回答をまとめています。Hermes Agent との関係、インストール、モデル、対応 OS、ライセンス、アクセス範囲、問い合わせ先を確認できます。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/faq/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/faq/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/faq/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/faq/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/faq/"><link rel="alternate" hreflang="x-default" href="https://omher.app/faq/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/faq/","mainEntity":[{"@type":"Question","name":"Oh My Hermes（OMH）とは何ですか？","acceptedAnswer":{"@type":"Answer","text":"Oh My Hermes（OMH）は、Nous Research が開発するエージェント Hermes Agent 向けの、MIT ライセンスのオープンソースプラグイン兼運用レイヤーです。引き続き Hermes と会話しながら、OMH が各作業レーンに、独自のスキルとモデルを持つ協働エージェントを並列に配置します。dag-ulw によるグラフ実行などのワークフロースキル、作業カテゴリ別のモデルルーティング、計画した作業と検証済みの作業を区別する状態ラベルを追加します。"}},{"@type":"Question","name":"OMH と Hermes Agent の関係は？公式ですか？","acceptedAnswer":{"@type":"Answer","text":"OMH は、Nous Research が開発する Hermes Agent の上に構築された、独立した非公式のレイヤーです。プラグインとスキルパックとして Hermes に読み込まれ、Hermes にパッチを当てたり、置き換えたりはしません。OMH プラグインは Hermes Marketplace のhermes-agent.nousresearch.com/marketplace/omhに掲載され、ツールと、マシン上で書き込む内容が説明されています。"}},{"@type":"Question","name":"omher とは何ですか？","acceptedAnswer":{"@type":"Answer","text":"omher は、macOS・Windows・Linux で Hermes ボットを使うためのデスクトップアプリです。各 Hermes プロファイルが一つのボットになります。各ボットのメインチャットと個別作業用スレッドを表示し、Slack・Discord・Telegram・cron のセッションでの活動も読み取り専用で表示します。Claude Code や Codex など、自分で開始したターミナルセッションも一覧表示します。omher は OMH リポジトリ内にありますが、omh Python パッケージには含まれません。"}},{"@type":"Question","name":"OMH は無料ですか？ライセンスは何ですか？","acceptedAnswer":{"@type":"Answer","text":"はい。OMH は無料で、MIT ライセンスのオープンソースです。omher デスクトップアプリも MIT ライセンスです。ソースコード、リリース、インストーラーは GitHub のgithub.com/rlaope/oh-my-hermesで公開されています。Kami マスコット、oh-my-hermes と omher のロゴはプロジェクトのブランド資産であり、MIT ライセンスの対象外です。"}},{"@type":"Question","name":"OMH と omher のインストール方法は？","acceptedAnswer":{"@type":"Answer","text":"macOS と Linux では curl -fsSL https://omher.app/install | sh、続いて omh setup を実行します。ネイティブ Windows では PowerShell 5.1 以降で irm https://omher.app/install.ps1 | iex、続いて omh setup を実行します。Hermes Agent・OMH・omher デスクトップアプリを一つのコマンドでインストールするには、curl -fsSL https://omher.app/omher | sh、Windows では irm https://omher.app/omher.ps1 | iex を実行します。その後の手順はスタートガイドで説明しています。"}},{"@type":"Question","name":"OMH はどのモデルを使いますか？","acceptedAnswer":{"@type":"Answer","text":"OMH は、有効であると確認したモデルを、一つに固定せず作業カテゴリ別に使います。各レーンには ultrabrain、deep、visual-engineering、quick などのカテゴリが付いており、カテゴリが順序付きモデルチェーンと推論 effort を選びます。これらは編集でき、omh model で選択画面を開きます。setup は利用不能な候補をスキップします。OMH 自身がモデルを呼び出すことはなく、プロバイダー設定は Hermes が管理します。モデルルーティング (英語の資料)を参照してください。"}},{"@type":"Question","name":"omher はマシン上の何にアクセスしますか？キーやコードを外部に送信しますか？","acceptedAnswer":{"@type":"Answer","text":"omher はモデルプロバイダーの API キーを保持せず、自身でモデル呼び出しを行いません。呼び出しは Hermes が処理します。ローカルのボットチャットにはトークン保護されたループバックブリッジを使い、任意のリモートボットにはユーザーの SSH 接続を使います。アプリ更新と GitHub・GitLab 機能には、それぞれ別の通信経路があります。プロファイル変更は、表示名と画像、および文書化されたゲートウェイ経由の例外に限られます。これらの操作、ローカルファイル、承認はomher の境界契約に記載されています。"}},{"@type":"Question","name":"OMH は Windows と Linux で動作しますか？","acceptedAnswer":{"@type":"Answer","text":"はい。OMH は macOS・Linux・ネイティブ Windows で動作し、Windows でも全テストスイートが必須の CI ゲートになっています。Windows では Windows PowerShell 5.1 以降が必要な PowerShell インストーラーを使います。npm・Bun ランチャーは、Windows にはまだ対応していません。omher アプリは macOS 11 以降、Windows、Linux x86_64 向け AppImage として配布されます。それ以外の Linux マシンでは、アプリを除く Hermes と OMH を利用できます。"}},{"@type":"Question","name":"同名の oh-my-hermes プロジェクトがあります。これはどれですか？","acceptedAnswer":{"@type":"Answer","text":"この Oh My Hermes は、github.com/rlaope/oh-my-hermesのプロジェクトです。ウェブサイトは omher.app で、omh コマンドと omher デスクトップアプリを提供します。github.com/witt3rd/oh-my-hermesやgithub.com/Salomondiei08/oh-my-hermesなどにも同じ名前のリポジトリがありますが、別のプロジェクトです。このページの回答は rlaope/oh-my-hermes だけを対象としています。"}},{"@type":"Question","name":"サポートへの問い合わせやバグ報告はどこでできますか？","acceptedAnswer":{"@type":"Answer","text":"バグ、機能の要望、文書の不足については、github.com/rlaope/oh-my-hermes/issuesで GitHub Issue を作成してください。まず omh doctor を実行し、その出力、OS、Python バージョン、Hermes 設定の場所、影響があるのがインストール・ルーティング・生成されたスキル文のどれかを記載します。omher の「問題を報告」からは、必要事項があらかじめ入力された Issue がブラウザーで開きます。セキュリティの脆弱性は、SECURITY.mdの説明に従って非公開で報告してください。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"よくある質問","item":"https://omher.app/ja/faq/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 
   <body class="docs-page">

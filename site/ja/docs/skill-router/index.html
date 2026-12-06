@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>OMH スキルルーター｜Hermes Agent のワークフロー選択</title><link rel="canonical" href="https://omher.app/ja/docs/skill-router/"><meta property="og:title" content="OMH スキルルーター｜Hermes Agent のワークフロー選択"><meta name="twitter:title" content="OMH スキルルーター｜Hermes Agent のワークフロー選択"><meta name="description" content="OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。"><meta property="og:description" content="OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。"><meta name="twitter:description" content="OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/skill-router/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/skill-router/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/skill-router/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/skill-router/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/skill-router/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/skill-router/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/skill-router/","mainEntity":[{"@type":"Question","name":"ルートヒントがあれば、スキルが実行されたということですか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。候補の指針、skill_view による読み込み、実際のツール実行は別の段階です。"}},{"@type":"Question","name":"スキルルーティングとモデルルーティングは同じですか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。スキルルーティングはワークフローを選び、モデルルーティングは作業カテゴリに対応するモデルチェーンと推論 effort の指針を記録します。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"スキルルーター","item":"https://omher.app/ja/docs/skill-router/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page feature-guide">
     <a class="skip-link" href="/ja/docs/skill-router/#content">Skip to content</a>

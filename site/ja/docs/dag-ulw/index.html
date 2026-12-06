@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>dag-ulw によるグラフエンジニアリング｜Oh My Hermes</title><link rel="canonical" href="https://omher.app/ja/docs/dag-ulw/"><meta property="og:title" content="dag-ulw によるグラフエンジニアリング｜Oh My Hermes"><meta name="twitter:title" content="dag-ulw によるグラフエンジニアリング｜Oh My Hermes"><meta name="description" content="dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。"><meta property="og:description" content="dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。"><meta name="twitter:description" content="dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/dag-ulw/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/dag-ulw/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/dag-ulw/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/dag-ulw/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/dag-ulw/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/dag-ulw/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/dag-ulw/","mainEntity":[{"@type":"Question","name":"Hermes Agent は dag-ulw でサブエージェントをどのように並列実行しますか？","acceptedAnswer":{"@type":"Answer","text":"Hermes は作業をグラフとして計画し、OMH の omh_dag ツールで記録します。依存関係が確定したノードは実行可能になり、実行可能なノードは同時に動きます。各ノードは Hermes の delegate_task の子として、作業カテゴリのモデルに振り分けられます。同時実行できるノード同士は、書き込み範囲を共有しません。"}},{"@type":"Question","name":"dag-ulw を使わないほうがよいのはどのような場合ですか？","acceptedAnswer":{"@type":"Answer","text":"担当者が一人、確認が一つの小さな変更には使いません。その場合は Hermes が直接実行します。計画自体が未確定なら ulw-plan、ファイルによる引き継ぎではなく作業者同士が実行中に対話する必要があるなら ulw-work を使います。"}},{"@type":"Question","name":"dag-ulw は Codex や Claude Code などの外部コーディング CLI を呼び出しますか？","acceptedAnswer":{"@type":"Answer","text":"dag-ulw を開始する同じ依頼の中で、そのコーディング担当を指定した場合に限ります。指定しなければ、すべてのノードは Hermes 自身のサブエージェントとして動作し、外部 CLI は実行されません。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"dag-ulw","item":"https://omher.app/ja/docs/dag-ulw/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page">
     <a class="skip-link" href="#content">Skip to content</a>

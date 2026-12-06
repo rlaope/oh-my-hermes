@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes</title><link rel="canonical" href="https://omher.app/ko/docs/tui/"><meta property="og:title" content="OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes"><meta name="twitter:title" content="OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes"><meta name="description" content="OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다."><meta property="og:description" content="OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다."><meta name="twitter:description" content="OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다."><meta property="og:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta name="twitter:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta property="og:url" content="https://omher.app/ko/docs/tui/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/docs/tui/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/tui/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/tui/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/tui/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/tui/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ko","url":"https://omher.app/ko/docs/tui/","mainEntity":[{"@type":"Question","name":"Esc를 누르면 모든 dag-ulw 자식이 멈추나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 중지 키로 사용하는 Esc는 부모 turn만 멈춥니다. 실행 중인 자식은 계속될 수 있습니다. 해당 실행에서 확인이 필요한 일시정지 제어를 사용하세요."}},{"@type":"Question","name":"gateway 복구가 유실된 turn을 자동 재전송하나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 복구로 세션을 재개할 수는 있지만, 유실된 실행 중 turn은 자동 재전송하지 않습니다. 명시적으로 재시도하기 전에 기록과 효과를 확인하세요."}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"OMH TUI","item":"https://omher.app/ko/docs/tui/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page feature-guide">
     <a class="skip-link" href="/ko/docs/tui/#content">Skip to content</a>

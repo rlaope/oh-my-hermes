@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>OMH 技能路由器：工作流选择、澄清与回退</title><link rel="canonical" href="https://omher.app/zh/docs/skill-router/"><meta property="og:title" content="OMH 技能路由器：工作流选择、澄清与回退"><meta name="twitter:title" content="OMH 技能路由器：工作流选择、澄清与回退"><meta name="description" content="了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。"><meta property="og:description" content="了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。"><meta name="twitter:description" content="了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/skill-router/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/skill-router/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/skill-router/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/skill-router/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/skill-router/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/skill-router/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/skill-router/","mainEntity":[{"@type":"Question","name":"路由提示是否意味着技能已经运行？","acceptedAnswer":{"@type":"Answer","text":"不是。候选建议、通过 skill_view 加载技能、实际执行工具，是不同阶段。"}},{"@type":"Question","name":"技能路由与模型路由是一回事吗？","acceptedAnswer":{"@type":"Answer","text":"不是。技能路由选择工作流；模型路由记录某类工作的模型链及推理强度建议。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"技能路由器","item":"https://omher.app/zh/docs/skill-router/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page feature-guide">
     <a class="skip-link" href="/zh/docs/skill-router/#content">Skip to content</a>

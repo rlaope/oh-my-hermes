@@ -66,6 +66,31 @@ class PhaseBPatchTests(unittest.TestCase):
         linked = mod.Document(mod.normalize_links('<a href="/docs/">문서</a>', '/', 'ko', '영문'))
         self.assertEqual(len(linked.select('a .locale-fallback')), 1)
 
+    def test_head_removal_clears_only_standalone_tag_indentation(self):
+        mod = renderer()
+        entry = {'metadata': {'title': '제목', 'description': '설명', 'breadcrumb_name': '홈', 'image_alt': '그림', 'jsonld_strings': {}}, 'faq': []}
+        common = {'home_label': '홈', 'language_label': '언어', 'english_fallback_label': '영문'}
+        for tag in ['<title>Source</title>', '<meta name="description" content="Source">', '<link rel="canonical" href="https://omher.app/">', '<link rel="alternate" href="https://omher.app/ko/">', '<script type="application/ld+json">{\n  "@type": "WebPage"\n}</script>']:
+            with self.subTest(tag=tag):
+                source = '<html><head>\n \t' + tag + '\t \n<meta charset="utf-8">\n</head><body><main>Body</main></body></html>'
+                result = mod.set_head(source, '/', 'ko', entry, common)
+                self.assertIn('<head>\n\n<meta charset="utf-8">\n', result)
+
+    def test_head_removal_preserves_unrelated_and_inline_whitespace(self):
+        mod = renderer()
+        entry = {'metadata': {'title': '제목', 'description': '설명', 'breadcrumb_name': '홈', 'image_alt': '그림', 'jsonld_strings': {}}, 'faq': []}
+        common = {'home_label': '홈', 'language_label': '언어', 'english_fallback_label': '영문'}
+        script = '<script>const sample = `first  \n \t\nlast\t `;</script>'
+        style = '<style>/* first  \n \t\nlast */</style>'
+        main = '<main><pre><code>first  \n \t\nlast\t </code></pre><p> spaced  </p></main>'
+        source = '<html><head>\n \t\n' + script + style + '\n<meta charset="utf-8"> \t<title>Source</title>\t \n  <meta name="description" content="Source"> <meta name="viewport" content="width=device-width">\n</head><body> \t\n' + main + script + '\n \t</body></html>'
+        result = mod.set_head(source, '/', 'ko', entry, common)
+        self.assertIn('<head>\n \t\n' + script + style, result)
+        self.assertIn('<meta charset="utf-8"> \t\t \n', result)
+        self.assertIn('\n   <meta name="viewport"', result)
+        self.assertIn(main + script + '\n \t</body>', result)
+        self.assertEqual(result.count(script), 2)
+
     def test_attribute_only_patch_rejects_unsafe_empty_ambiguous_and_stale(self):
         mod = renderer()
         source = '<main><svg data-graph aria-label="Source"></svg><svg data-other></svg></main>'

@@ -1143,9 +1143,16 @@ def set_head(source, path, locale, entry, common):
     for n in head.children:
         if n.tag == 'script' and n.attrs.get('type') == 'application/ld+json':
             blocks.append(read_json(doc.contents(n)))
-            changes.append((n.start, n.end, ''))
-        elif n.tag == 'title' or (n.tag == 'meta' and (n.attrs.get('name') or n.attrs.get('property')) in keep) or (n.tag == 'link' and n.attrs.get('rel') in {'canonical', 'alternate'}):
-            changes.append((n.start, n.end, ''))
+        elif not (n.tag == 'title' or (n.tag == 'meta' and (n.attrs.get('name') or n.attrs.get('property')) in keep) or (n.tag == 'link' and n.attrs.get('rel') in {'canonical', 'alternate'})):
+            continue
+        start, end = n.start, n.end
+        line_start = source.rfind('\n', 0, start) + 1
+        line_end = source.find('\n', end)
+        # Only consume indentation left by a removed standalone head element.
+        # Inline neighbours and whitespace inside surviving nodes stay byte-exact.
+        if line_end >= 0 and re.fullmatch(r'[ \t]*', source[line_start:start]) and re.fullmatch(r'[ \t]*', source[end:line_end]):
+            start, end = line_start, line_end
+        changes.append((start, end, ''))
     data = localize_jsonld(blocks, meta['jsonld_strings'], locale, path)
     if entry['faq']:
         data.append({'@context': 'https://schema.org', '@type': 'FAQPage', 'inLanguage': LOCALES[locale][0], 'url': canonical, 'mainEntity': [{'@type': 'Question', 'name': f['question'], 'acceptedAnswer': {'@type': 'Answer', 'text': plain(normalize_links(f['answer_html'], path, locale, common['english_fallback_label']))}} for f in entry['faq']]})

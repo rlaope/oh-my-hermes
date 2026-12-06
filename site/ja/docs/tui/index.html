@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>OMH ターミナル UI｜セッション・グラフ操作・復旧</title><link rel="canonical" href="https://omher.app/ja/docs/tui/"><meta property="og:title" content="OMH ターミナル UI｜セッション・グラフ操作・復旧"><meta name="twitter:title" content="OMH ターミナル UI｜セッション・グラフ操作・復旧"><meta name="description" content="OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。"><meta property="og:description" content="OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。"><meta name="twitter:description" content="OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/tui/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/tui/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/tui/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/tui/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/tui/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/tui/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/tui/","mainEntity":[{"@type":"Question","name":"Esc は dag-ulw のすべての子を停止しますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。停止キーとして使う場合、Esc が止めるのは親のターンだけで、実行中の子は続行する場合があります。その実行を止めるには、確認付きの実行一時停止操作を使ってください。"}},{"@type":"Question","name":"ゲートウェイの復旧時に、失われたターンは自動で再送されますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。復旧によりセッションを再開できても、失われた実行中のターンは自動で再送されません。明示的に再試行する前に、履歴と影響を確認してください。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"ターミナル UI","item":"https://omher.app/ja/docs/tui/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page feature-guide">
     <a class="skip-link" href="/ja/docs/tui/#content">Skip to content</a>

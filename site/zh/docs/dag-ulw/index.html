@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>使用 dag-ulw 进行图工程：依赖、并行子任务与验证</title><link rel="canonical" href="https://omher.app/zh/docs/dag-ulw/"><meta property="og:title" content="使用 dag-ulw 进行图工程：依赖、并行子任务与验证"><meta name="twitter:title" content="使用 dag-ulw 进行图工程：依赖、并行子任务与验证"><meta name="description" content="了解 OMH 如何将目标组织为 dag-ulw 任务图，由 Hermes 运行并行子智能体，通过独立写入范围和交接文件管理协作。包含请求示例、验证修复、适用边界，以及任务图、循环、代码图和记忆图的区别。"><meta property="og:description" content="了解 OMH 如何将目标组织为 dag-ulw 任务图，由 Hermes 运行并行子智能体，通过独立写入范围和交接文件管理协作。包含请求示例、验证修复、适用边界，以及任务图、循环、代码图和记忆图的区别。"><meta name="twitter:description" content="了解 OMH 如何将目标组织为 dag-ulw 任务图，由 Hermes 运行并行子智能体，通过独立写入范围和交接文件管理协作。包含请求示例、验证修复、适用边界，以及任务图、循环、代码图和记忆图的区别。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/dag-ulw/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/dag-ulw/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/dag-ulw/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/dag-ulw/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/dag-ulw/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/dag-ulw/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/dag-ulw/","mainEntity":[{"@type":"Question","name":"Hermes Agent 如何通过 dag-ulw 并行运行子智能体？","acceptedAnswer":{"@type":"Answer","text":"Hermes 将任务规划为图，并通过 OMH 的 omh_dag 工具记录。依赖均已处理完毕的节点进入就绪状态，并同时运行；每个节点都是 Hermes 的 delegate_task 子任务，路由到其工作类别对应的模型。可同时运行的节点绝不共享写入范围。"}},{"@type":"Question","name":"何时不应使用 dag-ulw？","acceptedAnswer":{"@type":"Answer","text":"只有一位负责人、一项检查的小修改无需使用，由 Hermes 直接执行。计划本身尚未确定时，使用 ulw-plan；工作者必须在运行中交流而不能只通过文件交接时，使用 ulw-work。"}},{"@type":"Question","name":"dag-ulw 会调用 Codex 或 Claude Code 等外部编码 CLI 吗？","acceptedAnswer":{"@type":"Answer","text":"只有你在启动 dag-ulw 的同一请求中明确指定该编码执行者时，才会调用。否则每个节点都由 Hermes 自己的子智能体运行，不会运行外部 CLI。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"dag-ulw 图工程","item":"https://omher.app/zh/docs/dag-ulw/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page">
     <a class="skip-link" href="#content">Skip to content</a>

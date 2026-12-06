@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
+
+
+
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    
-    
-    
+
+
+
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    
+
     <meta name="twitter:card" content="summary_large_image">
-    
-    
+
+
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    
+
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -29,8 +29,8 @@
     <link rel="manifest" href="/site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="/styles.css">
-    
-    
+
+
   <title>OMH 终端界面：会话、任务图控制、中断与恢复</title><link rel="canonical" href="https://omher.app/zh/docs/tui/"><meta property="og:title" content="OMH 终端界面：会话、任务图控制、中断与恢复"><meta name="twitter:title" content="OMH 终端界面：会话、任务图控制、中断与恢复"><meta name="description" content="了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。"><meta property="og:description" content="了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。"><meta name="twitter:description" content="了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/tui/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/tui/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/tui/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/tui/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/tui/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/tui/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/tui/","mainEntity":[{"@type":"Question","name":"Esc 会停止所有 dag-ulw 子任务吗？","acceptedAnswer":{"@type":"Answer","text":"不会。作为停止键时，Esc 只停止父轮次，运行中的子任务仍可继续。请使用该次运行中需要确认的暂停控件。"}},{"@type":"Question","name":"网关恢复会自动重发丢失的轮次吗？","acceptedAnswer":{"@type":"Answer","text":"不会。恢复可以重新打开会话，但不会自动重发丢失的运行中轮次。明确重试前，请检查历史和已产生的影响。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"终端界面","item":"https://omher.app/zh/docs/tui/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
   <body class="docs-page feature-guide">
     <a class="skip-link" href="/zh/docs/tui/#content">Skip to content</a>
