@@ -67,6 +67,12 @@ test("MEDIA lines become an image tile, a video and a file card, never literal t
   await expect(card.getByTestId("media-file-size")).toHaveText("136 B");
   await expect(card.getByTestId("media-open")).toBeVisible();
   await expect(card.getByTestId("media-reveal")).toHaveCount(0); // desktop app only
+  // Open waits for the pointer: hidden until the row is hovered, then shown in its place
+  const acts = card.locator(".media-acts");
+  await page.mouse.move(1, 1);
+  await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
+  await card.hover();
+  await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("1");
   const parts = await Promise.all(
     [card.locator("svg.media-ic"), card.getByTestId("media-file-name"), card.getByTestId("media-file-size"), card.getByTestId("media-open")].map(
       async (l) => (await l.boundingBox())!,
@@ -77,12 +83,13 @@ test("MEDIA lines become an image tile, a video and a file card, never literal t
   for (let i = 1; i < parts.length; i++) expect(parts[i].x).toBeGreaterThan(parts[i - 1].x + parts[i - 1].width - 1);
   for (const b of parts) expect(Math.abs(b.y + b.height / 2 - (cardBox.y + cardBox.height / 2))).toBeLessThanOrEqual(2);
 
-  // the file card asked for name and size only; image and video got their bytes
+  // the file card asked for name and size only; image and video got their bytes, each file once even where two
+  // answers show it (the second tile reuses the first read)
+  await expect(tl.getByTestId("media-image")).toHaveCount(4);
+  await expect.poll(() => tl.getByTestId("media-loading").count()).toBe(0);
   const reads = (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "media.read");
   expect(reads.map((c: any) => [c.params.path, c.params.info === true]).sort()).toEqual([
     ["/w/media/chart-after.png", false],
-    ["/w/media/chart-after.png", false],
-    ["/w/media/chart.png", false],
     ["/w/media/chart.png", false],
     ["/w/media/clip.mp4", false],
     ["/w/media/report.zip", true],
@@ -201,7 +208,9 @@ test("a file the bot sent that could not be read has Retry, which reads it again
   const tl = await openHermes(page);
   await expect(tl.getByTestId("media-file").first()).toBeVisible();
   await mock("mock.mediaFail", { n: 1 });
-  await mock("mock.emit", { events: [{ event: "message", bot: "default", id: "m-retry", text: "The chart again:\nMEDIA:/w/media/chart-after.png" }] });
+  // a file not shown yet (one already read comes from the app's own copy and never reaches the bridge)
+  await mock("mock.mediaNamed", { bot: "default", path: "/w/media/chart-retry.png" });
+  await mock("mock.emit", { events: [{ event: "message", bot: "default", id: "m-retry", text: "The chart again:\nMEDIA:/w/media/chart-retry.png" }] });
   const answer = tl.getByTestId("bubble-bot").filter({ hasText: "The chart again:" });
   await expect(answer.getByTestId("media-error")).toContainText("Couldn't load file");
   await answer.getByTestId("media-retry").click();

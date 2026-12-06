@@ -3485,6 +3485,22 @@ class Media(BridgeCase):
             self.assertNotIn("data_base64", r)
             self.assertNotIn(os.path.realpath(big), [os.path.realpath(p) for p in opened])
 
+    def test_a_file_named_long_ago_is_still_found_past_the_newest_rows(self):
+        """media_named reads the newest rows first; a file named further back is still served, one never named is not."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            prof = Path(d)
+            old, new = prof / "old.png", prof / "new.png"
+            old.write_bytes(b"o")
+            new.write_bytes(b"n")
+            filler = [("main", "user", f"filler {i}") for i in range(30)]
+            self._db(prof, [("main", "assistant", f"MEDIA:{old}"), *filler, ("main", "assistant", f"MEDIA:{new}")])
+            with mock.patch.object(ob, "MEDIA_RECENT", 5):
+                self.assertTrue(ob.media_named(prof, str(new)), "in the newest rows")
+                self.assertTrue(ob.media_named(prof, str(old)), "older than the newest rows")
+                self.assertFalse(ob.media_named(prof, str(prof / "never.png")))
+                self.assertEqual(ob.read_media(prof, str(old))["size"], 1)
+
     def test_state_db_is_opened_read_only(self):
         with tempfile.TemporaryDirectory() as d:
             prof = Path(d)
