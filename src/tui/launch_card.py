@@ -457,11 +457,15 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
         top = ([(*l, Span(" "), *r) for l, r in zip(left, boxed((Span("start here", p.look.label),), (), start,
                                                                  width - half - 1, p), strict=True)]
                if start else left)
+        hidden = _omitted_groups(s, drop) if drop >= 7 else 0
+        more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
         title = (Span("skills", p.look.label),
                  Span(f" {s.omh + s.hermes} installed" if s is not None else f" {LOADING}", p.theme.muted),
-                 *known(s, p))
+                 *known(s, p),
+                 *more)
         right = find_hint(p) if s is not None else ()
-        return [*top, *boxed(title, right, _skills_body(s, width - 6, per_group, drop, p) or [()], width, p)]
+        body = _skills_body(s, width - 6, per_group, drop, p, include_omitted=drop < 7) or [()]
+        return [*top, *boxed(title, right, body, width, p)]
     return build
 
 
@@ -541,11 +545,14 @@ def _compact_card(f: Facts, s: Skills | None, p: Paint, width: int, room: int) -
     return rows[:room]
 
 
-def launch_card(preset: str, f: Facts, p: Paint, width: int, room: int, skills: Skills | None = None) -> list[Line]:
+def launch_card(
+    preset: str, f: Facts, p: Paint, width: int, room: int, skills: Skills | None = None,
+    *, compact_fallback: bool = True,
+) -> list[Line]:
     """The card for launch look `preset`, `width` wide, in the fullest form that fits `room` rows.
 
-    Past every boxed form, compact unboxed discovery lines (and the last session when present);
-    [] when `room <= 0` or nothing can be shown.
+    Past every boxed form, compact unboxed discovery lines (and the last session when present) when
+    `compact_fallback` is true; [] when `room <= 0` or nothing can be shown.
     """
     if room <= 0:
         return []
@@ -557,6 +564,8 @@ def launch_card(preset: str, f: Facts, p: Paint, width: int, room: int, skills: 
         lines = build(per_group, drop)
         if len(lines) <= room:
             return lines
+    if not compact_fallback:
+        return [last_line(f, p, width)] if f.last_id else []
     return _compact_card(f, skills, p, width, room)
 
 

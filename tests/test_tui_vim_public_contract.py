@@ -19,7 +19,7 @@ class PublicVimContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         guide = INSTALLATION.read_text(encoding="utf-8")
         start = guide.index("Vim mode: with Hermes'")
-        end = guide.index("\nShift+Tab cycles three input modes", start)
+        end = guide.index("\nShift+Tab cycles ", start)
         cls.prose = " ".join(guide[start:end].replace("`", "").split())
 
     def test_entire_mode_section_rejects_retired_feature_denials(self) -> None:
