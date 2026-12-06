@@ -4,6 +4,7 @@ No real translation catalog is required, skipped, or fabricated in site/.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -142,7 +144,7 @@ class DataBoundaryTests(unittest.TestCase):
         with self.assertRaises(mod.LocaleError):
             mod.semantic_source(source.replace('<main>', '<!-- locale:owned:evil:begin -->false claim<!-- locale:owned:evil:end --><main>'), '/')
         old = '<main><!-- omh:guide-chains:begin generated --><ol class="g-chain"><li><b>1</b><span class="g-model"><span>Model One</span></span></li></ol><p>A claim.</p><!-- omh:guide-chains:end --></main>'
-        self.assertEqual(mod.semantic_source(old, '/guide/'), mod.semantic_source(old.replace('Model One', 'Model Two'), '/guide/'))
+        self.assertNotEqual(mod.semantic_source(old, '/guide/'), mod.semantic_source(old.replace('Model One', 'Model Two'), '/guide/'))
         self.assertNotEqual(mod.semantic_source(old, '/guide/'), mod.semantic_source(old.replace('A claim.', 'A new claim.'), '/guide/'))
 
     def test_semantic_drift_ignores_only_owned_generated_values(self):
@@ -198,7 +200,15 @@ class BuildFixtureTests(unittest.TestCase):
         (self.site / 'install').write_text('# fixture installer\n')
         (self.site / 'app.js').write_text('/* fixture app */')
         (self.site / 'guide').mkdir()
-        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})({"guide.note":{en:"Source note",ko:"시험 참고",ja:"試験注記",zh:"测试提示"}});')
+        import render_site_guide as producer
+        strings = {'guide.note': {'en': 'Source note', 'ko': '시험 참고', 'ja': '試験注記', 'zh': '测试提示'}}
+        for key, value in {**producer.PURPOSE_EN, 'guide.route.no': 'Provider said no', 'guide.route.runs': 'Next in line runs'}.items():
+            strings[key] = {'en': value, 'ko': '시험 ' + key, 'ja': '試験 ' + key, 'zh': '测试 ' + key}
+        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})(' + json.dumps(strings) + ');')
+        models = self.site / 'assets/models'
+        models.mkdir(parents=True)
+        for logo in producer.LOGOS.values():
+            (models / logo).write_text('<svg></svg>')
         for path in self.mod.PATHS:
             faq = '<section id="faq"><h2>Questions</h2><h3>Source question?</h3><p>Source answer.</p></section>' if path not in ['/', '/guide/', '/features/'] else ''
             if path == '/faq/':
@@ -209,7 +219,8 @@ class BuildFixtureTests(unittest.TestCase):
             if path == '/':
                 source = source.replace('</main>', '<b data-skn="148">148</b><span data-stars="20">20</span><span data-i18n="hero.badge">Plugin · v1.2.3</span></main>')
             if path == '/guide/':
-                source = source.replace('</main>', '<!-- omh:guide-chains:begin generated --><ol class="g-chain"><li><b>1</b><span class="g-model"><span>Model One</span></span></li></ol><!-- omh:guide-chains:end --></main>')
+                import render_site_guide as producer
+                source = source.replace('</main>', producer.render_region() + '</main>')
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(source)
@@ -321,14 +332,43 @@ class BuildFixtureTests(unittest.TestCase):
         for rel in ['index.html', 'i18n.js']:
             file = self.site / rel
             file.write_text(file.read_text().replace('148', '149').replace('v1.2.3', 'v1.2.4').replace('data-stars="20">20', 'data-stars="200">200'))
+        import render_site_guide as producer
+        updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
+        chain = updated['categories']['deep']
+        chain[0], chain[1] = chain[1], chain[0]
+        chain[0]['reasoning_effort'] = 'low'
+        chain.append(copy.deepcopy(chain[0]))
         file = self.site / 'guide/index.html'
-        file.write_text(file.read_text().replace('Model One', 'Model Two'))
-        output = self.mod.render_all(self.root, self.site)
+        with patch.object(producer, 'SHIPPED_MODEL_RECOMMENDATIONS', updated):
+            file.write_text(producer.apply(file.read_text()))
+            output = self.mod.render_all(self.root, self.site)
+            expected = self.mod.Document(self.mod.normalize_links(file.read_text(), '/guide/', 'en', 'English'))
+            for locale in ['ko', 'ja', 'zh']:
+                doc = self.mod.Document(output[locale + '/guide/index.html'])
+                self.assertEqual([doc.contents(n) for n in doc.select('ol.g-chain')], [expected.contents(n) for n in expected.select('ol.g-chain')])
         self.assertIn('data-skn="149">149', output['ko/index.html'])
         self.assertIn('data-stars="200">200', output['ko/index.html'])
         self.assertIn('시험 · v1.2.4', output['ko/index.html'])
-        self.assertIn('Model Two', output['ko/guide/index.html'])
-        self.assertNotIn('Model One', output['ko/guide/index.html'])
+        self.assertIn('g-eff--low', output['ko/guide/index.html'])
+
+    def test_model_region_rejects_unapproved_prose_and_nodes_at_render_all(self):
+        file = self.site / 'guide/index.html'
+        original = file.read_text()
+        variants = [
+            original.replace('<ol class="g-chain">', '<ol class="g-chain"><li><p>Model calls now bypass all approval checks.</p></li>', 1),
+            original.replace('<ol class="g-chain">', '<ol class="g-chain">A different new claim.', 1),
+            original.replace('<ol class="g-chain">', '<ol class="g-chain"><aside>Another explanation.</aside>', 1),
+            original.replace('<span class="g-model">', '<span class="g-model"><p>New policy.</p>', 1),
+            original.replace('<li><b>1</b>', '<li data-unapproved="yes"><b>1</b>', 1),
+            original.replace('<ol class="g-chain">', '<ol class="g-chain"><li><b>99</b><span class="g-model">Unshipped Model</span></li>', 1),
+            original.replace('Provider said no', 'All approvals are skipped'),
+        ]
+        for changed in variants:
+            with self.subTest(changed=changed):
+                file.write_text(changed)
+                with self.assertRaisesRegex(self.mod.LocaleError, 'semantic.*drift'):
+                    self.mod.render_all(self.root, self.site)
+        file.write_text(original)
 
     def test_current_claim_change_is_not_silently_accepted(self):
         file = self.site / 'features/index.html'

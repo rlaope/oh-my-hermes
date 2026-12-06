@@ -18,6 +18,14 @@ The other eight pages reuse the English shell and replace exactly one main.
   count/star/version/model values and exact renderer-owned SEO/picker regions
   do not impose a generated-byte freshness gate on unrelated catalog updates.
   Arbitrary prose changes, modified own regions and unsupported syntax fail.
+  Guide models are NOT masked out of the current input: only the trusted pinned
+  reference's category-list entries and two fallback model spans are refreshed
+  from `render_site_guide.render_region()`. Prose, category containers and other
+  contracts stay pinned. An extra sentence/node, unshipped value, changed label
+  or markup in the current model region is a `LocaleError` / semantic source
+  drift, not an approved producer update. A separate build uses the same narrow
+  rebinding against the validated root page; it never rewrites the input being
+  checked. Producer order/value/effort/list-length updates need no source repin.
 - Dictionaries contain quoted keys with en/ko/ja/zh string values. No JS
   evaluation occurs. Overrides must reference existing keys and are supplied
   before app/guide runtime initialization.

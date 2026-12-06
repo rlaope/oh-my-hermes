@@ -620,6 +620,45 @@ def strip_owned(source, path):
     return clean
 
 
+def model_reference(source, path):
+    """Refresh ONLY trusted reference model slots, never the input under review.
+
+    The pinned blob (or validated root page for a separate build) retains all
+    prose, containers and contracts. Only list entries and the two fallback
+    model spans are rebound to the actual guide producer. Comparing the input
+    without masking it rejects extra prose/nodes even inside a model slot.
+    """
+    if path != '/guide/' or '<!-- omh:guide-chains:begin' not in source:
+        return source
+    import render_site_guide as producer
+
+    def slots(doc):
+        require(doc.source.count('<!-- omh:guide-chains:begin') == 1 and doc.source.count('<!-- omh:guide-chains:end -->') == 1, 'semantic source drift: ambiguous guide model region')
+        begin = doc.source.index('<!-- omh:guide-chains:begin')
+        end = doc.source.index('<!-- omh:guide-chains:end -->')
+        result = {}
+        for node in doc.select('ol.g-chain'):
+            if begin < node.start < end:
+                article = Document(doc.outer(node.parent))
+                category = article.text(article.one('header code'))
+                require(category not in result, 'semantic source drift: duplicate guide category')
+                result[category] = (node, False)
+        for step in ['no', 'go']:
+            node = doc.one('.g-fall__step--' + step + ' .g-model')
+            require(begin < node.start < end, 'semantic source drift: fallback outside guide region')
+            result['fallback-' + step] = (node, True)
+        return result
+
+    reference, approved = Document(source), Document(producer.render_region())
+    old, new = slots(reference), slots(approved)
+    require(old.keys() == new.keys(), 'semantic source drift: guide model slots differ')
+    changes = []
+    for key, (node, outer) in old.items():
+        value = new[key][0]
+        changes.append((node.start, node.end, approved.outer(value)) if outer else (node.inner, node.end_inner, approved.contents(value)))
+    return edits(source, changes)
+
+
 def semantic_source(source, path):
     """Closed generated value exceptions; arbitrary claims are still compared.
 
@@ -627,20 +666,6 @@ def semantic_source(source, path):
     existing producers. Never ignore an entire unmarked main, script or FAQ.
     """
     source = strip_owned(source, path)
-    # The model producer owns list entries, not arbitrary prose in the region.
-    doc = Document(source)
-    generated = []
-    begin = source.find('<!-- omh:guide-chains:begin')
-    end = source.find('<!-- omh:guide-chains:end -->')
-    if begin >= 0 and end > begin:
-        for node in doc.nodes:
-            if not (begin < node.start < end):
-                continue
-            if 'g-chain' in (node.attrs.get('class') or '').split():
-                generated.append((node.inner, node.end_inner, '{models}'))
-            elif 'g-model' in (node.attrs.get('class') or '').split() and not any('g-chain' in (a.attrs.get('class') or '').split() for a in ancestors(node)):
-                generated.append((node.inner, node.end_inner, '{model}'))
-    source = edits(source, generated)
     doc, changes = Document(source), []
     for n in doc.nodes:
         attrs = n.attrs.copy()
@@ -844,7 +869,7 @@ def validate_catalog(root, locale, cache):
                         values['hero.badge'] = re.sub(r'v\d+\.\d+\.\d+', 'v{version}', values['hero.badge'])
                 require(old == new and dictionary_wrapper(original) == dictionary_wrapper(current), f'{locale}{path}: semantic dictionary drift: {name}')
             else:
-                require(semantic_source(original, path) == semantic_source(current, path), f'{locale}{path}: semantic source drift: {name}')
+                require(semantic_source(model_reference(original, path), path) == semantic_source(current, path), f'{locale}{path}: semantic source drift: {name}')
         meta = entry['metadata']
         fields(meta, {'title', 'description', 'breadcrumb_name', 'image_alt', 'jsonld_strings'})
         require(all(isinstance(meta[k], str) and meta[k].strip() for k in ['title', 'description', 'breadcrumb_name', 'image_alt']), f'{locale}{path}: empty metadata')
@@ -1207,7 +1232,7 @@ def render_all(root=ROOT, site=None):
                 result = partial_main(root, locale, path, entry, source)
             else:
                 result = source
-            require(semantic_source(source, path) == semantic_source(checked_file(root, 'site/' + english_rel(path)).read_text(encoding='utf-8'), path), f'{locale}{path}: built English semantic drift')
+            require(semantic_source(source, path) == semantic_source(model_reference(checked_file(root, 'site/' + english_rel(path)).read_text(encoding='utf-8'), path), path), f'{locale}{path}: built English semantic drift')
             result = bake_i18n(result, strings, locale)
             if entry['mode'] == 'existing_i18n':
                 result = apply_patches(result, entry['patches'], count, expected_source=source, reference_source=cache[(catalog['source_commit'], 'site/' + english_rel(path))].decode('utf-8'), page_path=path)
