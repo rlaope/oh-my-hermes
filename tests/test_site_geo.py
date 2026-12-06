@@ -43,29 +43,20 @@ class SiteGeoTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.mod = _geo()
 
-    def test_committed_skill_counts_are_current(self) -> None:
-        names = self.mod.skill_names()
+    def test_renderer_stamps_counts_from_current_skills(self) -> None:
+        # Pages re-renders these surfaces. Do not require committed HTML to
+        # equal today's catalog: that would break every unrelated skill PR.
+        names = self.mod.skill_names() + ['omh-test-added-skill', 'ulw-test-added-engine']
         n = self.mod.public_skill_count(names)
-        self.assertEqual(n, sum(1 for x in names if not (x == "dag-ulw" or x.startswith("ulw-"))))
+        self.assertEqual(n, sum(1 for x in names if not (x == 'dag-ulw' or x.startswith('ulw-'))))
         pages = self.mod.stamp_counts(SITE, names)
+        home = pages['index.html']
+        self.assertIn(f'data-skn="{n}">{n}</b>', home)
+        self.assertIn(f'One front door for {n} skills.', pages['docs/index.html'])
+        self.assertIn('omh-test-added-skill', home)
         for rel, text in pages.items():
-            with self.subTest(page=rel):
-                self.assertEqual((SITE / rel).read_text(encoding="utf-8"), text,
-                                 "run tools/render_site_geo.py --write")
-        home = (SITE / "index.html").read_text(encoding="utf-8")
-        self.assertIn(f'data-skn="{n}"', home)
-        self.assertIn(f"One front door for {n} skills.", (SITE / "docs" / "index.html").read_text(encoding="utf-8"))
-        # No other skill total may be hard-coded next to the word "skills". The
-        # skill guide's per-lane subtotals are generated, so it is checked by
-        # its own total instead.
-        guide = (SITE / "docs" / "skills" / "index.html").read_text(encoding="utf-8")
-        self.assertIn(f"All {n} OMH skills", guide)
-        for path in _pages():
-            if path.relative_to(SITE).as_posix() == "docs/skills/index.html":
-                continue
-            text = path.read_text(encoding="utf-8")
-            for found in re.findall(r"\b(\d{2,3}) (?:OMH )?skills\b", text):
-                with self.subTest(page=path.relative_to(SITE).as_posix(), number=found):
+            for found in re.findall(r'\b(\d{2,3}) (?:OMH )?skills\b', text):
+                with self.subTest(page=rel, number=found):
                     self.assertEqual(int(found), n)
 
     def test_stamp_fails_loudly_when_a_phrase_disappears(self) -> None:
@@ -168,6 +159,21 @@ class SiteGeoTests(unittest.TestCase):
             # Running the build twice must not stack a second block or lastmod.
             self.mod.build(site)
             self.assertEqual((site / "sitemap.xml").read_text(encoding="utf-8").count("<lastmod>"), len(urls))
+
+    def test_full_text_keeps_definitions_in_content_headers(self) -> None:
+        page = self.mod._Page()
+        page.feed(
+            '<header><nav>Site navigation</nav></header>'
+            '<main><header><h1>Desktop app</h1><p>omher is a desktop app for Hermes Agent.</p></header>'
+            '<section><p>Readable body <span aria-hidden="true">Hidden decoration</span> still readable.</p>'
+            '<button>Copy noise</button></section></main><footer>Site footer</footer>'
+        )
+        text = page.text()
+        self.assertIn('Desktop app', text)
+        self.assertIn('omher is a desktop app for Hermes Agent.', text)
+        self.assertIn('still readable.', text)
+        for noise in ('Site navigation', 'Hidden decoration', 'Copy noise', 'Site footer'):
+            self.assertNotIn(noise, text)
 
     def test_pages_workflow_runs_both_steps_in_order(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")

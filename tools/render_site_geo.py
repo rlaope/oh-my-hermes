@@ -166,7 +166,12 @@ class _Page(HTMLParser):
             if tag == "br":
                 self._emit("\n")
             return
-        dropped = tag in self.DROP or values.get("aria-hidden") == "true"
+        # A docs hero is commonly a <header> inside <main>; it contains
+        # the page's definition, not site chrome. Keep it for answer engines.
+        dropped = (
+            (tag in self.DROP and not (tag == "header" and self._in_main))
+            or values.get("aria-hidden") == "true"
+        )
         self._stack.append((tag, dropped))
         if dropped:
             self._drop += 1
