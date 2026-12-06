@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Retained knowledge skills for Hermes Agent | Oh My Hermes</title>
+    <meta name="description" content="4 OMH skills for Hermes Agent that keep what a project learned: reviewed memory entries, rejected alternatives, and a wiki, with checks for stale entries.">
+    <link rel="canonical" href="https://omher.app/docs/skills/retained-knowledge/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Retained knowledge skills for Hermes Agent">
+    <meta property="og:description" content="4 OMH skills for Hermes Agent that keep what a project learned: reviewed memory entries, rejected alternatives, and a wiki, with checks for stale entries.">
+    <meta property="og:url" content="https://omher.app/docs/skills/retained-knowledge/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Retained knowledge skills for Hermes Agent">
+    <meta name="twitter:description" content="4 OMH skills for Hermes Agent that keep what a project learned: reviewed memory entries, rejected alternatives, and a wiki, with checks for stale entries.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../../styles.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://omher.app/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Docs",
+            "item": "https://omher.app/docs/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Skills",
+            "item": "https://omher.app/docs/skills/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 4,
+            "name": "Retained knowledge",
+            "item": "https://omher.app/docs/skills/retained-knowledge/"
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body class="docs-page skills-page">
+    <!-- generated: uv run python tools/render_site_skills.py --write; source: skills/*/SKILL.md -->
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/docs/skills/">Skills</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Page sections">
+        <a href="#start">Overview</a>
+        <a href="#lane-memory">Skills in this lane</a>
+        <a href="#other-lanes">Other lanes</a>
+        <a href="/docs/skills/">Full skill guide</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">Skill lane</p>
+          <h1>Retained knowledge skills for Hermes Agent</h1>
+          <p>
+            In Oh My Hermes (OMH), the Retained knowledge lane holds 4 skills for Hermes Agent that keep what a project learned: reviewed memory entries, rejected alternatives, and a wiki, with checks for stale entries.
+            Each card below is generated from the skill's own SKILL.md: what
+            it is for, when it fits, and what has to be true before it calls the work done. You do not
+            run these by hand: ask Hermes in your own words, or name the skill, and Hermes loads the
+            right one.
+          </p>
+        </header>
+
+        <section class="docs-section skill-lane" id="lane-memory" data-lane-group="memory">
+          <p class="eyebrow">4 skills</p>
+          <h2>Skills in the Retained knowledge lane</h2>
+          <details class="skill-card" id="omh-decision-recall" data-lane="memory" data-search="omh-decision-recall previously rejected options to revisit recall scoped reviewed rejected decisions without elevating them to approved memory. decision-recall rejected decision recall rejected decisions why was this rejected previously rejected alternative 거절된 결정"><summary><span class="skill-card__name">omh-decision-recall</span><span class="skill-card__hook">Previously rejected options to revisit</span></summary><div class="skill-card__body"><p class="skill-card__lead">Recall scoped reviewed rejected decisions without elevating them to approved memory.</p><h4>Why it exists</h4><p><code>decision-recall</code> exists so Hermes users can ask for this workflow in chat and get a structured, checkable answer instead of an improvised one.</p><h4>Use it when</h4><p>Use for scoped reviewed rejected-decision context; it is not approved memory or execution evidence.</p><h4>Done when</h4><ul><li>The query and scope are explicit, and any tags, stale policy, or match limit that were set are stated.</li><li>Only reviewed rejected candidates are returned; expired candidates stay excluded.</li><li>Recall output is not presented as approved memory, source freshness, or execution evidence.</li></ul><p class="skill-card__say"><span>Say</span><code>decision-recall</code><code>rejected decision recall</code><code>rejected decisions</code><code>why was this rejected</code><code>previously rejected alternative</code><code>거절된 결정</code></p><p class="skill-card__source"><a href="https://github.com/rlaope/oh-my-hermes/blob/main/skills/omh-decision-recall/SKILL.md">Read the full SKILL.md</a></p></div></details>
+          <details class="skill-card" id="omh-memory-new" data-lane="memory" data-search="omh-memory-new project fact to remember across future sessions capture one bounded durable project or product memory candidate through explicit remember, refuse, or defer review; for existing hermes memory use omh-memory-sync, and for a past decision use omh_memory recall or `omh-decision-recall`. memory-new new memory project memory product memory remember this project remember this product"><summary><span class="skill-card__name">omh-memory-new</span><span class="skill-card__hook">Project fact to remember across future sessions</span></summary><div class="skill-card__body"><p class="skill-card__lead">Capture one bounded durable project or product memory candidate through explicit remember, refuse, or defer review; for existing Hermes memory use omh-memory-sync, and for a past decision use omh_memory recall or <a class="skill-ref" href="#omh-decision-recall"><code>omh-decision-recall</code></a>.</p><h4>Why it exists</h4><p><code>memory-new</code> exists so Hermes users can ask for this workflow in chat and get a structured, checkable answer instead of an improvised one.</p><h4>Use it when</h4><p>The user wants to assess one new project, product, or context fact for OMH-local memory. Capture a clear durable fact directly, or refuse or defer it.</p><h4>Example</h4><div class="skill-example"><p class="skill-example__prompt">memory-new remember this bounded product decision as one durable OMH memory.</p><p class="skill-example__result">Produce <code>prepare_memory_new</code> with required context, wrapper actions, and not-evidence boundaries.</p></div><h4>Not for</h4><ul><li>The request is already handled by a narrower explicit skill with stronger evidence.</li><li>The user asks OMH to secretly run external platforms, connectors, schedulers, file exports, or runtime agents.</li><li>The only safe answer is to ask for missing authority, credentials, target, or observed evidence first.</li></ul><p class="skill-card__say"><span>Say</span><code>memory-new</code><code>new memory</code><code>project memory</code><code>product memory</code><code>remember this project</code><code>remember this product</code></p><p class="skill-card__source"><a href="https://github.com/rlaope/oh-my-hermes/blob/main/skills/omh-memory-new/SKILL.md">Read the full SKILL.md</a></p></div></details>
+          <details class="skill-card" id="omh-memory-sync" data-lane="memory" data-search="omh-memory-sync outdated or wrong hermes memory entries english-canonical hermes memory-review guidance: inspect user.md and memory.md claims and prepare a native write diff without invoking, applying, or observing a native write; for a new fact use `omh-memory-new`, and for a past decision use omh_memory recall or `omh-decision-recall`. memory-sync memory curation memory review memory inspect memory check memory update"><summary><span class="skill-card__name">omh-memory-sync</span><span class="skill-card__hook">Outdated or wrong Hermes memory entries</span></summary><div class="skill-card__body"><p class="skill-card__lead">English-canonical Hermes memory-review guidance: inspect USER.md and MEMORY.md claims and prepare a native write diff without invoking, applying, or observing a native write; for a new fact use <a class="skill-ref" href="#omh-memory-new"><code>omh-memory-new</code></a>, and for a past decision use omh_memory recall or <a class="skill-ref" href="#omh-decision-recall"><code>omh-decision-recall</code></a>.</p><h4>Why it exists</h4><p><code>memory-sync</code> exists because Hermes' memory files are small, capped, and written by more than one hand -- the model, Hermes' own background review, and the person -- so a stale or wrong entry rides in every prompt until someone checks it: this review walks the entries with the person one claim at a time, prepares one diff they approve, and reports only the write Hermes itself returns.</p><h4>Use it when</h4><p>Existing Hermes USER.md, MEMORY.md, or accumulated skill memories need an English-canonical, claim-by-claim review. It prepares native write guidance only; no OMH surface invokes, applies, or observes a native write — a user-approved diff is applied by Hermes's own native memory tool. Do not use for new project or product candidates.</p><h4>Example</h4><div class="skill-example"><p class="skill-example__prompt">memory-sync inspect stale MEMORY.md claims, prepare a native write diff, and ask which claims to keep, revise, or archive.</p><p class="skill-example__result">Produce <code>prepare_memory_sync</code> with required context, wrapper actions, and not-evidence boundaries.</p></div><h4>Not for</h4><ul><li>The user states a new fact to remember; capture it with <a class="skill-ref" href="#omh-memory-new"><code>omh-memory-new</code></a>.</li><li>The user asks what was decided before; recall it with the omh_memory tool's recall action.</li><li>The user asks what was rejected before; use <a class="skill-ref" href="#omh-decision-recall"><code>omh-decision-recall</code></a>.</li></ul><p class="skill-card__say"><span>Say</span><code>memory-sync</code><code>memory curation</code><code>memory review</code><code>memory inspect</code><code>memory check</code><code>memory update</code></p><p class="skill-card__source"><a href="https://github.com/rlaope/oh-my-hermes/blob/main/skills/omh-memory-sync/SKILL.md">Read the full SKILL.md</a></p></div></details>
+          <details class="skill-card" id="omh-wiki" data-lane="memory" data-search="omh-wiki scattered knowledge needing a wiki wiki construction blueprints and retained knowledge capture with destination-aware external knowledge connection guidance. wiki project wiki write a handover guide build a wiki start a wiki organize my notes"><summary><span class="skill-card__name">omh-wiki</span><span class="skill-card__hook">Scattered knowledge needing a wiki</span></summary><div class="skill-card__body"><p class="skill-card__lead">Wiki construction blueprints and retained knowledge capture with destination-aware external knowledge connection guidance.</p><h4>Why it exists</h4><p><code>wiki</code> exists because a wiki fails by its audience and its upkeep, not its folder names: it sizes the structure to who reads and who maintains it, and names what would break the chosen model before any page is written.</p><h4>Use it when</h4><p>Use to design a wiki someone can start today - model, skeleton, conventions, seed pages, and maintenance sized to a personal, small-group, team, or organization audience - and to capture durable knowledge into markdown vaults, Obsidian, Notion, Google Drive/Docs, databases, or local folders.</p><h4>Example</h4><div class="skill-example"><p class="skill-example__prompt">wiki: six of us keep re-answering the same questions in chat; help me stand up a wiki in Notion.</p><p class="skill-example__result">Ask who reads and maintains it and what knowledge repeats, then propose one model with its breaking conditions, a skeleton, and seed pages, without claiming the store was created.</p></div><h4>Not for</h4><ul><li>The request is casual chat, a status-only acknowledgement, or another workflow has stronger routing evidence.</li><li>The user needs implementation, review, CI, merge, or external publishing evidence that has not been delegated or observed.</li><li>The user wants the agent to ingest sources into, query, or lint an interlinked markdown knowledge base it maintains itself in the Karpathy LLM Wiki pattern; load Hermes' <code>llm-wiki</code> skill instead of this one when it is installed (bundled through Hermes v0.22.5 and the floor v2026.9.7, optional from v0.22.6; hermes skills browse --source official finds it); when it is not installed, say so and offer to install it rather than imitating it.</li></ul><h4>Done when</h4><ul><li>Audience scale, destination, knowledge types, and maintenance owner are recorded or named as missing.</li><li>The proposed model carries its rationale, breaking conditions, and one alternative.</li><li>Skeleton, entry points, conventions, maintenance, and seed pages are concrete enough to start today.</li></ul><p class="skill-card__say"><span>Say</span><code>wiki</code><code>project wiki</code><code>write a handover guide</code><code>build a wiki</code><code>start a wiki</code><code>organize my notes</code></p><p class="skill-card__source"><a href="https://github.com/rlaope/oh-my-hermes/blob/main/skills/omh-wiki/SKILL.md">Read the full SKILL.md</a></p></div></details>
+        </section>
+
+        <section class="docs-section" id="other-lanes">
+          <h2>Other skill lanes</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/docs/skills/intent-to-plan/"><span>10 skills</span><h3>Intent to plan</h3><p>Skills that clarify a request, plan the work, and settle technical and product decisions before anything is built.</p></a>
+            <a class="reference-link" href="/docs/skills/coding-handoff/"><span>30 skills</span><h3>Coding handoff</h3><p>Skills that prepare coding work for an owner such as Codex or Claude Code and cover debugging, review, CI, release, and merge evidence.</p></a>
+            <a class="reference-link" href="/docs/skills/research-and-company-ops/"><span>37 skills</span><h3>Research and company ops</h3><p>Skills that research markets, papers, and data, and run company work such as decisions, meetings, support, sales, finance, and hiring.</p></a>
+            <a class="reference-link" href="/docs/skills/materials-and-visuals/"><span>16 skills</span><h3>Materials and visual summaries</h3><p>Skills that produce and check deliverables: web and app UI, design direction, accessibility, visual QA, decks, reports, images, and video.</p></a>
+            <a class="reference-link" href="/docs/skills/automation-and-status/"><span>51 skills</span><h3>Automation and status</h3><p>Skills that set up and watch Hermes and the work around it: schedules, connectors, gateways, terminals, agent sessions, incidents, run health, and skill upkeep.</p></a>
+            <a class="reference-link" href="/docs/skills/"><span>148 skills</span><h3>Full skill guide</h3><p>Every lane on one page, with search and lane filters.</p></a>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>Generated from each skill's SKILL.md on main. The skill text is the source of truth.</span><span><a href="/docs/skills/">Back to the skill guide</a></span></footer>
+
+    <script>
+      (() => {
+        const openFromHash = () => {
+          const card = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+          if (!card || !card.classList.contains("skill-card")) return;
+          card.open = true;
+          card.scrollIntoView({ block: "start", behavior: "instant" });
+        };
+        window.addEventListener("hashchange", openFromHash);
+        window.addEventListener("load", openFromHash);
+      })();
+    </script>
+  </body>
+</html>

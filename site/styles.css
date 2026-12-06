@@ -2714,3 +2714,24 @@ a.reference-link:hover,
     grid-row: 2;
   }
 }
+
+/* Category hubs: skill lane links */
+.skill-lane-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: baseline;
+  padding: 14px 0 0;
+  font-size: 13px;
+}
+
+.skill-lane-pages > span {
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.skill-lane-pages a {
+  color: var(--accent);
+}
