@@ -16,6 +16,17 @@ All notable changes will be documented here.
   unlisted name such as `gemma3:27b` stays unknown. Written-out local spellings of this model (the Ollama tags listed
   on 2026-12-06, MLX `-4bit`, GGUF quants and file names, `-fp8`) reach its contract and calibration with no suffix
   guessing, and they never borrow the QwenCloud price: a local run shows only the cost Hermes recorded.
+- **omher: a streamed answer no longer shows twice after the chat is read again.** When Hermes streamed an answer, the
+  app kept the streamed words as a local bubble at the end of the turn. The next read of the chat (a reconnect, a
+  gateway restart notice, a thread switch) brought the saved row under its own id, and the local copy stayed next to
+  it, so the same answer drew as two bubbles until the person sent another message. The local copy now goes as soon as
+  the history has a saved answer with the same words; an answer Hermes has not saved yet still stays.
+
+- **TUI: delete a session blocked by a lost turn without opening it.** If `/sessions` cannot delete the
+  highlighted session because a lost turn holds its queue, a third Ctrl+D confirms discarding that turn
+  and the queued inputs counted on the row. Ordinary deletion still takes two presses, any other key (Esc and
+  Enter included) only takes the offer back, and the current session cannot be deleted from the picker.
+  (#3411 by @TyphooN-)
 
 - **github-event-ops: read back a push or PR claim before repeating it.** `toolkit/scripts/verify_landed.py REPO
   BRANCH [--claimed-sha] [--pr] [--pr-repo] [--base]` compares the local head, the fetched remote head, worktree

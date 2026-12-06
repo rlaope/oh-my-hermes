@@ -1485,9 +1485,11 @@ wake pipe on real Windows pipes.
   headings with a match stay), Up/Down or PageUp/PageDown to move from
   session to session, Enter to switch, Esc to close. Ctrl+R renames the
   highlighted session (the search box becomes its title: Enter renames, Esc
-  cancels) and Ctrl+D deletes it once a second Ctrl+D confirms; the session
-  you are in is not deleted from there. Hermes' own terminal entry renames
-  only a session it has open, so there a stored session's rename may be
+  cancels) and Ctrl+D deletes it once a second Ctrl+D confirms. If the row
+  offers to discard a lost turn, a third Ctrl+D discards it and any queued
+  inputs counted on the row, then deletes the session without switching to it.
+  The session you are in is not deleted from there. Hermes' own terminal
+  entry renames only a session it has open, so there a stored session's rename may be
   refused, and the row says Hermes' reason. The `/` menu offers `/resume` under its
   own name once what you type starts it: `/res` and `/resu` complete to
   `/resume`.
@@ -1547,7 +1549,7 @@ Esc closes it):
 | Space | On a clarify question that takes several choices, ticks or unticks the highlighted one; Enter sends the ticked ones, or the highlighted one when none is ticked, and a digit ticks its choice |
 | Esc, Ctrl+C | On a question Hermes asked, decline it (an approval is denied and the running turn stops); Ctrl+C first clears an answer being typed |
 | ↑ / ↓, PageUp / PageDown, Enter, Esc | In the `/sessions`, `/rewind` or `/model` list, move, take the highlighted row (switch to that session, put that prompt in the composer to send again, or switch this session to that model), or close it; typing filters the list |
-| Ctrl+R, Ctrl+D | In the `/sessions` list, rename or delete the highlighted session: Ctrl+R makes the search box (the list's last row on a short terminal) its title (Enter renames it, Esc cancels, an empty title is refused); Ctrl+D asks on the row and a second Ctrl+D deletes it, any other key keeps it; the session you are in is not deleted, and what Hermes refuses is said on the row |
+| Ctrl+R, Ctrl+D | In `/sessions`, Ctrl+R edits the highlighted title (Enter renames, Esc cancels). Ctrl+D asks on the row and a second Ctrl+D confirms deletion. If the row then offers to discard a lost turn, a third Ctrl+D discards it and any queued inputs counted on the row, then deletes the session without switching to it. Another picker key cancels a confirmation. Hermes' refusals appear on the row. The current session is not deleted. |
 | ↑ / ↓, Enter, Esc, ←, q, Ctrl+C | In the agent list, move, show the highlighted agent's session on the main screen (its log where Hermes cannot show it; on main, back to main's session), or go back; any other key does nothing there |
 | x, s | In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send (Esc cancels) |
 | ↑ / ↓ or a click, Enter, Esc | In the `/theme` picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, keep it, or put the one in use back; `/theme <look>` keeps one at once |
@@ -1927,8 +1929,12 @@ numbers, and are edited with the Up key). A cancel that arrives just as Hermes
 starts that input stops it. Discarding does not replay the lost turn, but it can
 let the remaining queued inputs run. New prompts stay in your draft while the
 queue is paused. Retry a blocked `/model` switch after settling the lost turn.
-To delete the session, clear its pending inputs, switch away, then use Ctrl+D
-twice on its row in `/sessions`.
+If you only want to delete the session, start in `/sessions` instead. Press
+Ctrl+D twice, then press it a third time if the row offers to discard the lost
+turn. If inputs are queued behind it, the row tells you how many will also be
+discarded. This confirmation covers only the inputs the row counted; if Hermes
+cannot confirm the cleanup or the queue changes, the session is kept. If the row
+points to `/queue` instead, use that command to inspect the pending work.
 
 Slash commands the OMH TUI runs itself: `/help` (which also lists, in Hermes'
 words, any skill whose name a built-in command takes, such as Hermes' own
