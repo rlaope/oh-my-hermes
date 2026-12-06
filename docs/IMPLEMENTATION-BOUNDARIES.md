@@ -141,6 +141,11 @@ check-then-use window remains under the per-user temp root.
   anything on the forge. Config, output and exit codes are in their
   `README.md`; `tests/test_pr_watch_toolkit.py` runs both on fixture payloads,
   hostile ones included, and the monitor against a fake `gh`.
+  `verify_landed.py` ships beside them the same way and is run by hand after a
+  push or PR claim: local read-only git argv (fsmonitor off, no remote named,
+  pinned in INVARIANT 3's `GIT_ARGV_ALLOWLIST`) and, with `--pr`, one fixed
+  `gh pr view` argv pinned in `GH_INVOCATION_EXCEPTIONS`; it is in INVARIANT 1's
+  `PROCESS_SPAWN_ALLOWLIST` and writes nothing (`tests/test_verify_landed.py`).
 - **Monitor-recipe scripts**: `src/skills/monitor_watch_toolkit/scripts/api_watch.py`,
   `google_watch.py` and `vault_watch.py` ship as inert package data under
   `automation-blueprint`'s `toolkit/monitors/`, the same class of scoped
@@ -354,9 +359,11 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
 - The `github-event-ops` toolkit scripts `toolkit/scripts/pr_watch.py` (a
   Hermes cron monitor script: one read-only `gh pr view` per tick) and
   `pr_event_guard.py` (a Hermes webhook filter: payload on stdin, no network or
-  process): package data the person's Hermes runs. OMH never imports or runs
-  them. `pr_watch.py` is in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST` and its argv
-  in INVARIANT 3's `GH_INVOCATION_EXCEPTIONS`.
+  process), plus `verify_landed.py` (a landed-claim read-back the person runs by
+  hand: local read-only git and one optional `gh pr view`): package data the
+  person's Hermes runs. OMH never imports or runs them. `pr_watch.py` and
+  `verify_landed.py` are in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST` and their
+  `gh` argv in INVARIANT 3's `GH_INVOCATION_EXCEPTIONS`.
 - The `automation-blueprint` toolkit scripts `toolkit/monitors/scripts/api_watch.py`
   (Notion, Linear, Jira and Sentry reads to each platform's fixed host, the
   credential from one environment name), `google_watch.py` (Hermes'

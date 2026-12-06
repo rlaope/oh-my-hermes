@@ -1,6 +1,6 @@
-# PR watch monitor and webhook event guard
+# PR watch, event guard, and landed-claim verification
 
-Two scripts that bound a bot working on GitHub pull requests. Both are
+Three scripts that bound a bot working on GitHub pull requests. They are
 executable **companion data**, not OMH commands: catalog, install, update,
 routing and doctor only materialize or read their bytes, and OMH core never
 imports or runs them. The person's Hermes runs them, from a copy the person
@@ -15,6 +15,7 @@ and deterministic: the same input and state give the same output bytes.
 |---|---|---|---|
 | `scripts/pr_watch.py` | `hermes cron create --monitor-script` | one `gh pr view` per tick | the PR's own state file |
 | `scripts/pr_event_guard.py` | `hermes webhook subscribe --script` | the payload on stdin | its own window file |
+| `scripts/verify_landed.py` | manual read-back after push/PR claims | local git and optionally one `gh pr view` | none |
 
 `<skill_dir>/toolkit/` is this directory as the skill installed it; in a
 checkout it is `src/skills/pr_watch_toolkit/`. `<profile>` is the Hermes home
@@ -150,6 +151,31 @@ to 24 over a two-hour watch when `gh` is signed out; `gh auth status` names the
 fix), and Hermes keeps the last output's hash, so a failed read never wakes the
 agent as a change.
 
+## Landed-claim read-back: `scripts/verify_landed.py`
+
+Read back a push or PR claim before reporting it:
+
+```sh
+python3 scripts/verify_landed.py /path/to/checkout my-branch \
+  --claimed-sha "$(git rev-parse HEAD)" --pr 42
+```
+
+The remote head is the already-fetched `origin/<branch>` tracking ref, so run
+`git fetch` first. On a fork checkout pass `--pr-repo OWNER/NAME` for the
+repository that holds the PR; the default is `origin`. A merged PR whose head
+branch was deleted afterwards still verifies when the local head is the PR's
+head.
+
+The JSON report records the local and remote heads, worktree cleanliness, PR
+state and head, mismatches, and evidence that could not be read. Exit `0` means
+verified, `1` means a claim mismatch, and `2` means the available evidence was
+insufficient (`not_checked`). A merged PR followed by unpushed or later work
+sets `follow_up_needed: true`. Exit `3` is a usage or read error, including
+`git` missing or timing out. The checker performs no writes, runs git with
+repository fsmonitor hooks off, and makes no network call beyond the optional
+read-only `gh pr view`. The digest covers the facts only; it shows the saved
+facts were not edited, not that the verdict is right.
+
 ## Event guard: `scripts/pr_event_guard.py`
 
 A webhook route's filter. Hermes passes the route payload as JSON on stdin;
@@ -230,8 +256,8 @@ moved back does not reopen it: a time from the future counts as now.
 
 ## Platforms
 
-Both scripts use only `pathlib`, `json`, `os.replace` and, for the monitor,
-`subprocess` with a list argv, so nothing in them is POSIX-only; state files
+The scripts use only `pathlib`, `json`, `os.replace` and, for the monitor and
+`verify_landed.py`, `subprocess` with a list argv, so nothing in them is POSIX-only; state files
 are created with mode 600 where the platform has mode bits. They are tested on
 macOS and Linux; on Windows they are tested in-process and as child processes,
 except the monitor's real `gh` spawn.

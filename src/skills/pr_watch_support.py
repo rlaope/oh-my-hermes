@@ -1,6 +1,6 @@
-"""Closed, inert support-template export for the PR watch monitor and event guard.
+"""Closed, inert support-template export for the PR watch monitor, event guard and landed-claim read-back.
 
-The two scripts are companion data under `github-event-ops`' `toolkit/`:
+The scripts are companion data under `github-event-ops`' `toolkit/`:
 install and update only materialize their bytes, and the PR-watch recipe copies
 them into `<profile>/scripts/` for a Hermes cron monitor job and a webhook
 route filter to run. OMH never imports or runs them.
@@ -15,6 +15,7 @@ TOOLKIT_RESOURCES = (
     "README.md",
     "scripts/pr_watch.py",
     "scripts/pr_event_guard.py",
+    "scripts/verify_landed.py",
     "examples/pr-watch.json",
     "examples/pr-event-guard.json",
 )
