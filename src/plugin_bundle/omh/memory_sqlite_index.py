@@ -4,11 +4,13 @@ JSON files under ``<omh_home>/memory/records/`` and ``reviews/`` remain the
 100% canonical source of truth. ``<omh_home>/memory/index.sqlite`` is strictly
 a derived, self-healing cache:
 
-- Warm turns scan only directory metadata (``os.scandir`` ``mtime_ns`` +
-  ``size``) and read unchanged records/reviews from SQLite in a single query,
-  avoiding O(N) per-file opens and ``json.loads`` on every turn.
+- Warm turns scan only directory metadata (``os.scandir`` ``mtime_ns``,
+  ``size``, ``ino``, ``ctime_ns``) and read unchanged records/reviews from
+  SQLite in a single query, avoiding O(N) per-file opens and ``json.loads`` on
+  every turn.
 - If ``index.sqlite`` is deleted, locked, read-only, symlinked, or corrupted,
   OMH recovers or falls back cleanly to direct JSON reads with zero data loss.
+  Lock contention / transient ``OperationalError`` never unlinks an active DB.
 - FTS5 indexing stores both ASCII (raw + stemmed) and CJK bigrams so Korean,
   Japanese, and Chinese queries work accurately. If this Python's SQLite build
   lacks FTS5, the index degrades gracefully without failing.
@@ -25,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -50,7 +53,7 @@ from .memory_store_io import _is_link_stat, guard_store_write
 from .sqlite_readonly import connect_readonly
 
 SQLITE_INDEX_FILENAME = "index.sqlite"
-SQLITE_INDEX_SCHEMA_VERSION = "omh_memory_sqlite_index/v1"
+SQLITE_INDEX_SCHEMA_VERSION = "omh_memory_sqlite_index/v2"
 SQLITE_BUSY_TIMEOUT_MS = 500
 EMBEDDING_URL_ENV = "OMH_MEMORY_EMBEDDING_URL"
 EMBEDDING_MODEL_ENV = "OMH_MEMORY_EMBEDDING_MODEL"
@@ -58,12 +61,38 @@ EMBEDDING_API_KEY_ENV = "OMH_MEMORY_EMBEDDING_API_KEY"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_TIMEOUT_SECONDS = 1.5
 MAX_EMBEDDING_TIMEOUT_SECONDS = 1.5
+DEFAULT_LIVE_MAX_UNCACHED_EMBEDS = 16
+DEFAULT_LIVE_EMBED_TIME_BUDGET_S = 2.0
 DEFAULT_SEMANTIC_THRESHOLD = 0.55
 DEFAULT_HYBRID_RRF_K = 60
 
 EmbedFn = Callable[[str], Sequence[float] | None]
 
 _SIDECAR_SUFFIXES = ("", "-wal", "-shm")
+_CORRUPTION_MARKERS = (
+    "not a database",
+    "malformed",
+    "corrupt",
+    "file is encrypted",
+)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP 3xx redirects so configured embedding endpoints cannot bounce elsewhere."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"embedding redirect refused ({code})",
+            headers,
+            fp,
+        )
+
+
+def _open_embedding_request(request: urllib.request.Request, *, timeout: float):
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    return opener.open(request, timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -155,8 +184,8 @@ def fetch_embedding(
     """Request one embedding vector via stdlib ``urllib.request``.
 
     Strictly opt-in: returns ``None`` with zero network activity unless ``url``
-    or ``OMH_MEMORY_EMBEDDING_URL`` is explicitly configured. Failures and
-    timeouts are non-fatal and return ``None``.
+    or ``OMH_MEMORY_EMBEDDING_URL`` is explicitly configured. Refuses HTTP 3xx
+    redirects and treats all network/protocol failures as non-fatal ``None``.
     """
     endpoint = str(url if url is not None else os.environ.get(EMBEDDING_URL_ENV, "")).strip()
     if not endpoint:
@@ -178,10 +207,17 @@ def fetch_embedding(
         headers["Authorization"] = f"Bearer {resolved_key}"
     request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=bounded_timeout) as response:
+        with _open_embedding_request(request, timeout=bounded_timeout) as response:
             raw = response.read(2 * 1024 * 1024)
         payload = json.loads(raw.decode("utf-8"))
-    except (OSError, TimeoutError, urllib.error.URLError, UnicodeDecodeError, ValueError):
+    except (
+        OSError,
+        TimeoutError,
+        http.client.HTTPException,
+        urllib.error.URLError,
+        UnicodeDecodeError,
+        ValueError,
+    ):
         return None
     return _extract_embedding_vector(payload)
 
@@ -304,16 +340,23 @@ def _is_json_filename(name: str) -> bool:
     return name.lower().endswith(".json") if os.name == "nt" else name.endswith(".json")
 
 
+def _read_json_file(path: Path) -> tuple[str, Any]:
+    """Read and parse one canonical JSON file from disk (seamed for deterministic cache-hit tests)."""
+    raw_text = path.read_text(encoding="utf-8")
+    return raw_text, json.loads(raw_text)
+
+
 def _scan_json_dir_metadata(
     directory: Path,
-) -> tuple[list[tuple[str, int, int]], list[str], bool]:
+) -> tuple[list[tuple[str, int, int, int, int]], list[str], bool]:
     """Scan ``directory`` with ``os.scandir`` for regular ``*.json`` files only.
 
     Returns ``(entries, unreadable_names, directory_missing)`` where ``entries``
-    are sorted ``(filename, mtime_ns, size)`` tuples matching ``hermes_memory``.
-    Raises ``OSError`` when the directory exists but cannot be listed.
+    are sorted ``(filename, mtime_ns, size, ino, ctime_ns)`` tuples matching
+    ``hermes_memory``. Raises ``OSError`` when the directory exists but cannot
+    be listed.
     """
-    entries: list[tuple[str, int, int]] = []
+    entries: list[tuple[str, int, int, int, int]] = []
     unreadable: list[str] = []
     try:
         with os.scandir(directory) as iterator:
@@ -327,7 +370,15 @@ def _scan_json_dir_metadata(
                 except OSError:
                     unreadable.append(entry.name)
                     continue
-                entries.append((entry.name, int(info.st_mtime_ns), int(info.st_size)))
+                entries.append(
+                    (
+                        entry.name,
+                        int(info.st_mtime_ns),
+                        int(info.st_size),
+                        int(info.st_ino),
+                        int(info.st_ctime_ns),
+                    )
+                )
     except FileNotFoundError:
         return [], [], True
     key = _name_sort_key()
@@ -362,6 +413,21 @@ def _is_safe_directory(path: Path) -> bool:
     return not _is_link_stat(info) and stat.S_ISDIR(info.st_mode)
 
 
+def _guard_sidecars_strict(db_path: Path) -> None:
+    """Verify the store root chain and every SQLite sidecar path; raises ``OSError`` on links."""
+    guard_store_write(db_path)
+    for sidecar in _sidecar_paths(db_path):
+        guard_store_write(sidecar)
+
+
+def _sidecars_safe_for_read(memory_dir: Path, db_path: Path) -> bool:
+    if not _is_safe_directory(memory_dir):
+        return False
+    if not db_path.is_file():
+        return False
+    return all(_is_safe_regular_or_absent(sidecar) for sidecar in _sidecar_paths(db_path))
+
+
 def _dir_writable_without_chmod(directory: Path, db_path: Path) -> bool:
     """Check writeability without mutating permissions on intentionally read-only directories."""
     if not _is_safe_directory(directory):
@@ -384,8 +450,20 @@ def _chmod_private_file(path: Path) -> None:
         pass
 
 
+def _is_corruption_error(exc: sqlite3.Error) -> bool:
+    """True only for genuine SQLite file corruption, never for lock contention or readonly errors."""
+    message = str(exc).lower()
+    if any(marker in message for marker in _CORRUPTION_MARKERS):
+        return True
+    if isinstance(exc, sqlite3.OperationalError):
+        return False
+    return isinstance(exc, sqlite3.DatabaseError)
+
+
 def _unlink_corrupt_sidecars(db_path: Path) -> bool:
     """Safely remove a corrupt SQLite file and its WAL/SHM sidecars if regular files."""
+    if not all(_is_safe_regular_or_absent(sidecar) for sidecar in _sidecar_paths(db_path)):
+        return False
     removed_any = False
     for sidecar in _sidecar_paths(db_path):
         try:
@@ -404,6 +482,36 @@ def _unlink_corrupt_sidecars(db_path: Path) -> bool:
     return removed_any
 
 
+def _open_readonly_safe(memory_dir: Path, db_path: Path) -> sqlite3.Connection | None:
+    """Open ``db_path`` read-only after guarding ``memory_dir`` and all WAL/SHM sidecars.
+
+    Falls back to ``immutable=True`` when the directory is read-only and no WAL
+    file is pending, so SQLite never tries to create ``-shm`` in a read-only dir.
+    """
+    if not _sidecars_safe_for_read(memory_dir, db_path):
+        return None
+    wal_path = db_path.with_name(f"{db_path.name}-wal")
+    readonly_dir = not os.access(memory_dir, os.W_OK | os.X_OK)
+    if readonly_dir:
+        if wal_path.exists():
+            return None
+        try:
+            return connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0, immutable=True)
+        except sqlite3.Error:
+            return None
+    try:
+        return connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0)
+    except sqlite3.OperationalError:
+        if wal_path.exists():
+            return None
+        try:
+            return connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0, immutable=True)
+        except sqlite3.Error:
+            return None
+    except sqlite3.Error:
+        return None
+
+
 def _has_fts5_table(conn: sqlite3.Connection) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'records_fts'"
@@ -412,7 +520,7 @@ def _has_fts5_table(conn: sqlite3.Connection) -> bool:
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> bool:
-    """Create schema tables if missing; returns whether FTS5 is enabled."""
+    """Create or migrate schema tables; returns whether FTS5 is enabled."""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS index_meta (
@@ -421,6 +529,13 @@ def _ensure_schema(conn: sqlite3.Connection) -> bool:
         )
         """
     )
+    row = conn.execute(
+        "SELECT value FROM index_meta WHERE key = 'schema_version'"
+    ).fetchone()
+    if row is not None and str(row[0]) != SQLITE_INDEX_SCHEMA_VERSION:
+        # Cleanly recreate file cache + FTS tables on schema bump without unlinking DB.
+        conn.execute("DROP TABLE IF EXISTS indexed_files")
+        conn.execute("DROP TABLE IF EXISTS records_fts")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS indexed_files (
@@ -428,6 +543,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> bool:
             filename TEXT NOT NULL,
             mtime_ns INTEGER NOT NULL,
             size INTEGER NOT NULL,
+            ino INTEGER NOT NULL DEFAULT 0,
+            ctime_ns INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'ok',
             payload_json TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (kind, filename)
@@ -477,7 +594,9 @@ def _schema_is_current(conn: sqlite3.Connection) -> bool:
         row = conn.execute(
             "SELECT value FROM index_meta WHERE key = 'schema_version'"
         ).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if _is_corruption_error(exc):
+            raise
         return False
     return row is not None and str(row[0]) == SQLITE_INDEX_SCHEMA_VERSION
 
@@ -487,23 +606,20 @@ def _connect_writable(
     *,
     strict_guard: bool = False,
 ) -> tuple[sqlite3.Connection, bool, bool] | None:
-    """Open or initialize ``<memory_dir>/index.sqlite`` in WAL mode with auto-recovery.
+    """Open or initialize ``<memory_dir>/index.sqlite`` in WAL mode with corruption recovery.
 
     Returns ``(conn, fts5_enabled, rebuilt)`` or ``None`` when the directory is
-    unwritable or SQLite cannot be opened. When ``strict_guard=True``, symlink
-    violations propagate ``OSError`` from ``guard_store_write``.
+    unwritable or SQLite is locked/unavailable. Never unlinks an active DB on
+    lock contention or transient ``OperationalError``.
     """
     db_path = sqlite_index_path(memory_dir)
     if strict_guard:
-        guard_store_write(db_path)
-        for sidecar in _sidecar_paths(db_path):
-            if not _is_safe_regular_or_absent(sidecar):
-                guard_store_write(sidecar)
+        _guard_sidecars_strict(db_path)
     else:
         if not _dir_writable_without_chmod(memory_dir, db_path):
             return None
         try:
-            guard_store_write(db_path)
+            _guard_sidecars_strict(db_path)
         except OSError:
             return None
     existed = db_path.exists()
@@ -519,34 +635,27 @@ def _connect_writable(
                 conn.commit()
                 _chmod_private_file(db_path)
                 return conn, fts5_enabled, attempt > 0
-            # Verify file integrity cheaply via schema read without writing.
             fts5_enabled = _has_fts5_table(conn)
             return conn, fts5_enabled, attempt > 0
-        except sqlite3.DatabaseError:
+        except sqlite3.Error as exc:
             if conn is not None:
                 try:
                     conn.close()
                 except sqlite3.Error:
                     pass
-            if attempt == 0 and _unlink_corrupt_sidecars(db_path):
+            if attempt == 0 and _is_corruption_error(exc) and _unlink_corrupt_sidecars(db_path):
                 existed = False
                 continue
-            return None
-        except sqlite3.Error:
-            if conn is not None:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
             return None
     return None
 
 
 def _try_readonly_cached_dir(
+    memory_dir: Path,
     db_path: Path,
     kind: str,
     directory: Path,
-    entries: list[tuple[str, int, int]],
+    entries: list[tuple[str, int, int, int, int]],
     stat_unreadable: list[str],
     unreadable: list[str] | None,
 ) -> list[dict[str, Any]] | None:
@@ -555,43 +664,37 @@ def _try_readonly_cached_dir(
     Used both for intentionally read-only directories and for callers that
     explicitly request ``write_cache=False`` (e.g. read-only recall tools).
     """
-    if not db_path.is_file() or not _is_safe_regular_or_absent(db_path):
+    conn = _open_readonly_safe(memory_dir, db_path)
+    if conn is None:
         return None
-    wal_path = db_path.with_name(f"{db_path.name}-wal")
-    if wal_path.exists():
-        # Uncheckpointed WAL in a read-only dir cannot safely use immutable=1.
-        return None
-    conn: sqlite3.Connection | None = None
     try:
-        conn = connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0, immutable=True)
         if not _schema_is_current(conn):
             return None
         rows = conn.execute(
-            "SELECT filename, mtime_ns, size, status, payload_json FROM indexed_files WHERE kind = ?",
+            "SELECT filename, mtime_ns, size, ino, ctime_ns, status, payload_json FROM indexed_files WHERE kind = ?",
             (kind,),
         ).fetchall()
     except sqlite3.Error:
         return None
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
     cached = {
-        str(filename): (int(mtime_ns), int(size), str(status), str(payload_json))
-        for filename, mtime_ns, size, status, payload_json in rows
+        str(filename): (int(mtime_ns), int(size), int(ino), int(ctime_ns), str(status), str(payload_json))
+        for filename, mtime_ns, size, ino, ctime_ns, status, payload_json in rows
     }
     results: list[dict[str, Any]] = []
     unreadable_names = list(stat_unreadable)
-    for filename, mtime_ns, size in entries:
+    for filename, mtime_ns, size, ino, ctime_ns in entries:
         row = cached.get(filename)
-        if row is not None and row[0] == mtime_ns and row[1] == size:
-            if row[2] != "ok":
+        if row is not None and row[0] == mtime_ns and row[1] == size and row[2] == ino and row[3] == ctime_ns:
+            if row[4] != "ok":
                 unreadable_names.append(filename)
                 continue
             try:
-                data = json.loads(row[3])
+                data = json.loads(row[5])
             except ValueError:
                 data = None
             else:
@@ -602,7 +705,7 @@ def _try_readonly_cached_dir(
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            data = json.loads(path.read_text(encoding="utf-8"))
+            _, data = _read_json_file(path)
         except (OSError, UnicodeDecodeError, ValueError):
             unreadable_names.append(filename)
             continue
@@ -619,24 +722,24 @@ def _sync_kind_on_connection(
     *,
     kind: str,
     directory: Path,
-    entries: list[tuple[str, int, int]],
+    entries: list[tuple[str, int, int, int, int]],
     stat_unreadable: list[str],
     fts5_enabled: bool,
     unreadable: list[str] | None,
 ) -> list[dict[str, Any]]:
     """Incrementally sync one directory kind (``records`` or ``reviews``) inside ``conn``."""
     existing_rows = conn.execute(
-        "SELECT filename, mtime_ns, size, status, payload_json FROM indexed_files WHERE kind = ?",
+        "SELECT filename, mtime_ns, size, ino, ctime_ns, status, payload_json FROM indexed_files WHERE kind = ?",
         (kind,),
     ).fetchall()
-    cached: dict[str, tuple[int, int, str, str]] = {
-        str(filename): (int(mtime_ns), int(size), str(status), str(payload_json))
-        for filename, mtime_ns, size, status, payload_json in existing_rows
+    cached: dict[str, tuple[int, int, int, int, str, str]] = {
+        str(filename): (int(mtime_ns), int(size), int(ino), int(ctime_ns), str(status), str(payload_json))
+        for filename, mtime_ns, size, ino, ctime_ns, status, payload_json in existing_rows
     }
-    disk_names = {filename for filename, _, _ in entries}
+    disk_names = {filename for filename, *_ in entries}
     deleted = sorted(set(cached) - disk_names)
 
-    to_upsert: list[tuple[str, str, int, int, str, str]] = []
+    to_upsert: list[tuple[str, str, int, int, int, int, str, str]] = []
     fts_delete_filenames: list[str] = list(deleted)
     fts_insert_rows: list[tuple[str, str, str]] = []
     deleted_record_ids: list[str] = []
@@ -644,9 +747,9 @@ def _sync_kind_on_connection(
     if kind == "records" and deleted:
         for filename in deleted:
             old_row = cached.get(filename)
-            if old_row and old_row[2] == "ok" and old_row[3]:
+            if old_row and old_row[4] == "ok" and old_row[5]:
                 try:
-                    old_data = json.loads(old_row[3])
+                    old_data = json.loads(old_row[5])
                 except ValueError:
                     old_data = None
                 if isinstance(old_data, dict):
@@ -657,14 +760,14 @@ def _sync_kind_on_connection(
     parsed_by_name: dict[str, dict[str, Any] | None] = {}
     unreadable_names: list[str] = list(stat_unreadable)
 
-    for filename, mtime_ns, size in entries:
+    for filename, mtime_ns, size, ino, ctime_ns in entries:
         old = cached.get(filename)
-        if old is not None and old[0] == mtime_ns and old[1] == size:
-            if old[2] != "ok":
+        if old is not None and old[0] == mtime_ns and old[1] == size and old[2] == ino and old[3] == ctime_ns:
+            if old[4] != "ok":
                 unreadable_names.append(filename)
                 continue
             try:
-                data = json.loads(old[3])
+                data = json.loads(old[5])
             except ValueError:
                 data = None
             else:
@@ -675,15 +778,14 @@ def _sync_kind_on_connection(
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            raw_text = path.read_text(encoding="utf-8")
-            data = json.loads(raw_text)
+            raw_text, data = _read_json_file(path)
         except (OSError, UnicodeDecodeError, ValueError):
             unreadable_names.append(filename)
-            to_upsert.append((kind, filename, mtime_ns, size, "unreadable", ""))
+            to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
             if kind == "records":
                 fts_delete_filenames.append(filename)
             continue
-        to_upsert.append((kind, filename, mtime_ns, size, "ok", raw_text))
+        to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
         if isinstance(data, dict):
             parsed_by_name[filename] = data
             if kind == "records":
@@ -709,8 +811,8 @@ def _sync_kind_on_connection(
                 conn.executemany(
                     """
                     INSERT OR REPLACE INTO indexed_files
-                        (kind, filename, mtime_ns, size, status, payload_json)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                        (kind, filename, mtime_ns, size, ino, ctime_ns, status, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     to_upsert,
                 )
@@ -736,7 +838,7 @@ def _sync_kind_on_connection(
         unreadable.extend(sorted(unreadable_names, key=key) if key is not None else sorted(unreadable_names))
 
     results: list[dict[str, Any]] = []
-    for filename, _, _ in entries:
+    for filename, *_ in entries:
         item = parsed_by_name.get(filename)
         if isinstance(item, dict):
             results.append(item)
@@ -777,11 +879,11 @@ def load_cached_json_dir(
         return []
 
     if not write_cache:
-        return _try_readonly_cached_dir(db_path, kind, directory, entries, stat_unreadable, unreadable)
+        return _try_readonly_cached_dir(memory_dir, db_path, kind, directory, entries, stat_unreadable, unreadable)
 
     opened = _connect_writable(memory_dir, strict_guard=False)
     if opened is None:
-        return _try_readonly_cached_dir(db_path, kind, directory, entries, stat_unreadable, unreadable)
+        return _try_readonly_cached_dir(memory_dir, db_path, kind, directory, entries, stat_unreadable, unreadable)
 
     conn, fts5_enabled, _rebuilt = opened
     try:
@@ -794,13 +896,13 @@ def load_cached_json_dir(
             fts5_enabled=fts5_enabled,
             unreadable=unreadable,
         )
-    except sqlite3.DatabaseError:
+    except sqlite3.Error as exc:
         try:
             conn.close()
         except sqlite3.Error:
             pass
-        # Attempt one clean unlink & rebuild on mid-query corruption.
-        if _unlink_corrupt_sidecars(db_path):
+        # Never unlink on lock contention or transient OperationalError; only on genuine corruption.
+        if _is_corruption_error(exc) and _unlink_corrupt_sidecars(db_path):
             reopened = _connect_writable(memory_dir, strict_guard=False)
             if reopened is not None:
                 conn2, fts5_2, _ = reopened
@@ -821,8 +923,6 @@ def load_cached_json_dir(
                         conn2.close()
                     except sqlite3.Error:
                         pass
-        return None
-    except sqlite3.Error:
         return None
     finally:
         try:
@@ -846,7 +946,8 @@ def sync_record_store_index(
     local_unreadable: list[str] = []
 
     if rebuild:
-        guard_store_write(db_path)
+        # Guard store chain AND every sidecar (-wal, -shm) BEFORE unlinking anything.
+        _guard_sidecars_strict(db_path)
         _unlink_corrupt_sidecars(db_path)
 
     reviews_dir = memory_dir / "reviews"
@@ -917,8 +1018,16 @@ def sync_record_store_index(
         except sqlite3.Error:
             pass
 
-    if include_embeddings and records and embedding_configured(embed_fn):
-        vectors = ensure_record_embeddings(memory_dir, records, embed_fn=embed_fn)
+    if include_embeddings and not records_error and embedding_configured(embed_fn):
+        vectors = ensure_record_embeddings(
+            memory_dir,
+            records,
+            embed_fn=embed_fn,
+            write_cache=True,
+            prune_missing=True,
+            max_uncached=None,
+            time_budget_s=None,
+        )
         embedding_count = len(vectors)
 
     if unreadable is not None:
@@ -945,14 +1054,28 @@ def ensure_record_embeddings(
     url: str | None = None,
     model: str | None = None,
     timeout: float = EMBEDDING_TIMEOUT_SECONDS,
+    write_cache: bool = True,
+    prune_missing: bool = False,
+    max_uncached: int | None = None,
+    time_budget_s: float | None = None,
 ) -> dict[str, tuple[float, ...]]:
-    """Ensure cached float32 embeddings exist for ``records`` when embeddings are configured.
+    """Ensure float32 embeddings exist for ``records`` when embeddings are configured.
 
     Only generates vectors for missing or content-changed records. Never makes
     network calls unless ``embed_fn``, ``url``, or ``OMH_MEMORY_EMBEDDING_URL``
     is explicitly provided.
+
+    - ``write_cache=False``: strictly read-only cache lookup; never creates or
+      mutates ``index.sqlite``.
+    - ``prune_missing=False`` (default): never deletes embeddings for records
+      outside ``records`` (e.g. other scopes during scoped recall). Only full
+      store rebuilds pass ``prune_missing=True``.
+    - ``max_uncached`` / ``time_budget_s``: optional bounds on uncached
+      embedding generation for latency-sensitive live recall turns.
     """
-    if not records or (embed_fn is None and not (url or os.environ.get(EMBEDDING_URL_ENV, "").strip())):
+    if not records and not (prune_missing and write_cache and memory_dir is not None):
+        return {}
+    if embed_fn is None and not (url or os.environ.get(EMBEDDING_URL_ENV, "").strip()):
         return {}
     resolved_model = str(
         model
@@ -965,10 +1088,17 @@ def ensure_record_embeddings(
     writable = False
 
     if memory_dir is not None:
-        opened = _connect_writable(Path(memory_dir), strict_guard=False)
-        if opened is not None:
-            conn, _, _ = opened
-            writable = True
+        resolved_dir = Path(memory_dir)
+        db_path = sqlite_index_path(resolved_dir)
+        if write_cache:
+            opened = _connect_writable(resolved_dir, strict_guard=False)
+            if opened is not None:
+                conn, _, _ = opened
+                writable = True
+        if conn is None:
+            conn = _open_readonly_safe(resolved_dir, db_path)
+            writable = False
+        if conn is not None:
             try:
                 rows = conn.execute(
                     "SELECT record_id, content_hash, model, vector_blob FROM record_embeddings"
@@ -988,6 +1118,8 @@ def ensure_record_embeddings(
     vectors: dict[str, tuple[float, ...]] = {}
     to_upsert: list[tuple[str, str, str, int, bytes]] = []
     live_ids: set[str] = set()
+    uncached_count = 0
+    started = time.monotonic()
 
     for record in records:
         record_id = str(record.get("record_id", "") or "")
@@ -999,9 +1131,14 @@ def ensure_record_embeddings(
         if hit is not None and hit[0] == chash and hit[1] == resolved_model:
             vectors[record_id] = hit[2]
             continue
+        if max_uncached is not None and uncached_count >= max_uncached:
+            continue
+        if time_budget_s is not None and (time.monotonic() - started) >= time_budget_s:
+            continue
         text = record_embedding_text(record)
         if not text:
             continue
+        uncached_count += 1
         vec = _call_embed(text, embed_fn=embed_fn, url=url, model=resolved_model, timeout=timeout)
         if vec is None:
             continue
@@ -1015,7 +1152,7 @@ def ensure_record_embeddings(
 
     if conn is not None:
         try:
-            stale_ids = sorted(set(cached) - live_ids)
+            stale_ids = sorted(set(cached) - live_ids) if prune_missing else []
             if writable and (to_upsert or stale_ids):
                 conn.execute("PRAGMA journal_mode = WAL")
                 conn.execute("PRAGMA synchronous = NORMAL")
@@ -1054,18 +1191,18 @@ def query_fts_scores(
     """Run an FTS5 BM25 query against ``<memory_dir>/index.sqlite``.
 
     Returns ``(scores_by_record_id, fts5_used)`` where higher scores are better
-    (negated SQLite FTS5 BM25). Gracefully returns ``({}, False)`` if the DB or
-    FTS5 table is absent or unreadable.
+    (negated SQLite FTS5 BM25). Gracefully returns ``({}, False)`` if the DB,
+    sidecars, or FTS5 table are absent, symlinked, or unreadable.
     """
     match_expr = _build_fts_match_expression(query)
     if not match_expr:
         return {}, False
-    db_path = sqlite_index_path(memory_dir)
-    if not db_path.is_file() or not _is_safe_regular_or_absent(db_path):
+    resolved_dir = Path(memory_dir)
+    db_path = sqlite_index_path(resolved_dir)
+    conn = _open_readonly_safe(resolved_dir, db_path)
+    if conn is None:
         return {}, False
-    conn: sqlite3.Connection | None = None
     try:
-        conn = connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0)
         if not _has_fts5_table(conn):
             return {}, False
         rows = conn.execute(
@@ -1081,11 +1218,10 @@ def query_fts_scores(
     except sqlite3.Error:
         return {}, False
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
     scores: dict[str, float] = {}
     for record_id, raw_bm25 in rows:
         rid = str(record_id or "")
@@ -1104,32 +1240,184 @@ def compute_semantic_scores(
     query: str,
     *,
     memory_dirs: Sequence[Path] = (),
+    record_memory_dirs: Mapping[str, Path] | None = None,
     embed_fn: EmbedFn | None = None,
     url: str | None = None,
     model: str | None = None,
     timeout: float = EMBEDDING_TIMEOUT_SECONDS,
+    write_cache: bool = True,
+    max_uncached: int | None = DEFAULT_LIVE_MAX_UNCACHED_EMBEDS,
+    time_budget_s: float | None = DEFAULT_LIVE_EMBED_TIME_BUDGET_S,
 ) -> dict[str, float]:
     """Compute cosine similarity between ``query`` and each record in ``records``.
 
     Strictly opt-in: returns ``{}`` with zero network calls if neither
     ``embed_fn``, ``url``, nor ``OMH_MEMORY_EMBEDDING_URL`` is configured.
+    Respects multi-home ownership (reading/writing each record's embedding only
+    in its own owning home's ``index.sqlite``), ``write_cache=False``, and live
+    latency/count caps.
     """
     if not records or not str(query or "").strip():
         return {}
     if embed_fn is None and not (url or os.environ.get(EMBEDDING_URL_ENV, "").strip()):
         return {}
+    started = time.monotonic()
     query_vec = _call_embed(str(query), embed_fn=embed_fn, url=url, model=model, timeout=timeout)
     if query_vec is None:
         return {}
-    cache_dir = Path(memory_dirs[0]) if memory_dirs else None
-    record_vectors = ensure_record_embeddings(
-        cache_dir,
-        records,
-        embed_fn=embed_fn,
-        url=url,
-        model=model,
-        timeout=timeout,
+
+    normalized_dirs = tuple(Path(item) for item in memory_dirs)
+    # Group records by owning memory_dir so multi-home stores never write home B's
+    # record into home A's index.sqlite.
+    grouped: dict[Path | None, list[Mapping[str, Any]]] = {}
+    if record_memory_dirs:
+        for record in records:
+            rid = str(record.get("record_id", "") or "")
+            owner = Path(record_memory_dirs[rid]) if rid in record_memory_dirs else None
+            grouped.setdefault(owner, []).append(record)
+    elif len(normalized_dirs) == 1:
+        grouped[normalized_dirs[0]] = list(records)
+    elif len(normalized_dirs) > 1:
+        # Multi-home caller without per-record ownership map: read cached vectors
+        # across homes read-only (first home wins) and embed misses in-memory only.
+        record_vectors = _read_multi_home_embeddings(
+            normalized_dirs,
+            records,
+            embed_fn=embed_fn,
+            url=url,
+            model=model,
+            timeout=timeout,
+            max_uncached=max_uncached,
+            time_budget_s=time_budget_s,
+            started=started,
+        )
+        return _cosine_map(records, query_vec, record_vectors)
+    else:
+        grouped[None] = list(records)
+
+    record_vectors: dict[str, tuple[float, ...]] = {}
+    remaining_uncached = max_uncached
+    for owner_dir, group_records in grouped.items():
+        remaining_budget = (
+            max(0.0, time_budget_s - (time.monotonic() - started))
+            if time_budget_s is not None
+            else None
+        )
+        before_cached = _count_existing_cached(owner_dir, group_records) if remaining_uncached is not None else 0
+        group_vecs = ensure_record_embeddings(
+            owner_dir,
+            group_records,
+            embed_fn=embed_fn,
+            url=url,
+            model=model,
+            timeout=timeout,
+            write_cache=write_cache,
+            prune_missing=False,
+            max_uncached=remaining_uncached,
+            time_budget_s=remaining_budget,
+        )
+        record_vectors.update(group_vecs)
+        if remaining_uncached is not None:
+            newly_embedded = max(0, len(group_vecs) - before_cached)
+            remaining_uncached = max(0, remaining_uncached - newly_embedded)
+
+    return _cosine_map(records, query_vec, record_vectors)
+
+
+def _count_existing_cached(memory_dir: Path | None, records: Sequence[Mapping[str, Any]]) -> int:
+    if memory_dir is None or not records:
+        return 0
+    conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir))
+    if conn is None:
+        return 0
+    try:
+        rows = conn.execute("SELECT record_id, content_hash FROM record_embeddings").fetchall()
+    except sqlite3.Error:
+        return 0
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+    cached_hashes = {str(rid): str(chash) for rid, chash in rows}
+    return sum(
+        1
+        for record in records
+        if (rid := str(record.get("record_id", "") or "")) in cached_hashes
+        and cached_hashes[rid] == record_content_hash(record)
     )
+
+
+def _read_multi_home_embeddings(
+    memory_dirs: Sequence[Path],
+    records: Sequence[Mapping[str, Any]],
+    *,
+    embed_fn: EmbedFn | None,
+    url: str | None,
+    model: str | None,
+    timeout: float,
+    max_uncached: int | None,
+    time_budget_s: float | None,
+    started: float,
+) -> dict[str, tuple[float, ...]]:
+    resolved_model = str(
+        model
+        if model is not None
+        else ("custom" if embed_fn is not None else os.environ.get(EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL))
+    ).strip() or DEFAULT_EMBEDDING_MODEL
+    cached: dict[str, tuple[str, str, tuple[float, ...]]] = {}
+    for memory_dir in memory_dirs:
+        conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir))
+        if conn is None:
+            continue
+        try:
+            rows = conn.execute(
+                "SELECT record_id, content_hash, model, vector_blob FROM record_embeddings"
+            ).fetchall()
+            for rid, chash, rmodel, blob in rows:
+                key = str(rid)
+                if key in cached:
+                    continue
+                vec = unpack_vector(blob)
+                if vec:
+                    cached[key] = (str(chash), str(rmodel), vec)
+        except sqlite3.Error:
+            continue
+        finally:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+    vectors: dict[str, tuple[float, ...]] = {}
+    uncached_count = 0
+    for record in records:
+        rid = str(record.get("record_id", "") or "")
+        if not rid:
+            continue
+        chash = record_content_hash(record)
+        hit = cached.get(rid)
+        if hit is not None and hit[0] == chash and hit[1] == resolved_model:
+            vectors[rid] = hit[2]
+            continue
+        if max_uncached is not None and uncached_count >= max_uncached:
+            continue
+        if time_budget_s is not None and (time.monotonic() - started) >= time_budget_s:
+            continue
+        text = record_embedding_text(record)
+        if not text:
+            continue
+        uncached_count += 1
+        vec = _call_embed(text, embed_fn=embed_fn, url=url, model=resolved_model, timeout=timeout)
+        if vec is not None:
+            vectors[rid] = vec
+    return vectors
+
+
+def _cosine_map(
+    records: Sequence[Mapping[str, Any]],
+    query_vec: Sequence[float],
+    record_vectors: Mapping[str, Sequence[float]],
+) -> dict[str, float]:
     scores: dict[str, float] = {}
     for record in records:
         rid = str(record.get("record_id", "") or "")
@@ -1196,6 +1484,7 @@ def query_hybrid_scores(
     fts_weight: float = 1.0,
     semantic_weight: float = 1.0,
     limit: int = 100,
+    write_cache: bool = True,
 ) -> HybridQueryScores:
     """Query FTS5 lexical scores and optional vector cosine scores, fused via RRF."""
     fts_scores: dict[str, float] = {}
@@ -1218,6 +1507,7 @@ def query_hybrid_scores(
                 query,
                 memory_dirs=(Path(memory_dir),) if memory_dir is not None else (),
                 embed_fn=embed_fn,
+                write_cache=write_cache,
             )
         elif memory_dir is not None:
             resolved_semantic = _score_stored_embeddings(Path(memory_dir), query, embed_fn=embed_fn)
@@ -1245,24 +1535,25 @@ def _score_stored_embeddings(
     *,
     embed_fn: EmbedFn | None = None,
 ) -> dict[str, float]:
-    db_path = sqlite_index_path(memory_dir)
-    if not db_path.is_file() or not _is_safe_regular_or_absent(db_path):
+    resolved_dir = Path(memory_dir)
+    db_path = sqlite_index_path(resolved_dir)
+    if not _sidecars_safe_for_read(resolved_dir, db_path):
         return {}
     query_vec = _call_embed(query, embed_fn=embed_fn)
     if query_vec is None:
         return {}
-    conn: sqlite3.Connection | None = None
+    conn = _open_readonly_safe(resolved_dir, db_path)
+    if conn is None:
+        return {}
     try:
-        conn = connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0)
         rows = conn.execute("SELECT record_id, vector_blob FROM record_embeddings").fetchall()
     except sqlite3.Error:
         return {}
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
     scores: dict[str, float] = {}
     for rid, blob in rows:
         vec = unpack_vector(blob)
@@ -1274,6 +1565,8 @@ def _score_stored_embeddings(
 __all__ = [
     "DEFAULT_EMBEDDING_MODEL",
     "DEFAULT_HYBRID_RRF_K",
+    "DEFAULT_LIVE_EMBED_TIME_BUDGET_S",
+    "DEFAULT_LIVE_MAX_UNCACHED_EMBEDS",
     "DEFAULT_SEMANTIC_THRESHOLD",
     "EMBEDDING_API_KEY_ENV",
     "EMBEDDING_MODEL_ENV",

@@ -492,6 +492,8 @@ def select_memory_recall(
     embed_fn: Callable[[str], Sequence[float] | None] | None = None,
     semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
     memory_dirs: Sequence[Any] = (),
+    record_memory_dirs: Mapping[str, Any] | None = None,
+    write_cache: bool = True,
 ) -> MemoryRecallSelection:
     """One read-only eligibility/ranking/budget contract for every recall surface.
 
@@ -746,7 +748,9 @@ def select_memory_recall(
                 eligible_records,
                 query,
                 memory_dirs=memory_dirs,
+                record_memory_dirs=record_memory_dirs,
                 embed_fn=embed_fn,
+                write_cache=write_cache,
             )
 
     def semantic_match(index: int) -> bool:
@@ -755,13 +759,27 @@ def select_memory_recall(
         rid = str(candidates[index][0].get("record_id", ""))
         return resolved_semantic.get(rid, -1.0) >= semantic_threshold
 
+    raw_unqueried = not _memory_query_split(query)[0]
+    any_semantic_match = bool(str(query or "").strip()) and any(
+        semantic_match(index) for index in range(len(candidates)) if index not in replaced_by
+    )
+    if raw_unqueried and any_semantic_match:
+        # Non-empty query whose lexical terms were all stopwords or non-indexed
+        # script, but semantic retrieval found high-confidence hits: clear the
+        # uniform unqueried lexical score of 1 so only genuine semantic hits
+        # (and pins) pass overlaps(), and do not mark the turn as unqueried.
+        scores = [0] * len(candidates)
+        unstemmed = [False] * len(candidates)
+        unstemmed_somewhere = False
+
     def overlaps(index: int) -> bool:
         return (scores[index] > 0 and (unstemmed[index] or unstemmed_somewhere)) or semantic_match(index)
 
     # No query, or one with no indexable terms ("야", an empty turn), scores
     # every record 1 above, so it serves the whole active and reference set
     # unranked: tool recall cuts it to pins, the live turn withholds it.
-    unqueried = not _memory_query_split(query)[0]
+    # A non-empty query rescued by semantic retrieval counts as queried.
+    unqueried = raw_unqueried and not any_semantic_match
 
     for kind, value in steps:
         if kind == "excluded":

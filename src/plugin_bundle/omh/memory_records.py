@@ -125,6 +125,10 @@ class RecordStoreSnapshot:
     # Resolved `<home>/memory` directories backing this snapshot (for optional
     # sidecar embedding lookup).
     memory_dirs: tuple[Path, ...] = ()
+    # Whether this snapshot permits writing back to derived SQLite caches.
+    write_cache: bool = True
+    # Owning `<home>/memory` directory per winning record_id (multi-home safe).
+    record_memory_dirs: tuple[tuple[str, Path], ...] = ()
 
 
 def _read_reviews(
@@ -249,6 +253,7 @@ def read_record_store_snapshot(
     usage: dict[str, dict[str, object]] = {}
     pins: set[str] = set()
     memory_dirs: list[Path] = []
+    record_memory_dirs: list[tuple[str, Path]] = []
     for home in homes:
         memory_dir = Path(home).expanduser() / "memory"
         memory_dirs.append(memory_dir)
@@ -258,6 +263,7 @@ def read_record_store_snapshot(
             if record_id and record_id not in seen:
                 seen.add(record_id)
                 records.append(record)
+                record_memory_dirs.append((record_id, memory_dir))
         for review_id, review in home_reviews.items():
             reviews.setdefault(review_id, review)
         for record_id, entry in _read_usage(memory_dir / "usage.json").items():
@@ -273,6 +279,8 @@ def read_record_store_snapshot(
         unreadable=tuple(unreadable),
         store_read_error=any(name in (RECORDS_DIRECTORY_LABEL, REVIEWS_DIRECTORY_LABEL) for name in unreadable),
         memory_dirs=tuple(memory_dirs),
+        write_cache=write_cache,
+        record_memory_dirs=tuple(record_memory_dirs),
     )
 
 
@@ -370,6 +378,8 @@ def select_prefetch_records(
         embed_fn=embed_fn,
         semantic_threshold=semantic_threshold,
         memory_dirs=snapshot.memory_dirs,
+        record_memory_dirs=dict(snapshot.record_memory_dirs) if snapshot.record_memory_dirs else None,
+        write_cache=snapshot.write_cache,
     )
 
 
