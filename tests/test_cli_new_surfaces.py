@@ -378,7 +378,10 @@ class CliEntryAndRecoveryTests(unittest.TestCase):
         # Negative `--` cases: `--` stops option parsing and global hoisting.
         neg_help = self._run_omh(["--", "--help"])
         self.assertEqual(neg_help.returncode, 2)
-        self.assertIn("invalid choice: '--help'", neg_help.stderr)
+        # argparse reports '--' on Python 3.11/3.12 and '--help' on newer versions.
+        self.assertRegex(neg_help.stderr, r"invalid choice: '(?:--|--help)'")
+        self.assertNotIn("Did you mean", neg_help.stderr)
+        self.assertNotIn("OMH quick help", neg_help.stdout)
 
         neg_jsn = self._run_omh(["doctor", "--", "--jsn"])
         self.assertEqual(neg_jsn.returncode, 2)

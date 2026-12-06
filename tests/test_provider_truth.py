@@ -397,7 +397,8 @@ class DoctorProviderCheckTests(unittest.TestCase):
 
             self.assertEqual(status, 0, stderr)
             self.assertIn("Model routing: warning (3/3)", stdout)
-            self.assertIn("- provider_entitlements: chain entries routed to a provider neither recorded nor linked: glm-5.3 -> work-relay", stdout)
+            # Doctor wraps human output to terminal cells; the warning's words stay contiguous after joining.
+            self.assertIn("- provider_entitlements: chain entries routed to a provider neither recorded nor linked: glm-5.3 -> work-relay", " ".join(stdout.split()))
             self.assertIn("Fix: Repair the named routing document", stdout)
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):

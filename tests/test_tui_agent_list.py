@@ -609,7 +609,7 @@ class OutputWhileAViewIsOpenTests(unittest.TestCase):
         view = drawn(app)
         answer(app, client, {"output": self.LONG})
         self.check_waited(app, view)
-        self.assertIn(" keys · ", view[-1])
+        self.assertIn(" keys (overview) · ", view[-1])
 
     def test_behind_the_history_pager(self) -> None:
         app, client = agent_app()

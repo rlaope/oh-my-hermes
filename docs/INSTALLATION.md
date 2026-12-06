@@ -1605,6 +1605,7 @@ request (its answer to the query, or a first key in one of those reports),
 and `ctrl+enter` from then on. `OMH_TUI_KEYBOARD=legacy` stops the request
 and the query on any terminal.
 
+<!-- tui-vim-guide:start -->
 Vim mode: with Hermes' `display.vim_mode` on, the composer edits modally, as
 `hermes --cli` does with that setting. Turn it on with
 `hermes config set display.vim_mode true` and start `omh` again. The OMH TUI
@@ -1792,6 +1793,7 @@ rest of this page says.
   `j` and `k` move a row on the screen, as ↑ and ↓ do, while operator `j`/`k`
   select hard lines. Hermes keeps the cursor a steady block in both modes,
   where OMH changes its shape with the mode (see the first item above).
+<!-- tui-vim-guide:end -->
 
 Shift+Tab cycles between normal and plan modes, and the info line shows the
 mode that is on (while accept all is on, Shift+Tab exits it; use `/yolo` or
