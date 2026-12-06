@@ -43,6 +43,8 @@ from .catalog_types import (
     LLM_APP_DEV_EVAL_DELIVERABLES,
     LLM_APP_DEV_PUBLIC_BOARD_ACTIONS,
     LLM_APP_DEV_RAILS,
+    OPERATOR_SURFACE_QUALITY_BAR,
+    OPERATOR_SURFACE_SAFETY_RULE,
     PortableLine,
     skill_view_call,
 )
@@ -238,10 +240,10 @@ def _target_topology_router_section() -> str:
     )
 
 
-def _memory_context_skill_contract_bullets(definition: SkillDefinition) -> str:
+def _memory_context_line(definition: SkillDefinition) -> str:
     if _needs_explicit_memory_context(definition):
-        return f"- {MEMORY_CONTEXT_SKILL_CONTRACT}"
-    return "- Treat wrapper memory/context summaries as advisory local context, not proof of opaque Hermes memory reads or changes."
+        return f"- {MEMORY_CONTEXT_SKILL_CONTRACT}\n"
+    return "- Treat wrapper memory/context summaries as advisory local context, not proof of opaque Hermes memory reads or changes.\n"
 
 
 def _needs_explicit_memory_context(definition: SkillDefinition) -> bool:
@@ -309,13 +311,10 @@ omh runtime record --skill {definition.name} --harness {primary_harness} --statu
 
 {harness_section}Record observed delegation results; otherwise return `not_available` or `not_observed`.
 Prepared OMH routing is not execution, review, CI, merge-readiness, or merge evidence.
-{_memory_context_skill_contract_bullets(definition)}
-Preserve workflow intent and stop conditions; verify before claiming completion.
+{_memory_context_line(definition)}Preserve workflow intent and stop conditions; verify before claiming completion.
 Reply in the user's own words and the host's own voice: its SOUL.md persona owns reply language, tone, speech level, and sentence endings, progress updates included (where it sets no language, use the one the user wrote in), and OMH shapes structure and content only. When the requested output is delivered, put any open points inside the result and end with no question or offer; only when the person asked to choose or decide and that choice is still theirs, end with one specific question about it, not a list, a generic offer, or a footer; the shared rail's Reply Language And Host Voice and Turn Ending sections hold the full rule.
 
-Use Hermes-native subagent/delegation features when available: native subagents -> Hermes delegation when available, otherwise sequential lanes.
-
-Shared product, compatibility, topology, memory, harness, and execution rules: `{SHARED_RAIL_SKILL_VIEW}`. Load it when applicable; otherwise name an unavailable capability."""
+Use Hermes-native subagent/delegation features when available: native subagents -> Hermes delegation when available, otherwise sequential lanes."""
 
 
 @lru_cache(maxsize=1)
@@ -901,6 +900,51 @@ This label denotes the machine-enforcement level, not a skill quality score and 
 {rows}"""
 
 
+OPERATOR_SURFACE_RAIL_REFERENCE_PATH = "omh-routing/references/skill-rail-operator-surface.md"
+
+
+def _is_operator_surface_family(definition: SkillDefinition) -> bool:
+    return (
+        definition.quality_bar[: len(OPERATOR_SURFACE_QUALITY_BAR)] == OPERATOR_SURFACE_QUALITY_BAR
+        and OPERATOR_SURFACE_SAFETY_RULE in definition.safety_rules
+    )
+
+
+def _hermes_quality_bar(definition: SkillDefinition) -> str:
+    """The Hermes body's quality bar: the family lines become one rail pointer.
+
+    Safety rules stay inline in every body (`test_efficiency` issue #634 gate);
+    only the three shared quality-bar lines move.
+    """
+    if not _is_operator_surface_family(definition):
+        return _tuple_list(definition.quality_bar)
+    pointer = f"Hold the operator-surface family quality bar: `{skill_view_call(OPERATOR_SURFACE_RAIL_REFERENCE_PATH)}`."
+    return _tuple_list((pointer, *definition.quality_bar[len(OPERATOR_SURFACE_QUALITY_BAR):]))
+
+
+def operator_surface_rail_reference() -> str:
+    """The family rail every operator-surface skill body points at once."""
+    quality_bar = _tuple_list(OPERATOR_SURFACE_QUALITY_BAR)
+    return f"""# OMH Skill Family Rail: Operator Surfaces
+
+Every operator-surface skill (connector, gateway, browser, command, files, memory,
+observability, readiness and status cards) shares this bar. It is kept here once
+instead of inside each `SKILL.md`; each skill body keeps its own boundary, handoff
+policy, safety rules (including the family rule below), extra quality-bar lines,
+and one pointer to this file.
+
+## Family Quality Bar
+
+{quality_bar}
+
+The family safety rule stays inline in each body:
+`{OPERATOR_SURFACE_SAFETY_RULE}`
+
+The shared product, routing, compatibility and evidence rules stay in
+`{SHARED_RAIL_SKILL_VIEW}`.
+"""
+
+
 def _skill_metadata_block(
     definition: SkillDefinition, target: Literal["hermes", "agent-skills"] = "hermes",
 ) -> str:
@@ -912,6 +956,8 @@ def _skill_metadata_block(
         f"{_route_capacity_skill_note(definition)}"
         if target == "hermes" else ""
     )
+    quality_bar = _hermes_quality_bar(definition) if target == "hermes" else _tuple_list(definition.quality_bar)
+    safety_rules = _tuple_list(definition.safety_rules)
     required_inputs = _tuple_list(definition.required_inputs)
     expert_questions = expert_questions_markdown(
         definition,
@@ -926,7 +972,7 @@ Reasoning demand: `{definition.reasoning_demand}`
 
 Quality bar:
 
-{_tuple_list(definition.quality_bar)}{handoff}
+{quality_bar}{handoff}
 
 Required inputs:
 
@@ -942,7 +988,7 @@ Artifact expectations:
 
 Safety rules:
 
-{_tuple_list(definition.safety_rules)}{_procedure_skill_suffix(definition)}"""
+{safety_rules}{_procedure_skill_suffix(definition)}"""
 
 
 def workflow_lane_section(name: str, *, shared_rail_stated: bool = False) -> str:
@@ -1064,6 +1110,11 @@ def _router_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
         ),
         SkillReferenceTemplate("oh-my-hermes", "references/workflow-artifacts.md", _router_workflow_artifacts_reference()),
         SkillReferenceTemplate("oh-my-hermes", "references/jev-rail.md", _router_jev_rail_reference()),
+        SkillReferenceTemplate(
+            "oh-my-hermes",
+            "references/skill-rail-operator-surface.md",
+            operator_surface_rail_reference(),
+        ),
     )
 
 
@@ -3494,7 +3545,7 @@ Reasoning demand: `{definition.reasoning_demand}`
 
 Quality bar:
 
-{_tuple_list(definition.quality_bar)}
+{_hermes_quality_bar(definition)}
 
 Handoff policy:
 
