@@ -3041,3 +3041,52 @@ a.reference-link:hover,
     justify-content: center;
   }
 }
+
+/* Core feature guides: editorial docs, scoped to avoid changing home. */
+.feature-guide .docs-content,
+.feature-guide .docs-shell,
+.feature-guide figure,
+.features-page .feature-guide__table {
+  min-width: 0;
+}
+.feature-guide .docs-content {
+  overflow-wrap: anywhere;
+}
+.feature-guide .docs-section p,
+.feature-guide .docs-section li {
+  max-width: 76ch;
+}
+.feature-guide pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--soft);
+  font-family: var(--font-mono);
+}
+.feature-guide figure { margin: 28px 0; }
+.feature-guide figure img { width: 100%; height: auto; }
+.feature-guide figcaption,
+.feature-guide .feature-guide__maintenance {
+  color: var(--muted);
+  font-size: 14px;
+}
+.feature-guide .feature-guide__sources { padding-left: 22px; }
+.feature-guide .feature-guide__sources li { margin-bottom: 12px; }
+.feature-guide .feature-guide__sources code { display: block; font-size: 12px; }
+.features-page .feature-guide__table { max-width: 100%; overflow-x: auto; }
+.features-page table { width: 100%; border-collapse: collapse; }
+.features-page th,
+.features-page td {
+  padding: 16px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.features-page th { color: var(--accent-strong); font-weight: 600; }
+@media (max-width: 760px) {
+  .features-page table { min-width: 580px; }
+  .feature-guide .docs-hero h1 { font-size: clamp(32px, 9vw, 48px); }
+  .feature-guide pre { padding: 12px; font-size: 13px; }
+}

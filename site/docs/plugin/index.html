@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OMH plugin for Hermes Agent: install and compatibility | Oh My Hermes</title>
+    <meta name="description" content="Install and diagnose the OMH Hermes extension, separating enabled settings, memory-provider selection, declared compatibility, observed loading and feature execution.">
+    <link rel="canonical" href="https://omher.app/docs/plugin/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="OMH plugin for Hermes Agent: install and compatibility">
+    <meta property="og:description" content="Install and diagnose the OMH Hermes extension, separating enabled settings, memory-provider selection, declared compatibility, observed loading and feature execution.">
+    <meta property="og:url" content="https://omher.app/docs/plugin/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="OMH plugin for Hermes Agent: install and compatibility">
+    <meta name="twitter:description" content="Install and diagnose the OMH Hermes extension, separating enabled settings, memory-provider selection, declared compatibility, observed loading and feature execution.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://omher.app/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://omher.app/docs/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "OMH plugin for Hermes Agent: install and compatibility",
+      "item": "https://omher.app/docs/plugin/"
+    }
+  ]
+}
+    </script>
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does enabled prove that every OMH hook ran?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Enablement, loader registration and feature execution require separate observations."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does installing omher replace the OMH plugin?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. omher is the desktop app; the OMH plugin registers extensions with Hermes. Diagnose the layer that failed."
+      }
+    }
+  ]
+}
+    </script>
+  </head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/docs/plugin/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/features/">Features</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Guide sections"><a href="/docs/plugin/#start">Overview</a>
+<a href="/docs/plugin/#install">Install, connect and inspect</a>
+<a href="/docs/plugin/#settings">Enabled and selected are different settings</a>
+<a href="/docs/plugin/#evidence">Four levels of compatibility evidence</a>
+<a href="/docs/plugin/#repair">Missing tools and partial updates</a>
+<a href="/docs/plugin/#faq">Questions</a>
+<a href="/docs/plugin/#sources">Implementation sources</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH plugin for Hermes Agent: install and compatibility</h1><p>The OMH plugin registers hooks, tools, and a memory provider through Hermes extension APIs, with compatibility declarations kept separate from observed loading and execution. Use this guide when OMH tools are missing after setup, not when you need a desktop installer. The plugin extends Hermes; <a href="/desktop/download/">omher</a> is the separate GUI. The <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">installation contract</a> is the canonical operator reference.</p></header>
+<section class="docs-section" id="install"><h2>Install, connect and inspect</h2>
+<p>For the shell installation path, the supported one-line entry is:</p>
+<pre><code>curl -fsSL https://omher.app/install | sh</code></pre>
+<p>Then connect the managed installation and inspect local health:</p>
+<pre><code>omh setup
+omh doctor
+omh status</code></pre>
+<p>These are commands to run on the target machine, not a transcript of a successful installation here. Setup connects managed skills and the plugin to Hermes. Doctor checks installation and registration health. Status is the compact HUD metadata alias; it is not a proof that every hook or tool executed. Restart or reload the relevant Hermes surface as the installation guide directs before expecting newly installed code.</p>
+<p>Normal use is natural-language Hermes chat. The wider CLI is an operator control plane. Do not install a second desktop app merely to repair a missing plugin tool; first identify which profile, interpreter and managed store the host actually uses.</p>
+</section><section class="docs-section" id="settings"><h2>Enabled and selected are different settings</h2>
+<p>Plugin enablement and memory-provider selection are separate. Setup enables the managed <code>omh</code> plugin and selects the OMH memory provider only when the corresponding provider slot is free. It preserves existing foreign ownership instead of replacing another provider to make OMH look active.</p>
+<p>An enabled plugin can expose tools and hooks while a different memory provider remains selected. Conversely, a provider setting naming OMH is not enough to establish that all tools registered correctly. The registration entry point admits the host before wiring the provider and optional surfaces. Read <a href="/docs/memory/">the memory guide</a> for what selected context does and does not prove.</p>
+<p>Setup preserves stock Hermes display behavior: bare <code>hermes</code> remains Hermes' own terminal, while bare <code>omh</code> opens <a href="/docs/tui/">the OMH TUI</a>. It does not install an OMH skin into the stock terminal or patch Hermes core. Managed migration of old display settings is documented separately in the installation contract.</p>
+</section><section class="docs-section" id="evidence"><h2>Four levels of compatibility evidence</h2>
+<ol><li><strong>Declared contract.</strong> The manifest names a Hermes version requirement, hooks, tools and a memory provider. The compatibility inventory is release-contract evidence, not a runtime observation.</li><li><strong>Observed loading.</strong> A real Hermes loader must accept this bundle and register its tools and hooks in the selected runtime. A directory on disk or an enabled flag alone does not prove that.</li><li><strong>Observed feature execution.</strong> Invoke the relevant feature and inspect its result. Registration is not evidence that the callback ran, respected its timeout or produced the intended effect.</li><li><strong>Observed platform behavior.</strong> A local loader check does not establish native Windows, Linux runner, browser or full-startup behavior. State exactly which surface was exercised.</li></ol>
+<p>The static plugin hook audit reads declarations without loading the plugin. It is advisory risk classification, not a safety certificate or execution receipt. Hermes remains authoritative for loading, dispatch, permissions and timeout enforcement.</p>
+</section><section class="docs-section" id="repair"><h2>Missing tools and partial updates</h2>
+<p>Start with the target profile and its store binding. Check whether the host uses the expected interpreter rather than a leftover environment, whether its loader reports a registration error, and whether the intended optional feature is enabled. Different settings and host APIs can expose different surfaces; do not infer every capability from a manifest listing.</p>
+<p>Use <code>omh update</code> for managed refresh and inspect partial failures rather than treating a top-level summary as universal success. Explicit source or skills-directory updates can be workflow-content-only; they do not imply command-package replacement or plugin refresh. An already-running TUI or gateway can retain the generation it loaded until an appropriate restart.</p>
+<p>Removal has distinct scopes. In particular, <code>omh uninstall --registration-only</code> leaves the plugin directory and does not disable the plugin or change <code>plugins.enabled</code>. Read the removal options before acting; do not assume registration cleanup removes every runtime surface or user-owned file. Keep protected local edits and investigate the reported refusal instead of discarding them.</p>
+</section><section class="docs-section" id="faq"><h2>Questions</h2>
+<h3>Does enabled prove that every OMH hook ran?</h3><p>No. Enablement, loader registration and feature execution require separate observations.</p>
+<h3>Does installing omher replace the OMH plugin?</h3><p>No. omher is the desktop app; the OMH plugin registers extensions with Hermes. Diagnose the layer that failed.</p>
+</section><section class="docs-section" id="sources"><h2>Implementation sources</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">Install, setup, updates and removal scope</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/PLUGIN-HOOK-CONTRACT.md">Static declaration versus host execution</a> <code>docs/PLUGIN-HOOK-CONTRACT.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/install/plugin_compat.py">Release-contract compatibility inventory</a> <code>src/install/plugin_compat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/plugin.yaml">Extension declarations</a> <code>src/plugin_bundle/omh/plugin.yaml</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/__init__.py">Actual host admission and registration</a> <code>src/plugin_bundle/omh/__init__.py</code></li></ul><p class="feature-guide__maintenance">Maintenance: this hand-authored guide follows the linked implementation snapshot. Recheck its source contracts when behavior changes; keep visible answers and structured data aligned. Examples describe supported paths, not observed execution on your machine.</p>
+</section>
+      </article>
+    </main>
+    <footer class="footer"><span>Implementation-backed OMH feature guide.</span><a href="/features/">Compare features</a><a href="/docs/">Documentation</a></footer>
+  </body>
+</html>

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OMH long-term project memory for Hermes Agent | Oh My Hermes</title>
+    <meta name="description" content="How OMH stores reviewed project memory, selects scoped recall within a budget, and distinguishes host context from model use without rewriting Hermes-owned files.">
+    <link rel="canonical" href="https://omher.app/docs/memory/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="OMH long-term project memory for Hermes Agent">
+    <meta property="og:description" content="How OMH stores reviewed project memory, selects scoped recall within a budget, and distinguishes host context from model use without rewriting Hermes-owned files.">
+    <meta property="og:url" content="https://omher.app/docs/memory/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="OMH long-term project memory for Hermes Agent">
+    <meta name="twitter:description" content="How OMH stores reviewed project memory, selects scoped recall within a budget, and distinguishes host context from model use without rewriting Hermes-owned files.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://omher.app/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://omher.app/docs/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "OMH long-term project memory for Hermes Agent",
+      "item": "https://omher.app/docs/memory/"
+    }
+  ]
+}
+    </script>
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does a recalled record prove the model used it?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Record selection, rendered context, host delivery and model use are separate observations."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does OMH directly edit Hermes-native memory files?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. OMH keeps its own reviewed store and has an advisory read-only snapshot path; Hermes owns edits to its native files."
+      }
+    }
+  ]
+}
+    </script>
+  </head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/docs/memory/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/features/">Features</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Guide sections"><a href="/docs/memory/#start">Overview</a>
+<a href="/docs/memory/#capture">What to remember</a>
+<a href="/docs/memory/#selection">From record to host context</a>
+<a href="/docs/memory/#storage">JSON, search, drawers and time</a>
+<a href="/docs/memory/#diagnosis">When a remembered rule was not followed</a>
+<a href="/docs/memory/#native">Hermes-owned memory: reading is not writing</a>
+<a href="/docs/memory/#faq">Questions</a>
+<a href="/docs/memory/#sources">Implementation sources</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH long-term project memory for Hermes Agent</h1><p>OMH long-term project memory stores reviewed, scoped records and prepares budgeted recall context for Hermes without directly rewriting Hermes-owned memory files. Use it to retain a project decision across sessions, rather than replaying an entire chat. Recall prepares context; it does not prove that a model followed it. The <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">project memory contract</a> describes the store and its boundaries.</p></header>
+<section class="docs-section" id="capture"><h2>What to remember</h2>
+<p>Ask Hermes in natural language for a bounded, reviewable fact. For example: “Remember for this repository: generated API clients must be rebuilt from the schema; do not edit the generated files.” This is project guidance with a concrete reason and scope, not permission to modify files on the next turn.</p>
+<p>A second useful request is: “Keep this decision for the migration project: we rejected a shared write queue because the services need independent rollback. Revisit it if that requirement changes.” Retaining the rejected alternative and its condition is more useful than “always use separate queues.” Do not store passwords, transient terminal output, or every sentence of a conversation.</p>
+<p>Capture and review are separate steps. Inspect the resulting record and its review state before treating it as approved context. A request to remember something is not evidence that it was admitted, reviewed, or selected on a later turn.</p>
+</section><section class="docs-section" id="selection"><h2>From record to host context</h2>
+<ol><li><strong>Record and review.</strong> OMH stores the bounded fact and the review that governs eligibility.</li><li><strong>Resolve scope.</strong> Selection considers the current project, explicit user-global or user scope, and thread/conversation scope. A record's storage directory does not by itself grant global visibility.</li><li><strong>Select within budget.</strong> The shared selector applies eligibility, principal and surface checks, query relevance, and record-count and character budgets. Lower-priority records can be excluded as <code>over_budget</code>.</li><li><strong>Return context to Hermes.</strong> The provider renders the selected material for the host. Preparing or returning a pack is not observed model delivery or observed model use.</li></ol>
+<p>User-scoped records need an authenticated principal context. Shared conversations have stricter admission and recall rules; a profile label is not proof of a person's identity. OMH cannot isolate native context Hermes already injected outside this provider. Ask for a project-scoped record when a preference belongs to one repository, not every conversation.</p>
+</section><section class="docs-section" id="storage"><h2>JSON, search, drawers and time</h2>
+<p>Canonical records and reviews are JSON under <code>.omh/memory/</code>. They remain the source of truth. The disposable SQLite search index accelerates retrieval; it is not a second authoritative memory store. The compact “Closet” summary is distinct from an optional verbatim “Drawer,” which is read on demand only after the parent record passes its gates.</p>
+<p>The disposable bitemporal entity graph holds scope-isolated entities and time-aware relationships, including historical <code>as_of</code> queries. It is not the task-dependency graph used by <a href="/docs/dag-ulw/">dag-ulw</a>. Neither an index hit nor a graph neighbor bypasses scope or review.</p>
+</section><section class="docs-section" id="diagnosis"><h2>When a remembered rule was not followed</h2>
+<p>Diagnose in order: was a record stored; was it approved and current; did its scope and principal match this surface; was it selected; did it fit the rendered budget; did the host receive it; and did the model actually use it? A recall indicator answers less than that whole chain. A record already served in the conversation may also be withheld from repeated full injection.</p>
+<p>Ask Hermes to inspect the relevant record and recall exclusions, not to assume that “memory is broken.” Correct stale scope or review decisions before increasing budgets. If context arrived but the answer ignored it, investigate instruction conflicts and model behavior separately from storage. Use the <a href="/docs/skill-router/">skill router guide</a> when the wrong workflow, rather than missing context, caused the result.</p>
+</section><section class="docs-section" id="native"><h2>Hermes-owned memory: reading is not writing</h2>
+<p>OMH does not directly rewrite Hermes-owned <code>MEMORY.md</code> or <code>USER.md</code>. Its advisory implementation can read a read-only snapshot of those files to inspect entries and capacity. That is different from modifying them, and different from claiming access to opaque host-internal state. Hermes' native memory tool remains the editing surface for its own files.</p>
+</section><section class="docs-section" id="faq"><h2>Questions</h2>
+<h3>Does a recalled record prove the model used it?</h3><p>No. Record selection, rendered context, host delivery and model use are separate observations.</p>
+<h3>Does OMH directly edit Hermes-native memory files?</h3><p>No. OMH keeps its own reviewed store and has an advisory read-only snapshot path; Hermes owns edits to its native files.</p>
+</section><section class="docs-section" id="sources"><h2>Implementation sources</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">Store, scopes and architecture</a> <code>docs/MEMORY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_provider.py">Provider selection and advisory native snapshot</a> <code>src/plugin_bundle/omh/memory_provider.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_recall_selector.py">Eligibility, ranking and budget cuts</a> <code>src/plugin_bundle/omh/memory_recall_selector.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/hermes_memory.py">Read-only Hermes memory inspection</a> <code>src/plugin_bundle/omh/hermes_memory.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY-PREFETCH.md">Prepared context and receipt limits</a> <code>docs/MEMORY-PREFETCH.md</code></li></ul><p class="feature-guide__maintenance">Maintenance: this hand-authored guide follows the linked implementation snapshot. Recheck its source contracts when behavior changes; keep visible answers and structured data aligned. Examples describe supported paths, not observed execution on your machine.</p>
+</section>
+      </article>
+    </main>
+    <footer class="footer"><span>Implementation-backed OMH feature guide.</span><a href="/features/">Compare features</a><a href="/docs/">Documentation</a></footer>
+  </body>
+</html>

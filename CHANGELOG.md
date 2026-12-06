@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Site: explain existing OMH core features and their execution boundaries.** Add reviewed-memory,
+  skill-router, plugin and TUI guides plus a feature-comparison hub; connect Graph Engineering to
+  dag-ulw and clarify parent verification, recall, loading and interruption limits. Documentation
+  and discovery changes only; no new runtime feature or search-performance claim.
+
 - **omher: the running activity line says only "Working · 7m 12s", with one moving mark.** The line lost its own
   spinner beside the bot face's ring, its skill chips (which shrank to `/oh- /or /or` on the capped line) and the step
   sentence. The step being run and the skills used now show in a small tip above the line while the face's ring or
