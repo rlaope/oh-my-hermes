@@ -16,6 +16,59 @@ For a forgotten-preference complaint, use the
 [Memory Recall Incident](MEMORY-RECALL-INCIDENT.md) workflow to distinguish
 storage, eligibility, selection, rendering, delivery, and use.
 
+## Architecture Map
+
+OMH keeps canonical JSON under `.omh/memory/` as the sole source of truth and
+layers disposable offline indexes, verbatim drawers, a bitemporal entity graph,
+cross-agent MCP tools, and per-surface recall indicators on top — with zero
+runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
+
+| Layer | Module / Asset | Storage & Schema | Purpose & Entry Points |
+| --- | --- | --- | --- |
+| **Canonical store** | `memory_records.py`, `memory_store_io.py`, `memory_governance.py` | `.omh/memory/records/*.json`, `reviews/*.json` (`project_memory_record/v2`, `/v3`) | Reviewed source-of-truth records, admission/retention, scopes, acting-principal governance. |
+| **SQLite sidecar index** | `memory_sqlite_index.py` | `.omh/memory/index.sqlite` (`omh_memory_sqlite_index/v2`, disposable) | Incremental `(mtime_ns, size, ino, ctime_ns)` warm-turn reads, CJK bigram + ASCII stemmed FTS5, opt-in pure-offline `embed_fn` hybrid RRF scoring; rebuilt via `omh memory reindex`. |
+| **Closet / Drawer split & spatial map** | `memory_drawer.py`, `memory_recall_support.py`, `tools/memory_tool.py` | `.omh/memory/drawers/<record_id>.json` (`omh_memory_drawer/v1`) | Compact 500-char Closet summary for fast prefetch + optional up to 8,000-char verbatim Drawer on demand (`omh_memory(action="read", record_id=..., verbatim=True)`), plus optional validated `wing`/`room` slugs (`build_spatial_map`, `recall` filters). |
+| **Obsidian wiki export** | `src/workflows/memory_wiki_export.py` | User-chosen output dir (`omh_memory_wiki_export/v1`) | Exports approved, eligible, non-principal-restricted records grouped by `wing`/`room` via `omh memory export-wiki <dir> [--include-drawers] [--dry-run]`. |
+| **Bitemporal entity graph** | `memory_graph.py` | `.omh/memory/graph.sqlite` (`omh_memory_graph/v1`, disposable) | Scope-isolated entities and bitemporal edges (`valid_from`, `valid_to`, `superseded_by`), `as_of` historical queries, and 1-hop neighbor expansion with zero LLM calls. |
+| **Offline reflect & dreaming** | `memory_dreaming.py`, `src/workflows/memory_reflect.py` | `.omh/memory/profiles/<slot>/reflect.json` (`reflect_report/v1`) | Opt-in `dreaming_mode: background` plus deterministic `omh memory reflect [--apply] [--json]` for graph sync, intra-scope duplicate/contradiction checks, and insight synthesis. |
+| **3-axis multi-session benchmark** | `src/workflows/memory_multisession_bench.py` | In-memory / `--output` JSON (`omh_memory_multisession_benchmark/v1`) | Offline `omh memory benchmark [--json] [--output PATH]` measuring accuracy (Recall@K, MRR, temporal `as_of`, 1-hop, CJK/EN), latency (P50/P95), and token cost (`chars / 4`). |
+| **MCP shared memory tools** | `src/mcp/bridge.py` | Reads/writes `.omh/memory/` via OMH store contracts | `omh_memory_recall`, `omh_memory_read`, `omh_memory_status`, and `omh_memory_capture` sharing reviewed OMH memory across Cursor, Claude Code, Codex, and Hermes under fail-closed scope and principal gates. |
+| **CJK temporal cues & console flush** | `memory_recall_support.py`, `memory_flush.py` | In-memory per-session window | Korean, Japanese, and Chinese temporal & snapshot recall cues; `context_ratio` extraction so console sessions near compression (`context_ratio >= 0.8`) also trigger pre-boundary flush alongside messengers. |
+| **Open-book recall icon** | `memory_recall_settings.py`, `assets/omh-memory-book.{svg,png}` | Profile `config.yaml` (`recall_glyph`, `recall_glyph_<platform>`) | Default `◫` (U+25EB, replacing `🧠` while recognizing legacy `🧠`), Desktop inline `<OmhBookIcon />` SVG, TUI accent span, and Discord (`<:omh_book:ID>`) / Slack (`:omh_book:`) overrides via `omh memory recall-glyph`. |
+
+### Upgraded Stack Quick Reference (Agent / Operator)
+
+- **SQLite sidecar (`memory_sqlite_index.py`)**: If `index.sqlite` is deleted,
+  locked, read-only, symlinked, or corrupted, OMH falls back cleanly to direct
+  JSON reads without data loss. Transient `OperationalError` contention never
+  unlinks an active database; only confirmed corruption is rebuilt on writable
+  paths. Core OMH imports zero network clients; hybrid vector RRF runs only
+  when a caller explicitly injects a local `embed_fn` or precomputed
+  `semantic_scores`.
+- **Closet / Drawer, `wing`/`room`, and wiki export**: Credential-like text is
+  rejected before any drawer write (`contains_credential_like_material`), and
+  `read_drawer` refuses symlinks/junctions and never exposes a drawer unless
+  the parent record passes approval, eligibility, scope, and principal gates.
+  Records without `wing`/`room` default to `wing="general"`,
+  `room=<record_type>` during `omh memory export-wiki`.
+- **Bitemporal graph, reflect, and benchmark**: `graph.sqlite` binds every
+  entity and edge to `<kind>:<ref>` `scope_key`, never crosses scope
+  boundaries, and opens read-only paths with `connect_readonly(...,
+  immutable=True)` when `no_disk_writes=True` (refusing warm `-wal`/`-journal`
+  sidecars so zero `-shm` files are created). `omh memory reflect` is dry-run
+  by default and defaults to `("user-global:default",)` when no repo/scope is
+  resolved; pass `--apply` to refresh `graph.sqlite` and `reflect.json`.
+- **MCP memory bridge (`src/mcp/bridge.py`)**: Exposes `omh_memory_recall`,
+  `omh_memory_read`, `omh_memory_status`, and `omh_memory_capture` for MCP
+  hosts (Cursor, Claude Code, Codex, Hermes). Every tool enforces fail-closed
+  scope and acting-principal boundaries and never reads or mutates Hermes'
+  built-in `MEMORY.md`/`USER.md`.
+- **Recall glyph & icon assets**: `omh memory recall-glyph` inspects or writes
+  `recall_glyph` / `recall_glyph_<platform>` under
+  `plugins.entries.omh.settings`, and `--export-icon DIR` copies
+  `assets/omh-memory-book.svg` and `assets/omh-memory-book.png` with
+  Discord/Slack custom-emoji upload steps.
+
 ## Acting-principal boundary
 
 `project_memory_record/v3`, `omh_memory_scope/v3`, and
@@ -2141,8 +2194,16 @@ When the served pack carries memory, Hermes can print its deterministic recall
 line through its status channel, whether or not the model mentions memory:
 
 ```text
-🧠 OMH — recalled 2 memories
+◫ OMH — recalled 2 memories
 ```
+
+The default leading mark is `◫` (U+25EB, minimalist line-art open book,
+replacing the legacy `🧠` icon; Desktop renders an inline `<OmhBookIcon />`
+SVG, the TUI styles it with an accent span, and parsers still recognize legacy
+`🧠` lines in older logs). Override the mark globally or per surface via
+`recall_glyph` / `recall_glyph_<platform>` (for example Discord
+`<:omh_book:ID>` or Slack `:omh_book:`) using `omh memory recall-glyph` or
+export `assets/omh-memory-book.{svg,png}` with `--export-icon DIR`.
 
 Hermes prints it whenever the provider's `recall_status()` returns a value.
 On a gateway it posts the line into the channel or thread; Discord gets a new
@@ -2446,8 +2507,10 @@ these hold:
 - Hermes sent `review_signals`, its own memory review is not due this turn,
   and background review is enabled for the session (not cron, not a subagent);
 - at least two user turns have passed since the last review;
-- the turn came from a messenger platform (Discord, Slack, Telegram and the
-  rest), where an idle release can come at any time;
+- either the turn came from a messenger platform (Discord, Slack, Telegram and
+  the rest), where an idle release can come at any time, or an operator console
+  session has reached the pre-compression fill threshold (`context_ratio >=
+  0.8`, extracted from the host's context ratio or token-usage fields);
 - no flush has started in this review window yet. The window reopens once
   Hermes' own review resets the turn counter; it is kept in memory per
   session, never on disk;
@@ -2482,8 +2545,8 @@ plugins:
 
 ## Dreaming
 
-Dreaming has only `off` and `reminder` modes. The reminder scheduler runs
-automatically at five points:
+Dreaming supports `off`, `reminder` (default), and opt-in `background` modes.
+The scheduler runs automatically at five points:
 
 | hook | trigger | purpose |
 | --- | --- | --- |
@@ -2536,8 +2599,12 @@ plugins:
   entries:
     omh:
       settings:
-        dreaming_mode: off   # or: reminder (the default)
+        dreaming_mode: off   # or: reminder (default), background (opt-in offline reflect)
 ```
+
+`background` evaluates triggers for offline reflection passes
+(`omh memory reflect [--apply]`) without injecting reminder briefs into
+attended user turns, and never initiates model calls automatically.
 
 `off` means no brief is raised, served or reported for that profile, including
 a brief written before it chose `off`. The pack carries none, and neither do
