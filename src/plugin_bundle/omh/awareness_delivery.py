@@ -36,8 +36,10 @@ import random
 import secrets
 import stat
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
+import threading
 from typing import Any, Callable, Iterator
 
 try:
@@ -91,17 +93,139 @@ def awareness_delivery_path(omh_home: str = "") -> Path:
     return _runtime_dir(omh_home) / AWARENESS_DELIVERY_FILE
 
 
+class FstatJsonCache:
+    """Bounded thread-safe `os.fstat`-keyed JSON object cache shared by hot-path OMH ledgers.
+
+    Keyed by `(st_dev, st_ino, st_mtime_ns, st_size)` captured via `os.fstat` on the
+    opened descriptor (reads) or the written temp descriptor before `os.replace`
+    (writes), eliminating both read-side and write-side TOCTOU races. Callers must
+    treat returned dicts as read-only or copy before mutating.
+    """
+
+    def __init__(self, max_entries: int = 16) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, tuple[tuple[int, int, int, int], dict[str, Any]]] = OrderedDict()
+
+    def _evict(self, key: str) -> None:
+        with self._lock:
+            self._entries.pop(key, None)
+
+    def read(
+        self,
+        path: Path,
+        *,
+        max_bytes: int | None = None,
+        no_symlink: bool = False,
+    ) -> tuple[str, dict[str, Any] | None]:
+        key = str(path)
+        try:
+            st = path.lstat() if no_symlink else os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            self._evict(key)
+            return ("missing", None)
+        except OSError:
+            self._evict(key)
+            return ("unreadable", None)
+        if not stat.S_ISREG(st.st_mode):
+            self._evict(key)
+            return ("unreadable", None)
+        if max_bytes is not None and st.st_size > max_bytes:
+            self._evict(key)
+            return ("unreadable", None)
+        sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None and cached[0] == sig:
+                self._entries.move_to_end(key)
+                return ("ok", cached[1])
+        try:
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_CLOEXEC", 0)
+                | getattr(os, "O_BINARY", 0)
+                | (getattr(os, "O_NOFOLLOW", 0) if no_symlink else 0)
+            )
+            fd = os.open(path, flags)
+            try:
+                fst = os.fstat(fd)
+                if not stat.S_ISREG(fst.st_mode):
+                    self._evict(key)
+                    return ("unreadable", None)
+                if max_bytes is not None and fst.st_size > max_bytes:
+                    self._evict(key)
+                    return ("unreadable", None)
+                read_sig = (fst.st_dev, fst.st_ino, fst.st_mtime_ns, fst.st_size)
+                with os.fdopen(fd, "rb", closefd=False) as handle:
+                    raw_bytes = handle.read(max_bytes + 1) if max_bytes is not None else handle.read()
+                if max_bytes is not None and len(raw_bytes) > max_bytes:
+                    self._evict(key)
+                    return ("unreadable", None)
+            finally:
+                os.close(fd)
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        except (FileNotFoundError, NotADirectoryError):
+            self._evict(key)
+            return ("missing", None)
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            self._evict(key)
+            return ("unreadable", None)
+        if not isinstance(raw, dict):
+            self._evict(key)
+            return ("unreadable", None)
+        self.put(path, raw, read_sig)
+        return ("ok", raw)
+
+    def read_dict(
+        self,
+        path: Path,
+        *,
+        max_bytes: int | None = None,
+        no_symlink: bool = False,
+    ) -> dict[str, Any] | None:
+        status, data = self.read(path, max_bytes=max_bytes, no_symlink=no_symlink)
+        return data if status == "ok" else None
+
+    def put(
+        self,
+        path: Path,
+        payload: dict[str, Any],
+        sig: tuple[int, int, int, int] | None,
+    ) -> None:
+        key = str(path)
+        with self._lock:
+            if not (isinstance(sig, tuple) and len(sig) == 4):
+                self._entries.pop(key, None)
+                return
+            self._entries[key] = (sig, payload)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+
+    def invalidate(self, path: Path) -> None:
+        self._evict(str(path))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_AWARENESS_CACHE = FstatJsonCache(max_entries=8)
+
+
 def read_awareness_delivery(omh_home: str = "") -> dict[str, Any]:
     """Current counters, or an empty record when nothing has been delivered."""
-    try:
-        data = json.loads(awareness_delivery_path(omh_home).read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError):
+    status, data = _AWARENESS_CACHE.read(awareness_delivery_path(omh_home))
+    if status == "missing":
         return _empty()
-    except (OSError, json.JSONDecodeError):
+    if status != "ok" or data is None or not _valid_delivery_record(data):
         return {**_empty(), "unreadable": True}
-    if not isinstance(data, dict) or not _valid_delivery_record(data):
-        return {**_empty(), "unreadable": True}
-    return {**_empty(), **data}
+    return {
+        **_empty(),
+        **data,
+        "session_route_fingerprints": dict(data.get("session_route_fingerprints", {})),
+    }
 
 
 def _empty() -> dict[str, Any]:
@@ -428,7 +552,9 @@ def claim_route_guidance_delivery(
             fingerprints[session_fingerprint] = route_fingerprint
             while len(fingerprints) > _MAX_SESSION_ROUTE_FINGERPRINTS:
                 fingerprints.pop(next(iter(fingerprints)))
-            _write_delivery_record(path, _record_from_current(current, fingerprints))
+            record = _record_from_current(current, fingerprints)
+            written_sig = _write_delivery_record(path, record)
+            _AWARENESS_CACHE.put(path, record, written_sig)
     except (OSError, TimeoutError, TypeError, ValueError):
         return True
     return True
@@ -479,7 +605,12 @@ def record_awareness_delivery(
                 + (max(0, int(context_chars)) if delivered else 0),
                 "session_route_fingerprints": fingerprints,
             }
-            _write_delivery_record(path, updated)
+            written_sig = _write_delivery_record(path, updated)
+            _AWARENESS_CACHE.put(
+                path,
+                {**updated, "session_route_fingerprints": dict(fingerprints)},
+                written_sig,
+            )
     except (OSError, TimeoutError, TypeError, ValueError):
         return None
     return updated
