@@ -702,10 +702,10 @@ body.side-resizing * {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  opacity: 0.72;
+  opacity: 0.82;
   box-shadow:
-    inset 0 2px 0 0 var(--accent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+    inset 0 1.5px 0 0 color-mix(in srgb, var(--accent) 72%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--line-strong));
 }
 .ss-split[data-focus-border="true"] .ss-split-side.focus-pulse::after {
   animation: focus-border-pulse var(--dur-focus) var(--ease-out-quint) both;
@@ -715,7 +715,7 @@ body.side-resizing * {
     opacity: 1;
   }
   to {
-    opacity: 0.72;
+    opacity: 0.82;
   }
 }
 .ss-split-zoomed {
@@ -1756,7 +1756,7 @@ body.split-dragging .xterm {
   overflow: visible;
   color: var(--muted);
 }
-/* Space initial badge: 16x16 muted non-amber tone chip */
+/* Space mark: quiet borderless geometric workspace icon in muted per-space tone (no noisy letter boxes) */
 .tg-space-badge {
   --sp-tone: var(--sp-0);
   display: grid;
@@ -1765,15 +1765,13 @@ body.split-dragging .xterm {
   height: 16px;
   border-radius: 4px;
   flex: none;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  color: var(--sp-tone);
-  background: color-mix(in srgb, var(--sp-tone) 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 32%, transparent);
+  color: color-mix(in srgb, var(--sp-tone) 66%, var(--muted));
+  transition: color var(--dur-focus) var(--ease-out-quint);
   user-select: none;
+}
+.tg-open:hover .tg-space-badge,
+.tg-open:focus-visible .tg-space-badge {
+  color: var(--sp-tone);
 }
 .tg-space-badge[data-tone="0"] {
   --sp-tone: var(--sp-0);
@@ -1817,13 +1815,13 @@ body.split-dragging .xterm {
 .tg-h:has(> .tg-plus:focus-visible) .tg-rollup {
   opacity: 0;
 }
-/* Nested Git worktree container under parent Space */
+/* Nested Git worktree container under parent Space: quiet branch rail, no heavy boxed tags */
 .tg-wt {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-left: calc(var(--side-x) + 6px);
-  padding-left: 8px;
+  gap: 3px;
+  margin-left: calc(var(--side-x) + 5px);
+  padding-left: 9px;
   border-left: 1px solid var(--line-soft);
 }
 .tg-wt-h {
@@ -1831,38 +1829,23 @@ body.split-dragging .xterm {
   align-items: center;
   gap: 5px;
   min-height: 20px;
-  padding: 2px 6px 1px 2px;
+  padding: 2px 6px 1px 1px;
   color: var(--muted);
   min-width: 0;
 }
-.tg-wt-tag {
+.tg-wt-ic {
   flex: none;
-  padding: 1px 4px;
-  border-radius: var(--r-sm);
-  background: var(--raise2);
-  font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 12px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  display: grid;
+  place-items: center;
   color: var(--quiet);
-  user-select: none;
 }
 .tg-wt-label {
   flex: 0 1 auto;
   min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 1px 6px;
-  border-radius: var(--r-sm);
-  background: var(--hover);
-  border: 1px solid var(--line-soft);
   font-family: var(--mono);
-  font-size: 10.5px;
-  line-height: 14px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;

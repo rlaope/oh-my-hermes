@@ -1192,8 +1192,10 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
               const wMine = wtCards[wi];
               return (
                 <div key={wt.cwd} className="tg-wt" data-testid="term-worktree-group" data-cwd={wt.cwd}>
-                  <div className="tg-wt-h" title={tildePath(wt.cwd, ss.home)}>
-                    <span className="tg-wt-tag" aria-hidden="true">{t("space.worktree")}</span>
+                  <div className="tg-wt-h" title={`${t("space.worktree")} · ${tildePath(wt.cwd, ss.home)}`}>
+                    <span className="tg-wt-ic" aria-hidden="true">
+                      <WorktreeGlyph />
+                    </span>
                     <span className="tg-wt-label" data-testid="term-worktree-label">{wt.label}</span>
                     <button
                       type="button"
@@ -1325,6 +1327,29 @@ function RemoteGroupHead({
   );
 }
 
+/** Minimal geometric Space mark (layered workspace), replacing both the amber folder and boxed 2-letter monogram. */
+function SpaceGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2.5" />
+      <path d="M2.25 6.25h11.5" />
+      <path d="M6.25 6.25v7" />
+    </svg>
+  );
+}
+
+/** Quiet git-branch fork glyph for nested worktrees under a Space. */
+function WorktreeGlyph() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="4.5" cy="3.5" r="1.75" />
+      <circle cx="4.5" cy="12.5" r="1.75" />
+      <circle cx="11.5" cy="5.5" r="1.75" />
+      <path d="M4.5 5.25v5.5M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
+    </svg>
+  );
+}
+
 /** A small folder outline, the TERMINALS group header's icon. */
 function FolderGlyph() {
   return (
@@ -1452,8 +1477,8 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
       <button type="button" className="tg-open" aria-expanded={!shut} aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name })} onClick={toggle} data-testid="term-group-toggle">
         <span className="tg-chev" aria-hidden="true">{shut ? <ChevronRight size={9} /> : <ChevronDown size={9} />}</span>
         <span className="tg-ic">
-          <span className="tg-space-badge" data-tone={badge.tone} aria-hidden="true">
-            {badge.initials}
+          <span className="tg-space-badge" data-space-icon="true" data-tone={badge.tone} aria-hidden="true">
+            <SpaceGlyph />
           </span>
         </span>
         <span className="tg-n">{name}</span>

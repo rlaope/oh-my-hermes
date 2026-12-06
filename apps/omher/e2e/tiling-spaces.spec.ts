@@ -21,8 +21,8 @@ test("neutral Space badges replace yellow folders and nest git worktrees under t
   await expect(term(page, b).locator(".xterm-rows")).toContainText("(mock)");
 
   const parent = page.locator('[data-testid="term-group"][data-cwd="/w/oh-my-hermes"]');
-  await expect(parent.locator(".tg-ic .tg-space-badge")).toBeVisible();
-  await expect(parent.locator(".tg-ic svg")).toHaveCount(0);
+  await expect(parent.locator('.tg-ic .tg-space-badge[data-space-icon="true"]')).toBeVisible();
+  await expect(parent.locator(".tg-ic .tg-space-badge svg")).toHaveCount(1);
   // Worktree is nested inside the parent Space group
   await expect(parent.locator('[data-testid="term-worktree-group"]')).toHaveCount(1);
   await expect(parent.locator('[data-testid="term-worktree-group"]')).toContainText("demo");

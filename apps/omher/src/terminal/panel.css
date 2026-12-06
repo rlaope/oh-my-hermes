@@ -184,10 +184,10 @@
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  opacity: 0.72;
+  opacity: 0.82;
   box-shadow:
-    inset 0 2px 0 0 var(--accent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+    inset 0 1.5px 0 0 color-mix(in srgb, var(--accent) 72%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--line-strong));
 }
 .termpanel-layout[data-focus-border="true"] .termpanel-body.focus-pulse::after {
   animation: termpanel-focus-pulse var(--dur-focus) var(--ease-out-quint) both;
@@ -197,7 +197,7 @@
     opacity: 1;
   }
   to {
-    opacity: 0.72;
+    opacity: 0.82;
   }
 }
 @media (prefers-reduced-motion: reduce) {
