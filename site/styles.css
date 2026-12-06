@@ -2795,3 +2795,60 @@ a.reference-link:hover,
     font-size: 20px;
   }
 }
+
+/* omher desktop app pages (/desktop/) */
+.desktop-page .docs-toc a[aria-current="page"] {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
+
+.desktop-page .desktop-shot {
+  margin: 8px 0 24px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-frame);
+  background: var(--soft);
+}
+
+.desktop-page .desktop-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.desktop-page .desktop-shot--narrow {
+  max-width: 480px;
+}
+
+.desktop-page .docs-section ul {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
+
+.desktop-page .docs-section .command {
+  margin: 12px 0;
+}
+
+.desktop-page .desktop-dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+
+.desktop-page .desktop-dl__note {
+  font-size: 13px;
+}
+
+.desktop-page .desktop-faq h3 {
+  margin-bottom: 6px;
+  font-size: 18px;
+}
+
+@media (max-width: 760px) {
+  .desktop-page .desktop-dl .button {
+    width: 100%;
+    justify-content: center;
+  }
+}

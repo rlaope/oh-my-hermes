@@ -180,6 +180,17 @@ All notable changes will be documented here.
   the install lines equal to the home page's. It is in the sitemap, the docs focused guides and the home footer
   (`site/faq/index.html`, `site/styles.css`, `site/sitemap.xml`, `site/docs/index.html`, `site/index.html`,
   `tests/test_site_faq.py`)
+- **omher.app has a page for each question about the omher desktop app, under `/desktop/`.** Six static pages answer
+  one question each: what omher is (`/desktop/`), where to download it (`/desktop/download/`), how several Hermes
+  profiles become bots (`/desktop/multi-bot/`), how Slack, Discord, Telegram and cron sessions show read-only
+  (`/desktop/slack-discord/`), how subagents and dag-ulw runs show live (`/desktop/subagents/`) and what omher reads,
+  writes and runs (`/desktop/security/`). Each opens with a quotable definition, ends with a short FAQ, and carries
+  `BreadcrumbList` and `FAQPage` JSON-LD (the overview also a `SoftwareApplication` for omher). Copy comes only from
+  `apps/omher/README.md`, `docs/OMHER-BOUNDARY.md` and the omher CHANGELOG entries. The download page resolves its
+  links with `site/omher-dl.js`, the same newest non-draft `omher-v*` lookup as the home page, falling back to
+  `releases?q=omher`; the home page and the `site/omher` install scripts are unchanged. The pages join
+  `sitemap.xml` and the docs focused-guides grid (`site/desktop/`, `site/omher-dl.js`, `site/styles.css`,
+  `site/sitemap.xml`, `site/docs/index.html`, `tests/test_site_desktop_pages.py`).
 
 ## 5.0.3 - 2026-12-04
 
