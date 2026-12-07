@@ -1267,6 +1267,19 @@
       },
       "result": "{ job: string }"
     },
+    "automations.run_now": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "job": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ job: string }"
+    },
     "bots.avatar": {
       "params": {
         "bot": {
@@ -1740,6 +1753,24 @@
       },
       "result": "ComputerToggle"
     },
+    "display.status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; installed: boolean; running: boolean; geometry: string; display: string; blocker: string }"
+    },
+    "display.thumbnail": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ data_url: string; suppressed: boolean }"
+    },
     "elsewhere.list": {
       "params": {
         "bot": {
@@ -1830,6 +1861,36 @@
         }
       },
       "result": "HerOpenResult"
+    },
+    "inbox.list": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "limit": {
+          "optional": true,
+          "type": "number"
+        }
+      },
+      "result": "{ items: { session_id: string; job_id: string; job_name: string; delivered_at: number; preview: string; unread: boolean; running: boolean }[]; unread_count: number }"
+    },
+    "inbox.read": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "read": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "session_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ ok: boolean }"
     },
     "links.places": {
       "params": {
@@ -1952,6 +2013,19 @@
         }
       },
       "result": "PeerProbe"
+    },
+    "plugins.audit": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ name: string; risk_categories: string[]; hook_count: number; isolation: string }"
     },
     "plugins.catalog": {
       "params": {
@@ -2124,6 +2198,92 @@
       },
       "result": "{ success: boolean; restored_to: string; reason: string; restored_files: string[]; error: string }"
     },
+    "rooms.create": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "members": {
+          "optional": false,
+          "type": "string[]"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ room_id: string; name: string; members: string[] }"
+    },
+    "rooms.list": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[] }"
+    },
+    "rooms.log": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "since_seq": {
+          "optional": true,
+          "type": "number"
+        }
+      },
+      "result": "{ events: { seq: number; sender: string; kind: string; text: string }[]; latest_seq: number; has_more: boolean }"
+    },
+    "rooms.send": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ accepted: boolean; driver_started: boolean }"
+    },
+    "rooms.state": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ room_id: string; name: string; members: string[]; driver_status: string }"
+    },
+    "rooms.stop": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ cancelled: boolean }"
+    },
     "routines.list": {
       "params": {
         "bot": {
@@ -2197,6 +2357,15 @@
         }
       },
       "result": "{ model: string; context_used: number; context_max: number; context_percent: number; estimated_total: number; categories: { name: string; tokens: number; percent: number }[]; prompt_cache: { hits: number; writes: number; hit_rate: number } | null }"
+    },
+    "skills.detail": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ skills: { name: string; description: string; est_tokens: number; locked: boolean; source: string }[] }"
     },
     "skills.list": {
       "params": {

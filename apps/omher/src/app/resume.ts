@@ -214,7 +214,7 @@ export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
 export interface ResumeInput {
   bot: string | null;
   bots: readonly string[];
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads";
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
   session: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;

@@ -11,8 +11,9 @@ import { AskBox, BotChip, errorLine, PageHead, Toggle } from "./kit";
 import { CategoryIcon, DotsIcon } from "./icons";
 import { PluginLoad } from "./PluginLoad";
 import { createPluginLists } from "./pluginLists";
+import { PluginRiskAuditBadge, SkillsTab } from "./SkillsTab";
 
-type Tab = "installed" | "browse" | "builtin";
+type Tab = "installed" | "browse" | "builtin" | "skills";
 const CATEGORIES = ["automation", "tools", "memory", "voice", "web", "desktop", "models", "platform", "general"] as const;
 const TIERS = new Set(["official", "verified", "community", "bundled", "user"]);
 
@@ -200,6 +201,7 @@ export function PluginsPage() {
     ["installed", t("plug.tab.installed"), rows ? own.length : null],
     ["browse", t("plug.tab.browse"), catalog ? catalog.total : null],
     ["builtin", t("plug.tab.builtin"), rows ? builtin.length : null],
+    ["skills", t("plug.tab.skills"), null],
   ];
 
   return (
@@ -269,7 +271,9 @@ export function PluginsPage() {
               <PluginLoad key={loaded.n} bot={scope} plugin={loaded.plugin} load={loaded.load} restartBot={loaded.restartBot} testId="page-load" />
             </p>
           )}
-          {tab === "browse" ? (
+          {tab === "skills" ? (
+            <SkillsTab bot={scope} />
+          ) : tab === "browse" ? (
             <Browse
               bot={scope}
               catalog={catalog}
@@ -439,6 +443,7 @@ function InstalledCard({
       testId={`plug-card-${r.name}`}
       control={
         <>
+          {own && <PluginRiskAuditBadge bot={bot.name} pluginName={r.name} />}
           <Toggle on={r.enabled} label={label} onChange={onToggle} testId={`plug-toggle-${r.name}`} />
           {own && (
             <span className="pl-menu">

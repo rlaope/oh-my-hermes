@@ -686,7 +686,7 @@ export interface Ui {
   look: Look;
   /** "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
    *  "automations", "plugins" and "apps" are the pages of the sidebar's foot. */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads";
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
   /** Where a page's back arrow (and Settings' ×) returns: the chat or the session the page was opened from. */
   back: "chat" | "session";
   /** Automations: the job the detail panel shows (`<bot>:<id>`); Plugins: the bot whose plugins the page shows. */
@@ -1477,6 +1477,7 @@ export type Action =
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
+  | { type: "ui.rooms" }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "model.set"; bot: string; current: ModelCurrent & { reasoning_levels?: string[] } }
@@ -2321,6 +2322,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
     case "ui.threads":
       return { ...state, ui: { ...state.ui, view: "threads", back: backOf(state.ui) } };
+    case "ui.rooms":
+      return { ...state, ui: { ...state.ui, view: "rooms", back: backOf(state.ui) } };
     case "ui.lang":
       return { ...state, ui: { ...state.ui, lang: a.lang } };
     case "models":
@@ -2784,6 +2787,7 @@ export interface Actions {
   openTasks(): void;
   /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
   openThreads(): void;
+  openRooms(): void;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
@@ -2969,6 +2973,20 @@ export interface Actions {
   subagentsTail(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.tail"]["result"]>;
   subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
   subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
+  /** Track D: Hosted rooms, cron inbox, plugin audit, skills detail & bot desktop (rule 87). */
+  automationsRunNow(bot: string, job: string): Promise<OpMap["automations.run_now"]["result"]>;
+  inboxList(bot: string, limit?: number): Promise<OpMap["inbox.list"]["result"]>;
+  inboxRead(bot: string, sessionId: string, read?: boolean): Promise<OpMap["inbox.read"]["result"]>;
+  roomsList(bot: string): Promise<OpMap["rooms.list"]["result"]>;
+  roomsCreate(bot: string, name: string, members: string[]): Promise<OpMap["rooms.create"]["result"]>;
+  roomsState(bot: string, roomId: string): Promise<OpMap["rooms.state"]["result"]>;
+  roomsLog(bot: string, roomId: string, sinceSeq?: number): Promise<OpMap["rooms.log"]["result"]>;
+  roomsSend(bot: string, roomId: string, text: string): Promise<OpMap["rooms.send"]["result"]>;
+  roomsStop(bot: string, roomId: string): Promise<OpMap["rooms.stop"]["result"]>;
+  displayStatus(bot: string): Promise<OpMap["display.status"]["result"]>;
+  displayThumbnail(bot: string): Promise<OpMap["display.thumbnail"]["result"]>;
+  pluginsAudit(bot: string, name: string): Promise<OpMap["plugins.audit"]["result"]>;
+  skillsDetail(bot: string): Promise<OpMap["skills.detail"]["result"]>;
 }
 
 export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus">;
@@ -4081,6 +4099,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openThreads: () => dispatch({ type: "ui.threads" }),
+    openRooms: () => dispatch({ type: "ui.rooms" }),
     tasksLinear: (bot) => bridge.request("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {
       const thread = await createThread(bot, title);
@@ -4540,6 +4559,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       bridge.request("subagents.steer", session ? { bot, subagent_id: subagentId, text, session } : { bot, subagent_id: subagentId, text }),
     subagentsInterrupt: (bot, subagentId, session) =>
       bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
+    automationsRunNow: (bot, job) => bridge.request("automations.run_now", { bot, job }),
+    inboxList: (bot, limit) => bridge.request("inbox.list", limit !== undefined ? { bot, limit } : { bot }),
+    inboxRead: (bot, sessionId, read) => bridge.request("inbox.read", read !== undefined ? { bot, session_id: sessionId, read } : { bot, session_id: sessionId }),
+    roomsList: (bot) => bridge.request("rooms.list", { bot }),
+    roomsCreate: (bot, name, members) => bridge.request("rooms.create", { bot, name, members }),
+    roomsState: (bot, roomId) => bridge.request("rooms.state", { bot, room_id: roomId }),
+    roomsLog: (bot, roomId, sinceSeq) => bridge.request("rooms.log", sinceSeq !== undefined ? { bot, room_id: roomId, since_seq: sinceSeq } : { bot, room_id: roomId }),
+    roomsSend: (bot, roomId, text) => bridge.request("rooms.send", { bot, room_id: roomId, text }),
+    roomsStop: (bot, roomId) => bridge.request("rooms.stop", { bot, room_id: roomId }),
+    displayStatus: (bot) => bridge.request("display.status", { bot }),
+    displayThumbnail: (bot) => bridge.request("display.thumbnail", { bot }),
+    pluginsAudit: (bot, name) => bridge.request("plugins.audit", { bot, name }),
+    skillsDetail: (bot) => bridge.request("skills.detail", { bot }),
   };
 
   return {

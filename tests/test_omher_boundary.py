@@ -1699,7 +1699,7 @@ class DocPins(unittest.TestCase):
         # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
         # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
         # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
-        self.assertTrue(6 <= len(rules) <= 86, len(rules))
+        self.assertTrue(6 <= len(rules) <= 87, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:

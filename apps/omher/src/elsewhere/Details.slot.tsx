@@ -27,6 +27,7 @@ import { useNow } from "./useNow";
 import { RunsTab } from "../runs/RunsTab";
 import { RollbackTab } from "./RollbackTab";
 import { SubagentsTab } from "./SubagentsTab";
+import { BotDesktopCard } from "./BotDesktopCard";
 import { NeedsTab, useNeedsCount } from "../needs/NeedsTab";
 import { useHerPrefs } from "../her/prefs";
 import { markTabPicked } from "../chat/parts/PanelButton";
@@ -281,6 +282,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
             ))}
           </ul>
         )}
+        <BotDesktopCard bot={bot} />
       </div>
     </div>
   );
