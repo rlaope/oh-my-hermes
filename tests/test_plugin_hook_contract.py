@@ -55,22 +55,30 @@ from omh.workflows.plugin_manifest_yaml import (
 )
 
 
-# hermes_cli/plugins.py:107-188 at tag v2026.9.7 (Hermes 0.21.1).
+# hermes_cli/plugins.py:114-219 at tag v0.23.6 (a6d60eda2a).
 EXPECTED_HERMES_HOOKS = frozenset(
     {
+        "agent_loop_stopped",
         "api_request_error",
         "gateway_platform_event",
         "kanban_task_blocked",
         "kanban_task_claimed",
         "kanban_task_completed",
+        "on_human_input_request",
+        "on_human_input_resolved",
         "on_interim_message",
         "on_kanban_dispatch_tick",
         "on_kanban_task_updated",
         "on_kanban_worker_exited",
         "on_kanban_worker_spawned",
         "on_kanban_worker_stale_claim",
+        "on_room_member_activity",
+        "on_session_delete",
         "on_session_end",
         "on_session_finalize",
+        "on_session_open",
+        "on_session_prompt",
+        "on_session_prompt_settled",
         "on_session_reset",
         "on_session_start",
         "on_skill_lifecycle",
@@ -79,10 +87,15 @@ EXPECTED_HERMES_HOOKS = frozenset(
         "on_stream_start",
         "post_api_request",
         "post_approval_response",
+        "post_auxiliary_call",
+        "post_compaction",
+        "post_curator_run",
+        "post_gateway_admission",
         "post_llm_call",
         "post_tool_call",
         "pre_api_request",
         "pre_approval_request",
+        "pre_auxiliary_call",
         "pre_command",
         "pre_gateway_dispatch",
         "pre_llm_call",
@@ -97,16 +110,22 @@ EXPECTED_HERMES_HOOKS = frozenset(
         "transform_tool_result",
     }
 )
-# hermes_cli/plugins_dispatch.py:41 plus the one fail-closed policy hook at :48.
+# hermes_cli/plugins_dispatch.py:42-60 at v0.23.6.
 EXPECTED_BOUNDED_HOOKS = frozenset(
     {
         "api_request_error",
         "on_session_end",
+        "on_session_open",
         "on_session_start",
         "post_api_request",
+        "post_auxiliary_call",
+        "post_compaction",
+        "post_gateway_admission",
         "post_llm_call",
         "post_tool_call",
         "pre_api_request",
+        "pre_auxiliary_call",
+        "pre_command",
         "pre_llm_call",
         "pre_tool_call",
         "pre_verify",
@@ -115,10 +134,12 @@ EXPECTED_BOUNDED_HOOKS = frozenset(
         "transform_tool_result",
     }
 )
-# hermes_cli/plugins_dispatch.py:48 -- the only hook whose timeout blocks.
+# hermes_cli/plugins_dispatch.py:60 -- the only hook whose timeout blocks.
 EXPECTED_FAIL_CLOSED_HOOKS = frozenset({"pre_tool_call"})
-# agent/plugin_stream_hooks.py:1-7, enqueued at agent/stream_delivery.py:38-45.
-EXPECTED_QUEUED_HOOKS = frozenset({"on_interim_message", "on_stream_delta", "on_stream_end", "on_stream_start"})
+# agent/plugin_stream_hooks.py:1-7 + on_room_member_activity (plugins.py:160-165).
+EXPECTED_QUEUED_HOOKS = frozenset(
+    {"on_interim_message", "on_room_member_activity", "on_stream_delta", "on_stream_end", "on_stream_start"}
+)
 # Hooks whose consumed return can stop, refuse, or redirect the action.
 EXPECTED_POLICY_GATES = frozenset({"pre_gateway_dispatch", "pre_tool_call", "pre_verify"})
 # website/docs/user-guide/features/hooks.md:439-477, "Transform" rows.
@@ -140,7 +161,7 @@ def _manifest(*lines: str) -> str:
 class HookVocabularyPinTests(unittest.TestCase):
     def test_mapping_covers_exactly_the_supported_host_hook_vocabulary(self) -> None:
         self.assertEqual(set(HERMES_HOOK_CONTRACTS), set(EXPECTED_HERMES_HOOKS))
-        self.assertEqual(len(HERMES_HOOK_CONTRACTS), 37)
+        self.assertEqual(len(HERMES_HOOK_CONTRACTS), 50)
 
     def test_every_classification_uses_a_closed_value(self) -> None:
         for name, contract in HERMES_HOOK_CONTRACTS.items():
@@ -223,7 +244,7 @@ class HookVocabularyPinTests(unittest.TestCase):
     def test_the_pinned_version_satisfies_the_supported_range(self) -> None:
         self.assertEqual(host_range_status(PLUGIN_HOOK_CONTRACT_RANGE), "supported")
         self.assertEqual(host_range_status(f">={PLUGIN_HOOK_CONTRACT_VERSION}"), "supported")
-        self.assertEqual(host_range_status(">=0.22.0,<0.23.0"), "unsupported")
+        self.assertEqual(host_range_status(">=0.24.0,<0.25.0"), "unsupported")
         self.assertEqual(host_range_status("whatever"), "unparsable")
         self.assertEqual(host_range_status(None), "undeclared")
 
@@ -292,7 +313,7 @@ class HookDeclarationTests(unittest.TestCase):
     def test_reads_and_classifies_a_declared_hook_list(self) -> None:
         declaration = read_hook_declaration(
             _manifest(
-                'requires_hermes: ">=0.21.1,<0.22.0"',
+                f'requires_hermes: "{PLUGIN_HOOK_CONTRACT_RANGE}"',
                 "provides_hooks:",
                 "  - post_tool_call",
                 "  - pre_tool_call",

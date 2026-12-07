@@ -16,6 +16,22 @@ _IDENTITY_VARS = ("_SESSION_ID", "_BROWSER_CONTROL_PRINCIPAL",
                   "_BROWSER_CONTROL_TRANSPORT_FAMILY", "_SESSION_MESSAGE_ID")
 
 
+def host_captured_cdp_capability() -> dict[str, object]:
+    """Read-only probe for Hermes v0.23.6+ `browser.supervisor.SUPERVISOR_REGISTRY.capture`.
+
+    Additive telemetry only: does NOT replace `_host_identity()`'s fail-closed
+    principal guard for mutating browser leases.
+    """
+    try:
+        from browser import supervisor
+    except ImportError:
+        return {"supported": False, "reason": "browser_supervisor_missing"}
+    registry = getattr(supervisor, "SUPERVISOR_REGISTRY", None)
+    if registry is not None and callable(getattr(registry, "capture", None)):
+        return {"supported": True, "reason": "supervisor_capture_available"}
+    return {"supported": False, "reason": "supervisor_capture_missing"}
+
+
 def host_browser_capability():
     """Feature-level API support only; never a grant or a cached verdict.
 

@@ -201,7 +201,7 @@ def _loader_command(python, root, execute, env, timeout):
                 or not all(isinstance(arg, str) and arg and "\0" not in arg for arg in argv)
                 or not Path(argv[0]).is_absolute() or not Path(argv[0]).is_file()):
             raise _RuntimeUnavailable("hermes_runtime_command_failed")
-        root = root or _launcher_code_root(Path(launcher))
+        root = root or _launcher_code_root(Path(launcher)) or _runtime_argv_code_root(argv)
         if root is None or not (root / "hermes_cli").is_dir():
             raise _RuntimeUnavailable("hermes_code_tree_absent")
         # The printer owns interpreter selection. Read PM's committed dependency
@@ -234,6 +234,36 @@ def _launcher_code_root(launcher: Path) -> Path | None:
     for root in target.parents:
         if (root / "hermes_cli").is_dir():
             return root
+    return None
+
+
+def _runtime_argv_code_root(argv: list[str]) -> Path | None:
+    """Resolve the Hermes code root embedded in `--print-runtime-command` argv.
+
+    Wrapper launchers (such as `~/.local/bin/hermes` on PM-managed installs)
+    live outside the code tree; their `--print-runtime-command` script inserts
+    the code tree path via `sys.path.insert(0, '<path>')`.
+    """
+    import ast
+
+    for idx, arg in enumerate(argv):
+        if arg == "-c" and idx + 1 < len(argv):
+            try:
+                tree = ast.parse(argv[idx + 1])
+            except SyntaxError:
+                return None
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "insert"
+                    and len(node.args) == 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)
+                ):
+                    candidate = Path(node.args[1].value)
+                    if candidate.is_absolute() and (candidate / "hermes_cli").is_dir():
+                        return candidate
     return None
 
 
