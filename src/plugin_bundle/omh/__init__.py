@@ -1,3 +1,13 @@
+"""OMH thin native Hermes plugin bundle.
+
+Discovery contract markers (must remain within the first 8 KB of this file for
+Hermes' text-scanning loaders in ``plugins/memory/__init__.py`` and
+``plugins/context_engine/__init__.py``):
+- ``register_memory_provider`` (``OmhMemoryProvider``)
+- ``register_context_engine`` (``omh_local`` opt-in context engine)
+- ``register_delegation_provider`` (OMH delegation backend)
+"""
+
 from __future__ import annotations
 
 from functools import partial
@@ -206,7 +216,11 @@ def _register_local_context_engine(
     if base_cls is None:
         return
     ctx_len = posture["context_length"] if isinstance(posture.get("context_length"), int) else 32_768
-    _register_optional_surface(ctx, "register_context_engine", build_engine(base_cls, context_length=ctx_len))
+    if callable(getattr(ctx, "register_context_engine", None)):
+        try:
+            ctx.register_context_engine(build_engine(base_cls, context_length=ctx_len))  # type: ignore[attr-defined]
+        except (TypeError, ValueError):
+            return
 
 
 def register(ctx: _PluginContext) -> None:
@@ -252,7 +266,14 @@ def register(ctx: _PluginContext) -> None:
     runtime_paths.note_host_registration(ctx)
     from .memory_provider import OmhMemoryProvider
 
-    _register_optional_surface(ctx, "register_memory_provider", OmhMemoryProvider())
+    # Direct `ctx.register_memory_provider(...)` call (not name-indirected) so
+    # Hermes' AST fallback (`_defines_memory_provider`) always finds OMH even if
+    # the 8 KB text scan is ever bypassed.
+    if callable(getattr(ctx, "register_memory_provider", None)):
+        try:
+            ctx.register_memory_provider(OmhMemoryProvider())  # type: ignore[attr-defined]
+        except (TypeError, ValueError):
+            pass
     # ``get_config`` is a real Hermes PluginContext API.  Disabled installs
     # neither import the guard nor import SQLite nor register its hooks.
     get_config = getattr(ctx, "get_config", None)
