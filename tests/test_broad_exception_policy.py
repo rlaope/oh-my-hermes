@@ -1251,8 +1251,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # reader failure is a record with `error` under the route's schema, as `hud_payload` answers one).
 # 122 -> 123 / 111 -> 112: `desktop_events.send_dag_changed`, the `dag.changed` event to the Desktop pane after
 # `omh_dag` wrote a run (a failure is logged by class name at debug; the written run's answer is unchanged).
-# 123 -> 135 / 112 -> 122: native plugin failure guards now surface class-only
-# diagnostics or an explicit RPC error. Emission and workspace anchors each have two handlers.
+# 123 -> 135 / 112 -> 122: Hermes v0.23.6 native plugin surfaces (#3470, #3473):
+# `_resolve_profile_omh_home`, `_append_skill_telemetry_jsonl`, `_emit_kanban_event` (2 handlers),
+# `_safe_default_hermes_home`, `_deliver_warm_review`, `maybe_run_warm_reviewer`,
+# `_resolve_workspace_root` (2 handlers), `emit_session_update`, `post_omh_card`, and `_rpc_dag_state`.
 EXPECTED_HANDLER_COUNT = 135
 EXPECTED_ANCHOR_COUNT = 122
 

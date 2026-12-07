@@ -34,6 +34,13 @@ SHORT_HINT = " · /whats-new lists it"
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.4": (
+        "/model adds a 2-pane explorer with Roles, speed stats and inline keys",
+        "Long-term memory gains SQLite hybrid search, entity graph & dreaming",
+        "Shift+Tab stays in normal/plan; /yolo on asks before dropping prompts",
+        "omher: Antigravity + API usage meters, +N overflow pill and Memory UI",
+        "omher: bot threads survive Windows reboots; auth scopes to -p <bot>",
+    ),
     "5.0.3": (
         "A Hermes Desktop theme and launch look: /theme desktop",
         "/diff opens a read-only pager on the workspace's Git diff",
