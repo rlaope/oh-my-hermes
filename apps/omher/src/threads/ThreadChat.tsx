@@ -10,7 +10,6 @@ import { PanelButton } from "../chat/parts/PanelButton";
 import { LostTurnBlock } from "../chat/parts/LostTurnBlock";
 import { ComputerLine } from "../chat/computer/ComputerLine";
 import { latestAnswer } from "../chat/computer/needsScreen";
-import { promptsOf } from "../chat/parts/promptHistory";
 import { Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
@@ -94,7 +93,6 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name
           skills
           skillsOf={bot.name}
-          history={promptsOf(chat?.items)}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}
