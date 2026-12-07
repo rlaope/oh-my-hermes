@@ -44,17 +44,23 @@ export function BotDesktopCard({ bot }: { bot: Bot }) {
     };
   }, [bot.name, bot.status, loadThumb]);
 
-  if (!status || !status.supported || !status.running) return null;
+  if (!status) return null;
 
   return (
     <div className="pn-card" style={{ marginTop: 10 }} data-testid="bot-desktop-card">
       <div className="pn-head-row">
         <span className="pn-h">{t("desk.title")}</span>
-        <button type="button" className="pn-btn" onClick={() => void loadThumb()}>
-          {t("desk.refresh")}
-        </button>
+        {status.supported && status.running && (
+          <button type="button" className="pn-btn" onClick={() => void loadThumb()}>
+            {t("desk.refresh")}
+          </button>
+        )}
       </div>
-      <div className="pn-sub">{t("desk.running", { geo: status.geometry || status.display || "active" })}</div>
+      <div className="pn-sub">
+        {status.supported && status.running
+          ? t("desk.running", { geo: status.geometry || status.display || "active" })
+          : status.blocker || t("space.inboxIdle")}
+      </div>
       {thumb && (
         <img
           src={thumb}

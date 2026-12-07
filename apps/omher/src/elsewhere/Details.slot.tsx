@@ -127,7 +127,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
   const chat = s.chats[bot.name];
   const now = useNow(open && away.some((a) => a.running));
   const [all, setAll] = useState(false);
-  const [tool, setTool] = useState<"session" | "rollback" | "subagents" | null>(null);
+  const [tool, setTool] = useState<"session" | "rollback" | "subagents" | "desktop" | null>(null);
   useEffect(() => {
     setTool(null);
   }, [bot.name]);
@@ -318,6 +318,15 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
           </button>
           <button
             type="button"
+            className={`pn-btn${tool === "desktop" ? " on" : ""}`}
+            aria-expanded={tool === "desktop"}
+            onClick={() => setTool((cur) => (cur === "desktop" ? null : "desktop"))}
+            data-testid="details-tool-desktop"
+          >
+            {tr("desk.title")}
+          </button>
+          <button
+            type="button"
             className="pn-btn"
             onClick={() => s.openRooms()}
             data-testid="details-open-rooms"
@@ -328,7 +337,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
         {open && tool === "session" && <SessionToolsBar bot={bot} session={s.ui.thread ?? undefined} inline />}
         {open && tool === "rollback" && <RollbackTab bot={bot} />}
         {open && tool === "subagents" && <SubagentsTab bot={bot} />}
-        <BotDesktopCard bot={bot} />
+        {open && tool === "desktop" && <BotDesktopCard bot={bot} />}
       </div>
     </div>
   );
