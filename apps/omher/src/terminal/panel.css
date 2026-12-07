@@ -178,16 +178,27 @@
   transition: opacity 0.12s ease;
 }
 /* Active focus border & 140ms GPU-composited opacity focus pulse on bottom terminal splits */
+.termpanel-layout[data-focus-border="true"] .termpanel-body.focused::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 24px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent);
+}
 .termpanel-layout[data-focus-border="true"] .termpanel-body.focused::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  opacity: 0.82;
+  opacity: 0.88;
   box-shadow:
-    inset 0 1.5px 0 0 color-mix(in srgb, var(--accent) 72%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--line-strong));
+    inset 0 2px 0 0 color-mix(in srgb, var(--accent) 82%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line-strong));
 }
 .termpanel-layout[data-focus-border="true"] .termpanel-body.focus-pulse::after {
   animation: termpanel-focus-pulse var(--dur-focus) var(--ease-out-quint) both;
@@ -197,7 +208,7 @@
     opacity: 1;
   }
   to {
-    opacity: 0.82;
+    opacity: 0.88;
   }
 }
 @media (prefers-reduced-motion: reduce) {

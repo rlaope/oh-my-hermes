@@ -2001,7 +2001,9 @@ body.row-dragging .bot-w .bot-new {
   background: var(--seg-on);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 [data-theme="light"] .side-mode-btn.on,
 [data-theme="light"] .side-mode-btn.active,
@@ -2107,8 +2109,9 @@ body.row-dragging .bot-w .bot-new {
   border-color: var(--line-soft);
 }
 .ai-row.active {
-  background: var(--active-row);
-  border-color: var(--line);
+  background: color-mix(in srgb, var(--accent) 8%, var(--active-row));
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .ai-row:focus-visible {
   outline: 2px solid var(--muted);
@@ -2259,9 +2262,9 @@ body.row-dragging .bot-w .bot-new {
   content: "";
   position: absolute;
   left: -4px;
-  top: 7px;
-  bottom: 7px;
-  width: 2.5px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--accent);
 }
@@ -2281,22 +2284,40 @@ body.row-dragging .bot-w .bot-new {
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
-  color: color-mix(in srgb, var(--sp-tone) 74%, var(--ink));
-  background: color-mix(in srgb, var(--sp-tone) 9%, var(--raise));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 20%, var(--line-soft));
+  color: color-mix(in srgb, var(--sp-tone) 82%, var(--ink));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sp-tone) 17%, var(--raise2)) 0%,
+    color-mix(in srgb, var(--sp-tone) 9%, var(--raise)) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 26%, var(--line-soft));
   transition:
     background var(--dur-focus) var(--ease-out-quint),
     box-shadow var(--dur-focus) var(--ease-out-quint),
     color var(--dur-focus) var(--ease-out-quint);
 }
 .sr-item:hover .sr-badge {
-  background: color-mix(in srgb, var(--sp-tone) 15%, var(--raise2));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 34%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sp-tone) 24%, var(--raise2)) 0%,
+    color-mix(in srgb, var(--sp-tone) 13%, var(--raise)) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 44%, var(--line));
   color: var(--ink);
 }
 .sr-item.active .sr-badge {
-  background: color-mix(in srgb, var(--sp-tone) 18%, var(--raise2));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 46%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sp-tone) 28%, var(--raise2)) 0%,
+    color-mix(in srgb, var(--sp-tone) 15%, var(--raise)) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 0 1.25px color-mix(in srgb, var(--sp-tone) 56%, var(--accent));
   color: var(--ink);
 }
 .sr-badge[data-tone="0"],
@@ -2365,6 +2386,31 @@ body.row-dragging .bot-w .bot-new {
 }
 .sr-dot.busy {
   background: var(--term-run);
+  box-shadow:
+    0 0 0 1.5px var(--page),
+    0 0 0 3px color-mix(in srgb, var(--term-run) 28%, transparent);
+}
+.sr-count {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--raise2);
+  box-shadow:
+    0 0 0 1.5px var(--page),
+    inset 0 0 0 1px var(--line);
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .sr-add {
   width: 28px;

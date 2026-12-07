@@ -174,6 +174,10 @@ function SpaceRailItem({
         <span className="sr-dot needs" aria-hidden="true" />
       ) : busy ? (
         <span className="sr-dot busy" aria-hidden="true" />
+      ) : liveIds.length > 1 ? (
+        <span className="sr-count" aria-hidden="true">
+          {liveIds.length > 9 ? "9+" : liveIds.length}
+        </span>
       ) : null}
     </button>
   );

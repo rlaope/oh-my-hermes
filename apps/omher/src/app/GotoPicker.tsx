@@ -6,7 +6,7 @@ import "./gotoPicker.css";
 import { t, type Key } from "../i18n";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { getSessions, useSessions } from "../sessions/sessions";
-import { isTerminalRec, termFallbackName, tildePath } from "../sessions/agents";
+import { isTerminalRec, termDisplayTitle, termFallbackName, tildePath } from "../sessions/agents";
 import { isRemote } from "../sessions/rterm";
 import { pickTitle } from "../sessions/titles";
 import { flowingShown, termActs } from "../sessions/termActivity";
@@ -207,16 +207,19 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
       working: !!s.chats[b.name]?.turn,
     }));
 
-    const sessionInputs = ss.list.map((rec) => ({
-      id: rec.id,
-      title: pickTitle(rec, termFallbackName(rec, ss.agents)).title,
-      cwd: rec.cwd,
-      displayCwd: tildePath(rec.cwd, ss.home),
-      agent: rec.agent,
-      status: rec.status,
-      busy: flowingShown(termActs.get(rec.id), now),
-      needs: askSet.has(rec.id),
-    }));
+    const sessionInputs = ss.list.map((rec) => {
+      const act = termActs.get(rec.id);
+      return {
+        id: rec.id,
+        title: termDisplayTitle(rec, ss.agents, act.oscTitle).title,
+        cwd: rec.cwd,
+        displayCwd: tildePath(rec.cwd, ss.home),
+        agent: rec.agent,
+        status: rec.status,
+        busy: flowingShown(act, now),
+        needs: askSet.has(rec.id),
+      };
+    });
 
     const openTermRec = s.ui.view === "session" && s.ui.session ? ss.list.find((r) => r.id === s.ui.session) : null;
     const openGroup = openTermRec ? groupOf(split.groups, openTermRec.id) : null;
@@ -321,6 +324,10 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
         onKeyDown={onKeyDown}
       >
         <div className="goto-head">
+          <svg className="goto-search-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.75" />
+            <path d="M10.6 10.6L14 14" />
+          </svg>
           <input
             ref={inputRef}
             type="search"
@@ -333,6 +340,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
             aria-controls="goto-listbox"
             data-testid="goto-input"
           />
+          <kbd className="goto-esc" aria-hidden="true">⎋</kbd>
         </div>
         <div ref={listRef} id="goto-listbox" className="goto-list" role="listbox" aria-label={t("goto.title")} data-testid="goto-list">
           {grouped.length === 0 ? (

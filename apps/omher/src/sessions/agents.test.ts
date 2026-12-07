@@ -18,6 +18,8 @@ import {
   rowModel,
   splitPaneName,
   termActivity,
+  termDisplayTitle,
+  termOscTitleLabel,
   terminalNote,
   termStatus,
   isNews,
@@ -336,5 +338,27 @@ describe("a ring is news, a known wait is the warning", () => {
     // a ring from a program that has since ended is not news: how it ended says more
     expect(rowModel({ ...term, status: "exited", exitCode: 0 }, undefined, undefined, "bell").mark).toBeNull();
     expect(rowModel({ ...term, status: "exited", exitCode: 0 }, undefined, undefined, undefined, true).mark).toBeNull();
+  });
+});
+
+describe("termOscTitleLabel & termDisplayTitle", () => {
+  const shell = (cwd: string, extra: Partial<SessionRec> = {}) => ({ agent: "shell" as const, cwd, ...extra });
+
+  it("extracts concise command labels from live shell OSC titles while ignoring generic shells and raw paths", () => {
+    expect(termOscTitleLabel("git log --oneline", "/w/oh-my-hermes")).toBe("git log --oneline");
+    expect(termOscTitleLabel("vitest run", "/w/oh-my-hermes")).toBe("vitest run");
+    expect(termOscTitleLabel("zsh", "/w/oh-my-hermes")).toBe("");
+    expect(termOscTitleLabel("-zsh", "/w/oh-my-hermes")).toBe("");
+    expect(termOscTitleLabel("Terminal", "/w/oh-my-hermes")).toBe("");
+    expect(termOscTitleLabel("~/Desktop/khope/oh-my-hermes", "/w/oh-my-hermes")).toBe("");
+    expect(termOscTitleLabel("khope@mac:~/code", "/w/oh-my-hermes")).toBe("");
+    expect(termOscTitleLabel("oh-my-hermes", "/w/oh-my-hermes")).toBe("");
+  });
+
+  it("promotes meaningful OSC titles for unnamed bare shells while preserving explicit titles and bare fallback", () => {
+    expect(termDisplayTitle(shell("/w/app"), null, "pnpm test")).toEqual({ title: "pnpm test", source: "folder", fromOsc: true });
+    expect(termDisplayTitle(shell("/w/app"), null, "")).toEqual({ title: "Terminal", source: "folder", fromOsc: false });
+    expect(termDisplayTitle(shell("/w/app", { title: "Server" }), null, "pnpm dev")).toEqual({ title: "Server", source: "person", fromOsc: false });
+    expect(termDisplayTitle(shell("/w/app", { fgAgent: "claude" }), null, "claude")).toEqual({ title: "Claude Code", source: "folder", fromOsc: false });
   });
 });
