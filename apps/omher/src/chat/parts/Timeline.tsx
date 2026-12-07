@@ -21,6 +21,7 @@ import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { NowLine } from "./NowLine";
+import { FallbackNotice } from "./FallbackNotice";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -223,6 +224,9 @@ export function Timeline({
       case "briefNotice":
         return <BriefNotice bot={bot} />;
       case "system":
+        if (it.notice === "fallback" && it.detail) {
+          return <FallbackNotice detail={it.detail} />;
+        }
         return (
           <div
             className={`line sys${it.detail ? " sys-d" : ""}`}
@@ -230,8 +234,7 @@ export function Timeline({
           >
             {it.detail ? (
               <span className="sys-b">
-                {/* a backup-model switch: omher's title, in the language the page shows now */}
-                <span className="line-t">{it.notice === "fallback" ? t("backup.switched") : it.text}</span>
+                <span className="line-t">{it.text}</span>
                 <span className="sys-detail" data-testid="system-detail">
                   {it.detail}
                 </span>

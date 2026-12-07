@@ -74,13 +74,14 @@ test("Alt+ArrowUp / Alt+ArrowDown in the chat body move between your own message
   expect((await lit(page)).text).toBe("");
 });
 
-test("in the composer Alt+ArrowUp still recalls the last prompt and the chat does not move", async ({ page }) => {
+test("in the composer Alt+ArrowUp leaves the draft intact and the chat does not move", async ({ page }) => {
   await longChat(page);
   const box = page.getByTestId("composer");
   await box.click();
+  await box.fill("keep my draft");
   const before = await tl(page).evaluate((el) => el.scrollTop);
   await box.press("Alt+ArrowUp");
-  await expect(box).toHaveValue(ASKS[2]);
+  await expect(box).toHaveValue("keep my draft");
   expect(await tl(page).evaluate((el) => el.scrollTop)).toBe(before);
   expect((await lit(page)).text).toBe("");
 });
