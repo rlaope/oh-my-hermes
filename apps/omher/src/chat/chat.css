@@ -1425,8 +1425,8 @@
 .sess-ctx-pill:hover { color: var(--ink); background: var(--raise2); }
 .sess-cache-tag { font-size: 10px; color: var(--accent); font-weight: 600; }
 .sess-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 280px; padding: 10px; border-radius: var(--r); border: 1px solid var(--line); background: var(--pop); box-shadow: var(--pop-shadow); display: flex; flex-direction: column; gap: 8px; }
-.sess-pop-head { font-size: 12px; font-weight: 600; color: var(--ink); }
-.sess-pop-meta { font-size: 11px; color: var(--muted); }
+.sess-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.sess-pop-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
 .sess-cats { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--body); }
 .sess-cat-row { display: flex; justify-content: space-between; gap: 8px; }
 .sess-pop-actions { display: flex; flex-wrap: wrap; gap: 6px; }

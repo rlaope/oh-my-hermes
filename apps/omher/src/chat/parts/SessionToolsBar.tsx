@@ -18,6 +18,7 @@ function formatTtl(seconds: number | null): string {
 export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; session?: string; inline?: boolean }) {
   const s = useStore();
   const chatKey = session ? folderKey(bot.name, session) : bot.name;
+  const chatLoaded = !!s.chats[chatKey]?.loaded;
   const btwAnswer = s.chats[chatKey]?.btw;
   const rootRef = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<ContextSnap | null>(null);
@@ -37,7 +38,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         /* gateway may be older than v0.23.6; keep context breakdown hidden cleanly */
       }
     },
-    [bot.name, bot.status, s.conn, session],
+    [bot.name, bot.status, s.conn, session, chatLoaded],
   );
 
   useEffect(() => {
@@ -93,7 +94,20 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
 
   if (bot.status !== "online") return null;
 
-  const pct = ctx ? Math.round(ctx.context_percent) : null;
+  const effectiveUsed = ctx ? (ctx.context_used > 0 ? ctx.context_used : ctx.estimated_total) : 0;
+  const pct = ctx && ctx.context_max > 0
+    ? ctx.context_percent > 0
+      ? Math.round(ctx.context_percent)
+      : effectiveUsed > 0
+        ? Math.max(1, Math.round((effectiveUsed / ctx.context_max) * 100))
+        : 0
+    : null;
+  const ctxBadge =
+    pct !== null
+      ? t("ctx.badge", { pct })
+      : effectiveUsed > 0
+        ? t("skills.tokens", { n: effectiveUsed.toLocaleString() })
+        : null;
   const cacheLabel =
     ctx?.prompt_cache && ctx.prompt_cache.confidence !== "unknown" && !ctx.prompt_cache.warming_off
       ? t("ctx.cacheWarm", {
@@ -106,12 +120,16 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
     <>
       <div className="sess-pop-head">
         <span>{t("ctx.title")}</span>
-        {pct !== null && <span className="pn-badge">{t("ctx.badge", { pct })}</span>}
-        {cacheLabel && <span className="sess-cache-tag">{cacheLabel}</span>}
+        {ctxBadge && <span className="pn-badge">{ctxBadge}</span>}
       </div>
-      {ctx && ctx.context_max > 0 && (
+      {((ctx && ctx.context_max > 0) || cacheLabel) && (
         <div className="sess-pop-meta">
-          {t("ctx.used", { used: ctx.context_used.toLocaleString(), max: ctx.context_max.toLocaleString() })}
+          <span>
+            {ctx && ctx.context_max > 0
+              ? t("ctx.used", { used: effectiveUsed.toLocaleString(), max: ctx.context_max.toLocaleString() })
+              : ""}
+          </span>
+          {cacheLabel && <span className="sess-cache-tag">{cacheLabel}</span>}
         </div>
       )}
       {ctx && ctx.categories.length > 0 && (

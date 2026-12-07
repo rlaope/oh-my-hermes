@@ -196,8 +196,8 @@ Protocol version 1: 110 ops, 43 events. `?` marks an optional param. Types are T
 | `rollback.list` | `bot`, `session?` | `{ enabled: boolean; checkpoints: { hash: string; label: string; ts: number \| string \| null }[]; undo_hint: string }` |
 | `rollback.restore` | `bot`, `hash`, `file_path?`, `all?`, `session?` | `{ success: boolean; restored_to: string; reason: string; restored_files: string[]; history_removed: number; error: string }` |
 | `rooms.create` | `bot`, `name`, `members` | `{ room_id: string; name: string; members: string[] }` |
-| `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[] }` |
-| `rooms.log` | `bot`, `room_id`, `since_seq?` | `{ events: { seq: number; sender: string; kind: string; text: string }[]; latest_seq: number; has_more: boolean }` |
+| `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] }` |
+| `rooms.log` | `bot`, `room_id`, `since_seq?` | `{ events: { seq: number; sender: string; profile?: string; kind: string; text: string }[]; latest_seq: number; has_more: boolean }` |
 | `rooms.send` | `bot`, `room_id`, `text` | `{ accepted: boolean; driver_started: boolean }` |
 | `rooms.state` | `bot`, `room_id` | `{ room_id: string; name: string; members: string[]; driver_status: string }` |
 | `rooms.stop` | `bot`, `room_id` | `{ cancelled: boolean }` |
