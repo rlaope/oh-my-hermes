@@ -25,6 +25,8 @@ import {
 } from "./PanelTabs";
 import { useNow } from "./useNow";
 import { RunsTab } from "../runs/RunsTab";
+import { RollbackTab } from "./RollbackTab";
+import { SubagentsTab } from "./SubagentsTab";
 import { NeedsTab, useNeedsCount } from "../needs/NeedsTab";
 import { useHerPrefs } from "../her/prefs";
 import { markTabPicked } from "../chat/parts/PanelButton";
@@ -99,6 +101,8 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           {open && tab === "schedule" && <ScheduleTab bot={bot} />}
           {open && tab === "worktrees" && <WorktreesTab bot={bot} onOpenDiff={openDiff} />}
           {open && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
+          {open && tab === "rollback" && <RollbackTab bot={bot} />}
+          {open && tab === "subagents" && <SubagentsTab bot={bot} />}
           {open && tab === "runs" && <RunsTab bot={bot} />}
           {open && tab === "needs" && <NeedsTab bot={bot} />}
           {open && tab === "her" && !her.hidden && (

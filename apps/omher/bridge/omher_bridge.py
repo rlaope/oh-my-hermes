@@ -10544,7 +10544,11 @@ PEER_OPEN_TIMEOUT = 15.0
 PEER_PLATFORMS_TIMEOUT = OMH_READ_TIMEOUT + PEER_LIST_TIMEOUT
 # Bot-scoped ops a peer's bot takes: sent to the peer with the bare name, its answer passed back as it came.
 PEER_FORWARD = frozenset({
-    "chat.open", "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "approval.respond", "clarify.respond", "chat.attach",
+    "chat.open", "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "chat.btw", "chat.branch",
+    "chat.compress", "mcp.reload", "session.context",
+    "rollback.list", "rollback.diff", "rollback.restore",
+    "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
+    "approval.respond", "clarify.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
     "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
@@ -10555,7 +10559,11 @@ PEER_FORWARD = frozenset({
 })
 # Ops that take ``session=<thread>`` for a peer's bot, forwarded only when the id is one of that bot's threads.
 PEER_SESSION_OPS = frozenset({
-    "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "approval.respond", "clarify.respond", "chat.set_model",
+    "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "chat.btw", "chat.branch",
+    "chat.compress", "mcp.reload", "session.context",
+    "rollback.list", "rollback.diff", "rollback.restore",
+    "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
+    "approval.respond", "clarify.respond", "chat.set_model",
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
@@ -11528,6 +11536,13 @@ class Bridge:
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
             "chat.discard": self.op_chat_discard, "chat.steer": self.op_chat_steer, "chat.command": self.op_chat_command,
+            "chat.btw": self.op_chat_btw, "chat.branch": self.op_chat_branch,
+            "chat.compress": self.op_chat_compress, "mcp.reload": self.op_mcp_reload,
+            "session.context": self.op_session_context,
+            "rollback.list": self.op_rollback_list, "rollback.diff": self.op_rollback_diff,
+            "rollback.restore": self.op_rollback_restore,
+            "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
+            "subagents.steer": self.op_subagents_steer, "subagents.interrupt": self.op_subagents_interrupt,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
@@ -12815,6 +12830,231 @@ class Bridge:
         if await self._goal_command(conn, main, chat, text, aside=text.strip()) is None:
             raise BridgeError("unsupported", "this Hermes cannot run a command during a turn; send it again once the turn ends")
         return {}
+
+    async def _call_optional_rpc(self, conn: Conn, method: str, **kwargs):
+        try:
+            res = await self._call(conn, method, **kwargs)
+        except BridgeError:
+            raise
+        except Exception as e:
+            if _named(e, "GatewayRPCError") and (str(e) == "unknown_method" or getattr(e, "code", None) == -32601):
+                raise BridgeError("unsupported", f"this Hermes gateway does not support {method}") from None
+            raise
+        return res if isinstance(res, dict) else {}
+
+    async def op_chat_btw(self, p) -> dict:
+        """Non-blocking side-question via Hermes `prompt.btw` scoped strictly to a bridge-owned chat (rule 86)."""
+        text = p.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise BridgeError("bad_request", "text is required")
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "/btw is not supported in oh-my-her")
+        res = await self._call_optional_rpc(conn, "prompt.btw", session_id=main, text=text.strip())
+        return {"task_id": str(res.get("task_id") or "")}
+
+    async def op_chat_branch(self, p) -> dict:
+        """Fork a bridge-owned chat via Hermes `session.branch` (rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "branching is not supported in oh-my-her")
+        kwargs: dict[str, Any] = {"session_id": main}
+        name = p.get("name")
+        if isinstance(name, str) and name.strip():
+            kwargs["name"] = name.strip()[:120]
+        count = p.get("count")
+        if isinstance(count, int) and count > 0:
+            kwargs["count"] = count
+        res = await self._call_optional_rpc(conn, "session.branch", **kwargs)
+        return {
+            "session_id": str(res.get("session_id") or ""),
+            "stored_session_id": str(res.get("stored_session_id") or ""),
+            "title": str(res.get("title") or ""),
+            "message_count": int(res.get("message_count") or 0),
+        }
+
+    async def op_chat_compress(self, p) -> dict:
+        """Run Hermes `/compress` on a bridge-owned chat via the single `slash.exec` path (rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "compress is not supported in oh-my-her")
+        if await self._goal_command(conn, main, chat, "/compress", aside="/compress") is None:
+            raise BridgeError("unsupported", "this Hermes gateway does not support /compress")
+        return {"output": "compressed"}
+
+    async def op_mcp_reload(self, p) -> dict:
+        """Run Hermes `/reload-mcp` on a bridge-owned chat via the single `slash.exec` path (rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "reload-mcp is not supported in oh-my-her")
+        if await self._goal_command(conn, main, chat, "/reload-mcp", aside="/reload-mcp") is None:
+            raise BridgeError("unsupported", "this Hermes gateway does not support /reload-mcp")
+        return {"output": "reloaded"}
+
+    async def op_session_context(self, p) -> dict:
+        """Read prompt-cache & context breakdown via Hermes `session.context_breakdown` (rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, _chat = await self._target(conn, p)
+        res = await self._call_optional_rpc(conn, "session.context_breakdown", session_id=main)
+        cats = res.get("categories") if isinstance(res.get("categories"), list) else []
+        pc = res.get("prompt_cache") if isinstance(res.get("prompt_cache"), dict) else None
+        return {
+            "model": str(res.get("model") or ""),
+            "context_used": int(res.get("context_used") or 0),
+            "context_max": int(res.get("context_max") or 0),
+            "context_percent": float(res.get("context_percent") or 0.0),
+            "estimated_total": int(res.get("estimated_total") or 0),
+            "categories": [
+                {
+                    "name": str(c.get("name") or c.get("label") or ""),
+                    "tokens": int(c.get("tokens") or 0),
+                    "percent": float(c.get("percent") or 0.0),
+                }
+                for c in cats if isinstance(c, dict)
+            ],
+            "prompt_cache": {
+                "hits": int(pc.get("hits") or pc.get("cache_read_tokens") or 0),
+                "writes": int(pc.get("writes") or pc.get("cache_write_tokens") or 0),
+                "hit_rate": float(pc.get("hit_rate") or 0.0),
+            } if pc else None,
+        }
+
+    async def op_rollback_list(self, p) -> dict:
+        """List shadow-git checkpoints via Hermes `rollback.list` (rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, _chat = await self._target(conn, p)
+        res = await self._call_optional_rpc(conn, "rollback.list", session_id=main)
+        raw = res.get("checkpoints") if isinstance(res.get("checkpoints"), list) else []
+        items = []
+        for cp in raw:
+            if not isinstance(cp, dict):
+                continue
+            items.append({
+                "hash": str(cp.get("hash") or cp.get("commit") or ""),
+                "label": str(cp.get("label") or cp.get("message") or cp.get("summary") or ""),
+                "ts": cp.get("ts") or cp.get("timestamp") or None,
+                "files": int(cp.get("files") or cp.get("file_count") or 0),
+            })
+        return {
+            "enabled": bool(res.get("enabled")),
+            "checkpoints": [it for it in items if it["hash"]],
+            "undo_hint": str(res.get("undo_hint") or ""),
+        }
+
+    async def op_rollback_diff(self, p) -> dict:
+        """Read checkpoint diff via Hermes `rollback.diff` (rule 86)."""
+        h = p.get("hash")
+        if not isinstance(h, str) or not h.strip():
+            raise BridgeError("bad_request", "hash is required")
+        conn = await self._conn(p.get("bot"))
+        main, _chat = await self._target(conn, p)
+        res = await self._call_optional_rpc(conn, "rollback.diff", session_id=main, hash=h.strip())
+        return {
+            "stat": str(res.get("stat") or ""),
+            "diff": str(res.get("diff") or res.get("rendered") or ""),
+        }
+
+    async def op_rollback_restore(self, p) -> dict:
+        """Restore a shadow-git checkpoint via Hermes `rollback.restore` (confirm-gated in UI, rule 86)."""
+        h = p.get("hash")
+        if not isinstance(h, str) or not h.strip():
+            raise BridgeError("bad_request", "hash is required")
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "rollback is not supported in oh-my-her")
+        kwargs: dict[str, Any] = {"session_id": main, "hash": h.strip()}
+        fp = p.get("file_path")
+        if isinstance(fp, str) and fp.strip():
+            kwargs["file_path"] = fp.strip()
+        if isinstance(p.get("all"), bool):
+            kwargs["all"] = p["all"]
+        res = await self._call_optional_rpc(conn, "rollback.restore", **kwargs)
+        restored_files = res.get("restored_files") if isinstance(res.get("restored_files"), list) else []
+        return {
+            "success": bool(res.get("success")),
+            "restored_to": str(res.get("restored_to") or ""),
+            "reason": str(res.get("reason") or ""),
+            "restored_files": [str(f) for f in restored_files],
+            "error": str(res.get("error") or ""),
+        }
+
+    async def op_subagents_list(self, p) -> dict:
+        """List active & recent subagents via Hermes `subagent.list` (rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, _chat = await self._target(conn, p)
+        res = await self._call_optional_rpc(conn, "subagent.list", session_id=main)
+        raw = res.get("subagents") if isinstance(res.get("subagents"), list) else []
+        items = []
+        for sa in raw:
+            if not isinstance(sa, dict):
+                continue
+            sid = str(sa.get("subagent_id") or sa.get("id") or "")
+            if not sid:
+                continue
+            items.append({
+                "subagent_id": sid,
+                "goal": str(sa.get("goal") or sa.get("task") or ""),
+                "status": str(sa.get("status") or sa.get("state") or "running"),
+                "model": str(sa.get("model") or ""),
+                "role": str(sa.get("role") or ""),
+                "tool": str(sa.get("tool") or ""),
+            })
+        return {"subagents": items}
+
+    async def op_subagents_tail(self, p) -> dict:
+        """Read bounded subagent tail via Hermes `subagent.tail` (rule 86)."""
+        sid = p.get("subagent_id")
+        if not isinstance(sid, str) or not sid.strip():
+            raise BridgeError("bad_request", "subagent_id is required")
+        conn = await self._conn(p.get("bot"))
+        main, _chat = await self._target(conn, p)
+        res = await self._call_optional_rpc(conn, "subagent.tail", session_id=main, subagent_id=sid.strip())
+        return {
+            "subagent_id": str(res.get("subagent_id") or sid.strip()),
+            "available": bool(res.get("available")),
+            "text": str(res.get("text") or ""),
+            "truncated": bool(res.get("truncated")),
+        }
+
+    async def op_subagents_steer(self, p) -> dict:
+        """Steer a running subagent via Hermes `subagent.steer` (rule 86)."""
+        sid = p.get("subagent_id")
+        text = p.get("text")
+        if not isinstance(sid, str) or not sid.strip():
+            raise BridgeError("bad_request", "subagent_id is required")
+        if not isinstance(text, str) or not text.strip():
+            raise BridgeError("bad_request", "text is required")
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "subagents are not supported in oh-my-her")
+        res = await self._call_optional_rpc(
+            conn, "subagent.steer", session_id=main, subagent_id=sid.strip(), text=text.strip(),
+        )
+        return {
+            "status": str(res.get("status") or "queued"),
+            "subagent_id": str(res.get("subagent_id") or sid.strip()),
+        }
+
+    async def op_subagents_interrupt(self, p) -> dict:
+        """Interrupt a running subagent via Hermes `subagent.interrupt` (rule 86)."""
+        sid = p.get("subagent_id")
+        if not isinstance(sid, str) or not sid.strip():
+            raise BridgeError("bad_request", "subagent_id is required")
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "subagents are not supported in oh-my-her")
+        res = await self._call_optional_rpc(conn, "subagent.interrupt", session_id=main, subagent_id=sid.strip())
+        return {
+            "found": bool(res.get("found")),
+            "subagent_id": str(res.get("subagent_id") or sid.strip()),
+        }
 
     async def _goal_command(self, conn: Conn, main: str, chat: FolderChat | None, text: str,
                             aside: str = "") -> str | None:

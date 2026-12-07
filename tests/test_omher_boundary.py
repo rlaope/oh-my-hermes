@@ -1455,12 +1455,14 @@ def _flat(text: str) -> str:
 
 class SubagentEvents(unittest.TestCase):
     def test_the_bridge_calls_no_subagent_or_delegation_control_method(self) -> None:
-        # Hermes' gateway can steer, pause, interrupt and kill a delegation; omher only shows what Hermes sends
+        # Rule 86 allows only target-scoped subagent.{list,tail,steer,interrupt}; delegation.* and kill/pause/resume/cancel remain forbidden.
         src = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
-        calls = set(re.findall(r"_call\(\s*conn,\s*\"([a-z._]+)\"", src))
+        calls = set(re.findall(r"_call(?:_optional_rpc)?\(\s*conn,\s*\"([a-z._]+)\"", src))
         self.assertTrue(calls, "no gateway call found: the pattern no longer matches the bridge")
-        self.assertEqual({c for c in calls if c.startswith(("subagent.", "delegation."))}, set())
-        self.assertNotRegex(src, r"\"(subagent|delegation)\.(steer|interrupt|kill|pause|resume|cancel)\"")
+        allowed_subagent = {"subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt"}
+        self.assertEqual({c for c in calls if c.startswith("delegation.")}, set())
+        self.assertTrue({c for c in calls if c.startswith("subagent.")}.issubset(allowed_subagent))
+        self.assertNotRegex(src, r"\"(subagent|delegation)\.(kill|pause|resume|cancel)\"")
 
 
     def test_omo_subagents_are_read_from_their_task_records_only(self) -> None:
@@ -1697,7 +1699,7 @@ class DocPins(unittest.TestCase):
         # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
         # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
         # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
-        self.assertTrue(6 <= len(rules) <= 85, len(rules))
+        self.assertTrue(6 <= len(rules) <= 86, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
