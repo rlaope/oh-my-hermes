@@ -9,10 +9,10 @@
 export const PROVIDER_ID = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 
 /** Hermes provider ids offered even when the bot's model list does not name them. */
-export const KNOWN_PROVIDERS = ["anthropic", "openai", "openrouter", "nous", "gemini", "xai", "deepseek"];
+export const KNOWN_PROVIDERS = ["anthropic", "openai-api", "openrouter", "nous", "gemini", "xai", "deepseek"];
 
 export interface AuthHost {
-  open(provider: string): Promise<void>;
+  open(provider: string, bot?: string): Promise<void>;
 }
 
 declare global {
@@ -23,20 +23,20 @@ declare global {
 }
 
 const tauriHost: AuthHost = {
-  async open(provider) {
+  async open(provider, bot) {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_hermes_auth", { provider });
+    await invoke("open_hermes_auth", { provider, ...(bot ? { bot } : {}) });
   },
 };
 
 const tauriSignIn: AuthHost = {
-  async open(provider) {
+  async open(provider, bot) {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_hermes_sign_in", { provider });
+    await invoke("open_hermes_sign_in", { provider, ...(bot ? { bot } : {}) });
   },
 };
 
-/** The connect block's sign-in: the terminal runs `hermes auth add <provider>`, no `--type`. */
+/** The connect block's sign-in: the terminal runs `hermes [-p <bot>] auth add <provider>`, no `--type`. */
 export function signInHost(): AuthHost | null {
   if (typeof window === "undefined") return null;
   if (window.__omherSignInHost) return window.__omherSignInHost;
@@ -54,4 +54,5 @@ export function keyProviders(slugs: string[]): string[] {
   return [...new Set([...KNOWN_PROVIDERS, ...slugs])].filter((s) => PROVIDER_ID.test(s));
 }
 
-export const authCommand = (provider: string) => `hermes auth add ${provider} --type api-key`;
+export const authCommand = (provider: string, bot?: string) =>
+  bot ? `hermes -p ${bot} auth add ${provider} --type api-key` : `hermes auth add ${provider} --type api-key`;

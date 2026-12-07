@@ -123,10 +123,10 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     measureChips();
   }, [vendor, open, vendors.length]);
   useEffect(() => {
-    if (open && !opts && !offline) void s.loadModels(bot.name);
-    // load once per opening
+    if (open && !offline) void s.loadModels(bot.name);
+    // stale-while-revalidate on every opening so TUI /model or pool changes sync immediately
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, bot.name]);
+  }, [open, bot.name, offline]);
 
   const apply = async (change: Change) => {
     const store = getStore();

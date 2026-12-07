@@ -42,6 +42,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -8615,80 +8616,102 @@ def _clean_label(label) -> str:
     return re.sub(r"\s+", " ", str(label or "")).strip()[:40]
 
 
+_ACCOUNTS_LOCK = threading.Lock()
+
+
 def add_account(cli, label, user_home: Path | None = None) -> dict:
     """A new, empty account folder; the app then runs the CLI's own login with it as the CLI's home."""
     text = _clean_label(label)
     slug = re.sub(r"[^a-z0-9._-]+", "-", text.lower()).strip("-.")[:40]
     if cli not in ACCOUNT_CLIS:
         raise BridgeError("bad_request", "unknown cli")
-    base = omher_accounts_root(user_home) / str(cli)
-    if not slug or slug == "default":
-        n = 2
-        while (base / f"account-{n}").exists():
-            n += 1
-        slug = f"account-{n}"
-    elif (base / slug).exists():
-        raise BridgeError("exists", f"an account named {slug} already exists")
-    folder = _account_folder(cli, slug, user_home)
-    folder.mkdir(parents=True, mode=0o700)
-    (folder / "account.json").write_text(json.dumps({"label": text, "created_at": time.time()}), encoding="utf-8")
-    return {"id": slug, "dir": str(folder)}
+    with _ACCOUNTS_LOCK:
+        base = omher_accounts_root(user_home) / str(cli)
+        if not slug or slug == "default":
+            n = 2
+            while (base / f"account-{n}").exists():
+                n += 1
+            slug = f"account-{n}"
+        elif (base / slug).exists():
+            raise BridgeError("exists", f"an account named {slug} already exists")
+        folder = _account_folder(cli, slug, user_home)
+        folder.mkdir(parents=True, mode=0o700)
+        _write_json(folder, "account.json", {"label": text, "created_at": time.time()})
+        return {"id": slug, "dir": str(folder)}
 
 
 def label_account(cli, account_id, label, user_home: Path | None = None) -> None:
     """The person's own name for a row ("" clears it). The default row's label lives in labels.json."""
     text = _clean_label(label)
-    root = omher_accounts_root(user_home)
-    if account_id == "default":
-        if cli not in ACCOUNT_CLIS:
-            raise BridgeError("bad_request", "unknown cli")
-        labels = {k: v for k, v in _read_json(root / "labels.json").items() if k in ACCOUNT_CLIS and isinstance(v, str)}
-        labels[cli] = text
-        _write_json(root, "labels.json", {k: v for k, v in labels.items() if v})
-        return
-    folder = _account_folder(cli, account_id, user_home)
-    if folder.is_symlink() or not folder.is_dir():
-        raise BridgeError("not_found", "no such account")
-    meta = _read_json(folder / "account.json")
-    meta = {"label": text, "created_at": meta.get("created_at") if isinstance(meta.get("created_at"), (int, float)) else None}
-    (folder / "account.json").write_text(json.dumps(meta), encoding="utf-8")
+    with _ACCOUNTS_LOCK:
+        root = omher_accounts_root(user_home)
+        if account_id == "default":
+            if cli not in ACCOUNT_CLIS:
+                raise BridgeError("bad_request", "unknown cli")
+            labels = {k: v for k, v in _read_json(root / "labels.json").items() if k in ACCOUNT_CLIS and isinstance(v, str)}
+            labels[cli] = text
+            _write_json(root, "labels.json", {k: v for k, v in labels.items() if v})
+            return
+        folder = _account_folder(cli, account_id, user_home)
+        if folder.is_symlink() or not folder.is_dir():
+            raise BridgeError("not_found", "no such account")
+        meta = _read_json(folder / "account.json")
+        meta = {"label": text, "created_at": meta.get("created_at") if isinstance(meta.get("created_at"), (int, float)) else None}
+        _write_json(folder, "account.json", meta)
 
 
 def remove_account(cli, account_id, user_home: Path | None = None, *, only_if_empty: bool = False) -> None:
     """Deletes `~/.omher/accounts/<cli>/<id>/` and nothing else. `only_if_empty`: a cancelled sign-in, so
     refuse when the CLI did log in there."""
     import shutil
-    folder = _account_folder(cli, account_id, user_home)
-    if folder.is_symlink() or not folder.is_dir():
-        raise BridgeError("not_found", "no such account")
-    if only_if_empty and _signed_in(cli, folder):
-        raise BridgeError("signed_in", "this account is signed in; remove it from its menu")
-    shutil.rmtree(folder)
-    root = omher_accounts_root(user_home)
-    active = _read_active(root)
-    if active.get(cli) == account_id:
-        active.pop(cli)
-        _write_json(root, "active.json", active)
+    with _ACCOUNTS_LOCK:
+        folder = _account_folder(cli, account_id, user_home)
+        if folder.is_symlink() or not folder.is_dir():
+            raise BridgeError("not_found", "no such account")
+        if only_if_empty and _signed_in(cli, folder):
+            raise BridgeError("signed_in", "this account is signed in; remove it from its menu")
+        shutil.rmtree(folder)
+        root = omher_accounts_root(user_home)
+        active = _read_active(root)
+        if active.get(cli) == account_id:
+            active.pop(cli)
+            _write_json(root, "active.json", active)
 
 
 def _write_json(root: Path, name: str, data: dict) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    tmp = root / f"{name}.tmp"
-    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, root / name)
+    fd, tmp_name = tempfile.mkstemp(dir=root, prefix=f".{name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = -1
+            f.write(json.dumps(data, sort_keys=True))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, root / name)
+    except BaseException:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
     """The account new sessions of `cli` start with. Running sessions are never touched."""
-    if account_id != "default":
-        if not _account_folder(cli, account_id, user_home).is_dir():
-            raise BridgeError("not_found", "no such account")
-    elif cli not in ACCOUNT_CLIS:
-        raise BridgeError("bad_request", "unknown cli")
-    root = omher_accounts_root(user_home)
-    active = _read_active(root)
-    active[cli] = account_id
-    _write_json(root, "active.json", active)
+    with _ACCOUNTS_LOCK:
+        if account_id != "default":
+            if not _account_folder(cli, account_id, user_home).is_dir():
+                raise BridgeError("not_found", "no such account")
+        elif cli not in ACCOUNT_CLIS:
+            raise BridgeError("bad_request", "unknown cli")
+        root = omher_accounts_root(user_home)
+        active = _read_active(root)
+        active[cli] = account_id
+        _write_json(root, "active.json", active)
 
 
 # ---------------------------------------------------------------- transcript helpers
@@ -11562,7 +11585,7 @@ class Bridge:
         self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
-        self._provider_ids: dict[str, str] = {}  # models.options: provider slug -> fallback_provider_id, clipped
+        self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._creating = False                  # a `hermes profile create` (rule 44) runs now
         self._deleting: set[str] = set()        # bots whose `hermes profile delete` (rule 76) runs now
         self._routes_busy = False               # a route change (rule 78: `hermes config get|set`) runs now
@@ -11698,9 +11721,38 @@ class Bridge:
         one (a ready owner discovery found) it dials that owner as-is and never starts one (rule 39)."""
         from hermes_cli.gateway_client import connect_gateway
         async with self._env_lock:  # connect_gateway reads HERMES_HOME when it is entered
+            prev = os.environ.get("HERMES_HOME")
             os.environ["HERMES_HOME"] = str(home)
-            gateway = connect_gateway() if endpoint is None else connect_gateway(endpoint=endpoint)
-            return await stack.enter_async_context(gateway)
+            try:
+                gateway = connect_gateway() if endpoint is None else connect_gateway(endpoint=endpoint)
+                return await stack.enter_async_context(gateway)
+            finally:
+                if prev is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = prev
+
+    async def _with_bot_home(self, bot_path: str | Path | None, fn):
+        """Run *fn* in a worker thread with ``HERMES_HOME`` scoped to *bot_path* under ``_env_lock``.
+        Wait for the worker thread even on task cancellation before restoring ``HERMES_HOME`` and
+        releasing ``_env_lock`` so a still-running worker cannot observe a mutated environment."""
+        async with self._env_lock:
+            prev = os.environ.get("HERMES_HOME")
+            if bot_path:
+                os.environ["HERMES_HOME"] = str(bot_path)
+            try:
+                fut = asyncio.ensure_future(asyncio.to_thread(fn))
+                try:
+                    return await asyncio.shield(fut)
+                except asyncio.CancelledError:
+                    with contextlib.suppress(BaseException):
+                        await fut
+                    raise
+            finally:
+                if prev is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = prev
 
     async def _default_probe(self, home: Path):
         """The ready owner of this profile's gateway that Hermes' own discovery finds, or None. Discovery asks the
@@ -13842,16 +13894,25 @@ class Bridge:
             providers.append({"slug": str(pr.get("slug") or ""), "name": str(pr.get("name") or pr.get("slug") or ""),
                               "models": [m for m in models if m]})
         # each provider as a bot's backup chain compares it (rule 71), so the backup picker offers no alias of a model
-        # already listed or of the bot's own; worked out once per provider for the bridge's life (Hermes'
-        # normalize_provider scans the profiles' overlays), not each time the chat's model picker opens. Only an id
-        # Hermes gave is kept: a lowercase fallback (the lookup failed) is worked out again next time, as fallback.set
-        # works out its ids fresh
-        ids = {pr["slug"]: self._provider_ids[pr["slug"]] for pr in providers if pr["slug"] in self._provider_ids}
+        # already listed or of the bot's own; keyed by (bot, config.yaml mtime_ns, slug) so edits to a bot's config
+        # invalidate cached aliases and bots never share provider overlays across profiles. Only an id Hermes gave is
+        # kept: a lowercase fallback (the lookup failed) is worked out again next time, as fallback.set works out its
+        # ids fresh
+        bot_path = conn.bot.get("path")
+        try:
+            config_mtime_ns = (Path(bot_path) / "config.yaml").stat().st_mtime_ns if bot_path else 0
+        except OSError:
+            config_mtime_ns = 0
+        ids = {
+            pr["slug"]: self._provider_ids[(conn.name, config_mtime_ns, pr["slug"])]
+            for pr in providers
+            if (conn.name, config_mtime_ns, pr["slug"]) in self._provider_ids
+        }
         missing = [s for s in dict.fromkeys(pr["slug"] for pr in providers) if s not in ids]
         if missing:
-            looked = await asyncio.to_thread(lambda: {s: provider_lookup(s) for s in missing})
+            looked = await self._with_bot_home(bot_path, lambda: {s: provider_lookup(s) for s in missing})
             ids.update({s: _platform_text(i, 128) for s, (i, _) in looked.items()})
-            fresh = {s: ids[s] for s, (_, answered) in looked.items() if answered}
+            fresh = {(conn.name, config_mtime_ns, s): ids[s] for s, (_, answered) in looked.items() if answered}
             if len(self._provider_ids) + len(fresh) > PROVIDER_IDS_MAX:
                 self._provider_ids.clear()
             self._provider_ids.update(fresh)
@@ -14929,14 +14990,17 @@ class Bridge:
     async def _fallback_read(self, bot: dict) -> dict:
         """The chain (fallback_chain) and `ids`: each provider of it and the bot's own, as the checks compare it
         (fallback_provider_id), so the page offers nothing `fallback.set` refuses as listed twice or the bot's own."""
-        try:
-            read = await asyncio.to_thread(fallback_chain, bot["path"])
-        except Exception as e:  # noqa: BLE001 - an unreadable file, or ruamel's or PyYAML's own parse error
-            raise BridgeError("unreadable", f"omher could not read {bot['display_name']}'s config.yaml, so it shows and "
-                                            "changes no backup model") from e
-        names = {e["provider"] for e in read["chain"]} | {bot["provider"]}
-        ids = await asyncio.to_thread(lambda: {n: _platform_text(fallback_provider_id(n), 128) for n in names})
-        return {**read, "ids": ids}
+        def _read_and_ids() -> dict:
+            try:
+                read = fallback_chain(bot["path"])
+            except Exception as e:  # noqa: BLE001 - an unreadable file, or ruamel's or PyYAML's own parse error
+                raise BridgeError("unreadable", f"omher could not read {bot['display_name']}'s config.yaml, so it shows and "
+                                                "changes no backup model") from e
+            names = {e["provider"] for e in read["chain"]} | {bot["provider"]}
+            ids = {n: _platform_text(fallback_provider_id(n), 128) for n in names}
+            return {**read, "ids": ids}
+
+        return await self._with_bot_home(bot["path"], _read_and_ids)
 
     async def op_fallback_get(self, p) -> dict:
         return await self._fallback_read(self._profile_bot(p))
@@ -14965,18 +15029,10 @@ class Bridge:
         bridge's."""
         bot = self._profile_bot(p)
         name = bot["name"]
-        try:
-            chain = fallback_check(p.get("chain"))
-        except ValueError as e:
-            raise BridgeError("bad_request", str(e)) from None
         base = p.get("base")
         if not isinstance(base, list) or not all(isinstance(e, dict) for e in base):
             raise BridgeError("bad_request", "base is the list of backup models the page read")
         base = [{"provider": e.get("provider"), "model": e.get("model")} for e in base]
-
-        def own_model() -> dict | None:
-            primary = (fallback_provider_id(bot["provider"]), bot["model"].lower())
-            return next((e for e in chain if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
 
         # one run per bot: taken before the first await, since frames are handled concurrently
         if name in self._fallback_busy:
@@ -14984,8 +15040,18 @@ class Bridge:
         self._fallback_busy.add(name)
         release = True
         try:
-            # fallback_provider_id scans the profiles' provider overlays: off the event loop, as _fallback_read does
-            own = await asyncio.to_thread(own_model)
+            # fallback_check and own_model both call fallback_provider_id (which scans the bot's provider overlays):
+            # run off the event loop with HERMES_HOME scoped to this bot
+            def check_and_own() -> tuple[list[dict], dict | None]:
+                checked = fallback_check(p.get("chain"))
+                primary = (fallback_provider_id(bot["provider"]), bot["model"].lower())
+                hit = next((e for e in checked if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
+                return checked, hit
+
+            try:
+                chain, own = await self._with_bot_home(bot["path"], check_and_own)
+            except ValueError as e:
+                raise BridgeError("bad_request", str(e)) from None
             if own:
                 raise BridgeError("bad_request", f"{own['provider']} · {own['model']} is {bot['display_name']}'s own "
                                                  "model; a backup model is another one")

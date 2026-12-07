@@ -50,12 +50,20 @@ pub fn valid_provider(id: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
 }
 
-/// The arguments after `hermes`, fixed apart from the checked provider id.
-pub fn auth_args(provider: &str) -> Result<[String; 5], String> {
+/// The arguments after `hermes`, fixed apart from the checked provider id (and optional bot id).
+pub fn auth_args(provider: &str, bot: Option<&str>) -> Result<Vec<String>, String> {
     if !valid_provider(provider) {
         return Err("not a provider id".into());
     }
-    Ok(["auth".into(), "add".into(), provider.into(), "--type".into(), "api-key".into()])
+    let mut args = Vec::with_capacity(if bot.is_some() { 7 } else { 5 });
+    if let Some(b) = bot {
+        if !valid_bot(b) {
+            return Err("not a bot id".into());
+        }
+        args.extend(["-p".into(), b.into()]);
+    }
+    args.extend(["auth".into(), "add".into(), provider.into(), "--type".into(), "api-key".into()]);
+    Ok(args)
 }
 
 /// The only providers whose own sign-in the chat's connect block may open: ChatGPT / Codex and Nous Portal. Not
@@ -63,12 +71,20 @@ pub fn auth_args(provider: &str) -> Result<[String; 5], String> {
 /// still goes through the `--type api-key` form.
 pub const SIGN_IN: [&str; 2] = ["openai-codex", "nous"];
 
-/// The arguments after `hermes` for a sign-in: `auth add <id>`, the id one of `SIGN_IN`.
-pub fn sign_in_args(provider: &str) -> Result<[String; 3], String> {
+/// The arguments after `hermes` for a sign-in: `[-p <bot>] auth add <id>`, the id one of `SIGN_IN`.
+pub fn sign_in_args(provider: &str, bot: Option<&str>) -> Result<Vec<String>, String> {
     if !SIGN_IN.contains(&provider) {
         return Err("not a sign-in provider".into());
     }
-    Ok(["auth".into(), "add".into(), provider.into()])
+    let mut args = Vec::with_capacity(if bot.is_some() { 5 } else { 3 });
+    if let Some(b) = bot {
+        if !valid_bot(b) {
+            return Err("not a bot id".into());
+        }
+        args.extend(["-p".into(), b.into()]);
+    }
+    args.extend(["auth".into(), "add".into(), provider.into()]);
+    Ok(args)
 }
 
 /// `^[a-z0-9][a-z0-9_-]{0,63}$`: Hermes' profile id (`hermes_constants.PROFILE_ID_RE`), the bot a new bot's Connect
@@ -233,10 +249,10 @@ pub(crate) async fn hermes_pool_remove(shell: tauri::State<'_, crate::Shell>, pr
 }
 
 /// The arguments after `hermes` for one form; `id` is the provider id, or the bot id for `GatewaySetup`.
-pub fn form_args(form: Form, provider: &str) -> Result<Vec<String>, String> {
+pub fn form_args(form: Form, provider: &str, bot: Option<&str>) -> Result<Vec<String>, String> {
     match form {
-        Form::ApiKey => auth_args(provider).map(Vec::from),
-        Form::SignIn => sign_in_args(provider).map(Vec::from),
+        Form::ApiKey => auth_args(provider, bot),
+        Form::SignIn => sign_in_args(provider, bot),
         Form::GatewaySetup => gateway_setup_args(provider).map(Vec::from),
     }
 }
@@ -246,9 +262,9 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// The body of the macOS `.command` file: remove itself, then exec `hermes auth add <id>` in the form's argv.
-pub fn command_file(hermes: &Path, form: Form, provider: &str) -> Result<String, String> {
-    let args = form_args(form, provider)?;
+/// The body of the macOS `.command` file: remove itself, then exec `hermes [-p <bot>] auth add <id>` in the form's argv.
+pub fn command_file(hermes: &Path, form: Form, provider: &str, bot: Option<&str>) -> Result<String, String> {
+    let args = form_args(form, provider, bot)?;
     Ok(command_body(hermes, &args))
 }
 
@@ -258,8 +274,8 @@ fn command_body(hermes: &Path, args: &[String]) -> String {
 }
 
 /// Terminal programs to try, in order, as (program, argv). `file` is the macOS `.command` path.
-pub fn launchers(desk: Desk, hermes: &Path, form: Form, provider: &str, file: Option<&Path>) -> Result<Vec<(String, Vec<OsString>)>, String> {
-    let args = form_args(form, provider)?;
+pub fn launchers(desk: Desk, hermes: &Path, form: Form, provider: &str, bot: Option<&str>, file: Option<&Path>) -> Result<Vec<(String, Vec<OsString>)>, String> {
+    let args = form_args(form, provider, bot)?;
     launchers_for(desk, hermes, &args, file)
 }
 
@@ -317,11 +333,11 @@ fn write_command_file(_body: &str) -> Result<PathBuf, String> {
     Err("no command file on this system".into())
 }
 
-/// Open the system terminal running the form's `hermes auth add …` or `hermes -p <bot> gateway setup`. Returns once
+/// Open the system terminal running the form's `hermes [-p <bot>] auth add …` or `hermes -p <bot> gateway setup`. Returns once
 /// the terminal program has
 /// handed the window off (or exited).
-pub fn open(form: Form, provider: &str) -> Result<(), String> {
-    let args = form_args(form, provider)?;
+pub fn open(form: Form, provider: &str, bot: Option<&str>) -> Result<(), String> {
+    let args = form_args(form, provider, bot)?;
     open_terminal(&args)
 }
 
@@ -486,21 +502,32 @@ mod tests {
             &"a".repeat(42),
         ] {
             assert!(!valid_provider(bad), "{bad:?}");
-            assert!(auth_args(bad).is_err());
-            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::ApiKey, bad, None).is_err());
-            assert!(command_file(Path::new("/h/hermes"), Form::ApiKey, bad).is_err());
+            assert!(auth_args(bad, None).is_err());
+            assert!(auth_args(bad, Some("work")).is_err());
+            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::ApiKey, bad, None, None).is_err());
+            assert!(command_file(Path::new("/h/hermes"), Form::ApiKey, bad, None).is_err());
+        }
+        for bad_bot in ["", "-p", "--all", "Work", "_x", "a b", "a/b", "../x", "x;id", "$(id)", "x\n", &"a".repeat(65)] {
+            assert!(auth_args("openrouter", Some(bad_bot)).is_err(), "{bad_bot:?}");
+            assert!(sign_in_args("nous", Some(bad_bot)).is_err(), "{bad_bot:?}");
+            assert!(form_args(Form::ApiKey, "openrouter", Some(bad_bot)).is_err(), "{bad_bot:?}");
+            assert!(form_args(Form::SignIn, "nous", Some(bad_bot)).is_err(), "{bad_bot:?}");
+            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::ApiKey, "openrouter", Some(bad_bot), None).is_err(), "{bad_bot:?}");
+            assert!(command_file(Path::new("/h/hermes"), Form::SignIn, "nous", Some(bad_bot)).is_err(), "{bad_bot:?}");
         }
     }
 
     #[test]
     fn the_argv_is_fixed_apart_from_the_id() {
-        assert_eq!(auth_args("openrouter").unwrap(), ["auth", "add", "openrouter", "--type", "api-key"]);
+        assert_eq!(auth_args("openrouter", None).unwrap(), ["auth", "add", "openrouter", "--type", "api-key"]);
+        assert_eq!(auth_args("openrouter", Some("work")).unwrap(), ["-p", "work", "auth", "add", "openrouter", "--type", "api-key"]);
+        assert_eq!(auth_args("openai-api", Some("default")).unwrap(), ["-p", "default", "auth", "add", "openai-api", "--type", "api-key"]);
         let h = Path::new("/usr/local/bin/hermes");
         let tail = ["/usr/local/bin/hermes", "auth", "add", "nous", "--type", "api-key"];
         let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
-        let win = launchers(Desk::Windows, h, Form::ApiKey, "nous", None).unwrap();
+        let win = launchers(Desk::Windows, h, Form::ApiKey, "nous", None, None).unwrap();
         assert_eq!(win, vec![("cmd".to_string(), os(&[&["/c", "start", "", "cmd", "/k"][..], &tail].concat()))]);
-        let lin = launchers(Desk::Linux, h, Form::ApiKey, "nous", None).unwrap();
+        let lin = launchers(Desk::Linux, h, Form::ApiKey, "nous", None, None).unwrap();
         assert_eq!(lin[0], ("x-terminal-emulator".to_string(), os(&[&["-e"][..], &tail].concat())));
         assert_eq!(lin[1], ("gnome-terminal".to_string(), os(&[&["--"][..], &tail].concat())));
         assert_eq!(lin.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"]);
@@ -508,26 +535,36 @@ mod tests {
         for (_, argv) in &lin {
             assert_eq!(&argv[argv.len() - 6..], os(&tail).as_slice());
         }
-        let mac = launchers(Desk::Mac, h, Form::ApiKey, "nous", Some(Path::new("/tmp/x.command"))).unwrap();
+        let bot_tail = ["/usr/local/bin/hermes", "-p", "work", "auth", "add", "nous", "--type", "api-key"];
+        let win_bot = launchers(Desk::Windows, h, Form::ApiKey, "nous", Some("work"), None).unwrap();
+        assert_eq!(win_bot, vec![("cmd".to_string(), os(&[&["/c", "start", "", "cmd", "/k"][..], &bot_tail].concat()))]);
+        let mac = launchers(Desk::Mac, h, Form::ApiKey, "nous", None, Some(Path::new("/tmp/x.command"))).unwrap();
         assert_eq!(mac, vec![("open".to_string(), os(&["-a", "Terminal", "/tmp/x.command"]))]);
-        assert!(launchers(Desk::Mac, h, Form::ApiKey, "nous", None).is_err());
+        assert!(launchers(Desk::Mac, h, Form::ApiKey, "nous", None, None).is_err());
     }
 
     #[test]
     fn the_command_file_quotes_the_path_and_runs_only_hermes_auth_add() {
-        let body = command_file(Path::new("/Users/k k/it's/.local/bin/hermes"), Form::ApiKey, "openrouter").unwrap();
+        let body = command_file(Path::new("/Users/k k/it's/.local/bin/hermes"), Form::ApiKey, "openrouter", None).unwrap();
         assert_eq!(
             body,
             "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/it'\\''s/.local/bin/hermes' 'auth' 'add' 'openrouter' '--type' 'api-key'\n"
         );
         assert_eq!(body.lines().count(), 3);
+        let body_bot = command_file(Path::new("/Users/k k/it's/.local/bin/hermes"), Form::ApiKey, "openrouter", Some("work")).unwrap();
+        assert_eq!(
+            body_bot,
+            "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/it'\\''s/.local/bin/hermes' '-p' 'work' 'auth' 'add' 'openrouter' '--type' 'api-key'\n"
+        );
     }
 
     #[test]
     fn sign_in_takes_only_the_two_ids() {
         for id in SIGN_IN {
-            assert_eq!(sign_in_args(id).unwrap(), ["auth", "add", id]);
-            assert_eq!(form_args(Form::SignIn, id).unwrap(), ["auth", "add", id]);
+            assert_eq!(sign_in_args(id, None).unwrap(), ["auth", "add", id]);
+            assert_eq!(form_args(Form::SignIn, id, None).unwrap(), ["auth", "add", id]);
+            assert_eq!(sign_in_args(id, Some("work")).unwrap(), ["-p", "work", "auth", "add", id]);
+            assert_eq!(form_args(Form::SignIn, id, Some("work")).unwrap(), ["-p", "work", "auth", "add", id]);
         }
         assert_eq!(SIGN_IN, ["openai-codex", "nous"]);
         // valid provider ids that are not on the list, look-alikes and injections are all refused; `anthropic` too
@@ -549,16 +586,19 @@ mod tests {
             "$(id)",
             "",
         ] {
-            assert!(sign_in_args(bad).is_err(), "{bad:?}");
-            assert!(form_args(Form::SignIn, bad).is_err(), "{bad:?}");
-            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::SignIn, bad, None).is_err(), "{bad:?}");
-            assert!(launchers(Desk::Windows, Path::new("/h/hermes"), Form::SignIn, bad, None).is_err(), "{bad:?}");
-            assert!(command_file(Path::new("/h/hermes"), Form::SignIn, bad).is_err(), "{bad:?}");
+            assert!(sign_in_args(bad, None).is_err(), "{bad:?}");
+            assert!(sign_in_args(bad, Some("work")).is_err(), "{bad:?}");
+            assert!(form_args(Form::SignIn, bad, None).is_err(), "{bad:?}");
+            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::SignIn, bad, None, None).is_err(), "{bad:?}");
+            assert!(launchers(Desk::Windows, Path::new("/h/hermes"), Form::SignIn, bad, None, None).is_err(), "{bad:?}");
+            assert!(command_file(Path::new("/h/hermes"), Form::SignIn, bad, None).is_err(), "{bad:?}");
         }
         // the api-key form still takes any well-formed id, the sign-in form never adds `--type`
-        assert!(form_args(Form::ApiKey, "openrouter").is_ok());
-        assert_eq!(form_args(Form::ApiKey, "anthropic").unwrap(), ["auth", "add", "anthropic", "--type", "api-key"]);
-        assert!(!form_args(Form::SignIn, "nous").unwrap().iter().any(|a| a.starts_with("--")));
+        assert!(form_args(Form::ApiKey, "openrouter", None).is_ok());
+        assert_eq!(form_args(Form::ApiKey, "anthropic", None).unwrap(), ["auth", "add", "anthropic", "--type", "api-key"]);
+        assert_eq!(form_args(Form::ApiKey, "anthropic", Some("work")).unwrap(), ["-p", "work", "auth", "add", "anthropic", "--type", "api-key"]);
+        assert!(!form_args(Form::SignIn, "nous", None).unwrap().iter().any(|a| a.starts_with("--")));
+        assert!(!form_args(Form::SignIn, "nous", Some("work")).unwrap().iter().any(|a| a.starts_with("--")));
     }
 
     #[test]
@@ -566,14 +606,14 @@ mod tests {
         for ok in ["pr-bot", "default", "9to5_bot", "h2h5-glm-omn", &"a".repeat(64)] {
             assert!(valid_bot(ok), "{ok}");
             assert_eq!(gateway_setup_args(ok).unwrap(), ["-p", ok, "gateway", "setup"]);
-            assert_eq!(form_args(Form::GatewaySetup, ok).unwrap(), ["-p", ok, "gateway", "setup"]);
+            assert_eq!(form_args(Form::GatewaySetup, ok, None).unwrap(), ["-p", ok, "gateway", "setup"]);
         }
         for bad in ["", "-p", "--clone-channels", "PR-Bot", "_x", "a b", "a/b", "../x", "x;id", "$(id)", "`id`", "a'b", "x\n", "봇", &"a".repeat(65)] {
             assert!(!valid_bot(bad), "{bad:?}");
             assert!(gateway_setup_args(bad).is_err(), "{bad:?}");
-            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::GatewaySetup, bad, None).is_err(), "{bad:?}");
-            assert!(launchers(Desk::Windows, Path::new("/h/hermes"), Form::GatewaySetup, bad, None).is_err(), "{bad:?}");
-            assert!(command_file(Path::new("/h/hermes"), Form::GatewaySetup, bad).is_err(), "{bad:?}");
+            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::GatewaySetup, bad, None, None).is_err(), "{bad:?}");
+            assert!(launchers(Desk::Windows, Path::new("/h/hermes"), Form::GatewaySetup, bad, None, None).is_err(), "{bad:?}");
+            assert!(command_file(Path::new("/h/hermes"), Form::GatewaySetup, bad, None).is_err(), "{bad:?}");
         }
     }
 
@@ -582,19 +622,19 @@ mod tests {
         let h = Path::new("/usr/local/bin/hermes");
         let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
         let tail = ["/usr/local/bin/hermes", "-p", "pr-bot", "gateway", "setup"];
-        let win = launchers(Desk::Windows, h, Form::GatewaySetup, "pr-bot", None).unwrap();
+        let win = launchers(Desk::Windows, h, Form::GatewaySetup, "pr-bot", None, None).unwrap();
         assert_eq!(win, vec![("cmd".to_string(), os(&[&["/c", "start", "", "cmd", "/k"][..], &tail].concat()))]);
-        let lin = launchers(Desk::Linux, h, Form::GatewaySetup, "pr-bot", None).unwrap();
+        let lin = launchers(Desk::Linux, h, Form::GatewaySetup, "pr-bot", None, None).unwrap();
         assert_eq!(lin.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"]);
         for (_, argv) in &lin {
             assert_eq!(&argv[argv.len() - 5..], os(&tail).as_slice());
         }
-        let mac = launchers(Desk::Mac, h, Form::GatewaySetup, "pr-bot", Some(Path::new("/tmp/x.command"))).unwrap();
+        let mac = launchers(Desk::Mac, h, Form::GatewaySetup, "pr-bot", None, Some(Path::new("/tmp/x.command"))).unwrap();
         assert_eq!(mac, vec![("open".to_string(), os(&["-a", "Terminal", "/tmp/x.command"]))]);
-        let body = command_file(Path::new("/Users/k k/.local/bin/hermes"), Form::GatewaySetup, "pr-bot").unwrap();
+        let body = command_file(Path::new("/Users/k k/.local/bin/hermes"), Form::GatewaySetup, "pr-bot", None).unwrap();
         assert_eq!(body, "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/.local/bin/hermes' '-p' 'pr-bot' 'gateway' 'setup'\n");
         // never a token, a platform name or any flag: the argv is exactly these four after `hermes`
-        assert!(!form_args(Form::GatewaySetup, "pr-bot").unwrap().iter().any(|a| a.starts_with("--")));
+        assert!(!form_args(Form::GatewaySetup, "pr-bot", None).unwrap().iter().any(|a| a.starts_with("--")));
     }
 
     #[test]
@@ -602,16 +642,18 @@ mod tests {
         let h = Path::new("/usr/local/bin/hermes");
         let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
         let tail = ["/usr/local/bin/hermes", "auth", "add", "nous"];
-        let win = launchers(Desk::Windows, h, Form::SignIn, "nous", None).unwrap();
+        let win = launchers(Desk::Windows, h, Form::SignIn, "nous", None, None).unwrap();
         assert_eq!(win, vec![("cmd".to_string(), os(&[&["/c", "start", "", "cmd", "/k"][..], &tail].concat()))]);
-        let lin = launchers(Desk::Linux, h, Form::SignIn, "nous", None).unwrap();
+        let lin = launchers(Desk::Linux, h, Form::SignIn, "nous", None, None).unwrap();
         assert_eq!(lin.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"]);
         for (_, argv) in &lin {
             assert_eq!(&argv[argv.len() - 4..], os(&tail).as_slice());
         }
-        let mac = launchers(Desk::Mac, h, Form::SignIn, "nous", Some(Path::new("/tmp/x.command"))).unwrap();
+        let mac = launchers(Desk::Mac, h, Form::SignIn, "nous", None, Some(Path::new("/tmp/x.command"))).unwrap();
         assert_eq!(mac, vec![("open".to_string(), os(&["-a", "Terminal", "/tmp/x.command"]))]);
-        let body = command_file(Path::new("/Users/k k/.local/bin/hermes"), Form::SignIn, "openai-codex").unwrap();
+        let body = command_file(Path::new("/Users/k k/.local/bin/hermes"), Form::SignIn, "openai-codex", None).unwrap();
         assert_eq!(body, "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/.local/bin/hermes' 'auth' 'add' 'openai-codex'\n");
+        let body_bot = command_file(Path::new("/Users/k k/.local/bin/hermes"), Form::SignIn, "openai-codex", Some("work")).unwrap();
+        assert_eq!(body_bot, "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/.local/bin/hermes' '-p' 'work' 'auth' 'add' 'openai-codex'\n");
     }
 }

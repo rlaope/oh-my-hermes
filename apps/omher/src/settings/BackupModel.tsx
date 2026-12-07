@@ -48,9 +48,13 @@ export function BackupModel({ bot }: { bot: Bot }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.name, away]);
   useEffect(() => {
+    if (!away && !offline) void s.loadModels(bot.name);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.name, away, offline]);
+  useEffect(() => {
     if (!open) return;
     setQuery("");
-    if (!opts && !offline) void s.loadModels(bot.name);
+    if (!offline) void s.loadModels(bot.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
