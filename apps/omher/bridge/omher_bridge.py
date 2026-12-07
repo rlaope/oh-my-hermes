@@ -15247,11 +15247,9 @@ class Bridge:
 
         try:
             return await asyncio.to_thread(_run_audit)
-        except RuntimeError as exc:
+        except Exception as exc:
             if "secure plugin audit" in str(exc).lower():
                 raise BridgeError("unsupported", "static plugin audit is unavailable on this platform") from None
-            raise BridgeError("audit_failed", _clip(str(exc), 240)) from None
-        except Exception as exc:
             raise BridgeError("audit_failed", _clip(str(exc), 240)) from None
 
     async def op_skills_detail(self, p) -> dict:
