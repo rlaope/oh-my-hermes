@@ -144,6 +144,11 @@ for (const theme of ["dark", "light"] as const) {
           await page.setViewportSize(size);
           await open(page, theme, lang);
           await settings(page);
+          if (SHOTS && lang === "ja" && size.width === 900) {
+            mkdirSync(SHOTS, { recursive: true });
+            await page.locator('[data-testid="term-settings"] .st-k b').filter({ hasText: /自動.*分割/ }).scrollIntoViewIfNeeded();
+            await page.screenshot({ path: join(SHOTS, `terminal-ja-${theme}.png`) });
+          }
           await fits(page, `${lang} ${size.width}x${size.height} ${theme}`);
         }
       }
