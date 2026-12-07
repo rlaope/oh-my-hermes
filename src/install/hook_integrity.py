@@ -308,6 +308,64 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "untouched)"
         ),
     },
+    "on_skill_lifecycle": {
+        "source_path": "hooks/ecosystem_hooks.py",
+        "event_scope": ("on_skill_lifecycle",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "recording bounded metadata-only skill lifecycle events (name, "
+            "action, source, timestamp; no prompts or secrets) in process "
+            "memory and optional telemetry JSONL"
+        ),
+    },
+    "kanban_task_claimed": {
+        "source_path": "hooks/ecosystem_hooks.py",
+        "event_scope": ("kanban_task_claimed",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "tracking claimed Kanban task ids and worker names in bounded "
+            "process memory and emitting plugin.omh.kanban.changed to the "
+            "owning session when available"
+        ),
+    },
+    "kanban_task_completed": {
+        "source_path": "hooks/ecosystem_hooks.py",
+        "event_scope": ("kanban_task_completed",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "tracking completed Kanban task ids and worker names in bounded "
+            "process memory and emitting plugin.omh.kanban.changed to the "
+            "owning session when available"
+        ),
+    },
+    "kanban_task_blocked": {
+        "source_path": "hooks/ecosystem_hooks.py",
+        "event_scope": ("kanban_task_blocked",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "tracking blocked Kanban task ids and worker names in bounded "
+            "process memory and emitting plugin.omh.kanban.changed to the "
+            "owning session when available"
+        ),
+    },
+    "on_human_input_request": {
+        "source_path": "hooks/ecosystem_hooks.py",
+        "event_scope": ("on_human_input_request",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "counting human-input wait events with timestamps in process "
+            "memory without storing user prompt or response text"
+        ),
+    },
+    "post_compaction": {
+        "source_path": "hooks/ecosystem_hooks.py",
+        "event_scope": ("post_compaction",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "counting context compaction events with timestamps in process "
+            "memory for OMH HUD and RPC diagnostics"
+        ),
+    },
 }
 
 # An operator-written reason can be any length; the doctor line that quotes it

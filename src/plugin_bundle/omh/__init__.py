@@ -668,11 +668,52 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "transform_tool_result", transform_tool_result)
     _register_optional_hook(ctx, "transform_llm_output", transform_llm_output)
     _register_optional_hook(ctx, "pre_gateway_dispatch", pre_gateway_dispatch)
-    # Pre-boundary memory flush (`memory_flush`): forks the session once per
-    # review window through `ctx.fork_session`; a no-op without the grant.
+    from .delegation_provider import OmhDelegationProvider
+
+    # Direct `ctx.register_delegation_provider(...)` call for Hermes' provider
+    # discovery (`delegation.backend: omh`).
+    if callable(getattr(ctx, "register_delegation_provider", None)):
+        try:
+            ctx.register_delegation_provider(OmhDelegationProvider())  # type: ignore[attr-defined]
+        except (TypeError, ValueError):
+            pass
+    from .hooks.ecosystem_hooks import (
+        bind_ecosystem_context,
+        kanban_task_blocked,
+        kanban_task_claimed,
+        kanban_task_completed,
+        on_human_input_request,
+        on_skill_lifecycle,
+        post_compaction,
+        reset_ecosystem_state,
+    )
+    from .native_surfaces import maybe_run_warm_reviewer, register_omh_native_surfaces
+    from .rpc_surface import register_omh_rpc_surface, reset_rpc_state
+
+    bind_ecosystem_context(ctx)
+    _register_optional_hook(ctx, "on_skill_lifecycle", on_skill_lifecycle)
+    _register_optional_hook(ctx, "kanban_task_claimed", kanban_task_claimed)
+    _register_optional_hook(ctx, "kanban_task_completed", kanban_task_completed)
+    _register_optional_hook(ctx, "kanban_task_blocked", kanban_task_blocked)
+    _register_optional_hook(ctx, "on_human_input_request", on_human_input_request)
+    _register_optional_hook(ctx, "post_compaction", post_compaction)
+    register_omh_rpc_surface(ctx)
+    register_omh_native_surfaces(ctx)
+    # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
+    # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
-    _register_optional_hook(ctx, "post_llm_call", partial(memory_flush_post_llm_call, ctx))
+    def _omh_post_llm_call(*args: object, **kwargs: object) -> object:
+        res = memory_flush_post_llm_call(ctx, *args, **kwargs)
+        maybe_run_warm_reviewer(
+            ctx,
+            side_question_token=kwargs.get("side_question_token"),
+            hermes_home=kwargs.get("hermes_home"),
+            is_subagent=bool(kwargs.get("is_subagent", False)),
+        )
+        return res
+
+    _register_optional_hook(ctx, "post_llm_call", _omh_post_llm_call)
     # Official Hermes middleware (`hermes_cli/middleware.py`) & context engine
     # for local LLM wire safety, tool-call self-healing, and epoch observation
     # masking. Every middleware is a zero-cost no-op on cloud sessions (`auto`
@@ -703,6 +744,8 @@ def register(ctx: _PluginContext) -> None:
     on_unload = getattr(ctx, "on_unload", None)
     if callable(on_unload):
         def _omh_unload() -> None:
+            reset_ecosystem_state()
+            reset_rpc_state()
             clear_fn = getattr(runtime_paths, "clear_host_registration", None)
             if callable(clear_fn):
                 try:
