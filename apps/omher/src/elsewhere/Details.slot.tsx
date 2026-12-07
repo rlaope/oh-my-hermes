@@ -203,6 +203,12 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
                 {tr("aw.reply")}
               </button>
             );
+            const hostedRoomId =
+              a.source === "bot_room"
+                ? ([a.id, a.place, a.title, a.label]
+                    .map((v) => (v ? /\b(room-[a-z0-9_-]+)/i.exec(v)?.[1] : null))
+                    .find((v): v is string => !!v) ?? null)
+                : null;
             const name = a.label?.trim() || a.title?.trim() || tr("aw.session", { app: src });
             const row = (
               <>
@@ -224,13 +230,22 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
                     <SourceIcon source={a.source} size={12} />
                     {a.place ? `${src} ${a.place}` : src}
                   </span>
-                  {a.url && <span className="ew-go">↗</span>}
+                  {(a.url || hostedRoomId) && <span className="ew-go">↗</span>}
                 </span>
               </>
             );
             return (
               <li key={a.id} className={reply ? "ew-has-reply" : undefined} data-testid="where-row" data-session={a.id}>
-                {a.url ? (
+                {hostedRoomId ? (
+                  <button
+                    type="button"
+                    className="ew-ss link ew-ss-btn"
+                    title={tr("rooms.title")}
+                    onClick={() => s.openRooms(hostedRoomId, { create: false })}
+                  >
+                    {row}
+                  </button>
+                ) : a.url ? (
                   <a
                     className="ew-ss link"
                     href={a.url}
@@ -324,14 +339,6 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
             data-testid="details-tool-desktop"
           >
             {tr("desk.title")}
-          </button>
-          <button
-            type="button"
-            className="pn-btn"
-            onClick={() => s.openRooms()}
-            data-testid="details-open-rooms"
-          >
-            {tr("nav.rooms")}
           </button>
         </div>
         {open && tool === "session" && <SessionToolsBar bot={bot} session={s.ui.thread ?? undefined} inline />}

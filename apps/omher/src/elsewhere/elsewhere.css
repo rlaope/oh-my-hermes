@@ -93,6 +93,14 @@
 .ew-ss.here {
   background: var(--raise2);
 }
+.ew-ss-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
 .ew-ss .t1 {
   color: var(--ink);
   font-size: 12.5px;

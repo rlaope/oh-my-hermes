@@ -9,7 +9,7 @@ import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { setBar, setScope, setSource, useTasks } from "./state";
 import { reviewBadge, shownAccounts, startMePolling, useMeData } from "./me";
-import { ListIcon, SourceMark, ThreadsGridIcon } from "./marks";
+import { ListIcon, RoomsIcon, SourceMark, ThreadsGridIcon } from "./marks";
 import { threadsBadgeState } from "../threads/overviewModel";
 import { SOURCES, type TaskSource } from "./types";
 import "./tasks.css";
@@ -40,6 +40,8 @@ export function TasksBar() {
   if (!tk.bar) return null;
   const on = s.ui.view === "tasks" && tk.scope !== "gh";
   const threadsOn = s.ui.view === "threads";
+  const roomsOn = s.ui.view === "rooms";
+  const hasMultiBots = s.bots.filter((b) => !b.host).length >= 2;
   const reviews = tk.accounts.length ? reviewBadge(me.lists, shownAccounts(tk.accounts, tk.meAccount)) : 0;
   const open = (src?: TaskSource) => {
     if (src) {
@@ -90,6 +92,19 @@ export function TasksBar() {
           <ThreadsGridIcon />
           {threadsState !== "idle" && <span className={`tk-bar-dot ${threadsState}`} aria-hidden="true" />}
         </button>
+        {hasMultiBots && (
+          <button
+            type="button"
+            className={`tk-bar-ic${roomsOn ? " on" : ""}`}
+            aria-current={roomsOn ? "page" : undefined}
+            aria-label={t("rooms.title")}
+            title={t("rooms.title")}
+            onClick={() => s.openRooms()}
+            data-testid="tasks-bar-rooms"
+          >
+            <RoomsIcon />
+          </button>
+        )}
         {SOURCES.map((src) => (
           <button key={src} type="button" className="tk-bar-ic" aria-label={t("tasks.openSource", { source: NAME[src] })} title={t("tasks.openSource", { source: NAME[src] })} onClick={() => open(src)} data-testid={`tasks-bar-${src}`}>
             <SourceMark source={src} />
