@@ -34,7 +34,7 @@ import { useTermAsked } from "./termAsks";
 import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
 import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, stopPort, useRowPorts } from "./PortChips";
 import type { TermPort } from "./termPorts";
-import { countRender, flowingShown, useAnyFlowing, useTermFace } from "./termActivity";
+import { countRender, flowingShown, termActs, useAnyFlowing, useTermFace } from "./termActivity";
 import { agentWorking, gitFace, useFolderGit } from "./folderGit";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, groupSpaces, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, spaceBadge, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
@@ -939,7 +939,10 @@ function SessionStart() {
 export function sessionMatches(rec: SessionRec, needle: string): boolean {
   if (!needle) return true;
   const name = rec.status === "draft" ? t("ss.newTitle") : pickTitle(rec, folderName(rec.cwd)).title;
-  return matchesSearch(needle, name, rec.cwd, rec.onLabel, rec.remoteCwd);
+  const act = termActs.get(rec.id);
+  const mark = termMarkAgent(rec);
+  const agentName = mark ? agentLabel(mark, getSessions().getState().agents) : undefined;
+  return matchesSearch(needle, name, rec.cwd, rec.onLabel, rec.remoteCwd, act.oscTitle, mark, agentName);
 }
 
 /** Who shows a row's "Stop?" (the mounted SessionList). */
@@ -1938,7 +1941,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowingShown(act, now) }, unseen, live ? agentSt : null);
   const why = live ? stateLine(agentSt) : "";
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
-  const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
+  const movedTo = act.cwd && pathKey(act.cwd) !== pathKey(rec.cwd) ? act.cwd : null;
   // a row on another computer (rule 68): the shell mark, no CLI of its own, its connection on line 2
   const remoteRow = isRemote(rec);
   const markAgent = termMarkAgent(rec);

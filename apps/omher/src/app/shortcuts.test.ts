@@ -76,6 +76,12 @@ describe("cross-platform navigation and tiling shortcuts", () => {
     expect(shortcutFor(k("[", "Digit8", { ctrlKey: true, altKey: true }), false)).toBeNull();
     expect(shortcutFor(k("]", "Digit9", { ctrlKey: true, altKey: true }), false)).toBeNull();
     expect(shortcutFor(k("@", "Digit2", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    // European non-ASCII AltGr digits (², ³, €, £) also never jump spaces
+    expect(shortcutFor(k("²", "Digit2", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(shortcutFor(k("€", "Digit5", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(shortcutFor(k("£", "Digit3", { ctrlKey: true, altKey: true }), false)).toBeNull();
+    // German/Nordic non-bracket character on physical BracketRight/Left does not hijack session stepping
+    expect(shortcutFor(k("+", "BracketRight", { metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 
   it("maps Ctrl+Shift+J and Ctrl+Shift+G on Win/Linux for terminal-safe access", () => {

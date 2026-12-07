@@ -27,7 +27,12 @@ const MENU_FIRST_MS = 60;
 let wHeld = false;
 let closedThisPress = false;
 let lastMenuClose = -Infinity;
-const isCloseKey = (e: KeyboardEvent) => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "KeyW" || e.key.toLowerCase() === "w");
+const isCloseKey = (e: KeyboardEvent) =>
+  e.metaKey &&
+  !e.ctrlKey &&
+  !e.altKey &&
+  !e.shiftKey &&
+  (e.key.toLowerCase() === "w" || (!/^[a-z]$/i.test(e.key) && e.code === "KeyW"));
 
 function watchCloseKey(): void {
   addEventListener(

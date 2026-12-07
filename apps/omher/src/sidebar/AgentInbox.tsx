@@ -10,7 +10,7 @@ import { agentLabel, folderName, isTerminalRec, termDisplayTitle, termMarkAgent 
 import { isRemote } from "../sessions/rterm";
 import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
-import { agentStateOf, needsYou, useAgentStatesVersion } from "../sessions/agentState";
+import { agentStateOf, needsYou, stateLine, stoppedWrong, useAgentStatesVersion } from "../sessions/agentState";
 import { flowingShown, termActs } from "../sessions/termActivity";
 import { workChangeAt } from "../sessions/workSignal";
 import { revealFolder } from "../sessions/folders";
@@ -52,7 +52,7 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
     [ss.list, ss.agents],
   );
   const liveTermIds = useMemo(
-    () => terms.filter((r) => r.status === "running" || r.status === "starting").map((r) => r.id),
+    () => terms.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).map((r) => r.id),
     [terms],
   );
   const liveIdsKey = liveTermIds.join("\n");
@@ -155,14 +155,25 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
     });
   }
 
-  // 2. Active TERMINALS CLI sessions
+  // 2. AI Agent CLI sessions (plus any terminal actively blocked, ringing, or errored)
   for (const rec of terms) {
     if (needle && !sessionMatches(rec, needle)) continue;
     const live = rec.status === "running" || rec.status === "starting";
     const unseen = ss.unseen[rec.id];
     const agentSt = live ? agentStateOf(rec.id) : undefined;
     const act = termActs.get(rec.id);
-    const asked = pendingSet.has(rec.id) || termAskSet.has(rec.id) || (live && needsYou(agentSt));
+    const markAgent = termMarkAgent(rec);
+    const failed =
+      rec.status === "failed" ||
+      (rec.status === "exited" && typeof rec.exitCode === "number" && rec.exitCode !== 0);
+    const asked =
+      pendingSet.has(rec.id) ||
+      termAskSet.has(rec.id) ||
+      unseen === "bell" ||
+      failed ||
+      (live && (needsYou(agentSt) || stoppedWrong(agentSt)));
+    // Bare shells stay in Spaces & Recent; Agents lists AI agents plus any terminal needing attention.
+    if (!markAgent && !asked) continue;
     const working = live && (flowingShown(act, now) || agentSt?.state === "working");
     const done =
       unseen === "quiet" ||
@@ -179,10 +190,10 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
 
     const active = s.ui.view === "session" && s.ui.session === rec.id;
     const name = termDisplayTitle(rec, ss.agents, act.oscTitle).title;
-    const markAgent = termMarkAgent(rec);
     const where = isRemote(rec) ? (rec.onLabel || rec.on || "") : folderName(rec.cwd);
     const cli = markAgent ? agentLabel(markAgent, ss.agents) : t("term.shell");
-    const meta = where ? `${where} · ${cli}` : cli;
+    const why = live ? stateLine(agentSt) : "";
+    const meta = [where, cli, why].filter(Boolean).join(" · ");
 
     buckets[bucket].push({
       key: `term:${rec.id}`,

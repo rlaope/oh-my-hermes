@@ -101,18 +101,19 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
   const altGr = !!e.getModifierState?.("AltGraph");
   // ⌘⌥1..9 (macOS) / Ctrl+Alt+1..9 (Win/Linux, skipping AltGr): jump directly to Space 1..9
   if (mod && e.altKey && !e.shiftKey && !altGr) {
-    // On European Windows layouts, AltGr arrives as Ctrl+Alt and prints ASCII punctuation (@, {, [, ]) even when getModifierState("AltGraph") is absent.
-    const altGrPunct = !mac && e.key.length === 1 && !/^[1-9]$/.test(e.key) && /^[\x21-\x7e]$/.test(e.key);
-    if (!altGrPunct) {
+    // On European Windows/Linux layouts, AltGr arrives as Ctrl+Alt and prints ASCII or non-ASCII characters (², ³, €, £, @, {, [) even when getModifierState("AltGraph") is absent.
+    const altGrChar = !mac && e.key.length === 1 && !/^[0-9]$/.test(e.key);
+    if (!altGrChar) {
       const idx = digitIndex(e);
       if (idx !== null) return { kind: "space", index: idx };
     }
   }
   if (mod && e.shiftKey && !e.altKey) {
     if (isLetter(e, "g")) return { kind: "graph" };
-    // ⇧ turns ] into } on US layouts: the physical key decides, else the character
-    if (e.code === "BracketRight" || e.key === "]" || e.key === "}") return { kind: "session", step: 1 };
-    if (e.code === "BracketLeft" || e.key === "[" || e.key === "{") return { kind: "session", step: -1 };
+    // ⇧ turns ] into } on US layouts: match literal bracket/brace first; fall back to physical key only for non-ASCII/IME
+    const nonAsciiKey = !/^[\x21-\x7e]$/.test(e.key);
+    if (e.key === "]" || e.key === "}" || (nonAsciiKey && e.code === "BracketRight")) return { kind: "session", step: 1 };
+    if (e.key === "[" || e.key === "{" || (nonAsciiKey && e.code === "BracketLeft")) return { kind: "session", step: -1 };
     if (!mac) {
       if (isLetter(e, "t")) return { kind: "new-shell" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
@@ -294,6 +295,8 @@ export function useShortcuts(): void {
         if (!e.repeat) window.dispatchEvent(new Event("omher:goto-picker"));
         return;
       }
+      // While the modal Goto Picker is open, do not fire background navigation/layout chords behind it.
+      if (typeof document !== "undefined" && document.querySelector('[data-testid="goto-picker"]')) return;
       if (hit.kind === "toggle-sidebar") {
         e.preventDefault();
         e.stopPropagation();
@@ -363,7 +366,16 @@ export function useShortcuts(): void {
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (!composing(e) && (isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && isLetter(e, "n"))
+      if (typeof document !== "undefined" && document.querySelector('[data-testid="goto-picker"]')) return;
+      if (
+        !e.repeat &&
+        !composing(e) &&
+        (isMac() || !inTerminal(e.target)) &&
+        (isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        isLetter(e, "n")
+      )
         return void (e.preventDefault(), window.dispatchEvent(new Event("omher:new-bot"))); // ⌘⇧N / Ctrl+Shift+N: New bot (Sidebar's +)
       const hit = shortcutFor(e, isMac());
       if (!hit || CAPTURE_ALWAYS.has(hit.kind)) return;

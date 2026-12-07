@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { clampPanel, panelDefaultWidth, panelKind, panelMax, readPanelWidths, savePanelWidth, setLivePanel, shownPanelWidth, type PanelKind } from "./panelWidth";
 import { getLiveSideWidth, onSideWidth } from "../sidebar/sidebarWidth";
+import { useLayoutConfig } from "../layout/layoutConfig";
 import { t } from "../i18n";
 import { beginResizeDrag } from "../terminal/resizeHold";
 
 const STEP = 16;
+const RAIL_W = 36;
 
 const el = (id: string) => document.querySelector<HTMLElement>(`[data-testid=${id}]`);
 
@@ -17,15 +19,18 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
   const [drag, setDrag] = useState<number | null>(null);
   const [winW, setWinW] = useState(() => window.innerWidth);
   const sideW = useSyncExternalStore(onSideWidth, getLiveSideWidth, getLiveSideWidth);
+  const layout = useLayoutConfig();
+  const railW = layout.config.sidebar.rail ? RAIL_W : 0;
+  const effectiveSideW = (layout.config.sidebar.hidden ? 0 : sideW) + railW;
   const start = useRef<{ x: number; w: number; kind: PanelKind } | null>(null);
   const kind = panelKind(tab);
-  const fit = (w: number) => clampPanel(w, window.innerWidth, getLiveSideWidth());
+  const fit = (w: number) => clampPanel(w, window.innerWidth, (layout.config.sidebar.hidden ? 0 : getLiveSideWidth()) + railW);
   const saved = widths[kind];
-  // maximised: everything right of the sidebar, and no handle; restoring goes back to the tab's own width
-  const shown = drag ?? shownPanelWidth(max, saved, winW, sideW);
-  const defaultW = panelDefaultWidth(kind, winW, sideW);
+  // maximised: everything right of the sidebar + optional SpaceRail, and no handle; restoring goes back to the tab's own width
+  const shown = drag ?? shownPanelWidth(max, saved, winW, effectiveSideW);
+  const defaultW = panelDefaultWidth(kind, winW, effectiveSideW);
   // even an unsaved stylesheet default must yield when a wide sidebar leaves less than panelMax
-  const width = shown ?? (open && !max && defaultW > panelMax(winW, sideW) ? clampPanel(defaultW, winW, sideW) : null);
+  const width = shown ?? (open && !max && defaultW > panelMax(winW, effectiveSideW) ? clampPanel(defaultW, winW, effectiveSideW) : null);
   const effectiveW = open ? (width ?? defaultW) : 0;
 
   useEffect(() => {
@@ -45,7 +50,7 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
       win.classList.toggle("panel-dragging", drag !== null);
     }
     setLivePanel({ open, max, width: effectiveW });
-  }, [width, effectiveW, open, drag, winW, sideW, max]);
+  }, [width, effectiveW, open, drag, winW, effectiveSideW, max]);
 
   // maximise and restore ease in 180ms (app.css .panel-maxing); a window resize while maximised follows at once
   const first = useRef(true);

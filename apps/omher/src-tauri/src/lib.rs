@@ -252,7 +252,20 @@ async fn install_engine(shell: State<'_, Shell>, on_event: Channel<InstallEvent>
 }
 
 pub(crate) fn user_home() -> Result<PathBuf, String> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+    if cfg!(windows) {
+        if let Some(p) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(p));
+        }
+        if let (Some(drive), Some(path)) = (
+            std::env::var_os("HOMEDRIVE").filter(|v| !v.is_empty()),
+            std::env::var_os("HOMEPATH").filter(|v| !v.is_empty()),
+        ) {
+            let mut full = drive;
+            full.push(path);
+            return Ok(PathBuf::from(full));
+        }
+    }
+    std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| "no home folder".to_string())
