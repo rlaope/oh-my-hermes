@@ -5718,10 +5718,15 @@ class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         self.assertIn('notice: "fallback",', store)
         # the row is never written anywhere: no storage key names it
-        for name in ("BackupModel.tsx", "backupChain.ts"):
-            ui = (UI_SRC / "settings" / name).read_text(encoding="utf-8")
-            self.assertNotIn("localStorage", ui, name)
-            self.assertNotIn("setItem(", ui, name)
+        for path in (
+            UI_SRC / "settings" / "BackupModel.tsx",
+            UI_SRC / "settings" / "backupChain.ts",
+            UI_SRC / "chat" / "parts" / "FallbackNotice.tsx",
+            UI_SRC / "chat" / "parts" / "fallbackSummary.ts",
+        ):
+            ui = path.read_text(encoding="utf-8")
+            self.assertNotIn("localStorage", ui, path.name)
+            self.assertNotIn("setItem(", ui, path.name)
 
 
 class ComputerUseThroughHermesOwnCommands(unittest.TestCase):

@@ -1,7 +1,7 @@
 // Moving between your own messages in a long chat: with the chat body focused, Alt+ArrowUp / Alt+ArrowDown bring the
 // previous / next message you sent to the middle of the view and light it for a moment; at either end nothing moves.
-// In the composer the same keys keep recalling earlier prompts. The arrows on the pinned-message header do the same as
-// the keys, and Settings › General lists the shortcut. A thread does it the same way as the main chat.
+// In the composer the same keys leave the draft intact without scrolling the chat. The arrows on the pinned-message
+// header do the same as the keys, and Settings › General lists the shortcut. A thread does it the same way as the main chat.
 import { expect, test, type Page } from "@playwright/test";
 import { mock } from "./term-find-helpers";
 
