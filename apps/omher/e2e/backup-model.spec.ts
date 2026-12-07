@@ -199,10 +199,16 @@ test("a switch to the backup model during a turn leaves a compact expandable pil
   await expect(notice).toHaveCount(1);
   // collapsed by default: quiet one-line model switch pill, verbose HTTP 429 detail stays hidden
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAttribute("aria-label", /Sonnet 5\.5 → x-ai\/grok-4\.7/);
   await expect(toggle).toContainText("Sonnet 5.5");
   await expect(toggle).toContainText("x-ai/grok-4.7");
   await expect(toggle).toContainText("rate limit");
   await expect(notice.getByTestId("system-detail")).toHaveCount(0);
+  // compact single row without dead pseudo-element spacer height, and painted with a real surface token
+  const box = await notice.boundingBox();
+  expect(box && box.height).toBeLessThan(48);
+  const pillBg = await toggle.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(pillBg).not.toBe("rgba(0, 0, 0, 0)");
   // the passing status line still says it while the turn runs
   await expect(page.getByTestId("activity").last()).toContainText("Model fallback");
   await mock("mock.emit", { events: [ev("status", { text: "Retrying (2/3)" }), ev("turn.end", { outcome: "done" })] });
@@ -214,6 +220,9 @@ test("a switch to the backup model during a turn leaves a compact expandable pil
   // clicking the pill expands Hermes' full switch sentence; clicking again collapses it
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const controlsId = await toggle.getAttribute("aria-controls");
+  expect(controlsId).toBeTruthy();
+  await expect(notice.getByTestId("backup-detail-card")).toHaveAttribute("id", controlsId!);
   await expect(notice).toContainText("Hermes switched to a backup model");
   await expect(notice.getByTestId("system-detail")).toHaveText(expectedDetail);
   await shot(page, "backup-notice-open.png");

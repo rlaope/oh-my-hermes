@@ -224,13 +224,13 @@ export function Timeline({
       case "briefNotice":
         return <BriefNotice bot={bot} />;
       case "system":
-        if (it.notice === "fallback" && it.detail) {
-          return <FallbackNotice detail={it.detail} />;
+        if (it.notice === "fallback") {
+          return <FallbackNotice detail={it.detail ?? ""} />;
         }
         return (
           <div
             className={`line sys${it.detail ? " sys-d" : ""}`}
-            data-testid={it.notice === "fallback" ? "backup-notice" : "system-line"}
+            data-testid="system-line"
           >
             {it.detail ? (
               <span className="sys-b">
@@ -295,7 +295,7 @@ export function Timeline({
       ref={ref}
       data-testid="timeline"
       // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom, and Alt+ArrowUp /
-      // Alt+ArrowDown move between the person's own messages (in the composer those keys recall earlier prompts)
+      // Alt+ArrowDown move between the person's own messages (in the composer arrows stay for caret movement and pickers)
       tabIndex={-1}
       onClickCapture={(e) => {
         const el = ref.current;

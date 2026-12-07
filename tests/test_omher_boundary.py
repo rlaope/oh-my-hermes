@@ -1162,8 +1162,8 @@ RULES = (
     " timestamp in any notation (never `1.0`, `1e3`, `0x10`, `true`, `null`, `12:30` or `2024-01-01`), then parses that"
     " literal with the YAML loader it has and refuses it unless every value reads back as the same text.",
     "the bridge passes that line on marked (`status` with `fallback`), and the page adds a row to that chat where it"
-    " happened for each such line (a walk down the list adds several), a title of its own over Hermes' sentence, kept"
-    " in the page's memory only and gone after a reload.",
+    " happened for each such line (a walk down the list adds several), a collapsed switch pill over Hermes' sentence"
+    " (expanding to show the full sentence on click), kept in the page's memory only and gone after a reload.",
     "for a bot on another computer (rule 31: `fallback.get` and `fallback.set` are refused for it) and for every bot in"
     " remote-only mode (rule 47: the page's filter refuses both on a server):",
     "omher never runs `hermes fallback` (it needs a terminal), never sets `fallback_model` or any other key, never writes"
@@ -5722,10 +5722,15 @@ class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         self.assertIn('notice: "fallback",', store)
         # the row is never written anywhere: no storage key names it
-        for name in ("BackupModel.tsx", "backupChain.ts"):
-            ui = (UI_SRC / "settings" / name).read_text(encoding="utf-8")
-            self.assertNotIn("localStorage", ui, name)
-            self.assertNotIn("setItem(", ui, name)
+        for path in (
+            UI_SRC / "settings" / "BackupModel.tsx",
+            UI_SRC / "settings" / "backupChain.ts",
+            UI_SRC / "chat" / "parts" / "FallbackNotice.tsx",
+            UI_SRC / "chat" / "parts" / "fallbackSummary.ts",
+        ):
+            ui = path.read_text(encoding="utf-8")
+            self.assertNotIn("localStorage", ui, path.name)
+            self.assertNotIn("setItem(", ui, path.name)
 
 
 class ComputerUseThroughHermesOwnCommands(unittest.TestCase):

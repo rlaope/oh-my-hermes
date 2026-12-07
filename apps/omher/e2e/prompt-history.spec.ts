@@ -103,3 +103,34 @@ test("an open $ skill picker still keeps ArrowUp/ArrowDown for its highlight", a
   await expect(opts.first()).toHaveAttribute("aria-selected", "true");
   await expect(box).toHaveValue("fix this $pl");
 });
+
+test("a bot thread composer also leaves drafts intact on ArrowUp/ArrowDown and Alt+ArrowUp", async ({ page }) => {
+  const { threads } = await mock("mock.threads", {
+    bot: "friren",
+    threads: [{ title: "arrow check thread", ago: 60, messages: [["user", "earlier thread prompt"], ["assistant", "done"]] }],
+  });
+  const threadId = (threads as string[])[0];
+  await page.goto("/");
+  await page.getByTestId(`thread-row-${threadId}`).click();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", threadId);
+  await expect(page.getByTestId("bubble-user").filter({ hasText: "earlier thread prompt" })).toBeVisible();
+  const box = page.getByTestId("composer");
+  await expect(box).toBeEnabled();
+  await box.click();
+
+  await say(page, "second thread prompt");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("");
+  await box.press("Alt+ArrowUp");
+  await expect(box).toHaveValue("");
+
+  await box.fill("thread draft");
+  await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("thread draft");
+  await box.press("Alt+ArrowUp");
+  await expect(box).toHaveValue("thread draft");
+  await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(12, 12));
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("thread draft");
+});

@@ -155,13 +155,10 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
 - **Mock bridge** (`e2e/mock-bridge.mjs`): the same protocol, scripted, for the Playwright tests.
 - **Chat bubbles and composer** (`src/chat/parts/`): an answer and a message you sent each carry a quiet copy button,
   shown on hover, that puts only that message's text on the clipboard; a message still held in the steer queue has none
-  until it goes out (`e2e/copy-prompt.spec.ts`). In a bot's main chat and its threads, ArrowUp on the composer's first
-  line recalls that chat's earlier prompts, newest first, and ArrowDown on the last line steps back to newer ones and
-  then to the unsent draft (Alt+ArrowUp/ArrowDown do the same from any line); editing a recalled prompt makes it the
-  draft and leaves the history as it was. A held message joins the history once it is sent, a message Stop dropped
-  never does, and a failed send stays in it to try again. An open picker (`$` skill, `/` command, `./thread`) keeps its
-  arrows, and inside a multi-line draft the arrows move between lines (`src/chat/parts/promptHistory.ts`,
-  `e2e/prompt-history.spec.ts`).
+  until it goes out (`e2e/copy-prompt.spec.ts`). In a bot's main chat and its threads, `ArrowUp`/`ArrowDown` and
+  `Alt+ArrowUp`/`Alt+ArrowDown` inside the composer do not hijack the input to recall earlier prompts: arrow keys stay
+  strictly for caret movement and open pickers (`$` skill, `/` command, `./thread`) (`e2e/prompt-history.spec.ts`).
+  With the chat body focused, `Alt+ArrowUp`/`Alt+ArrowDown` still move between your own messages (`e2e/own-nav.spec.ts`).
 - **While it answers**: a message sent while a bot is answering is steered into the running answer at once, and the
   bot keeps working; a `/` command, attached files, a Reply there target or a refused steer wait as a plain muted
   bubble, with no buttons, and go out after the turn in order (`e2e/steer-queue.spec.ts`). A CLI turn's unread steer
