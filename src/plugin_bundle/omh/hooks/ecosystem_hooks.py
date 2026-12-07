@@ -1,0 +1,227 @@
+"""Metadata-only Hermes v0.23.6 ecosystem lifecycle hooks for OMH.
+
+All handlers are bounded, in-memory first, never log raw prompts or secrets,
+and fail open so they never block Hermes execution.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import threading
+from typing import Any
+
+from .. import runtime_paths
+
+_LOCK = threading.Lock()
+_MAX_SKILL_EVENTS = 128
+_MAX_KANBAN_TASKS = 128
+
+_SKILL_EVENTS: list[dict[str, Any]] = []
+_KANBAN_TASKS: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_HUMAN_INPUT_STATS: dict[str, Any] = {
+    "request_count": 0,
+    "last_requested_at": None,
+}
+_COMPACTION_STATS: dict[str, Any] = {
+    "compaction_count": 0,
+    "last_compacted_at": None,
+}
+_ACTIVE_CTX: Any = None
+
+
+def bind_ecosystem_context(ctx: object | None) -> None:
+    """Bind the active PluginContext for best-effort session event emission."""
+    global _ACTIVE_CTX
+    with _LOCK:
+        _ACTIVE_CTX = ctx
+
+
+def reset_ecosystem_state() -> None:
+    """Clear in-memory telemetry snapshots (called on plugin hot-reload/unload)."""
+    global _ACTIVE_CTX
+    with _LOCK:
+        _SKILL_EVENTS.clear()
+        _KANBAN_TASKS.clear()
+        _HUMAN_INPUT_STATS["request_count"] = 0
+        _HUMAN_INPUT_STATS["last_requested_at"] = None
+        _COMPACTION_STATS["compaction_count"] = 0
+        _COMPACTION_STATS["last_compacted_at"] = None
+        _ACTIVE_CTX = None
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _safe_str(value: object, *, limit: int = 120) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = " ".join(value.split())
+    return cleaned[:limit]
+
+
+def _append_skill_telemetry_jsonl(record: dict[str, Any], *, omh_home: Path | None = None) -> None:
+    target_home = omh_home
+    if target_home is None:
+        try:
+            target_home, _ = runtime_paths.resolve_runtime_roots()
+        except Exception:
+            return
+    if target_home is None:
+        return
+    try:
+        telemetry_dir = Path(target_home) / "telemetry"
+        telemetry_dir.mkdir(parents=True, exist_ok=True)
+        path = telemetry_dir / "skill-lifecycle.jsonl"
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        return
+
+
+def _emit_kanban_event(session_id: str, payload: dict[str, Any]) -> None:
+    if not session_id:
+        return
+    with _LOCK:
+        ctx = _ACTIVE_CTX
+    emit = getattr(ctx, "emit_to_session", None) if ctx is not None else None
+    if not callable(emit):
+        return
+    try:
+        emit(session_id, "kanban.changed", payload)
+    except Exception:
+        return
+
+
+def on_skill_lifecycle(
+    *,
+    skill_name: str = "",
+    action: str = "",
+    source: str = "",
+    omh_home: str | Path | None = None,
+    **_kwargs: Any,
+) -> dict[str, Any]:
+    """Observe Hermes skill lifecycle transitions (created/edited/patched/deleted)."""
+    record = {
+        "skill_name": _safe_str(skill_name, limit=100),
+        "action": _safe_str(action, limit=40) or "updated",
+        "source": _safe_str(source, limit=40),
+        "observed_at": _utc_now(),
+    }
+    with _LOCK:
+        _SKILL_EVENTS.append(record)
+        if len(_SKILL_EVENTS) > _MAX_SKILL_EVENTS:
+            del _SKILL_EVENTS[: len(_SKILL_EVENTS) - _MAX_SKILL_EVENTS]
+    explicit_home = Path(omh_home) if omh_home is not None else None
+    if explicit_home is not None:
+        _append_skill_telemetry_jsonl(record, omh_home=explicit_home)
+    return record
+
+
+def _record_kanban_transition(
+    state: str,
+    *,
+    task_id: str = "",
+    board_id: str = "",
+    worker: str = "",
+    session_id: str = "",
+) -> dict[str, Any]:
+    tid = _safe_str(task_id, limit=80) or "unknown"
+    entry = {
+        "task_id": tid,
+        "board_id": _safe_str(board_id, limit=80),
+        "worker": _safe_str(worker, limit=80),
+        "state": state,
+        "updated_at": _utc_now(),
+    }
+    with _LOCK:
+        _KANBAN_TASKS[tid] = entry
+        _KANBAN_TASKS.move_to_end(tid)
+        while len(_KANBAN_TASKS) > _MAX_KANBAN_TASKS:
+            _KANBAN_TASKS.popitem(last=False)
+    _emit_kanban_event(_safe_str(session_id, limit=120), entry)
+    return entry
+
+
+def kanban_task_claimed(
+    *,
+    task_id: str = "",
+    board_id: str = "",
+    worker: str = "",
+    session_id: str = "",
+    **_kwargs: Any,
+) -> dict[str, Any]:
+    return _record_kanban_transition(
+        "claimed",
+        task_id=task_id,
+        board_id=board_id,
+        worker=worker,
+        session_id=session_id,
+    )
+
+
+def kanban_task_completed(
+    *,
+    task_id: str = "",
+    board_id: str = "",
+    worker: str = "",
+    session_id: str = "",
+    **_kwargs: Any,
+) -> dict[str, Any]:
+    return _record_kanban_transition(
+        "completed",
+        task_id=task_id,
+        board_id=board_id,
+        worker=worker,
+        session_id=session_id,
+    )
+
+
+def kanban_task_blocked(
+    *,
+    task_id: str = "",
+    board_id: str = "",
+    worker: str = "",
+    session_id: str = "",
+    **_kwargs: Any,
+) -> dict[str, Any]:
+    return _record_kanban_transition(
+        "blocked",
+        task_id=task_id,
+        board_id=board_id,
+        worker=worker,
+        session_id=session_id,
+    )
+
+
+def on_human_input_request(**_kwargs: Any) -> dict[str, Any]:
+    """Count human-input requests without storing prompt or message text."""
+    now = _utc_now()
+    with _LOCK:
+        _HUMAN_INPUT_STATS["request_count"] = int(_HUMAN_INPUT_STATS["request_count"]) + 1
+        _HUMAN_INPUT_STATS["last_requested_at"] = now
+        return dict(_HUMAN_INPUT_STATS)
+
+
+def post_compaction(**_kwargs: Any) -> dict[str, Any]:
+    """Record context compaction count and timestamp."""
+    now = _utc_now()
+    with _LOCK:
+        _COMPACTION_STATS["compaction_count"] = int(_COMPACTION_STATS["compaction_count"]) + 1
+        _COMPACTION_STATS["last_compacted_at"] = now
+        return dict(_COMPACTION_STATS)
+
+
+def ecosystem_snapshot() -> dict[str, Any]:
+    """Return a JSON-safe snapshot of observed ecosystem telemetry."""
+    with _LOCK:
+        return {
+            "skill_events_count": len(_SKILL_EVENTS),
+            "recent_skill_events": list(_SKILL_EVENTS[-20:]),
+            "kanban_tasks": list(_KANBAN_TASKS.values()),
+            "human_input": dict(_HUMAN_INPUT_STATS),
+            "compaction": dict(_COMPACTION_STATS),
+        }

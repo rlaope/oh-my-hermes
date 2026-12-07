@@ -1,0 +1,296 @@
+"""Tests for Track B: OMH deep native Hermes v0.23.6 plugin integration."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from omh.plugin_bundle.omh.delegation_provider import (
+    OMH_DELEGATION_BACKEND_NAME,
+    OMH_ROLES,
+    OMH_TIERS,
+    DelegationRouteError,
+    OmhDelegationProvider,
+)
+from omh.plugin_bundle.omh.hooks.ecosystem_hooks import (
+    bind_ecosystem_context,
+    ecosystem_snapshot,
+    kanban_task_blocked,
+    kanban_task_claimed,
+    kanban_task_completed,
+    on_human_input_request,
+    on_skill_lifecycle,
+    post_compaction,
+    reset_ecosystem_state,
+)
+from omh.plugin_bundle.omh.native_surfaces import (
+    OMH_AUTOMATION_BLUEPRINTS,
+    OmhDecisionReferenceProvider,
+    OmhPlanReferenceProvider,
+    configured_warm_reviewer_mode,
+    maybe_run_warm_reviewer,
+    register_omh_native_surfaces,
+    run_skill_health_idle_task,
+)
+from omh.plugin_bundle.omh.rpc_surface import (
+    emit_session_update,
+    post_omh_card,
+    register_omh_rpc_surface,
+    reset_rpc_state,
+)
+
+
+class _FakeFullHermesCtx:
+    def __init__(self) -> None:
+        self.tools: dict[str, object] = {}
+        self.hooks: dict[str, list[object]] = {}
+        self.memory_providers: list[object] = []
+        self.delegation_providers: list[object] = []
+        self.rpcs: dict[str, object] = {}
+        self.emitted: list[tuple[str, str, dict]] = []
+        self.cards: list[tuple[dict, object, object]] = []
+        self.idle_tasks: list[tuple[str, object, dict]] = []
+        self.blueprints: list[tuple[str, dict]] = []
+        self.context_refs: list[object] = []
+        self.commands: dict[str, dict] = {}
+        self.unload_callbacks: list[object] = []
+        self.fork_calls: list[tuple[object, str, dict]] = []
+
+    def register_tool(self, name: str, toolset: str, schema: object, handler: object, **kwargs: object) -> None:
+        self.tools[name] = handler
+
+    def register_hook(self, name: str, handler: object) -> None:
+        self.hooks.setdefault(name, []).append(handler)
+
+    def register_memory_provider(self, provider: object) -> None:
+        self.memory_providers.append(provider)
+
+    def register_delegation_provider(self, provider: object) -> None:
+        self.delegation_providers.append(provider)
+
+    def register_rpc(self, name: str, handler: object) -> None:
+        self.rpcs[f"plugin.omh.{name}"] = handler
+
+    def emit_to_session(self, session_id: str, event: str, payload: dict | None = None) -> bool:
+        self.emitted.append((session_id, event, dict(payload or {})))
+        return True
+
+    def post_card(self, card: dict, *, session_key: object = None, origin: object = None) -> None:
+        self.cards.append((card, session_key, origin))
+
+    def register_idle_task(self, name: str, fn: object, **kwargs: object) -> object:
+        self.idle_tasks.append((name, fn, dict(kwargs)))
+        return object()
+
+    def register_automation_blueprint(self, key: str, **kwargs: object) -> object:
+        self.blueprints.append((key, dict(kwargs)))
+        return object()
+
+    def register_context_reference(self, provider: object) -> None:
+        self.context_refs.append(provider)
+
+    def register_command(self, name: str, handler: object, **kwargs: object) -> object:
+        self.commands[name] = {"handler": handler, **kwargs}
+        return object()
+
+    def on_unload(self, callback: object) -> None:
+        self.unload_callbacks.append(callback)
+
+    def fork_session(self, token: object, prompt: str, **kwargs: object) -> object:
+        self.fork_calls.append((token, prompt, dict(kwargs)))
+        return {"forked": True}
+
+
+class DelegationProviderTests(unittest.TestCase):
+    def test_task_parameters_are_deterministic_and_non_reserved(self) -> None:
+        provider = OmhDelegationProvider()
+        self.assertEqual(provider.name, OMH_DELEGATION_BACKEND_NAME)
+        self.assertTrue(provider.is_available())
+        params = provider.task_parameters({})
+        reserved = {
+            "goal", "context", "index", "output_schema", "images", "group", "role",
+            "toolsets", "acp_command", "acp_args", "provider", "model", "base_url",
+            "api_key", "api_mode",
+        }
+        self.assertTrue(set(params).isdisjoint(reserved))
+        self.assertEqual(params["omh_tier"]["enum"], list(OMH_TIERS))
+        self.assertEqual(params["omh_role"]["enum"], list(OMH_ROLES))
+        self.assertEqual(params, provider.task_parameters({}))
+
+    def test_route_task_resolves_tier_role_and_profile_overrides(self) -> None:
+        provider = OmhDelegationProvider()
+        config = {
+            "backends": {
+                "omh": {
+                    "default_route": {"provider": "openai", "model": "gpt-5-mini"},
+                    "tiers": {
+                        "fast": {"model": "gpt-5-nano", "service_tier": "fast", "reasoning_effort": "low"},
+                        "deep": {"model": "gpt-5.4", "reasoning_effort": "high"},
+                    },
+                    "roles": {
+                        "architect": {"profile": "architect-bot", "label": "Architect Profile"},
+                    },
+                }
+            }
+        }
+        fast_route = provider.route_task({"goal": "scan", "omh_role": "explore"}, config)
+        self.assertEqual(fast_route["model"], "gpt-5-nano")
+        self.assertEqual(fast_route["service_tier"], "fast")
+        self.assertEqual(fast_route["reasoning_effort"], "low")
+        self.assertEqual(fast_route["label"], "omh:explore:fast")
+
+        arch_route = provider.route_task({"goal": "design", "omh_role": "architect"}, config)
+        self.assertEqual(arch_route, {"profile": "architect-bot", "label": "Architect Profile"})
+
+        empty_route = provider.route_task({"goal": "plain"}, {})
+        self.assertEqual(empty_route, {})
+
+    def test_route_task_rejects_unknown_role_tier_and_invalid_route_values(self) -> None:
+        provider = OmhDelegationProvider()
+        with self.assertRaises(DelegationRouteError):
+            provider.route_task({"omh_role": "wizard"}, {})
+        with self.assertRaises(DelegationRouteError):
+            provider.route_task({"omh_tier": "warp"}, {})
+        bad_cfg = {"backends": {"omh": {"tiers": {"fast": {"service_tier": "turbo"}}}}}
+        with self.assertRaises(DelegationRouteError):
+            provider.route_task({"omh_tier": "fast"}, bad_cfg)
+
+
+class EcosystemHooksAndRpcTests(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_ecosystem_state()
+        reset_rpc_state()
+
+    def tearDown(self) -> None:
+        reset_ecosystem_state()
+        reset_rpc_state()
+
+    def test_hooks_record_telemetry_and_emit_kanban_updates(self) -> None:
+        ctx = _FakeFullHermesCtx()
+        bind_ecosystem_context(ctx)
+        registered = register_omh_rpc_surface(ctx)
+        self.assertEqual(
+            registered,
+            ["plugin.omh.status", "plugin.omh.dag_state", "plugin.omh.work_board", "plugin.omh.hooks_status"],
+        )
+
+        with TemporaryDirectory() as tmp:
+            on_skill_lifecycle(skill_name="omh-plan", action="edited", source="local", omh_home=tmp)
+            jsonl = Path(tmp) / "telemetry" / "skill-lifecycle.jsonl"
+            self.assertTrue(jsonl.is_file())
+            row = json.loads(jsonl.read_text(encoding="utf-8").strip())
+            self.assertEqual(row["skill_name"], "omh-plan")
+
+        kanban_task_claimed(task_id="T-1", board_id="B-1", worker="w1", session_id="sess-42")
+        kanban_task_blocked(task_id="T-2", board_id="B-1", worker="w2", session_id="sess-42")
+        kanban_task_completed(task_id="T-1", board_id="B-1", worker="w1", session_id="sess-42")
+        on_human_input_request()
+        post_compaction()
+
+        self.assertEqual(len(ctx.emitted), 3)
+        self.assertEqual(ctx.emitted[-1][0], "sess-42")
+        self.assertEqual(ctx.emitted[-1][1], "kanban.changed")
+
+        board = ctx.rpcs["plugin.omh.work_board"]({}, session_id="sess-42")
+        self.assertEqual(board["skill_events_count"], 1)
+        self.assertEqual(len(board["kanban_tasks"]), 2)
+        status = ctx.rpcs["plugin.omh.status"]({}, session_id="sess-42")
+        self.assertEqual(status["compaction"]["compaction_count"], 1)
+        self.assertEqual(status["human_input"]["request_count"], 1)
+
+        self.assertTrue(emit_session_update(ctx, "sess-42", "test", {"ok": True}))
+        self.assertTrue(post_omh_card(ctx, {"title": "OMH"}, session_key="sess-42"))
+        self.assertEqual(len(ctx.cards), 1)
+
+
+class NativeSurfacesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_ecosystem_state()
+
+    def tearDown(self) -> None:
+        reset_ecosystem_state()
+
+    def test_warm_reviewer_is_opt_in_and_forks_read_only(self) -> None:
+        ctx = _FakeFullHermesCtx()
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertEqual(configured_warm_reviewer_mode(home), "off")
+            self.assertFalse(maybe_run_warm_reviewer(ctx, side_question_token="tok", hermes_home=home))
+            self.assertEqual(ctx.fork_calls, [])
+
+            (home / "config.yaml").write_text(
+                "plugins:\n  entries:\n    omh:\n      settings:\n        warm_reviewer: on\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(configured_warm_reviewer_mode(home), "on")
+            self.assertTrue(maybe_run_warm_reviewer(ctx, side_question_token="tok", hermes_home=home))
+            self.assertEqual(len(ctx.fork_calls), 1)
+            self.assertEqual(ctx.fork_calls[0][2]["tools"], ())
+            self.assertEqual(ctx.fork_calls[0][2]["max_iterations"], 1)
+
+    def test_context_references_expand_safely_and_reject_traversal(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans = root / ".omh" / "plans"
+            decisions = root / ".omh" / "decisions"
+            plans.mkdir(parents=True)
+            decisions.mkdir(parents=True)
+            (plans / "roadmap.md").write_text("# Roadmap\nTrack B", encoding="utf-8")
+            (decisions / "adr-01.md").write_text("# ADR 01\nUse stdlib", encoding="utf-8")
+            (root / "secret.txt").write_text("top-secret", encoding="utf-8")
+
+            plan_ref = OmhPlanReferenceProvider(base_dir=root)
+            dec_ref = OmhDecisionReferenceProvider(base_dir=root)
+
+            items = asyncio.run(plan_ref.autocomplete("road"))
+            self.assertEqual([i.text for i in items], ["@plan:roadmap"])
+            expanded = asyncio.run(plan_ref.expand("roadmap"))
+            self.assertIn("Track B", expanded or "")
+            self.assertIsNone(asyncio.run(plan_ref.expand("../secret.txt")))
+
+            dec_expanded = asyncio.run(dec_ref.expand("adr-01"))
+            self.assertIn("Use stdlib", dec_expanded or "")
+
+    def test_register_omh_native_surfaces_registers_all_four_categories(self) -> None:
+        ctx = _FakeFullHermesCtx()
+        summary = register_omh_native_surfaces(ctx)
+        self.assertEqual(summary["idle_tasks"], ["omh_skill_health"])
+        self.assertEqual(summary["blueprints"], [bp["key"] for bp in OMH_AUTOMATION_BLUEPRINTS])
+        self.assertEqual(summary["context_references"], ["plan", "decision"])
+        self.assertEqual(summary["commands"], ["omh-status", "omh-board"])
+        self.assertEqual(ctx.commands["omh-status"]["busy_policy"], "dispatch")
+        self.assertIn("OMH plugin active", ctx.commands["omh-status"]["handler"](""))
+        self.assertIn("omh skill_health", run_skill_health_idle_task())
+
+
+class FullRegisterIntegrationTests(unittest.TestCase):
+    def test_register_wires_track_b_surfaces_and_unload_resets_state(self) -> None:
+        from omh.plugin_bundle.omh import register
+
+        ctx = _FakeFullHermesCtx()
+        register(ctx)
+        self.assertEqual(len(ctx.delegation_providers), 1)
+        self.assertEqual(ctx.delegation_providers[0].name, "omh")
+        self.assertIn("plugin.omh.status", ctx.rpcs)
+        self.assertIn("on_skill_lifecycle", ctx.hooks)
+        self.assertIn("kanban_task_claimed", ctx.hooks)
+        self.assertIn("post_compaction", ctx.hooks)
+        self.assertEqual(len(ctx.unload_callbacks), 1)
+
+        post_compaction()
+        self.assertEqual(ecosystem_snapshot()["compaction"]["compaction_count"], 1)
+        ctx.unload_callbacks[0]()
+        self.assertEqual(ecosystem_snapshot()["compaction"]["compaction_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

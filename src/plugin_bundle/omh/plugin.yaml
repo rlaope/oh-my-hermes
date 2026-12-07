@@ -38,10 +38,17 @@ provides_tools:
   - omh_ui
 capabilities:
   - llm.session_fork
+  - conversation.cards
 provides_hooks:
+  - kanban_task_blocked
+  - kanban_task_claimed
+  - kanban_task_completed
+  - on_human_input_request
   - on_session_end
   - on_session_start
+  - on_skill_lifecycle
   - post_api_request
+  - post_compaction
   - post_llm_call
   - post_tool_call
   - pre_gateway_dispatch

@@ -37,8 +37,14 @@ REQUIRED_HOOKS = ("on_session_end", "pre_llm_call", "pre_tool_call")
 # retains burst-only behavior and agent-board preparation names the missing
 # capability; no native board action may be armed for receipt correlation.
 OPTIONAL_HOOKS = (
+    "kanban_task_blocked",
+    "kanban_task_claimed",
+    "kanban_task_completed",
+    "on_human_input_request",
     "on_session_start",
+    "on_skill_lifecycle",
     "post_api_request",
+    "post_compaction",
     "post_llm_call",
     "post_tool_call",
     "pre_gateway_dispatch",
