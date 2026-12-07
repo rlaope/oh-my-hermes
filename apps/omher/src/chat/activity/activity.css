@@ -67,8 +67,8 @@
 }
 
 /* the live line stays short: that the bot works and for how long; the one moving mark is the face's ring */
-.act[data-state="live"] > .act-h {
-  max-width: min(40%, 340px);
+.act[data-state="live"] > .act-head > .act-h {
+  max-width: 340px;
 }
 .act-live {
   min-width: 0;
@@ -131,8 +131,8 @@
   font-size: 11px;
   color: var(--muted);
 }
-.act-h:hover ~ .act-now,
-.act-h:focus-visible ~ .act-now,
+.act-head:has(.act-h:hover) ~ .act-now,
+.act-head:has(.act-h:focus-visible) ~ .act-now,
 .row-activity.live-line:has(> .ui-ring-w:hover) .act-now {
   visibility: visible;
   opacity: 1;

@@ -1842,6 +1842,8 @@ export const ja: Record<Key, string> = {
   "act.errorDropped": "このテキストはもう保持されていません。チャットごとに失敗したステップの新しい {n} 件分だけ保持します。",
   "act.raw": "原文",
   "act.rawTitle": "エスケープコードを含め、受け取ったままを表示",
+  "act.skillsCount": "スキル {n}",
+  "act.skillsUsed": "この作業で使用したスキル",
   "act.skills": "スキル: {s}",
   "act.worked1": "{t} 作業 · 1 ステップ",
   "act.worked": "{t} 作業 · {n} ステップ",

@@ -61,6 +61,11 @@ async function splitNew(page: Page, from: string, key: string): Promise<string> 
   const id = (await page.locator('[data-testid="split-pane"][data-focused="true"]').getAttribute("data-session"))!;
   expect(id).not.toBe(from);
   await expect(term(page, id).locator(".xterm-rows")).toContainText("(mock)");
+  // Pane count and terminal output are ready before the 160ms FLIP finishes. Geometry assertions must read the
+  // settled rectangles, not an intermediate translate/scale from separate animation frames.
+  await expect.poll(() => page.getByTestId("split-pane").evaluateAll((els) =>
+    els.every((el) => getComputedStyle(el).transform === "none"),
+  )).toBe(true);
   return id;
 }
 
@@ -135,7 +140,7 @@ test("New Shell here starts a shell in the folder the focused pane's shell repor
 });
 
 test("the focused pane is the open session; the others are dimmed to the setting; focus, step, move, zoom and even keys", async ({ page }) => {
-  await openApp(page, { term: { dimUnfocused: 0.6 } });
+  await openApp(page, { term: { dimUnfocused: 0.6, focusBorder: false } });
   const k = await keys(page);
   const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
   await splitWith(page, a, b);
@@ -192,6 +197,23 @@ test("the focused pane is the open session; the others are dimmed to the setting
   await expect.poll(async () => Number(await div.getAttribute("aria-valuenow"))).toBe(50);
   // none of these keys reached a program
   expect(await writes(page)).toEqual([]);
+});
+
+test("default focus border marks only the active pane and follows keyboard focus", async ({ page }) => {
+  await openApp(page);
+  const k = await keys(page);
+  const [a, b] = await sessions(page, ["/w/a", "/w/b"]);
+  await splitWith(page, a, b);
+  await expect(page.getByTestId("session-split")).toHaveAttribute("data-focus-border", "true");
+  const frame = (id: string) => pane(page, id).evaluate((el) => getComputedStyle(el, "::after").boxShadow);
+  await expect.poll(() => frame(a)).toBe("none");
+  await expect.poll(() => frame(b)).not.toBe("none");
+  await expect(pane(page, b)).toHaveAttribute("data-focused", "true");
+  expect(await pane(page, b).evaluate((el) => getComputedStyle(el, "::after").pointerEvents)).toBe("none");
+  await page.keyboard.press(k.focus("Left"));
+  await expect.poll(() => focusedTerm(page)).toBe(a);
+  await expect.poll(() => frame(a)).not.toBe("none");
+  await expect.poll(() => frame(b)).toBe("none");
 });
 
 test("⌘W closes the focused pane (its session keeps running), the nearest pane takes the keyboard; the menu's Close Window does the same, then closes the lone terminal's session with undo", async ({ page }) => {

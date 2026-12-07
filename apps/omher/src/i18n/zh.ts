@@ -1842,6 +1842,8 @@ export const zh: Record<Key, string> = {
   "act.errorDropped": "这段文字已不再保留：每个聊天只保留最近 {n} 个失败步骤的文字。",
   "act.raw": "原文",
   "act.rawTitle": "按收到的原样显示，包括转义码",
+  "act.skillsCount": "技能 {n}",
+  "act.skillsUsed": "本次任务使用的技能",
   "act.skills": "技能：{s}",
   "act.worked1": "处理了 {t} · 1 步",
   "act.worked": "处理了 {t} · {n} 步",
