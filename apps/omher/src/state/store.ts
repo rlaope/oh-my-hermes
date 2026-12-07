@@ -3518,9 +3518,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (t.session && state.herSession[t.bot] === t.session) staleHer.add(t.bot);
         else staleThreads.add(t.bot);
       }
+      const missingThreads = selectSidebarBots(state)
+        .filter((b) => online(b) && !state.threads[b.name] && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
+        .map((b) => b.name);
       await Promise.allSettled([
         ...stale.map(readChat),
         ...[...staleThreads].map(rereadThreads),
+        ...missingThreads.map(loadThreads),
         ...[...staleHer].map((b) => actions.openHer(b)),
       ]);
       // a profile that appeared since: ask it too (only new names, so a bots.update storm asks nobody twice)
@@ -3544,14 +3548,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
-    const threaded = Object.keys(state.threads).filter((n) => names.has(n));
+    const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
+    for (const b of selectSidebarBots(state)) {
+      if (online(b) || b.name === state.selectedBot) threaded.add(b.name);
+    }
+    if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
     const herBots = Object.entries(state.herSession)
       .filter(([b, sid]) => names.has(b) && state.chats[folderKey(b, sid)]?.loaded)
       .map(([b]) => b);
     await Promise.allSettled([
       // through readChat: a chat the quiet watch is already reading is not read twice
       ...loaded.map(readChat),
-      ...threaded.map(rereadThreads),
+      ...[...threaded].map(rereadThreads),
       ...herBots.map((b) => actions.openHer(b)),
       ...peekUnlisted(),
       loadElsewhere(),
@@ -3659,7 +3667,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   /** At most this many automatic thread opens at once per listing (thread.list can list hundreds). */
   const PEEK_THREADS = 3;
+  /** Per bot: count of `thread.list` requests currently in flight (guards opportunistic retries on bot.status). */
+  const threadsInFlight = new Map<string, number>();
   const loadThreads = async (bot: string) => {
+    threadsInFlight.set(bot, (threadsInFlight.get(bot) ?? 0) + 1);
     try {
       const r = await threadReq("thread.list", { bot });
       dispatch({ type: "threads", bot, threads: r.threads });
@@ -3679,6 +3690,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void Promise.all(Array.from({ length: Math.min(PEEK_THREADS, busy.length) }, peek));
     } catch {
       /* an offline bot, or a bridge without threads: the bot row shows none */
+    } finally {
+      const left = (threadsInFlight.get(bot) ?? 1) - 1;
+      if (left <= 0) threadsInFlight.delete(bot);
+      else threadsInFlight.set(bot, left);
     }
   };
   /** `current`: false once this open was given up (openOnce), and then its answer is dropped. */
@@ -3829,13 +3844,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last: now() / 1000, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
           }
         }
+        // a bot that came online after cold boot / offline failure whose threads were never loaded yet: list them now
+        if (
+          ev.event === "bot.status" &&
+          !ev.session &&
+          ev.status === "online" &&
+          !state.threads[ev.bot] &&
+          !threadsInFlight.has(ev.bot) &&
+          (ev.bot === state.selectedBot || selectSidebarBots(state).some((b) => b.name === ev.bot))
+        ) {
+          void loadThreads(ev.bot);
+        }
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list
         // is asked again, because the restart dropped the bridge's link to its Bot Chat
         if (ev.event === "bot.restarted" && ev.ok) {
           if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
-          // its threads that were read are read again too (a turn lost in the restart shows there as well)
-          if (state.threads[ev.bot]) void rereadThreads(ev.bot);
+          // its threads that were read — or any listed/selected bot whose initial thread.list failed while offline —
+          // are read again too (a turn lost in the restart shows there as well)
+          if (
+            state.threads[ev.bot] ||
+            (!threadsInFlight.has(ev.bot) && (ev.bot === state.selectedBot || selectSidebarBots(state).some((b) => b.name === ev.bot)))
+          )
+            void rereadThreads(ev.bot);
           if (state.herSession[ev.bot] && state.chats[folderKey(ev.bot, state.herSession[ev.bot])]?.loaded) void actions.openHer(ev.bot);
         }
       });
@@ -3873,7 +3904,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
         await Promise.allSettled([
           ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+          // every listed sidebar bot, not only `online` ones: at cold boot (bridge without --eager) bots.list
+          // reports offline until attached on demand; thread.list attaches and loads threads, and if a bot is
+          // genuinely offline it is caught silently and retried when the bot comes online
+          ...selectSidebarBots(state).filter((b) => b.name !== first).map((b) => loadThreads(b.name)),
           // every bot outside the list, not only `online` ones: bots.list reads offline for any profile the bridge
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
