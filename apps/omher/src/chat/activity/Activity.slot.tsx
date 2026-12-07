@@ -181,7 +181,7 @@ export function StepRow({
   const pic = <StepShot url={shot} line={cu ?? (labelled ? step.label! : step.detail ? `${stepVerb(step.name)} ${step.detail}` : stepVerb(step.name))} />;
   const row = (
     <div
-      className={`act-step${failed ? " fail" : ""}${stopped ? " stopped" : ""}${opens ? " has-diff" : ""}${diffOpen ? " open" : ""}`}
+      className={`act-step${step.name === "skill_view" || step.name === "skill_use" ? " act-step-skill" : ""}${failed ? " fail" : ""}${stopped ? " stopped" : ""}${opens ? " has-diff" : ""}${diffOpen ? " open" : ""}`}
       data-testid="activity-step"
       data-ok={stopped ? "stopped" : failed ? "false" : running ? "running" : "true"}
       {...(step.late ? { "data-late": step.late.ok ? "done" : "failed" } : {})}

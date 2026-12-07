@@ -209,10 +209,43 @@ test("timeline top and bottom placement stays unclipped, scroll list accepts key
   await pill.focus();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("activity-skills-list")).toBeFocused();
+  const pop = page.getByRole("dialog", { name: "Skills used in this task" });
+  // Focus itself can scroll the oversized content into view. Reset first so End must actually navigate the list.
+  await pop.evaluate((el) => { el.scrollTop = 0; });
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBe(0);
+  const timelineTop = await page.getByTestId("timeline").evaluate((el) => el.scrollTop);
   await page.keyboard.press("End");
-  await expect.poll(() => page.getByRole("dialog", { name: "Skills used in this task" }).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.getByTestId("timeline").evaluate((el) => el.scrollTop)).toBeCloseTo(timelineTop, 0);
+  await page.keyboard.press("Home");
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await page.getByTestId("timeline").evaluate((el) => el.scrollTop)).toBeCloseTo(timelineTop, 0);
   await page.keyboard.press("Escape");
   await expect(pill).toBeFocused();
+});
+
+test("single and nonconsecutive skill steps keep their full long names in expanded details", async ({ page }) => {
+  const names = ["single-skill-" + "이름-日本語-full-name-".repeat(18)];
+  const act = await scene(page, names);
+  // An intervening command keeps the next skill out of a consecutive group.
+  await emit([
+    { event: "tool.end", tool_id: "run", name: "terminal", ok: true, ms: 10 },
+    { event: "tool.start", tool_id: "isolated", name: "skill_use", detail: names[0] },
+    { event: "tool.end", tool_id: "isolated", name: "skill_use", ok: true, ms: 10 },
+  ]);
+  await act.getByTestId("activity-toggle").click();
+  const rows = act.getByTestId("activity-step").filter({ hasText: names[0] });
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) {
+    const name = row.locator(".v");
+    await expect(name).toHaveText(names[0]);
+    const layout = await name.evaluate((el) => ({
+      whiteSpace: getComputedStyle(el).whiteSpace,
+      width: el.clientWidth, contentWidth: el.scrollWidth,
+    }));
+    expect(layout.whiteSpace).not.toBe("nowrap");
+    expect(layout.contentWidth).toBeLessThanOrEqual(layout.width + 1);
+  }
 });
 
 for (const [lang, count, title] of [["ko", "스킬 3", "이번 작업에 사용한 스킬"], ["ja", "スキル 3", "この作業で使用したスキル"], ["zh", "技能 3", "本次任务使用的技能"]]) {

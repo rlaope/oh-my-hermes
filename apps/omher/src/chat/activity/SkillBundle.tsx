@@ -65,6 +65,9 @@ export function SkillBundle({ bot, names }: { bot: string; names: string[] }) {
         <div ref={content} tabIndex={0} className="act-skills-content" data-testid="activity-skills-list"
           onMouseEnter={cancel} onMouseLeave={leave} onBlur={blur}
           onKeyDown={(e) => {
+            // Portal events still bubble through the timeline in React. Keep native list scrolling, but do not
+            // let End/Meta+Down/Alt+arrows invoke the chat's jump or message-navigation shortcuts.
+            if (["End", "Home", "PageDown", "PageUp", "ArrowDown", "ArrowUp", " "].includes(e.key)) e.stopPropagation();
             if (e.key === "Tab") {
               e.preventDefault();
               close("escape");
