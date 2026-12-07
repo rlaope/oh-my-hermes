@@ -2228,7 +2228,7 @@
           "type": "string"
         }
       },
-      "result": "{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[] }"
+      "result": "{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] }"
     },
     "rooms.log": {
       "params": {
@@ -2245,7 +2245,7 @@
           "type": "number"
         }
       },
-      "result": "{ events: { seq: number; sender: string; kind: string; text: string }[]; latest_seq: number; has_more: boolean }"
+      "result": "{ events: { seq: number; sender: string; profile?: string; kind: string; text: string }[]; latest_seq: number; has_more: boolean }"
     },
     "rooms.send": {
       "params": {

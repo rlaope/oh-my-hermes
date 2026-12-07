@@ -551,8 +551,9 @@
 .pn-sub { font-size: 11px; color: var(--muted); }
 .pn-badge { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--raise2); color: var(--ink); }
 .pn-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.pn-btn { font: inherit; font-size: 11.5px; padding: 3px 8px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.pn-btn { font: inherit; font-size: 11.5px; padding: 4px 9px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
 .pn-btn:hover:not(:disabled) { background: var(--raise2); }
+.pn-btn.on { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); color: var(--ink); }
 .pn-btn:disabled { opacity: 0.5; cursor: default; }
 .pn-btn-danger { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); color: var(--danger); }
 .pn-steer-row { display: flex; gap: 6px; }

@@ -870,7 +870,7 @@ export interface OpMap {
   /** Hosted multi-bot rooms via Hermes `groups.*` (rule 87). */
   "rooms.list": {
     params: { bot: string };
-    result: { rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[] };
+    result: { rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] };
   };
   "rooms.create": {
     params: { bot: string; name: string; members: string[] };
@@ -883,7 +883,7 @@ export interface OpMap {
   "rooms.log": {
     params: { bot: string; room_id: string; since_seq?: number };
     result: {
-      events: { seq: number; sender: string; kind: string; text: string }[];
+      events: { seq: number; sender: string; profile?: string; kind: string; text: string }[];
       latest_seq: number;
       has_more: boolean;
     };

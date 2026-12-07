@@ -51,6 +51,7 @@ class TrackDBridgeOpsTests(unittest.TestCase):
             "inbox.list": {"items": [{"session_id": "s1", "job_id": "j1", "job_name": "daily", "unread": True}], "unread_count": 1},
             "inbox.read": {"ok": True},
             "groups.list": {"rooms": [{"room_id": "r1", "name": "Ops", "members": member_objs, "disbanded_at": None}]},
+            "groups.capabilities": {"seatable_profiles": ["alpha", "beta"]},
             "groups.create": {"room": {"room_id": "r2", "name": "New", "members": member_objs}},
             "groups.state": {
                 "room": {"room_id": "r1", "name": "Ops", "members": member_objs},
@@ -72,6 +73,7 @@ class TrackDBridgeOpsTests(unittest.TestCase):
         rooms = asyncio.run(bridge.op_rooms_list({"bot": "default"}))
         self.assertEqual(rooms["rooms"][0]["room_id"], "r1")
         self.assertEqual(rooms["rooms"][0]["members"], ["Alpha", "Beta"])
+        self.assertEqual(rooms["seatable"], ["alpha", "beta"])
         self.assertFalse(rooms["rooms"][0]["disbanded"])
 
         with self.assertRaises(ob.BridgeError):
@@ -105,7 +107,7 @@ class TrackDBridgeOpsTests(unittest.TestCase):
         self.assertTrue(ds["running"])
         dt = asyncio.run(bridge.op_display_thumbnail({"bot": "default"}))
         self.assertTrue(dt["data_url"].startswith("data:image/png;"))
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 11)
         self.assertNotIn("automations.run_now", bridge.ops)
 
     def test_plugins_audit_and_skills_detail_local_reads(self) -> None:

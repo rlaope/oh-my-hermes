@@ -15028,10 +15028,45 @@ class Bridge:
         await self._call_optional_rpc(conn, "inbox.read", session_id=sid.strip(), read=bool(read))
         return {"ok": True}
 
+    async def _call_group_rpc(self, conn: Conn, method: str, **kwargs) -> dict:
+        """Call a Hermes `groups.*` RPC using the host-scoped owner grant (`scope='host'`, matching native Desktop)
+        so hosted rooms may seat served sibling profiles; falls back to `_call_optional_rpc` in tests or older
+        Hermes gateways without `tui_gateway.owner_forward`."""
+        bot_info = getattr(conn, "bot", None)
+        bot_path = bot_info.get("path") if isinstance(bot_info, dict) else None
+        if bot_path is not None:
+            try:
+                from tui_gateway.owner_forward import connect_owner, discover_owner
+            except ImportError:
+                connect_owner = discover_owner = None
+            if connect_owner is not None and discover_owner is not None:
+                try:
+                    home = Path(bot_path)
+                    endpoint = await asyncio.to_thread(discover_owner, home)
+                    async with connect_owner(home, endpoint, scope="host") as client:
+                        res = await client.rpc(method, **kwargs)
+                    return res if isinstance(res, dict) else {}
+                except BridgeError:
+                    raise
+                except Exception as e:
+                    if _named(e, "GatewayRPCError"):
+                        if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
+                            raise BridgeError("unsupported", f"this Hermes gateway does not support {method}") from None
+                        detail = (getattr(e, "data", None) or {}).get("detail") if isinstance(getattr(e, "data", None), dict) else None
+                        raise BridgeError(str(e) or "rpc_error", str(detail or e)) from None
+                    raise BridgeError("gateway_error", _clip(str(e), 300)) from None
+        return await self._call_optional_rpc(conn, method, **kwargs)
+
     async def op_rooms_list(self, p) -> dict:
         """List hosted multi-bot group rooms via Hermes `groups.list` (rule 87)."""
         conn = await self._conn(p.get("bot"))
-        res = await self._call_optional_rpc(conn, "groups.list")
+        res = await self._call_group_rpc(conn, "groups.list")
+        seatable: list[str] = []
+        with contextlib.suppress(Exception):
+            caps = await self._call_group_rpc(conn, "groups.capabilities")
+            raw_seat = caps.get("seatable_profiles")
+            if isinstance(raw_seat, list):
+                seatable = [str(s) for s in raw_seat if isinstance(s, str) and s.strip()]
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
         rooms = []
         for r in raw:
@@ -15046,7 +15081,7 @@ class Bridge:
                 "members": self._room_member_names(r.get("members")),
                 "disbanded": bool(r.get("disbanded") or r.get("disbanded_at")),
             })
-        return {"rooms": rooms}
+        return {"rooms": rooms, "seatable": seatable}
 
     async def op_rooms_create(self, p) -> dict:
         """Create a hosted multi-bot room via Hermes `groups.create` (rule 87)."""
@@ -15067,13 +15102,19 @@ class Bridge:
                     clean_members.append(trimmed)
         if not (2 <= len(clean_members) <= 6):
             raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
+        bot_labels = {b["name"]: b["display_name"] for b in discover_bots(self.home)} if self.home else {}
         member_objects = [
-            {"member_id": m, "profile": m, "handle": m}
+            {
+                "member_id": m,
+                "profile": m,
+                "handle": m,
+                **({"display_name": bot_labels[m]} if bot_labels.get(m) else {}),
+            }
             for m in clean_members
         ]
         conn = await self._conn(p.get("bot"))
         rid = f"room-{uuid.uuid4().hex[:10]}"
-        res = await self._call_optional_rpc(
+        res = await self._call_group_rpc(
             conn, "groups.create", room_id=rid, name=name.strip()[:80], members=member_objects,
         )
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
@@ -15089,7 +15130,7 @@ class Bridge:
         if not isinstance(rid, str) or not rid.strip():
             raise BridgeError("bad_request", "room_id is required")
         conn = await self._conn(p.get("bot"))
-        res = await self._call_optional_rpc(conn, "groups.state", room_id=rid.strip())
+        res = await self._call_group_rpc(conn, "groups.state", room_id=rid.strip())
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
         return {
             "room_id": str(room.get("room_id") or rid.strip()),
@@ -15107,7 +15148,7 @@ class Bridge:
         kwargs: dict[str, Any] = {"room_id": rid.strip(), "limit": 50}
         if isinstance(p.get("since_seq"), int) and p["since_seq"] >= 0:
             kwargs["since_seq"] = p["since_seq"]
-        res = await self._call_optional_rpc(conn, "groups.log", **kwargs)
+        res = await self._call_group_rpc(conn, "groups.log", **kwargs)
         raw = res.get("events") if isinstance(res.get("events"), list) else []
         events = []
         for ev in raw:
@@ -15115,14 +15156,18 @@ class Bridge:
                 continue
             payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
             actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else None
+            profile = ""
             if actor is not None:
                 sender = str(actor.get("display_name") or actor.get("profile") or actor.get("id") or actor.get("kind") or "bot")
+                profile = str(actor.get("profile") or actor.get("id") or "")
             else:
                 sender = str(ev.get("sender") or payload.get("sender") or ev.get("actor") or "bot")
+                profile = sender
             text = str(payload.get("text") or payload.get("content") or ev.get("text") or "")
             events.append({
                 "seq": int(ev.get("seq") or 0),
                 "sender": sender,
+                "profile": profile,
                 "kind": str(ev.get("kind") or ev.get("type") or "message"),
                 "text": text[:2000],
             })
@@ -15146,7 +15191,7 @@ class Bridge:
         else:
             thread_id = thread_id.strip()[:64]
         conn = await self._conn(p.get("bot"))
-        res = await self._call_optional_rpc(
+        res = await self._call_group_rpc(
             conn,
             "groups.send",
             room_id=rid.strip(),
@@ -15164,7 +15209,7 @@ class Bridge:
         if not isinstance(rid, str) or not rid.strip():
             raise BridgeError("bad_request", "room_id is required")
         conn = await self._conn(p.get("bot"))
-        res = await self._call_optional_rpc(conn, "groups.stop", room_id=rid.strip())
+        res = await self._call_group_rpc(conn, "groups.stop", room_id=rid.strip())
         return {"cancelled": bool(res.get("cancelled", False))}
 
     async def op_display_status(self, p) -> dict:
