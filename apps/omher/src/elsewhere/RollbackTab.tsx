@@ -100,7 +100,7 @@ export function RollbackTab({ bot }: { bot: Bot }) {
   };
 
   return (
-    <div className="pn-body" data-testid="rollback-tab">
+    <div className="pn-tool-body" data-testid="rollback-tab">
       <div className="pn-head-row">
         <span className="pn-h">{t("rb.title")}</span>
         <button type="button" className="pn-btn" onClick={() => void load()} disabled={loading} data-testid="rollback-refresh">

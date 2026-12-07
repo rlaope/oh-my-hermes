@@ -47,7 +47,7 @@ export function SkillsTab({ bot }: { bot: Bot | undefined }) {
     : skills;
 
   return (
-    <div className="pn-body" data-testid="skills-tab">
+    <div className="pn-tool-body" data-testid="skills-tab">
       <div className="pn-steer-row">
         <input
           type="text"

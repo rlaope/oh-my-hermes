@@ -539,8 +539,8 @@
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
-/* Track C: Rollback checkpoints & Live Subagents inspector tabs */
-.pn-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+/* Track C: Rollback checkpoints & Live Subagents inspector panels */
+.pn-tool-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .pn-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pn-h { font-size: 12px; font-weight: 600; color: var(--ink); }
 .pn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

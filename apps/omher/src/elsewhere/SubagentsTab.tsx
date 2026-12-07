@@ -109,7 +109,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
   };
 
   return (
-    <div className="pn-body" data-testid="subagents-tab">
+    <div className="pn-tool-body" data-testid="subagents-tab">
       <div className="pn-head-row">
         <span className="pn-h">{t("sa.title")}</span>
         <button type="button" className="pn-btn" onClick={() => void load()} disabled={loading} data-testid="subagents-refresh">
