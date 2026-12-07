@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from _local_package import load_local_package
+from _module_patch import patch_module_stubs
 
 load_local_package()
 
@@ -118,7 +118,7 @@ class FailureSignalsTests(unittest.TestCase):
         self.assertEqual(result["state"], "claimed")
         self.assert_private_details_absent(captured)
         broadcast = SimpleNamespace(broadcast_plugin_event=Mock(side_effect=RuntimeError("PRIVATE_FAILURE_DETAIL")))
-        with patch.dict(sys.modules, {"hermes_cli.plugin_events": broadcast}):
+        with patch_module_stubs({"hermes_cli.plugin_events": broadcast}):
             with self.assertLogs(ecosystem_hooks.__name__, level="DEBUG") as captured:
                 result = ecosystem_hooks.kanban_task_completed(task_id="task")
         self.assertEqual(result["state"], "completed")
@@ -151,7 +151,7 @@ class FailureSignalsTests(unittest.TestCase):
         child.resolve_agent_cwd = Mock(side_effect=RuntimeError("PRIVATE_FAILURE_DETAIL"))
         parent.runtime_cwd = child
         with TemporaryDirectory() as tmp:
-            with patch.dict(sys.modules, {"agent": parent, "agent.runtime_cwd": child}), patch.object(native_surfaces.os, "getcwd", return_value=tmp):
+            with patch_module_stubs({"agent": parent, "agent.runtime_cwd": child}), patch.object(native_surfaces.os, "getcwd", return_value=tmp):
                 with self.assertLogs(native_surfaces.__name__, level="DEBUG") as captured:
                     result = native_surfaces._resolve_workspace_root(None, context)
             self.assertEqual(result, Path(tmp))
@@ -161,7 +161,7 @@ class FailureSignalsTests(unittest.TestCase):
         parent = ModuleType("omh_desktop_bundle")
         parent.runtime_paths = SimpleNamespace(default_omh_home=Mock(side_effect=RuntimeError("PRIVATE_FAILURE_DETAIL")))
         with TemporaryDirectory() as tmp:
-            with patch.object(plugin_api, "load_reader"), patch.dict(sys.modules, {"omh_desktop_bundle": parent}):
+            with patch.object(plugin_api, "load_reader"), patch_module_stubs({"omh_desktop_bundle": parent}):
                 with self.assertLogs(plugin_api.__name__, level="DEBUG") as captured:
                     self.assertIsNone(plugin_api._resolve_profile_omh_home(Path(tmp)/"hermes", Path(tmp)/"bundle"))
         self.assert_private_details_absent(captured)
