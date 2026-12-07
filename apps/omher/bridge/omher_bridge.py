@@ -15043,10 +15043,10 @@ class Bridge:
             # fallback_check and own_model both call fallback_provider_id (which scans the bot's provider overlays):
             # run off the event loop with HERMES_HOME scoped to this bot
             def check_and_own() -> tuple[list[dict], dict | None]:
-                checked = fallback_check(p.get("chain"))
+                chain = fallback_check(p.get("chain"))
                 primary = (fallback_provider_id(bot["provider"]), bot["model"].lower())
-                hit = next((e for e in checked if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
-                return checked, hit
+                hit = next((e for e in chain if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
+                return chain, hit
 
             try:
                 chain, own = await self._with_bot_home(bot["path"], check_and_own)

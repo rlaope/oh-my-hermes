@@ -3558,7 +3558,9 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         args = self.prod[self.prod.index("pub fn auth_args"):]
         args = args[: args.index("\n}\n")]
         self.assertIn("if !valid_provider(provider)", args)
-        self.assertEqual(re.findall(r'"([^"]*)"\.into\(\)', args), ["not a provider id", "auth", "add", "--type", "api-key"])
+        self.assertIn("if !valid_bot(b)", args)
+        self.assertEqual(re.findall(r'"([^"]*)"\.into\(\)', args), ["not a provider id", "not a bot id", "-p", "auth", "add", "--type", "api-key"])
+        self.assertIn('["-p".into(), b.into()]', args)
         self.assertIn('["auth".into(), "add".into(), provider.into(), "--type".into(), "api-key".into()]', args)
         # the id check is the doc's regex, written out byte by byte
         valid = self.prod[self.prod.index("pub fn valid_provider"):]
@@ -3568,7 +3570,7 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         # `open` checks the id before anything else, and every launcher argv comes from `launchers`
         open_fn = self.prod[self.prod.index("pub fn open("):]
         open_fn = open_fn[: open_fn.index("\n}\n")]
-        self.assertTrue(open_fn.split("{\n", 1)[1].lstrip().startswith("let args = form_args(form, provider)?;"))
+        self.assertTrue(open_fn.split("{\n", 1)[1].lstrip().startswith("let args = form_args(form, provider, bot)?;"))
         self.assertIn("open_terminal(&args)", open_fn)
         # two process starts: the terminal (rules 23 and 73's Add) and rule 73's terminal-less reset/remove runner
         self.assertEqual(self.prod.count("Command::new("), 2)
@@ -3578,11 +3580,11 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         # the three argv forms come from form_args, nowhere else
         form = self.prod[self.prod.index("pub fn form_args"):]
         form = form[: form.index("\n}\n")]
-        self.assertIn("Form::ApiKey => auth_args(provider)", form)
-        self.assertIn("Form::SignIn => sign_in_args(provider)", form)
+        self.assertIn("Form::ApiKey => auth_args(provider, bot)", form)
+        self.assertIn("Form::SignIn => sign_in_args(provider, bot)", form)
         self.assertIn("Form::GatewaySetup => gateway_setup_args(provider)", form)
-        self.assertEqual(self.prod.count("auth_args(provider)"), 1)
-        self.assertEqual(self.prod.count("sign_in_args(provider)"), 1)
+        self.assertEqual(self.prod.count("auth_args(provider, bot)"), 1)
+        self.assertEqual(self.prod.count("sign_in_args(provider, bot)"), 1)
         self.assertEqual(self.prod.count("gateway_setup_args(provider)"), 1)
 
     def test_new_bots_connect_runs_only_hermes_gateway_setup_for_a_checked_bot(self) -> None:
@@ -3598,7 +3600,7 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         sig = re.search(r"async fn open_hermes_gateway_setup\((.*?)\) -> ", self.lib, re.S)
         self.assertIsNotNone(sig)
         self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, bot: String")
-        self.assertIn("hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot)", self.lib)
+        self.assertIn("hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot, None)", self.lib)
         host = (UI_SRC / "addbot" / "connectHost.ts").read_text(encoding="utf-8")
         self.assertIn('invoke("open_hermes_gateway_setup", { bot })', host)
         self.assertIn("if (!host || !PROFILE_NAME.test(bot)) return false;", host)
@@ -3610,13 +3612,15 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         args = self.prod[self.prod.index("pub fn sign_in_args"):]
         args = args[: args.index("\n}\n")]
         self.assertIn("if !SIGN_IN.contains(&provider)", args)
-        self.assertEqual(re.findall(r'"([^"]*)"\.into\(\)', args), ["not a sign-in provider", "auth", "add"])
+        self.assertIn("if !valid_bot(b)", args)
+        self.assertEqual(re.findall(r'"([^"]*)"\.into\(\)', args), ["not a sign-in provider", "not a bot id", "-p", "auth", "add"])
+        self.assertIn('["-p".into(), b.into()]', args)
         self.assertIn('["auth".into(), "add".into(), provider.into()]', args)
         sig = re.search(r"async fn open_hermes_sign_in\((.*?)\) -> ", self.lib, re.S)
         self.assertIsNotNone(sig)
-        # the page passes a provider id only; the shell's own state is for rule 47's refusal on a server
-        self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, provider: String")
-        self.assertIn("hermes_auth::open(hermes_auth::Form::SignIn, &provider)", self.lib)
+        # the page passes a provider id and optional bot profile id; the shell's own state is for rule 47's refusal on a server
+        self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, provider: String, bot: Option<String>")
+        self.assertIn("hermes_auth::open(hermes_auth::Form::SignIn, &provider, bot.as_deref())", self.lib)
         # the page's list is the shell's list, and its stand-in in a browser is e2e's only
         ready = (UI_SRC / "chat" / "connect" / "ready.ts").read_text(encoding="utf-8")
         self.assertIn('export const SIGN_IN = ["openai-codex", "nous"] as const;', ready)
@@ -3627,7 +3631,7 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         for lang in ("en", "ko", "ja", "zh"):
             self.assertNotIn('"cn.claude"', (UI_SRC / "i18n" / f"{lang}.ts").read_text(encoding="utf-8"))
         host = (self.UI / "authHost.ts").read_text(encoding="utf-8")
-        self.assertIn('invoke("open_hermes_sign_in", { provider })', host)
+        self.assertIn('invoke("open_hermes_sign_in", { provider, ...(bot ? { bot } : {}) })', host)
         for path in sorted((UI_SRC / "chat" / "connect").glob("*.ts*")):
             text = path.read_text(encoding="utf-8")
             for bad in ('type="password"', "api_key", "apiKey", "clipboard.read", "session_write", "localStorage", "<input"):
@@ -3656,9 +3660,9 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         self.assertIn(".stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())", self.prod)
         sig = re.search(r"async fn open_hermes_auth\((.*?)\) -> ", self.lib, re.S)
         self.assertIsNotNone(sig)
-        # the page passes a provider id only; the shell's own state is for rule 47's refusal on a server
-        self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, provider: String")
-        self.assertIn("hermes_auth::open(hermes_auth::Form::ApiKey, &provider)", self.lib)
+        # the page passes a provider id and optional bot profile id; the shell's own state is for rule 47's refusal on a server
+        self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, provider: String, bot: Option<String>")
+        self.assertIn("hermes_auth::open(hermes_auth::Form::ApiKey, &provider, bot.as_deref())", self.lib)
 
     def test_the_page_never_takes_a_key(self) -> None:
         for path in sorted(self.UI.glob("*.ts*")):
@@ -3666,7 +3670,7 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
             for bad in ('type="password"', "api_key", "apiKey", "clipboard.read", "session_write", "localStorage"):
                 self.assertNotIn(bad, text, f"{path.name}: {bad}")
         host = (self.UI / "authHost.ts").read_text(encoding="utf-8")
-        self.assertIn('invoke("open_hermes_auth", { provider })', host)
+        self.assertIn('invoke("open_hermes_auth", { provider, ...(bot ? { bot } : {}) })', host)
         self.assertIn("/^[a-z0-9][a-z0-9_-]{0,40}$/", host)
 
 
