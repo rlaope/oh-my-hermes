@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
+import { bridgeErrorText } from "../lib/bridge";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
@@ -29,7 +30,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
         setItems(res.subagents);
       } catch (e) {
         if (cancelled?.()) return;
-        setError(e instanceof Error ? e.message : String(e));
+        setError(bridgeErrorText(e));
         setItems([]);
       } finally {
         if (!silent && !cancelled?.()) setLoading(false);
@@ -74,7 +75,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
       const res = await getStore().actions.subagentsTail(bot.name, id, session);
       setTailText(res.available && res.text ? res.text : t("sa.tailEmpty"));
     } catch (e) {
-      setTailText(e instanceof Error ? e.message : String(e));
+      setTailText(bridgeErrorText(e));
     } finally {
       setTailLoading(false);
     }
@@ -93,7 +94,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
         setNotice(res.status || t("sa.notFound"));
       }
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(bridgeErrorText(e));
     }
   };
 
@@ -104,7 +105,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
       setNotice(res.found ? t("sa.stopped") : t("sa.notFound"));
       await load(true);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(bridgeErrorText(e));
     }
   };
 

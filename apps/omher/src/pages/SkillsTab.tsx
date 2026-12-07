@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
+import { bridgeErrorText } from "../lib/bridge";
 import { getStore } from "../state/store";
 import { t } from "../i18n";
 
@@ -100,7 +101,7 @@ export function PluginRiskAuditBadge({ bot, pluginName }: { bot: string; pluginN
       setAudit(await getStore().actions.pluginsAudit(bot, pluginName));
     } catch (e) {
       setAudit(null);
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(bridgeErrorText(e));
     } finally {
       setBusy(false);
     }

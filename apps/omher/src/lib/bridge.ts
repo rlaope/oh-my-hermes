@@ -5,6 +5,17 @@ import { mayRefuse, remoteRefusal } from "./remoteOps";
 
 export type BridgeStatus = "connecting" | "open" | "closed";
 
+/** Format a bridge rejection (`{ code, message }` plain object) or Error into readable text (never `[object Object]`). */
+export function bridgeErrorText(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof e === "object" && e !== null) {
+    const obj = e as { message?: unknown; code?: unknown };
+    if (typeof obj.message === "string" && obj.message.trim()) return obj.message;
+    if (typeof obj.code === "string" && obj.code.trim()) return obj.code;
+  }
+  return String(e);
+}
+
 export const DEFAULT_BRIDGE_URL = "ws://127.0.0.1:5308/?token=dev";
 
 /** Tauri app -> `bridge_url` command; e2e -> the page's `__OMHER_BRIDGE_URL__` stand-in for that command; browser ->

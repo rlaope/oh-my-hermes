@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
+import { bridgeErrorText } from "../lib/bridge";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
@@ -41,7 +42,7 @@ export function RollbackTab({ bot }: { bot: Bot }) {
         setItems(res.checkpoints);
       } catch (e) {
         if (cancelled?.()) return;
-        setError(e instanceof Error ? e.message : String(e));
+        setError(bridgeErrorText(e));
         setItems([]);
       } finally {
         if (!cancelled?.()) setLoading(false);
@@ -74,7 +75,7 @@ export function RollbackTab({ bot }: { bot: Bot }) {
       const res = await getStore().actions.rollbackDiff(bot.name, hash, session);
       setDiffText([res.stat, res.diff].filter(Boolean).join("\n\n") || "(empty diff)");
     } catch (e) {
-      setDiffText(e instanceof Error ? e.message : String(e));
+      setDiffText(bridgeErrorText(e));
     } finally {
       setDiffLoading(false);
     }
@@ -93,7 +94,7 @@ export function RollbackTab({ bot }: { bot: Bot }) {
         setNotice(t("rb.failed", { error: res.error || res.reason || "unknown" }));
       }
     } catch (e) {
-      setNotice(t("rb.failed", { error: e instanceof Error ? e.message : String(e) }));
+      setNotice(t("rb.failed", { error: bridgeErrorText(e) }));
     } finally {
       setBusyHash(null);
     }

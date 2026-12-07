@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bot, OpMap } from "../../lib/protocol";
+import { bridgeErrorText } from "../../lib/bridge";
 import { folderKey, getStore, useStore } from "../../state/store";
 import { t } from "../../i18n";
 
@@ -74,7 +75,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
       setStatusLine(await fn());
       void loadCtx();
     } catch (e) {
-      setStatusLine(e instanceof Error ? e.message : String(e));
+      setStatusLine(bridgeErrorText(e));
     } finally {
       setBusy(false);
     }

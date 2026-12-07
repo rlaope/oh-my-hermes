@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { OpMap } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
-import { PageHead } from "./kit";
+import { errorLine, PageHead } from "./kit";
 
 type RoomRow = OpMap["rooms.list"]["result"]["rooms"][number];
 type RoomEvent = OpMap["rooms.log"]["result"]["events"][number];
@@ -13,6 +13,7 @@ export function RoomsPage() {
   const localBots = useMemo(() => s.bots.filter((b) => !b.host), [s.bots]);
   const hostBot = localBots.find((b) => b.name === s.selectedBot) ?? localBots[0] ?? null;
   const hostName = hostBot?.name ?? null;
+  const hostLabel = hostBot?.display_name ?? hostBot?.name ?? "Hermes";
 
   const [rooms, setRooms] = useState<RoomRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -35,12 +36,12 @@ export function RoomsPage() {
         setRooms(res.rooms);
         setSelectedId((prev) => (prev && res.rooms.some((r) => r.room_id === prev) ? prev : (res.rooms[0]?.room_id ?? null)));
       } catch (e) {
-        if (!cancelled?.()) setErr(e instanceof Error ? e.message : String(e));
+        if (!cancelled?.()) setErr(errorLine(e, hostLabel));
       } finally {
         if (!cancelled?.()) setLoading(false);
       }
     },
-    [hostName],
+    [hostName, hostLabel],
   );
 
   const loadRoomDetail = useCallback(
@@ -55,10 +56,10 @@ export function RoomsPage() {
         setDriverStatus(st.driver_status);
         setEvents(lg.events);
       } catch (e) {
-        if (!cancelled?.()) setErr(e instanceof Error ? e.message : String(e));
+        if (!cancelled?.()) setErr(errorLine(e, hostLabel));
       }
     },
-    [hostName, selectedId],
+    [hostName, hostLabel, selectedId],
   );
 
   useEffect(() => {
@@ -112,7 +113,7 @@ export function RoomsPage() {
       setSelectedId(created.room_id);
       await loadRooms();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorLine(e, hostLabel));
     }
   };
 
@@ -125,7 +126,7 @@ export function RoomsPage() {
       if (res.driver_started) setDriverStatus("running");
       await loadRoomDetail();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorLine(e, hostLabel));
     }
   };
 
@@ -135,7 +136,7 @@ export function RoomsPage() {
       await getStore().actions.roomsStop(hostName, selectedId);
       await loadRoomDetail();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorLine(e, hostLabel));
     }
   };
 
