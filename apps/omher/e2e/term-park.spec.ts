@@ -206,8 +206,9 @@ test("a parked terminal's bell and OSC 9 ring its row", async ({ page }) => {
   await expect(row).toHaveAttribute("data-term-status", "news");
 });
 
-// integrate (run omher-mt): the remade xterm writes its row's activity through termActivity like the first one did,
-// the second line from the readLine timer reading the NEW xterm, the OSC title from the handler `wire` mounts on it
+// The remade xterm writes its row's activity through termActivity like the first one did: readLine reads the new
+// xterm, and wire mounts its OSC handler. An unnamed shell promotes the OSC title to its name, without duplicating it
+// on the second line; after a person names the row, OSC titles stay on the second line instead.
 test("a parked terminal that prints updates its row's second line and OSC title from the remade xterm", async ({ page }) => {
   await openApp(page);
   // two Shell terminals, as the + menu starts them; the second is shown, the first is hidden and parks
@@ -229,11 +230,19 @@ test("a parked terminal that prints updates its row's second line and OSC title 
   await expect.poll(() => parkedCount(page)).toBe(0);
   // the line is read from the screen a moment later: from the xterm made again, not the disposed one
   await expect(row.getByTestId("term-line")).toContainText("printed after parking, line one");
-  // parked again, then the program clears its screen and sets a title: the title is the second line
+  // Parked again, then the program clears its screen and sets the unnamed shell's live title.
   await expect.poll(() => parkedCount(page), { timeout: 10_000 }).toBe(1);
   await out(page, pa, "\x1b[2J\x1b[H\x1b]2;watching after a park\x07");
   await expect.poll(() => parkedCount(page)).toBe(0);
-  await expect(row.getByTestId("term-meta")).toContainText("watching after a park");
+  await expect(row.getByTestId("session-name")).toHaveText("watching after a park");
+  await expect(row.getByTestId("term-meta")).toHaveText("shell");
+
+  // A person's name wins: the next remade xterm's OSC title is still available as activity on line 2.
+  await page.evaluate((sid) => (window as unknown as { __omherSessions: { rename(id: string, title: string): void } }).__omherSessions.rename(sid, "My watcher"), a!);
+  await expect.poll(() => parkedCount(page), { timeout: 10_000 }).toBe(1);
+  await out(page, pa, "\x1b]2;watching with a name\x07");
+  await expect(row.getByTestId("session-name")).toHaveText("My watcher");
+  await expect(row.getByTestId("term-line")).toHaveText("watching with a name");
 });
 
 test("closing a parked terminal stops its program", async ({ page }) => {

@@ -128,13 +128,16 @@ test("a hidden printing row keeps its spinner and second line live, then goes id
   await expect(row).toHaveAttribute("data-term-status", "idle", { timeout: 9_000 });
   await expect(row.getByTestId("term-line")).toContainText(`Working ${hidden}`);
   await expect(row.getByTestId("term-age")).toHaveText("now");
-  // the program's title (OSC 2) is the second line while its screen shows nothing printed (cleared)
+  // An unnamed shell promotes a meaningful OSC title to its name, even while hidden. With the screen cleared,
+  // line 2 keeps only the CLI rather than duplicating that title.
   const quiet = ids[1]!;
   await page.evaluate((id) => {
     const s = (window as any).__omherSessions;
     (window as any).__omherMockOut(s.ptyOf(id), "\x1b[2J\x1b[H\x1b]2;deploy watcher\x07");
   }, quiet);
-  await expect(page.getByTestId(`session-${quiet}`).getByTestId("term-meta")).toContainText("deploy watcher");
+  const quietRow = page.getByTestId(`session-${quiet}`);
+  await expect(quietRow.getByTestId("session-name")).toHaveText("deploy watcher");
+  await expect(quietRow.getByTestId("term-meta")).toHaveText("shell");
 });
 
 test("a collapsed folder's spinner follows its hidden sessions' output", async ({ page }) => {
