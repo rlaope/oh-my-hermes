@@ -711,6 +711,10 @@ export interface Ui {
   session: string | null;
   /** The thread under `selectedBot` the main column shows (`view` "chat"); null = the bot's main chat. */
   thread: string | null;
+  /** Hosted Multi-Bot Room selected when `view` is "rooms". */
+  roomId: string | null;
+  /** Whether the Create Room card is open inside `view` "rooms". */
+  roomsCreating: boolean;
 }
 
 export interface FocusAsk {
@@ -733,6 +737,11 @@ export interface AppState {
   routines: Record<string, Routine[]>;
   /** Every bot's automations (`automations.list`, read from each profile's cron/jobs.json); null until read. */
   automations: Automation[] | null;
+  /** Hosted Multi-Bot Rooms from Hermes `groups.list` (non-disbanded). */
+  rooms: OpMap["rooms.list"]["result"]["rooms"];
+  /** Served sibling profiles the gateway can seat in a Multi-Bot Room (`groups.capabilities`). */
+  roomsSeatable: string[] | null;
+  roomsLoaded: boolean;
   /** Every local bot's messaging platforms (`bots.platforms`, OMH's read-only reader); null until read. */
   platforms: PlatformsRead | null;
   models: Record<string, ModelOptions>;
@@ -980,6 +989,9 @@ export function initialState(): AppState {
     elsewhere: {},
     routines: {},
     automations: null,
+    rooms: [],
+    roomsSeatable: null,
+    roomsLoaded: false,
     platforms: null,
     models: {},
     replyTo: {},
@@ -1001,6 +1013,8 @@ export function initialState(): AppState {
       focusAsk: null,
       session: null,
       thread: null,
+      roomId: null,
+      roomsCreating: false,
       automation: null,
       automationsBot: null,
       pluginsBot: null,
@@ -1473,13 +1487,14 @@ export type Action =
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "routines"; bot: string; routines: Routine[] }
   | { type: "automations"; automations: Automation[] }
+  | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[] }
   | { type: "platforms"; platforms: PlatformsRead }
   | { type: "ui.automations"; job?: string | null; bot?: string | null }
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
-  | { type: "ui.rooms" }
+  | { type: "ui.rooms"; roomId?: string | null; create?: boolean }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "model.set"; bot: string; current: ModelCurrent & { reasoning_levels?: string[] } }
@@ -2314,6 +2329,24 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, routines: { ...state.routines, [a.bot]: a.routines } };
     case "automations":
       return { ...state, automations: a.automations };
+    case "rooms.loaded": {
+      const active = a.rooms.filter((r) => !r.disbanded);
+      const keepRoom =
+        state.ui.roomId && active.some((r) => r.room_id === state.ui.roomId)
+          ? state.ui.roomId
+          : active[0]?.room_id ?? null;
+      return {
+        ...state,
+        rooms: active,
+        roomsSeatable: Array.isArray(a.seatable) ? a.seatable : state.roomsSeatable,
+        roomsLoaded: true,
+        ui: {
+          ...state.ui,
+          roomId: keepRoom,
+          roomsCreating: active.length === 0 && state.ui.view === "rooms" ? true : state.ui.roomsCreating,
+        },
+      };
+    }
     case "platforms":
       return { ...state, platforms: a.platforms };
     case "ui.automations":
@@ -2329,8 +2362,25 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
     case "ui.threads":
       return { ...state, ui: { ...state.ui, view: "threads", back: backOf(state.ui) } };
-    case "ui.rooms":
-      return { ...state, ui: { ...state.ui, view: "rooms", back: backOf(state.ui) } };
+    case "ui.rooms": {
+      const nextRoom =
+        a.roomId !== undefined
+          ? a.roomId
+          : state.ui.roomId && state.rooms.some((r) => r.room_id === state.ui.roomId)
+            ? state.ui.roomId
+            : state.rooms[0]?.room_id ?? null;
+      const creating = a.create !== undefined ? a.create : state.roomsLoaded ? !nextRoom : false;
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: "rooms",
+          back: backOf(state.ui),
+          roomId: nextRoom,
+          roomsCreating: creating,
+        },
+      };
+    }
     case "ui.lang":
       return { ...state, ui: { ...state.ui, lang: a.lang } };
     case "models":
@@ -2794,7 +2844,10 @@ export interface Actions {
   openTasks(): void;
   /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
   openThreads(): void;
-  openRooms(): void;
+  /** Open Multi-Bot Rooms on `roomId` (or open the create card when `opts.create` is true). */
+  openRooms(roomId?: string | null, opts?: { create?: boolean }): void;
+  /** Refresh hosted Multi-Bot Rooms into the shared store (used by Sidebar and RoomsPage). */
+  loadRooms(bot?: string, opts?: { quiet?: boolean }): Promise<void>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
@@ -3078,6 +3131,7 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
   let state = initialState();
+  let roomsSeq = 0;
   const listeners = new Set<() => void>();
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
@@ -4104,7 +4158,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openThreads: () => dispatch({ type: "ui.threads" }),
-    openRooms: () => dispatch({ type: "ui.rooms" }),
+    openRooms: (roomId, opts) => {
+      dispatch({ type: "ui.rooms", roomId, create: opts?.create });
+    },
+    async loadRooms(bot, opts) {
+      const locals = state.bots.filter((b) => !b.host);
+      const host =
+        (bot && locals.find((b) => b.name === bot)) ||
+        (state.selectedBot && locals.find((b) => b.name === state.selectedBot && b.status === "online")) ||
+        locals.find((b) => b.status === "online") ||
+        locals[0];
+      if (!host) return;
+      const seq = ++roomsSeq;
+      try {
+        const res = await bridge.request("rooms.list", { bot: host.name });
+        if (seq !== roomsSeq) return;
+        dispatch({ type: "rooms.loaded", rooms: res.rooms, seatable: res.seatable });
+      } catch (e) {
+        if (!opts?.quiet) throw e;
+      }
+    },
     tasksLinear: (bot) => bridge.request("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {
       const thread = await createThread(bot, title);

@@ -2435,6 +2435,114 @@ body.row-dragging .bot-w .bot-new {
   color: var(--ink);
 }
 
+/* Multi-Bot Rooms section in the left sidebar (1-click access, no double sidebar) */
+.side-rooms {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--line-soft);
+}
+.side-rooms-sh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 4px;
+}
+.side-rooms-title {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.side-rooms-title:hover {
+  color: var(--ink);
+}
+.side-rooms-add {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.side-rooms-add:hover,
+.side-rooms-add.on {
+  background: var(--raise2);
+  color: var(--ink);
+}
+.side-rooms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 148px;
+  overflow-y: auto;
+}
+.side-room-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r);
+  padding: 6px var(--side-x);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.side-room-row:hover {
+  background: var(--hover);
+}
+.side-room-row.on {
+  background: var(--active-row);
+}
+.side-room-row:focus-visible {
+  outline-offset: -2px;
+}
+.side-room-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.side-room-avatars > * + * {
+  margin-left: -5px;
+}
+.side-room-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.side-room-name {
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 16px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-room-sub {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .side-mode-btn,
   .side-rail-btn,
