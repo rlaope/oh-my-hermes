@@ -38,7 +38,7 @@ omh setup
 
 [Windows and other options →](docs/INSTALLATION.md)
 
-## Sponsors
+### Sponsors
 
 Help keep oh-my-hermes reliable. Sponsorship helps fund release testing, bug fixes, and documentation.
 
