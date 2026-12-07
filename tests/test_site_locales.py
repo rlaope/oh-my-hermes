@@ -327,6 +327,8 @@ class BuildFixtureTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
+        # Catalog hashes authenticate exact fixture bytes, not Git newline conversion.
+        self.git('config', 'core.autocrlf', 'false')
         self.git('add', 'site')
         self.git('commit', '-qm', 'fixture sources')
         commit = self.git('rev-parse', 'HEAD').strip()
@@ -564,6 +566,69 @@ class BuildFixtureTests(unittest.TestCase):
         partial.symlink_to(copy)
         with self.assertRaisesRegex(self.mod.LocaleError, 'symlink'):
             self.mod.render_all(self.root, self.site)
+
+
+class FixturePortabilityTests(unittest.TestCase):
+    def test_windows_checkout_provides_pinned_source_history(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        windows = workflow.split('\n  test-windows:\n', 1)[1]
+        checkout = windows.split('- uses: actions/checkout@', 1)[1].split('- uses:', 1)[0]
+        self.assertIn('fetch-depth: 0', checkout)
+
+    def test_crlf_fixture_with_inherited_autocrlf_keeps_blob_hashes_and_guards(self):
+        temp = tempfile.TemporaryDirectory(prefix='locale-git-config-', dir=os.environ.get('TMPDIR'))
+        self.addCleanup(temp.cleanup)
+        config = Path(temp.name) / 'gitconfig'
+        config.write_text('[core]\n\tautocrlf = true\n', encoding='utf-8', newline='\n')
+        original_open = Path.open
+
+        def windows_open(path, mode='r', buffering=-1, encoding=None, errors=None, newline=None):
+            if 'b' not in mode and any(flag in mode for flag in 'wax') and newline is None:
+                newline = '\r\n'
+            return original_open(path, mode, buffering, encoding, errors, newline)
+
+        methods = [
+            'test_complete_fixture_build_has_66_urls_and_is_idempotent',
+            'test_dynamic_producers_refresh_without_repinning_translation_hashes',
+            'test_producer_model_html_changes_do_not_approve_new_claims',
+            'test_final_verification_rejects_broken_cross_page_anchor_and_faq',
+        ]
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(config), 'GIT_CONFIG_NOSYSTEM': '1'}), patch.object(Path, 'open', windows_open):
+            for method in methods:
+                with self.subTest(method=method):
+                    fixture = BuildFixtureTests(method)
+                    self.addCleanup(fixture.doCleanups)
+                    fixture.setUp()
+                    self.assertEqual(fixture.git('config', '--global', '--get', 'core.autocrlf').strip(), 'true')
+                    guide = fixture.site / 'guide/index.html'
+                    self.assertIn(b'\r\n', guide.read_bytes())
+                    catalog = json.loads((fixture.inputs / 'ko/catalog.json').read_text(encoding='utf-8'))
+                    for entry in catalog['pages'].values():
+                        for name, digest in entry['source_files'].items():
+                            with self.subTest(path=name):
+                                blob = fixture.mod.git_blob(fixture.root, catalog['source_commit'], name)
+                                self.assertEqual(blob, (fixture.root / name).read_bytes())
+                                self.assertEqual(hashlib.sha256(blob).hexdigest(), digest)
+                    getattr(fixture, method)()
+        self.assertIs(Path.open, original_open)
+        self.assertEqual(config.read_bytes(), b'[core]\n\tautocrlf = true\n')
+
+    def test_shallow_checkout_requires_history_for_pinned_blobs(self):
+        fixture = BuildFixtureTests('test_complete_fixture_build_has_66_urls_and_is_idempotent')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        temp = tempfile.TemporaryDirectory(prefix='locale-shallow-', dir=os.environ.get('TMPDIR'))
+        self.addCleanup(temp.cleanup)
+        clone = Path(temp.name) / 'checkout'
+        subprocess.run(['git', '-c', 'core.autocrlf=false', 'clone', '--quiet', '--depth=1', fixture.root.as_uri(), str(clone)], check=True, capture_output=True)
+        catalog = json.loads((fixture.inputs / 'ko/catalog.json').read_text(encoding='utf-8'))
+        commit = catalog['source_commit']
+        with self.assertRaisesRegex(fixture.mod.LocaleError, 'missing pinned git blob'):
+            fixture.mod.git_blob(clone, commit, 'site/guide/index.html')
+        subprocess.run(['git', '-C', str(clone), 'fetch', '--quiet', '--unshallow'], check=True, capture_output=True)
+        self.assertEqual(fixture.mod.git_blob(clone, commit, 'site/guide/index.html'), (fixture.site / 'guide/index.html').read_bytes())
+        output = fixture.mod.render_all(clone, clone / 'site')
+        self.assertEqual(len([name for name in output if name.endswith('index.html')]), 40)
 
 
 class FixtureEncodingTests(unittest.TestCase):
