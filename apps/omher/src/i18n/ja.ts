@@ -3331,7 +3331,7 @@ export const ja: Record<Key, string> = {
   "key.resizePane": "選択中の分割ペインのサイズ変更",
   "key.jumpSpace": "スペース 1〜9 へ移動",
   "key.newShell": "現在のフォルダで新しいターミナル",
-  "term.autoTileSplit": "新しいターミナルを自動タイル分割",
+  "term.autoTileSplit": "新規ターミナルを自動分割",
   "term.autoTileSplitAlias": "自動 タイル 分割 ペイン auto tile split dwindle hyprland ghostty new terminal pane",
   "term.autoTileSplitDesc": "新しいターミナルを開くとき、広い方向に自動で分割します（最大 4 ペイン）。",
   "term.vimPaneKeys": "Vim ペインキー (H/J/K/L)",

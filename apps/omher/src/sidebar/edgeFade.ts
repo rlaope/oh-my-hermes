@@ -124,8 +124,13 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }):
           });
           if (m === "below") {
             const cut = cutBelow(box.bottom, rows, CUE_PX, box.top);
-            // hiding the cut row whole would leave an empty band over the chevron: show it under the fade instead
-            if (cut - CUE_PX > BAND_MAX) fade = true;
+            // Count the gap after the last painted row too, not only the hidden
+            // part: a 12px cut plus a 4px row gap leaves a 16px empty band.
+            const end = box.bottom - cut;
+            const paintedEnd = Math.max(box.top, ...rows
+              .filter((r) => r.top < end && r.bottom > box.top)
+              .map((r) => Math.min(r.bottom, end)));
+            if (box.bottom - CUE_PX - paintedEnd > BAND_MAX) fade = true;
             else clip = `inset(0 0 ${cut}px 0)`;
           }
           // under the fade only the chevron's band is clipped: the cut row shows above it, never under the chevron
