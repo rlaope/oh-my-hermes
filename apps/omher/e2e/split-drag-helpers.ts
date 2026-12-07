@@ -31,6 +31,11 @@ async function dragFrom(page: Page, from: { x: number; y: number }, onto: string
   }
   await page.mouse.up();
   await expect(shade).toHaveCount(0);
+  // The drop commits before SplitView's FLIP ends. Measure and aim the next drag
+  // only at settled panes, without changing the animation or pixel assertions.
+  await expect.poll(() => page.getByTestId("split-pane").evaluateAll((els) =>
+    els.every((el) => getComputedStyle(el).transform === "none"),
+  )).toBe(true);
 }
 
 /** Drag TERMINALS row `id` (its cell in a split's card, when it is in a split) onto the `side` part of `onto`'s pane. */
