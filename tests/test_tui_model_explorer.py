@@ -421,20 +421,46 @@ class ReviewerRegressionTests(unittest.TestCase):
         self.assertEqual(before, ["m-star", "m-plain"])
         self.assertEqual(before, after)
 
-    def test_running_model_on_unconfigured_provider_stays_visible_in_sidebar(self) -> None:
+    def test_running_model_on_unconfigured_provider_stays_unconfigured_and_reconnectable(self) -> None:
         opts = {
             "model": "deepseek-chat",
             "provider": "deepseek",
             "providers": [
-                {"slug": "deepseek", "name": "DeepSeek", "authenticated": False, "models": []},
+                {
+                    "slug": "deepseek",
+                    "name": "DeepSeek",
+                    "authenticated": False,
+                    "auth_type": "api_key",
+                    "key_env": "DEEPSEEK_API_KEY",
+                    "models": [],
+                },
             ],
         }
         picker = make_explorer(opts)
         entries = picker.providers
         self.assertEqual(len(entries), 1)
-        self.assertTrue(entries[0].authenticated)
-        self.assertTrue(entries[0].is_current)
-        self.assertEqual(entries[0].model_count, 1)
+        self.assertFalse(entries[0].authenticated)
+        self.assertFalse(entries[0].is_current)
+        self.assertEqual(entries[0].model_count, 0)
+        self.assertEqual(picker.rows, [])
+        self.assertTrue(ModelPicker.can_inline_connect(entries[0]))
+
+    def test_running_model_on_unlisted_provider_still_synthesizes_current_row(self) -> None:
+        opts = {
+            "model": "custom-model",
+            "provider": "custom-gw",
+            "providers": [
+                {"slug": "anthropic", "name": "Anthropic", "authenticated": True, "models": ["claude-opus-5-5"]},
+            ],
+        }
+        picker = make_explorer(opts)
+        self.assertEqual(picker.rows[0].model, "custom-model")
+        self.assertEqual(picker.rows[0].provider, "custom-gw")
+        self.assertTrue(picker.rows[0].current)
+        entry = next(p for p in picker.providers if p.slug == "custom-gw")
+        self.assertTrue(entry.authenticated)
+        self.assertTrue(entry.is_current)
+        self.assertEqual(entry.model_count, 1)
 
     def test_malformed_api_url_and_non_finite_numbers_do_not_crash(self) -> None:
         bad = {

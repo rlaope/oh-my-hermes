@@ -240,6 +240,7 @@ from .pending_queue import PendingInput, PendingQueue
 from .model_picker import DISCONNECT_PROVIDER as MODEL_DISCONNECT_PROVIDER
 from .model_picker import KEYS as MODEL_PICKER_KEYS
 from .model_picker import OPEN_ROLES as MODEL_OPEN_ROLES
+from .model_picker import PANE_MODELS as MODEL_PANE_MODELS
 from .model_picker import PICK as MODEL_PICK
 from .model_picker import SAVE_KEY as MODEL_SAVE_KEY
 from .model_picker import (
@@ -932,6 +933,8 @@ RESPAWN_NOTICE = (
 )
 RESPAWNED_NOTICE = "Resumed session {session} on a new Hermes gateway."
 RESPAWN_LEFT_REASON = "you left while the Hermes gateway was starting again"
+API_KEY_ENTRY_CANCELLED_RECONNECT_NOTICE = "Gateway reconnected — API key entry was cancelled for safety."
+API_KEY_ENTRY_CANCELLED_LOST_NOTICE = "Gateway disconnected — API key entry was cancelled for safety."
 # Why a TUI that returned by itself still ended its session `dropped` (`App.end_reason`, `_record_session_end`): the
 # gateway was lost under it (`_lose_gateway`), not left by the person, so a reopen may run the session again.
 GATEWAY_LOST_END = "gateway_lost"
@@ -2578,6 +2581,10 @@ class App(ModesMixin, AgentViewMixin):
         self.rewind_messages: list[dict[str, Any]] = []  # the history the picker was opened over
         self.rewind: Rewind | None = None  # a picked prompt waiting to be sent again
         self.model_picker: ModelPicker | None = None  # bare /model's list of what Hermes offers
+        self._provider_ops_inflight: dict[str, tuple[object, str]] = {}  # slug -> (token, busy_message)
+        self._model_refresh_seq = 0  # monotonic tag so stale post-connect/disconnect model.options answers are ignored
+        self._respawn_drop_input = False  # True during a respawn that cancelled masked secret entry: drop keystrokes
+        self._respawn_key_entry_cancelled = False  # True during a respawn that cancelled `/model` API-key entry
         # The model a switch was deferred to (Hermes makes it as the next turn starts) and `turns_ended` then; None
         # once it is over. A drop Hermes reports names it (`_model_switch_dropped`).
         self.model_deferred: tuple[str, int] | None = None
@@ -3606,8 +3613,9 @@ class App(ModesMixin, AgentViewMixin):
         self.session_title = ""
         self.rewind = self.rewind_picker = None  # a rewind names a row of the session being left
         if self.model_picker is not None:
-            self.model_picker._cancel_key_entry()
+            self.model_picker.cancel_key_entry()
             self.model_picker = None  # belongs to the session being left (clears in-flight key entry/busy state)
+        self._provider_ops_inflight.clear()
         self.model_deferred = None
         self._leave_tell()  # what to tell Hermes was for a turn of the session being left
         self.approvals_off = self.yolo_by_tui = self.hermes_approvals_said = False
@@ -4243,6 +4251,28 @@ class App(ModesMixin, AgentViewMixin):
         drain, up to `cap`. One status row counts the wait
         (`GATEWAY_REATTACH_SAY`).
         """
+        key_entry_cancelled = self.model_picker is not None and bool(self.model_picker.key_entry_slug)
+        masked_prompt_active = self.composer.masked or (self.slot is not None and self.slot.masked)
+        drop_secret_input = key_entry_cancelled or masked_prompt_active
+        if key_entry_cancelled:
+            assert self.model_picker is not None
+            self.model_picker.cancel_key_entry()
+            self.model_picker.notice = ""
+        if drop_secret_input:
+            self.held_input.clear()
+            self.decoder.clear_pending()
+        self._respawn_drop_input = drop_secret_input
+        self._respawn_key_entry_cancelled = key_entry_cancelled
+        try:
+            self._respawn_gateway_body(key_entry_cancelled=key_entry_cancelled)
+        finally:
+            if drop_secret_input:
+                self.held_input.clear()
+                self.decoder.clear_pending()
+            self._respawn_drop_input = False
+            self._respawn_key_entry_cancelled = False
+
+    def _respawn_gateway_body(self, *, key_entry_cancelled: bool = False) -> None:
         reason, self.respawn_reason = self.respawn_reason, ""
         not_ready, self.respawn_not_ready = self.respawn_not_ready, False
         ongoing = self.gateway_restart
@@ -4457,6 +4487,8 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(
                 (RECONNECTED_NOTICE if reconnected else RESPAWNED_NOTICE).format(session=self.stored_id), NOTICE_OK
             )
+        if key_entry_cancelled:
+            self.transcript.add_notice(API_KEY_ENTRY_CANCELLED_RECONNECT_NOTICE, NOTICE_WARN)
         self._hold_queue(RECONNECTED_WHY if reconnected else RESPAWNED_WHY)
         self._notice_paused_queue()
         self._request("config.get", {"key": "full"}, self._take_settings, self._on_settings_refused)
@@ -4503,6 +4535,12 @@ class App(ModesMixin, AgentViewMixin):
             self.sid = answered
             self.pending_queue = PendingQueue()
             self._update_pending_queue(result)
+            self._provider_ops_inflight.clear()
+            if self.model_picker is not None and self.model_picker.busy_provider:
+                self.model_picker.busy_provider = ""
+                self.model_picker.busy_message = ""
+                self.model_picker.notice = ""
+                self.dirty = True
             cwd = as_text(info.get("cwd")) if isinstance(info, dict) else ""
             self.session_cwd = cwd if cwd and os.path.isabs(cwd) else ""
             self._invalidate_diff_pager("session changed")
@@ -4580,6 +4618,7 @@ class App(ModesMixin, AgentViewMixin):
         if steers:
             self.transcript.add_notice(STEER_LOST_NOTICE.format(count=steers, s="" if steers == 1 else "s"), NOTICE_WARN)
         self._pause_calls_lost()  # a pause is said even when its interrupts will never be answered
+        self._provider_ops_inflight.clear()
         if self.model_picker is not None and self.model_picker.busy_provider:
             self.model_picker.busy_provider = ""
             self.model_picker.busy_message = ""
@@ -4890,10 +4929,18 @@ class App(ModesMixin, AgentViewMixin):
             return False
         self.input_at = self.clock()
         typed = False
+        drop_input = (
+            self._respawn_drop_input
+            or (self.model_picker is not None and bool(self.model_picker.key_entry_slug))
+            or self.composer.masked
+            or (self.slot is not None and self.slot.masked)
+        )
         for event in self.decoder.feed(data):
             leaves = isinstance(event, Key) and event.name == CHAR and event.ctrl and not event.alt
             if leaves and event.char in LEAVE_CHARS:
                 return True
+            if drop_input:
+                continue
             if self._types_while_waiting(event):
                 self._edit(self.composer, event)  # type: ignore[arg-type]
                 typed = True
@@ -4943,6 +4990,24 @@ class App(ModesMixin, AgentViewMixin):
         the person left while it restarted or `dropped` is False (a gateway that answers but refuses the protocol)."""
         if self.exit_code is not None:
             return
+        masked_prompt_active = self.composer.masked or (self.slot is not None and self.slot.masked)
+        if self.model_picker is not None and self.model_picker.key_entry_slug:
+            self.model_picker.cancel_key_entry()
+            self.held_input.clear()
+            self.decoder.clear_pending()
+            self.transcript.add_notice(API_KEY_ENTRY_CANCELLED_LOST_NOTICE, NOTICE_WARN)
+        elif self._respawn_key_entry_cancelled:
+            self.held_input.clear()
+            self.decoder.clear_pending()
+            self.transcript.add_notice(API_KEY_ENTRY_CANCELLED_LOST_NOTICE, NOTICE_WARN)
+        elif self._respawn_drop_input:
+            self.held_input.clear()
+            self.decoder.clear_pending()
+        if masked_prompt_active:
+            self.held_input.clear()
+            self.decoder.clear_pending()
+            if self.composer.masked:
+                self.composer._clear()
         self._invalidate_diff_pager("gateway disconnected")
         if dropped and reason != RESPAWN_LEFT_REASON:
             self.end_reason = GATEWAY_LOST_END
@@ -4961,14 +5026,28 @@ class App(ModesMixin, AgentViewMixin):
         """What the person typed and never sent, as they typed it: the composer's draft, then the text of keys held
         while a respawn waited (`held_input`, an Enter there a line break); "" for none."""
         held: list[str] = []
-        for event in self.held_input:
-            if isinstance(event, Paste):
-                held.append(event.text)
-            elif isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt and event.char:
-                held.append(event.char)
-            elif isinstance(event, Key) and event.name == ENTER and not event.alt:
-                held.append("\n")
-        draft = self.composer.expanded() if self.composer.text else ""
+        masked_prompt_active = self.composer.masked or (self.slot is not None and self.slot.masked)
+        suppress_held = (
+            self._respawn_drop_input
+            or (self.model_picker is not None and bool(self.model_picker.key_entry_slug))
+            or masked_prompt_active
+        )
+        if not suppress_held:
+            for event in self.held_input:
+                if isinstance(event, Paste):
+                    held.append(event.text)
+                elif isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt and event.char:
+                    held.append(event.char)
+                elif isinstance(event, Key) and event.name == ENTER and not event.alt:
+                    held.append("\n")
+        if self.composer.masked:
+            draft = (
+                self.slot_draft.expanded()
+                if self.slot_draft is not None and not self.slot_draft.masked and self.slot_draft.text
+                else ""
+            )
+        else:
+            draft = self.composer.expanded() if self.composer.text else ""
         return (draft + "".join(held)).strip("\n")
 
     def _omh_resume_command(self) -> str:
@@ -7278,6 +7357,7 @@ class App(ModesMixin, AgentViewMixin):
         self.model_picker = ModelPicker(
             rows,
             current=as_text(result.get("model")) or self.model,
+            current_provider=as_text(result.get("provider")).strip() or self.model_provider,
             recent=read_recent(home) if home is not None else [],
             providers=provider_entries(result, rows),
             roles=roles,
@@ -7286,6 +7366,11 @@ class App(ModesMixin, AgentViewMixin):
         if query:
             self.model_picker.query = query
             self.model_picker.index = 0
+        if self._provider_ops_inflight:
+            inflight_slug, (_token, inflight_msg) = next(iter(self._provider_ops_inflight.items()))
+            self.model_picker.busy_provider = inflight_slug
+            self.model_picker.busy_message = inflight_msg
+            self.model_picker.notice = inflight_msg
         self._settle_list()
 
     def _model_picker_key(self, event: Key | Paste | Mouse) -> None:
@@ -7306,6 +7391,7 @@ class App(ModesMixin, AgentViewMixin):
         if action.kind == MODEL_DISCONNECT_PROVIDER:
             self._model_disconnect(picker, action.provider_slug)
             return
+        picker.cancel_key_entry()
         self.model_picker = None
         row = action.row
         if action.kind != MODEL_PICK or row is None:
@@ -7316,97 +7402,270 @@ class App(ModesMixin, AgentViewMixin):
         value = row.arg
         self._as_command(f"/model {row.model}", lambda: self._switch_model(value))
 
+    def _finish_provider_op(self, slug: str, op_token: object) -> None:
+        current = self._provider_ops_inflight.get(slug)
+        if current is not None and current[0] is op_token:
+            self._provider_ops_inflight.pop(slug, None)
+
+    def _clear_reopened_picker_busy(self, slug: str, notice: str = "") -> None:
+        picker = self.model_picker
+        if picker is None or picker.busy_provider != slug:
+            return
+        if self._provider_ops_inflight:
+            next_slug, (_token, next_msg) = next(iter(self._provider_ops_inflight.items()))
+            picker.busy_provider = next_slug
+            picker.busy_message = next_msg
+            picker.notice = next_msg
+        else:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            if notice:
+                picker.notice = notice
+
+    def _refresh_model_picker(
+        self,
+        picker: ModelPicker,
+        sid: str,
+        *,
+        focus_provider: str = "",
+        focus_pane: str = "",
+    ) -> None:
+        """Re-hydrate an open `ModelPicker` from `model.options` after an inline connect or disconnect."""
+        if not sid or self.sid != sid or self.model_picker is not picker:
+            return
+        self._model_refresh_seq += 1
+        seq = self._model_refresh_seq
+        started_provider = picker.selected_provider
+        started_roles = picker.roles_active
+        started_pane = picker.pane
+
+        def send_options(include_unconfigured: bool) -> None:
+            params: dict[str, Any] = {"session_id": sid}
+            if include_unconfigured:
+                params["include_unconfigured"] = True
+
+            def on_result(result: dict[str, Any]) -> None:
+                if seq != self._model_refresh_seq or self.sid != sid or self.model_picker is not picker:
+                    return
+                if picker.busy_provider:
+                    return
+                moved = picker.roles_active != started_roles or picker.selected_provider != started_provider
+                pane_changed = picker.pane != started_pane
+                if picker.key_entry_slug:
+                    picker.refresh_from_options(result)
+                elif moved or pane_changed:
+                    picker.refresh_from_options(
+                        result,
+                        keep_provider=picker.selected_provider,
+                        keep_pane=picker.pane,
+                        notice=picker.notice,
+                    )
+                else:
+                    picker.refresh_from_options(
+                        result,
+                        keep_provider=focus_provider or picker.selected_provider,
+                        keep_pane=focus_pane or picker.pane,
+                        notice=picker.notice,
+                    )
+                self.dirty = True
+
+            def on_error(error: dict[str, Any]) -> bool:
+                if (
+                    include_unconfigured
+                    and error.get("code") == contract.PARAM_REJECTED
+                    and seq == self._model_refresh_seq
+                    and self.sid == sid
+                    and self.model_picker is picker
+                ):
+                    send_options(include_unconfigured=False)
+                return True
+
+            self._request("model.options", params, on_result, on_error, lambda _seconds: None)
+
+        send_options(include_unconfigured=True)
+
     def _model_save_key(self, picker: ModelPicker, slug: str, secret: str) -> None:
         """Send `model.save_key` to Hermes for an unconfigured provider without logging or storing the secret."""
         sid = self.sid
         entry = next((p for p in picker.providers if p.slug == slug), None)
         name = entry.name if entry is not None else slug
+        if slug in self._provider_ops_inflight:
+            picker.busy_provider = slug
+            picker.busy_message = self._provider_ops_inflight[slug][1]
+            picker.notice = picker.busy_message
+            self.dirty = True
+            return
+        busy_msg = f"Connecting {name}…"
+        op_token = object()
+        self._provider_ops_inflight[slug] = (op_token, busy_msg)
         picker.busy_provider = slug
-        picker.busy_message = f"Connecting {name}…"
-        picker.notice = picker.busy_message
+        picker.busy_message = busy_msg
+        picker.notice = busy_msg
         params: dict[str, Any] = {"slug": slug, "api_key": secret}
         if sid:
             params["session_id"] = sid
 
         def on_result(result: dict[str, Any]) -> None:
-            if self.sid != sid or self.model_picker is not picker:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
                 return
             provider_data = result.get("provider")
-            if isinstance(provider_data, Mapping):
-                picker.apply_connected_provider(provider_data)
-            else:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = f"Connected {name}"
+            if self.model_picker is picker:
+                if isinstance(provider_data, Mapping):
+                    picker.apply_connected_provider(provider_data)
+                else:
+                    picker.busy_provider = ""
+                    picker.busy_message = ""
+                    picker.notice = f"Connected {name}"
+                self.dirty = True
+                self._refresh_model_picker(picker, sid, focus_provider=slug, focus_pane=MODEL_PANE_MODELS)
+                return
+            display_name = (
+                as_text(provider_data.get("name")).strip() if isinstance(provider_data, Mapping) else ""
+            ) or name
+            models = provider_data.get("models") if isinstance(provider_data, Mapping) else None
+            model_count = sum(1 for item in models if isinstance(item, str) and item.strip()) if isinstance(models, list) else 0
+            msg = f"Connected {display_name} ({model_count} models)." if model_count else f"Connected {display_name}."
+            self.transcript.add_aside(NoticeBlock(msg, NOTICE_OK))
+            self._clear_reopened_picker_busy(slug, notice=msg)
+            if self.model_picker is not None and not self.model_picker.loading:
+                self._refresh_model_picker(
+                    self.model_picker,
+                    sid,
+                    focus_provider=self.model_picker.selected_provider,
+                    focus_pane=self.model_picker.pane,
+                )
             self.dirty = True
 
         def on_error(error: dict[str, Any]) -> bool:
-            if self.sid == sid and self.model_picker is picker:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
+                return True
+            if error.get("code") == contract.METHOD_NOT_FOUND:
+                msg = "This Hermes version does not support inline key setup — run `hermes model`"
+            else:
+                msg = plain_sentence(as_text(error.get("message"))) or f"Could not connect {name}."
+            if self.model_picker is picker:
                 picker.busy_provider = ""
                 picker.busy_message = ""
-                if error.get("code") == contract.METHOD_NOT_FOUND:
-                    picker.notice = "This Hermes version does not support inline key setup — run `hermes model`"
-                else:
-                    picker.notice = plain_sentence(as_text(error.get("message"))) or f"Could not connect {name}."
-                self.dirty = True
+                picker.notice = msg
+            else:
+                self._clear_reopened_picker_busy(slug, notice=msg)
+                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
+            self.dirty = True
             return True
 
         def on_expiry(seconds: float) -> None:
-            if self.sid == sid and self.model_picker is picker:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
+                return
+            msg = f"Connecting {name} timed out after {int(seconds)}s"
+            if self.model_picker is picker:
                 picker.busy_provider = ""
                 picker.busy_message = ""
-                picker.notice = f"Connecting {name} timed out after {int(seconds)}s"
-                self.dirty = True
+                picker.notice = msg
+            else:
+                self._clear_reopened_picker_busy(slug, notice=msg)
+                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
+            self.dirty = True
 
         sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
-        if sent is None and self.model_picker is picker:
-            picker.busy_provider = ""
-            picker.busy_message = ""
-            picker.notice = ""
-            self.dirty = True
+        if sent is None:
+            self._finish_provider_op(slug, op_token)
+            if self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = ""
+                self.dirty = True
 
     def _model_disconnect(self, picker: ModelPicker, slug: str) -> None:
         """Send `model.disconnect` to Hermes after 2-press Ctrl+D confirmation in `/model`."""
         sid = self.sid
         entry = next((p for p in picker.providers if p.slug == slug), None)
         name = entry.name if entry is not None else slug
+        was_current = (slug == self.model_provider) or (slug == picker.current_provider) or bool(entry and entry.is_current)
+        if slug in self._provider_ops_inflight:
+            picker.busy_provider = slug
+            picker.busy_message = self._provider_ops_inflight[slug][1]
+            picker.notice = picker.busy_message
+            self.dirty = True
+            return
+        busy_msg = f"Disconnecting {name}…"
+        op_token = object()
+        self._provider_ops_inflight[slug] = (op_token, busy_msg)
         picker.busy_provider = slug
-        picker.busy_message = f"Disconnecting {name}…"
-        picker.notice = picker.busy_message
+        picker.busy_message = busy_msg
+        picker.notice = busy_msg
         params: dict[str, Any] = {"slug": slug}
         if sid:
             params["session_id"] = sid
 
         def on_result(result: dict[str, Any]) -> None:
-            if self.sid != sid or self.model_picker is not picker:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
                 return
-            picker.apply_disconnected_provider(slug, as_text(result.get("name")) or name)
+            display_name = as_text(result.get("name")).strip() or name
+            if self.model_picker is picker:
+                picker.apply_disconnected_provider(slug, display_name, was_current=was_current)
+                self.dirty = True
+                self._refresh_model_picker(picker, sid, focus_provider=slug, focus_pane=picker.pane)
+                return
+            msg = (
+                f"Disconnected {display_name} (active model) — pick another model or reconnect."
+                if was_current
+                else f"Disconnected {display_name}."
+            )
+            self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN if was_current else NOTICE_INFO))
+            self._clear_reopened_picker_busy(slug, notice=msg)
+            if self.model_picker is not None and not self.model_picker.loading:
+                self._refresh_model_picker(
+                    self.model_picker,
+                    sid,
+                    focus_provider=self.model_picker.selected_provider,
+                    focus_pane=self.model_picker.pane,
+                )
             self.dirty = True
 
         def on_error(error: dict[str, Any]) -> bool:
-            if self.sid == sid and self.model_picker is picker:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
+                return True
+            if error.get("code") == contract.METHOD_NOT_FOUND:
+                msg = "This Hermes version does not support inline disconnect — run `hermes model`"
+            else:
+                msg = plain_sentence(as_text(error.get("message"))) or f"Could not disconnect {name}."
+            if self.model_picker is picker:
                 picker.busy_provider = ""
                 picker.busy_message = ""
-                if error.get("code") == contract.METHOD_NOT_FOUND:
-                    picker.notice = "This Hermes version does not support inline disconnect — run `hermes model`"
-                else:
-                    picker.notice = plain_sentence(as_text(error.get("message"))) or f"Could not disconnect {name}."
-                self.dirty = True
+                picker.notice = msg
+            else:
+                self._clear_reopened_picker_busy(slug, notice=msg)
+                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
+            self.dirty = True
             return True
 
         def on_expiry(seconds: float) -> None:
-            if self.sid == sid and self.model_picker is picker:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
+                return
+            msg = f"Disconnecting {name} timed out after {int(seconds)}s"
+            if self.model_picker is picker:
                 picker.busy_provider = ""
                 picker.busy_message = ""
-                picker.notice = f"Disconnecting {name} timed out after {int(seconds)}s"
-                self.dirty = True
+                picker.notice = msg
+            else:
+                self._clear_reopened_picker_busy(slug, notice=msg)
+                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
+            self.dirty = True
 
         sent = self._request("model.disconnect", params, on_result, on_error, on_expiry)
-        if sent is None and self.model_picker is picker:
-            picker.busy_provider = ""
-            picker.busy_message = ""
-            picker.notice = ""
-            self.dirty = True
+        if sent is None:
+            self._finish_provider_op(slug, op_token)
+            if self.model_picker is picker:
+                picker.busy_provider = ""
+                picker.busy_message = ""
+                picker.notice = ""
+                self.dirty = True
 
     def _reasoning_command(self, arg: str) -> None:
         """`/reasoning <level>` sets this session's effort as `/effort <level>` does: `slash.exec` would run it in a

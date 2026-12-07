@@ -758,6 +758,16 @@ class KeyDecoder:
         held = bool(self._pending) or self._paste is not None or bool(self._settled_start)
         return held or self._burst is not None
 
+    def clear_pending(self) -> None:
+        """Discard any buffered incomplete sequence, burst, or paste (e.g. when cancelling masked secret entry)."""
+        self._pending.clear()
+        self._paste = None
+        self._burst = None
+        self._burst_pasted = False
+        self._settled_start = b""
+        self._drop_until = 0.0
+        self._late_paste_until = float("-inf")
+
     def feed(self, data: bytes) -> list[Key | Paste | Mouse]:
         now = self._clock()
         data, focus = _without_focus_reports(data)
