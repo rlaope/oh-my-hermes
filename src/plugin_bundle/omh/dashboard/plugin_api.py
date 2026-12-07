@@ -48,6 +48,7 @@ not OMH's.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
 import re
 import sys
@@ -55,6 +56,8 @@ import threading
 import types
 from pathlib import Path
 from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
 
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -273,7 +276,8 @@ def _resolve_profile_omh_home(hermes_home: str | Path, bundle_root: str | Path) 
 
     try:
         return runtime_paths.default_omh_home()
-    except Exception:
+    except Exception as exc:
+        _LOGGER.debug("profile store fallback failed: %s", type(exc).__name__)
         return None
 
 

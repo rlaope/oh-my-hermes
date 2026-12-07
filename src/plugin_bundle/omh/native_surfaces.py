@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import threading
@@ -22,6 +23,8 @@ from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .memory_recall_settings import _read_setting
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
 from .rpc_surface import emit_session_update
+
+_LOGGER = logging.getLogger(__name__)
 
 WARM_REVIEWER_SETTING = "warm_reviewer"
 WARM_REVIEWER_MODES = ("off", "on")
@@ -40,7 +43,8 @@ _MAX_AUTOCOMPLETE_ITEMS = 25
 def _safe_default_hermes_home() -> Path | None:
     try:
         return _runtime_paths.default_hermes_home()
-    except Exception:
+    except Exception as exc:
+        _LOGGER.debug("reviewer home resolution failed: %s", type(exc).__name__)
         return None
 
 
@@ -63,7 +67,8 @@ def _deliver_warm_review(ctx: object, session_id: str, handle: object) -> None:
         return
     try:
         res = wait(timeout=20.0) if "timeout" in getattr(wait, "__code__", type("_", (), {"co_varnames": ()})()).co_varnames else wait()
-    except Exception:
+    except Exception as exc:
+        _LOGGER.debug("reviewer result read failed: %s", type(exc).__name__)
         return
     text = ""
     if isinstance(res, str):
@@ -105,7 +110,8 @@ def maybe_run_warm_reviewer(
             tools=(),
             max_iterations=1,
         )
-    except Exception:
+    except Exception as exc:
+        _LOGGER.debug("reviewer fork failed: %s", type(exc).__name__)
         return False
     if handle is None:
         return False
@@ -201,8 +207,8 @@ def _resolve_workspace_root(base_dir: Path | None, ctx: object | None) -> Path:
                 cwd = session_cwd()
                 if isinstance(cwd, (str, Path)) and str(cwd).strip():
                     return Path(cwd)
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("session workspace resolution failed: %s", type(exc).__name__)
     try:
         from agent import runtime_cwd as _rcwd  # type: ignore[import-not-found]
     except ModuleNotFoundError:
@@ -215,7 +221,8 @@ def _resolve_workspace_root(base_dir: Path | None, ctx: object | None) -> Path:
                     cwd = fn()
                     if isinstance(cwd, (str, Path)) and str(cwd).strip():
                         return Path(cwd)
-                except Exception:
+                except Exception as exc:
+                    _LOGGER.debug("runtime workspace resolution failed: %s", type(exc).__name__)
                     continue
     return Path(os.getcwd())
 

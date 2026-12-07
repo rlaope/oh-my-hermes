@@ -1070,6 +1070,46 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "named before this check existed. The same question is answered independently, and surfaced, by "
         "the `hermes_skill_visibility` doctor row and the launch card's count warning.",
     ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/hooks/ecosystem_hooks.py', '_append_skill_telemetry_jsonl', INTENTIONAL,
+        'A failed runtime-root lookup stops optional persistence and logs only the exception class at debug, never the exception text or a claimed write.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/hooks/ecosystem_hooks.py', '_emit_kanban_event', INTENTIONAL,
+        'Optional session emission and broadcast failures are logged by class at debug; the in-memory transition remains authoritative and no successful delivery is claimed.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', '_safe_default_hermes_home', INTENTIONAL,
+        'The optional host home probe returns None and records its failure class at debug instead of silently making an unavailable home look like an absent API.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', '_deliver_warm_review', INTENTIONAL,
+        'A failed optional reviewer result read is logged by exception class at debug, never by finding text or traceback, while the host turn remains unaffected.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', 'maybe_run_warm_reviewer', INTENTIONAL,
+        'The explicitly opted-in fork returns False and records an exception class at debug when the host fails; it never claims a successful review or logs the token or prompt.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', '_resolve_workspace_root', INTENTIONAL,
+        'Each failed optional workspace reader records its exception class at debug before trying the next declared resolver or the existing standalone cwd fallback; no paths or exception text are logged.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/rpc_surface.py', '_rpc_dag_state', INTENTIONAL,
+        'A delegated root or DAG read failure returns the existing schema with a class-only error field, which is distinct from a successful empty runs object and exposes no exception text.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/rpc_surface.py', 'emit_session_update', INTENTIONAL,
+        'An optional host emission failure returns False and logs only its exception class at debug; unsupported hosts remain quiet and neither payloads nor exception text enter the log.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/rpc_surface.py', 'post_omh_card', INTENTIONAL,
+        'An optional host card failure returns False and logs only its exception class at debug; explicit host refusal stays False and cards, origin and exception text are not logged.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/dashboard/plugin_api.py', '_resolve_profile_omh_home', INTENTIONAL,
+        'The fallback runtime store lookup returns None on failure and records only the exception class at debug; it never logs the profile path or exception text or claims successful resolution.',
+    ),
 )
 
 # Ruff reports one hit per handler; the inventory is keyed per enclosing
@@ -1211,8 +1251,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # reader failure is a record with `error` under the route's schema, as `hud_payload` answers one).
 # 122 -> 123 / 111 -> 112: `desktop_events.send_dag_changed`, the `dag.changed` event to the Desktop pane after
 # `omh_dag` wrote a run (a failure is logged by class name at debug; the written run's answer is unchanged).
-EXPECTED_HANDLER_COUNT = 123
-EXPECTED_ANCHOR_COUNT = 112
+# 123 -> 135 / 112 -> 122: native plugin failure guards now surface class-only
+# diagnostics or an explicit RPC error. Emission and workspace anchors each have two handlers.
+EXPECTED_HANDLER_COUNT = 135
+EXPECTED_ANCHOR_COUNT = 122
 
 
 class DerivedSite(NamedTuple):

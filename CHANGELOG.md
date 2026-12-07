@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
+  Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
+  error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures
+  retain their fail-open behavior but record only the exception class at debug level, never raw errors, prompts,
+  payloads or profile paths. The broad-exception inventory classifies the native plugin guards with these failure
+  signals; positive, negative and privacy regressions cover the public skill hook and native helper boundaries.
+
 - **omher: sidebar lists no longer leave a blank strip above their scroll cue.** Whole-row clipping now counts the
   gap after the last visible card too; when that would leave too much empty space, the next row shows under the
   existing fade instead. Split cards also recheck their measured box after a synchronous React commit so their cells
