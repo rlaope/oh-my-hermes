@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher 다운로드
 
-Hermes Agent 전용 · v5.0.3
+Hermes Agent 전용 · v5.0.4
 
 # AI 동료와 연결되는 ultrawork 에이전트.
 

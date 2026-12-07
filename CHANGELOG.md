@@ -4,6 +4,45 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.4 - 2026-12-07
+
+- **omher 1.2.8.**
+  - **Sidebar usage meters scale cleanly and add Antigravity (`agy`) + API-key usage.** `usage.read` adds read-only
+    local 24h/7d Antigravity token/turn tracking (no fabricated `%` ring) and 30d/24h per-provider API-key spend and
+    token breakdowns from Hermes `state.db` (#3451). When more than 3 meters are present, the footer keeps the top
+    highest-signal marks inline and collapses the rest into an adaptive `+N` overflow pill with an interactive
+    overview card and drill-down (#3454).
+  - **Bot threads recover across Windows reboots and cold offline starts.** `op_thread_list` now merges live and
+    paginated non-archived `scope="stored"` threads so threads retired across a reboot remain visible and resumable,
+    and `store.ts` recovers threads automatically when offline bots come online (#3460).
+  - **Profile-scoped provider auth (`-p <bot>`) and cross-surface model/account sync.** Settings › Providers "Add key"
+    and Chat Connect sign-in now pass `-p <bot>` (and use `"openai-api"`), `s.models[bot]` refreshes cleanly across
+    `ProvidersPage`, `ModelPicker`, `BackupModel`, `BotPools`, and `bot.restarted`, bridge `HERMES_HOME` scoping is
+    cancellation-safe, account JSON writes are atomic/serialized, and `Usage.tsx` refreshes immediately on
+    `accounts.update` (#3458).
+  - **Memory Codex UI, visual polish, PTY daemon, tiling, and activity refinements.** Adds Settings › Memory browser
+    and Star Codex icon (#3438), shadow-git rollback, session branching, `/btw`, context breakdown, and live subagent
+    inspector (#3471), multi-bot rooms, cron inbox, plugin risk audit, skills inventory, and bot desktop (#3472),
+    quiet fallback pill and composer polish (#3459, #3464), Agents inbox filter (#3462), visual elevation and Space
+    UI polish (#3453, #3456), tiling shortcuts (#3450), PTY daemon and design-mode previews (#3413–#3415, #3417,
+    #3421), and threads overview (#3408).
+
+- **Plugin: OMH native DelegationProvider, `plugin.omh.*` RPC, ecosystem hooks & v0.23.6 surfaces.** Adds native
+  delegation registration, `plugin.omh.*` RPC handlers, ecosystem lifecycle hooks, and hot-reload cleanup (#3470).
+
+- **TUI: 2-pane `/model` Explorer with Roles, live speed stats, and hardened inline API-key connect/disconnect.**
+  `/model` opens a 2-pane explorer with connected and unconfigured providers, `Kind` filter pills, aligned capability/
+  context/pricing columns, compact `< 90`-col fallback (#3443), top-of-sidebar `◈ Roles` view (`Enter` opens
+  `/omh-model`), EMA `TTFT` and `~tok/s` speed tracking (`~/.omh/tui/model-speed.json`), inline masked API-key setup
+  (`model.save_key`) and 2-press `Ctrl+D` disconnect (`model.disconnect`) (#3452), plus respawn/disconnect secret
+  safety, active-provider non-resurrection, and post-mutation `model.options` re-hydration (#3461).
+
+- **Long-Term Memory Codex: SQLite hybrid recall, temporal graph, verbatim wing/wiki, and reflect/dream automation.**
+  Adds MCP memory tools, pre-boundary flush-ratio fix, and CJK temporal cues (#3424), SQLite FTS5 + opt-in hybrid
+  vector recall (#3425), the Codex recall icon across Desktop/TUI/CLI/messengers (#3426), verbatim drawer and wiki
+  export (#3433), temporal entity graph, `omh memory reflect` & background dreaming consolidation, and benchmark
+  harness (#3432, #3437), plus multi-session memory architecture docs (#3436).
+
 - **omher: sidebar lists no longer leave a blank strip above their scroll cue.** Whole-row clipping now counts the
   gap after the last visible card too; when that would leave too much empty space, the next row shows under the
   existing fade instead. Split cards also recheck their measured box after a synchronous React commit so their cells

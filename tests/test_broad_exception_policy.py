@@ -121,6 +121,79 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/dashboard/plugin_api.py",
+        "_resolve_profile_omh_home",
+        INTENTIONAL,
+        "Fallback lookup of `runtime_paths.default_omh_home()` when a target profile's `config.yaml` "
+        "sets no explicit `omh_home`; a failure returns `None` so `read_omh_hud` uses its default store "
+        "resolution rather than crashing the Desktop HUD route.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/hooks/ecosystem_hooks.py",
+        "_append_skill_telemetry_jsonl",
+        INTENTIONAL,
+        "Best-effort local skill telemetry append inside a host lifecycle hook; a root-resolution "
+        "failure drops only the telemetry line and never aborts the enclosing Hermes hook.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/hooks/ecosystem_hooks.py",
+        "_emit_kanban_event",
+        INTENTIONAL,
+        "Best-effort `kanban.changed` session push inside a host hook; a host emit failure drops "
+        "only the live UI notification and never breaks the underlying hook or state write.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/native_surfaces.py",
+        "_safe_default_hermes_home",
+        INTENTIONAL,
+        "Fallback lookup of `_runtime_paths.default_hermes_home()` when no explicit `hermes_home` is "
+        "passed to the opt-in warm reviewer; a failure returns `None` so warm-reviewer opt-in stays off.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/native_surfaces.py",
+        "_deliver_warm_review",
+        INTENTIONAL,
+        "Daemon consumer thread awaiting an opted-in warm-review fork handle; any wait or timeout "
+        "failure exits the background thread quietly without touching the active session.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/native_surfaces.py",
+        "maybe_run_warm_reviewer",
+        INTENTIONAL,
+        "Opt-in background warm-reviewer fork around the host's `fork_session` API; any host "
+        "failure returns `False` so the caller distinguishes unlaunched forks from `True`.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/native_surfaces.py",
+        "_resolve_workspace_root",
+        INTENTIONAL,
+        "Host session/runtime CWD probes for `@plan:` and `@decision:` context references; a failing "
+        "host probe falls back to the next resolver and finally `os.getcwd()`, while `_safe_subdir` "
+        "still confines all reads to non-symlink `.omh` subtrees.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/rpc_surface.py",
+        "emit_session_update",
+        INTENTIONAL,
+        "Plugin RPC helper forwarding a session event to the host's `emit_to_session`; any host "
+        "error returns `False` so callers distinguish failed delivery from `True`.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/rpc_surface.py",
+        "post_omh_card",
+        INTENTIONAL,
+        "Plugin RPC helper posting a structured card via the host's `post_card`; any host error "
+        "returns `False` so callers distinguish failed delivery from `True`.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/rpc_surface.py",
+        "_rpc_dag_state",
+        INTENTIONAL,
+        "Plugin RPC `plugin.omh.dag_state` read boundary around `omh_dag_handler`; a read or JSON "
+        "parse failure returns an empty `dag` object under the versioned schema instead of "
+        "crashing the gateway RPC handler.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/dashboard/plugin_api.py",
         "run_payload",
         INTENTIONAL,
         "A failure reading one dag run inside the Hermes gateway becomes a record with `error` naming "
@@ -1211,8 +1284,12 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # reader failure is a record with `error` under the route's schema, as `hud_payload` answers one).
 # 122 -> 123 / 111 -> 112: `desktop_events.send_dag_changed`, the `dag.changed` event to the Desktop pane after
 # `omh_dag` wrote a run (a failure is logged by class name at debug; the written run's answer is unchanged).
-EXPECTED_HANDLER_COUNT = 123
-EXPECTED_ANCHOR_COUNT = 112
+# 123 -> 135 / 112 -> 122: Hermes v0.23.6 native plugin surfaces (#3470, #3473):
+# `_resolve_profile_omh_home`, `_append_skill_telemetry_jsonl`, `_emit_kanban_event` (2 handlers),
+# `_safe_default_hermes_home`, `_deliver_warm_review`, `maybe_run_warm_reviewer`,
+# `_resolve_workspace_root` (2 handlers), `emit_session_update`, `post_omh_card`, and `_rpc_dag_state`.
+EXPECTED_HANDLER_COUNT = 135
+EXPECTED_ANCHOR_COUNT = 122
 
 
 class DerivedSite(NamedTuple):
