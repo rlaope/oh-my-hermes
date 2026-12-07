@@ -122,8 +122,12 @@ for (const width of [1440, 1024, 768, 375]) {
     }
     const pill = act.getByTestId("activity-skills");
     await expect(pill).toHaveText("Skills 14");
-    const b = (await pill.boundingBox())!;
-    expect(b.x + b.width).toBeLessThanOrEqual(width);
+    // Sidebar collapse animates the grid: wait for the actual control to arrive inside the viewport, not just
+    // for the state attribute that starts the transition. Keep the pixel boundary assertion.
+    await expect.poll(async () => {
+      const b = (await pill.boundingBox())!;
+      return b.x + b.width;
+    }).toBeLessThanOrEqual(width);
     await pill.hover();
     await expect(page.getByTestId("activity-skills-item").locator("code")).toHaveText(names.map((n) => `/${n}`));
     await withinViewport(page);
