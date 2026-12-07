@@ -113,6 +113,10 @@ CORE_KINDS = (KIND_ALL, KIND_REASONING, KIND_FAST, KIND_FREE, KIND_LOCAL)
 # Local provider slugs and loopback hosts used to classify `local` models.
 _LOCAL_SLUGS = frozenset({"ollama", "lm-studio", "lmstudio", "local", "vllm", "mlx", "llama-cpp", "llamacpp"})
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+# Providers that cannot be connected inline with a single API key (e.g. require a separate base URL/endpoint).
+NON_INLINE_CONNECT_SLUGS = frozenset({"azure-foundry"})
+# Local/virtual/cloud-ambient providers that must never arm 2-press Ctrl+D disconnect, even if `auth_type` is omitted.
+NON_INLINE_DISCONNECT_SLUGS = frozenset({"moa", "local", "ollama", "lmstudio", "custom", "bedrock", "vertex"})
 # The recent list: the last switches Hermes confirmed, newest first, kept under the OMH home.
 RECENT_SCHEMA = "omh_tui_recent_models/v1"
 RECENT_LIMIT = 5
@@ -523,14 +527,29 @@ def model_rows(
     model, provider = result.get("model"), result.get("provider")
     providers = result.get("providers")
     rows: list[ModelRow] = []
+    unconfigured_slugs: set[str] = set()
     for entry in providers if isinstance(providers, list) else []:
         if not isinstance(entry, dict):
             continue
         if entry.get("authenticated") is False:
+            unauth_slug = plain_word(entry.get("slug"))
+            if unauth_slug:
+                unconfigured_slugs.add(unauth_slug)
+            aliases = entry.get("aliases")
+            if isinstance(aliases, list):
+                for alias in aliases:
+                    alias_word = plain_word(alias)
+                    if alias_word:
+                        unconfigured_slugs.add(alias_word)
             continue
         rows.extend(_rows_for_provider_entry(entry, model, provider, speed_stats))
     running, running_provider = plain_word(model), plain_word(provider)
-    if running and running_provider and not any(row.current for row in rows):
+    if (
+        running
+        and running_provider
+        and running_provider not in unconfigured_slugs
+        and not any(row.current for row in rows)
+    ):
         name = next((row.provider_name for row in rows if row.provider == running_provider), running_provider)
         local = _is_local_provider(running_provider, None)
         stat = speed_stats.get((running, running_provider)) if speed_stats else None
@@ -560,7 +579,7 @@ def provider_entries(result: Mapping[str, object], rows: Sequence[ModelRow] | No
         if not slug or slug in seen:
             continue
         seen.add(slug)
-        authenticated = entry.get("authenticated") is not False or row_counts.get(slug, 0) > 0
+        authenticated = entry.get("authenticated") is not False
         raw_models = entry.get("models")
         listed_count = sum(1 for item in raw_models if plain_word(item)) if isinstance(raw_models, list) else 0
         count = row_counts.get(slug, listed_count) if authenticated else 0
@@ -568,7 +587,9 @@ def provider_entries(result: Mapping[str, object], rows: Sequence[ModelRow] | No
         limit_resets = ""
         if isinstance(limit_obj, Mapping) and limit_obj.get("scope") == "account":
             limit_resets = _clean_text(limit_obj.get("resets_at")) or "limited"
-        is_current = entry.get("is_current") is True or any(r.current and r.provider == slug for r in rows or ())
+        is_current = authenticated and (
+            entry.get("is_current") is True or any(r.current and r.provider == slug for r in rows or ())
+        )
         item = ProviderEntry(
             slug=slug,
             name=_name(entry.get("name"), slug),
@@ -666,6 +687,7 @@ def _pad_line(line: Line, width: int, fill_style: Style = Style()) -> Line:
 class ModelPicker:
     rows: list[ModelRow]
     current: str  # the session's model, named in the header whether or not a row holds it
+    current_provider: str = ""  # the session's active provider slug (for current-row marking & disconnect checks)
     query: str = ""
     index: int = -1  # -1 picks the current row, else the first
     page: int = 1  # rows the last render showed; PageUp/PageDown move by this many
@@ -700,6 +722,11 @@ class ModelPicker:
             ]
         if not self.providers and self.rows:
             self.providers = _providers_from_rows(self.rows)
+        if not self.current_provider:
+            self.current_provider = (
+                next((row.provider for row in self.rows if row.current), "")
+                or next((entry.slug for entry in self.providers if entry.is_current), "")
+            )
         default_all_idx = 1 if self.roles else 0
         if self.roles_active and self.roles:
             self.provider_index = 0
@@ -758,7 +785,13 @@ class ModelPicker:
     @staticmethod
     def can_inline_connect(entry: ProviderEntry) -> bool:
         """Whether an unconfigured provider supports inline masked API key setup inside `/model`."""
-        return (not entry.authenticated) and entry.auth_type in ("", "api_key") and bool(entry.key_env)
+        return (
+            (not entry.authenticated)
+            and (not entry.is_user_defined)
+            and entry.slug.lower() not in NON_INLINE_CONNECT_SLUGS
+            and entry.auth_type in ("", "api_key")
+            and bool(entry.key_env)
+        )
 
     @staticmethod
     def can_inline_disconnect(entry: ProviderEntry) -> bool:
@@ -766,6 +799,8 @@ class ModelPicker:
         return (
             entry.authenticated
             and (not entry.is_user_defined)
+            and (not entry.local)
+            and entry.slug.lower() not in NON_INLINE_DISCONNECT_SLUGS
             and entry.auth_type not in ("none", "local", "virtual")
         )
 
@@ -857,6 +892,10 @@ class ModelPicker:
         else:
             self.notice = f"Enter API key to connect {entry.name} (Esc cancels)"
 
+    def cancel_key_entry(self) -> None:
+        """Cancel inline masked API key entry and wipe any buffered secret."""
+        self._cancel_key_entry()
+
     def _cancel_key_entry(self) -> None:
         self.key_buffer = ""
         self.key_entry_slug = ""
@@ -865,9 +904,9 @@ class ModelPicker:
         self.notice = ""
         if isinstance(event, Paste):
             cleaned = "".join(
-                ch for ch in strip_escapes(event.text).replace("\r", "").replace("\n", "")
-                if ch.isprintable()
-            ).strip()
+                ch for ch in strip_escapes(event.text)
+                if ch.isprintable() and not ch.isspace()
+            )
             if cleaned:
                 self.key_buffer += cleaned
             return None
@@ -913,7 +952,7 @@ class ModelPicker:
                 merged_data["key_env"] = existing.key_env
             if not merged_data.get("auth_type"):
                 merged_data["auth_type"] = existing.auth_type
-        new_rows = _rows_for_provider_entry(merged_data, self.current, "", self.speed_stats)
+        new_rows = _rows_for_provider_entry(merged_data, self.current, self.current_provider, self.speed_stats)
         self.rows = [row for row in self.rows if row.provider != slug] + new_rows
         limit_obj = merged_data.get("limit")
         limit_resets = ""
@@ -933,6 +972,8 @@ class ModelPicker:
             usage_summary=_format_usage_summary(merged_data),
             local=_is_local_provider(slug, merged_data.get("api_url")),
         )
+        if updated.is_current:
+            self.current_provider = slug
         connected = [entry for entry in self.providers if entry.authenticated and entry.slug != slug]
         unconfigured = [entry for entry in self.providers if not entry.authenticated and entry.slug != slug]
         connected.append(updated)
@@ -952,13 +993,18 @@ class ModelPicker:
             f"Connected {updated.name} ({len(new_rows)} models)" if new_rows else f"Connected {updated.name}"
         )
 
-    def apply_disconnected_provider(self, slug: str, name: str = "") -> None:
+    def apply_disconnected_provider(self, slug: str, name: str = "", *, was_current: bool = False) -> None:
         """Flip a disconnected provider from connected (`●`) to unconfigured (`○`) in the live open picker."""
         self.busy_provider = ""
         self.busy_message = ""
         self.disconnect_armed = ""
         existing = next((entry for entry in self.providers if entry.slug == slug), None)
         display_name = name or (existing.name if existing is not None else slug)
+        is_active = (
+            was_current
+            or (existing is not None and existing.is_current)
+            or (bool(self.current_provider) and slug == self.current_provider)
+        )
         self.rows = [row for row in self.rows if row.provider != slug]
         if existing is not None:
             flipped = replace(
@@ -980,7 +1026,83 @@ class ModelPicker:
             )
             self.selected_provider = slug
         self.index = 0
-        self.notice = f"Disconnected {display_name}"
+        if is_active:
+            self.notice = f"Disconnected {display_name} (active model) — pick another model or reconnect"
+        else:
+            self.notice = f"Disconnected {display_name}"
+
+    def refresh_from_options(
+        self,
+        result: Mapping[str, object],
+        *,
+        keep_provider: str = "",
+        keep_pane: str = "",
+        notice: str = "",
+    ) -> None:
+        """Rebuild `rows` and `providers` from a full `model.options` answer while preserving selection, pane,
+        and notice (and never stomping an active inline API key entry)."""
+        new_model = _clean_text(result.get("model"))
+        if new_model:
+            self.current = new_model
+        new_provider = plain_word(result.get("provider"))
+        new_rows = model_rows(result, speed_stats=self.speed_stats)
+        new_providers = provider_entries(result, new_rows)
+        inferred = (
+            next((row.provider for row in new_rows if row.current), "")
+            or next((entry.slug for entry in new_providers if entry.is_current), "")
+        )
+        self.current_provider = new_provider or inferred or self.current_provider
+        self.rows = new_rows
+        self.providers = new_providers
+        if self.kind not in self.available_kinds():
+            self.kind = KIND_ALL
+
+        default_all_idx = 1 if self.roles else 0
+        if self.key_entry_slug:
+            # Never disturb active inline key entry, buffer, pane, or key-entry notice.
+            if self.selected_provider:
+                items = self.sidebar_items()
+                self.provider_index = next(
+                    (
+                        i for i, item in enumerate(items)
+                        if isinstance(item, ProviderEntry) and item.slug == self.selected_provider
+                    ),
+                    default_all_idx,
+                )
+            return
+
+        target_provider = keep_provider or self.selected_provider
+        if self.roles_active and self.roles and not keep_provider:
+            self.provider_index = 0
+            self.selected_provider = ""
+        elif target_provider:
+            items = self.sidebar_items()
+            matched_idx = next(
+                (
+                    i for i, item in enumerate(items)
+                    if isinstance(item, ProviderEntry) and item.slug == target_provider
+                ),
+                None,
+            )
+            if matched_idx is not None:
+                self.roles_active = False
+                self.selected_provider = target_provider
+                self.provider_index = matched_idx
+            else:
+                self.roles_active = False
+                self.selected_provider = ""
+                self.provider_index = default_all_idx
+        else:
+            self.roles_active = False
+            self.selected_provider = ""
+            self.provider_index = default_all_idx
+
+        if keep_pane in (PANE_MODELS, PANE_PROVIDERS) and not self.compact_mode:
+            self.pane = keep_pane
+        shown_count = len(self.visible_roles()) if self.roles_active else len(self.visible())
+        self.index = min(max(self.index, 0), max(shown_count - 1, 0))
+        if notice:
+            self.notice = notice
 
     def handle_key(self, event: Key | Paste) -> ModelAction | None:
         """Apply one key; a `ModelAction` when the person picked a model, opened roles, connected/disconnected, or closed."""
@@ -1111,7 +1233,7 @@ class ModelPicker:
     def _unconfigured_hint(entry: ProviderEntry) -> str:
         if entry.key_env:
             return f"Set {entry.key_env} or run `hermes model` to connect {entry.name}"
-        if entry.auth_type == "oauth":
+        if entry.auth_type.startswith("oauth"):
             return f"Run `hermes model` to sign in to {entry.name}"
         return f"Run `hermes model` to configure {entry.name}"
 
@@ -1124,7 +1246,8 @@ class ModelPicker:
         self.compact_mode = True
         self.pane = PANE_MODELS
         if self.key_entry_slug:
-            self._cancel_key_entry()
+            self.cancel_key_entry()
+            self.notice = "API key entry cancelled — widen terminal to connect inline"
         self.disconnect_armed = ""
         if self.roles_active or self.selected_provider or self.kind != KIND_ALL:
             self.roles_active = False
@@ -1139,7 +1262,9 @@ class ModelPicker:
             [RECENT_GROUP, *shown[:recent], ALL_GROUP, *shown[recent:]] if recent else list(shown)
         )
         highlighted = self.index + (0 if not recent else 1 if self.index < recent else 2)
-        scrolls = max_rows > 2 and len(shown) > max_rows - 2  # the header and the filter row take two
+        status = self.busy_message or self.notice
+        frame_rows = max_rows - 1 if (status and max_rows > 1) else max_rows
+        scrolls = frame_rows > 2 and len(shown) > frame_rows - 2  # the header and the filter row take two
         if self.loading:
             title = TITLE_LOADING
         elif scrolls:
@@ -1150,14 +1275,24 @@ class ModelPicker:
             Span(title, theme.heading),
             Span(f"  now {self.current}" if self.current else "", theme.text),
         )
+        if status and max_rows == 1:
+            status_style = theme.accent if self.busy_message else theme.warn
+            self.page, self.caret = 1, None
+            return [(Span(truncate(f" {status}", max(width - 1, 1)), status_style),)]
         frame = picker_frame(
             head, len(entries), highlighted,
             lambda number: self._entry(entries[number], number == highlighted, width, theme),
             LOADING if self.loading else " no model matches the filter; /model <name> --provider <slug> names any",
-            self.query, width, theme, max_rows,
+            self.query, width, theme, frame_rows,
             lambda number: isinstance(entries[number], str),
         )
         self.page, self.caret = frame.page, frame.caret
+        if status and max_rows > 1:
+            status_style = theme.accent if self.busy_message else theme.warn
+            status_line: Line = (Span(truncate(f" {status}", max(width - 1, 1)), status_style),)
+            if self.busy_message:
+                self.caret = None
+            return [*frame.lines, status_line]
         return frame.lines
 
     def _entry(self, entry: ModelRow | str, highlighted: bool, width: int, theme: Theme) -> Line:
