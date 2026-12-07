@@ -232,19 +232,31 @@ export function folderName(path: string): string {
   return parts[parts.length - 1] || trimmed;
 }
 
-/** The folder that holds `path`: `~/code/x` -> `~/code`, `/x` -> `/`. */
+/** The folder that holds `path`: `~/code/x` -> `~/code`, `/x` -> `/`, `C:\\repo` -> `C:\\`. */
 export function parentPath(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
+  if (!trimmed || /^[A-Za-z]:$/.test(trimmed)) return "";
+  // UNC share root `\\server\share` has no valid parent folder
+  if (/^\\\\[^\\]+\\[^\\]+$/.test(trimmed)) return "";
   const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   if (i < 0) return "";
-  return i === 0 ? trimmed[0] : trimmed.slice(0, i);
+  if (i === 0) return trimmed[0];
+  const head = trimmed.slice(0, i);
+  return /^[A-Za-z]:$/.test(head) ? `${head}${trimmed[i]}` : head;
 }
 
-/** `/home/k/code/x` -> `~/code/x` when it is under `home`. */
+/** `/home/k/code/x` -> `~/code/x` when it is under `home` (case- & slash-tolerant for Windows drive paths). */
 export function tildePath(path: string, home: string | null): string {
   if (!home) return path;
   const h = home.replace(/[\\/]+$/, "");
-  if (h && (path === h || path.startsWith(`${h}/`) || path.startsWith(`${h}\\`))) return `~${path.slice(h.length)}`;
+  if (!h) return path;
+  if (path === h || path.startsWith(`${h}/`) || path.startsWith(`${h}\\`)) return `~${path.slice(h.length)}`;
+  // Windows drive-letter paths may differ in case or slash direction (e.g. `c:/Users/Alice/repo` vs `C:\Users\Alice`)
+  if (/^[A-Za-z]:[\\/]/.test(h) && /^[A-Za-z]:[\\/]/.test(path)) {
+    const hn = h.replace(/\\/g, "/").toLowerCase();
+    const pn = path.replace(/\\/g, "/").toLowerCase();
+    if (pn === hn || pn.startsWith(`${hn}/`)) return `~${path.slice(h.length)}`;
+  }
   return path;
 }
 
@@ -548,13 +560,14 @@ export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Pa
 }
 
 /** Generic shell / raw path OSC titles that say nothing more useful than "Terminal". */
-const GENERIC_OSC_RE = /^(?:-?(?:zsh|bash|fish|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd(?:\.exe)?|login|terminal)|[~./\\].*|[a-z]:\\.*|[\w.-]+@[\w.-]+:.*)$/i;
+const GENERIC_OSC_RE =
+  /^(?:-?(?:zsh|bash|fish|sh|dash|ksh|tcsh|csh|pwsh(?:\.exe)?|powershell(?:\.exe)?|cmd(?:\.exe)?|login|terminal)|(?:administrator:\s*)?(?:windows\s+powershell|powershell(?:\s+\d[\d.]*)?|command\s+prompt)|(?:mingw\d*|msys|ucrt\d*|clang\d*):.*|[~./\\].*|[a-z]:[\\/].*|[\w.-]+@[\w.-]+:.*)$/i;
 
 /** Extract a concise, meaningful command/window label from a shell's OSC 0/2 title, or "" when generic or a raw path. */
 export function termOscTitleLabel(oscTitle: string | undefined, cwd?: string): string {
   const raw = (oscTitle ?? "").replace(/\s+/g, " ").trim();
   if (!raw || GENERIC_OSC_RE.test(raw)) return "";
-  if (cwd && (raw === cwd || raw === folderName(cwd))) return "";
+  if (cwd && (raw === cwd || pathKey(raw) === pathKey(cwd) || raw === folderName(cwd))) return "";
   return clipTitle(raw, 32);
 }
 
@@ -683,7 +696,7 @@ export function rowModel(
   // A chat is live while a turn runs; a terminal while its program runs.
   const live = s.view === "chat" && chat ? alive && chat.turn : alive;
   const folder = folderName(s.cwd);
-  const clash = !!ctx?.cwds.some((c) => c !== s.cwd && folderName(c) === folder);
+  const clash = !!ctx?.cwds.some((c) => pathKey(c) !== pathKey(s.cwd) && folderName(c) === folder);
   const where = clash ? parentPath(tildePath(s.cwd, ctx!.home)) : undefined;
   const { title, source } = pickTitle(s, folder);
   const agent = state ? `${label} · ${state}` : label;

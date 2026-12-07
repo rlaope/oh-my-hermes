@@ -353,6 +353,22 @@ describe("termOscTitleLabel & termDisplayTitle", () => {
     expect(termOscTitleLabel("~/Desktop/khope/oh-my-hermes", "/w/oh-my-hermes")).toBe("");
     expect(termOscTitleLabel("khope@mac:~/code", "/w/oh-my-hermes")).toBe("");
     expect(termOscTitleLabel("oh-my-hermes", "/w/oh-my-hermes")).toBe("");
+    // Windows PowerShell / Administrator / Git Bash / forward-slash drive paths
+    expect(termOscTitleLabel("Windows PowerShell", "C:\\Users\\Alice\\repo")).toBe("");
+    expect(termOscTitleLabel("Administrator: Windows PowerShell", "C:\\Users\\Alice\\repo")).toBe("");
+    expect(termOscTitleLabel("Administrator: Command Prompt", "C:\\Users\\Alice\\repo")).toBe("");
+    expect(termOscTitleLabel("PowerShell 7.4.1", "C:\\Users\\Alice\\repo")).toBe("");
+    expect(termOscTitleLabel("MINGW64:/c/Users/Alice/repo", "C:\\Users\\Alice\\repo")).toBe("");
+    expect(termOscTitleLabel("C:/Users/Alice/repo", "C:\\Users\\Alice\\repo")).toBe("");
+  });
+
+  it("handles Windows drive roots, UNC shares, and mixed-case tilde paths cleanly", () => {
+    expect(parentPath("C:\\repo")).toBe("C:\\");
+    expect(parentPath("C:\\")).toBe("");
+    expect(parentPath("\\\\server\\share")).toBe("");
+    expect(parentPath("\\\\server\\share\\repo")).toBe("\\\\server\\share");
+    expect(tildePath("c:/Users/Alice/repo", "C:\\Users\\Alice")).toBe("~/repo");
+    expect(tildePath("C:\\Users\\Alice\\repo", "C:\\Users\\Alice")).toBe("~\\repo");
   });
 
   it("promotes meaningful OSC titles for unnamed bare shells while preserving explicit titles and bare fallback", () => {

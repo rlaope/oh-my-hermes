@@ -451,12 +451,13 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
   const ids = g ? groupSessions(g) : [];
   const splitRef = useRef<HTMLDivElement>(null);
   const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
+  const prevRootRectRef = useRef<DOMRect | null>(null);
   const releaseRef = useRef<(() => void) | null>(null);
   const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevFocusRef = useRef<string>(main.id);
   const [pulseId, setPulseId] = useState<string | null>(null);
-  // the other panes are on the page too: what their rows carried (they rang, they finished) is seen
-  const unseen = ids.filter((id) => id !== main.id && ss.unseen[id]).join(",");
+  // the other panes are on the page too (when not zoomed): what their rows carried (they rang, they finished) is seen
+  const unseen = g?.zoom ? "" : ids.filter((id) => id !== main.id && ss.unseen[id]).join(",");
   useEffect(() => {
     if (unseen && document.hasFocus()) for (const id of unseen.split(",")) getSessions().seen(id);
   }, [unseen]);
@@ -503,8 +504,19 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
     const root = splitRef.current;
     if (!inSplit || !root) {
       prevRectsRef.current.clear();
+      prevRootRectRef.current = null;
       return cancelFlip;
     }
+
+    const rootRect = root.getBoundingClientRect();
+    const prevRoot = prevRootRectRef.current;
+    const rootShifted =
+      !!prevRoot &&
+      (Math.abs(prevRoot.left - rootRect.left) > 1 ||
+        Math.abs(prevRoot.top - rootRect.top) > 1 ||
+        Math.abs(prevRoot.width - rootRect.width) > 1 ||
+        Math.abs(prevRoot.height - rootRect.height) > 1);
+    prevRootRectRef.current = rootRect;
 
     const paneEls = [...root.querySelectorAll<HTMLElement>('[data-testid="split-pane"]')];
     const nextRects = new Map<string, DOMRect>();
@@ -519,7 +531,7 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
     const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const dragging = resizeHold.held();
 
-    if (reduced || dragging || prevRects.size === 0) {
+    if (reduced || dragging || rootShifted || prevRects.size === 0) {
       prevRectsRef.current = nextRects;
       return cancelFlip;
     }
@@ -621,9 +633,14 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
     >
       <LayoutNode l={g.layout} path="" focus={main.id} zoom={!!g.zoom} list={ss.list} pulseId={pulseId} pane={pane} />
       {g.zoom && (
-        <div className="ss-split-zoomed" data-testid="split-zoomed">
+        <button
+          type="button"
+          className="ss-split-zoomed"
+          data-testid="split-zoomed"
+          onClick={() => setSplit({ groups: zoomIn(getSplit().groups, main.id) })}
+        >
           {t("split.zoomed", { n: ids.length })}
-        </div>
+        </button>
       )}
     </div>
   );

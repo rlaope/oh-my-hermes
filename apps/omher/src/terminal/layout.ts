@@ -225,7 +225,8 @@ export function parseLayout(v: unknown, depth = 0): Layout | null {
 
 type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: string) => boolean };
 
-const isKey = (e: KeyLike, letter: string) => e.code === `Key${letter.toUpperCase()}` || e.key.toLowerCase() === letter;
+const isKey = (e: KeyLike, letter: string) =>
+  e.key.toLowerCase() === letter || (!/^[a-z]$/i.test(e.key) && e.code === `Key${letter.toUpperCase()}`);
 const ARROWS: Record<string, FocusDir> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 const VIM_DIRS: readonly [string, FocusDir][] = [
   ["h", "left"],
@@ -281,7 +282,10 @@ export function paneKey(e: KeyLike, mac: boolean, opts?: { vimKeys?: boolean }):
   if (e.metaKey) return null;
   const altGr = !!e.getModifierState?.("AltGraph");
   if (dir && e.ctrlKey && e.altKey) return { kind: e.shiftKey ? "move" : "focus", dir };
-  if (vdir && e.ctrlKey && e.altKey && !altGr) return { kind: e.shiftKey ? "move" : "focus", dir: vdir };
+  const altGrVimChar = e.key.length === 1 && !/^[hjkl]$/i.test(e.key) && /^[\x21-\x7e\u00a0-\u024f\u20ac]$/.test(e.key);
+  if (vdir && e.ctrlKey && e.altKey && !altGr && !altGrVimChar) {
+    return { kind: e.shiftKey ? "move" : "focus", dir: vdir };
+  }
   // AltGr reads as Ctrl+Alt: AltGr+= types } on French AZERTY (~ Swiss, | Danish), so only a key that still says = or
   // + evens the panes out, and never with AltGr held
   if (e.ctrlKey && e.altKey && !e.shiftKey && isEqual(e) && (e.key === "=" || e.key === "+") && !altGr) return { kind: "equalize" };

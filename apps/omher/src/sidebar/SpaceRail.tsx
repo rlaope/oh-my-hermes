@@ -8,6 +8,7 @@ import { folderName, isTerminalRec, type SessionRec } from "../sessions/agents";
 import { isRemote } from "../sessions/rterm";
 import {
   addedFolders,
+  firstGrapheme,
   folderGroups,
   getFolderPrefs,
   groupSpaces,
@@ -165,7 +166,7 @@ function SpaceRailItem({
       onClick={() => jumpToSpace(index)}
     >
       <span className="sr-badge" data-tone={badge.tone} aria-hidden="true">
-        {badge.initials.slice(0, 1)}
+        {firstGrapheme(badge.initials)}
       </span>
       <span className="sr-num" aria-hidden="true">
         {index + 1}

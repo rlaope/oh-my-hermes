@@ -18,7 +18,9 @@
   max-height: min(68vh, 520px);
   display: flex;
   flex-direction: column;
+  background: var(--pop);
   background: color-mix(in srgb, var(--pop) 96%, var(--bg));
+  border: 1px solid var(--line-strong);
   border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
   border-radius: 12px;
   box-shadow:
@@ -146,6 +148,7 @@
 }
 
 .goto-row.active {
+  background: var(--raise2);
   background: color-mix(in srgb, var(--accent) 10%, var(--raise2));
   box-shadow: inset 2.5px 0 0 var(--accent);
   color: var(--ink);

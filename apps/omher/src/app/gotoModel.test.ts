@@ -59,6 +59,13 @@ describe("buildGotoItems", () => {
     expect(grouped[2].items[0].badge?.initials).toBe("OH");
     expect(grouped[2].items[1].shortcut).toBe("⌘⌥2");
 
+    // Agents section lists bots + AI agent sessions only (bare shells stay in Spaces / Recent / Needs)
+    expect(grouped[3].items.map((i) => i.id)).toEqual([
+      "agent:bot:kami",
+      "agent:bot:atlas",
+      "agent:session:s1",
+    ]);
+
     // Actions carry all 7 expected actions
     expect(grouped[4].items.map((i) => i.target)).toEqual([
       { kind: "action", action: "auto-split" },
@@ -87,7 +94,23 @@ describe("filterGotoItems", () => {
     const items = buildGotoItems(sampleInput());
     const hits = filterGotoItems(items, "프로젝트");
     expect(hits.some((i) => i.section === "spaces" && i.target.kind === "space" && i.target.index === 1)).toBe(true);
-    expect(hits.some((i) => i.section === "agents" && i.id === "agent:session:s2")).toBe(true);
+    expect(hits.some((i) => i.section === "needs" && i.id === "needs:session:s2")).toBe(true);
+    // Bare shell session stays out of the Agents section
+    expect(hits.some((i) => i.section === "agents" && i.id === "agent:session:s2")).toBe(false);
+  });
+
+  it("includes shell sessions running a foreground AI agent (isAgent: true) under Agents", () => {
+    const items = buildGotoItems(
+      sampleInput({
+        sessions: [
+          { id: "s1", title: "Claude Code", cwd: "/work/oh-my-hermes", agent: "shell", isAgent: true, status: "running" },
+          { id: "s2", title: "Terminal", cwd: "/work/oh-my-hermes", agent: "shell", isAgent: false, status: "running" },
+        ],
+      }),
+    );
+    const agentIds = items.filter((i) => i.section === "agents").map((i) => i.id);
+    expect(agentIds).toContain("agent:session:s1");
+    expect(agentIds).not.toContain("agent:session:s2");
   });
 
   it("supports case-insensitive multi-token queries across title, subtitle and keywords", () => {

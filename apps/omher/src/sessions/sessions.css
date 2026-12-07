@@ -687,7 +687,7 @@ body.side-resizing * {
   position: relative;
 }
 .ss-split-side > .term-wrap,
-.ss-split-side > .term-wrap,
+.ss-split-side > .ss-ended,
 .ss-split-side > .ss-idle {
   transition: opacity 0.12s ease;
 }
@@ -740,8 +740,12 @@ body.side-resizing * {
   color: var(--muted);
   background: var(--panel, var(--bg));
   border: 1px solid var(--line-soft);
-  pointer-events: none;
+  cursor: pointer;
   z-index: 2;
+}
+.ss-split-zoomed:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
 }
 .ss-split-tools {
   position: absolute;

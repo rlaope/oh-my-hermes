@@ -6,11 +6,13 @@ import "./gotoPicker.css";
 import { t, type Key } from "../i18n";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { getSessions, useSessions } from "../sessions/sessions";
-import { isTerminalRec, termDisplayTitle, termFallbackName, tildePath } from "../sessions/agents";
+import { isTerminalRec, termDisplayTitle, termFallbackName, termMarkAgent, tildePath } from "../sessions/agents";
 import { isRemote } from "../sessions/rterm";
 import { pickTitle } from "../sessions/titles";
 import { flowingShown, termActs } from "../sessions/termActivity";
-import { termAskKey, termAsks } from "../sessions/termAsks";
+import { termAskKey, useTermAsks } from "../sessions/termAsks";
+import { usePendingRequests } from "../sessions/termShare";
+import { agentStateOf, needsYou, useAgentStatesVersion } from "../sessions/agentState";
 import { blockedKey, blockedNow } from "../items/blocked";
 import { addedFolders, folderGroups, groupSpaces, orderFolders, revealFolder, useFolderPrefs, withAdded } from "../sessions/folders";
 import { equalizeIn, getSplit, groupOf, setSplit, useSplit } from "../sessions/splitState";
@@ -143,6 +145,9 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
   const folderPrefs = useFolderPrefs();
   const split = useSplit();
   const panel = useTermPanel();
+  const tAsks = useTermAsks();
+  const pendingReqs = usePendingRequests();
+  const agentVer = useAgentStatesVersion();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,7 +161,12 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
     const bots = selectSidebarBots(s);
     const botNames = new Map(bots.map((b) => [b.name, b.display_name || b.name]));
     const termRows = ss.list.filter((r) => isTerminalRec(ss.agents, r) && !isRemote(r));
-    const askSet = new Set(termAsks().map((a) => a.session));
+    const askSet = new Set(tAsks.map((a) => a.session));
+    const pendingSet = new Set(pendingReqs.map((p) => p.sessionId));
+    const sessionNeeds = (rec: (typeof ss.list)[number]) =>
+      askSet.has(rec.id) ||
+      pendingSet.has(rec.id) ||
+      ((rec.status === "running" || rec.status === "starting") && needsYou(agentStateOf(rec.id)));
 
     const asks = [
       ...selectAsks(s).map((a) => ({
@@ -165,7 +175,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
         title: botNames.get(a.bot) ?? a.bot,
         ts: a.ts,
       })),
-      ...termAsks().map((a) => {
+      ...tAsks.map((a) => {
         const rec = ss.list.find((r) => r.id === a.session);
         const name = rec ? pickTitle(rec, termFallbackName(rec, ss.agents)).title : a.session;
         return {
@@ -195,7 +205,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
         displayCwd: tildePath(sp.cwd, ss.home),
         count: rows.length,
         index,
-        needs: rows.some((r) => askSet.has(r.id)),
+        needs: rows.some(sessionNeeds),
         busy: rows.some((r) => flowingShown(termActs.get(r.id), now)),
       };
     });
@@ -215,9 +225,10 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
         cwd: rec.cwd,
         displayCwd: tildePath(rec.cwd, ss.home),
         agent: rec.agent,
+        isAgent: termMarkAgent(rec) !== null,
         status: rec.status,
         busy: flowingShown(act, now),
-        needs: askSet.has(rec.id),
+        needs: sessionNeeds(rec),
       };
     });
 
@@ -248,7 +259,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
       canSplit,
       canEqualize,
     });
-  }, [s, ss, mru, folderPrefs, split.groups, panel.open, panel.active, panel.tabs]);
+  }, [s, ss, mru, folderPrefs, split.groups, panel.open, panel.active, panel.tabs, tAsks, pendingReqs, agentVer]);
 
   const filtered = useMemo(() => filterGotoItems(allItems, query), [allItems, query]);
   const grouped = useMemo(() => groupGotoItems(filtered), [filtered]);
@@ -282,11 +293,16 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
       onClose(true);
       return;
     }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (filtered.length) setActive((i) => (i + (e.shiftKey ? -1 : 1) + filtered.length) % filtered.length);
+      return;
+    }
     if (!filtered.length) return;
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "n" || e.key === "j"))) {
       e.preventDefault();
       setActive((i) => (i + 1) % filtered.length);
-    } else if (e.key === "ArrowUp") {
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "p" || e.key === "k"))) {
       e.preventDefault();
       setActive((i) => (i - 1 + filtered.length) % filtered.length);
     } else if (e.key === "Home") {
@@ -340,7 +356,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
             aria-controls="goto-listbox"
             data-testid="goto-input"
           />
-          <kbd className="goto-esc" aria-hidden="true">⎋</kbd>
+          <kbd className="goto-esc" aria-hidden="true">{isMac() ? "⎋" : "Esc"}</kbd>
         </div>
         <div ref={listRef} id="goto-listbox" className="goto-list" role="listbox" aria-label={t("goto.title")} data-testid="goto-list">
           {grouped.length === 0 ? (

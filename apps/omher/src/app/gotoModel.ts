@@ -1,6 +1,7 @@
 // Pure view-model for the Goto quick switcher (⌘P / Ctrl+Shift+P): zero DOM dependencies so it can be unit-tested
 // directly. Ranks items across 5 sections: needs -> recent -> spaces -> agents -> actions.
 import { matchesSearch, searchKey } from "../lib/textMatch";
+import { folderName } from "../sessions/agents";
 import { spaceBadge } from "../sessions/folders";
 import type { MruEntry } from "./mru";
 
@@ -58,6 +59,8 @@ export interface GotoSessionInput {
   cwd: string;
   displayCwd?: string;
   agent: string;
+  /** True when the session runs an AI agent CLI (directly or in the foreground); defaults to `agent !== "shell"`. */
+  isAgent?: boolean;
   status: "starting" | "running" | "exited" | "failed" | "ended" | "paused" | "draft";
   busy?: boolean;
   needs?: boolean;
@@ -95,13 +98,6 @@ export interface GotoBuildInput {
 }
 
 const MAX_RECENT = 6;
-
-const folderLeaf = (cwd: string): string => {
-  const clean = cwd.replace(/[\\/]+$/, "");
-  if (!clean) return cwd;
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-};
 
 /** Build the ranked Goto switcher item list in section order: needs -> recent -> spaces -> agents -> actions. */
 export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
@@ -178,7 +174,7 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
     out.push({
       id: `space:${sp.index}:${sp.cwd}`,
       section: "spaces",
-      title: folderLeaf(sp.displayCwd ?? sp.cwd),
+      title: folderName(sp.displayCwd ?? sp.cwd),
       subtitle: sp.displayCwd ?? sp.cwd,
       keywords: [sp.cwd, String(sp.index + 1)],
       shortcut,
@@ -188,7 +184,7 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
     });
   }
 
-  // 4. Agents: bots + CLI terminal sessions with status
+  // 4. Agents: bots + AI agent CLI sessions (bare shells stay in Spaces and Recent)
   for (const bot of input.bots) {
     out.push({
       id: `agent:bot:${bot.name}`,
@@ -201,6 +197,8 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
     });
   }
   for (const ses of input.sessions) {
+    const isAgent = ses.isAgent ?? ses.agent !== "shell";
+    if (!isAgent) continue;
     out.push({
       id: `agent:session:${ses.id}`,
       section: "agents",
