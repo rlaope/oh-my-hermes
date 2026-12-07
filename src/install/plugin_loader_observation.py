@@ -17,7 +17,12 @@ _OBSERVATION_PREFIX = "OMH_PLUGIN_LOADER_OBSERVATION="
 _PROBE_SCRIPT = r"""
 import json
 
-from hermes_cli.plugins import PluginManager, VALID_HOOKS
+from hermes_cli.plugins import PluginManager
+
+try:
+    from hermes_cli.plugins import VALID_HOOKS
+except ImportError:
+    VALID_HOOKS = None
 
 try:
     from hermes_cli.version_info import get_version_info

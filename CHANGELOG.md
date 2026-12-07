@@ -10,6 +10,8 @@ All notable changes will be documented here.
   retain their fail-open behavior but record only the exception class at debug level, never raw errors, prompts,
   payloads or profile paths. The broad-exception inventory classifies the native plugin guards with these failure
   signals; positive, negative and privacy regressions cover the public skill hook and native helper boundaries.
+  The real-loader probe again observes Hermes hosts whose `hermes_cli.plugins` predates `VALID_HOOKS`, instead
+  of reporting every such host as a failed probe.
 
 - **omher: sidebar lists no longer leave a blank strip above their scroll cue.** Whole-row clipping now counts the
   gap after the last visible card too; when that would leave too much empty space, the next row shows under the
