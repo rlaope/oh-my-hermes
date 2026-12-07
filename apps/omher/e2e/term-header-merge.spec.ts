@@ -54,6 +54,11 @@ async function sidePoint(page: Page, host: Locator, side: Side) {
 
 /** Press on the header and move onto `side` of `host` (the button not let go). */
 async function pressHeaderOnto(page: Page, host: Locator, side: Side) {
+  // A preceding drop can still be in its 160ms FLIP. Aim at the final pane,
+  // not the previous frame's rectangle (which may now belong to its neighbour).
+  await expect.poll(() => page.getByTestId("split-pane").evaluateAll((els) =>
+    els.every((el) => getComputedStyle(el).transform === "none"),
+  )).toBe(true);
   const from = await headerPoint(page);
   const to = await sidePoint(page, host, side);
   await page.mouse.move(from.x, from.y);
