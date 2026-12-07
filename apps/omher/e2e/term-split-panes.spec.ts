@@ -61,6 +61,11 @@ async function splitNew(page: Page, from: string, key: string): Promise<string> 
   const id = (await page.locator('[data-testid="split-pane"][data-focused="true"]').getAttribute("data-session"))!;
   expect(id).not.toBe(from);
   await expect(term(page, id).locator(".xterm-rows")).toContainText("(mock)");
+  // Pane count and terminal output are ready before the 160ms FLIP finishes. Geometry assertions must read the
+  // settled rectangles, not an intermediate translate/scale from separate animation frames.
+  await expect.poll(() => page.getByTestId("split-pane").evaluateAll((els) =>
+    els.every((el) => getComputedStyle(el).transform === "none"),
+  )).toBe(true);
   return id;
 }
 
