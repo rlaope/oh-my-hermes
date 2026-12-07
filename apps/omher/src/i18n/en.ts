@@ -3437,4 +3437,10 @@ export const en = {
   "desk.title": "Bot Desktop",
   "desk.running": "Running ({geo})",
   "desk.refresh": "Preview",
+  "pn.tools": "Tools",
+  "ctx.cacheWarm": "Cache {tier} · {ttl}",
+  "sa.tools": "{n} tools",
+  "sa.notFound": "Subagent already finished",
+  "rooms.needMembers": "Pick 2–6 local bots",
+  "goto.actOpenRooms": "Open Multi-Bot Rooms",
 };

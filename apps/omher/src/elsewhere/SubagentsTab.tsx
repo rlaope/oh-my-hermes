@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
+import { bridgeErrorText } from "../lib/bridge";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
 
 type SubagentRow = OpMap["subagents.list"]["result"]["subagents"][number];
 
-/** Right-panel Subagents tab: live list, bounded tail viewer, steer input, and interrupt (rule 86). */
+/** Right-panel Subagents inspector: live list, bounded tail viewer, steer input, and interrupt (rule 86). */
 export function SubagentsTab({ bot }: { bot: Bot }) {
   const s = useStore();
   const session = s.ui.thread ?? undefined;
@@ -19,26 +20,48 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
   const [steerDraft, setSteerDraft] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await getStore().actions.subagentsList(bot.name, session);
-      setItems(res.subagents);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setItems([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [bot.name, session]);
+  const load = useCallback(
+    async (silent = false, cancelled?: () => boolean) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const res = await getStore().actions.subagentsList(bot.name, session);
+        if (cancelled?.()) return;
+        setItems(res.subagents);
+      } catch (e) {
+        if (cancelled?.()) return;
+        setError(bridgeErrorText(e));
+        setItems([]);
+      } finally {
+        if (!silent && !cancelled?.()) setLoading(false);
+      }
+    },
+    [bot.name, session],
+  );
 
   useEffect(() => {
+    let dead = false;
     setOpenTailId(null);
     setTailText("");
     setNotice(null);
-    void load();
+    void load(false, () => dead);
+    return () => {
+      dead = true;
+    };
   }, [load]);
+
+  const hasActive = items.some((sa) => sa.status === "running" || sa.status === "working");
+  useEffect(() => {
+    if (!hasActive) return;
+    let dead = false;
+    const timer = window.setInterval(() => {
+      void load(true, () => dead);
+    }, 3000);
+    return () => {
+      dead = true;
+      window.clearInterval(timer);
+    };
+  }, [hasActive, load]);
 
   const toggleTail = async (id: string) => {
     if (openTailId === id) {
@@ -52,7 +75,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
       const res = await getStore().actions.subagentsTail(bot.name, id, session);
       setTailText(res.available && res.text ? res.text : t("sa.tailEmpty"));
     } catch (e) {
-      setTailText(e instanceof Error ? e.message : String(e));
+      setTailText(bridgeErrorText(e));
     } finally {
       setTailLoading(false);
     }
@@ -63,27 +86,31 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
     if (!text) return;
     setNotice(null);
     try {
-      await getStore().actions.subagentsSteer(bot.name, id, text, session);
-      setSteerDraft((d) => ({ ...d, [id]: "" }));
-      setNotice(t("sa.steered"));
+      const res = await getStore().actions.subagentsSteer(bot.name, id, text, session);
+      if (res.status === "queued") {
+        setSteerDraft((d) => ({ ...d, [id]: "" }));
+        setNotice(t("sa.steered"));
+      } else {
+        setNotice(res.status || t("sa.notFound"));
+      }
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(bridgeErrorText(e));
     }
   };
 
   const stop = async (id: string) => {
     setNotice(null);
     try {
-      await getStore().actions.subagentsInterrupt(bot.name, id, session);
-      setNotice(t("sa.stopped"));
-      await load();
+      const res = await getStore().actions.subagentsInterrupt(bot.name, id, session);
+      setNotice(res.found ? t("sa.stopped") : t("sa.notFound"));
+      await load(true);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(bridgeErrorText(e));
     }
   };
 
   return (
-    <div className="pn-body" data-testid="subagents-tab">
+    <div className="pn-tool-body" data-testid="subagents-tab">
       <div className="pn-head-row">
         <span className="pn-h">{t("sa.title")}</span>
         <button type="button" className="pn-btn" onClick={() => void load()} disabled={loading} data-testid="subagents-refresh">
@@ -108,11 +135,11 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
             <li key={sa.subagent_id} className="pn-card" data-testid={`subagent-${sa.subagent_id}`}>
               <div className="pn-card-top">
                 <span className="pn-badge">{sa.status}</span>
-                {sa.role && <span className="pn-sub">{sa.role}</span>}
+                {sa.tool_count > 0 && <span className="pn-sub">{t("sa.tools", { n: sa.tool_count })}</span>}
                 {sa.model && <span className="pn-sub">{sa.model}</span>}
               </div>
               <div className="pn-card-title">{sa.goal || sa.subagent_id}</div>
-              {sa.tool && <div className="pn-sub">{sa.tool}</div>}
+              {sa.last_tool && <div className="pn-sub">{sa.last_tool}</div>}
               <div className="pn-actions">
                 <button type="button" className="pn-btn" onClick={() => void toggleTail(sa.subagent_id)}>
                   {openTailId === sa.subagent_id ? t("sa.hideTail") : t("sa.tail")}
@@ -131,9 +158,10 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
                   type="text"
                   className="pn-input"
                   value={steerDraft[sa.subagent_id] ?? ""}
+                  disabled={!sa.accepting_steer}
                   onChange={(e) => setSteerDraft((d) => ({ ...d, [sa.subagent_id]: e.target.value }))}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void steer(sa.subagent_id);
+                    if (e.key === "Enter" && sa.accepting_steer) void steer(sa.subagent_id);
                   }}
                   placeholder={t("sa.steerPh")}
                   data-testid={`subagent-steer-input-${sa.subagent_id}`}
@@ -142,7 +170,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
                   type="button"
                   className="pn-btn"
                   onClick={() => void steer(sa.subagent_id)}
-                  disabled={!(steerDraft[sa.subagent_id] || "").trim()}
+                  disabled={!sa.accepting_steer || !(steerDraft[sa.subagent_id] || "").trim()}
                   data-testid={`subagent-steer-btn-${sa.subagent_id}`}
                 >
                   {t("sa.steer")}

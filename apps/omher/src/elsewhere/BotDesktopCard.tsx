@@ -10,42 +10,57 @@ export function BotDesktopCard({ bot }: { bot: Bot }) {
   const [status, setStatus] = useState<DisplayStatus | null>(null);
   const [thumb, setThumb] = useState<string>("");
 
-  const load = useCallback(async () => {
-    if (bot.status !== "online") return;
-    try {
-      const st = await getStore().actions.displayStatus(bot.name);
-      setStatus(st);
-    } catch {
-      setStatus(null);
-    }
-  }, [bot.name, bot.status]);
+  const loadThumb = useCallback(
+    async (cancelled?: () => boolean) => {
+      try {
+        const res = await getStore().actions.displayThumbnail(bot.name);
+        if (!cancelled?.() && !res.suppressed && res.data_url) setThumb(res.data_url);
+      } catch {
+        /* ignore */
+      }
+    },
+    [bot.name],
+  );
 
   useEffect(() => {
+    let dead = false;
     setStatus(null);
     setThumb("");
-    void load();
-  }, [load]);
+    if (bot.status !== "online") return () => {
+      dead = true;
+    };
+    void (async () => {
+      try {
+        const st = await getStore().actions.displayStatus(bot.name);
+        if (dead) return;
+        setStatus(st);
+        if (st.supported && st.running) void loadThumb(() => dead);
+      } catch {
+        if (!dead) setStatus(null);
+      }
+    })();
+    return () => {
+      dead = true;
+    };
+  }, [bot.name, bot.status, loadThumb]);
 
-  const loadThumb = async () => {
-    try {
-      const res = await getStore().actions.displayThumbnail(bot.name);
-      if (!res.suppressed && res.data_url) setThumb(res.data_url);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  if (!status || !status.supported || !status.running) return null;
+  if (!status) return null;
 
   return (
     <div className="pn-card" style={{ marginTop: 10 }} data-testid="bot-desktop-card">
       <div className="pn-head-row">
         <span className="pn-h">{t("desk.title")}</span>
-        <button type="button" className="pn-btn" onClick={() => void loadThumb()}>
-          {t("desk.refresh")}
-        </button>
+        {status.supported && status.running && (
+          <button type="button" className="pn-btn" onClick={() => void loadThumb()}>
+            {t("desk.refresh")}
+          </button>
+        )}
       </div>
-      <div className="pn-sub">{t("desk.running", { geo: status.geometry || status.display || "active" })}</div>
+      <div className="pn-sub">
+        {status.supported && status.running
+          ? t("desk.running", { geo: status.geometry || status.display || "active" })
+          : status.blocker || t("space.inboxIdle")}
+      </div>
       {thumb && (
         <img
           src={thumb}

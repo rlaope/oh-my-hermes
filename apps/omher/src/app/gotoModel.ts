@@ -16,7 +16,8 @@ export type GotoActionId =
   | "toggle-rail"
   | "mode-spaces"
   | "mode-agents"
-  | "mode-classic";
+  | "mode-classic"
+  | "open-rooms";
 
 export type GotoTarget =
   | { kind: "ask"; bot: string; askId: string }
@@ -83,6 +84,7 @@ export interface GotoActionLabels {
   modeSpaces: string;
   modeAgents: string;
   modeClassic: string;
+  openRooms?: string;
 }
 
 export interface GotoBuildInput {
@@ -270,6 +272,15 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
       target: { kind: "action", action: "mode-classic" },
     },
   );
+  if (L.openRooms) {
+    out.push({
+      id: "action:open-rooms",
+      section: "actions",
+      title: L.openRooms,
+      keywords: ["rooms", "group", "multi-bot", "discussion"],
+      target: { kind: "action", action: "open-rooms" },
+    });
+  }
 
   return out;
 }

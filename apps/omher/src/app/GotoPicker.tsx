@@ -135,6 +135,9 @@ function runGotoItem(item: GotoItem): boolean {
     case "mode-classic":
       void writeLayout({ ...cfg, sidebar: { ...cfg.sidebar, mode: "classic", hidden: false } });
       return true;
+    case "open-rooms":
+      store.actions.openRooms();
+      return false;
   }
 }
 
@@ -254,6 +257,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
         modeSpaces: t("goto.actModeSpaces"),
         modeAgents: t("goto.actModeAgents"),
         modeClassic: t("goto.actModeClassic"),
+        openRooms: t("goto.actOpenRooms"),
       },
       mac: isMac(),
       canSplit,

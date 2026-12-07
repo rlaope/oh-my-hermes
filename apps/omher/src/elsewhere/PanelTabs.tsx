@@ -20,7 +20,7 @@ import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffSta
 import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
 import "./panel.css";
 
-export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "rollback" | "subagents" | "runs" | "needs" | "her";
+export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
 
 const TAB_KEY: Record<PanelTab, Key> = {
   details: "pn.details",
@@ -28,8 +28,6 @@ const TAB_KEY: Record<PanelTab, Key> = {
   schedule: "pn.schedule",
   worktrees: "pn.worktrees",
   diff: "pn.diff",
-  rollback: "pn.rollback",
-  subagents: "pn.subagents",
   runs: "plans.tab",
   needs: "nd.tab",
   her: "her.name",
@@ -73,21 +71,6 @@ export const TAB_ICON: Record<PanelTab, ReactElement> = {
   diff: (
     <svg viewBox="0 0 24 24" {...I}>
       <path d="M8 3v8M4 7h8M4 18h8M15 6h6M15 18h6M15 12h6" />
-    </svg>
-  ),
-  rollback: (
-    <svg viewBox="0 0 24 24" {...I}>
-      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-      <path d="M3 3v5h5" />
-      <path d="M12 7v5l3 2" />
-    </svg>
-  ),
-  subagents: (
-    <svg viewBox="0 0 24 24" {...I}>
-      <circle cx="12" cy="5" r="2.5" />
-      <circle cx="6" cy="18" r="2.5" />
-      <circle cx="18" cy="18" r="2.5" />
-      <path d="M12 7.5v4M12 11.5 6 15.5M12 11.5l6 4" />
     </svg>
   ),
   // three nodes with edges: one on the left feeding two on the right

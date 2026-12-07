@@ -3433,4 +3433,10 @@ export const ja: Record<Key, string> = {
   "desk.title": "ボットデスクトップ",
   "desk.running": "稼働中 ({geo})",
   "desk.refresh": "プレビュー",
+  "pn.tools": "ツール",
+  "ctx.cacheWarm": "キャッシュ {tier} · {ttl}",
+  "sa.tools": "{n} ツール",
+  "sa.notFound": "サブエージェントは既に終了しました",
+  "rooms.needMembers": "ローカルボットを2〜6体選んでください",
+  "goto.actOpenRooms": "マルチボットルームを開く",
 };

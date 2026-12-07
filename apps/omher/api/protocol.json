@@ -225,6 +225,34 @@
         }
       }
     },
+    "btw.answer": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "error": {
+          "optional": false,
+          "type": "string"
+        },
+        "question": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "task_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
     "chat.lost": {
       "fields": {
         "bot": {
@@ -1267,19 +1295,6 @@
       },
       "result": "{ job: string }"
     },
-    "automations.run_now": {
-      "params": {
-        "bot": {
-          "optional": false,
-          "type": "string"
-        },
-        "job": {
-          "optional": false,
-          "type": "string"
-        }
-      },
-      "result": "{ job: string }"
-    },
     "bots.avatar": {
       "params": {
         "bot": {
@@ -1496,15 +1511,19 @@
           "optional": false,
           "type": "string"
         },
-        "count": {
-          "optional": true,
-          "type": "number"
-        },
         "name": {
           "optional": true,
           "type": "string"
         },
         "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "through_message_id": {
+          "optional": true,
+          "type": "number"
+        },
+        "title": {
           "optional": true,
           "type": "string"
         }
@@ -1901,19 +1920,6 @@
       },
       "result": "{ places: LinkPlaces }"
     },
-    "mcp.reload": {
-      "params": {
-        "bot": {
-          "optional": false,
-          "type": "string"
-        },
-        "session": {
-          "optional": true,
-          "type": "string"
-        }
-      },
-      "result": "{ output: string }"
-    },
     "media.read": {
       "params": {
         "bot": {
@@ -2171,7 +2177,7 @@
           "type": "string"
         }
       },
-      "result": "{ enabled: boolean; checkpoints: { hash: string; label: string; ts: number | string | null; files: number }[]; undo_hint: string }"
+      "result": "{ enabled: boolean; checkpoints: { hash: string; label: string; ts: number | string | null }[]; undo_hint: string }"
     },
     "rollback.restore": {
       "params": {
@@ -2196,7 +2202,7 @@
           "type": "string"
         }
       },
-      "result": "{ success: boolean; restored_to: string; reason: string; restored_files: string[]; error: string }"
+      "result": "{ success: boolean; restored_to: string; reason: string; restored_files: string[]; history_removed: number; error: string }"
     },
     "rooms.create": {
       "params": {
@@ -2356,7 +2362,7 @@
           "type": "string"
         }
       },
-      "result": "{ model: string; context_used: number; context_max: number; context_percent: number; estimated_total: number; categories: { name: string; tokens: number; percent: number }[]; prompt_cache: { hits: number; writes: number; hit_rate: number } | null }"
+      "result": "{ model: string; context_used: number; context_max: number; context_percent: number; estimated_total: number; categories: { name: string; tokens: number; percent: number }[]; prompt_cache: { tier: string; confidence: string; warming_off: boolean; ttl_seconds: number | null; reason: string } | null }"
     },
     "skills.detail": {
       "params": {
@@ -2404,7 +2410,7 @@
           "type": "string"
         }
       },
-      "result": "{ subagents: { subagent_id: string; goal: string; status: string; model: string; role: string; tool: string }[] }"
+      "result": "{ subagents: { subagent_id: string; goal: string; status: string; model: string; last_tool: string; tool_count: number; accepting_steer: boolean }[] }"
     },
     "subagents.steer": {
       "params": {

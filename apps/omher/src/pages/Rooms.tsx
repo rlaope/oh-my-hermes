@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { OpMap } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
-import { PageHead } from "./kit";
+import { errorLine, PageHead } from "./kit";
 
 type RoomRow = OpMap["rooms.list"]["result"]["rooms"][number];
 type RoomEvent = OpMap["rooms.log"]["result"]["events"][number];
@@ -10,7 +10,11 @@ type RoomEvent = OpMap["rooms.log"]["result"]["events"][number];
 /** Hosted Multi-Bot Rooms page backed by Hermes `groups.*` RPCs (rule 87). */
 export function RoomsPage() {
   const s = useStore();
-  const hostBot = s.bots.find((b) => b.name === s.selectedBot) ?? s.bots[0] ?? null;
+  const localBots = useMemo(() => s.bots.filter((b) => !b.host), [s.bots]);
+  const hostBot = localBots.find((b) => b.name === s.selectedBot) ?? localBots[0] ?? null;
+  const hostName = hostBot?.name ?? null;
+  const hostLabel = hostBot?.display_name ?? hostBot?.name ?? "Hermes";
+
   const [rooms, setRooms] = useState<RoomRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [events, setEvents] = useState<RoomEvent[]>([]);
@@ -21,81 +25,125 @@ export function RoomsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const loadRooms = useCallback(async () => {
-    if (!hostBot) return;
-    setLoading(true);
-    setErr(null);
-    try {
-      const res = await getStore().actions.roomsList(hostBot.name);
-      setRooms(res.rooms);
-      if (!selectedId && res.rooms[0]) setSelectedId(res.rooms[0].room_id);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [hostBot, selectedId]);
+  const loadRooms = useCallback(
+    async (cancelled?: () => boolean) => {
+      if (!hostName) return;
+      setLoading(true);
+      setErr(null);
+      try {
+        const res = await getStore().actions.roomsList(hostName);
+        if (cancelled?.()) return;
+        setRooms(res.rooms);
+        setSelectedId((prev) => (prev && res.rooms.some((r) => r.room_id === prev) ? prev : (res.rooms[0]?.room_id ?? null)));
+      } catch (e) {
+        if (!cancelled?.()) setErr(errorLine(e, hostLabel));
+      } finally {
+        if (!cancelled?.()) setLoading(false);
+      }
+    },
+    [hostName, hostLabel],
+  );
 
-  const loadRoomDetail = useCallback(async () => {
-    if (!hostBot || !selectedId) return;
-    try {
-      const [st, lg] = await Promise.all([
-        getStore().actions.roomsState(hostBot.name, selectedId),
-        getStore().actions.roomsLog(hostBot.name, selectedId),
-      ]);
-      setDriverStatus(st.driver_status);
-      setEvents(lg.events);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }, [hostBot, selectedId]);
+  const loadRoomDetail = useCallback(
+    async (cancelled?: () => boolean) => {
+      if (!hostName || !selectedId) return;
+      try {
+        const [st, lg] = await Promise.all([
+          getStore().actions.roomsState(hostName, selectedId),
+          getStore().actions.roomsLog(hostName, selectedId),
+        ]);
+        if (cancelled?.()) return;
+        setDriverStatus(st.driver_status);
+        setEvents(lg.events);
+      } catch (e) {
+        if (!cancelled?.()) setErr(errorLine(e, hostLabel));
+      }
+    },
+    [hostName, hostLabel, selectedId],
+  );
 
   useEffect(() => {
-    void loadRooms();
+    let dead = false;
+    setRooms([]);
+    setSelectedId(null);
+    setEvents([]);
+    setDriverStatus("idle");
+    setErr(null);
+    void loadRooms(() => dead);
+    return () => {
+      dead = true;
+    };
   }, [loadRooms]);
 
   useEffect(() => {
-    void loadRoomDetail();
+    let dead = false;
+    setEvents([]);
+    setDriverStatus("idle");
+    void loadRoomDetail(() => dead);
+    return () => {
+      dead = true;
+    };
   }, [loadRoomDetail]);
 
+  const driverActive = driverStatus === "running" || driverStatus === "working";
+  useEffect(() => {
+    if (!hostName || !selectedId || !driverActive) return;
+    let dead = false;
+    const timer = window.setInterval(() => {
+      void loadRoomDetail(() => dead);
+    }, 2500);
+    return () => {
+      dead = true;
+      window.clearInterval(timer);
+    };
+  }, [hostName, selectedId, driverActive, loadRoomDetail]);
+
+  const canCreate = !!hostName && !!nameDraft.trim() && pickedMembers.length >= 2 && pickedMembers.length <= 6;
+
   const create = async () => {
-    if (!hostBot || !nameDraft.trim()) return;
-    const members = pickedMembers.length > 0 ? pickedMembers : [hostBot.name];
+    if (!hostName || !nameDraft.trim()) return;
+    if (pickedMembers.length < 2 || pickedMembers.length > 6) {
+      setErr(t("rooms.needMembers"));
+      return;
+    }
     setErr(null);
     try {
-      const created = await getStore().actions.roomsCreate(hostBot.name, nameDraft.trim(), members);
+      const created = await getStore().actions.roomsCreate(hostName, nameDraft.trim(), pickedMembers);
       setNameDraft("");
       setSelectedId(created.room_id);
       await loadRooms();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorLine(e, hostLabel));
     }
   };
 
   const send = async () => {
-    if (!hostBot || !selectedId || !msgDraft.trim()) return;
+    if (!hostName || !selectedId || !msgDraft.trim()) return;
     setErr(null);
     try {
-      await getStore().actions.roomsSend(hostBot.name, selectedId, msgDraft.trim());
+      const res = await getStore().actions.roomsSend(hostName, selectedId, msgDraft.trim());
       setMsgDraft("");
+      if (res.driver_started) setDriverStatus("running");
       await loadRoomDetail();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorLine(e, hostLabel));
     }
   };
 
   const stop = async () => {
-    if (!hostBot || !selectedId) return;
+    if (!hostName || !selectedId) return;
     try {
-      await getStore().actions.roomsStop(hostBot.name, selectedId);
+      await getStore().actions.roomsStop(hostName, selectedId);
       await loadRoomDetail();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorLine(e, hostLabel));
     }
   };
 
   const toggleMember = (botName: string) =>
-    setPickedMembers((prev) => (prev.includes(botName) ? prev.filter((x) => x !== botName) : [...prev, botName]));
+    setPickedMembers((prev) =>
+      prev.includes(botName) ? prev.filter((x) => x !== botName) : prev.length < 6 ? [...prev, botName] : prev,
+    );
 
   const selectedRoom = rooms.find((r) => r.room_id === selectedId) ?? null;
 
@@ -122,7 +170,7 @@ export function RoomsPage() {
               <button
                 type="button"
                 className="pn-btn"
-                disabled={!hostBot || !nameDraft.trim()}
+                disabled={!canCreate}
                 onClick={() => void create()}
                 data-testid="room-create-btn"
               >
@@ -132,20 +180,22 @@ export function RoomsPage() {
                 {t("rooms.refresh")}
               </button>
             </div>
-            {s.bots.length > 0 && (
+            {localBots.length > 0 && (
               <div className="pn-actions">
-                {s.bots.map((b) => (
+                {localBots.map((b) => (
                   <button
                     key={b.name}
                     type="button"
                     className={`pg-chip${pickedMembers.includes(b.name) ? " on" : ""}`}
                     onClick={() => toggleMember(b.name)}
+                    data-testid={`room-member-${b.name}`}
                   >
                     {b.display_name}
                   </button>
                 ))}
               </div>
             )}
+            <div className="pn-sub">{t("rooms.needMembers")}</div>
           </div>
 
           {rooms.length === 0 ? (

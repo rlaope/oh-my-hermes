@@ -9014,3 +9014,31 @@ class AgyAndApiKeyUsageBoundary(unittest.TestCase):
         self.assertIn("subscription_included", api_src)
         for banned in ("write_text", "write_bytes", "unlink", "auth.json", "http.client"):
             self.assertNotIn(banned, agy_src + api_src, banned)
+
+
+class TrackCDProtocolBoundary(unittest.TestCase):
+    """Rules 86 and 87: canonical Hermes v0.23.6 gateway ops, no cron run_now, and symlink-safe local reads."""
+
+    def test_rules_86_and_87_documented_and_enforced(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("86. Session Time-Machine", doc)
+        self.assertIn("87. Multi-Bot Rooms", doc)
+
+        src = BRIDGE.read_text(encoding="utf-8")
+        self.assertNotIn("automations.run_now", src)
+        self.assertNotIn("op_automations_run_now", src)
+        self.assertIn('elif typ == "btw.complete":', src)
+        self.assertIn('await out(\n                "btw.answer",', src)
+        self.assertIn('await self._mutate_session(conn, main, chat, "branch", payload)', src)
+        self.assertIn('await self._mutate_session(conn, main, chat, "compress", {})', src)
+        self.assertNotIn("mcp.reload", src)
+
+        audit_src = src[src.index("async def op_plugins_audit("):src.index("async def op_skills_detail(")]
+        self.assertIn("_ensure_omh_importable()", audit_src)
+        self.assertIn("_yaml_safe_load(", audit_src)
+        self.assertIn("is_symlink()", audit_src)
+
+        skills_src = src[src.index("async def op_skills_detail("):src.index("def _catalog(")]
+        self.assertIn(".usage.json", skills_src)
+        self.assertIn("followlinks=False", skills_src)
+        self.assertIn("is_symlink()", skills_src)

@@ -743,15 +743,13 @@ export interface OpMap {
   "chat.command": { params: { bot: string; text: string; session?: string }; result: Record<string, never> };
   /** Non-blocking `/btw` side-question via Hermes `prompt.btw` (rule 86). */
   "chat.btw": { params: { bot: string; text: string; session?: string }; result: { task_id: string } };
-  /** Fork a bridge-owned chat via Hermes `session.branch` (rule 86). */
+  /** Fork a bridge-owned chat via canonical Hermes `session.mutate` (`operation: "branch"`, rule 86). */
   "chat.branch": {
-    params: { bot: string; name?: string; count?: number; session?: string };
+    params: { bot: string; title?: string; name?: string; through_message_id?: number; session?: string };
     result: { session_id: string; stored_session_id: string; title: string; message_count: number };
   };
-  /** Run `/compress` on a bridge-owned chat via Hermes `slash.exec` (rule 86). */
+  /** Compact a bridge-owned chat via canonical Hermes `session.mutate` (`operation: "compress"`, rule 86). */
   "chat.compress": { params: { bot: string; session?: string }; result: { output: string } };
-  /** Run `/reload-mcp` on a bridge-owned chat via Hermes `slash.exec` (rule 86). */
-  "mcp.reload": { params: { bot: string; session?: string }; result: { output: string } };
   /** Live context & prompt-cache breakdown via Hermes `session.context_breakdown` (rule 86). */
   "session.context": {
     params: { bot: string; session?: string };
@@ -762,7 +760,13 @@ export interface OpMap {
       context_percent: number;
       estimated_total: number;
       categories: { name: string; tokens: number; percent: number }[];
-      prompt_cache: { hits: number; writes: number; hit_rate: number } | null;
+      prompt_cache: {
+        tier: string;
+        confidence: string;
+        warming_off: boolean;
+        ttl_seconds: number | null;
+        reason: string;
+      } | null;
     };
   };
   /** Shadow-git rollback checkpoints, diff & confirm-gated restore (rule 86). */
@@ -770,7 +774,7 @@ export interface OpMap {
     params: { bot: string; session?: string };
     result: {
       enabled: boolean;
-      checkpoints: { hash: string; label: string; ts: number | string | null; files: number }[];
+      checkpoints: { hash: string; label: string; ts: number | string | null }[];
       undo_hint: string;
     };
   };
@@ -780,13 +784,28 @@ export interface OpMap {
   };
   "rollback.restore": {
     params: { bot: string; hash: string; file_path?: string; all?: boolean; session?: string };
-    result: { success: boolean; restored_to: string; reason: string; restored_files: string[]; error: string };
+    result: {
+      success: boolean;
+      restored_to: string;
+      reason: string;
+      restored_files: string[];
+      history_removed: number;
+      error: string;
+    };
   };
   /** Live subagent inspector: list, bounded tail, steer & interrupt (rule 86). */
   "subagents.list": {
     params: { bot: string; session?: string };
     result: {
-      subagents: { subagent_id: string; goal: string; status: string; model: string; role: string; tool: string }[];
+      subagents: {
+        subagent_id: string;
+        goal: string;
+        status: string;
+        model: string;
+        last_tool: string;
+        tool_count: number;
+        accepting_steer: boolean;
+      }[];
     };
   };
   "subagents.tail": {
@@ -831,8 +850,6 @@ export interface OpMap {
   "automations.pause": { params: { bot: string; job: string }; result: { job: string } };
   "automations.resume": { params: { bot: string; job: string }; result: { job: string } };
   "automations.remove": { params: { bot: string; job: string }; result: { job: string } };
-  /** Trigger a cron job immediately via `cron.manage run_now` (rule 87). */
-  "automations.run_now": { params: { bot: string; job: string }; result: { job: string } };
   /** Cron Inbox list and read-state toggle via Hermes `inbox.list` / `inbox.read` (rule 87). */
   "inbox.list": {
     params: { bot: string; limit?: number };
@@ -1356,6 +1373,8 @@ export type BridgeEvent =
   | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
   /** A command's answer that came while a turn runs (`chat.command`): a note in the chat, not the turn's answer. */
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
+  /** Answer to a non-blocking `/btw` side-question (`chat.btw` -> Hermes `btw.complete`, rule 86). */
+  | (EventBase & { event: "btw.answer"; task_id: string; question: string; text: string; error: string })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */
   | (EventBase & { event: "session.title"; title: string })
   | (EventBase & {

@@ -1,37 +1,72 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bot, OpMap } from "../../lib/protocol";
-import { getStore, useStore } from "../../state/store";
+import { bridgeErrorText } from "../../lib/bridge";
+import { folderKey, getStore, useStore } from "../../state/store";
 import { t } from "../../i18n";
 
 type ContextSnap = OpMap["session.context"]["result"];
 
-/** Header session controls: live context/prompt-cache badge + popover for /btw, /compress, /reload-mcp, and branch. */
-export function SessionToolsBar({ bot, session }: { bot: Bot; session?: string }) {
+function formatTtl(seconds: number | null): string {
+  if (seconds === null || seconds <= 0) return "cold";
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.round(seconds / 60);
+  if (mins < 60) return `${mins}m`;
+  return `${Math.round(mins / 60)}h`;
+}
+
+/** Session controls: live context/prompt-cache breakdown + /btw (with live answer), /compress, /reload-mcp, and branch. */
+export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; session?: string; inline?: boolean }) {
   const s = useStore();
+  const chatKey = session ? folderKey(bot.name, session) : bot.name;
+  const btwAnswer = s.chats[chatKey]?.btw;
+  const rootRef = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<ContextSnap | null>(null);
-  const [open, setOpen] = useState(false);
-  const [btwOpen, setBtwOpen] = useState(false);
+  const [open, setOpen] = useState(inline);
+  const [btwOpen, setBtwOpen] = useState(inline);
   const [btwText, setBtwText] = useState("");
   const [busy, setBusy] = useState(false);
   const [statusLine, setStatusLine] = useState<string | null>(null);
 
-  const loadCtx = useCallback(async () => {
-    if (bot.status !== "online" || s.conn !== "open") return;
-    try {
-      const res = await getStore().actions.sessionContext(bot.name, session);
-      setCtx(res);
-    } catch {
-      /* gateway may be older than v0.23.6; keep badge hidden cleanly */
-    }
-  }, [bot.name, bot.status, s.conn, session]);
+  const loadCtx = useCallback(
+    async (cancelled?: () => boolean) => {
+      if (bot.status !== "online" || s.conn !== "open") return;
+      try {
+        const res = await getStore().actions.sessionContext(bot.name, session);
+        if (!cancelled?.()) setCtx(res);
+      } catch {
+        /* gateway may be older than v0.23.6; keep context breakdown hidden cleanly */
+      }
+    },
+    [bot.name, bot.status, s.conn, session],
+  );
 
   useEffect(() => {
+    let dead = false;
     setCtx(null);
-    setOpen(false);
-    setBtwOpen(false);
+    setOpen(inline);
+    setBtwOpen(inline);
     setStatusLine(null);
-    void loadCtx();
-  }, [loadCtx]);
+    void loadCtx(() => dead);
+    return () => {
+      dead = true;
+    };
+  }, [loadCtx, inline]);
+
+  useEffect(() => {
+    if (inline || !open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+    };
+  }, [inline, open]);
 
   const runAction = async (fn: () => Promise<string>) => {
     setBusy(true);
@@ -40,7 +75,7 @@ export function SessionToolsBar({ bot, session }: { bot: Bot; session?: string }
       setStatusLine(await fn());
       void loadCtx();
     } catch (e) {
-      setStatusLine(e instanceof Error ? e.message : String(e));
+      setStatusLine(bridgeErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -59,10 +94,121 @@ export function SessionToolsBar({ bot, session }: { bot: Bot; session?: string }
   if (bot.status !== "online") return null;
 
   const pct = ctx ? Math.round(ctx.context_percent) : null;
-  const cachePct = ctx?.prompt_cache ? Math.round(ctx.prompt_cache.hit_rate * 100) : null;
+  const cacheLabel =
+    ctx?.prompt_cache && ctx.prompt_cache.confidence !== "unknown" && !ctx.prompt_cache.warming_off
+      ? t("ctx.cacheWarm", {
+          tier: ctx.prompt_cache.tier || ctx.prompt_cache.confidence,
+          ttl: formatTtl(ctx.prompt_cache.ttl_seconds),
+        })
+      : null;
+
+  const panelBody = (
+    <>
+      <div className="sess-pop-head">
+        <span>{t("ctx.title")}</span>
+        {pct !== null && <span className="pn-badge">{t("ctx.badge", { pct })}</span>}
+        {cacheLabel && <span className="sess-cache-tag">{cacheLabel}</span>}
+      </div>
+      {ctx && ctx.context_max > 0 && (
+        <div className="sess-pop-meta">
+          {t("ctx.used", { used: ctx.context_used.toLocaleString(), max: ctx.context_max.toLocaleString() })}
+        </div>
+      )}
+      {ctx && ctx.categories.length > 0 && (
+        <div className="sess-cats">
+          {ctx.categories.slice(0, 5).map((c) => (
+            <div key={c.name} className="sess-cat-row">
+              <span>{c.name}</span>
+              <span>
+                {c.tokens.toLocaleString()} ({Math.round(c.percent)}%)
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="sess-pop-actions">
+        {!inline && (
+          <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
+            {t("ctx.btw")}
+          </button>
+        )}
+        <button
+          type="button"
+          className="pn-btn"
+          disabled={busy}
+          onClick={() =>
+            void runAction(async () => {
+              const res = await getStore().actions.chatCompress(bot.name, session);
+              return res.output || t("ctx.done");
+            })
+          }
+          data-testid="sess-compress-btn"
+        >
+          {t("ctx.compress")}
+        </button>
+        <button
+          type="button"
+          className="pn-btn"
+          disabled={busy}
+          onClick={() =>
+            void runAction(async () => {
+              const res = await getStore().actions.chatBranch(bot.name, { session });
+              return t("ctx.branched", { title: res.title || res.session_id });
+            })
+          }
+          data-testid="sess-branch-btn"
+        >
+          {t("ctx.branch")}
+        </button>
+      </div>
+      {btwOpen && (
+        <div className="sess-btw-box" data-testid="sess-btw-drawer">
+          <input
+            type="text"
+            className="pn-input"
+            value={btwText}
+            onChange={(e) => setBtwText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void sendBtw();
+            }}
+            placeholder={t("ctx.btwPh")}
+            data-testid="sess-btw-input"
+          />
+          <button
+            type="button"
+            className="pn-btn"
+            disabled={busy || !btwText.trim()}
+            onClick={() => void sendBtw()}
+            data-testid="sess-btw-send"
+          >
+            {t("ctx.btwSend")}
+          </button>
+        </div>
+      )}
+      {btwAnswer && (btwAnswer.text || btwAnswer.error) && (
+        <div className="pn-note" role="status" data-testid="sess-btw-answer">
+          {btwAnswer.question && <div className="pn-sub">{btwAnswer.question}</div>}
+          <div>{btwAnswer.error || btwAnswer.text}</div>
+        </div>
+      )}
+      {statusLine && (
+        <div className="pn-note" role="status" data-testid="sess-tools-status">
+          {statusLine}
+        </div>
+      )}
+    </>
+  );
+
+  if (inline) {
+    return (
+      <div className="pn-card" style={{ marginBottom: 10 }} data-testid="session-tools">
+        {panelBody}
+      </div>
+    );
+  }
 
   return (
-    <div className="sess-tools" data-testid="session-tools">
+    <div ref={rootRef} className="sess-tools" data-testid="session-tools">
       <button
         type="button"
         className="sess-ctx-pill"
@@ -75,103 +221,12 @@ export function SessionToolsBar({ bot, session }: { bot: Bot; session?: string }
         data-testid="session-ctx-btn"
       >
         <span>{pct !== null ? t("ctx.badge", { pct }) : t("ctx.btw")}</span>
-        {cachePct !== null && cachePct > 0 && <span className="sess-cache-tag">{t("ctx.cacheHit", { pct: cachePct })}</span>}
+        {cacheLabel && <span className="sess-cache-tag">{cacheLabel}</span>}
       </button>
 
       {open && (
         <div className="sess-popover" role="dialog" aria-label={t("ctx.title")} data-testid="session-tools-popover">
-          <div className="sess-pop-head">{t("ctx.title")}</div>
-          {ctx && ctx.context_max > 0 && (
-            <div className="sess-pop-meta">
-              {t("ctx.used", { used: ctx.context_used.toLocaleString(), max: ctx.context_max.toLocaleString() })}
-            </div>
-          )}
-          {ctx && ctx.categories.length > 0 && (
-            <div className="sess-cats">
-              {ctx.categories.slice(0, 5).map((c) => (
-                <div key={c.name} className="sess-cat-row">
-                  <span>{c.name}</span>
-                  <span>{c.tokens.toLocaleString()}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="sess-pop-actions">
-            <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
-              {t("ctx.btw")}
-            </button>
-            <button
-              type="button"
-              className="pn-btn"
-              disabled={busy}
-              onClick={() =>
-                void runAction(async () => {
-                  const res = await getStore().actions.chatCompress(bot.name, session);
-                  return res.output || t("ctx.done");
-                })
-              }
-              data-testid="sess-compress-btn"
-            >
-              {t("ctx.compress")}
-            </button>
-            <button
-              type="button"
-              className="pn-btn"
-              disabled={busy}
-              onClick={() =>
-                void runAction(async () => {
-                  const res = await getStore().actions.mcpReload(bot.name, session);
-                  return res.output || t("ctx.done");
-                })
-              }
-              data-testid="sess-reload-mcp-btn"
-            >
-              {t("ctx.reloadMcp")}
-            </button>
-            <button
-              type="button"
-              className="pn-btn"
-              disabled={busy}
-              onClick={() =>
-                void runAction(async () => {
-                  const res = await getStore().actions.chatBranch(bot.name, { session });
-                  return t("ctx.branched", { title: res.title || res.session_id });
-                })
-              }
-              data-testid="sess-branch-btn"
-            >
-              {t("ctx.branch")}
-            </button>
-          </div>
-          {btwOpen && (
-            <div className="sess-btw-box" data-testid="sess-btw-drawer">
-              <input
-                type="text"
-                className="pn-input"
-                value={btwText}
-                onChange={(e) => setBtwText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void sendBtw();
-                }}
-                placeholder={t("ctx.btwPh")}
-                data-testid="sess-btw-input"
-              />
-              <button
-                type="button"
-                className="pn-btn"
-                disabled={busy || !btwText.trim()}
-                onClick={() => void sendBtw()}
-                data-testid="sess-btw-send"
-              >
-                {t("ctx.btwSend")}
-              </button>
-            </div>
-          )}
-          {statusLine && (
-            <div className="pn-note" role="status" data-testid="sess-tools-status">
-              {statusLine}
-            </div>
-          )}
+          {panelBody}
         </div>
       )}
     </div>

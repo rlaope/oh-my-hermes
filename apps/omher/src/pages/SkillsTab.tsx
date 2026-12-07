@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
+import { bridgeErrorText } from "../lib/bridge";
 import { getStore } from "../state/store";
 import { t } from "../i18n";
 
@@ -8,25 +9,37 @@ type AuditRes = OpMap["plugins.audit"]["result"];
 
 /** Skills Management tab inside Plugins: shows per-bot skills, estimated context weight, and lock status (rule 87). */
 export function SkillsTab({ bot }: { bot: Bot | undefined }) {
+  const botName = bot?.name ?? null;
   const [skills, setSkills] = useState<SkillRow[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!bot) return;
-    setLoading(true);
-    try {
-      const res = await getStore().actions.skillsDetail(bot.name);
-      setSkills(res.skills);
-    } catch {
-      setSkills([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [bot]);
+  const load = useCallback(
+    async (cancelled?: () => boolean) => {
+      if (!botName) {
+        if (!cancelled?.()) setSkills([]);
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await getStore().actions.skillsDetail(botName);
+        if (!cancelled?.()) setSkills(res.skills);
+      } catch {
+        if (!cancelled?.()) setSkills([]);
+      } finally {
+        if (!cancelled?.()) setLoading(false);
+      }
+    },
+    [botName],
+  );
 
   useEffect(() => {
-    void load();
+    let dead = false;
+    setSkills([]);
+    void load(() => dead);
+    return () => {
+      dead = true;
+    };
   }, [load]);
 
   const q = query.trim().toLowerCase();
@@ -35,7 +48,7 @@ export function SkillsTab({ bot }: { bot: Bot | undefined }) {
     : skills;
 
   return (
-    <div className="pn-body" data-testid="skills-tab">
+    <div className="pn-tool-body" data-testid="skills-tab">
       <div className="pn-steer-row">
         <input
           type="text"
@@ -72,14 +85,23 @@ export function SkillsTab({ bot }: { bot: Bot | undefined }) {
 /** Inline OMH static risk-audit badge trigger for an installed plugin row (rule 87). */
 export function PluginRiskAuditBadge({ bot, pluginName }: { bot: string; pluginName: string }) {
   const [audit, setAudit] = useState<AuditRes | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setAudit(null);
+    setErr(null);
+    setBusy(false);
+  }, [bot, pluginName]);
 
   const run = async () => {
     setBusy(true);
+    setErr(null);
     try {
       setAudit(await getStore().actions.pluginsAudit(bot, pluginName));
-    } catch {
+    } catch (e) {
       setAudit(null);
+      setErr(bridgeErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -87,18 +109,25 @@ export function PluginRiskAuditBadge({ bot, pluginName }: { bot: string; pluginN
 
   if (!audit) {
     return (
-      <button
-        type="button"
-        className="pn-btn"
-        disabled={busy}
-        onClick={(e) => {
-          e.stopPropagation();
-          void run();
-        }}
-        data-testid={`plugin-audit-${pluginName}`}
-      >
-        {t("plug.audit")}
-      </button>
+      <span className="pn-actions">
+        <button
+          type="button"
+          className="pn-btn"
+          disabled={busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            void run();
+          }}
+          data-testid={`plugin-audit-${pluginName}`}
+        >
+          {t("plug.audit")}
+        </button>
+        {err && (
+          <span className="pn-sub" role="alert" data-testid={`plugin-audit-error-${pluginName}`}>
+            {err}
+          </span>
+        )}
+      </span>
     );
   }
 

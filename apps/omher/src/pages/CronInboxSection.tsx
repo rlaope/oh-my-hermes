@@ -7,31 +7,55 @@ type InboxItem = OpMap["inbox.list"]["result"]["items"][number];
 
 /** Cron Inbox section embedded inside Automations: lists delivered runs via `inbox.list` and marks read (rule 87). */
 export function CronInboxSection({ bot }: { bot: Bot | undefined }) {
+  const botName = bot?.name ?? null;
+  const botOnline = bot?.status === "online";
   const [items, setItems] = useState<InboxItem[]>([]);
   const [unread, setUnread] = useState(0);
   const [loaded, setLoaded] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!bot || bot.status !== "online") return;
-    try {
-      const res = await getStore().actions.inboxList(bot.name, 25);
-      setItems(res.items);
-      setUnread(res.unread_count);
-      setLoaded(true);
-    } catch {
-      /* older gateway without inbox.list: stay quietly hidden */
-      setLoaded(false);
-    }
-  }, [bot]);
+  const load = useCallback(
+    async (cancelled?: () => boolean) => {
+      if (!botName || !botOnline) {
+        if (!cancelled?.()) {
+          setItems([]);
+          setUnread(0);
+          setLoaded(false);
+        }
+        return;
+      }
+      try {
+        const res = await getStore().actions.inboxList(botName, 25);
+        if (cancelled?.()) return;
+        setItems(res.items);
+        setUnread(res.unread_count);
+        setLoaded(true);
+      } catch {
+        /* older gateway without inbox.list: stay quietly hidden */
+        if (!cancelled?.()) {
+          setItems([]);
+          setUnread(0);
+          setLoaded(false);
+        }
+      }
+    },
+    [botName, botOnline],
+  );
 
   useEffect(() => {
-    void load();
+    let dead = false;
+    setItems([]);
+    setUnread(0);
+    setLoaded(false);
+    void load(() => dead);
+    return () => {
+      dead = true;
+    };
   }, [load]);
 
   const markRead = async (sessionId: string) => {
-    if (!bot) return;
+    if (!botName) return;
     try {
-      await getStore().actions.inboxRead(bot.name, sessionId, true);
+      await getStore().actions.inboxRead(botName, sessionId, true);
       await load();
     } catch {
       /* ignore transient error */
