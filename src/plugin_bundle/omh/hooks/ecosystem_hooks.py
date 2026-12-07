@@ -1,7 +1,8 @@
 """Metadata-only Hermes v0.23.6 ecosystem lifecycle hooks for OMH.
 
-All handlers are bounded, in-memory first, never log raw prompts or secrets,
-and fail open so they never block Hermes execution.
+All handlers match Hermes v0.23.6's real hook kwarg signatures, are bounded,
+in-memory first, never log raw prompts or secrets, and fail open so they never
+block Hermes execution.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sys
 import threading
 from typing import Any
 
@@ -83,41 +85,64 @@ def _append_skill_telemetry_jsonl(record: dict[str, Any], *, omh_home: Path | No
 
 
 def _emit_kanban_event(session_id: str, payload: dict[str, Any]) -> None:
-    if not session_id:
-        return
     with _LOCK:
         ctx = _ACTIVE_CTX
-    emit = getattr(ctx, "emit_to_session", None) if ctx is not None else None
-    if not callable(emit):
-        return
-    try:
-        emit(session_id, "kanban.changed", payload)
-    except Exception:
-        return
+    if session_id:
+        emit = getattr(ctx, "emit_to_session", None) if ctx is not None else None
+        if callable(emit):
+            try:
+                emit(session_id, "kanban.changed", payload)
+                return
+            except Exception:
+                return
+    # Hermes Kanban hooks fire from dispatcher/worker contexts without a session_id;
+    # broadcast best-effort when the host has already loaded `hermes_cli.plugin_events`.
+    pe = sys.modules.get("hermes_cli.plugin_events")
+    broadcast = getattr(pe, "broadcast_plugin_event", None) if pe is not None else None
+    if callable(broadcast):
+        try:
+            broadcast("omh", "kanban.changed", payload)
+        except Exception:
+            return
 
 
 def on_skill_lifecycle(
     *,
     skill_name: str = "",
     action: str = "",
+    provenance: str = "",
     source: str = "",
+    task_id: str = "",
+    session_id: str = "",
+    use_count: int | None = None,
+    reused: bool | None = None,
+    reuse_after_patch: bool | None = None,
     omh_home: str | Path | None = None,
     **_kwargs: Any,
 ) -> dict[str, Any]:
-    """Observe Hermes skill lifecycle transitions (created/edited/patched/deleted)."""
-    record = {
+    """Observe Hermes skill lifecycle transitions (created/edited/patched/deleted/used).
+
+    Hermes v0.23.6 (`tools/skill_usage.py`) passes `provenance`, `task_id`,
+    `session_id`, `use_count`, `reused`, `reuse_after_patch`.
+    """
+    record: dict[str, Any] = {
         "skill_name": _safe_str(skill_name, limit=100),
         "action": _safe_str(action, limit=40) or "updated",
-        "source": _safe_str(source, limit=40),
+        "source": _safe_str(provenance or source, limit=40),
         "observed_at": _utc_now(),
     }
+    if isinstance(use_count, int):
+        record["use_count"] = use_count
+    if isinstance(reused, bool):
+        record["reused"] = reused
+    if isinstance(reuse_after_patch, bool):
+        record["reuse_after_patch"] = reuse_after_patch
     with _LOCK:
         _SKILL_EVENTS.append(record)
         if len(_SKILL_EVENTS) > _MAX_SKILL_EVENTS:
             del _SKILL_EVENTS[: len(_SKILL_EVENTS) - _MAX_SKILL_EVENTS]
     explicit_home = Path(omh_home) if omh_home is not None else None
-    if explicit_home is not None:
-        _append_skill_telemetry_jsonl(record, omh_home=explicit_home)
+    _append_skill_telemetry_jsonl(record, omh_home=explicit_home)
     return record
 
 
@@ -125,15 +150,23 @@ def _record_kanban_transition(
     state: str,
     *,
     task_id: str = "",
+    board: str = "",
     board_id: str = "",
+    assignee: str = "",
     worker: str = "",
+    run_id: str = "",
+    profile_name: str = "",
     session_id: str = "",
 ) -> dict[str, Any]:
     tid = _safe_str(task_id, limit=80) or "unknown"
+    resolved_board = _safe_str(board or board_id, limit=80)
+    resolved_worker = _safe_str(assignee or worker, limit=80)
     entry = {
         "task_id": tid,
-        "board_id": _safe_str(board_id, limit=80),
-        "worker": _safe_str(worker, limit=80),
+        "board_id": resolved_board,
+        "worker": resolved_worker,
+        "run_id": _safe_str(run_id, limit=80),
+        "profile": _safe_str(profile_name, limit=80),
         "state": state,
         "updated_at": _utc_now(),
     }
@@ -149,16 +182,24 @@ def _record_kanban_transition(
 def kanban_task_claimed(
     *,
     task_id: str = "",
+    board: str = "",
     board_id: str = "",
+    assignee: str = "",
     worker: str = "",
+    run_id: str = "",
+    profile_name: str = "",
     session_id: str = "",
     **_kwargs: Any,
 ) -> dict[str, Any]:
     return _record_kanban_transition(
         "claimed",
         task_id=task_id,
+        board=board,
         board_id=board_id,
+        assignee=assignee,
         worker=worker,
+        run_id=run_id,
+        profile_name=profile_name,
         session_id=session_id,
     )
 
@@ -166,16 +207,24 @@ def kanban_task_claimed(
 def kanban_task_completed(
     *,
     task_id: str = "",
+    board: str = "",
     board_id: str = "",
+    assignee: str = "",
     worker: str = "",
+    run_id: str = "",
+    profile_name: str = "",
     session_id: str = "",
     **_kwargs: Any,
 ) -> dict[str, Any]:
     return _record_kanban_transition(
         "completed",
         task_id=task_id,
+        board=board,
         board_id=board_id,
+        assignee=assignee,
         worker=worker,
+        run_id=run_id,
+        profile_name=profile_name,
         session_id=session_id,
     )
 
@@ -183,16 +232,24 @@ def kanban_task_completed(
 def kanban_task_blocked(
     *,
     task_id: str = "",
+    board: str = "",
     board_id: str = "",
+    assignee: str = "",
     worker: str = "",
+    run_id: str = "",
+    profile_name: str = "",
     session_id: str = "",
     **_kwargs: Any,
 ) -> dict[str, Any]:
     return _record_kanban_transition(
         "blocked",
         task_id=task_id,
+        board=board,
         board_id=board_id,
+        assignee=assignee,
         worker=worker,
+        run_id=run_id,
+        profile_name=profile_name,
         session_id=session_id,
     )
 

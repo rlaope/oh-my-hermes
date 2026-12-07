@@ -223,6 +223,26 @@ def _register_local_context_engine(
             return
 
 
+def _is_secondary_memory_collector(ctx: object) -> bool:
+    """True when Hermes' memory-provider collector calls `register()` AFTER the plugin loader already enabled `omh`.
+
+    Hermes imports `omh` twice under two distinct module trees: `hermes_plugins.omh`
+    (plugin loader) and `_hermes_user_memory.omh__source_<digest>` (memory collector).
+    Skipping duplicate RPC/command/idle/blueprint/context-ref registrations on the
+    secondary collector prevents last-writer-wins split-brain globals and duplicate
+    startup warnings.
+    """
+    if not callable(getattr(ctx, "_plugin_context", None)) or callable(getattr(ctx, "on_unload", None)):
+        return False
+    for manager in _context_managers(ctx):
+        plugins = getattr(manager, "_plugins", None)
+        if isinstance(plugins, dict):
+            loaded = plugins.get("omh")
+            if loaded is not None and getattr(loaded, "enabled", False):
+                return True
+    return False
+
+
 def register(ctx: _PluginContext) -> None:
     """Register the OMH thin native bridge with Hermes.
 
@@ -669,14 +689,6 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "transform_llm_output", transform_llm_output)
     _register_optional_hook(ctx, "pre_gateway_dispatch", pre_gateway_dispatch)
     from .delegation_provider import OmhDelegationProvider
-
-    # Direct `ctx.register_delegation_provider(...)` call for Hermes' provider
-    # discovery (`delegation.backend: omh`).
-    if callable(getattr(ctx, "register_delegation_provider", None)):
-        try:
-            ctx.register_delegation_provider(OmhDelegationProvider())  # type: ignore[attr-defined]
-        except (TypeError, ValueError):
-            pass
     from .hooks.ecosystem_hooks import (
         bind_ecosystem_context,
         kanban_task_blocked,
@@ -690,17 +702,29 @@ def register(ctx: _PluginContext) -> None:
     from .native_surfaces import maybe_run_warm_reviewer, register_omh_native_surfaces
     from .rpc_surface import register_omh_rpc_surface, reset_rpc_state
 
-    bind_ecosystem_context(ctx)
+    secondary_collector = _is_secondary_memory_collector(ctx)
+    # Direct `ctx.register_delegation_provider(...)` call for Hermes' provider
+    # discovery (`delegation.backend: omh`).
+    if not secondary_collector and callable(getattr(ctx, "register_delegation_provider", None)):
+        try:
+            ctx.register_delegation_provider(OmhDelegationProvider())  # type: ignore[attr-defined]
+        except (TypeError, ValueError):
+            pass
+
+    if not secondary_collector:
+        bind_ecosystem_context(ctx)
     _register_optional_hook(ctx, "on_skill_lifecycle", on_skill_lifecycle)
     _register_optional_hook(ctx, "kanban_task_claimed", kanban_task_claimed)
     _register_optional_hook(ctx, "kanban_task_completed", kanban_task_completed)
     _register_optional_hook(ctx, "kanban_task_blocked", kanban_task_blocked)
     _register_optional_hook(ctx, "on_human_input_request", on_human_input_request)
     _register_optional_hook(ctx, "post_compaction", post_compaction)
-    register_omh_rpc_surface(ctx)
-    register_omh_native_surfaces(ctx)
+    if not secondary_collector:
+        register_omh_rpc_surface(ctx)
+        register_omh_native_surfaces(ctx)
     # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
     # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
+    from . import memory_flush
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     def _omh_post_llm_call(*args: object, **kwargs: object) -> object:
@@ -709,6 +733,7 @@ def register(ctx: _PluginContext) -> None:
             ctx,
             side_question_token=kwargs.get("side_question_token"),
             hermes_home=kwargs.get("hermes_home"),
+            session_id=kwargs.get("session_id") if isinstance(kwargs.get("session_id"), str) else None,
             is_subagent=bool(kwargs.get("is_subagent", False)),
         )
         return res
@@ -746,12 +771,7 @@ def register(ctx: _PluginContext) -> None:
         def _omh_unload() -> None:
             reset_ecosystem_state()
             reset_rpc_state()
-            clear_fn = getattr(runtime_paths, "clear_host_registration", None)
-            if callable(clear_fn):
-                try:
-                    clear_fn(ctx)
-                except Exception:
-                    pass
+            memory_flush.reset_windows()
 
         try:
             on_unload(_omh_unload)

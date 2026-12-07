@@ -20,7 +20,7 @@ OMH_TIERS: tuple[str, ...] = ("fast", "balanced", "deep")
 OMH_ROLES: tuple[str, ...] = ("explore", "executor", "architect", "reviewer", "verifier")
 
 _VALID_SERVICE_TIERS = frozenset({"normal", "fast", "ultrafast"})
-_VALID_REASONING_EFFORTS = frozenset({"xhigh", "high", "medium", "low", "minimal", "none"})
+_VALID_REASONING_EFFORTS = frozenset({"ultra", "max", "xhigh", "high", "medium", "low", "minimal", "none"})
 _DEFAULT_ROUTE_KEYS = frozenset({
     "model",
     "provider",
@@ -223,12 +223,20 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
         default_route = own.get("default_route") if isinstance(own.get("default_route"), Mapping) else {}
 
         merged: dict[str, Any] = {}
-        if isinstance(default_route, Mapping):
-            merged.update(default_route)
-        if omh_tier and isinstance(tiers_map.get(omh_tier), Mapping):
-            merged.update(tiers_map[omh_tier])
-        if omh_role and isinstance(roles_map.get(omh_role), Mapping):
-            merged.update(roles_map[omh_role])
+        for layer in (
+            default_route if isinstance(default_route, Mapping) else None,
+            tiers_map.get(omh_tier) if omh_tier and isinstance(tiers_map.get(omh_tier), Mapping) else None,
+            roles_map.get(omh_role) if omh_role and isinstance(roles_map.get(omh_role), Mapping) else None,
+        ):
+            if not layer:
+                continue
+            has_profile = isinstance(layer.get("profile"), str) and bool(layer["profile"].strip())
+            has_model_keys = any(k in layer and k not in {"profile", "label"} and layer[k] is not None for k in ROUTE_KEYS)
+            if has_profile:
+                merged = {k: v for k, v in merged.items() if k == "label"}
+            elif has_model_keys:
+                merged.pop("profile", None)
+            merged.update(layer)
 
         label_parts = ["omh"]
         if omh_role:

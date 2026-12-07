@@ -3,7 +3,7 @@
 Registers read-only RPC handlers through ``ctx.register_rpc(...)`` on Hermes
 v0.23.6+ hosts:
 - ``plugin.omh.status``: plugin bundle metadata & active runtime posture summary
-- ``plugin.omh.dag_state``: active DAG/team metadata snapshot
+- ``plugin.omh.dag_state``: active DAG runs snapshot via `desktop_runs.list_runs`
 - ``plugin.omh.work_board``: live Kanban & ecosystem telemetry snapshot
 - ``plugin.omh.hooks_status``: declared vs observed hook summary
 
@@ -13,13 +13,13 @@ Also provides safe, fail-open helpers for ``ctx.emit_to_session`` and
 
 from __future__ import annotations
 
-import json
 import threading
 from typing import Any
 
+from . import desktop_runs as _desktop_runs
+from . import runtime_paths as _runtime_paths
 from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
-from .tools import dag_tool as _dag_tool
 
 _LOCK = threading.Lock()
 _REGISTERED_METHODS: list[str] = []
@@ -55,23 +55,34 @@ def post_omh_card(
     session_key: str | None = None,
     origin: dict[str, Any] | None = None,
 ) -> bool:
-    """Post a structured Hermes conversation card when ``conversation.cards`` is granted."""
+    """Post a structured Hermes conversation card when ``conversation.cards`` is granted.
+
+    Hermes `ctx.post_card(...)` returns `{"ok": True, ...}` or
+    `{"ok": False, "error": ...}` rather than raising.
+    """
     post = getattr(ctx, "post_card", None)
     if not callable(post) or not isinstance(card, dict):
         return False
     try:
-        post(card, session_key=session_key, origin=origin)
-        return True
+        res = post(card, session_key=session_key, origin=origin)
     except Exception:
         return False
+    if isinstance(res, dict):
+        return res.get("ok") is True
+    return res is None or bool(res)
 
 
-def _rpc_status(params: dict[str, Any] | None = None, *, session_id: str = "", **_kwargs: Any) -> dict[str, Any]:
+def _rpc_status(
+    params: dict[str, Any] | None = None,
+    *,
+    session_id: str | None = None,
+    **_kwargs: Any,
+) -> dict[str, Any]:
     snap = ecosystem_snapshot()
     return {
         "schema_version": "omh_plugin_rpc_status/v1",
         "plugin": "omh",
-        "session_id": session_id,
+        "session_id": str(session_id or ""),
         "tools_count": len(PROVIDED_TOOLS),
         "hooks_count": len(PROVIDED_HOOKS),
         "compaction": snap["compaction"],
@@ -79,37 +90,60 @@ def _rpc_status(params: dict[str, Any] | None = None, *, session_id: str = "", *
     }
 
 
-def _rpc_dag_state(params: dict[str, Any] | None = None, *, session_id: str = "", **_kwargs: Any) -> dict[str, Any]:
+def _rpc_dag_state(
+    params: dict[str, Any] | None = None,
+    *,
+    session_id: str | None = None,
+    **_kwargs: Any,
+) -> dict[str, Any]:
+    sid = str(session_id or "")
+    limit = 20
+    if isinstance(params, dict) and isinstance(params.get("limit"), int):
+        limit = max(1, min(params["limit"], 100))
+    runs_body: dict[str, Any] = {"runs": []}
     try:
-        raw = _dag_tool.omh_dag_handler({"action": "list"})
-        parsed = json.loads(raw) if isinstance(raw, str) else {}
+        omh_home, hermes_home = _runtime_paths.resolve_runtime_roots()
+        if omh_home is not None and hermes_home is not None:
+            listed = _desktop_runs.list_runs(omh_home, hermes_home, session=sid, limit=limit)
+            if isinstance(listed, dict):
+                runs_body = listed
     except Exception:
-        parsed = {}
+        runs_body = {"runs": []}
     return {
         "schema_version": "omh_plugin_rpc_dag_state/v1",
-        "session_id": session_id,
-        "dag": parsed if isinstance(parsed, dict) else {},
+        "session_id": sid,
+        "dag": runs_body,
     }
 
 
-def _rpc_work_board(params: dict[str, Any] | None = None, *, session_id: str = "", **_kwargs: Any) -> dict[str, Any]:
+def _rpc_work_board(
+    params: dict[str, Any] | None = None,
+    *,
+    session_id: str | None = None,
+    **_kwargs: Any,
+) -> dict[str, Any]:
     snap = ecosystem_snapshot()
     return {
         "schema_version": "omh_plugin_rpc_work_board/v1",
-        "session_id": session_id,
+        "session_id": str(session_id or ""),
         "kanban_tasks": snap["kanban_tasks"],
         "skill_events_count": snap["skill_events_count"],
         "recent_skill_events": snap["recent_skill_events"],
     }
 
 
-def _rpc_hooks_status(params: dict[str, Any] | None = None, *, session_id: str = "", **_kwargs: Any) -> dict[str, Any]:
+def _rpc_hooks_status(
+    params: dict[str, Any] | None = None,
+    *,
+    session_id: str | None = None,
+    **_kwargs: Any,
+) -> dict[str, Any]:
     snap = ecosystem_snapshot()
     with _LOCK:
         rpc_methods = list(_REGISTERED_METHODS)
     return {
         "schema_version": "omh_plugin_rpc_hooks_status/v1",
-        "session_id": session_id,
+        "session_id": str(session_id or ""),
         "declared_hooks": list(PROVIDED_HOOKS),
         "registered_rpc_methods": rpc_methods,
         "compaction": snap["compaction"],

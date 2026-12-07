@@ -255,6 +255,28 @@ def open_layers(text: str) -> tuple[int, ...]:
     return tuple(picked)
 
 
+def _resolve_profile_omh_home(hermes_home: str | Path, bundle_root: str | Path) -> Path | None:
+    """Resolve `plugins.entries.omh.settings.omh_home` from the target profile's `config.yaml`."""
+    cfg = Path(hermes_home) / "config.yaml"
+    if cfg.is_file() and not cfg.is_symlink():
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="replace")
+            match = re.search(r"^\s*omh_home\s*:\s*['\"]?([^'\"\n#]+)['\"]?", text, re.MULTILINE)
+            if match:
+                raw = match.group(1).strip()
+                if raw:
+                    return Path(raw).expanduser()
+        except OSError:
+            pass
+    load_reader(bundle_root)
+    from omh_desktop_bundle import runtime_paths
+
+    try:
+        return runtime_paths.default_omh_home()
+    except Exception:
+        return None
+
+
 def hud_payload(
     hermes_home: str | Path,
     session: str = "",
@@ -285,8 +307,9 @@ def hud_payload(
     session_ref = str(session or "").strip()
     try:
         reader = load_reader(bundle_root)
+        target_omh_home = _resolve_profile_omh_home(hermes_home, bundle_root)
         payload = reader.read_omh_hud(
-            None,
+            target_omh_home,
             hermes_home,
             graph_preference="auto",
             tui_session_ref=session_ref,
@@ -339,11 +362,15 @@ def run_limit(text: str) -> int:
     return min(MAX_RUN_LIMIT, max(1, int(part)))
 
 
-def _omh_home(bundle_root: str | Path) -> tuple[Any, Path]:
-    """The bundle's ``desktop_runs`` and the OMH home the reader resolves for this gateway's Hermes home."""
+def _omh_home(bundle_root: str | Path, hermes_home: str | Path | None = None) -> tuple[Any, Path]:
+    """The bundle's ``desktop_runs`` and the OMH home resolved for ``hermes_home`` (or default)."""
     load_reader(bundle_root)  # registers the private package whose `__path__` is the bundle root
     from omh_desktop_bundle import desktop_runs, runtime_paths  # siblings of the reader, through that package
 
+    if hermes_home is not None:
+        resolved = _resolve_profile_omh_home(hermes_home, bundle_root)
+        if resolved is not None:
+            return desktop_runs, resolved
     return desktop_runs, runtime_paths.default_omh_home()
 
 
@@ -352,7 +379,7 @@ def runs_payload(
 ) -> dict[str, Any]:
     """The dag runs the DAG page lists (``desktop_runs.list_runs``), or the error record it shows instead."""
     try:
-        desktop_runs, omh_home = _omh_home(bundle_root)
+        desktop_runs, omh_home = _omh_home(bundle_root, hermes_home)
         body = desktop_runs.list_runs(omh_home, Path(hermes_home), session=str(session or "").strip(),
                                       limit=run_limit(limit))
     except Exception as exc:  # the failure becomes the record the page shows
@@ -369,7 +396,7 @@ def run_payload(
     could have made, before a path is built from it.
     """
     try:
-        desktop_runs, omh_home = _omh_home(bundle_root)
+        desktop_runs, omh_home = _omh_home(bundle_root, hermes_home)
         body = desktop_runs.run_detail(omh_home, Path(hermes_home), str(key or ""), str(run or ""))
     except Exception as exc:  # the failure becomes the record the page shows
         return {"error": f"{type(exc).__name__}: {exc}", "schema_version": RUN_SCHEMA_VERSION}
