@@ -11,6 +11,7 @@ import { holdImeEnter } from "../lib/ime";
 import { Avatar, PlusIcon, SourceIcon } from "../ui";
 import { Seg } from "../chat/model/Seg";
 import { AskBox, BotChip, errorLine, PageHead, Toggle, atWords, dateWords, nextWords, toSec } from "./kit";
+import { CronInboxSection } from "./CronInboxSection";
 import { scheduleWords } from "./schedule";
 import { isBrief, PLATFORM_NAME, reasonWords, scheduleOf, watchOf, watchSentence, whereOf, WATCH_EVERY, type WatchInfo } from "./watch";
 
@@ -213,6 +214,7 @@ export function AutomationsPage() {
               ))}
             </div>
           )}
+          <CronInboxSection bot={bot} />
         </div>
         {sel && (
           <Detail
@@ -220,7 +222,11 @@ export function AutomationsPage() {
             bots={bots}
             busy={busy === keyOf(sel)}
             onClose={() => s.openAutomations(null)}
-            onRun={() => void s.sendTo(sel.bot, t("auto.runMsg", { name: sel.name, id: sel.id }))}
+            onRun={() => {
+              void s.automationsRunNow(sel.bot, sel.id).catch(() => {
+                void s.sendTo(sel.bot, t("auto.runMsg", { name: sel.name, id: sel.id }));
+              });
+            }}
             onEdit={() => {
               setAskBot(sel.bot);
               setText(t("auto.editMsg", { name: sel.name }));

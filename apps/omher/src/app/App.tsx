@@ -18,6 +18,7 @@ import { TermMediaHost } from "../sessions/TermMediaViewer";
 import { SettingsView } from "./SettingsView";
 import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
+import { RoomsPage } from "../pages/Rooms";
 import { AppsPage } from "../apps/AppsPage";
 import { TasksPage } from "../tasks/TasksPage";
 import { ThreadsOverview } from "../threads/ThreadsOverview";
@@ -210,6 +211,8 @@ export function App() {
               <TasksPage />
             ) : s.ui.view === "threads" ? (
               <ThreadsOverview />
+            ) : s.ui.view === "rooms" ? (
+              <RoomsPage />
             ) : s.ui.view === "session" ? (
               <Suspense fallback={null}>
                 <SessionView />

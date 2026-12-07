@@ -831,6 +831,67 @@ export interface OpMap {
   "automations.pause": { params: { bot: string; job: string }; result: { job: string } };
   "automations.resume": { params: { bot: string; job: string }; result: { job: string } };
   "automations.remove": { params: { bot: string; job: string }; result: { job: string } };
+  /** Trigger a cron job immediately via `cron.manage run_now` (rule 87). */
+  "automations.run_now": { params: { bot: string; job: string }; result: { job: string } };
+  /** Cron Inbox list and read-state toggle via Hermes `inbox.list` / `inbox.read` (rule 87). */
+  "inbox.list": {
+    params: { bot: string; limit?: number };
+    result: {
+      items: {
+        session_id: string;
+        job_id: string;
+        job_name: string;
+        delivered_at: number;
+        preview: string;
+        unread: boolean;
+        running: boolean;
+      }[];
+      unread_count: number;
+    };
+  };
+  "inbox.read": { params: { bot: string; session_id: string; read?: boolean }; result: { ok: boolean } };
+  /** Hosted multi-bot rooms via Hermes `groups.*` (rule 87). */
+  "rooms.list": {
+    params: { bot: string };
+    result: { rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[] };
+  };
+  "rooms.create": {
+    params: { bot: string; name: string; members: string[] };
+    result: { room_id: string; name: string; members: string[] };
+  };
+  "rooms.state": {
+    params: { bot: string; room_id: string };
+    result: { room_id: string; name: string; members: string[]; driver_status: string };
+  };
+  "rooms.log": {
+    params: { bot: string; room_id: string; since_seq?: number };
+    result: {
+      events: { seq: number; sender: string; kind: string; text: string }[];
+      latest_seq: number;
+      has_more: boolean;
+    };
+  };
+  "rooms.send": {
+    params: { bot: string; room_id: string; text: string };
+    result: { accepted: boolean; driver_started: boolean };
+  };
+  "rooms.stop": { params: { bot: string; room_id: string }; result: { cancelled: boolean } };
+  /** Bot Desktop virtual display status and preview thumbnail via Hermes `display.*` (rule 87). */
+  "display.status": {
+    params: { bot: string };
+    result: { supported: boolean; installed: boolean; running: boolean; geometry: string; display: string; blocker: string };
+  };
+  "display.thumbnail": { params: { bot: string }; result: { data_url: string; suppressed: boolean } };
+  /** Read-only OMH static risk audit for an installed plugin folder (rule 87). */
+  "plugins.audit": {
+    params: { bot: string; name: string };
+    result: { name: string; risk_categories: string[]; hook_count: number; isolation: string };
+  };
+  /** Read-only per-bot skill inventory with estimated token weight and lock state (rule 87). */
+  "skills.detail": {
+    params: { bot: string };
+    result: { skills: { name: string; description: string; est_tokens: number; locked: boolean; source: string }[] };
+  };
   /** The bot's installed plugins, through its own `plugins.manage list`. */
   "plugins.list": { params: { bot: string }; result: { plugins: PluginRow[] } };
   /** The curated catalog from the profile's cache file (read-only), official tier first. */
