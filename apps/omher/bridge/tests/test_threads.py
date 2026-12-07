@@ -594,6 +594,273 @@ class Threads(BridgeCase):
         self.assertEqual(ob.thread_name("omher · new thread 1a2b3c"), "")
         self.assertEqual(ob.thread_name("omher · OG 대시보드 502 원인 찾기"), "OG 대시보드 502 원인 찾기")
 
+    async def test_reboot_retired_stored_threads_list_and_resume_excluding_archived(self):
+        """After a Windows reboot or idle reap, Hermes returns [] for scope='live' while non-archived
+        threads remain in scope='stored'. thread.list queries scope='stored' with query=THREAD_PREFIX and
+        picker=True (following next_cursor), never resurrects archived rows, and thread.open resumes them."""
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            env.store.rows["stored-th-p1"] = {
+                "id": "stored-th-p1", "title": "omher · Rebooted task one",
+                "started_at": 2000.0, "message_count": 4, "archived": False, "saved": True,
+            }
+            env.store.rows["stored-th-p2"] = {
+                "id": "stored-th-p2", "title": "omher · Rebooted task two",
+                "started_at": 1500.0, "message_count": 2, "archived": False, "saved": True,
+            }
+            real = c.rpc
+
+            async def reboot_rpc(method, **params):
+                if method == "session.list" and params.get("title") is None:
+                    c.calls.append((method, params))
+                    if params.get("scope") != "stored":
+                        return {"sessions": [], "scope": "live"}
+                    self.assertEqual(params.get("query"), ob.THREAD_PREFIX)
+                    self.assertIs(params.get("picker"), True)
+                    if params.get("cursor") is None:
+                        return {
+                            "sessions": [
+                                {"id": "stored-th-p1", "title": "omher · Rebooted task one",
+                                 "started_at": 2000.0, "message_count": 4, "source": "local",
+                                 "preview": "first user message", "cwd": "/work/proj1"},
+                                {"id": "stored-th-archived", "title": "omher · Archived thread",
+                                 "started_at": 2500.0, "message_count": 9, "source": "local",
+                                 "archived": True, "preview": "should not appear"},
+                                {"id": "unrelated-session", "title": "plain cli chat",
+                                 "started_at": 2600.0, "message_count": 1, "source": "cli"},
+                            ],
+                            "scope": "stored",
+                            "next_cursor": "cur-page-2",
+                        }
+                    if params.get("cursor") == "cur-page-2":
+                        return {
+                            "sessions": [
+                                {"id": "stored-th-p2", "title": "omher · Rebooted task two",
+                                 "started_at": 1500.0, "message_count": 2, "source": "local",
+                                 "preview": "second user message", "cwd": "/work/proj2"},
+                                {"id": MAIN_STORED, "title": "omher · not a thread",
+                                 "started_at": 3000.0, "message_count": 10, "source": "local"},
+                            ],
+                            "scope": "stored",
+                            "next_cursor": None,
+                        }
+                return await real(method, **params)
+
+            c.rpc = reboot_rpc
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([(t["thread"], t["title"], t["cwd"], t["preview"], t["message_count"]) for t in listed], [
+                ("stored-th-p1", "Rebooted task one", "/work/proj1", "first user message", 4),
+                ("stored-th-p2", "Rebooted task two", "/work/proj2", "second user message", 2),
+            ])
+            # Archived thread is neither listed nor accepted by thread.open
+            self.assertNotIn("stored-th-archived", [t["thread"] for t in listed])
+            bad = await s.req("thread.open", bot="kami", thread="stored-th-archived")
+            self.assertEqual(bad["error"]["code"], "not_found")
+            # Retired stored thread resumes cleanly on click
+            opened = ok(await s.req("thread.open", bot="kami", thread="stored-th-p1"))
+            self.assertEqual(opened["thread"], "stored-th-p1")
+            self.assertEqual(opened["cwd"], "/work/proj1")
+            self.assertEqual([m["text"] for m in opened["messages"]], ["first", "answer"])
+
+    async def test_live_and_stored_overlap_merges_without_duplicates_and_preserves_rich_fields(self):
+        """A thread returned in both live and stored appears once: live wins for fresh non-empty fields
+        (title, message_count) without clobbering stored preview/cwd with empty or None values."""
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            real = c.rpc
+
+            async def overlap_rpc(method, **params):
+                if method == "session.list" and params.get("title") is None:
+                    c.calls.append((method, params))
+                    if params.get("scope") == "stored":
+                        return {
+                            "sessions": [
+                                {"id": "stored-th-both", "title": "omher · Old title",
+                                 "started_at": 1000.0, "message_count": 3, "source": "local",
+                                 "preview": "stored preview", "cwd": "/work/kept"},
+                                {"id": "stored-th-only", "title": "omher · Stored only",
+                                 "started_at": 900.0, "message_count": 1, "source": "local",
+                                 "preview": "stored only preview", "cwd": "/work/stored"},
+                            ],
+                            "scope": "stored",
+                            "next_cursor": None,
+                        }
+                    return {
+                        "sessions": [
+                            {"id": "stored-th-both", "title": "omher · Live renamed",
+                             "started_at": 1000.0, "message_count": 7, "source": "local",
+                             "preview": "", "cwd": None},
+                            {"id": "stored-th-live", "title": "omher · Live only",
+                             "started_at": 1200.0, "message_count": 0, "source": "local"},
+                        ],
+                        "scope": "live",
+                    }
+                return await real(method, **params)
+
+            c.rpc = overlap_rpc
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([t["thread"] for t in listed], ["stored-th-live", "stored-th-both", "stored-th-only"])
+            both = next(t for t in listed if t["thread"] == "stored-th-both")
+            self.assertEqual(
+                (both["title"], both["message_count"], both["preview"], both["cwd"]),
+                ("Live renamed", 7, "stored preview", "/work/kept"),
+            )
+
+    async def test_stored_list_falls_back_cleanly_on_older_gateways(self):
+        """Gateways rejecting query/picker fall back to plain scope='stored'; older gateways rejecting
+        scope altogether skip stored without breaking thread.list."""
+        # 1) Gateway rejects query/picker but accepts scope="stored"
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            real = c.rpc
+
+            async def no_picker_rpc(method, **params):
+                if method == "session.list" and params.get("title") is None:
+                    c.calls.append((method, params))
+                    if "query" in params or "picker" in params:
+                        raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
+                    if params.get("scope") == "stored":
+                        return {"sessions": [
+                            {"id": "stored-th-fb", "title": "omher · Fallback stored",
+                             "started_at": 500.0, "message_count": 2, "source": "local"},
+                        ]}
+                    return {"sessions": []}
+                return await real(method, **params)
+
+            c.rpc = no_picker_rpc
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-fb", "Fallback stored")])
+
+        # 2) Legacy gateway rejects scope altogether -> live rows still returned cleanly
+        async with ThreadEnv(legacy=True) as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            real = c.rpc
+
+            async def no_scope_rpc(method, **params):
+                if method == "session.list" and params.get("title") is None:
+                    c.calls.append((method, params))
+                    if "scope" in params:
+                        raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
+                    return {"sessions": [
+                        {"id": "stored-th-legacy", "title": "omher · Legacy live",
+                         "started_at": 400.0, "message_count": 1, "source": "tui"},
+                    ]}
+                return await real(method, **params)
+
+            c.rpc = no_scope_rpc
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-legacy", "Legacy live")])
+
+    def test_read_session_cwds_handles_wal_db_without_sidecars_and_large_batches(self):
+        """read_session_cwds works on a WAL-mode state.db whose -wal/-shm sidecars are absent (clean shutdown
+        / Windows reboot) and chunks large id lists past SQLite's variable limit."""
+        import sqlite3
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            prof = Path(tmp)
+            db = prof / "state.db"
+            con = sqlite3.connect(db)
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT)")
+            ids = [f"s-{i}" for i in range(600)]
+            con.executemany("INSERT INTO sessions VALUES (?, ?)", [(sid, f"/work/{sid}") for sid in ids])
+            con.commit()
+            con.close()
+            for sfx in ("-wal", "-shm"):
+                p = Path(f"{db}{sfx}")
+                if p.exists():
+                    p.unlink()
+            res = ob.read_session_cwds(prof, ids)
+            self.assertEqual(len(res), 600)
+            self.assertEqual(res["s-0"], "/work/s-0")
+            self.assertEqual(res["s-599"], "/work/s-599")
+
+    def test_read_session_cwds_refuses_immutable_fallback_when_symlinked_db_or_sidecar_exists(self):
+        """If ro_uri fails, read_session_cwds never falls back to immutable=1 when the resolved DB target has
+        a -wal/-shm/-journal sidecar or when a sidecar path is a symlink (even dangling)."""
+        import sqlite3
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Case 1: symlinked state.db whose resolved target has an active -wal sidecar
+            real_dir = root / "real"
+            real_dir.mkdir()
+            real_db = real_dir / "state.db"
+            real_db.write_bytes(b"")
+            Path(f"{real_db}-wal").write_bytes(b"wal")
+            link_dir = root / "link"
+            link_dir.mkdir()
+            (link_dir / "state.db").symlink_to(real_db)
+
+            seen_uris: list[str] = []
+
+            def fail_connect(database, *args, **kwargs):
+                seen_uris.append(database)
+                raise sqlite3.OperationalError("locked")
+
+            with mock.patch("sqlite3.connect", side_effect=fail_connect):
+                self.assertEqual(ob.read_session_cwds(link_dir, ["s-1"]), {})
+            self.assertEqual(len(seen_uris), 1)
+            self.assertNotIn("immutable=1", seen_uris[0])
+
+            # Case 2: dangling symlink sidecar next to state.db
+            dangling_dir = root / "dangling"
+            dangling_dir.mkdir()
+            (dangling_dir / "state.db").write_bytes(b"")
+            Path(f"{dangling_dir / 'state.db'}-wal").symlink_to(root / "nonexistent-wal")
+            seen_uris.clear()
+            with mock.patch("sqlite3.connect", side_effect=fail_connect):
+                self.assertEqual(ob.read_session_cwds(dangling_dir, ["s-1"]), {})
+            self.assertEqual(len(seen_uris), 1)
+            self.assertNotIn("immutable=1", seen_uris[0])
+
+    async def test_externally_archived_thread_is_evicted_and_int_archived_skipped(self):
+        """A thread cached by an earlier thread.list then omitted on the next complete listing (archived
+        externally in Hermes) is evicted from conn.threads so thread.open rejects it with not_found; integer
+        archived=1 rows are also excluded defensively."""
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            real = c.rpc
+            present = True
+
+            async def rpc(method, **params):
+                if method == "session.list" and params.get("title") is None:
+                    c.calls.append((method, params))
+                    if params.get("scope") != "stored":
+                        return {"sessions": [], "scope": "live"}
+                    rows = [
+                        {"id": "stored-th-int-arch", "title": "omher · SQLite int archived",
+                         "started_at": 1900.0, "message_count": 1, "source": "local", "archived": 1},
+                    ]
+                    if present:
+                        rows.append({
+                            "id": "stored-th-ext", "title": "omher · Externally archived later",
+                            "started_at": 2000.0, "message_count": 3, "source": "local",
+                        })
+                    return {"sessions": rows, "scope": "stored", "next_cursor": None}
+                return await real(method, **params)
+
+            c.rpc = rpc
+            first = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([t["thread"] for t in first], ["stored-th-ext"])
+            self.assertIn("stored-th-ext", env.bridge.conns["kami"].threads)
+            self.assertNotIn("stored-th-int-arch", env.bridge.conns["kami"].threads)
+
+            # Hermes archives the thread externally -> omitted on the next complete thread.list
+            present = False
+            second = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual(second, [])
+            self.assertNotIn("stored-th-ext", env.bridge.conns["kami"].threads)
+            bad = await s.req("thread.open", bot="kami", thread="stored-th-ext")
+            self.assertEqual(bad["error"]["code"], "not_found")
+
 
 if __name__ == "__main__":
     unittest.main()

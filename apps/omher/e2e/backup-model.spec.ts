@@ -184,34 +184,47 @@ test("a chain written in Hermes' config is shown read-only", async ({ page }) =>
   expect(await sets()).toEqual([]);
 });
 
-test("a switch to the backup model during a turn leaves a notice row in that chat", async ({ page }) => {
+test("a switch to the backup model during a turn leaves a compact expandable pill in that chat", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("bot-friren").click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
-  const line = "⚠️ Model fallback: Sonnet 5.5 via claude-proxy could not respond (rate limited); using x-ai/grok-4.7 via openrouter.";
+  const line =
+    "⚠️ Model fallback: Sonnet 5.5 via claude-proxy could not respond (rate limit: HTTP 429: All credentials are cooling down); using x-ai/grok-4.7 via openrouter. Primary retry eligible in ~22701 s; recovery is not guaranteed.";
+  const expectedDetail =
+    "Sonnet 5.5 via claude-proxy could not respond (rate limit: HTTP 429: All credentials are cooling down); using x-ai/grok-4.7 via openrouter. Primary retry eligible in ~22701 s; recovery is not guaranteed.";
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "friren", ...extra });
   await mock("mock.emit", { events: [ev("turn.start"), ev("status", { text: line, fallback: true })] });
   const notice = page.getByTestId("backup-notice");
+  const toggle = notice.getByTestId("backup-toggle");
   await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText("Hermes switched to a backup model");
-  await expect(notice.getByTestId("system-detail")).toHaveText(
-    "Sonnet 5.5 via claude-proxy could not respond (rate limited); using x-ai/grok-4.7 via openrouter.",
-  );
+  // collapsed by default: quiet one-line model switch pill, verbose HTTP 429 detail stays hidden
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toContainText("Sonnet 5.5");
+  await expect(toggle).toContainText("x-ai/grok-4.7");
+  await expect(toggle).toContainText("rate limit");
+  await expect(notice.getByTestId("system-detail")).toHaveCount(0);
   // the passing status line still says it while the turn runs
   await expect(page.getByTestId("activity").last()).toContainText("Model fallback");
   await mock("mock.emit", { events: [ev("status", { text: "Retrying (2/3)" }), ev("turn.end", { outcome: "done" })] });
-  // the turn ran no tool: once it ends it leaves no line, and the notice row stays
+  // the turn ran no tool: once it ends it leaves no line, and the notice pill stays
   await expect(page.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
   await expect(notice).toHaveCount(1);
   await shot(page, "backup-notice.png");
 
-  // its title follows a language change made after the switch
+  // clicking the pill expands Hermes' full switch sentence; clicking again collapses it
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(notice).toContainText("Hermes switched to a backup model");
+  await expect(notice.getByTestId("system-detail")).toHaveText(expectedDetail);
+  await shot(page, "backup-notice-open.png");
+
+  // its title and reason follow a language change made after the switch
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("language").getByRole("radio", { name: "한국어" }).click();
   await page.getByTestId("bot-friren").click();
   await expect(notice).toHaveCount(1);
+  await expect(toggle).toContainText("한도 초과");
+  await toggle.click();
   await expect(notice).toContainText("Hermes가 예비 모델로 전환했어요");
-  await expect(notice.getByTestId("system-detail")).toHaveText(
-    "Sonnet 5.5 via claude-proxy could not respond (rate limited); using x-ai/grok-4.7 via openrouter.",
-  );
+  await expect(notice.getByTestId("system-detail")).toHaveText(expectedDetail);
 });

@@ -69,6 +69,7 @@ MAX_FOLDER_CHATS = 16
 # `thread.list` finds them again after a restart. At most this many are attached at once per bot.
 THREAD_PREFIX = FOLDER_CHAT_PREFIX
 MAX_THREADS = 48
+THREAD_STORED_PAGES = 5  # at most 5 * 200 = 1000 stored sessions scanned per thread.list
 THREAD_TITLE = 40  # chars of the first message a new thread takes as its title
 _THREAD_PLACEHOLDER = re.compile(r"new thread [0-9a-f]{6}")
 LOCAL_SOURCES = frozenset({"tui", "cli", "local", "desktop", "acp", "api_server", "omher"})
@@ -9225,15 +9226,39 @@ def read_session_cwds(profile_dir: Path, ids: list[str]) -> dict[str, str]:
     db = profile_dir / "state.db"
     if not ids or not db.is_file():
         return {}
-    try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+
+    def _query(uri: str) -> dict[str, str]:
+        con = sqlite3.connect(uri, uri=True, timeout=1.0)
         try:
-            rows = con.execute(f"SELECT id, cwd FROM sessions WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+            found: dict[str, str] = {}
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                rows = con.execute(
+                    f"SELECT id, cwd FROM sessions WHERE id IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                ).fetchall()
+                for sid, cwd in rows:
+                    if isinstance(cwd, str) and cwd:
+                        found[str(sid)] = cwd
+            return found
         finally:
             con.close()
+
+    try:
+        return _query(ro_uri(db))
     except sqlite3.Error:
-        return {}
-    return {str(sid): str(cwd) for sid, cwd in rows if isinstance(cwd, str) and cwd}
+        try:
+            real_db = db.resolve()
+            sidecars = [Path(f"{p}{sfx}") for p in {db, real_db} for sfx in ("-wal", "-shm", "-journal")]
+            has_sidecar = any(s.is_symlink() or s.exists() for s in sidecars)
+        except OSError:
+            has_sidecar = True
+        if has_sidecar:
+            return {}
+        try:
+            return _query(f"{ro_uri(db)}&immutable=1")
+        except sqlite3.Error:
+            return {}
 
 
 THREAD_ROWS_MAX = 2000  # a thread's newest user and assistant rows read for its PR links
@@ -13295,12 +13320,80 @@ class Bridge:
                 await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
         return {**self._thread_row(chat), **self._thread_model(conn, info)}
 
+    async def _stored_thread_rows(self, conn: Conn) -> tuple[list[dict], bool]:
+        """Non-archived stored sessions matching THREAD_PREFIX (paged up to THREAD_STORED_PAGES), plus whether the
+        filtered scan naturally exhausted `next_cursor`. Falls back to plain `scope="stored"` if a gateway rejects
+        `query`/`picker`, and to `[]` on an older gateway that rejects `scope`."""
+        rows: list[dict] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        complete = False
+        for page in range(THREAD_STORED_PAGES):
+            params: dict = {"limit": 200, "scope": "stored", "query": THREAD_PREFIX, "picker": True}
+            if cursor is not None:
+                params["cursor"] = cursor
+            try:
+                res = await self._call(conn, "session.list", **params)
+            except Exception as e:
+                if not _named(e, "GatewayRPCError"):
+                    raise
+                if page > 0:
+                    break
+                try:
+                    res = await self._call(conn, "session.list", limit=200, scope="stored")
+                except Exception as e2:
+                    if not _named(e2, "GatewayRPCError"):
+                        raise
+                    return [], False
+                rows.extend(r for r in (res.get("sessions") or []) if isinstance(r, dict))
+                break
+            page_rows = [r for r in (res.get("sessions") or []) if isinstance(r, dict)]
+            rows.extend(page_rows)
+            nxt = res.get("next_cursor")
+            if not isinstance(nxt, str) or not nxt:
+                complete = True
+                break
+            if nxt in seen_cursors or not page_rows:
+                break
+            seen_cursors.add(nxt)
+            cursor = nxt
+        return rows, complete
+
     async def op_thread_list(self, p) -> dict:
-        """The bot's threads, newest first: its `omher · ` sessions Hermes still lists (archived ones it does not),
-        plus the ones made in this run that have no saved message yet. Each once."""
+        """The bot's threads, newest first: its `omher · ` sessions Hermes still lists — both live in-memory sessions
+        and non-archived stored sessions (retired after reboot or idle reap) — plus the ones made in this run that
+        have no saved message yet. Each once."""
         conn = await self._conn(p.get("bot"))
         conn.threads_shown = True  # this app shows the bot's threads: its main-chat turns carry the threads note
-        rows = (await self._call(conn, "session.list", limit=200)).get("sessions") or []
+        live_res, (stored_rows, stored_complete) = await asyncio.gather(
+            self._call(conn, "session.list", limit=200),
+            self._stored_thread_rows(conn),
+        )
+        live_rows = [r for r in (live_res.get("sessions") or []) if isinstance(r, dict)]
+        merged_rows: dict[str, dict] = {}
+        archived_ids: set[str] = set()
+        for r in stored_rows + live_rows:
+            sid = str(r.get("id") or r.get("session_id") or "")
+            if not sid:
+                continue
+            if bool(r.get("archived")):
+                archived_ids.add(sid)
+                merged_rows.pop(sid, None)
+                continue
+            if sid in archived_ids:
+                continue
+            existing = merged_rows.get(sid)
+            if existing is None:
+                merged_rows[sid] = dict(r)
+            else:
+                for k, v in r.items():
+                    if v is None:
+                        continue
+                    if k in ("preview", "title", "cwd", "started_at", "message_count") and not v and existing.get(k):
+                        continue
+                    existing[k] = v
+        for sid in archived_ids:
+            conn.threads.pop(sid, None)
         out: dict[str, dict] = {}
         # folder chats share the prefix: the ones attached now and every one folder.open recorded are left out
         folder_ids = {f.stored_id for f in conn.folders.values() if f.kind == "folder"}
@@ -13308,11 +13401,10 @@ class Bridge:
         # the threads the bot opened: omher's own record (a thread made in this run is in it already)
         conn.split_threads = {**await asyncio.to_thread(split_thread_records, self.omher_home, conn.name),
                               **conn.split_threads}
-        for r in rows:
-            if not isinstance(r, dict) or not isinstance(r.get("title"), str) or not r["title"].startswith(THREAD_PREFIX):
+        for sid, r in merged_rows.items():
+            if not isinstance(r.get("title"), str) or not r["title"].startswith(THREAD_PREFIX):
                 continue
-            sid = str(r.get("id") or "")
-            if not sid or sid in conn.main_ids or sid in out or sid in folder_ids:
+            if sid in conn.main_ids or sid in out or sid in folder_ids:
                 continue
             conn.threads[sid] = r
             live = conn.folders.get(sid)
@@ -13320,14 +13412,19 @@ class Bridge:
             preview = r.get("preview") if isinstance(r.get("preview"), str) else ""
             if split:  # Hermes' preview is the first user row: the task, its head taken off
                 preview = split_preview(preview)[0]
+            row_cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
             out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r["title"]),
-                        "cwd": live.cwd if live and live.cwd else "", "started_at": float(r.get("started_at") or 0),
+                        "cwd": live.cwd if live and live.cwd else row_cwd, "started_at": float(r.get("started_at") or 0),
                         "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
                         "message_count": int(r.get("message_count") or 0), "preview": _one_line(preview, 120),
                         "split": split or bool(live and live.split)}
         for chat in conn.folders.values():
             if chat.kind == "thread" and chat.id not in out:
                 out[chat.id] = self._thread_row(chat)
+        if stored_complete and len(live_rows) < 200:
+            for sid in list(conn.threads):
+                if sid not in out:
+                    conn.threads.pop(sid, None)
         # a thread not attached in this run (omher started again while Hermes ran on): what Hermes' gateway says that
         # session is doing now (session.active_list, read only), so its row runs or waits on the person before any
         # click; the app then opens it (thread.open), which replays its asks. A gateway that cannot tell: idle rows.
@@ -13380,12 +13477,19 @@ class Bridge:
             running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
             if chat is None:
                 row = conn.threads.get(tid) or {}
-                chat = FolderChat(tid, str(info.get("cwd") or ""), str(snap["session_id"]), tid,
+                stored = str(snap.get("stored_session_id") or tid)
+                chat = FolderChat(tid, str(info.get("cwd") or row.get("cwd") or ""), str(snap["session_id"]), stored,
                                   str(snap.get("subscription_id") or ""), kind="thread", title=thread_name(row.get("title") or ""))
                 chat.started = float(row.get("started_at") or chat.started)
                 self._keep_chat(conn, chat)
             else:
                 chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+                if snap.get("stored_session_id"):
+                    chat.stored_id = str(snap["stored_session_id"])
+                if snap.get("subscription_id"):
+                    chat.subscription_id = str(snap["subscription_id"])
+                if not chat.cwd and info.get("cwd"):
+                    chat.cwd = str(info["cwd"])
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)

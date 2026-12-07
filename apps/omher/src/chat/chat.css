@@ -836,6 +836,109 @@
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+/* quiet expandable one-line pill for Hermes backup-model fallback */
+.line.sys.sys-fb {
+  height: auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+}
+.fb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(560px, 90%);
+  padding: 3px 10px 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.fb-pill:hover,
+.fb-pill:focus-visible {
+  border-color: var(--line-strong, var(--line));
+  color: var(--body);
+}
+.fb-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fb-ic {
+  flex: none;
+  color: var(--quiet);
+}
+.fb-models {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fb-from,
+.fb-to {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.fb-from {
+  color: var(--quiet);
+}
+.fb-arrow {
+  color: var(--quiet);
+  font-size: 11px;
+}
+.fb-to {
+  color: var(--body);
+  font-weight: 500;
+}
+.fb-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fb-sep {
+  color: var(--quiet);
+}
+.fb-reason {
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.fb-chev {
+  flex: none;
+  color: var(--quiet);
+  transition: transform 160ms ease;
+}
+.line.sys.sys-fb.open .fb-chev {
+  transform: rotate(180deg);
+}
+.fb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(540px, 86%);
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  text-align: left;
+}
+.fb-card-head {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.fb-detail {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
 .line-src {
   flex: none;
 }
