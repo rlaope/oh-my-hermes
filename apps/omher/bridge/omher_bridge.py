@@ -10545,7 +10545,7 @@ PEER_PLATFORMS_TIMEOUT = OMH_READ_TIMEOUT + PEER_LIST_TIMEOUT
 # Bot-scoped ops a peer's bot takes: sent to the peer with the bare name, its answer passed back as it came.
 PEER_FORWARD = frozenset({
     "chat.open", "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "chat.btw", "chat.branch",
-    "chat.compress", "mcp.reload", "session.context",
+    "chat.compress", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "approval.respond", "clarify.respond", "chat.attach",
@@ -10554,7 +10554,7 @@ PEER_FORWARD = frozenset({
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
     "runs.node_session",
     "panel.terminal", "panel.worktrees", "panel.diff", "media.read", "automations.add", "automations.pause",
-    "automations.resume", "automations.remove", "automations.run_now", "inbox.list", "inbox.read",
+    "automations.resume", "automations.remove", "inbox.list", "inbox.read",
     "rooms.list", "rooms.create", "rooms.state", "rooms.log", "rooms.send", "rooms.stop",
     "display.status", "display.thumbnail",
     "plugins.list", "plugins.catalog", "plugins.inspect", "plugins.audit", "skills.detail",
@@ -10563,7 +10563,7 @@ PEER_FORWARD = frozenset({
 # Ops that take ``session=<thread>`` for a peer's bot, forwarded only when the id is one of that bot's threads.
 PEER_SESSION_OPS = frozenset({
     "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "chat.btw", "chat.branch",
-    "chat.compress", "mcp.reload", "session.context",
+    "chat.compress", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "approval.respond", "clarify.respond", "chat.set_model",
@@ -11540,8 +11540,7 @@ class Bridge:
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
             "chat.discard": self.op_chat_discard, "chat.steer": self.op_chat_steer, "chat.command": self.op_chat_command,
             "chat.btw": self.op_chat_btw, "chat.branch": self.op_chat_branch,
-            "chat.compress": self.op_chat_compress, "mcp.reload": self.op_mcp_reload,
-            "session.context": self.op_session_context,
+            "chat.compress": self.op_chat_compress, "session.context": self.op_session_context,
             "rollback.list": self.op_rollback_list, "rollback.diff": self.op_rollback_diff,
             "rollback.restore": self.op_rollback_restore,
             "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
@@ -11575,7 +11574,7 @@ class Bridge:
             "accounts.pool": self.op_accounts_pool,
             "automations.list": self.op_automations_list, "automations.add": self.op_automations_add,
             "automations.pause": self.op_automations_pause, "automations.resume": self.op_automations_resume,
-            "automations.remove": self.op_automations_remove, "automations.run_now": self.op_automations_run_now,
+            "automations.remove": self.op_automations_remove,
             "inbox.list": self.op_inbox_list, "inbox.read": self.op_inbox_read,
             "rooms.list": self.op_rooms_list, "rooms.create": self.op_rooms_create,
             "rooms.state": self.op_rooms_state, "rooms.log": self.op_rooms_log,
@@ -12395,6 +12394,14 @@ class Bridge:
                 t.batches.pop(rid, None)
                 reason = str(p.get("reason") or "")
                 await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat)
+        elif typ == "btw.complete":
+            await out(
+                "btw.answer",
+                task_id=str(p.get("task_id") or ""),
+                question=str(p.get("question") or ""),
+                text=str(p.get("text") or ""),
+                error=str(p.get("error") or ""),
+            )
 
     def _bot_names(self) -> dict[str, str]:
         """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
@@ -12851,6 +12858,42 @@ class Bridge:
             raise
         return res if isinstance(res, dict) else {}
 
+    async def _mutate_session(self, conn: Conn, main: str, chat: FolderChat | None, operation: str, payload: dict) -> dict:
+        """Revision- and generation-fenced canonical ``session.mutate`` call with one ``revision_conflict`` retry."""
+        snap = await self._call_optional_rpc(conn, "session.resume", session_id=main)
+        revision = snap.get("revision", chat.revision if chat is not None else 0)
+        generation = snap.get("execution_generation", 0)
+        for attempt in range(2):
+            try:
+                out = await self._call(
+                    conn,
+                    "session.mutate",
+                    session_id=main,
+                    request_id=uuid.uuid4().hex,
+                    expected_revision=revision,
+                    expected_generation=generation,
+                    operation=operation,
+                    payload=payload,
+                ) or {}
+                if chat is not None and type(out.get("revision")) is int:
+                    chat.revision = out["revision"]
+                return out if isinstance(out, dict) else {}
+            except BridgeError:
+                raise
+            except Exception as e:
+                if not _named(e, "GatewayRPCError"):
+                    raise
+                data = getattr(e, "data", None) or {}
+                if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
+                    raise BridgeError("unsupported", f"this Hermes gateway does not support session.mutate ({operation})") from None
+                if str(e) == "revision_conflict" and attempt == 0 and type(data.get("revision")) is int:
+                    revision = data["revision"]
+                    if type(data.get("execution_generation")) is int:
+                        generation = data["execution_generation"]
+                    continue
+                raise
+        return {}
+
     async def op_chat_btw(self, p) -> dict:
         """Non-blocking side-question via Hermes `prompt.btw` scoped strictly to a bridge-owned chat (rule 86)."""
         text = p.get("text")
@@ -12864,45 +12907,40 @@ class Bridge:
         return {"task_id": str(res.get("task_id") or "")}
 
     async def op_chat_branch(self, p) -> dict:
-        """Fork a bridge-owned chat via Hermes `session.branch` (rule 86)."""
+        """Fork a bridge-owned chat via canonical Hermes `session.mutate` (`operation='branch'`, rule 86)."""
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
         if chat is not None and chat.kind == "her":
             raise BridgeError("bad_request", "branching is not supported in oh-my-her")
-        kwargs: dict[str, Any] = {"session_id": main}
-        name = p.get("name")
-        if isinstance(name, str) and name.strip():
-            kwargs["name"] = name.strip()[:120]
-        count = p.get("count")
-        if isinstance(count, int) and count > 0:
-            kwargs["count"] = count
-        res = await self._call_optional_rpc(conn, "session.branch", **kwargs)
+        payload: dict[str, Any] = {}
+        title = p.get("title") if p.get("title") is not None else p.get("name")
+        if isinstance(title, str) and title.strip():
+            payload["title"] = title.strip()[:120]
+        through = p.get("through_message_id")
+        if type(through) is int and through > 0:
+            payload["through_message_id"] = through
+        res = await self._mutate_session(conn, main, chat, "branch", payload)
+        branched = str(res.get("branched_session_id") or res.get("session_id") or "")
         return {
-            "session_id": str(res.get("session_id") or ""),
-            "stored_session_id": str(res.get("stored_session_id") or ""),
-            "title": str(res.get("title") or ""),
-            "message_count": int(res.get("message_count") or 0),
+            "session_id": branched,
+            "stored_session_id": str(res.get("stored_session_id") or branched),
+            "title": str(res.get("title") or payload.get("title") or ""),
+            "message_count": int(res.get("copied_messages") or res.get("message_count") or 0),
         }
 
     async def op_chat_compress(self, p) -> dict:
-        """Run Hermes `/compress` on a bridge-owned chat via the single `slash.exec` path (rule 86)."""
+        """Compact a bridge-owned chat via canonical Hermes `session.mutate` (`operation='compress'`, rule 86)."""
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
         if chat is not None and chat.kind == "her":
             raise BridgeError("bad_request", "compress is not supported in oh-my-her")
-        if await self._goal_command(conn, main, chat, "/compress", aside="/compress") is None:
-            raise BridgeError("unsupported", "this Hermes gateway does not support /compress")
-        return {"output": "compressed"}
-
-    async def op_mcp_reload(self, p) -> dict:
-        """Run Hermes `/reload-mcp` on a bridge-owned chat via the single `slash.exec` path (rule 86)."""
-        conn = await self._conn(p.get("bot"))
-        main, chat = await self._target(conn, p)
-        if chat is not None and chat.kind == "her":
-            raise BridgeError("bad_request", "reload-mcp is not supported in oh-my-her")
-        if await self._goal_command(conn, main, chat, "/reload-mcp", aside="/reload-mcp") is None:
-            raise BridgeError("unsupported", "this Hermes gateway does not support /reload-mcp")
-        return {"output": "reloaded"}
+        res = await self._mutate_session(conn, main, chat, "compress", {})
+        lines = res.get("lines")
+        if isinstance(lines, list) and lines:
+            output = "\n".join(str(x) for x in lines if x is not None).strip()
+        else:
+            output = str(res.get("message") or res.get("status") or "compressed")
+        return {"output": output or "compressed"}
 
     async def op_session_context(self, p) -> dict:
         """Read prompt-cache & context breakdown via Hermes `session.context_breakdown` (rule 86)."""
@@ -12911,25 +12949,46 @@ class Bridge:
         res = await self._call_optional_rpc(conn, "session.context_breakdown", session_id=main)
         cats = res.get("categories") if isinstance(res.get("categories"), list) else []
         pc = res.get("prompt_cache") if isinstance(res.get("prompt_cache"), dict) else None
+        context_max = int(res.get("context_max") or 0)
+        estimated_total = int(res.get("estimated_total") or 0)
+        denom = context_max or estimated_total or 1
+        out_cats = []
+        for c in cats:
+            if not isinstance(c, dict):
+                continue
+            tokens = int(c.get("tokens") or 0)
+            pct = c.get("percent")
+            if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+                percent = float(pct)
+            else:
+                percent = round((tokens / denom) * 100.0, 1)
+            out_cats.append({
+                "name": str(c.get("label") or c.get("name") or c.get("id") or ""),
+                "tokens": tokens,
+                "percent": percent,
+            })
+        prompt_cache = None
+        if pc is not None:
+            now = time.time()
+            until = pc.get("guaranteed_until")
+            if not isinstance(until, (int, float)) or isinstance(until, bool):
+                until = pc.get("estimated_until")
+            ttl_seconds = max(0, int(round(until - now))) if isinstance(until, (int, float)) and not isinstance(until, bool) else None
+            prompt_cache = {
+                "tier": str(pc.get("tier") or ""),
+                "confidence": str(pc.get("confidence") or "unknown"),
+                "warming_off": bool(pc.get("warming_off")),
+                "ttl_seconds": ttl_seconds,
+                "reason": str(pc.get("reason") or ""),
+            }
         return {
             "model": str(res.get("model") or ""),
             "context_used": int(res.get("context_used") or 0),
-            "context_max": int(res.get("context_max") or 0),
+            "context_max": context_max,
             "context_percent": float(res.get("context_percent") or 0.0),
-            "estimated_total": int(res.get("estimated_total") or 0),
-            "categories": [
-                {
-                    "name": str(c.get("name") or c.get("label") or ""),
-                    "tokens": int(c.get("tokens") or 0),
-                    "percent": float(c.get("percent") or 0.0),
-                }
-                for c in cats if isinstance(c, dict)
-            ],
-            "prompt_cache": {
-                "hits": int(pc.get("hits") or pc.get("cache_read_tokens") or 0),
-                "writes": int(pc.get("writes") or pc.get("cache_write_tokens") or 0),
-                "hit_rate": float(pc.get("hit_rate") or 0.0),
-            } if pc else None,
+            "estimated_total": estimated_total,
+            "categories": out_cats,
+            "prompt_cache": prompt_cache,
         }
 
     async def op_rollback_list(self, p) -> dict:
@@ -12942,11 +13001,11 @@ class Bridge:
         for cp in raw:
             if not isinstance(cp, dict):
                 continue
+            ts = cp.get("timestamp") if cp.get("timestamp") is not None else cp.get("ts")
             items.append({
                 "hash": str(cp.get("hash") or cp.get("commit") or ""),
-                "label": str(cp.get("label") or cp.get("message") or cp.get("summary") or ""),
-                "ts": cp.get("ts") or cp.get("timestamp") or None,
-                "files": int(cp.get("files") or cp.get("file_count") or 0),
+                "label": str(cp.get("message") or cp.get("label") or cp.get("summary") or ""),
+                "ts": ts if isinstance(ts, (str, int, float)) and not isinstance(ts, bool) else None,
             })
         return {
             "enabled": bool(res.get("enabled")),
@@ -12989,6 +13048,7 @@ class Bridge:
             "restored_to": str(res.get("restored_to") or ""),
             "reason": str(res.get("reason") or ""),
             "restored_files": [str(f) for f in restored_files],
+            "history_removed": int(res.get("history_removed") or 0),
             "error": str(res.get("error") or ""),
         }
 
@@ -13010,8 +13070,9 @@ class Bridge:
                 "goal": str(sa.get("goal") or sa.get("task") or ""),
                 "status": str(sa.get("status") or sa.get("state") or "running"),
                 "model": str(sa.get("model") or ""),
-                "role": str(sa.get("role") or ""),
-                "tool": str(sa.get("tool") or ""),
+                "last_tool": str(sa.get("last_tool") or sa.get("tool") or ""),
+                "tool_count": int(sa.get("tool_count") or 0),
+                "accepting_steer": bool(sa.get("accepting_steer", True)),
             })
         return {"subagents": items}
 
@@ -14906,9 +14967,33 @@ class Bridge:
             await asyncio.to_thread(add_brief_optout, self.omher_home, bot["name"])
         return out
 
-    async def op_automations_run_now(self, p) -> dict:
-        """Trigger a cron job immediately through the single `_cron` call site (rule 87)."""
-        return await self._job_action(p, "run_now")
+    @staticmethod
+    def _room_member_names(raw_members: Any) -> list[str]:
+        if not isinstance(raw_members, list):
+            return []
+        names: list[str] = []
+        for m in raw_members:
+            if isinstance(m, dict):
+                label = str(m.get("display_name") or m.get("handle") or m.get("profile") or m.get("member_id") or "").strip()
+                if label:
+                    names.append(label)
+            elif isinstance(m, str) and m.strip():
+                names.append(m.strip())
+        return names
+
+    @staticmethod
+    def _room_driver_status(val: Any) -> str:
+        if isinstance(val, dict):
+            if val.get("blocked"):
+                return "blocked"
+            if val.get("working"):
+                return "working"
+            if val.get("running"):
+                return "running"
+            return "idle"
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        return "idle"
 
     async def op_inbox_list(self, p) -> dict:
         """Read cron inbox items via Hermes `inbox.list` (rule 87)."""
@@ -14955,12 +15040,11 @@ class Bridge:
             rid = str(r.get("room_id") or r.get("id") or "")
             if not rid:
                 continue
-            members = r.get("members") if isinstance(r.get("members"), list) else []
             rooms.append({
                 "room_id": rid,
                 "name": str(r.get("name") or rid),
-                "members": [str(m) for m in members],
-                "disbanded": bool(r.get("disbanded")),
+                "members": self._room_member_names(r.get("members")),
+                "disbanded": bool(r.get("disbanded") or r.get("disbanded_at")),
             })
         return {"rooms": rooms}
 
@@ -14970,19 +15054,33 @@ class Bridge:
         members = p.get("members")
         if not isinstance(name, str) or not name.strip():
             raise BridgeError("bad_request", "room name is required")
-        if not isinstance(members, list) or len(members) < 1:
-            raise BridgeError("bad_request", "at least one member is required")
-        clean_members = [str(m).strip() for m in members if isinstance(m, str) and m.strip()][:16]
-        if not clean_members:
-            raise BridgeError("bad_request", "at least one member is required")
+        if not isinstance(members, list):
+            raise BridgeError("bad_request", "members must be a list of 2 to 6 bots")
+        seen: set[str] = set()
+        clean_members: list[str] = []
+        for m in members:
+            if isinstance(m, str):
+                trimmed = m.strip()
+                key = trimmed.casefold()
+                if trimmed and key not in seen:
+                    seen.add(key)
+                    clean_members.append(trimmed)
+        if not (2 <= len(clean_members) <= 6):
+            raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
+        member_objects = [
+            {"member_id": m, "profile": m, "handle": m}
+            for m in clean_members
+        ]
         conn = await self._conn(p.get("bot"))
         rid = f"room-{uuid.uuid4().hex[:10]}"
-        res = await self._call_optional_rpc(conn, "groups.create", room_id=rid, name=name.strip()[:80], members=clean_members)
+        res = await self._call_optional_rpc(
+            conn, "groups.create", room_id=rid, name=name.strip()[:80], members=member_objects,
+        )
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
         return {
             "room_id": str(room.get("room_id") or rid),
             "name": str(room.get("name") or name.strip()[:80]),
-            "members": [str(m) for m in (room.get("members") or clean_members)],
+            "members": self._room_member_names(room.get("members")) or clean_members,
         }
 
     async def op_rooms_state(self, p) -> dict:
@@ -14996,8 +15094,8 @@ class Bridge:
         return {
             "room_id": str(room.get("room_id") or rid.strip()),
             "name": str(room.get("name") or rid.strip()),
-            "members": [str(m) for m in (room.get("members") or [])],
-            "driver_status": str(res.get("driver_status") or "idle"),
+            "members": self._room_member_names(room.get("members")),
+            "driver_status": self._room_driver_status(res.get("driver_status")),
         }
 
     async def op_rooms_log(self, p) -> dict:
@@ -15016,10 +15114,15 @@ class Bridge:
             if not isinstance(ev, dict):
                 continue
             payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else None
+            if actor is not None:
+                sender = str(actor.get("display_name") or actor.get("profile") or actor.get("id") or actor.get("kind") or "bot")
+            else:
+                sender = str(ev.get("sender") or payload.get("sender") or ev.get("actor") or "bot")
             text = str(payload.get("text") or payload.get("content") or ev.get("text") or "")
             events.append({
                 "seq": int(ev.get("seq") or 0),
-                "sender": str(ev.get("sender") or payload.get("sender") or ev.get("actor") or "bot"),
+                "sender": sender,
                 "kind": str(ev.get("kind") or ev.get("type") or "message"),
                 "text": text[:2000],
             })
@@ -15037,8 +15140,19 @@ class Bridge:
             raise BridgeError("bad_request", "room_id is required")
         if not isinstance(text, str) or not text.strip():
             raise BridgeError("bad_request", "text is required")
+        thread_id = p.get("thread_id")
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            thread_id = "main"
+        else:
+            thread_id = thread_id.strip()[:64]
         conn = await self._conn(p.get("bot"))
-        res = await self._call_optional_rpc(conn, "groups.send", room_id=rid.strip(), payload={"text": text.strip()})
+        res = await self._call_optional_rpc(
+            conn,
+            "groups.send",
+            room_id=rid.strip(),
+            event_id=f"omher-{uuid.uuid4().hex}",
+            payload={"text": text.strip(), "thread_id": thread_id},
+        )
         return {
             "accepted": bool(res.get("accepted", True)),
             "driver_started": bool(res.get("driver_started", False)),
@@ -15090,6 +15204,7 @@ class Bridge:
             raise BridgeError("not_found", f"plugin folder {name} outside plugins dir") from None
 
         def _run_audit() -> dict:
+            _ensure_omh_importable()
             from omh.workflows.plugin_risk_audit import audit_plugin_risk
 
             report = audit_plugin_risk(resolved_target)
@@ -15102,9 +15217,26 @@ class Bridge:
             if cfg_path.is_file() and not cfg_path.is_symlink():
                 try:
                     raw_cfg = cfg_path.read_text(encoding="utf-8", errors="replace")
-                    if "isolation: host" in raw_cfg or 'isolation: "host"' in raw_cfg:
-                        isolation = "host"
-                except OSError:
+                    try:
+                        parsed = _yaml_safe_load(raw_cfg)
+                        plugins_cfg = parsed.get("plugins") if isinstance(parsed, dict) else None
+                        if isinstance(plugins_cfg, dict) and str(plugins_cfg.get("isolation") or "").strip().lower() == "host":
+                            isolation = "host"
+                    except ImportError:
+                        in_plugins = False
+                        for line in raw_cfg.splitlines():
+                            stripped = line.split("#", 1)[0].rstrip()
+                            if not stripped.strip():
+                                continue
+                            if not line[:1].isspace():
+                                in_plugins = stripped.strip() == "plugins:"
+                                continue
+                            if in_plugins:
+                                m = re.match(r"^\s+isolation\s*:\s*['\"]?([A-Za-z0-9_-]+)['\"]?\s*$", stripped)
+                                if m and m.group(1).lower() == "host":
+                                    isolation = "host"
+                                    break
+                except Exception:
                     pass
             return {
                 "name": name,
@@ -15115,6 +15247,10 @@ class Bridge:
 
         try:
             return await asyncio.to_thread(_run_audit)
+        except RuntimeError as exc:
+            if "secure plugin audit" in str(exc).lower():
+                raise BridgeError("unsupported", "static plugin audit is unavailable on this platform") from None
+            raise BridgeError("audit_failed", _clip(str(exc), 240)) from None
         except Exception as exc:
             raise BridgeError("audit_failed", _clip(str(exc), 240)) from None
 
@@ -15127,16 +15263,35 @@ class Bridge:
         def _enrich() -> list[dict]:
             skills_root = Path(bot["path"]) / "skills"
             lock_names: set[str] = set()
-            for lock_file in (Path(bot["path"]) / "skills.lock", Path(bot["path"]) / "skill_lock.json"):
-                if lock_file.is_file() and not lock_file.is_symlink():
-                    try:
-                        text = lock_file.read_text(encoding="utf-8", errors="replace")
-                        for item in raw_skills:
-                            sname = str(item.get("name") or "")
-                            if sname and sname in text:
-                                lock_names.add(sname)
-                    except OSError:
-                        pass
+            usage_file = skills_root / ".usage.json"
+            if usage_file.is_file() and not usage_file.is_symlink():
+                try:
+                    raw_usage = json.loads(usage_file.read_text(encoding="utf-8", errors="replace"))
+                    if isinstance(raw_usage, dict):
+                        entries = raw_usage.get("skills") if isinstance(raw_usage.get("skills"), dict) else raw_usage
+                        if isinstance(entries, dict):
+                            for k, v in entries.items():
+                                if isinstance(v, dict) and v.get("locked") is True:
+                                    lock_names.add(str(k))
+                except (OSError, ValueError):
+                    pass
+            skill_sizes: dict[str, int] = {}
+            if skills_root.is_dir() and not skills_root.is_symlink():
+                try:
+                    resolved_root = skills_root.resolve()
+                    for dirpath, dirnames, filenames in os.walk(skills_root, followlinks=False):
+                        dp = Path(dirpath)
+                        dirnames[:] = [d for d in dirnames if not (dp / d).is_symlink()]
+                        if "SKILL.md" in filenames:
+                            candidate = dp / "SKILL.md"
+                            if candidate.is_file() and not candidate.is_symlink():
+                                try:
+                                    candidate.resolve().relative_to(resolved_root)
+                                    skill_sizes.setdefault(dp.name, candidate.stat().st_size)
+                                except (OSError, ValueError):
+                                    pass
+                except OSError:
+                    pass
             out: list[dict] = []
             for item in raw_skills:
                 if not isinstance(item, dict):
@@ -15146,12 +15301,8 @@ class Bridge:
                     continue
                 desc = str(item.get("description") or "")
                 est_tokens = max(1, (len(sname) + len(desc)) // 4)
-                candidate = skills_root / sname / "SKILL.md"
-                if candidate.is_file() and not candidate.is_symlink():
-                    try:
-                        est_tokens = max(est_tokens, candidate.stat().st_size // 4)
-                    except OSError:
-                        pass
+                if sname in skill_sizes:
+                    est_tokens = max(est_tokens, skill_sizes[sname] // 4)
                 out.append({
                     "name": sname,
                     "description": desc[:240],

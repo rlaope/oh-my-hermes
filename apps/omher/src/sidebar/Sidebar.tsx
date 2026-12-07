@@ -389,22 +389,6 @@ export function Sidebar() {
           </button>
           <button
             type="button"
-            className={`nav nav-i${s.ui.view === "rooms" ? " on" : ""}`}
-            aria-current={s.ui.view === "rooms" ? "page" : undefined}
-            title={t("nav.rooms")}
-            onClick={() => s.openRooms()}
-            data-testid="nav-rooms"
-          >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="9" cy="8" r="3" />
-              <circle cx="17" cy="9" r="2.5" />
-              <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" />
-              <path d="M16 14.5c2.2.4 4 2.3 4 5.5" />
-            </svg>
-            <span className="vh">{t("nav.rooms")}</span>
-          </button>
-          <button
-            type="button"
             className={`nav nav-i${inSettings && s.ui.settingsPage !== "accounts" ? " on" : ""}`}
             title={t("nav.settings")}
             onClick={() => (inSettings ? s.closeSettings() : s.openSettings())}

@@ -3433,4 +3433,10 @@ export const ko: Record<Key, string> = {
   "desk.title": "봇 데스크톱",
   "desk.running": "실행 중 ({geo})",
   "desk.refresh": "미리보기",
+  "pn.tools": "도구",
+  "ctx.cacheWarm": "캐시 {tier} · {ttl}",
+  "sa.tools": "도구 {n}회",
+  "sa.notFound": "서브에이전트가 이미 종료됐어요",
+  "rooms.needMembers": "로컬 봇 2~6개를 선택하세요",
+  "goto.actOpenRooms": "멀티봇 룸 열기",
 };

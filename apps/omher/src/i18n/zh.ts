@@ -3433,4 +3433,10 @@ export const zh: Record<Key, string> = {
   "desk.title": "机器人桌面",
   "desk.running": "运行中 ({geo})",
   "desk.refresh": "预览",
+  "pn.tools": "工具",
+  "ctx.cacheWarm": "缓存 {tier} · {ttl}",
+  "sa.tools": "{n} 次工具",
+  "sa.notFound": "子智能体已结束",
+  "rooms.needMembers": "请选择 2–6 个本地机器人",
+  "goto.actOpenRooms": "打开多机器人讨论室",
 };

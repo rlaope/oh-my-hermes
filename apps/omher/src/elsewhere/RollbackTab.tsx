@@ -6,7 +6,16 @@ import { Spinner } from "../ui";
 
 type Checkpoint = OpMap["rollback.list"]["result"]["checkpoints"][number];
 
-/** Right-panel Checkpoints tab: shadow-git rollback list, diff inspection, and confirm-gated restore (rule 86). */
+function formatTs(ts: Checkpoint["ts"]): string {
+  if (ts === null || ts === undefined || ts === "") return "";
+  if (typeof ts === "number") {
+    const ms = ts > 1e12 ? ts : ts * 1000;
+    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return String(ts);
+}
+
+/** Right-panel Checkpoints viewer: shadow-git rollback list, diff inspection, and confirm-gated restore (rule 86). */
 export function RollbackTab({ bot }: { bot: Bot }) {
   const s = useStore();
   const session = s.ui.thread ?? undefined;
@@ -21,27 +30,36 @@ export function RollbackTab({ bot }: { bot: Bot }) {
   const [busyHash, setBusyHash] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await getStore().actions.rollbackList(bot.name, session);
-      setEnabled(res.enabled);
-      setItems(res.checkpoints);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setItems([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [bot.name, session]);
+  const load = useCallback(
+    async (cancelled?: () => boolean) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await getStore().actions.rollbackList(bot.name, session);
+        if (cancelled?.()) return;
+        setEnabled(res.enabled);
+        setItems(res.checkpoints);
+      } catch (e) {
+        if (cancelled?.()) return;
+        setError(e instanceof Error ? e.message : String(e));
+        setItems([]);
+      } finally {
+        if (!cancelled?.()) setLoading(false);
+      }
+    },
+    [bot.name, session],
+  );
 
   useEffect(() => {
+    let dead = false;
     setDiffHash(null);
     setDiffText("");
     setConfirmHash(null);
     setNotice(null);
-    void load();
+    void load(() => dead);
+    return () => {
+      dead = true;
+    };
   }, [load]);
 
   const openDiff = async (hash: string) => {
@@ -104,50 +122,53 @@ export function RollbackTab({ bot }: { bot: Bot }) {
       {!loading && !error && enabled && items.length === 0 && <div className="pn-empty">{t("rb.empty")}</div>}
       {!loading && items.length > 0 && (
         <ul className="pn-list">
-          {items.map((cp) => (
-            <li key={cp.hash} className="pn-card" data-testid={`checkpoint-${cp.hash}`}>
-              <div className="pn-card-top">
-                <code className="pn-mono">{cp.hash.slice(0, 8)}</code>
-                <span className="pn-sub">{t("rb.files", { n: cp.files })}</span>
-              </div>
-              {cp.label && <div className="pn-card-title">{cp.label}</div>}
-              <div className="pn-actions">
-                <button type="button" className="pn-btn" onClick={() => void openDiff(cp.hash)}>
-                  {t("rb.diff")}
-                </button>
-                {confirmHash === cp.hash ? (
-                  <>
+          {items.map((cp) => {
+            const when = formatTs(cp.ts);
+            return (
+              <li key={cp.hash} className="pn-card" data-testid={`checkpoint-${cp.hash}`}>
+                <div className="pn-card-top">
+                  <code className="pn-mono">{cp.hash.slice(0, 8)}</code>
+                  {when && <span className="pn-sub">{when}</span>}
+                </div>
+                {cp.label && <div className="pn-card-title">{cp.label}</div>}
+                <div className="pn-actions">
+                  <button type="button" className="pn-btn" onClick={() => void openDiff(cp.hash)}>
+                    {t("rb.diff")}
+                  </button>
+                  {confirmHash === cp.hash ? (
+                    <>
+                      <button
+                        type="button"
+                        className="pn-btn pn-btn-danger"
+                        disabled={busyHash === cp.hash}
+                        onClick={() => void restore(cp.hash)}
+                        data-testid={`checkpoint-confirm-${cp.hash}`}
+                      >
+                        {t("rb.confirmRestore")}
+                      </button>
+                      <button type="button" className="pn-btn" onClick={() => setConfirmHash(null)}>
+                        {t("rb.cancel")}
+                      </button>
+                    </>
+                  ) : (
                     <button
                       type="button"
-                      className="pn-btn pn-btn-danger"
-                      disabled={busyHash === cp.hash}
-                      onClick={() => void restore(cp.hash)}
-                      data-testid={`checkpoint-confirm-${cp.hash}`}
+                      className="pn-btn"
+                      onClick={() => setConfirmHash(cp.hash)}
+                      data-testid={`checkpoint-restore-${cp.hash}`}
                     >
-                      {t("rb.confirmRestore")}
+                      {t("rb.restore")}
                     </button>
-                    <button type="button" className="pn-btn" onClick={() => setConfirmHash(null)}>
-                      {t("rb.cancel")}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="pn-btn"
-                    onClick={() => setConfirmHash(cp.hash)}
-                    data-testid={`checkpoint-restore-${cp.hash}`}
-                  >
-                    {t("rb.restore")}
-                  </button>
+                  )}
+                </div>
+                {diffHash === cp.hash && (
+                  <pre className="pn-pre" data-testid="rollback-diff-view">
+                    {diffLoading ? "…" : diffText}
+                  </pre>
                 )}
-              </div>
-              {diffHash === cp.hash && (
-                <pre className="pn-pre" data-testid="rollback-diff-view">
-                  {diffLoading ? "…" : diffText}
-                </pre>
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

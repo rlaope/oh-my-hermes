@@ -10,30 +10,39 @@ export function BotDesktopCard({ bot }: { bot: Bot }) {
   const [status, setStatus] = useState<DisplayStatus | null>(null);
   const [thumb, setThumb] = useState<string>("");
 
-  const load = useCallback(async () => {
-    if (bot.status !== "online") return;
-    try {
-      const st = await getStore().actions.displayStatus(bot.name);
-      setStatus(st);
-    } catch {
-      setStatus(null);
-    }
-  }, [bot.name, bot.status]);
+  const loadThumb = useCallback(
+    async (cancelled?: () => boolean) => {
+      try {
+        const res = await getStore().actions.displayThumbnail(bot.name);
+        if (!cancelled?.() && !res.suppressed && res.data_url) setThumb(res.data_url);
+      } catch {
+        /* ignore */
+      }
+    },
+    [bot.name],
+  );
 
   useEffect(() => {
+    let dead = false;
     setStatus(null);
     setThumb("");
-    void load();
-  }, [load]);
-
-  const loadThumb = async () => {
-    try {
-      const res = await getStore().actions.displayThumbnail(bot.name);
-      if (!res.suppressed && res.data_url) setThumb(res.data_url);
-    } catch {
-      /* ignore */
-    }
-  };
+    if (bot.status !== "online") return () => {
+      dead = true;
+    };
+    void (async () => {
+      try {
+        const st = await getStore().actions.displayStatus(bot.name);
+        if (dead) return;
+        setStatus(st);
+        if (st.supported && st.running) void loadThumb(() => dead);
+      } catch {
+        if (!dead) setStatus(null);
+      }
+    })();
+    return () => {
+      dead = true;
+    };
+  }, [bot.name, bot.status, loadThumb]);
 
   if (!status || !status.supported || !status.running) return null;
 

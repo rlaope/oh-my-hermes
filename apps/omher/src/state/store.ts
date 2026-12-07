@@ -79,7 +79,7 @@ import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { doneOf, sleptFor, type LastDone } from "./workStatus";
 
-export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "rollback" | "subagents" | "runs" | "needs" | "her";
+export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
 
 // ---- view model types -----------------------------------------------------------------------
 
@@ -637,6 +637,8 @@ export interface Chat {
    *  arrival order across all chats: at most SHOTS_KEPT here and SHOTS_TOTAL in all, in memory only, so a reopened
    *  chat's steps have none. */
   shots?: { id: string; url: string; n: number }[];
+  /** Latest non-blocking `/btw` side-question answer received for this chat (`btw.answer`, rule 86). */
+  btw?: { taskId: string; question: string; text: string; error: string; ts: number };
   /** How the last turn ended, for the done mark (workStatus.ts): unset for a quick reply with no steps. */
   lastDone?: LastDone;
   /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
@@ -1833,6 +1835,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const slot = answerSlot(c);
         return withItems(c, [...c.items.slice(0, slot), msg, ...c.items.slice(slot)]);
       });
+    case "btw.answer":
+      return touchChat(state, bot, (c) => ({
+        ...c,
+        btw: { taskId: ev.task_id, question: ev.question, text: ev.text, error: ev.error, ts: now },
+      }));
     case "message": {
       let added = false;
       const next = touchChat(state, bot, (c) => {
@@ -2962,9 +2969,8 @@ export interface Actions {
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
   /** Track C: Hermes v0.23.6 session controls, shadow-git rollback, and live subagent inspector (rule 86). */
   chatBtw(bot: string, text: string, session?: string): Promise<OpMap["chat.btw"]["result"]>;
-  chatBranch(bot: string, opts?: { name?: string; count?: number; session?: string }): Promise<OpMap["chat.branch"]["result"]>;
+  chatBranch(bot: string, opts?: { title?: string; name?: string; through_message_id?: number; session?: string }): Promise<OpMap["chat.branch"]["result"]>;
   chatCompress(bot: string, session?: string): Promise<OpMap["chat.compress"]["result"]>;
-  mcpReload(bot: string, session?: string): Promise<OpMap["mcp.reload"]["result"]>;
   sessionContext(bot: string, session?: string): Promise<OpMap["session.context"]["result"]>;
   rollbackList(bot: string, session?: string): Promise<OpMap["rollback.list"]["result"]>;
   rollbackDiff(bot: string, hash: string, session?: string): Promise<OpMap["rollback.diff"]["result"]>;
@@ -2974,7 +2980,6 @@ export interface Actions {
   subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
   subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
   /** Track D: Hosted rooms, cron inbox, plugin audit, skills detail & bot desktop (rule 87). */
-  automationsRunNow(bot: string, job: string): Promise<OpMap["automations.run_now"]["result"]>;
   inboxList(bot: string, limit?: number): Promise<OpMap["inbox.list"]["result"]>;
   inboxRead(bot: string, sessionId: string, read?: boolean): Promise<OpMap["inbox.read"]["result"]>;
   roomsList(bot: string): Promise<OpMap["rooms.list"]["result"]>;
@@ -4547,11 +4552,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     chatBtw: (bot, text, session) => bridge.request("chat.btw", session ? { bot, text, session } : { bot, text }),
     chatBranch: (bot, opts) => bridge.request("chat.branch", { bot, ...(opts ?? {}) }),
     chatCompress: (bot, session) => bridge.request("chat.compress", session ? { bot, session } : { bot }),
-    mcpReload: (bot, session) => bridge.request("mcp.reload", session ? { bot, session } : { bot }),
     sessionContext: (bot, session) => bridge.request("session.context", session ? { bot, session } : { bot }),
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
-    rollbackRestore: (bot, hash, opts) => bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) }),
+    rollbackRestore: async (bot, hash, opts) => {
+      const res = await bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) });
+      if (res.success && res.history_removed > 0) {
+        if (opts?.session) void actions.openThread(bot, opts.session);
+        else void readChat(bot).catch(() => {});
+      }
+      return res;
+    },
     subagentsList: (bot, session) => bridge.request("subagents.list", session ? { bot, session } : { bot }),
     subagentsTail: (bot, subagentId, session) =>
       bridge.request("subagents.tail", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
@@ -4559,7 +4570,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       bridge.request("subagents.steer", session ? { bot, subagent_id: subagentId, text, session } : { bot, subagent_id: subagentId, text }),
     subagentsInterrupt: (bot, subagentId, session) =>
       bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
-    automationsRunNow: (bot, job) => bridge.request("automations.run_now", { bot, job }),
     inboxList: (bot, limit) => bridge.request("inbox.list", limit !== undefined ? { bot, limit } : { bot }),
     inboxRead: (bot, sessionId, read) => bridge.request("inbox.read", read !== undefined ? { bot, session_id: sessionId, read } : { bot, session_id: sessionId }),
     roomsList: (bot) => bridge.request("rooms.list", { bot }),
