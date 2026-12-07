@@ -295,10 +295,19 @@ describe("a panel tab's pane layout", () => {
     }
     // Korean layout on Win/Linux
     expect(paneKey(key({ key: "ㅣ", code: "KeyL", ctrlKey: true, altKey: true }), false, { vimKeys: true })).toEqual({ kind: "focus", dir: "right" });
-    // AltGraph rejected on Win/Linux
+    // AltGraph rejected on Win/Linux (including European AltGr Latin characters when AltGraph flag is absent)
     const altGr = (k: string, code: string, shiftKey = false) =>
       key({ key: k, code, ctrlKey: true, altKey: true, shiftKey, getModifierState: (m) => m === "AltGraph" });
     expect(paneKey(altGr("h", "KeyH"), false, { vimKeys: true })).toBeNull();
     expect(paneKey(altGr("L", "KeyL", true), false, { vimKeys: true })).toBeNull();
+    expect(paneKey(key({ key: "ł", code: "KeyL", ctrlKey: true, altKey: true }), false, { vimKeys: true })).toBeNull();
+  });
+
+  it("does not misinterpret non-QWERTY Latin letters (AZERTY ⌘Z / Dvorak ⌘E) via physical e.code", () => {
+    // French AZERTY: physical KeyW produces 'z' — ⌘Z (Undo) / Ctrl+Shift+Z (Redo) must never close a pane
+    expect(paneKey(key({ key: "z", code: "KeyW", metaKey: true }), true)).toBeNull();
+    expect(paneKey(key({ key: "Z", code: "KeyW", ctrlKey: true, shiftKey: true }), false)).toBeNull();
+    // Dvorak: physical KeyD produces 'e' — ⌘E must never split right
+    expect(paneKey(key({ key: "e", code: "KeyD", metaKey: true }), true)).toBeNull();
   });
 });

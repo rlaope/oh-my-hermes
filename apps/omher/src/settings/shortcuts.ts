@@ -17,6 +17,7 @@ export const SHORTCUTS: [string, Key][] = [
   [MAC ? "⌘J" : "Ctrl+J · Ctrl+Shift+J", "key.nextAsk"],
   [MAC ? "⌥↑ · ⌥↓" : "Alt+↑ · Alt+↓", "key.ownMessages"],
   [`${MOD}N`, "key.newSession"],
+  [MAC ? "⌘⇧N" : "Ctrl+Shift+N", "key.newBot"],
   [MAC ? "⌘T" : "Ctrl+Shift+T", "key.newShell"],
   [MAC ? "⌘⇧] · ⌘⇧[" : "Ctrl+Shift+] · Ctrl+Shift+[", "key.stepSession"],
   [MAC ? "⌘⌥1 … ⌘⌥9" : "Ctrl+Alt+1 … Ctrl+Alt+9", "key.jumpSpace"],

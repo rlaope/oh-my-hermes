@@ -291,16 +291,17 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
       pt.undo = afterOpen(pt.raw, pt.el, readTermSettings(), pt.remake);
     }
     applyLook(pt.term, termTheme(look, readTermSettings()), readTermSettings());
-    refit(pt);
+    const isShown = desiredShown.get(key) ?? true;
+    if (isShown) refit(pt);
     if (fresh) void start(key, pt, want, restored, gh);
     const ro = new ResizeObserver(() => refit(pt));
     ro.observe(box);
     // and when its cells change size (the GPU renderer arrived after this fit, or went)
     const cells = () => refit(pt);
     pt.el.addEventListener(CELLS_EVENT, cells);
-    onVisible(pt.term, true);
+    onVisible(isShown ? pt.term : pt.raw, isShown);
     // a pane is made when it comes to the front (a new tab, a split): once xterm has loaded, it takes the keyboard
-    if (fresh) pt.term.focus();
+    if (fresh && isShown) pt.term.focus();
     detach = () => {
       ro.disconnect();
       pt.el.removeEventListener(CELLS_EVENT, cells);
@@ -327,8 +328,12 @@ export function focusTerm(key: number): void {
   p.term.focus();
 }
 
+/** Desired visibility recorded before xterm finishes lazy-loading so hidden/restored tabs never mount as shown=true. */
+const desiredShown = new Map<number, boolean>();
+
 /** The panel shows or hides: a hidden terminal gives its GPU context back; a shown one is measured again. */
 export function showTerm(key: number, shown: boolean): void {
+  desiredShown.set(key, shown);
   const p = terms.get(key);
   if (!p) return;
   onVisible(shown ? p.term : p.raw, shown);
@@ -337,6 +342,7 @@ export function showTerm(key: number, shown: boolean): void {
 
 /** Close pane `key`: its shell is stopped, its terminal thrown away and the files dropped on it removed. */
 export function disposeTerm(key: number): void {
+  desiredShown.delete(key);
   const p = terms.get(key);
   if (!p) return;
   terms.delete(key);

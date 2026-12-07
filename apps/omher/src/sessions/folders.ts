@@ -194,7 +194,7 @@ export function folderSummary(statuses: readonly ("busy" | "news" | "bell" | "ok
 
 // ---- pure Space badge & Git worktree grouping -------------------------------------------------------------------
 
-function firstGrapheme(s: string): string {
+export function firstGrapheme(s: string): string {
   if (!s) return "";
   if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
     const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -310,7 +310,8 @@ function parseWorktreePath(cwd: string): ParsedWorktree | null {
 
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i];
-    if (seg === ".worktrees" || seg === ".git-worktrees") {
+    const cmp = sep === "\\" ? seg.toLowerCase() : seg;
+    if (cmp === ".worktrees" || cmp === ".git-worktrees") {
       if (i === 0) continue;
       const parentName = segments[i - 1];
       const worktreeLabel = segments.slice(i + 1).join("/");
@@ -319,7 +320,7 @@ function parseWorktreePath(cwd: string): ParsedWorktree | null {
       return { parentName, worktreeLabel, parentPath };
     }
     for (const suffix of ["-worktrees", "-wt"] as const) {
-      if (seg.endsWith(suffix) && seg.length > suffix.length) {
+      if (cmp.endsWith(suffix) && seg.length > suffix.length) {
         const parentName = seg.slice(0, -suffix.length);
         const worktreeLabel = segments.slice(i + 1).join("/");
         if (!parentName || !worktreeLabel) continue;

@@ -383,12 +383,24 @@ pub fn guide_path(home: &Path) -> PathBuf {
     config_dir(home).join("LAYOUT_AGENTS.md")
 }
 
-/// Refuse symlinks (and non-directories) on `~/.omher` outright.
+#[cfg(windows)]
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// Refuse symlinks / Windows reparse points (junctions) and non-directories on `~/.omher` outright.
 fn ensure_safe_dir(home: &Path) -> Result<PathBuf, String> {
     let dir = config_dir(home);
     match fs::symlink_metadata(&dir) {
         Ok(meta) => {
-            if meta.file_type().is_symlink() {
+            if meta.file_type().is_symlink() || is_reparse_point(&meta) {
                 return Err("config directory ~/.omher must not be a symlink".into());
             }
             if !meta.is_dir() {
@@ -401,12 +413,12 @@ fn ensure_safe_dir(home: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Refuse symlinks on both `~/.omher` and `path` (e.g. `layout.json` or `LAYOUT_AGENTS.md`) outright.
+/// Refuse symlinks / Windows reparse points on both `~/.omher` and `path` (e.g. `layout.json` or `LAYOUT_AGENTS.md`).
 fn ensure_safe_target(home: &Path, path: &Path) -> Result<(), String> {
     ensure_safe_dir(home)?;
     match fs::symlink_metadata(path) {
         Ok(meta) => {
-            if meta.file_type().is_symlink() {
+            if meta.file_type().is_symlink() || is_reparse_point(&meta) {
                 return Err("layout file must not be a symlink".into());
             }
             if !meta.is_file() {
@@ -443,7 +455,9 @@ fn open_regular_no_follow(path: &Path) -> Result<fs::File, String> {
 }
 
 /// Parse and validate a JSON string into a normalized [`LayoutConfig`].
+/// Strips an optional UTF-8 BOM (common when edited with Windows Notepad / PowerShell 5.1).
 pub fn parse_config(text: &str) -> Result<LayoutConfig, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let raw: LayoutConfig = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     raw.validate_and_normalize()
 }
@@ -616,7 +630,40 @@ fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<()
     ensure_safe_target(home, target).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })?;
-    fs::rename(&tmp, target).map_err(|e| {
+    #[cfg(windows)]
+    let rename_res = {
+        let mut last_err = None;
+        let mut ok = false;
+        for attempt in 0..8 {
+            match fs::rename(&tmp, target) {
+                Ok(()) => {
+                    ok = true;
+                    break;
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+                    ) || matches!(e.raw_os_error(), Some(5) | Some(32)) =>
+                {
+                    last_err = Some(e);
+                    std::thread::sleep(Duration::from_millis(15 * (attempt + 1)));
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    break;
+                }
+            }
+        }
+        if ok {
+            Ok(())
+        } else {
+            Err(last_err.unwrap())
+        }
+    };
+    #[cfg(not(windows))]
+    let rename_res = fs::rename(&tmp, target);
+    rename_res.map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("could not save {}: {e}", target.display())
     })
@@ -740,12 +787,14 @@ struct WatchState {
 pub struct LayoutWatcher {
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<WatchState>>,
+    io_lock: Arc<Mutex<()>>,
 }
 
 impl LayoutWatcher {
     /// Start polling `~/.omher/layout.json` every 1s for external edits.
     pub fn start(app: AppHandle, home: Option<PathBuf>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let io_lock = Arc::new(Mutex::new(()));
         let initial = match &home {
             Some(h) => WatchState {
                 stamp: file_stamp(h),
@@ -765,21 +814,25 @@ impl LayoutWatcher {
         if let Some(home) = home {
             let stop_flag = Arc::clone(&stop);
             let shared = Arc::clone(&state);
+            let lock = Arc::clone(&io_lock);
             let _ = std::thread::Builder::new().name("omher-layout".into()).spawn(move || {
                 while !stop_flag.load(Ordering::Relaxed) {
                     std::thread::sleep(POLL_EVERY);
                     if stop_flag.load(Ordering::Relaxed) {
                         break;
                     }
-                    let next_stamp = file_stamp(&home);
-                    let changed = {
-                        let guard = shared.lock().unwrap();
-                        guard.stamp != next_stamp
+                    let (next_stamp, next_state) = {
+                        let _io = lock.lock().unwrap();
+                        let stamp = file_stamp(&home);
+                        let changed = {
+                            let guard = shared.lock().unwrap();
+                            guard.stamp != stamp
+                        };
+                        if !changed {
+                            continue;
+                        }
+                        (stamp, read_state(&home))
                     };
-                    if !changed {
-                        continue;
-                    }
-                    let next_state = read_state(&home);
                     let should_emit = {
                         let mut guard = shared.lock().unwrap();
                         guard.stamp = next_stamp;
@@ -793,15 +846,7 @@ impl LayoutWatcher {
                 }
             });
         }
-        Self { stop, state }
-    }
-
-    /// Record a write/reset initiated by the app so the poller does not re-emit the same snapshot.
-    pub fn sync_written(&self, home: &Path, next: &LayoutState) {
-        let stamp = file_stamp(home);
-        let mut guard = self.state.lock().unwrap();
-        guard.stamp = stamp;
-        guard.last = next.clone();
+        Self { stop, state, io_lock }
     }
 
     /// Stop the polling thread on app quit.
@@ -827,11 +872,19 @@ pub async fn layout_read() -> Result<LayoutState, String> {
 #[tauri::command]
 pub async fn layout_write(app: AppHandle, watcher: State<'_, LayoutWatcher>, config: LayoutConfig) -> Result<LayoutState, String> {
     let home = crate::user_home()?;
-    let home_for_write = home.clone();
-    let state = tauri::async_runtime::spawn_blocking(move || write_config(&home_for_write, config))
-        .await
-        .map_err(|e| e.to_string())??;
-    watcher.sync_written(&home, &state);
+    let io_lock = Arc::clone(&watcher.io_lock);
+    let shared = Arc::clone(&watcher.state);
+    let state = tauri::async_runtime::spawn_blocking(move || {
+        let _io = io_lock.lock().unwrap();
+        let next = write_config(&home, config)?;
+        let stamp = file_stamp(&home);
+        let mut guard = shared.lock().unwrap();
+        guard.stamp = stamp;
+        guard.last = next.clone();
+        Ok::<LayoutState, String>(next)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit(EVENT, state.clone());
     Ok(state)
 }
@@ -839,11 +892,19 @@ pub async fn layout_write(app: AppHandle, watcher: State<'_, LayoutWatcher>, con
 #[tauri::command]
 pub async fn layout_reset(app: AppHandle, watcher: State<'_, LayoutWatcher>) -> Result<LayoutState, String> {
     let home = crate::user_home()?;
-    let home_for_reset = home.clone();
-    let state = tauri::async_runtime::spawn_blocking(move || reset_config(&home_for_reset))
-        .await
-        .map_err(|e| e.to_string())??;
-    watcher.sync_written(&home, &state);
+    let io_lock = Arc::clone(&watcher.io_lock);
+    let shared = Arc::clone(&watcher.state);
+    let state = tauri::async_runtime::spawn_blocking(move || {
+        let _io = io_lock.lock().unwrap();
+        let next = reset_config(&home)?;
+        let stamp = file_stamp(&home);
+        let mut guard = shared.lock().unwrap();
+        guard.stamp = stamp;
+        guard.last = next.clone();
+        Ok::<LayoutState, String>(next)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit(EVENT, state.clone());
     Ok(state)
 }
@@ -1139,5 +1200,13 @@ mod tests {
 
         assert_ne!(stamp_a, stamp_b);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn parse_config_accepts_windows_utf8_bom() {
+        let bom_json = "\u{feff}{\"version\":1,\"sidebar\":{\"mode\":\"spaces-agents\",\"rail\":true}}";
+        let cfg = parse_config(bom_json).expect("BOM-prefixed layout.json should parse cleanly");
+        assert_eq!(cfg.sidebar.mode, SidebarMode::SpacesAgents);
+        assert!(cfg.sidebar.rail);
     }
 }

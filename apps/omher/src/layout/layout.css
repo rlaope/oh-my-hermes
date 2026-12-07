@@ -556,11 +556,16 @@
   padding: 3px 4px;
   border-radius: 999px;
   border: 1px solid var(--line);
+  background: var(--side);
   background: color-mix(in srgb, var(--side) 92%, transparent);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   box-shadow: var(--pop-shadow);
   opacity: 0.72;
   transition: opacity 0.14s ease;
+}
+.window[data-space-rail="true"] .layout-escape {
+  left: 48px;
 }
 .layout-escape:hover,
 .layout-escape:focus-within {
