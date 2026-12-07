@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useState } from "react";
+import type { Bot, OpMap } from "../lib/protocol";
+import { getStore, useStore } from "../state/store";
+import { t } from "../i18n";
+import { Spinner } from "../ui";
+
+type SubagentRow = OpMap["subagents.list"]["result"]["subagents"][number];
+
+/** Right-panel Subagents tab: live list, bounded tail viewer, steer input, and interrupt (rule 86). */
+export function SubagentsTab({ bot }: { bot: Bot }) {
+  const s = useStore();
+  const session = s.ui.thread ?? undefined;
+  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<SubagentRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [openTailId, setOpenTailId] = useState<string | null>(null);
+  const [tailText, setTailText] = useState<string>("");
+  const [tailLoading, setTailLoading] = useState(false);
+  const [steerDraft, setSteerDraft] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await getStore().actions.subagentsList(bot.name, session);
+      setItems(res.subagents);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [bot.name, session]);
+
+  useEffect(() => {
+    setOpenTailId(null);
+    setTailText("");
+    setNotice(null);
+    void load();
+  }, [load]);
+
+  const toggleTail = async (id: string) => {
+    if (openTailId === id) {
+      setOpenTailId(null);
+      setTailText("");
+      return;
+    }
+    setOpenTailId(id);
+    setTailLoading(true);
+    try {
+      const res = await getStore().actions.subagentsTail(bot.name, id, session);
+      setTailText(res.available && res.text ? res.text : t("sa.tailEmpty"));
+    } catch (e) {
+      setTailText(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTailLoading(false);
+    }
+  };
+
+  const steer = async (id: string) => {
+    const text = (steerDraft[id] || "").trim();
+    if (!text) return;
+    setNotice(null);
+    try {
+      await getStore().actions.subagentsSteer(bot.name, id, text, session);
+      setSteerDraft((d) => ({ ...d, [id]: "" }));
+      setNotice(t("sa.steered"));
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const stop = async (id: string) => {
+    setNotice(null);
+    try {
+      await getStore().actions.subagentsInterrupt(bot.name, id, session);
+      setNotice(t("sa.stopped"));
+      await load();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="pn-body" data-testid="subagents-tab">
+      <div className="pn-head-row">
+        <span className="pn-h">{t("sa.title")}</span>
+        <button type="button" className="pn-btn" onClick={() => void load()} disabled={loading} data-testid="subagents-refresh">
+          {t("sa.refresh")}
+        </button>
+      </div>
+      {notice && (
+        <div className="pn-note" role="status" data-testid="subagents-notice">
+          {notice}
+        </div>
+      )}
+      {error && (
+        <div className="pn-empty" role="alert">
+          {error}
+        </div>
+      )}
+      {loading && <Spinner />}
+      {!loading && !error && items.length === 0 && <div className="pn-empty">{t("sa.empty")}</div>}
+      {!loading && items.length > 0 && (
+        <ul className="pn-list">
+          {items.map((sa) => (
+            <li key={sa.subagent_id} className="pn-card" data-testid={`subagent-${sa.subagent_id}`}>
+              <div className="pn-card-top">
+                <span className="pn-badge">{sa.status}</span>
+                {sa.role && <span className="pn-sub">{sa.role}</span>}
+                {sa.model && <span className="pn-sub">{sa.model}</span>}
+              </div>
+              <div className="pn-card-title">{sa.goal || sa.subagent_id}</div>
+              {sa.tool && <div className="pn-sub">{sa.tool}</div>}
+              <div className="pn-actions">
+                <button type="button" className="pn-btn" onClick={() => void toggleTail(sa.subagent_id)}>
+                  {openTailId === sa.subagent_id ? t("sa.hideTail") : t("sa.tail")}
+                </button>
+                <button
+                  type="button"
+                  className="pn-btn pn-btn-danger"
+                  onClick={() => void stop(sa.subagent_id)}
+                  data-testid={`subagent-stop-${sa.subagent_id}`}
+                >
+                  {t("sa.stop")}
+                </button>
+              </div>
+              <div className="pn-steer-row">
+                <input
+                  type="text"
+                  className="pn-input"
+                  value={steerDraft[sa.subagent_id] ?? ""}
+                  onChange={(e) => setSteerDraft((d) => ({ ...d, [sa.subagent_id]: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void steer(sa.subagent_id);
+                  }}
+                  placeholder={t("sa.steerPh")}
+                  data-testid={`subagent-steer-input-${sa.subagent_id}`}
+                />
+                <button
+                  type="button"
+                  className="pn-btn"
+                  onClick={() => void steer(sa.subagent_id)}
+                  disabled={!(steerDraft[sa.subagent_id] || "").trim()}
+                  data-testid={`subagent-steer-btn-${sa.subagent_id}`}
+                >
+                  {t("sa.steer")}
+                </button>
+              </div>
+              {openTailId === sa.subagent_id && (
+                <pre className="pn-pre" data-testid="subagent-tail-view">
+                  {tailLoading ? "…" : tailText}
+                </pre>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

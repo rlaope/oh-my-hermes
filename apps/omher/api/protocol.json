@@ -1477,6 +1477,44 @@
       },
       "result": "AttachResult"
     },
+    "chat.branch": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "count": {
+          "optional": true,
+          "type": "number"
+        },
+        "name": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ session_id: string; stored_session_id: string; title: string; message_count: number }"
+    },
+    "chat.btw": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ task_id: string }"
+    },
     "chat.command": {
       "params": {
         "bot": {
@@ -1493,6 +1531,19 @@
         }
       },
       "result": "Record<string, never>"
+    },
+    "chat.compress": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ output: string }"
     },
     "chat.discard": {
       "params": {
@@ -1789,6 +1840,19 @@
       },
       "result": "{ places: LinkPlaces }"
     },
+    "mcp.reload": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ output: string }"
+    },
     "media.read": {
       "params": {
         "bot": {
@@ -2005,6 +2069,61 @@
       },
       "result": "{ name: string; unchanged: boolean; restart_required: boolean } & PluginLoad"
     },
+    "rollback.diff": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "hash": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ stat: string; diff: string }"
+    },
+    "rollback.list": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ enabled: boolean; checkpoints: { hash: string; label: string; ts: number | string | null; files: number }[]; undo_hint: string }"
+    },
+    "rollback.restore": {
+      "params": {
+        "all": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "file_path": {
+          "optional": true,
+          "type": "string"
+        },
+        "hash": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ success: boolean; restored_to: string; reason: string; restored_files: string[]; error: string }"
+    },
     "routines.list": {
       "params": {
         "bot": {
@@ -2066,6 +2185,19 @@
       },
       "result": "{ prs: Record<string, NodePr> }"
     },
+    "session.context": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ model: string; context_used: number; context_max: number; context_percent: number; estimated_total: number; categories: { name: string; tokens: number; percent: number }[]; prompt_cache: { hits: number; writes: number; hit_rate: number } | null }"
+    },
     "skills.list": {
       "params": {
         "bot": {
@@ -2074,6 +2206,74 @@
         }
       },
       "result": "{ skills: Skill[] }"
+    },
+    "subagents.interrupt": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "subagent_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ found: boolean; subagent_id: string }"
+    },
+    "subagents.list": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ subagents: { subagent_id: string; goal: string; status: string; model: string; role: string; tool: string }[] }"
+    },
+    "subagents.steer": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "subagent_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ status: string; subagent_id: string }"
+    },
+    "subagents.tail": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "subagent_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ subagent_id: string; available: boolean; text: string; truncated: boolean }"
     },
     "tasks.linear": {
       "params": {

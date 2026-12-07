@@ -741,6 +741,66 @@ export interface OpMap {
   /** `/usage` or `/status` typed while the chat's turn runs: Hermes' `slash.exec` runs it at once, beside the turn; its
    *  answer comes as `command.output` (rule 48). */
   "chat.command": { params: { bot: string; text: string; session?: string }; result: Record<string, never> };
+  /** Non-blocking `/btw` side-question via Hermes `prompt.btw` (rule 86). */
+  "chat.btw": { params: { bot: string; text: string; session?: string }; result: { task_id: string } };
+  /** Fork a bridge-owned chat via Hermes `session.branch` (rule 86). */
+  "chat.branch": {
+    params: { bot: string; name?: string; count?: number; session?: string };
+    result: { session_id: string; stored_session_id: string; title: string; message_count: number };
+  };
+  /** Run `/compress` on a bridge-owned chat via Hermes `slash.exec` (rule 86). */
+  "chat.compress": { params: { bot: string; session?: string }; result: { output: string } };
+  /** Run `/reload-mcp` on a bridge-owned chat via Hermes `slash.exec` (rule 86). */
+  "mcp.reload": { params: { bot: string; session?: string }; result: { output: string } };
+  /** Live context & prompt-cache breakdown via Hermes `session.context_breakdown` (rule 86). */
+  "session.context": {
+    params: { bot: string; session?: string };
+    result: {
+      model: string;
+      context_used: number;
+      context_max: number;
+      context_percent: number;
+      estimated_total: number;
+      categories: { name: string; tokens: number; percent: number }[];
+      prompt_cache: { hits: number; writes: number; hit_rate: number } | null;
+    };
+  };
+  /** Shadow-git rollback checkpoints, diff & confirm-gated restore (rule 86). */
+  "rollback.list": {
+    params: { bot: string; session?: string };
+    result: {
+      enabled: boolean;
+      checkpoints: { hash: string; label: string; ts: number | string | null; files: number }[];
+      undo_hint: string;
+    };
+  };
+  "rollback.diff": {
+    params: { bot: string; hash: string; session?: string };
+    result: { stat: string; diff: string };
+  };
+  "rollback.restore": {
+    params: { bot: string; hash: string; file_path?: string; all?: boolean; session?: string };
+    result: { success: boolean; restored_to: string; reason: string; restored_files: string[]; error: string };
+  };
+  /** Live subagent inspector: list, bounded tail, steer & interrupt (rule 86). */
+  "subagents.list": {
+    params: { bot: string; session?: string };
+    result: {
+      subagents: { subagent_id: string; goal: string; status: string; model: string; role: string; tool: string }[];
+    };
+  };
+  "subagents.tail": {
+    params: { bot: string; subagent_id: string; session?: string };
+    result: { subagent_id: string; available: boolean; text: string; truncated: boolean };
+  };
+  "subagents.steer": {
+    params: { bot: string; subagent_id: string; text: string; session?: string };
+    result: { status: string; subagent_id: string };
+  };
+  "subagents.interrupt": {
+    params: { bot: string; subagent_id: string; session?: string };
+    result: { found: boolean; subagent_id: string };
+  };
   "approval.respond": {
     params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string };
     result: Record<string, never>;

@@ -79,7 +79,7 @@ import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { doneOf, sleptFor, type LastDone } from "./workStatus";
 
-export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
+export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "rollback" | "subagents" | "runs" | "needs" | "her";
 
 // ---- view model types -----------------------------------------------------------------------
 
@@ -2956,6 +2956,19 @@ export interface Actions {
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
+  /** Track C: Hermes v0.23.6 session controls, shadow-git rollback, and live subagent inspector (rule 86). */
+  chatBtw(bot: string, text: string, session?: string): Promise<OpMap["chat.btw"]["result"]>;
+  chatBranch(bot: string, opts?: { name?: string; count?: number; session?: string }): Promise<OpMap["chat.branch"]["result"]>;
+  chatCompress(bot: string, session?: string): Promise<OpMap["chat.compress"]["result"]>;
+  mcpReload(bot: string, session?: string): Promise<OpMap["mcp.reload"]["result"]>;
+  sessionContext(bot: string, session?: string): Promise<OpMap["session.context"]["result"]>;
+  rollbackList(bot: string, session?: string): Promise<OpMap["rollback.list"]["result"]>;
+  rollbackDiff(bot: string, hash: string, session?: string): Promise<OpMap["rollback.diff"]["result"]>;
+  rollbackRestore(bot: string, hash: string, opts?: { file_path?: string; all?: boolean; session?: string }): Promise<OpMap["rollback.restore"]["result"]>;
+  subagentsList(bot: string, session?: string): Promise<OpMap["subagents.list"]["result"]>;
+  subagentsTail(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.tail"]["result"]>;
+  subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
+  subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
 }
 
 export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus">;
@@ -4512,6 +4525,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         routing.delete(once);
       }
     },
+    chatBtw: (bot, text, session) => bridge.request("chat.btw", session ? { bot, text, session } : { bot, text }),
+    chatBranch: (bot, opts) => bridge.request("chat.branch", { bot, ...(opts ?? {}) }),
+    chatCompress: (bot, session) => bridge.request("chat.compress", session ? { bot, session } : { bot }),
+    mcpReload: (bot, session) => bridge.request("mcp.reload", session ? { bot, session } : { bot }),
+    sessionContext: (bot, session) => bridge.request("session.context", session ? { bot, session } : { bot }),
+    rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
+    rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
+    rollbackRestore: (bot, hash, opts) => bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) }),
+    subagentsList: (bot, session) => bridge.request("subagents.list", session ? { bot, session } : { bot }),
+    subagentsTail: (bot, subagentId, session) =>
+      bridge.request("subagents.tail", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
+    subagentsSteer: (bot, subagentId, text, session) =>
+      bridge.request("subagents.steer", session ? { bot, subagent_id: subagentId, text, session } : { bot, subagent_id: subagentId, text }),
+    subagentsInterrupt: (bot, subagentId, session) =>
+      bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
   };
 
   return {
