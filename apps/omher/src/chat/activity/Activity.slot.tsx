@@ -1,6 +1,6 @@
 // The one activity line per turn (design rule 6). Tool/skill calls never get their own timeline rows:
 // while the turn runs, the line says only "Working · 7m 12s" (the bot face's ring is the one moving mark; the step
-// being run and the skills used show on hover or focus); when it ends it collapses to "Worked for 2m 41s · 6 steps"
+// being run shows on hover or focus; skills have one count pill beside it); when it ends it collapses to "Worked for 2m 41s · 6 steps"
 // ("· 2 of 6 steps failed" when some failed) and a click opens the steps: runs of one tool as one row each
 // (groups.ts), a failed step with its reason's first line and whether the turn carried on. A finished turn that ran
 // no step draws no line.
@@ -20,6 +20,7 @@ import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
 import { stepVerb } from "./verbs";
 import { parseOmhRecallStatus } from "./recallStatus";
 import { failedSteps, groupSteps, groupTitle, hiddenRaw, recovery, whyLine } from "./groups";
+import { SkillBundle } from "./SkillBundle";
 import "./activity.css";
 
 /** A fan-out still counts as running this long after its last event, though its turn ended (background). */
@@ -298,7 +299,8 @@ export function StepRow({
 /** A run of one tool's steps as one row ("Checking the environment — 6 commands", "Ran 6 commands") with their time
  *  together; a click (or `raw`) opens the steps themselves, each with its command. */
 function GroupRow({ steps, label, live, now, raw, shotOf }: { steps: Step[]; label?: string; live: boolean; now: number; raw: boolean; shotOf: (id: string) => string | undefined }) {
-  const [open, setOpen] = useState(false);
+  const skillGroup = steps[0].name === "skill_view" || steps[0].name === "skill_use";
+  const [open, setOpen] = useState(skillGroup);
   const shown = open || raw;
   const ms = steps.reduce((k, s) => k + ((s.endedAt ?? now) - s.startedAt), 0);
   const toggle = () => setOpen((o) => !o);
@@ -328,7 +330,7 @@ function GroupRow({ steps, label, live, now, raw, shotOf }: { steps: Step[]; lab
         </span>
       </div>
       {shown && (
-        <div className="act-grp-in" data-testid="activity-group-steps">
+        <div className={`act-grp-in${skillGroup ? " act-grp-skills" : ""}`} data-testid="activity-group-steps">
           {steps.map((s) => (
             <StepRow key={s.id} step={s} live={live} now={now} shot={shotOf(s.id)} raw />
           ))}
@@ -367,8 +369,6 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
 
   const failed = failedSteps(t.steps);
   const warn = state === "done" && failed > 0;
-  // the skills the turn used: never chips on the line, only where a hover shows them
-  const skills = t.skills.map((s) => `/${s}`).join(" ");
   // while it runs the line says only that the bot works (or what it waits on) and for how long; what it does now is
   // the hover/focus tip the line's button points at
   const tipId = useId();
@@ -385,56 +385,53 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   return (
     <div className={`act${open ? " open" : ""}`} data-testid="activity" data-state={state} data-failed={failed || undefined}>
       {!bare && (
-        <button
-          type="button"
-          className="act-h"
-          data-testid="activity-toggle"
-          aria-expanded={canOpen ? open : undefined}
-          aria-describedby={live ? tipId : undefined}
-          title={!live && skills ? tr("act.skills", { s: skills }) : undefined}
-          disabled={!canOpen}
-          onClick={() => setOpen((o) => !o)}
-        >
-          {waits ? (
-            <span className="act-ic waiting" data-testid="activity-waiting" aria-hidden />
-          ) : live ? null : (
-            <span className={`act-ic ${warn ? "warn" : state}`} data-testid="activity-icon" aria-hidden>
-              {warn || state === "error" ? "!" : state === "done" ? "✓" : "■"}
-            </span>
-          )}
-          {live ? (
-            <span className="act-live" data-testid="activity-text">
-              {word}
-            </span>
-          ) : (
-            <span className={`act-sum${state === "error" ? " wrap" : ""}`} data-testid="activity-text">
-              {summary}
-            </span>
-          )}
-          {live && (
-            <span className="act-el" data-testid="activity-elapsed">
-              {shownTime}
-            </span>
-          )}
-          {canOpen && (
-            <span className="act-chev" aria-hidden>
-              <ChevronRight size={10} />
-            </span>
-          )}
-        </button>
+        <div className="act-head">
+          <button
+            type="button"
+            className="act-h"
+            data-testid="activity-toggle"
+            aria-expanded={canOpen ? open : undefined}
+            aria-describedby={live ? tipId : undefined}
+            disabled={!canOpen}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {waits ? (
+              <span className="act-ic waiting" data-testid="activity-waiting" aria-hidden />
+            ) : live ? null : (
+              <span className={`act-ic ${warn ? "warn" : state}`} data-testid="activity-icon" aria-hidden>
+                {warn || state === "error" ? "!" : state === "done" ? "✓" : "■"}
+              </span>
+            )}
+            {live ? (
+              <span className="act-live" data-testid="activity-text">
+                {word}
+              </span>
+            ) : (
+              <span className={`act-sum${state === "error" ? " wrap" : ""}`} data-testid="activity-text">
+                {summary}
+              </span>
+            )}
+            {live && (
+              <span className="act-el" data-testid="activity-elapsed">
+                {shownTime}
+              </span>
+            )}
+            {canOpen && (
+              <span className="act-chev" aria-hidden>
+                <ChevronRight size={10} />
+              </span>
+            )}
+          </button>
+          {t.skills.length > 0 && <SkillBundle bot={bot} names={t.skills} />}
+        </div>
       )}
-      {/* what the bot does now and the skills it used: shown while the face's ring or the line is hovered, or the
+      {/* what the bot does now: shown while the face's ring or the line is hovered, or the
           line has focus (activity.css, chat.css) */}
       {live && (
         <span className="act-now" id={tipId} role="tooltip" data-testid="activity-now">
           <span className="act-now-t" data-testid="activity-now-text">
             <LabelView label={shownLabel(liveLabel(t))} />
           </span>
-          {skills && (
-            <span className="act-now-sk" data-testid="activity-now-skills">
-              {skills}
-            </span>
-          )}
         </span>
       )}
       {t.thinking && <ThinkingText text={t.thinking} />}

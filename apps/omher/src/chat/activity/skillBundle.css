@@ -1,0 +1,45 @@
+/* The count is a sibling of the activity toggle: never a nested button or a row of clipped names. */
+.act-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  align-self: flex-start;
+}
+.act-head > .act-h { max-width: 100%; }
+.act-skills { display: inline-flex; flex: none; }
+.act-skills-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--w1) 30%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--w1) 12%, transparent);
+  color: var(--body);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.act-skills-count svg { color: var(--w1); }
+.act-skills-count:focus-visible { outline: 2px solid var(--w1); outline-offset: 2px; }
+.act-skills-pop {
+  overflow: auto;
+  overscroll-behavior: contain;
+  animation: none;
+  font-size: 12px;
+  line-height: 17px;
+}
+.act-skills-content { outline-offset: -2px; }
+.act-skills-title { padding: 2px 4px 6px; color: var(--muted); font-size: 11px; }
+.act-skills-content ul { margin: 0; padding: 0; list-style: none; }
+.act-skills-content li { display: grid; gap: 2px; padding: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.act-skills-content code { font: 11px/17px var(--mono); color: var(--ink); background: none; padding: 0; }
+.act-skills-content li span { color: var(--muted); }
+/* A skill group's full names stay readable without opening another layer of details. */
+.act-grp-in.act-grp-skills .act-step code { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+@media (prefers-reduced-motion: reduce) {
+  .act-skills-count, .act-skills-pop { animation: none; transition: none; }
+}

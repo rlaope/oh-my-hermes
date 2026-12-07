@@ -77,9 +77,9 @@ test("live line says only that it works and for how long; the step and skills ar
   await expect(live.locator(".ui-spin, [role=status]")).toHaveCount(0);
   await expect(live.getByTestId("activity-skill")).toHaveCount(0);
   await expect(tl.locator(".row-activity.live-line .ui-ring")).toHaveCount(1);
-  // the skill the turn used is in the tip, which stays hidden until the face's ring or the line is hovered
+  // The separate count pill names loaded skills; the current-step tip stays hidden until its own trigger is hovered.
   const tip = live.getByTestId("activity-now");
-  await expect(live.getByTestId("activity-now-skills")).toHaveText("/plan", { timeout: 10_000 });
+  await expect(live.getByTestId("activity-skills")).toHaveText("Skills 1", { timeout: 10_000 });
   await expect(tip).toBeHidden();
   await expect(live.getByTestId("activity-toggle")).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
   await page.mouse.move(5, 5);
@@ -90,9 +90,12 @@ test("live line says only that it works and for how long; the step and skills ar
   await expect(act).toHaveAttribute("data-state", "done", { timeout: 10_000 });
   await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 4 steps$/);
   await expect(act.getByTestId("activity-details")).toHaveCount(0);
-  // the skill the turn used is no chip on the finished line either: only the line's hover title names it
+  // The finished line keeps the same count and full-name list, never name chips.
   await expect(act.getByTestId("activity-skill")).toHaveCount(0);
-  await expect(act.getByTestId("activity-toggle")).toHaveAttribute("title", "Skills: /plan");
+  await expect(act.getByTestId("activity-skills")).toHaveText("Skills 1");
+  await act.getByTestId("activity-skills").hover();
+  await expect(page.getByTestId("activity-skills-item").locator("code")).toHaveText("/plan");
+  await page.keyboard.press("Escape");
   await expect(act.getByTestId("activity-now")).toHaveCount(0);
   await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("keep-alive");
@@ -210,7 +213,7 @@ test("hovering the face's ring or focusing the line shows what the bot does now;
   await page.locator(".row-activity.live-line > .ui-ring-w").hover();
   await expect(tip).toBeVisible();
   await expect(live.getByTestId("activity-now-text")).toHaveText("Running the tests");
-  await expect(live.getByTestId("activity-now-skills")).toHaveText("/omh-frontend");
+  await expect(live.getByTestId("activity-skills")).toHaveText("Skills 1");
   const [tb, lb] = await Promise.all([tip.boundingBox(), live.getByTestId("activity-toggle").boundingBox()]);
   expect(tb!.y + tb!.height).toBeLessThanOrEqual(lb!.y + 0.5);
   // away, it hides; keyboard focus on the line shows it again

@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: skills used in a task stay readable behind one small count.** The running and finished activity lines
+  show a single skill-count pill. Hover, keyboard focus or touch opens a scrolling list of full skill names and
+  their actual descriptions, loaded lazily once from the bot's existing skill catalogue. The list stays within the
+  window, Escape restores focus, missing descriptions leave the names intact, and skill groups in expanded steps
+  show their names without another click. The working text and single face ring are unchanged; all labels support
+  English, Korean, Japanese and Chinese.
+
 - **TUI Vim mode shows what it is waiting for.** A half-typed command such as `2di` or `f` now shows on the status
   line until it finishes or Esc drops it, and Space lists the keys that can follow it (in a narrow pane, the ones that
   fit plus `+N in Vim help`). `/keys vim` opens a short Vim guide; `v` switches between it and the full key list

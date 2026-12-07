@@ -1,4 +1,6 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { popoverPosition } from "./popoverPosition";
 
 /**
  * Anchored popover: render it inside a `position: relative` wrapper next to its trigger.
@@ -13,6 +15,8 @@ export function Popover({
   width = 248,
   className,
   label,
+  anchor,
+  id,
 }: {
   open: boolean;
   onClose: (why: "escape" | "outside") => void;
@@ -23,35 +27,70 @@ export function Popover({
   width?: number | string;
   className?: string;
   label?: string;
+  /** Opt-in portal placement for triggers inside scrolling / clipped content. */
+  anchor?: RefObject<HTMLElement | null>;
+  id?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
+  useLayoutEffect(() => {
+    if (!open || !anchor) return;
+    const update = () => {
+      const el = ref.current;
+      const trigger = anchor.current;
+      if (!el || !trigger) return;
+      const a = trigger.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      setPosition({
+        position: "fixed", right: "auto", bottom: "auto",
+        ...popoverPosition(a, box.width, el.scrollHeight + 2, { width: window.innerWidth, height: window.innerHeight }, side),
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (ref.current) observer.observe(ref.current);
+    if (anchor.current) observer.observe(anchor.current);
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open, anchor, side]);
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const el = ref.current;
-      const anchor = el?.parentElement;
-      if (el && anchor && !anchor.contains(e.target as Node)) onClose("outside");
+      const trigger = anchor?.current ?? el?.parentElement;
+      if (el && trigger && !el.contains(e.target as Node) && !trigger.contains(e.target as Node)) onClose("outside");
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose("escape");
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose("escape");
+      }
     };
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose]);
+  }, [open, onClose, anchor]);
   if (!open) return null;
-  return (
+  const content = (
     <div
       ref={ref}
+      id={id}
       role="dialog"
       aria-label={label}
       className={`ui-pop ui-pop-${side} ui-pop-${align}${className ? ` ${className}` : ""}`}
-      style={{ width }}
+      style={{ width, ...(anchor ? position : {}) }}
     >
       {children}
     </div>
   );
+  return anchor ? createPortal(content, document.body) : content;
 }
