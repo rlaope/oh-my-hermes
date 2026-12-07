@@ -120,9 +120,9 @@ from .plugin_manifest_yaml import ManifestEntry, entry_values, read_plugin_manif
 
 
 PLUGIN_HOOK_CONTRACT_HOST: Final = "hermes"
-PLUGIN_HOOK_CONTRACT_RANGE: Final = ">=0.21.1,<0.22.0"
-PLUGIN_HOOK_CONTRACT_VERSION: Final = "0.21.1"
-PLUGIN_HOOK_CONTRACT_SOURCE: Final = "hermes-agent v2026.9.7"
+PLUGIN_HOOK_CONTRACT_RANGE: Final = ">=0.21.1,<0.24.0"
+PLUGIN_HOOK_CONTRACT_VERSION: Final = "0.23.6"
+PLUGIN_HOOK_CONTRACT_SOURCE: Final = "hermes-agent v0.23.6 (a6d60eda2a)"
 
 MANIFEST_FILENAME: Final = "plugin.yaml"
 # The field Hermes' manifest parser reads (plugins_manifest.py:422), and the
@@ -230,16 +230,16 @@ NO_HOST_VERSION_OBSERVED: Final = HostVersionObservation(None, "not_supplied", "
 # audit read fine, which says nothing an operator can act on.
 HOST_VERSION_HOLD_STATUSES: Final[frozenset[str]] = frozenset({"incompatible", "unreadable"})
 
-# The 37 names of VALID_HOOKS (hermes_cli/plugins.py:107-188), each classified
-# by the rules in the module docstring. Grouped by effect so a reviewer reads
-# the claim, not a wall of triples.
+# The 50 names of VALID_HOOKS (hermes_cli/plugins.py:114-219 at v0.23.6), each
+# classified by the rules in the module docstring. Grouped by effect so a
+# reviewer reads the claim, not a wall of triples.
 HERMES_HOOK_CONTRACTS: Final[dict[str, HookContract]] = {
     # Policy gates: the host consumes a documented return shape that can stop,
     # refuse or redirect what was about to happen.
     "pre_tool_call": HookContract("policy_gate", "bounded", "fail_closed"),
     "pre_verify": HookContract("policy_gate", "bounded", "fail_open"),
     "pre_gateway_dispatch": HookContract("policy_gate", "caller_thread", "not_applicable"),
-    # Prompt/context contributor: the return is consumed, but only to add text.
+    # Prompt/context contributor: the return is consumed, adding context (and can block from v0.23+).
     "pre_llm_call": HookContract("prompt_context_contributor", "bounded", "fail_open"),
     # Result transformers: the first valid return replaces a value the host uses.
     "transform_tool_result": HookContract("result_transformer", "bounded", "fail_open"),
@@ -248,11 +248,16 @@ HERMES_HOOK_CONTRACTS: Final[dict[str, HookContract]] = {
     "transform_api_error_classification": HookContract("result_transformer", "caller_thread", "not_applicable"),
     "pre_transcription": HookContract("result_transformer", "caller_thread", "not_applicable"),
     # Lifecycle callbacks: return ignored, fired at a session, subagent, kanban
-    # task, kanban worker, or skill-usage transition.
+    # task, kanban worker, compaction, curator, or skill-usage transition.
+    "on_session_open": HookContract("lifecycle_callback", "bounded", "fail_open"),
     "on_session_start": HookContract("lifecycle_callback", "bounded", "fail_open"),
     "on_session_end": HookContract("lifecycle_callback", "bounded", "fail_open"),
     "on_session_finalize": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
     "on_session_reset": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
+    "on_session_delete": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
+    "agent_loop_stopped": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
+    "post_compaction": HookContract("lifecycle_callback", "bounded", "fail_open"),
+    "post_curator_run": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
     "on_skill_lifecycle": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
     "subagent_start": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
     "subagent_stop": HookContract("lifecycle_callback", "caller_thread", "not_applicable"),
@@ -269,14 +274,22 @@ HERMES_HOOK_CONTRACTS: Final[dict[str, HookContract]] = {
     "pre_api_request": HookContract("observer", "bounded", "fail_open"),
     "post_api_request": HookContract("observer", "bounded", "fail_open"),
     "api_request_error": HookContract("observer", "bounded", "fail_open"),
+    "pre_auxiliary_call": HookContract("observer", "bounded", "fail_open"),
+    "post_auxiliary_call": HookContract("observer", "bounded", "fail_open"),
+    "post_gateway_admission": HookContract("observer", "bounded", "fail_open"),
     "on_stream_start": HookContract("observer", "queued_worker", "not_applicable"),
     "on_stream_delta": HookContract("observer", "queued_worker", "not_applicable"),
     "on_stream_end": HookContract("observer", "queued_worker", "not_applicable"),
     "on_interim_message": HookContract("observer", "queued_worker", "not_applicable"),
+    "on_room_member_activity": HookContract("observer", "queued_worker", "not_applicable"),
     "gateway_platform_event": HookContract("observer", "caller_thread", "not_applicable"),
-    "pre_command": HookContract("observer", "caller_thread", "not_applicable"),
+    "pre_command": HookContract("observer", "bounded", "fail_open"),
     "pre_approval_request": HookContract("observer", "caller_thread", "not_applicable"),
     "post_approval_response": HookContract("observer", "caller_thread", "not_applicable"),
+    "on_human_input_request": HookContract("observer", "caller_thread", "not_applicable"),
+    "on_human_input_resolved": HookContract("observer", "caller_thread", "not_applicable"),
+    "on_session_prompt": HookContract("observer", "caller_thread", "not_applicable"),
+    "on_session_prompt_settled": HookContract("observer", "caller_thread", "not_applicable"),
     "on_kanban_task_updated": HookContract("observer", "caller_thread", "not_applicable"),
     "on_kanban_dispatch_tick": HookContract("observer", "caller_thread", "not_applicable"),
 }

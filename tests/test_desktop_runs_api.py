@@ -349,5 +349,25 @@ class SharedHandoffTextTests(unittest.TestCase):
         self.assertEqual(inert_links("[a](https://x.example) ![i](y.png) [b]"), "a i [b]")
 
 
+class MultiProfileResolutionTests(unittest.TestCase):
+    def test_resolve_hermes_home_routes_valid_profiles_and_rejects_traversal(self) -> None:
+        with homes() as home:
+            base = home.hermes
+            kami = base / "profiles" / "kami"
+            kami.mkdir(parents=True)
+            with patch.dict(os.environ, {"HERMES_HOME": str(base)}, clear=False):
+                self.assertEqual(plugin_api.resolve_hermes_home(), base)
+                self.assertEqual(plugin_api.resolve_hermes_home("kami"), kami)
+                self.assertEqual(plugin_api.resolve_hermes_home("default"), base)
+                self.assertEqual(plugin_api.resolve_hermes_home("../etc"), base)
+                self.assertEqual(plugin_api.resolve_hermes_home("missing-profile"), base)
+            # Launch home inside `<root>/profiles/<name>` can also route to sibling profiles
+            other = base / "profiles" / "friren"
+            other.mkdir(parents=True)
+            with patch.dict(os.environ, {"HERMES_HOME": str(kami)}, clear=False):
+                self.assertEqual(plugin_api.resolve_hermes_home("friren"), other)
+                self.assertEqual(plugin_api.resolve_hermes_home("default"), base)
+
+
 if __name__ == "__main__":
     unittest.main()

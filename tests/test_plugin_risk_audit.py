@@ -255,7 +255,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
     def test_observer_transformer_lifecycle_and_caller_thread_hooks_are_ordered_and_closed(self) -> None:
         payload = self._audit(
             "name: mixed\n"
-            'requires_hermes: ">=0.21.1,<0.22.0"\n'
+            f'requires_hermes: "{PLUGIN_HOOK_CONTRACT_RANGE}"\n'
             "provides_hooks:\n"
             "  - transform_tool_result\n"
             "  - subagent_stop\n"
@@ -480,7 +480,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_classified_plugin_carries_no_undetermined_category(self) -> None:
-        payload = self._audit('name: p\nrequires_hermes: ">=0.21.1,<0.22.0"\nprovides_hooks:\n  - post_tool_call\n')
+        payload = self._audit(f'name: p\nrequires_hermes: "{PLUGIN_HOOK_CONTRACT_RANGE}"\nprovides_hooks:\n  - post_tool_call\n')
 
         self.assertEqual(payload["declared_hooks"]["classification_status"], "classified")
         self.assertNotIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
@@ -1126,12 +1126,12 @@ class InspectedHostVersionTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_an_incompatible_installation_holds_the_decision(self) -> None:
         with tempfile.TemporaryDirectory() as host_directory:
-            install = self._install(host_directory, '__version__ = "0.22.3"\n')
+            install = self._install(host_directory, '__version__ = "0.24.0"\n')
             payload = self._audit(install_dir=install)
 
             inspected = payload["declared_hooks"]["host_contract"]["inspected_host"]
             self.assertEqual(inspected["compatibility"], "incompatible")
-            self.assertEqual(inspected["version"], "0.22.3")
+            self.assertEqual(inspected["version"], "0.24.0")
             self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
             self.assertIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
 

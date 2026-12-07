@@ -699,6 +699,22 @@ def register(ctx: _PluginContext) -> None:
         from .browser_bridge import register as register_browser
 
         setattr(ctx, "browser_task", register_browser(ctx, browser_config))
+    # Register a general hot-reload cleanup callback when the host offers `ctx.on_unload`.
+    on_unload = getattr(ctx, "on_unload", None)
+    if callable(on_unload):
+        def _omh_unload() -> None:
+            clear_fn = getattr(runtime_paths, "clear_host_registration", None)
+            if callable(clear_fn):
+                try:
+                    clear_fn(ctx)
+                except Exception:
+                    pass
+
+        try:
+            on_unload(_omh_unload)
+        except (TypeError, ValueError):
+            pass
+
     # Last, after every registration: the first turns' package imports move onto a daemon thread,
     # so register() itself takes no longer and a failed import there cannot unregister anything.
     start_import_warmup()

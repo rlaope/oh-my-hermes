@@ -17,6 +17,18 @@ HERMES_COMPAT_MATRIX = (
             "hermes_cli.__version__",
         ),
     },
+    {
+        "version": "0.23.6",
+        "verified_by": "tests.test_plugin_hook_contract.HookVocabularyPinTests",
+        "host_contracts": (
+            "PluginManager.discover_and_load",
+            "LoadedPlugin.enabled/error/tools_registered/hooks_registered",
+            "PluginContext.register_tool/register_hook/register_memory_provider/register_context_engine/register_delegation_provider/register_rpc/on_unload/get_config",
+            "VALID_HOOKS",
+            "hermes_cli.__version__",
+            "hermes_cli.version_info.get_version_info",
+        ),
+    },
 )
 
 

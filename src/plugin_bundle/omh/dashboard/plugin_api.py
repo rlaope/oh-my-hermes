@@ -49,11 +49,14 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 import threading
 import types
 from pathlib import Path
 from typing import Any
+
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 try:
     from fastapi import APIRouter
@@ -137,27 +140,47 @@ def load_reader(bundle_root: str | Path = BUNDLE_ROOT) -> types.ModuleType:
         return module
 
 
-def resolve_hermes_home() -> Path:
+def resolve_hermes_home(profile: str = "") -> Path:
     """The Hermes home this request reads: the host's own answer when it is
-    importable, else the process ``HERMES_HOME``, else Hermes' platform default."""
+    importable, else the process ``HERMES_HOME``, else Hermes' platform default.
+
+    When ``profile`` is supplied by Hermes Desktop's shared-backend proxy
+    (e.g. ``?profile=kami``), validate it strictly as a single safe profile
+    directory name (no traversal, no symlinks) and resolve the sibling profile
+    home under ``<root>/profiles/<profile>`` when it exists; ``default`` resolves
+    to the base root; any unknown or unsafe name falls back to the launch home.
+    """
+    base: Path | None = None
     try:
         from hermes_constants import get_hermes_home
     except ImportError:
         get_hermes_home = None
     if get_hermes_home is not None:
-        return Path(get_hermes_home())
-    configured = os.environ.get("HERMES_HOME", "").strip()
-    if configured:
-        return Path(configured)
-    # Mirrors the bundle's ``runtime_paths.platform_default_hermes_home`` (and
-    # Hermes' ``hermes_constants._platform_default_hermes_home``); this file is
-    # imported standalone, so it cannot import that sibling directly. A parity test in
-    # tests/test_desktop_half.py keeps the two copies equal.
-    if sys.platform == "win32":
-        local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
-        base = Path(local_appdata) if local_appdata else Path.home() / "AppData" / "Local"
-        return base / ("hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
-    return Path.home() / (".hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
+        base = Path(get_hermes_home())
+    if base is None:
+        configured = os.environ.get("HERMES_HOME", "").strip()
+        if configured:
+            base = Path(configured)
+        elif sys.platform == "win32":
+            local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+            root = Path(local_appdata) if local_appdata else Path.home() / "AppData" / "Local"
+            base = root / ("hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
+        else:
+            base = Path.home() / (".hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
+
+    clean = str(profile or "").strip()
+    if not clean:
+        return base
+    if not _PROFILE_NAME_RE.fullmatch(clean) or clean in {".", ".."}:
+        return base
+    # If the launch home is already inside `<root>/profiles/<name>`, derive `<root>`.
+    root_home = base.parent.parent if base.parent.name == "profiles" else base
+    if clean == "default":
+        return root_home if root_home.is_dir() and not root_home.is_symlink() else base
+    candidate = root_home / "profiles" / clean
+    if candidate.is_dir() and not candidate.is_symlink():
+        return candidate
+    return base
 
 
 def _lane_count(graph: dict[str, Any]) -> int:
@@ -357,19 +380,19 @@ if APIRouter is not None:
     router = APIRouter()
 
     @router.get("/hud")
-    async def hud(session: str = "", cols: int = 0, dag_run: str = "", dag_open: str = "") -> dict[str, Any]:
+    async def hud(session: str = "", cols: int = 0, dag_run: str = "", dag_open: str = "", profile: str = "") -> dict[str, Any]:
         # The reader's file and sqlite reads run off the loop so a slow home
-        # never stalls the stream. The home is the gateway's own; the
-        # ``profile`` query is not read (see the module docstring).
-        home = resolve_hermes_home()
+        # never stalls the stream. Optional `profile` routes shared-backend
+        # Hermes Desktop tabs safely to their profile home.
+        home = resolve_hermes_home(profile)
         return await run_in_threadpool(lambda: hud_payload(home, session, cols=cols, dag_run=dag_run, dag_open=dag_open))
 
     @router.get("/runs")
-    async def runs(limit: str = "", session: str = "") -> dict[str, Any]:
-        home = resolve_hermes_home()
+    async def runs(limit: str = "", session: str = "", profile: str = "") -> dict[str, Any]:
+        home = resolve_hermes_home(profile)
         return await run_in_threadpool(lambda: runs_payload(home, session, limit))
 
     @router.get("/run")
-    async def run_detail(key: str = "", run: str = "") -> dict[str, Any]:
-        home = resolve_hermes_home()
+    async def run_detail(key: str = "", run: str = "", profile: str = "") -> dict[str, Any]:
+        home = resolve_hermes_home(profile)
         return await run_in_threadpool(lambda: run_payload(home, key, run))
