@@ -6,9 +6,8 @@ import { selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { doneMark } from "../state/workStatus";
 import { threadKey } from "../threads/types";
 import { useSessions } from "../sessions/sessions";
-import { agentLabel, folderName, isTerminalRec, termFallbackName, termMarkAgent } from "../sessions/agents";
+import { agentLabel, folderName, isTerminalRec, termDisplayTitle, termMarkAgent } from "../sessions/agents";
 import { isRemote } from "../sessions/rterm";
-import { pickTitle } from "../sessions/titles";
 import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
 import { agentStateOf, needsYou, useAgentStatesVersion } from "../sessions/agentState";
@@ -179,7 +178,7 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
     if (!bucket) continue;
 
     const active = s.ui.view === "session" && s.ui.session === rec.id;
-    const name = pickTitle(rec, termFallbackName(rec, ss.agents)).title;
+    const name = termDisplayTitle(rec, ss.agents, act.oscTitle).title;
     const markAgent = termMarkAgent(rec);
     const where = isRemote(rec) ? (rec.onLabel || rec.on || "") : folderName(rec.cwd);
     const cli = markAgent ? agentLabel(markAgent, ss.agents) : t("term.shell");

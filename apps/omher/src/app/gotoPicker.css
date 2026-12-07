@@ -1,4 +1,4 @@
-/* Goto quick switcher (⌘P / Ctrl+Shift+P): quiet omher-style modal with snappy pop-in. */
+/* Goto quick switcher (⌘P / Ctrl+Shift+P): elevated Raycast/Linear-style modal with crisp glass & focus rail. */
 .goto-veil {
   position: fixed;
   inset: 0;
@@ -7,19 +7,23 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: min(14vh, 112px);
-  background: rgba(0, 0, 0, 0.42);
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   animation: goto-fade 120ms ease-out both;
 }
 
 .goto-dlg {
-  width: min(540px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 32px));
   max-height: min(68vh, 520px);
   display: flex;
   flex-direction: column;
-  background: var(--pop);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--pop-shadow);
+  background: color-mix(in srgb, var(--pop) 96%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
+  border-radius: 12px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
   overflow: hidden;
   transform-origin: 50% 0%;
   animation: goto-pop 150ms var(--ease-snappy, cubic-bezier(0.05, 0.9, 0.1, 1)) both;
@@ -47,14 +51,23 @@
 
 .goto-head {
   flex: none;
-  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--line-soft);
 }
 
+.goto-search-ic {
+  flex: none;
+  color: var(--muted);
+}
+
 .goto-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 30px;
-  padding: 0 4px;
+  padding: 0 2px;
   background: transparent;
   border: 0;
   outline: 0;
@@ -65,6 +78,20 @@
 
 .goto-input::placeholder {
   color: var(--quiet);
+}
+
+.goto-esc {
+  flex: none;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--quiet);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
 }
 
 .goto-list {
@@ -89,30 +116,38 @@
 
 .goto-sec-h {
   padding: 2px 8px 4px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--quiet);
   user-select: none;
 }
 
 .goto-row {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border-radius: var(--r);
   text-align: left;
   color: var(--body);
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
+  transition: background 90ms ease-out, color 90ms ease-out;
 }
 
-.goto-row.active,
 .goto-row:hover {
-  background: var(--raise2);
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.goto-row.active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--raise2));
+  box-shadow: inset 2.5px 0 0 var(--accent);
   color: var(--ink);
 }
 

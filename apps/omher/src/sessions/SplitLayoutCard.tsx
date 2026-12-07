@@ -15,7 +15,7 @@
 import { memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../i18n";
-import { termActivity, termFallbackName, termMarkAgent, termStatus, splitPaneName, type AgentInfo, type SessionRec, type Unseen } from "./agents";
+import { termActivity, termDisplayTitle, termMarkAgent, termStatus, splitPaneName, type AgentInfo, type SessionRec, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
 import { focusSplitPane, pressPane } from "./SplitView";
 import { groupSessions, setMapHeight, type SplitGroup } from "./splitState";
@@ -24,7 +24,6 @@ import { usePendingRequests } from "./termShare";
 import { countRender, flowingShown, useTermFace } from "./termActivity";
 import { stateLine, useAgentState } from "./agentState";
 import { useTermAsked } from "./termAsks";
-import { pickTitle } from "./titles";
 import { getSessions } from "./sessions";
 import type { RowAction } from "./SessionsSection";
 import "./splitCard.css";
@@ -75,9 +74,9 @@ const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focuse
     const id = setTimeout(tick, Math.max(0, act.busySince + (Math.floor(ms / step) + 1) * step - now) + 5);
     return () => clearTimeout(id);
   }, [state, act.busySince, now]);
-  const title = pickTitle(rec, termFallbackName(rec, agents));
+  const title = termDisplayTitle(rec, agents, act.oscTitle);
   // its state's reason ("Limited until 9pm", "Signed out: sign in again", an error) takes the last line's place
-  const line = (live && stateLine(agentSt)) || termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle }).line;
+  const line = (live && stateLine(agentSt)) || termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: title.fromOsc ? undefined : act.oscTitle }).line;
   const name = splitPaneName(rec, agents);
   const actions = kit.items(rec);
   const endEdit = (v: string | null | undefined) => {

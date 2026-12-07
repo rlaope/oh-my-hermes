@@ -1,4 +1,4 @@
-import { pickTitle, type TitleSource } from "./titles";
+import { clipTitle, pickTitle, type TitleSource } from "./titles";
 import type { FgCli } from "./fgResume";
 import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
@@ -545,6 +545,32 @@ export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Pa
     return h.id === "generic" ? rec.fgAgent : h.label;
   }
   return isShell(rec.agent) ? t("term.shell") : agentLabel(rec.agent, agents);
+}
+
+/** Generic shell / raw path OSC titles that say nothing more useful than "Terminal". */
+const GENERIC_OSC_RE = /^(?:-?(?:zsh|bash|fish|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd(?:\.exe)?|login|terminal)|[~./\\].*|[a-z]:\\.*|[\w.-]+@[\w.-]+:.*)$/i;
+
+/** Extract a concise, meaningful command/window label from a shell's OSC 0/2 title, or "" when generic or a raw path. */
+export function termOscTitleLabel(oscTitle: string | undefined, cwd?: string): string {
+  const raw = (oscTitle ?? "").replace(/\s+/g, " ").trim();
+  if (!raw || GENERIC_OSC_RE.test(raw)) return "";
+  if (cwd && (raw === cwd || raw === folderName(cwd))) return "";
+  return clipTitle(raw, 32);
+}
+
+/** Display title for a terminal row or split cell: preserves user/agent/prompt names, and for unnamed bare shells
+ *  promotes a meaningful live OSC command title (e.g. `git log`, `vitest`) so splits don't repeat "Terminal". */
+export function termDisplayTitle(
+  rec: Pick<SessionRec, "agent" | "fgAgent" | "cwd" | "title" | "agentTitle" | "promptTitle"> & Partial<Pick<SessionRec, "on" | "onLabel" | "remoteAgent" | "remoteCwd">>,
+  agents: AgentInfo[] | null | undefined,
+  oscTitle?: string,
+): { title: string; source: TitleSource; fromOsc: boolean } {
+  const base = pickTitle(rec, termFallbackName(rec, agents));
+  if (base.source === "folder" && isShell(rec.agent) && !rec.fgAgent) {
+    const label = termOscTitleLabel(oscTitle, rec.cwd);
+    if (label) return { title: label, source: "folder", fromOsc: true };
+  }
+  return { ...base, fromOsc: false };
 }
 
 /** A pane's name in the split's small drawings (Plans minimap, the row glyph's label): its title, but its folder's name

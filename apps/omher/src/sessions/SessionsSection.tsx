@@ -20,7 +20,7 @@ import { busyFor, shortTime } from "../app/time";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import { AgentMark } from "./AgentMark";
-import { agentDef, agentLabel, draftFolder, folderChoices, folderName, hermesOnly, installLine, isNews, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
+import { agentDef, agentLabel, draftFolder, folderChoices, folderName, hermesOnly, installLine, isNews, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termDisplayTitle, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { useServerMode } from "../app/remote";
 import { TermRowMark } from "./TermRowMark";
 import { TermOverlapMark } from "./OverlapMark";
@@ -1927,7 +1927,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const wrap = useRef<HTMLDivElement>(null);
   const live = rec.status === "running" || rec.status === "starting";
   const { act, now } = useTermFace(rec.id, rec.startedAt, ticking);
-  const title = pickTitle(rec, termFallbackName(rec, agents));
+  const title = termDisplayTitle(rec, agents, act.oscTitle);
   // a program reporting progress (OSC 9;4) is working for as long as it says so, printing or not
   // a bot's request to type into it waits on the person: the row says so as a ring does
   // so does its Claude Code or Codex stopped on a permission or choice dialog (termAsks.ts)
@@ -1943,7 +1943,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const remoteRow = isRemote(rec);
   const markAgent = termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
-  const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
+  const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: title.fromOsc ? undefined : act.oscTitle });
   if (remoteRow && rec.remoteAgent) activity.cli = agentDef(rec.remoteAgent).program;
   // its state's reason ("Limited until 9pm", "Signed out: sign in again", an error) takes the last line's place
   if (why) activity.line = why;
