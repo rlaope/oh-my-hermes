@@ -9042,4 +9042,3 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn(".usage.json", skills_src)
         self.assertIn("followlinks=False", skills_src)
         self.assertIn("is_symlink()", skills_src)
-
