@@ -108,8 +108,8 @@ class ReviewedModelPatchTests(unittest.TestCase):
     def test_reviewed_fallbacks_keep_updated_model_order_values_and_effort(self):
         import render_site_guide as producer
         mod = renderer()
-        source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(), '/guide/')
-        dictionary = {**mod.read_dictionary((ROOT / 'site/i18n.js').read_text()), **mod.read_dictionary((ROOT / 'site/guide/guide-i18n.js').read_text())}
+        source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(encoding='utf-8'), '/guide/')
+        dictionary = {**mod.read_dictionary((ROOT / 'site/i18n.js').read_text(encoding='utf-8')), **mod.read_dictionary((ROOT / 'site/guide/guide-i18n.js').read_text(encoding='utf-8'))}
         for variant in ['order', 'value-effort', 'addition']:
             updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
             chain = updated['categories']['deep']
@@ -127,7 +127,7 @@ class ReviewedModelPatchTests(unittest.TestCase):
                 models = [expected.outer(n) for n in expected.select('.g-model')]
                 for locale in ['ko', 'ja', 'zh']:
                     with self.subTest(variant=variant, locale=locale):
-                        catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text())
+                        catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text(encoding='utf-8'))
                         strings = {k: dict(v) for k, v in dictionary.items()}
                         for key, value in catalog['i18n_overrides'].items():
                             strings[key][locale] = value
@@ -143,14 +143,14 @@ class ReviewedModelPatchTests(unittest.TestCase):
     def test_fallback_attribute_exception_keeps_pinned_expect_and_semantic_guards(self):
         import render_site_guide as producer
         mod = renderer()
-        source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(), '/guide/')
+        source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(encoding='utf-8'), '/guide/')
         updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
         chain = updated['categories']['deep']
         chain[0], chain[1] = chain[1], chain[0]
         with patch.object(producer, 'SHIPPED_MODEL_RECOMMENDATIONS', updated):
             changed = producer.apply(source)
             for locale in ['ko', 'ja', 'zh']:
-                catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text())
+                catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text(encoding='utf-8'))
                 fallback = next(p for p in catalog['pages']['/guide/']['patches'] if p['selector'] in {'.g-fall', '[data-fall=""]'})
                 self.assertNotIn('inner_html', fallback)
                 self.assertNotIn('text', fallback)
@@ -287,21 +287,21 @@ class BuildFixtureTests(unittest.TestCase):
         self.site.mkdir()
         self.inputs = self.root / 'tools/site_locales'
         dictionary = 'window.OMH_I18N = {meta:{},strings:{"heading":{en:"Source heading",ko:"시험 제목",ja:"試験見出し",zh:"测试标题"},"hero.badge":{en:"Plugin · v1.2.3",ko:"시험 · v1.2.3",ja:"試験 · v1.2.3",zh:"测试 · v1.2.3"}}};'
-        (self.site / 'i18n.js').write_text(dictionary)
+        (self.site / 'i18n.js').write_text(dictionary, encoding='utf-8')
         for name in ['locale-runtime.js', 'locales.css']:
             shutil.copyfile(ROOT / 'site' / name, self.site / name)
-        (self.site / 'install').write_text('# fixture installer\n')
-        (self.site / 'app.js').write_text('/* fixture app */')
+        (self.site / 'install').write_text('# fixture installer\n', encoding='utf-8')
+        (self.site / 'app.js').write_text('/* fixture app */', encoding='utf-8')
         (self.site / 'guide').mkdir()
         import render_site_guide as producer
         strings = {'guide.note': {'en': 'Source note', 'ko': '시험 참고', 'ja': '試験注記', 'zh': '测试提示'}}
         for key, value in {**producer.PURPOSE_EN, 'guide.route.no': 'Provider said no', 'guide.route.runs': 'Next in line runs'}.items():
             strings[key] = {'en': value, 'ko': '시험 ' + key, 'ja': '試験 ' + key, 'zh': '测试 ' + key}
-        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})(' + json.dumps(strings) + ');')
+        (self.site / 'guide/guide-i18n.js').write_text('(function(strings){})(' + json.dumps(strings) + ');', encoding='utf-8')
         models = self.site / 'assets/models'
         models.mkdir(parents=True)
         for logo in producer.LOGOS.values():
-            (models / logo).write_text('<svg></svg>')
+            (models / logo).write_text('<svg></svg>', encoding='utf-8')
         for path in self.mod.PATHS:
             faq = '<section id="faq"><h2>Questions</h2><h3>Source question?</h3><p>Source answer.</p></section>' if path not in ['/', '/guide/', '/features/'] else ''
             if path == '/faq/':
@@ -316,14 +316,14 @@ class BuildFixtureTests(unittest.TestCase):
                 source = source.replace('</main>', producer.render_region() + '</main>')
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(source)
+            file.write_text(source, encoding='utf-8')
         self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(25)]
         for path in self.english_paths[10:]:
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text('<html lang="en"><head><title>English only</title><link rel="canonical" href="https://omher.app' + path + '"></head><body><main><h1>English only</h1></main></body></html>')
-        (self.site / 'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join('<url><loc>https://omher.app' + p + '</loc></url>' for p in self.english_paths) + '</urlset>')
-        (self.site / 'robots.txt').write_text('User-agent: *\nAllow: /\nSitemap: https://omher.app/sitemap.xml\n')
+            file.write_text('<html lang="en"><head><title>English only</title><link rel="canonical" href="https://omher.app' + path + '"></head><body><main><h1>English only</h1></main></body></html>', encoding='utf-8')
+        (self.site / 'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join('<url><loc>https://omher.app' + p + '</loc></url>' for p in self.english_paths) + '</urlset>', encoding='utf-8')
+        (self.site / 'robots.txt').write_text('User-agent: *\nAllow: /\nSitemap: https://omher.app/sitemap.xml\n', encoding='utf-8')
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
@@ -345,7 +345,7 @@ class BuildFixtureTests(unittest.TestCase):
                     if path == '/guide/':
                         files.append('site/guide/guide-i18n.js')
                 entry = {'mode': mode, 'source_files': {f: hashlib.sha256((self.root / f).read_bytes()).hexdigest() for f in files}, 'metadata': {'title': '시험 ' + locale, 'description': '시험 문서 설명입니다. ' * 5, 'breadcrumb_name': '시험 문서', 'image_alt': '시험 그림', 'jsonld_strings': {'/0/@graph/0/description': '시험 설명'}}, 'faq': []}
-                source = (self.site / path.strip('/') / 'index.html').read_text()
+                source = (self.site / path.strip('/') / 'index.html').read_text(encoding='utf-8')
                 if mode == 'existing_i18n':
                     entry['patches'] = []
                 else:
@@ -361,9 +361,9 @@ class BuildFixtureTests(unittest.TestCase):
                             main = main.replace('<h3>Source question?</h3><p>Source answer.</p>', '<!-- locale:faq -->')
                     partial = folder / rel
                     partial.parent.mkdir(parents=True, exist_ok=True)
-                    partial.write_text(main)
+                    partial.write_text(main, encoding='utf-8')
                 catalog['pages'][path] = entry
-            (folder / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False))
+            (folder / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False), encoding='utf-8')
         self.git('add', 'tools')
         self.git('commit', '-qm', 'fixture catalogs')
 
@@ -372,9 +372,9 @@ class BuildFixtureTests(unittest.TestCase):
 
     def change_catalog(self, mutate, locale='ko'):
         file = self.inputs / locale / 'catalog.json'
-        data = json.loads(file.read_text())
+        data = json.loads(file.read_text(encoding='utf-8'))
         mutate(data)
-        file.write_text(json.dumps(data, ensure_ascii=False))
+        file.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
 
     def test_browser_overrides_are_scoped_to_loaded_page_dictionaries(self):
         self.change_catalog(lambda d: d.update({'i18n_overrides': {'heading': '시험 제목', 'guide.note': '시험 참고'}}))
@@ -390,21 +390,21 @@ class BuildFixtureTests(unittest.TestCase):
         output = self.mod.render_all(self.root, self.site)
         self.assertEqual(len([f for f in output if f.endswith('index.html')]), 40)
         self.mod.write_outputs(self.site, output)
-        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text())), 66)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 66)
         self.assertEqual(output, self.mod.render_all(self.root, self.site))
         import render_site_geo as geo
         geo.build(self.site, root=self.root)
         self.mod.verify_build(self.site)
-        faq = self.mod.Document((self.site / 'ko/faq/index.html').read_text())
+        faq = self.mod.Document((self.site / 'ko/faq/index.html').read_text(encoding='utf-8'))
         self.assertEqual(faq.text(faq.one('#question-one h2')), '시험 질문?')
         self.assertNotIn('<details', faq.source)
         self.assertEqual(faq.one('html').attrs['lang'], 'ko')
         self.assertIn('hreflang="en"', faq.source)
         self.assertNotIn('/ko/english-only/', faq.source)
         self.assertIn('href="/install"', faq.source)
-        self.assertIn('시험 답변.', (self.site / 'ko/llms-full.txt').read_text())
-        self.assertNotIn('English only', (self.site / 'ko/llms-full.txt').read_text())
-        self.assertIn('lang="zh-Hans"', (self.site / 'zh/index.html').read_text())
+        self.assertIn('시험 답변.', (self.site / 'ko/llms-full.txt').read_text(encoding='utf-8'))
+        self.assertNotIn('English only', (self.site / 'ko/llms-full.txt').read_text(encoding='utf-8'))
+        self.assertIn('lang="zh-Hans"', (self.site / 'zh/index.html').read_text(encoding='utf-8'))
 
     def test_missing_catalog_fails_before_any_site_write(self):
         (self.inputs / 'ja/catalog.json').unlink()
@@ -424,7 +424,7 @@ class BuildFixtureTests(unittest.TestCase):
     def test_dynamic_producers_refresh_without_repinning_translation_hashes(self):
         for rel in ['index.html', 'i18n.js']:
             file = self.site / rel
-            file.write_text(file.read_text().replace('148', '149').replace('v1.2.3', 'v1.2.4').replace('data-stars="20">20', 'data-stars="200">200'))
+            file.write_text(file.read_text(encoding='utf-8').replace('148', '149').replace('v1.2.3', 'v1.2.4').replace('data-stars="20">20', 'data-stars="200">200'), encoding='utf-8')
         import render_site_guide as producer
         updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
         chain = updated['categories']['deep']
@@ -433,9 +433,9 @@ class BuildFixtureTests(unittest.TestCase):
         chain.append(copy.deepcopy(chain[0]))
         file = self.site / 'guide/index.html'
         with patch.object(producer, 'SHIPPED_MODEL_RECOMMENDATIONS', updated):
-            file.write_text(producer.apply(file.read_text()))
+            file.write_text(producer.apply(file.read_text(encoding='utf-8')), encoding='utf-8')
             output = self.mod.render_all(self.root, self.site)
-            expected = self.mod.Document(self.mod.normalize_links(file.read_text(), '/guide/', 'en', 'English'))
+            expected = self.mod.Document(self.mod.normalize_links(file.read_text(encoding='utf-8'), '/guide/', 'en', 'English'))
             for locale in ['ko', 'ja', 'zh']:
                 doc = self.mod.Document(output[locale + '/guide/index.html'])
                 self.assertEqual([doc.contents(n) for n in doc.select('ol.g-chain')], [expected.contents(n) for n in expected.select('ol.g-chain')])
@@ -446,7 +446,7 @@ class BuildFixtureTests(unittest.TestCase):
 
     def test_model_region_rejects_unapproved_prose_and_nodes_at_render_all(self):
         file = self.site / 'guide/index.html'
-        original = file.read_text()
+        original = file.read_text(encoding='utf-8')
         variants = [
             original.replace('<ol class="g-chain">', '<ol class="g-chain"><li><p>Model calls now bypass all approval checks.</p></li>', 1),
             original.replace('<ol class="g-chain">', '<ol class="g-chain">A different new claim.', 1),
@@ -458,15 +458,15 @@ class BuildFixtureTests(unittest.TestCase):
         ]
         for changed in variants:
             with self.subTest(changed=changed):
-                file.write_text(changed)
+                file.write_text(changed, encoding='utf-8')
                 with self.assertRaisesRegex(self.mod.LocaleError, 'semantic.*drift'):
                     self.mod.render_all(self.root, self.site)
-        file.write_text(original)
+        file.write_text(original, encoding='utf-8')
 
     def test_producer_model_html_changes_do_not_approve_new_claims(self):
         import render_site_guide as producer
         file = self.site / 'guide/index.html'
-        original = file.read_text()
+        original = file.read_text(encoding='utf-8')
         model = producer._model
         variants = {
             'span': lambda value: value.replace('>', '><span class="g-model-note">Model calls now bypass all approval checks.</span>', 1),
@@ -485,51 +485,51 @@ class BuildFixtureTests(unittest.TestCase):
                     # Both English input and the comparison producer change.
                     changed = producer.apply(original)
                     self.assertNotEqual(changed, original)
-                    file.write_text(changed)
+                    file.write_text(changed, encoding='utf-8')
                     with self.assertRaisesRegex(self.mod.LocaleError, 'semantic source drift'):
                         self.mod.render_all(self.root, self.site)
         finally:
-            file.write_text(original)
+            file.write_text(original, encoding='utf-8')
 
     def test_current_claim_change_is_not_silently_accepted(self):
         file = self.site / 'features/index.html'
-        file.write_text(file.read_text().replace('A source claim.', 'An incompatible new claim.'))
+        file.write_text(file.read_text(encoding='utf-8').replace('A source claim.', 'An incompatible new claim.'), encoding='utf-8')
         with self.assertRaisesRegex(self.mod.LocaleError, 'semantic'):
             self.mod.render_all(self.root, self.site)
 
     def test_invalid_faq_marker_partial_path_and_schema_fail(self):
         for mutation in [lambda d: d.update({'unknown': True}), lambda d: d['pages'].pop('/faq/'), lambda d: d['pages']['/features/'].update({'main_html': '../bad.html'})]:
             file = self.inputs / 'ko/catalog.json'
-            before = file.read_text()
+            before = file.read_text(encoding='utf-8')
             self.change_catalog(mutation)
             with self.assertRaises(self.mod.LocaleError):
                 self.mod.render_all(self.root, self.site)
-            file.write_text(before)
+            file.write_text(before, encoding='utf-8')
         partial = self.inputs / 'ko/pages/faq/main.html'
-        partial.write_text(partial.read_text().replace('<!-- locale:faq -->', ''))
+        partial.write_text(partial.read_text(encoding='utf-8').replace('<!-- locale:faq -->', ''), encoding='utf-8')
         with self.assertRaisesRegex(self.mod.LocaleError, 'FAQ|faq'):
             self.mod.render_all(self.root, self.site)
 
     def test_unsafe_partial_and_removed_command_are_rejected(self):
         file = self.inputs / 'ko/pages/features/main.html'
-        original = file.read_text()
+        original = file.read_text(encoding='utf-8')
         for content in [original.replace('href="/install"', 'href="javascript:alert(1)"'), original.replace('<code>omh setup</code>', '<code>omh unsafe</code>'), original.replace('<div id="target"></div>', '<iframe src="/evil"></iframe>')]:
-            file.write_text(content)
+            file.write_text(content, encoding='utf-8')
             with self.assertRaises(self.mod.LocaleError):
                 self.mod.render_all(self.root, self.site)
-        file.write_text(original)
+        file.write_text(original, encoding='utf-8')
 
     def test_final_verification_rejects_broken_cross_page_anchor_and_faq(self):
         output = self.mod.render_all(self.root, self.site)
         self.mod.write_outputs(self.site, output)
         file = self.site / 'ko/features/index.html'
-        original = file.read_text()
-        file.write_text(original.replace('id="target"', 'id="removed"'))
+        original = file.read_text(encoding='utf-8')
+        file.write_text(original.replace('id="target"', 'id="removed"'), encoding='utf-8')
         with self.assertRaisesRegex(self.mod.LocaleError, 'fragment|anchor'):
             self.mod.verify_build(self.site)
-        file.write_text(original)
+        file.write_text(original, encoding='utf-8')
         file = self.site / 'ko/faq/index.html'
-        file.write_text(file.read_text().replace('시험 답변.', '다른 표시 답변.', 1))
+        file.write_text(file.read_text(encoding='utf-8').replace('시험 답변.', '다른 표시 답변.', 1), encoding='utf-8')
         with self.assertRaisesRegex(self.mod.LocaleError, 'FAQ'):
             self.mod.verify_build(self.site)
 
@@ -546,17 +546,17 @@ class BuildFixtureTests(unittest.TestCase):
                 self.assertIn('](https://omher.app/' + locale + path + ')', llms)
             self.assertIn('https://omher.app/' + locale + '/llms-full.txt', full)
             self.assertNotIn('URL: https://omher.app/' + locale + '/', full)
-        before = self.mod.Document((self.site / 'ko/docs/memory/index.html').read_text()).source
+        before = self.mod.Document((self.site / 'ko/docs/memory/index.html').read_text(encoding='utf-8')).source
         self.assertEqual(geo.add_breadcrumbs(self.site), len(self.english_paths) - 1)
-        self.assertEqual(before, (self.site / 'ko/docs/memory/index.html').read_text())
+        self.assertEqual(before, (self.site / 'ko/docs/memory/index.html').read_text(encoding='utf-8'))
 
     def test_symlink_and_duplicate_json_keys_are_rejected(self):
         file = self.inputs / 'ko/catalog.json'
-        original = file.read_text()
-        file.write_text(original.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1'))
+        original = file.read_text(encoding='utf-8')
+        file.write_text(original.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1'), encoding='utf-8')
         with self.assertRaisesRegex(self.mod.LocaleError, 'duplicate'):
             self.mod.render_all(self.root, self.site)
-        file.write_text(original)
+        file.write_text(original, encoding='utf-8')
         partial = self.inputs / 'ko/pages/features/main.html'
         copy = self.root / 'outside.html'
         shutil.copyfile(partial, copy)
@@ -564,6 +564,44 @@ class BuildFixtureTests(unittest.TestCase):
         partial.symlink_to(copy)
         with self.assertRaisesRegex(self.mod.LocaleError, 'symlink'):
             self.mod.render_all(self.root, self.site)
+
+
+class FixtureEncodingTests(unittest.TestCase):
+    def setUp(self):
+        original_open = Path.open
+
+        def cp1252_open(path, mode='r', buffering=-1, encoding=None, errors=None, newline=None):
+            if 'b' not in mode and encoding in (None, 'locale'):
+                encoding = 'cp1252'
+            return original_open(path, mode, buffering, encoding, errors, newline)
+
+        patcher = patch.object(Path, 'open', cp1252_open)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_multilingual_fixture_survives_cp1252_default(self):
+        fixture = BuildFixtureTests('test_complete_fixture_build_has_66_urls_and_is_idempotent')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        dictionary = fixture.mod.read_dictionary((fixture.site / 'i18n.js').read_text(encoding='utf-8'))
+        for locale, heading in [('ko', '시험 제목'), ('ja', '試験見出し'), ('zh', '测试标题')]:
+            with self.subTest(locale=locale):
+                self.assertEqual(dictionary['heading'][locale], heading)
+                catalog = json.loads((fixture.inputs / locale / 'catalog.json').read_text(encoding='utf-8'))
+                self.assertEqual(catalog['pages']['/']['metadata']['title'], '시험 ' + locale)
+                partial = fixture.inputs / locale / 'pages/features/main.html'
+                self.assertIn('시험 본문', partial.read_text(encoding='utf-8'))
+        fixture.change_catalog(lambda data: data.update({'i18n_overrides': {'heading': '시험 제목'}}))
+        catalog = json.loads((fixture.inputs / 'ko/catalog.json').read_text(encoding='utf-8'))
+        self.assertEqual(catalog['i18n_overrides']['heading'], '시험 제목')
+        fixture.test_complete_fixture_build_has_66_urls_and_is_idempotent()
+
+    def test_reviewed_model_patches_survive_cp1252_default(self):
+        for name in ['test_reviewed_fallbacks_keep_updated_model_order_values_and_effort',
+                     'test_fallback_attribute_exception_keeps_pinned_expect_and_semantic_guards']:
+            with self.subTest(method=name):
+                case = ReviewedModelPatchTests(name)
+                getattr(case, name)()
 
 
 class RuntimeAndGeoTests(unittest.TestCase):
