@@ -126,33 +126,33 @@ test("Add key: the menu and a row's action ask the host for exactly that provide
   await page.addInitScript(() => {
     (window as any).__authCalls = [];
     (window as any).__omherAuthHost = {
-      open: async (provider: string) => {
-        (window as any).__authCalls.push(provider);
+      open: async (provider: string, bot?: string) => {
+        (window as any).__authCalls.push([provider, bot]);
       },
     };
   });
   await openProviders(page);
-  const calls = () => page.evaluate(() => (window as any).__authCalls as string[]);
+  const calls = () => page.evaluate(() => (window as any).__authCalls as [string, string | undefined][]);
 
   await page.getByTestId("providers-add-key").click();
   const menu = page.getByTestId("providers-key-menu");
   await expect(menu).toBeVisible();
   const ids = await menu.getByRole("menuitem").locator("code").allTextContents();
   // Hermes' own ids first, then the bot's custom providers, each once
-  expect(ids.slice(0, 7)).toEqual(["anthropic", "openai", "openrouter", "nous", "gemini", "xai", "deepseek"]);
+  expect(ids.slice(0, 7)).toEqual(["anthropic", "openai-api", "openrouter", "nous", "gemini", "xai", "deepseek"]);
   for (const custom of ["claude-proxy", "og", "openai-codex"]) expect(ids).toContain(custom);
   expect(new Set(ids).size).toBe(ids.length);
   await page.getByTestId("providers-key-openrouter").click();
   await expect(menu).toHaveCount(0);
-  expect(await calls()).toEqual(["openrouter"]);
-  await expect(page.getByTestId("providers-key-note")).toContainText("hermes auth add openrouter --type api-key");
+  expect(await calls()).toEqual([["openrouter", "kami"]]);
+  await expect(page.getByTestId("providers-key-note")).toContainText("hermes -p kami auth add openrouter --type api-key");
   // omher never offers a place to type a key
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
 
   // a provider row's own action
   await page.getByTestId("provider-row-og").hover();
   await page.getByTestId("provider-key-og").click();
-  expect(await calls()).toEqual(["openrouter", "og"]);
+  expect(await calls()).toEqual([["openrouter", "kami"], ["og", "kami"]]);
 
   // coming back to the window reads the providers again
   const before = (await mock("mock.calls")).calls.filter((c: { op: string }) => c.op === "models.options").length;
@@ -166,7 +166,7 @@ test("Add key without the desktop app shows the command to run", async ({ page }
   await openProviders(page);
   await page.getByTestId("providers-add-key").click();
   await page.getByTestId("providers-key-nous").click();
-  await expect(page.getByTestId("providers-key-note")).toHaveText("Run hermes auth add nous --type api-key in a terminal.");
+  await expect(page.getByTestId("providers-key-note")).toHaveText("Run hermes -p kami auth add nous --type api-key in a terminal.");
 });
 
 test("a long open list scrolls in its own box (≤340px) under a filter that stays visible; vendor gutter is tight", async ({ page }) => {

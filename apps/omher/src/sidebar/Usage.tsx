@@ -266,7 +266,13 @@ export function Usage() {
     if (conn !== "open") return;
     load();
     const h = setInterval(load, REFRESH_MS);
-    return () => clearInterval(h);
+    const off = getStore().actions.onBridgeEvent((ev) => {
+      if (ev.event === "accounts.update") load();
+    });
+    return () => {
+      clearInterval(h);
+      off();
+    };
   }, [conn, load]);
 
   const { inline, overflow } = partitionUsageMeters(providers, apiProviders, maxSlots);

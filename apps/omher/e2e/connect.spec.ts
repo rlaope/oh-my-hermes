@@ -33,8 +33,8 @@ async function open(page: Page, lang?: string) {
   await page.addInitScript((l) => {
     (window as any).__signIns = [];
     (window as any).__omherSignInHost = {
-      open: async (provider: string) => {
-        (window as any).__signIns.push(provider);
+      open: async (provider: string, bot?: string) => {
+        (window as any).__signIns.push([provider, bot]);
       },
     };
     if (l) localStorage.setItem("omher.lang", l);
@@ -72,7 +72,7 @@ test("a bot with no AI account shows one quiet line; sign in clears it and focus
   await expect(block).toBeVisible();
   await expect(page.getByTestId("connect-text")).toHaveText("Kami needs an AI account to answer.");
   await expect(block.getByRole("button")).toHaveText(["ChatGPT / Codex", "Nous Portal", "API key…"]);
-  await expect(page.getByTestId("connect-nous")).toHaveAttribute("title", "hermes auth add nous");
+  await expect(page.getByTestId("connect-nous")).toHaveAttribute("title", "hermes -p kami auth add nous");
   await expect(page.getByTestId("connect-anthropic")).toHaveCount(0);
   // quiet: no filled card
   const bg = await block.evaluate((e) => getComputedStyle(e).backgroundColor);
@@ -83,7 +83,7 @@ test("a bot with no AI account shows one quiet line; sign in clears it and focus
   await expect(page.getByTestId("chat-no-model")).toHaveCount(0);
 
   await page.getByTestId("connect-nous").click();
-  expect(await page.evaluate(() => (window as any).__signIns)).toEqual(["nous"]);
+  expect(await page.evaluate(() => (window as any).__signIns)).toEqual([["nous", "kami"]]);
   await expect(page.getByTestId("connect-text")).toHaveText("Finish signing in in the terminal window.");
   await page.getByTestId("composer").blur();
 
@@ -133,7 +133,7 @@ test("with no desktop shell the block names the command to run", async ({ page }
   await page.goto("/");
   await expect(page.getByTestId("connect-block")).toBeVisible();
   await page.getByTestId("connect-nous").click();
-  await expect(page.getByTestId("connect-problem")).toHaveText("Run hermes auth add nous in a terminal.");
+  await expect(page.getByTestId("connect-problem")).toHaveText("Run hermes -p kami auth add nous in a terminal.");
   await expect(page.getByTestId("connect-text")).toHaveText("Kami needs an AI account to answer.");
 });
 

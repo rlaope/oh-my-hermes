@@ -10,6 +10,7 @@ import type { AccountGroup } from "../../lib/protocol";
 import { useStore } from "../../state/store";
 import { withBridge } from "../../addbot/bots";
 import { useServerMode } from "../../app/remote";
+import { getReady } from "../../chat/connect/ready";
 import { Popover } from "../../ui";
 import { ProviderMark } from "../providers/ProviderMark";
 import { t, tx } from "../../i18n";
@@ -76,7 +77,20 @@ export function BotPools({ groups }: { groups: AccountGroup[] | null }) {
       )}
       <p className="acc-lead acc-g-lead">{remote ? t("pool.leadRemote") : t("pool.lead")}</p>
       {bots.map((b) => (
-        <BotPool key={b.name} bot={b.name} name={b.display_name} read={reads[b.name]} groups={groups} remote={remote} reload={() => load(b.name)} />
+        <BotPool
+          key={b.name}
+          bot={b.name}
+          name={b.display_name}
+          online={b.status !== "offline"}
+          read={reads[b.name]}
+          groups={groups}
+          remote={remote}
+          reload={() => load(b.name)}
+          onMutated={() => {
+            if (b.status !== "offline") void s.loadModels(b.name);
+            getReady().invalidate(b.name);
+          }}
+        />
       ))}
     </section>
   );
@@ -87,17 +101,21 @@ type Note = { kind: "opened" | "manual" | "error" | "ok"; text: string; cmd?: st
 function BotPool({
   bot,
   name,
+  online,
   read,
   groups,
   remote,
   reload,
+  onMutated,
 }: {
   bot: string;
   name: string;
+  online: boolean;
   read: PoolRead | { failed: string } | undefined;
   groups: AccountGroup[] | null;
   remote: boolean;
   reload: () => Promise<void>;
+  onMutated: () => void;
 }) {
   const [confirm, setConfirm] = useState<{ provider: string; c: PoolCredential } | null>(null);
   const [note, setNote] = useState<Note | null>(null);
@@ -107,12 +125,15 @@ function BotPool({
   const now = Date.now() / 1000;
   const summary = claudeSummary(groups, pool);
 
-  // After a terminal was opened, read the pool again whenever omher comes back to the front.
+  // After a terminal was opened, read the pool and models again whenever omher comes back to the front.
   const opened = note?.kind === "opened";
   useEffect(() => {
     if (!opened) return;
     const again = () => {
-      if (document.visibilityState === "visible") void reload();
+      if (document.visibilityState === "visible") {
+        void reload();
+        onMutated();
+      }
     };
     window.addEventListener("focus", again);
     document.addEventListener("visibilitychange", again);
@@ -121,7 +142,7 @@ function BotPool({
       document.removeEventListener("visibilitychange", again);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened]);
+  }, [opened, online]);
 
   const add = (provider: string) => {
     if (!validIds(bot, provider)) return;
@@ -132,21 +153,26 @@ function BotPool({
       return;
     }
     host.add(bot, provider, isOauthProvider(provider)).then(
-      () => setNote({ kind: "opened", text: claude, cmd }),
+      () => {
+        setNote({ kind: "opened", text: claude, cmd });
+        onMutated();
+      },
       (e: unknown) => setNote({ kind: "error", text: `${claude}${errText(e)}`, cmd }),
     );
   };
   // null: the shell opened it in the system terminal (Hermes is a Windows shim), so the note says it runs there
   const run = async (fn: () => Promise<boolean | null>, done: string, cmd: string) => {
     setBusy(true);
+    let ok: boolean | null = false;
     try {
-      const ok = await fn();
+      ok = await fn();
       setNote(ok === null ? { kind: "opened", text: "", cmd } : { kind: ok ? "ok" : "error", text: ok ? done : t("pool.runFailed") });
     } catch (e) {
       setNote({ kind: "error", text: errText(e) });
     } finally {
       setBusy(false);
       await reload();
+      if (ok === true || ok === null) onMutated();
     }
   };
 

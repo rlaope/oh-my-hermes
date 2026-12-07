@@ -1957,9 +1957,13 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         ...state,
         bots: state.bots.map((b) => (b.name === bot ? { ...b, status: ev.status, running: ev.running } : b)),
       };
+    case "bot.restarted": {
+      if (!ev.ok || !(bot in state.models)) return state;
+      const { [bot]: _drop, ...models } = state.models;
+      return { ...state, models };
+    }
     case "elsewhere.update":
     case "bots.update":
-    case "bot.restarted":
     case "accounts.update":
       return state; // the store refetches; nothing to change here
     case "routine.added": {
@@ -2320,6 +2324,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.lang":
       return { ...state, ui: { ...state.ui, lang: a.lang } };
     case "models":
+      if (state.models[a.bot] && JSON.stringify(state.models[a.bot]) === JSON.stringify(a.options)) return state;
       return { ...state, models: { ...state.models, [a.bot]: a.options } };
     case "model.set": {
       const next = touchChat(state, a.bot, (c) => ({
@@ -3433,13 +3438,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an older bridge without the op, or a failed read: the page shows what it last had */
     }
   };
+  const modelsSeq: Record<string, number> = {};
   const loadModels = async (bot?: string) => {
     const b = botArg(bot);
     if (!b) return;
+    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
     try {
-      dispatch({ type: "models", bot: b, options: await bridge.request("models.options", { bot: b }) });
+      const options = await bridge.request("models.options", { bot: b });
+      if (modelsSeq[b] === seq) dispatch({ type: "models", bot: b, options });
     } catch (e) {
-      fail(e);
+      if (modelsSeq[b] === seq) fail(e);
     }
   };
 
@@ -3858,8 +3866,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list
         // is asked again, because the restart dropped the bridge's link to its Bot Chat
         if (ev.event === "bot.restarted" && ev.ok) {
+          modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
           if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
+          if (state.selectedBot === ev.bot) void loadModels(ev.bot);
           // its threads that were read — or any listed/selected bot whose initial thread.list failed while offline —
           // are read again too (a turn lost in the restart shows there as well)
           if (
