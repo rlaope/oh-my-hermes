@@ -38,6 +38,14 @@ omh setup
 
 [Windows and other options →](docs/INSTALLATION.md)
 
+### Sponsors
+
+Help keep oh-my-hermes reliable. Sponsorship helps fund release testing, bug fixes, and documentation.
+
+[![Sponsor oh-my-hermes on GitHub](https://img.shields.io/badge/Sponsor-oh--my--hermes-a52c75?logo=githubsponsors&logoColor=f778ba&labelColor=black&style=flat-square)](https://github.com/sponsors/rlaope)
+
+**Corporate Sponsor · $200/month** — With your permission, your company logo and link appear in this README while your monthly sponsorship is active.
+
 <br>
 
 ## What you get
