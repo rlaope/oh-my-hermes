@@ -1,0 +1,28 @@
+# Oh My Hermes（OMH）と omher — 日本語資料
+
+> Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。
+
+Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。
+
+## インストール
+
+OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.
+OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`.
+omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; Windows: `irm https://omher.app/omher.ps1 | iex`.
+
+## 日本語のページ
+
+- [Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ](https://omher.app/ja/): Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業別モデルチェーン、並列サブエージェント、専門スキル、検証済みの結果をつなぎ、デスクトップアプリ omher も提供します。
+- [スタートガイド｜Oh My Hermes](https://omher.app/ja/guide/): Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。
+- [omher｜Hermes Agent ボットのデスクトップアプリ](https://omher.app/ja/desktop/): omher は Hermes Agent ボット向けのオープンソースデスクトップアプリです。macOS・Windows・Linux で、ボット、スレッド、ターミナル、読み取り専用の実行グラフを一つのウィンドウに表示します。
+- [OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド](https://omher.app/ja/features/): OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、dag-ulw の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。
+- [Oh My Hermes｜よくある質問](https://omher.app/ja/faq/): Oh My Hermes（OMH）と omher について、プロジェクトの文書に基づく回答をまとめています。Hermes Agent との関係、インストール、モデル、対応 OS、ライセンス、アクセス範囲、問い合わせ先を確認できます。
+- [OMH 長期プロジェクトメモリ｜Hermes Agent](https://omher.app/ja/docs/memory/): OMH の長期プロジェクトメモリで、レビュー済みの決定をスコープ付きで保存し、予算内の想起コンテキストを準備する仕組みを説明します。保存・選択・配信・モデル利用を区別し、読み取り専用の境界を確認します。
+- [OMH スキルルーター｜Hermes Agent のワークフロー選択](https://omher.app/ja/docs/skill-router/): OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。
+- [OMH プラグイン｜Hermes Agent への導入と互換性](https://omher.app/ja/docs/plugin/): OMH プラグインのインストール、セットアップ、有効化、メモリプロバイダーの選択、更新と削除の範囲を説明します。互換性の宣言と、実際に観測した読み込み・機能実行を分けて診断できます。
+- [OMH ターミナル UI｜セッション・グラフ操作・復旧](https://omher.app/ja/docs/tui/): OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。
+- [dag-ulw によるグラフエンジニアリング｜Oh My Hermes](https://omher.app/ja/docs/dag-ulw/): dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。
+
+## 英語の参考資料
+
+- [ドキュメント](https://omher.app/docs/) (英語の資料)

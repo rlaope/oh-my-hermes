@@ -144,16 +144,18 @@ class SiteGeoTests(unittest.TestCase):
             self.assertEqual(sitemap.count("<lastmod>"), len(urls))
             self.assertNotRegex(sitemap, r"<lastmod>(?!\d{4}-\d{2}-\d{2}</lastmod>)")
             for url in urls:
-                if url == f"{ORIGIN}/":
-                    continue
+                locale = self.mod.locale_for(self.mod.url_path(url))
+                home = f"{ORIGIN}/{locale}/" if locale else f"{ORIGIN}/"
                 page = self.mod.parse(self.mod.local(site, url))
                 crumbs = [json.loads(b) for b in page.jsonld]
                 lists = [c for c in crumbs if c.get("@type") == "BreadcrumbList"]
                 lists += [n for c in crumbs for n in c.get("@graph", []) if n.get("@type") == "BreadcrumbList"]
                 with self.subTest(breadcrumbs=url):
-                    self.assertEqual(len(lists), 1)
+                    self.assertEqual(len(lists), 0 if url == home else 1)
+                    if url == home:
+                        continue
                     items = lists[0]["itemListElement"]
-                    self.assertEqual(items[0]["item"], f"{ORIGIN}/")
+                    self.assertEqual(items[0]["item"], home)
                     self.assertEqual(items[-1]["item"], url)
                     self.assertEqual([i["position"] for i in items], list(range(1, len(items) + 1)))
             # Running the build twice must not stack a second block or lastmod.

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja" data-static-locale="ja" data-locale-page="/docs/skill-router/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+
+  <title>OMH スキルルーター｜Hermes Agent のワークフロー選択</title><link rel="canonical" href="https://omher.app/ja/docs/skill-router/"><meta property="og:title" content="OMH スキルルーター｜Hermes Agent のワークフロー選択"><meta name="twitter:title" content="OMH スキルルーター｜Hermes Agent のワークフロー選択"><meta name="description" content="OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。"><meta property="og:description" content="OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。"><meta name="twitter:description" content="OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/skill-router/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/skill-router/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/skill-router/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/skill-router/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/skill-router/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/skill-router/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/skill-router/","mainEntity":[{"@type":"Question","name":"ルートヒントがあれば、スキルが実行されたということですか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。候補の指針、skill_view による読み込み、実際のツール実行は別の段階です。"}},{"@type":"Question","name":"スキルルーティングとモデルルーティングは同じですか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。スキルルーティングはワークフローを選び、モデルルーティングは作業カテゴリに対応するモデルチェーンと推論 effort の指針を記録します。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"スキルルーター","item":"https://omher.app/ja/docs/skill-router/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/ja/docs/skill-router/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ja/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/ja/guide/">スタートガイド</a>
+        <a href="/ja/features/">機能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">アーキテクチャ<span class="locale-fallback"> (英語の資料)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="言語を選択"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">日本語</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/skill-router/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/skill-router/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/skill-router/" aria-current="page">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/skill-router/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/ja/docs/skill-router/#start">概要</a>
+<a href="/ja/docs/skill-router/#decisions">dispatch・clarify・fallback</a>
+<a href="/ja/docs/skill-router/#examples">話題だけでなく作業内容を伝える</a>
+<a href="/ja/docs/skill-router/#loading">候補・読み込まれたスキル・実行</a>
+<a href="/ja/docs/skill-router/#installed">インストール済みでも読み込めるとは限りません</a>
+<a href="/ja/docs/skill-router/#models">ワークフローの選択とモデルの選択は別です</a>
+<a href="/ja/docs/skill-router/#faq">よくある質問</a>
+<a href="/ja/docs/skill-router/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">スキルルーター</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH スキルルーター：Hermes Agent のワークフロー選択</h1><p>OMH スキルルーターは、リクエストをワークフロー候補に決定的に照合し、ルーティングの指針を準備します。スキルの読み込みと、必要に応じたモデル支援による選択は Hermes が行います。リクエストがあるワークフローに振り分けられた理由や、確認質問が必要になった理由を理解するために使います。ルートヒントは指針であり、タスクの完了ではありません。dispatch・clarify・fallback の経路は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">ルーターの実装（英語）</a>で定義されています。</p></header>
+<section class="docs-section" id="decisions"><h2>dispatch・clarify・fallback</h2>
+<p>強く具体的な一致では、選択されたスキルと次のアクションを示す <code>dispatch</code> が返ることがあります。候補が拮抗する場合、確信度が低い場合、候補自身のラベル内の根拠が弱い場合は <code>clarify</code> になることがあります。カタログに強く一致しないリクエストでは <code>fallback</code> を使えます。通常の質問はプロジェクト用ワークフローにせず、直接回答のままにすることもできます。</p>
+<p>スコアが高いだけでは、意図した作業の十分な根拠にはなりません。日常的な共通語が、作業を特定しないまま一致度を押し上げることがあります。ルーターは最高得点の候補が常に正しいと見なさず、根拠と曖昧さを確認します。この判断は決定的なメタデータ処理であり、隠れた LLM 呼び出しではありません。</p>
+</section><section class="docs-section" id="examples"><h2>話題だけでなく作業内容を伝える</h2>
+<p>明確な依頼では、対象と成果を指定します。たとえば「このプルリクエストの回帰をレビューし、ブロッカーとなる指摘を報告してください」と伝えます。「これを見て」よりも、レビューワークフローに具体的な根拠を与えられます。「リリースを手伝って」のような曖昧な依頼では、リリース計画、ビルド失敗の診断、バージョンのリリース作業のどれが必要かを伝えてください。</p>
+<p>韓国語の例は <span lang="ko">“이 PR의 회귀 버그를 검토해 주세요.”</span>（「この PR の回帰バグをレビューしてください」）です。言語に対応していても、すべての言い換えに専用トリガーがあるわけではありません。決定的ルーティングで判断できない場合は、候補の指針から候補一覧と理由を Hermes に渡し、モデル支援による選択につなげられます。</p>
+<p>「依存関係グラフとは何ですか？」のような単純な概念の質問には、直接の説明が適切な場合があります。機能名に触れただけでは、リポジトリの変更を始める理由にはなりません。ここでの例は依頼の形式を示すもので、実際のルーティング結果を保証する実行記録ではありません。</p>
+</section><section class="docs-section" id="loading"><h2>候補・読み込まれたスキル・実行</h2>
+<ol><li><strong>候補の指針。</strong> 候補の引き継ぎには、適合し得るワークフロー、一致理由、次のアクション、証拠の境界が含まれます。候補集合はルーティングへの入力であって、ルーティングの決定ではありません。</li><li><strong>スキルの読み込み。</strong> Hermes はインストールされたスキルを解決し、<code>skill_view</code> でその指示を読み込む必要があります。ヒントにスキル名があるだけでは、読み込みの証拠になりません。</li><li><strong>実行。</strong> 実際のツール呼び出しは、ホストと選択されたワークフローが行う必要があります。スキルが読み込まれても、コマンド、レビュー、CI、マージが実行された証拠にはなりません。</li></ol>
+<p>プラグインがメッセージごとに付ける awareness ヒントは、プロンプトのコンテキストです。許可の取得やワークフローの実行をせずに、次の手順を提案できます。完了を判断するときは、ルーティングラベルの有無ではなく、観測されたツール結果と成果物を確認してください。</p>
+</section><section class="docs-section" id="installed"><h2>インストール済みでも読み込めるとは限りません</h2>
+<p>インストール済みマニフェストは、この OMH ホームに記録されたスキルに候補を絞り込むのに役立ちます。さらに Hermes 自身のスキル解決では、インストールされたファイルと、一意に解決できる名前を区別します。古い世代、重複名、検索ルートの欠落によって、マニフェスト項目が存在していても読み込みに失敗することがあります。</p>
+<p>明示的な例外があります。マニフェストが欠落、読み取り不能、または空で、インストール済み集合が不明な場合は、フィルターが全カタログを許可する状態に戻ることがあります。候補行をインストール監査の結果と見なさないでください。提案されたスキルが利用可能だと判断する前に、プロファイル、管理対象パス、実際の <code>skill_view</code> の結果を確認します。</p>
+</section><section class="docs-section" id="models"><h2>ワークフローの選択とモデルの選択は別です</h2>
+<p><a href="/docs/skills/" lang="en" hreflang="en">スキルカタログ<span class="locale-fallback"> (英語の資料)</span></a>は、どのワークフローが存在するかを示します。このルーターは、どのワークフローが依頼に合うかを判断します。<a href="/docs/model-routing/" lang="en" hreflang="en">モデルルーティング<span class="locale-fallback"> (英語の資料)</span></a>は、作業カテゴリで使うべきモデルチェーンと推論 effort の指針を記録します。レビューワークフローを選んだだけでは、モデルの選択・呼び出し・再試行は行われません。</p>
+<p>ワークフローが明確になったら、<a href="/docs/intent-to-plan/" lang="en" hreflang="en">計画<span class="locale-fallback"> (英語の資料)</span></a>や<a href="/docs/executor-handoff/" lang="en" hreflang="en">実行担当への引き継ぎ<span class="locale-fallback"> (英語の資料)</span></a>が次の手順になる場合があります。振り分けが誤っている場合は、抜けている成果を説明するか、意図したスキルを明示してから読み込みを確認してください。既知のコーパスでの回帰テスト結果は、実運用トラフィックでの完全な精度を意味しません。</p>
+</section><section class="docs-section" id="faq"><h2>よくある質問</h2>
+<h3>ルートヒントがあれば、スキルが実行されたということですか？</h3><p>いいえ。候補の指針、skill_view による読み込み、実際のツール実行は別の段階です。</p>
+<h3>スキルルーティングとモデルルーティングは同じですか？</h3><p>いいえ。スキルルーティングはワークフローを選び、モデルルーティングは作業カテゴリに対応するモデルチェーンと推論 effort の指針を記録します。</p>
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">判断分岐と根拠の確認（英語）</a> <code>src/routing/chat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">決定的な候補一覧：ここではモデルを呼び出しません（英語）</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/awareness.py">メッセージごとのルート指針（英語）</a> <code>src/plugin_bundle/omh/awareness.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/installed_skills.py">マニフェストと Hermes の読み込み可否フィルター（英語）</a> <code>src/plugin_bundle/omh/installed_skills.py</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>実装に基づく OMH 機能ガイド。</span><a href="/ja/features/">機能を比較</a><a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a></footer>
+  </body>
+</html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/docs/skill-router/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+
+  <title>OMH 技能路由器：工作流选择、澄清与回退</title><link rel="canonical" href="https://omher.app/zh/docs/skill-router/"><meta property="og:title" content="OMH 技能路由器：工作流选择、澄清与回退"><meta name="twitter:title" content="OMH 技能路由器：工作流选择、澄清与回退"><meta name="description" content="了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。"><meta property="og:description" content="了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。"><meta name="twitter:description" content="了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/skill-router/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/skill-router/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/skill-router/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/skill-router/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/skill-router/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/skill-router/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/skill-router/","mainEntity":[{"@type":"Question","name":"路由提示是否意味着技能已经运行？","acceptedAnswer":{"@type":"Answer","text":"不是。候选建议、通过 skill_view 加载技能、实际执行工具，是不同阶段。"}},{"@type":"Question","name":"技能路由与模型路由是一回事吗？","acceptedAnswer":{"@type":"Answer","text":"不是。技能路由选择工作流；模型路由记录某类工作的模型链及推理强度建议。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"技能路由器","item":"https://omher.app/zh/docs/skill-router/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/zh/docs/skill-router/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/skill-router/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/skill-router/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/skill-router/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/skill-router/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/zh/docs/skill-router/#start">概览</a>
+<a href="/zh/docs/skill-router/#decisions">分派、澄清或回退</a>
+<a href="/zh/docs/skill-router/#examples">描述工作，不只说主题</a>
+<a href="/zh/docs/skill-router/#loading">候选建议、已加载技能与执行</a>
+<a href="/zh/docs/skill-router/#installed">已安装不一定可加载</a>
+<a href="/zh/docs/skill-router/#models">选择工作流不等于选择模型</a>
+<a href="/zh/docs/skill-router/#faq">常见问题</a>
+<a href="/zh/docs/skill-router/#sources">实现来源</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">技能路由器</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH 技能路由器：为 Hermes Agent 选择工作流</h1><p>OMH 技能路由器以确定性规则将请求匹配到候选工作流，并准备路由建议；Hermes 负责加载技能，并在需要时借助模型完成选择。本指南帮助你理解某个请求为何进入特定工作流，或为何需要澄清。路由提示是建议，并不代表任务已经完成。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">路由器实现</a>定义了分派、澄清和回退路径。</p></header>
+<section class="docs-section" id="decisions"><h2>分派、澄清或回退</h2>
+<p>明确且有力的匹配可以产生 <code>dispatch</code>，给出选定技能及下一步操作。候选并列、置信度低，或候选自身标签中的证据不足时，可能产生 <code>clarify</code>。请求与目录中任何技能都没有强匹配时，可以采用 <code>fallback</code>；普通问题可以直接回答，不必转成项目工作流。</p>
+<p>高分本身不足以证明匹配到了用户真正想做的工作。常见词重合可能抬高分数，却没有说明具体任务。路由器会检查证据和歧义，而不是假装最高分候选总是正确。其决策是确定性的元数据处理，不是隐藏的 LLM 调用。</p>
+</section><section class="docs-section" id="examples"><h2>描述工作，不只说主题</h2>
+<p>清晰的请求应说明对象和结果：“检查这个拉取请求是否存在回归问题，并报告阻断性发现。”相比“看看这个”，它能为审查工作流提供更具体的证据。对于“帮忙发布”之类含糊请求，请说明需要发布计划、构建失败诊断，还是制作版本发布。</p>
+<p>韩语示例是 <span lang="ko">“이 PR의 회귀 버그를 검토해 주세요.”</span>，意思是“请检查这个 PR 中的回归缺陷”。支持一种语言，并不意味着每一种改写都有专用触发词。确定性路由无法决定时，候选建议可以把精简候选列表及理由交给 Hermes，由模型辅助选择。</p>
+<p>对于“什么是依赖图？”这类简单概念问题，直接解释可能更合适。仅仅提到某个功能名称，并不是开始修改仓库的理由。这里的示例展示请求的表达方式，并非保证会出现的实际路由记录。</p>
+</section><section class="docs-section" id="loading"><h2>候选建议、已加载技能与执行</h2>
+<ol><li><strong>候选建议。</strong>候选交接信息提供可能的工作流、匹配理由、后续操作及证据边界。候选集合是路由输入，不是路由决策。</li><li><strong>技能加载。</strong>Hermes 必须解析已安装的技能，并通过 <code>skill_view</code> 加载其指令。提示中出现技能名称，不能证明已经加载。</li><li><strong>执行。</strong>宿主和选定工作流必须实际调用工具。技能已加载，不能证明命令、审查、CI 运行或合并已经发生。</li></ol>
+<p>插件针对当前消息给出的感知提示属于提示词上下文。它可以建议下一步，但不会因此获得权限，也不会执行工作流。判断是否完成时，应依据实际观察到的工具结果和产物，而不是有没有路由标签。</p>
+</section><section class="docs-section" id="installed"><h2>已安装不一定可加载</h2>
+<p>安装清单有助于将候选限制在当前 OMH 主目录记录的技能范围内。Hermes 自身的技能解析，还会区分磁盘上已安装的文件和可无歧义解析的名称。过期的代次目录、重名和缺失的搜索根目录，都可能导致清单条目存在但加载失败。</p>
+<p>这里有一个明确例外：当清单缺失、不可读或为空，导致已安装技能集合未知时，过滤器可能开放到完整目录。不要把候选提示当作安装审计。认定建议的技能可用之前，请检查配置档案、托管路径及实际的 <code>skill_view</code> 结果。</p>
+</section><section class="docs-section" id="models"><h2>选择工作流不等于选择模型</h2>
+<p><a href="/docs/skills/" lang="en" hreflang="en">技能目录<span class="locale-fallback"> (英文参考文档)</span></a>回答有哪些工作流；技能路由器回答哪个工作流适合当前请求；<a href="/docs/model-routing/" lang="en" hreflang="en">模型路由<span class="locale-fallback"> (英文参考文档)</span></a>记录某类工作应使用的模型链及推理强度。选择审查工作流，本身不会选择、调用或重试模型。</p>
+<p>工作流明确后，下一步可能是<a href="/docs/intent-to-plan/" lang="en" hreflang="en">制定计划<span class="locale-fallback"> (英文参考文档)</span></a>或<a href="/docs/executor-handoff/" lang="en" hreflang="en">向执行器交接<span class="locale-fallback"> (英文参考文档)</span></a>。若路由有误，请说明遗漏的预期结果，或明确指定技能，再验证加载情况。已知语料上的回归结果，并不代表实际流量中的准确率完美无误。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<h3>路由提示是否意味着技能已经运行？</h3><p>不是。候选建议、通过 skill_view 加载技能、实际执行工具，是不同阶段。</p>
+<h3>技能路由与模型路由是一回事吗？</h3><p>不是。技能路由选择工作流；模型路由记录某类工作的模型链及推理强度建议。</p>
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">决策分支与证据检查</a> <code>src/routing/chat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">确定性候选列表；此处不调用模型</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/awareness.py">针对当前消息的路由建议</a> <code>src/plugin_bundle/omh/awareness.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/installed_skills.py">清单与 Hermes 可加载性过滤</a> <code>src/plugin_bundle/omh/installed_skills.py</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>基于实现依据的 OMH 功能指南。</span><a href="/zh/features/">功能对比</a><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></footer>
+  </body>
+</html>

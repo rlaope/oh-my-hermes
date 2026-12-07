@@ -1,0 +1,35 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="가이드 목차"><a href="/docs/skill-router/#start">개요</a>
+<a href="/docs/skill-router/#decisions">dispatch, clarify, fallback</a>
+<a href="/docs/skill-router/#examples">주제뿐 아니라 작업을 설명하세요</a>
+<a href="/docs/skill-router/#loading">후보, 로드된 skill, 실행</a>
+<a href="/docs/skill-router/#installed">설치되어도 불러오지 못할 수 있습니다</a>
+<a href="/docs/skill-router/#models">워크플로 선택은 model 선택이 아닙니다</a>
+<a href="/docs/skill-router/#faq">자주 묻는 질문</a>
+<a href="/docs/skill-router/#sources">구현 소스</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH 스킬라우터: Hermes Agent의 워크플로 선택</h1><p>OMH skill router는 요청을 워크플로 후보에 결정론적으로 연결하고 routing 안내를 준비합니다. Hermes는 skill을 불러오고 필요할 때 model의 도움으로 선택합니다. 요청이 왜 특정 워크플로로 갔는지, 왜 명확화가 필요했는지 이해할 때 확인하세요. route hint는 안내이지 완료된 작업이 아닙니다. <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">router 구현</a>이 dispatch, clarify, fallback 경로를 정의합니다.</p></header>
+<section class="docs-section" id="decisions"><h2>dispatch, clarify, fallback</h2>
+<p>강하고 구체적인 일치는 선택된 skill과 다음 행동을 담은 <code>dispatch</code>를 만들 수 있습니다. 후보가 동점이거나 신뢰도가 낮거나, 후보 자체의 표기에 담긴 근거가 약하면 <code>clarify</code>가 나올 수 있습니다. 목록과 강하게 일치하지 않는 요청은 <code>fallback</code>을 사용할 수 있습니다. 일반 질문은 프로젝트 워크플로로 전환하지 않고 직접 답할 수 있습니다.</p>
+<p>높은 점수만으로 의도한 작업이 입증되지는 않습니다. 흔한 일상 단어가 작업을 구체화하지 않은 채 점수를 높일 수 있습니다. router는 최고점 후보가 항상 맞는 척하지 않고 근거와 모호성을 검사합니다. 이 결정은 결정론적 메타데이터 처리이며 숨겨진 LLM 호출이 아닙니다.</p>
+</section><section class="docs-section" id="examples"><h2>주제뿐 아니라 작업을 설명하세요</h2>
+<p>명확한 요청에는 대상과 결과를 적으세요. “이 pull request의 회귀 문제를 검토하고 진행을 막는 결함을 보고해 주세요.”는 “이것 좀 봐 주세요”보다 리뷰 워크플로에 구체적인 근거를 줍니다. “릴리스를 도와주세요”처럼 모호하다면 릴리스 계획, 실패한 빌드 진단, 버전 릴리스 중 무엇이 필요한지 설명하세요.</p>
+<p>한국어 예시는 <span lang="ko">“이 PR의 회귀 버그를 검토해 주세요.”</span>입니다. 언어를 지원한다고 모든 바꿔 쓴 표현에 전용 trigger가 있다는 뜻은 아닙니다. 결정론적 routing이 판단하지 못하면 후보 안내가 shortlist와 이유를 Hermes에 넘겨 model의 도움으로 선택하게 할 수 있습니다.</p>
+<p>“의존성 그래프가 무엇인가요?” 같은 간단한 개념 질문에는 직접 설명하는 편이 적절할 수 있습니다. 기능 이름을 언급했다고 저장소 수정을 시작할 이유가 되지는 않습니다. 여기의 예시는 요청 형태를 설명하며 실제 routing 대화 기록을 보장하지 않습니다.</p>
+</section><section class="docs-section" id="loading"><h2>후보, 로드된 skill, 실행</h2>
+<ol><li><strong>후보 안내.</strong> 후보 handoff는 가능한 워크플로, 일치 이유, 다음 행동, 증거의 경계를 제공합니다. 후보 집합은 routing의 입력이지 결정이 아닙니다.</li><li><strong>skill 로드.</strong> Hermes는 설치된 skill을 식별하고 <code>skill_view</code>로 지침을 불러와야 합니다. skill 이름을 적은 hint만으로 로드가 입증되지는 않습니다.</li><li><strong>실행.</strong> host와 선택한 워크플로가 실제 도구를 호출해야 합니다. skill이 로드됐다고 명령, 리뷰, CI 실행, merge가 이루어졌다는 뜻은 아닙니다.</li></ol>
+<p>플러그인의 메시지별 awareness hint는 프롬프트 맥락입니다. 권한을 얻거나 워크플로를 실행하지 않고도 다음 단계를 제안할 수 있습니다. 완료 여부는 routing 표시의 존재가 아니라 관측한 도구 결과와 산출물로 판단하세요.</p>
+</section><section class="docs-section" id="installed"><h2>설치되어도 불러오지 못할 수 있습니다</h2>
+<p>설치 manifest는 이 OMH home에 기록된 skill로 후보를 거르는 데 도움을 줍니다. Hermes의 skill 식별 과정은 설치 파일과 모호함 없이 식별 가능한 이름을 추가로 구분합니다. 오래된 generation, 중복 이름, 누락된 검색 경로 때문에 manifest 항목이 있어도 로드가 실패할 수 있습니다.</p>
+<p>명시적인 예외가 있습니다. manifest가 없거나 읽을 수 없거나 비어 있어 설치 집합을 알 수 없으면, 필터가 전체 목록으로 열릴 수 있습니다. 후보 한 줄을 설치 감사 결과로 읽지 마세요. 추천된 skill을 쓸 수 있다고 가정하기 전에 profile, 관리 경로, 실제 <code>skill_view</code> 결과를 확인하세요.</p>
+</section><section class="docs-section" id="models"><h2>워크플로 선택은 model 선택이 아닙니다</h2>
+<p><a href="/docs/skills/">skill 목록</a>은 어떤 워크플로가 있는지 알려 줍니다. 이 router는 요청에 어느 워크플로가 맞는지 판단합니다. <a href="/docs/model-routing/">model routing</a>은 작업 category가 지정할 model chain과 reasoning effort를 기록합니다. 리뷰 워크플로를 선택하는 것만으로 model을 선택하거나 호출하거나 재시도하지는 않습니다.</p>
+<p>워크플로가 명확해지면 <a href="/docs/intent-to-plan/">계획</a> 또는 <a href="/docs/executor-handoff/">executor handoff</a>가 다음 단계가 될 수 있습니다. routing이 잘못됐다면 빠진 결과를 설명하거나 원하는 skill을 명시하고 로드를 확인하세요. 알려진 데이터셋의 회귀 검사 결과가 실제 운영 요청의 완벽한 정확도를 뜻하지는 않습니다.</p>
+</section><section class="docs-section" id="faq"><h2>자주 묻는 질문</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>구현 소스</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/chat.py">결정 분기와 근거 검사</a> <code>src/routing/chat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">결정론적 shortlist: 여기서는 model을 호출하지 않습니다</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/awareness.py">메시지별 route 안내</a> <code>src/plugin_bundle/omh/awareness.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/installed_skills.py">manifest와 Hermes 로드 가능성 필터</a> <code>src/plugin_bundle/omh/installed_skills.py</code></li></ul><p class="feature-guide__maintenance">유지 안내: 직접 작성한 이 가이드는 링크된 구현 스냅샷을 기준으로 합니다. 동작이 바뀌면 원문 계약을 다시 확인하고, 화면의 답변과 구조화 데이터를 일치시켜 주세요. 예시는 지원되는 경로를 설명하며, 사용자 컴퓨터에서 실행을 관측했다는 뜻이 아닙니다.</p>
+</section>
+      </article>
+    </main>

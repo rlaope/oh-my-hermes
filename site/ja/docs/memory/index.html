@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja" data-static-locale="ja" data-locale-page="/docs/memory/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+
+  <title>OMH 長期プロジェクトメモリ｜Hermes Agent</title><link rel="canonical" href="https://omher.app/ja/docs/memory/"><meta property="og:title" content="OMH 長期プロジェクトメモリ｜Hermes Agent"><meta name="twitter:title" content="OMH 長期プロジェクトメモリ｜Hermes Agent"><meta name="description" content="OMH の長期プロジェクトメモリで、レビュー済みの決定をスコープ付きで保存し、予算内の想起コンテキストを準備する仕組みを説明します。保存・選択・配信・モデル利用を区別し、読み取り専用の境界を確認します。"><meta property="og:description" content="OMH の長期プロジェクトメモリで、レビュー済みの決定をスコープ付きで保存し、予算内の想起コンテキストを準備する仕組みを説明します。保存・選択・配信・モデル利用を区別し、読み取り専用の境界を確認します。"><meta name="twitter:description" content="OMH の長期プロジェクトメモリで、レビュー済みの決定をスコープ付きで保存し、予算内の想起コンテキストを準備する仕組みを説明します。保存・選択・配信・モデル利用を区別し、読み取り専用の境界を確認します。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/memory/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/memory/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/memory/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/memory/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/memory/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/memory/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/memory/","mainEntity":[{"@type":"Question","name":"想起された記録は、モデルが使った証拠になりますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。記録の選択、整形されたコンテキスト、ホストへの配信、モデルによる利用は、それぞれ別に観測する必要があります。"}},{"@type":"Question","name":"OMH は Hermes のネイティブメモリファイルを直接編集しますか？","acceptedAnswer":{"@type":"Answer","text":"いいえ。OMH はレビュー付きの独自ストアを管理し、助言用に読み取り専用スナップショットを確認する経路を持ちます。ネイティブファイルの編集は Hermes が管理します。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"長期プロジェクトメモリ","item":"https://omher.app/ja/docs/memory/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/ja/docs/memory/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ja/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/ja/guide/">スタートガイド</a>
+        <a href="/ja/features/">機能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">アーキテクチャ<span class="locale-fallback"> (英語の資料)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="言語を選択"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">日本語</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/memory/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/memory/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/memory/" aria-current="page">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/memory/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/ja/docs/memory/#start">概要</a>
+<a href="/ja/docs/memory/#capture">記憶しておく内容</a>
+<a href="/ja/docs/memory/#selection">記録からホストのコンテキストへ</a>
+<a href="/ja/docs/memory/#storage">JSON・検索・Drawer・時間</a>
+<a href="/ja/docs/memory/#diagnosis">記憶したルールが守られなかったとき</a>
+<a href="/ja/docs/memory/#native">Hermes が管理するメモリ：読み取りと書き込みは別です</a>
+<a href="/ja/docs/memory/#faq">よくある質問</a>
+<a href="/ja/docs/memory/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">長期プロジェクトメモリ</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>Hermes Agent 向け OMH 長期プロジェクトメモリ</h1><p>OMH の長期プロジェクトメモリは、レビュー済みのスコープ付き記録を保存し、Hermes が管理するメモリファイルを直接書き換えずに、予算内の想起コンテキストを Hermes 向けに準備します。チャット全体を再生するのではなく、プロジェクトの決定をセッション間で引き継ぐために使います。想起はコンテキストの準備であり、モデルがそれに従った証拠ではありません。保存領域とその境界は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">プロジェクトメモリの契約（英語）</a>に記載されています。</p></header>
+<section class="docs-section" id="capture"><h2>記憶しておく内容</h2>
+<p>Hermes に自然言語で、範囲が明確でレビュー可能な事実を記憶するよう依頼します。たとえば、「このリポジトリについて覚えておいてください。生成された API クライアントはスキーマから再生成し、生成ファイルを直接編集しないでください」と伝えます。これは具体的な理由とスコープを持つプロジェクトの指針であり、次のターンでファイルを変更する許可ではありません。</p>
+<p>もう一つの有用な依頼は、「移行プロジェクトの決定を保存してください。各サービスを独立してロールバックする必要があるため、共有書き込みキューは採用しませんでした。この要件が変わったら再検討してください」です。不採用にした代替案とその条件を残すほうが、「常に別々のキューを使う」よりも役立ちます。パスワード、一時的なターミナル出力、会話の全発言は保存しないでください。</p>
+<p>記録とレビューは別の手順です。承認済みコンテキストとして扱う前に、作成された記録とそのレビュー状態を確認してください。記憶するよう依頼しただけでは、記録が受け入れられ、レビューされ、後のターンで選択された証拠にはなりません。</p>
+</section><section class="docs-section" id="selection"><h2>記録からホストのコンテキストへ</h2>
+<ol><li><strong>記録とレビュー。</strong> OMH は範囲の明確な事実と、その利用資格を決めるレビューを保存します。</li><li><strong>スコープの解決。</strong> 選択時には、現在のプロジェクト、明示的なユーザー全体またはユーザースコープ、スレッド・会話スコープを考慮します。記録の保存ディレクトリだけで、全体への公開範囲が決まるわけではありません。</li><li><strong>予算内での選択。</strong> 共通セレクターは、利用資格、プリンシパルと利用画面の確認、クエリとの関連性、記録件数と文字数の予算を適用します。優先度の低い記録は <code>over_budget</code> として除外されることがあります。</li><li><strong>Hermes へのコンテキスト返却。</strong> プロバイダーは選択した資料をホスト向けに整形します。パックの準備や返却は、モデルへの配信やモデルによる利用を観測した証拠ではありません。</li></ol>
+<p>ユーザースコープの記録には、認証済みのプリンシパルコンテキストが必要です。共有会話には、より厳しい受け入れ・想起ルールが適用されます。プロファイル名は本人確認の証拠ではありません。OMH は、このプロバイダーの外で Hermes がすでに挿入したネイティブコンテキストを分離できません。すべての会話ではなく一つのリポジトリに属する設定なら、プロジェクトスコープの記録を依頼してください。</p>
+</section><section class="docs-section" id="storage"><h2>JSON・検索・Drawer・時間</h2>
+<p>正本の記録とレビューは <code>.omh/memory/</code> 配下の JSON です。これらが引き続き唯一の正本となります。再作成可能な SQLite 検索インデックスは取得を高速化するもので、別の正本メモリストアではありません。簡潔な「Closet」要約と、任意の原文保存用「Drawer」は別物です。Drawer は親記録がゲートを通過した後に限り、必要に応じて読み取られます。</p>
+<p>再作成可能な二時点管理のエンティティグラフには、スコープごとに分離されたエンティティと、過去時点の <code>as_of</code> クエリを含む時間を考慮した関係が格納されます。これは<a href="/ja/docs/dag-ulw/">dag-ulw</a> が使うタスク依存関係グラフとは異なります。インデックスの一致もグラフ上の隣接関係も、スコープやレビューを迂回する手段にはなりません。</p>
+</section><section class="docs-section" id="diagnosis"><h2>記憶したルールが守られなかったとき</h2>
+<p>次の順に診断します。記録は保存されたか、承認済みで最新か、スコープとプリンシパルがこの利用画面に一致したか、選択されたか、整形後の予算内に収まったか、ホストに届いたか、そしてモデルが実際に使ったかを確認します。想起の表示だけでは、この一連の確認をすべて満たせません。会話内ですでに提供された記録は、全文の再挿入が抑止されることもあります。</p>
+<p>「メモリが壊れている」と決めつけず、該当する記録と想起時の除外理由を Hermes に確認するよう依頼してください。予算を増やす前に、古くなったスコープやレビュー判断を修正します。コンテキストは届いたのに回答で無視された場合は、保存処理とは分けて、指示の競合やモデルの動作を調べます。コンテキスト不足ではなく誤ったワークフローが原因なら、<a href="/ja/docs/skill-router/">スキルルーターのガイド</a>を参照してください。</p>
+</section><section class="docs-section" id="native"><h2>Hermes が管理するメモリ：読み取りと書き込みは別です</h2>
+<p>OMH は Hermes が管理する <code>MEMORY.md</code> や <code>USER.md</code> を直接書き換えません。助言用の実装では、これらのファイルの読み取り専用スナップショットから、項目や容量を確認できます。これはファイルの変更とは異なり、不透明なホスト内部状態へのアクセスを主張するものでもありません。Hermes 自身のファイルは、引き続き Hermes のネイティブメモリツールで編集します。</p>
+</section><section class="docs-section" id="faq"><h2>よくある質問</h2>
+<h3>想起された記録は、モデルが使った証拠になりますか？</h3><p>いいえ。記録の選択、整形されたコンテキスト、ホストへの配信、モデルによる利用は、それぞれ別に観測する必要があります。</p>
+<h3>OMH は Hermes のネイティブメモリファイルを直接編集しますか？</h3><p>いいえ。OMH はレビュー付きの独自ストアを管理し、助言用に読み取り専用スナップショットを確認する経路を持ちます。ネイティブファイルの編集は Hermes が管理します。</p>
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">ストア・スコープ・アーキテクチャ（英語）</a> <code>docs/MEMORY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_provider.py">プロバイダーの選択と助言用ネイティブスナップショット（英語）</a> <code>src/plugin_bundle/omh/memory_provider.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_recall_selector.py">利用資格・順位付け・予算による除外（英語）</a> <code>src/plugin_bundle/omh/memory_recall_selector.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/hermes_memory.py">Hermes メモリの読み取り専用確認（英語）</a> <code>src/plugin_bundle/omh/hermes_memory.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY-PREFETCH.md">準備済みコンテキストと受領記録の限界（英語）</a> <code>docs/MEMORY-PREFETCH.md</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>実装に基づく OMH 機能ガイド。</span><a href="/ja/features/">機能を比較</a><a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a></footer>
+  </body>
+</html>
