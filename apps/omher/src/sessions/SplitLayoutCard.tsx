@@ -164,20 +164,25 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
   const [drag, setDrag] = useState<number | null>(null);
   const saved = group.mapH ?? defaultCardHeight(group.layout);
   const mapH = drag ?? saved;
-  // the map's width from its own box: cells, their text layout and their edges are sized in px from it. A size the
-  // observer reports is drawn in that same frame (flushSync: its callback runs after layout, before paint); a plain
-  // state update would paint the map at its new width with the cells still at the old one, a frame behind on every
-  // move of the sidebar's edge
+  // The map's width from its own box: cells, their text layout and their edges are sized in px from it. flushSync may
+  // also commit a queued sidebar resize after read() sampled this box. If that commit changes the box, measure and
+  // commit once more in this callback, before the remaining observers and paint see cells sized from the previous box.
   useLayoutEffect(() => {
     const el = map.current;
     if (!el) return;
     const read = () => {
       const r = el.getBoundingClientRect();
-      setMapW(Math.round(r.width));
-      setDrawnH(Math.round(r.height));
+      const size = { w: Math.round(r.width), h: Math.round(r.height) };
+      setMapW(size.w);
+      setDrawnH(size.h);
+      return size;
     };
     read();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => flushSync(read)) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+      const measured = flushSync(read);
+      const r = el.getBoundingClientRect();
+      if (measured.w !== Math.round(r.width) || measured.h !== Math.round(r.height)) flushSync(read);
+    }) : null;
     ro?.observe(el);
     return () => ro?.disconnect();
   }, []);
