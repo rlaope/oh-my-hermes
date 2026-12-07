@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/docs/plugin/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+
+  <title>OMH 插件：安装、启用与 Hermes 兼容性检查</title><link rel="canonical" href="https://omher.app/zh/docs/plugin/"><meta property="og:title" content="OMH 插件：安装、启用与 Hermes 兼容性检查"><meta name="twitter:title" content="OMH 插件：安装、启用与 Hermes 兼容性检查"><meta name="description" content="了解 OMH 插件如何通过 Hermes 扩展接口注册钩子、工具和记忆提供器，区分插件启用与提供器选用、兼容性声明与实际执行。包含安装检查、工具缺失排查、部分更新及卸载范围的操作说明。"><meta property="og:description" content="了解 OMH 插件如何通过 Hermes 扩展接口注册钩子、工具和记忆提供器，区分插件启用与提供器选用、兼容性声明与实际执行。包含安装检查、工具缺失排查、部分更新及卸载范围的操作说明。"><meta name="twitter:description" content="了解 OMH 插件如何通过 Hermes 扩展接口注册钩子、工具和记忆提供器，区分插件启用与提供器选用、兼容性声明与实际执行。包含安装检查、工具缺失排查、部分更新及卸载范围的操作说明。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/plugin/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/plugin/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/plugin/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/plugin/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/plugin/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/plugin/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/plugin/","mainEntity":[{"@type":"Question","name":"enabled 是否证明每个 OMH 钩子都运行过？","acceptedAnswer":{"@type":"Answer","text":"不能。启用、加载器注册和功能执行需要分别观察。"}},{"@type":"Question","name":"安装 omher 会替代 OMH 插件吗？","acceptedAnswer":{"@type":"Answer","text":"不会。omher 是桌面应用；OMH 插件向 Hermes 注册扩展。请诊断真正出错的那一层。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"插件","item":"https://omher.app/zh/docs/plugin/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/zh/docs/plugin/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/plugin/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/plugin/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/plugin/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/plugin/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/zh/docs/plugin/#start">概览</a>
+<a href="/zh/docs/plugin/#install">安装、接入与检查</a>
+<a href="/zh/docs/plugin/#settings">启用与选用是不同设置</a>
+<a href="/zh/docs/plugin/#evidence">四个层次的兼容性证据</a>
+<a href="/zh/docs/plugin/#repair">工具缺失与部分更新</a>
+<a href="/zh/docs/plugin/#faq">常见问题</a>
+<a href="/zh/docs/plugin/#sources">实现来源</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">插件</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>面向 Hermes Agent 的 OMH 插件：安装与兼容性</h1><p>OMH 插件通过 Hermes 扩展 API 注册钩子、工具和记忆提供器，并将兼容性声明与实际观察到的加载、执行情况分开。若设置后缺少 OMH 工具，请使用本指南；若需要桌面安装程序，则应查看别处。插件扩展 Hermes，<a href="/desktop/download/" lang="en" hreflang="en">omher<span class="locale-fallback"> (英文参考文档)</span></a> 则是独立的图形界面。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装契约</a>是运维操作的权威参考。</p></header>
+<section class="docs-section" id="install"><h2>安装、接入与检查</h2>
+<p>通过 shell 安装时，受支持的单行入口是：</p>
+<pre><code>curl -fsSL https://omher.app/install | sh</code></pre>
+<p>然后接入托管安装，并检查本地健康状态：</p>
+<pre><code>omh setup
+omh doctor
+omh status</code></pre>
+<p>这些命令需要在目标机器上运行，并不是此处安装成功的实录。Setup 将托管技能和插件接入 Hermes；Doctor 检查安装与注册健康状态；Status 是精简 HUD 元数据的别名，不能证明每个钩子或工具都已执行。新安装的代码生效前，请按安装指南重启或重新加载相应的 Hermes 界面或进程。</p>
+<p>日常使用是在 Hermes 中用自然语言聊天。更广泛的 CLI 是运维控制入口。不要只为修复缺失的插件工具就再装一个桌面应用；应先确认宿主实际使用的是哪个配置档案、解释器和托管存储。</p>
+</section><section class="docs-section" id="settings"><h2>启用与选用是不同设置</h2>
+<p>启用插件和选用记忆提供器是两回事。Setup 会启用托管的 <code>omh</code> 插件，但仅在对应提供器槽位空闲时才选用 OMH 记忆提供器。它会保留其他提供器已有的占用，而不是替换对方来让 OMH 看起来处于活动状态。</p>
+<p>插件已启用时，即使选用的是其他记忆提供器，仍可提供工具和钩子。反过来，提供器设置中写着 OMH，也不足以证明所有工具已正确注册。注册入口会先检查宿主能否接入，再连接提供器和可选功能界面。有关选中的上下文能证明什么、不能证明什么，请参阅<a href="/zh/docs/memory/">记忆指南</a>。</p>
+<p>Setup 保留 Hermes 原有的显示行为：直接运行 <code>hermes</code> 仍打开 Hermes 自己的终端，直接运行 <code>omh</code> 则打开 <a href="/zh/docs/tui/">OMH 终端界面</a>。它不会给原生终端安装 OMH 皮肤，也不会修改 Hermes 核心。旧显示设置的托管迁移在安装契约中另有说明。</p>
+</section><section class="docs-section" id="evidence"><h2>四个层次的兼容性证据</h2>
+<ol><li><strong>契约声明。</strong>清单声明 Hermes 版本要求、钩子、工具和记忆提供器。兼容性清单属于发布契约证据，不是运行时观察。</li><li><strong>实际加载。</strong>真实的 Hermes 加载器必须接纳此插件包，并在选定运行时注册工具和钩子。磁盘上有目录或启用标志为真，都不能单独证明这一点。</li><li><strong>实际执行功能。</strong>调用相关功能并检查结果。注册成功不能证明回调已运行、遵守了超时限制，或产生了预期效果。</li><li><strong>实际平台行为。</strong>本地加载器检查不能证明原生 Windows、Linux 运行器、浏览器或完整启动流程中的行为。请准确说明实际测试了哪个界面或环境。</li></ol>
+<p>静态插件钩子审计只读取声明，不加载插件。它提供辅助性的风险分类，不是安全认证，也不是执行回执。加载、分派、权限和超时约束仍以 Hermes 为准。</p>
+</section><section class="docs-section" id="repair"><h2>工具缺失与部分更新</h2>
+<p>从目标配置档案及其存储绑定开始检查。确认宿主使用预期解释器而非遗留环境，加载器是否报告注册错误，以及所需可选功能是否启用。不同设置和宿主 API 可能暴露不同功能，不能仅凭清单列出某项能力就推断其全部可用。</p>
+<p>使用 <code>omh update</code> 进行托管刷新，并检查局部失败，不要把顶层摘要当作全部成功。明确指定源码或技能目录的更新可能只更新工作流内容，不代表替换命令包或刷新插件。已经运行的终端界面或网关可能继续使用之前加载的代次，直到适当重启。</p>
+<p>卸载有不同作用范围。尤其是 <code>omh uninstall --registration-only</code> 会保留插件目录，不会停用插件，也不会修改 <code>plugins.enabled</code>。操作前请阅读卸载选项，不要以为清理注册就会移除所有运行时功能或用户文件。保留受保护的本地修改，调查拒绝操作的原因，不要直接丢弃它们。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<h3>enabled 是否证明每个 OMH 钩子都运行过？</h3><p>不能。启用、加载器注册和功能执行需要分别观察。</p>
+<h3>安装 omher 会替代 OMH 插件吗？</h3><p>不会。omher 是桌面应用；OMH 插件向 Hermes 注册扩展。请诊断真正出错的那一层。</p>
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装、设置、更新与卸载范围</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/PLUGIN-HOOK-CONTRACT.md">静态声明与宿主执行的区别</a> <code>docs/PLUGIN-HOOK-CONTRACT.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/install/plugin_compat.py">发布契约兼容性清单</a> <code>src/install/plugin_compat.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/plugin.yaml">扩展声明</a> <code>src/plugin_bundle/omh/plugin.yaml</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/__init__.py">实际宿主接入检查与注册</a> <code>src/plugin_bundle/omh/__init__.py</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>基于实现依据的 OMH 功能指南。</span><a href="/zh/features/">功能对比</a><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></footer>
+  </body>
+</html>

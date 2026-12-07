@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko" data-static-locale="ko" data-locale-page="/faq/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+  <title>Hermes Agent용 OMH와 omher 자주 묻는 질문 | Oh My Hermes</title><link rel="canonical" href="https://omher.app/ko/faq/"><meta property="og:title" content="Hermes Agent용 OMH와 omher 자주 묻는 질문 | Oh My Hermes"><meta name="twitter:title" content="Hermes Agent용 OMH와 omher 자주 묻는 질문 | Oh My Hermes"><meta name="description" content="Hermes Agent용 MIT 라이선스 운영 계층 Oh My Hermes(OMH)와 omher 데스크톱 앱의 정의, 설치 명령, model, 개인정보 관련 접근 범위, 지원 플랫폼, 도움받는 방법을 설명합니다."><meta property="og:description" content="Hermes Agent용 MIT 라이선스 운영 계층 Oh My Hermes(OMH)와 omher 데스크톱 앱의 정의, 설치 명령, model, 개인정보 관련 접근 범위, 지원 플랫폼, 도움받는 방법을 설명합니다."><meta name="twitter:description" content="Hermes Agent용 MIT 라이선스 운영 계층 Oh My Hermes(OMH)와 omher 데스크톱 앱의 정의, 설치 명령, model, 개인정보 관련 접근 범위, 지원 플랫폼, 도움받는 방법을 설명합니다."><meta property="og:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta name="twitter:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta property="og:url" content="https://omher.app/ko/faq/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/faq/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/faq/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/faq/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/faq/"><link rel="alternate" hreflang="x-default" href="https://omher.app/faq/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ko","url":"https://omher.app/ko/faq/","mainEntity":[{"@type":"Question","name":"Oh My Hermes(OMH)는 무엇인가요?","acceptedAnswer":{"@type":"Answer","text":"Oh My Hermes(OMH)는 Nous Research가 만든 Hermes Agent를 위한 오픈소스(MIT) 플러그인이자 운영 계층입니다. 사용자는 계속 Hermes와 대화합니다. OMH는 각 작업 lane에 고유한 skill과 model을 가진 동료를 배치해 병렬로 진행하게 합니다. dag-ulw 그래프 실행 같은 워크플로 skill, 작업 category별 model routing, 계획된 작업과 검증된 작업을 구분하는 상태 표시를 추가합니다."}},{"@type":"Question","name":"OMH는 Hermes Agent와 어떤 관계인가요? 공식 제품인가요?","acceptedAnswer":{"@type":"Answer","text":"OMH는 Nous Research의 Hermes Agent 위에 얹는 독립적인 비공식 계층입니다. 플러그인과 skill pack으로 Hermes에 로드되며, Hermes를 패치하거나 대체하지 않습니다. Hermes Marketplace의 hermes-agent.nousresearch.com/marketplace/omh에 OMH 플러그인이 등록되어 있습니다. 도구와 사용자 컴퓨터에 쓰는 내용도 설명되어 있습니다."}},{"@type":"Question","name":"omher는 무엇인가요?","acceptedAnswer":{"@type":"Answer","text":"omher는 macOS, Windows, Linux에서 Hermes 봇을 사용하는 데스크톱 앱입니다. Hermes profile 하나가 봇 하나입니다. 각 봇의 기본 채팅과 별도 작업 스레드를 보여 주고, Slack, Discord, Telegram, cron 세션에서 하는 일은 읽기 전용으로 표시합니다. Claude Code, Codex처럼 직접 시작한 터미널 세션도 나열합니다. omher는 OMH 저장소에 있지만 omh Python 패키지에는 포함되지 않습니다."}},{"@type":"Question","name":"OMH는 무료인가요? 라이선스는 무엇인가요?","acceptedAnswer":{"@type":"Answer","text":"네. OMH는 무료이며 MIT 라이선스의 오픈소스입니다. omher 데스크톱 앱에도 MIT 라이선스가 적용됩니다. 소스 코드, 릴리스, 설치 파일은 GitHub의 github.com/rlaope/oh-my-hermes에 공개되어 있습니다. Kami 마스코트와 oh-my-hermes·omher 로고는 프로젝트의 브랜드 자산이며 MIT 라이선스 적용 대상이 아닙니다."}},{"@type":"Question","name":"OMH와 omher는 어떻게 설치하나요?","acceptedAnswer":{"@type":"Answer","text":"macOS와 Linux에서는 curl -fsSL https://omher.app/install | sh를 실행한 뒤 omh setup을 실행하세요. native Windows에서는 PowerShell 5.1 이상에서 irm https://omher.app/install.ps1 | iex를 실행하고 omh setup을 실행하세요. Hermes Agent, OMH, omher 데스크톱 앱을 명령 한 줄로 설치하려면 curl -fsSL https://omher.app/omher | sh를 실행하세요. Windows에서는 irm https://omher.app/omher.ps1 | iex를 사용하세요. 나머지는 시작 가이드에서 설명합니다."}},{"@type":"Question","name":"OMH는 어떤 model을 사용하나요?","acceptedAnswer":{"@type":"Answer","text":"OMH는 하나의 고정 model 대신 사용자가 활성 상태를 확인한 model을 작업 category별로 사용합니다. lane마다 ultrabrain, deep, visual-engineering, quick 같은 category가 붙습니다. category는 순서가 있는 model chain과 reasoning effort를 정하며 직접 편집할 수 있습니다. omh model은 선택기를 엽니다. setup은 사용할 수 없는 후보를 건너뜁니다. OMH는 model을 직접 호출하지 않으며 provider 설정은 Hermes가 담당합니다. model routing (영문 문서)을 참고하세요."}},{"@type":"Question","name":"omher는 내 컴퓨터에서 무엇에 접근하나요? 키나 코드를 다른 곳으로 보내나요?","acceptedAnswer":{"@type":"Answer","text":"omher는 model provider API 키를 보관하거나 model을 직접 호출하지 않습니다. 해당 호출은 Hermes가 담당합니다. 로컬 봇 채팅은 토큰으로 보호되는 loopback bridge를 사용합니다. 선택 사항인 원격 봇은 사용자의 SSH 연결을 사용합니다. 앱 업데이트와 GitHub/GitLab 기능은 별도 네트워크 경로를 사용합니다. profile 변경은 표시 이름과 사진, 문서에 명시된 gateway 경유 예외로 제한됩니다. omher 경계 문서에 해당 작업, 로컬 파일, 승인이 나열되어 있습니다."}},{"@type":"Question","name":"OMH는 Windows와 Linux에서도 실행되나요?","acceptedAnswer":{"@type":"Answer","text":"네. OMH는 macOS, Linux, native Windows에서 실행됩니다. Windows에서는 전체 테스트 묶음이 강제 CI 게이트로 적용됩니다. Windows에서는 Windows PowerShell 5.1 이상이 필요한 PowerShell 설치 프로그램을 사용하세요. npm과 Bun launcher는 아직 Windows에서 지원하지 않습니다. omher 앱은 macOS 11 이상, Windows, Linux x86_64용 AppImage로 배포됩니다. 다른 Linux 컴퓨터에는 앱 없이 Hermes와 OMH가 설치됩니다."}},{"@type":"Question","name":"oh-my-hermes라는 다른 프로젝트도 있던데, 이 프로젝트는 어느 것인가요?","acceptedAnswer":{"@type":"Answer","text":"이 Oh My Hermes는 github.com/rlaope/oh-my-hermes의 프로젝트입니다. 웹사이트는 omher.app이며, omh 명령과 omher 데스크톱 앱을 제공합니다. github.com/witt3rd/oh-my-hermes, github.com/Salomondiei08/oh-my-hermes 등 같은 이름을 쓰는 다른 저장소는 별도 프로젝트입니다. 이 페이지의 답변은 rlaope/oh-my-hermes만 설명합니다."}},{"@type":"Question","name":"도움이나 버그 제보는 어디에서 하나요?","acceptedAnswer":{"@type":"Answer","text":"버그, 기능 요청, 문서 누락은 github.com/rlaope/oh-my-hermes/issues에 GitHub issue로 알려 주세요. 먼저 omh doctor를 실행하고 출력, OS, Python 버전, Hermes config 위치, 설치·routing·생성된 skill 문구 중 영향을 받는 항목을 포함하세요. omher의 문제 신고 기능은 내용이 미리 채워진 issue를 브라우저에서 엽니다. 보안 취약점은 SECURITY.md에 따라 비공개로 제보하세요."}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"자주 묻는 질문","item":"https://omher.app/ko/faq/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+
+  <body class="docs-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ko/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/ko/">제품</a>
+        <a href="/docs/" lang="en" hreflang="en">문서<span class="locale-fallback"> (영문 문서)</span></a>
+        <a href="/ko/guide/">시작 가이드</a>
+        <a aria-current="page" href="/ko/faq/">자주 묻는 질문</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="언어 선택"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">한국어</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/faq/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/faq/" aria-current="page">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/faq/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/faq/">中文</a></li></ul></nav></nav>
+    </header>
+
+    <main class="faq-page" id="content" tabindex="-1">
+      <nav class="faq-page__crumbs" aria-label="현재 위치"><a href="/ko/">홈</a><span aria-hidden="true"> / </span><span aria-current="page">자주 묻는 질문</span></nav>
+      <header class="faq-page__head">
+        <h1>Oh My Hermes 자주 묻는 질문</h1>
+        <p class="faq-page__lede">프로젝트 문서를 바탕으로 Oh My Hermes(OMH)와 omher 데스크톱 앱에 관해 짧게 답합니다.</p>
+        <ol class="faq-page__toc" aria-label="질문 목록">
+          <li><a href="#what-is-omh">Oh My Hermes(OMH)는 무엇인가요?</a></li>
+          <li><a href="#official">OMH는 Hermes Agent와 어떤 관계인가요? 공식 제품인가요?</a></li>
+          <li><a href="#what-is-omher">omher는 무엇인가요?</a></li>
+          <li><a href="#license">OMH는 무료인가요? 라이선스는 무엇인가요?</a></li>
+          <li><a href="#install">OMH와 omher는 어떻게 설치하나요?</a></li>
+          <li><a href="#models">OMH는 어떤 model을 사용하나요?</a></li>
+          <li><a href="#omher-privacy">omher는 내 컴퓨터에서 무엇에 접근하나요? 키나 코드를 다른 곳으로 보내나요?</a></li>
+          <li><a href="#platforms">OMH는 Windows와 Linux에서도 실행되나요?</a></li>
+          <li><a href="#other-projects">oh-my-hermes라는 다른 프로젝트도 있던데, 이 프로젝트는 어느 것인가요?</a></li>
+          <li><a href="#help">도움이나 버그 제보는 어디에서 하나요?</a></li>
+        </ol>
+      </header>
+
+        <section class="faq-page__item" id="what-is-omh"><h2>Oh My Hermes(OMH)는 무엇인가요?</h2><p>Oh My Hermes(OMH)는 Nous Research가 만든 Hermes Agent를 위한 오픈소스(MIT) 플러그인이자 운영 계층입니다. 사용자는 계속 Hermes와 대화합니다. OMH는 각 작업 lane에 고유한 skill과 model을 가진 동료를 배치해 병렬로 진행하게 합니다. <code>dag-ulw</code> 그래프 실행 같은 워크플로 skill, 작업 category별 model routing, 계획된 작업과 검증된 작업을 구분하는 상태 표시를 추가합니다.</p></section>
+<section class="faq-page__item" id="official"><h2>OMH는 Hermes Agent와 어떤 관계인가요? 공식 제품인가요?</h2><p>OMH는 Nous Research의 Hermes Agent 위에 얹는 독립적인 비공식 계층입니다. 플러그인과 skill pack으로 Hermes에 로드되며, Hermes를 패치하거나 대체하지 않습니다. Hermes Marketplace의 <a href="https://hermes-agent.nousresearch.com/marketplace/omh">hermes-agent.nousresearch.com/marketplace/omh</a>에 OMH 플러그인이 등록되어 있습니다. 도구와 사용자 컴퓨터에 쓰는 내용도 설명되어 있습니다.</p></section>
+<section class="faq-page__item" id="what-is-omher"><h2>omher는 무엇인가요?</h2><p>omher는 macOS, Windows, Linux에서 Hermes 봇을 사용하는 데스크톱 앱입니다. Hermes profile 하나가 봇 하나입니다. 각 봇의 기본 채팅과 별도 작업 스레드를 보여 주고, Slack, Discord, Telegram, cron 세션에서 하는 일은 읽기 전용으로 표시합니다. Claude Code, Codex처럼 직접 시작한 터미널 세션도 나열합니다. omher는 OMH 저장소에 있지만 <code>omh</code> Python 패키지에는 포함되지 않습니다.</p></section>
+<section class="faq-page__item" id="license"><h2>OMH는 무료인가요? 라이선스는 무엇인가요?</h2><p>네. OMH는 무료이며 MIT 라이선스의 오픈소스입니다. omher 데스크톱 앱에도 MIT 라이선스가 적용됩니다. 소스 코드, 릴리스, 설치 파일은 GitHub의 <a href="https://github.com/rlaope/oh-my-hermes">github.com/rlaope/oh-my-hermes</a>에 공개되어 있습니다. Kami 마스코트와 oh-my-hermes·omher 로고는 프로젝트의 브랜드 자산이며 MIT 라이선스 적용 대상이 아닙니다.</p></section>
+<section class="faq-page__item" id="install"><h2>OMH와 omher는 어떻게 설치하나요?</h2><p>macOS와 Linux에서는 <code>curl -fsSL https://omher.app/install | sh</code>를 실행한 뒤 <code>omh setup</code>을 실행하세요. native Windows에서는 PowerShell 5.1 이상에서 <code>irm https://omher.app/install.ps1 | iex</code>를 실행하고 <code>omh setup</code>을 실행하세요. Hermes Agent, OMH, omher 데스크톱 앱을 명령 한 줄로 설치하려면 <code>curl -fsSL https://omher.app/omher | sh</code>를 실행하세요. Windows에서는 <code>irm https://omher.app/omher.ps1 | iex</code>를 사용하세요. 나머지는 <a href="/ko/guide/">시작 가이드</a>에서 설명합니다.</p></section>
+<section class="faq-page__item" id="models"><h2>OMH는 어떤 model을 사용하나요?</h2><p>OMH는 하나의 고정 model 대신 사용자가 활성 상태를 확인한 model을 작업 category별로 사용합니다. lane마다 <code>ultrabrain</code>, <code>deep</code>, <code>visual-engineering</code>, <code>quick</code> 같은 category가 붙습니다. category는 순서가 있는 model chain과 reasoning effort를 정하며 직접 편집할 수 있습니다. <code>omh model</code>은 선택기를 엽니다. setup은 사용할 수 없는 후보를 건너뜁니다. OMH는 model을 직접 호출하지 않으며 provider 설정은 Hermes가 담당합니다. <a href="/docs/model-routing/" lang="en" hreflang="en">model routing<span class="locale-fallback"> (영문 문서)</span></a>을 참고하세요.</p></section>
+<section class="faq-page__item" id="omher-privacy"><h2>omher는 내 컴퓨터에서 무엇에 접근하나요? 키나 코드를 다른 곳으로 보내나요?</h2><p>omher는 model provider API 키를 보관하거나 model을 직접 호출하지 않습니다. 해당 호출은 Hermes가 담당합니다. 로컬 봇 채팅은 토큰으로 보호되는 loopback bridge를 사용합니다. 선택 사항인 원격 봇은 사용자의 SSH 연결을 사용합니다. 앱 업데이트와 GitHub/GitLab 기능은 별도 네트워크 경로를 사용합니다. profile 변경은 표시 이름과 사진, 문서에 명시된 gateway 경유 예외로 제한됩니다. <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md">omher 경계 문서</a>에 해당 작업, 로컬 파일, 승인이 나열되어 있습니다.</p></section>
+<section class="faq-page__item" id="platforms"><h2>OMH는 Windows와 Linux에서도 실행되나요?</h2><p>네. OMH는 macOS, Linux, native Windows에서 실행됩니다. Windows에서는 전체 테스트 묶음이 강제 CI 게이트로 적용됩니다. Windows에서는 Windows PowerShell 5.1 이상이 필요한 PowerShell 설치 프로그램을 사용하세요. npm과 Bun launcher는 아직 Windows에서 지원하지 않습니다. omher 앱은 macOS 11 이상, Windows, Linux x86_64용 AppImage로 배포됩니다. 다른 Linux 컴퓨터에는 앱 없이 Hermes와 OMH가 설치됩니다.</p></section>
+<section class="faq-page__item" id="other-projects"><h2>oh-my-hermes라는 다른 프로젝트도 있던데, 이 프로젝트는 어느 것인가요?</h2><p>이 Oh My Hermes는 <a href="https://github.com/rlaope/oh-my-hermes">github.com/rlaope/oh-my-hermes</a>의 프로젝트입니다. 웹사이트는 omher.app이며, <code>omh</code> 명령과 omher 데스크톱 앱을 제공합니다. <a href="https://github.com/witt3rd/oh-my-hermes">github.com/witt3rd/oh-my-hermes</a>, <a href="https://github.com/Salomondiei08/oh-my-hermes">github.com/Salomondiei08/oh-my-hermes</a> 등 같은 이름을 쓰는 다른 저장소는 별도 프로젝트입니다. 이 페이지의 답변은 rlaope/oh-my-hermes만 설명합니다.</p></section>
+<section class="faq-page__item" id="help"><h2>도움이나 버그 제보는 어디에서 하나요?</h2><p>버그, 기능 요청, 문서 누락은 <a href="https://github.com/rlaope/oh-my-hermes/issues">github.com/rlaope/oh-my-hermes/issues</a>에 GitHub issue로 알려 주세요. 먼저 <code>omh doctor</code>를 실행하고 출력, OS, Python 버전, Hermes config 위치, 설치·routing·생성된 skill 문구 중 영향을 받는 항목을 포함하세요. omher의 문제 신고 기능은 내용이 미리 채워진 issue를 브라우저에서 엽니다. 보안 취약점은 <a href="https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md">SECURITY.md</a>에 따라 비공개로 제보하세요.</p></section>
+    </main>
+
+
+    <footer class="footer"><span>Oh My Hermes는 MIT 라이선스의 독립적인 비공식 Hermes Agent 계층입니다.</span><span><a href="/docs/" lang="en" hreflang="en">문서<span class="locale-fallback"> (영문 문서)</span></a></span></footer>
+  </body>
+</html>

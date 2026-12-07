@@ -461,8 +461,8 @@ test("on a server provider sign-in is the server's: no Add key or Nous button, t
     const w = window as unknown as Record<string, unknown>;
     const hostCalls: string[][] = [];
     w.__authCalls = hostCalls;
-    w.__omherAuthHost = { open: async (p: string) => void hostCalls.push(["open_hermes_auth", p]) };
-    w.__omherSignInHost = { open: async (p: string) => void hostCalls.push(["open_hermes_sign_in", p]) };
+    w.__omherAuthHost = { open: async (p: string, b?: string) => void hostCalls.push(["open_hermes_auth", p, b ?? ""]) };
+    w.__omherSignInHost = { open: async (p: string, b?: string) => void hostCalls.push(["open_hermes_sign_in", p, b ?? ""]) };
   });
   await mockOp("mock.reset");
   try {
@@ -472,7 +472,7 @@ test("on a server provider sign-in is the server's: no Add key or Nous button, t
     await page.getByTestId("bot-friren").click();
     const block = page.getByTestId("connect-block");
     await expect(block).toBeVisible();
-    await expect(block.getByTestId("connect-on-server")).toContainText("hermes auth add nous");
+    await expect(block.getByTestId("connect-on-server")).toContainText("hermes -p friren auth add nous");
     await expect(block.getByTestId("connect-nous")).toHaveCount(0);
     await expect(block.getByTestId("connect-openai-codex")).toHaveCount(0);
     // Settings › Providers: the line says where to sign in; there is no Add key anywhere

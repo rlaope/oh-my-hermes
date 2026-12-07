@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/features/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+  <title>OMH 功能概览：工作流、长期项目记忆、模型与前端</title><link rel="canonical" href="https://omher.app/zh/features/"><meta property="og:title" content="OMH 功能概览：工作流、长期项目记忆、模型与前端"><meta name="twitter:title" content="OMH 功能概览：工作流、长期项目记忆、模型与前端"><meta name="description" content="比较 OMH 的技能路由、模型路由、长期项目记忆、终端界面、omher 桌面应用与 dag-ulw 图工程，按当前问题找到对应指南，并明确区分上下文准备、工作流建议、宿主执行及验证证据。"><meta property="og:description" content="比较 OMH 的技能路由、模型路由、长期项目记忆、终端界面、omher 桌面应用与 dag-ulw 图工程，按当前问题找到对应指南，并明确区分上下文准备、工作流建议、宿主执行及验证证据。"><meta name="twitter:description" content="比较 OMH 的技能路由、模型路由、长期项目记忆、终端界面、omher 桌面应用与 dag-ulw 图工程，按当前问题找到对应指南，并明确区分上下文准备、工作流建议、宿主执行及验证证据。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/features/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/features/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/features/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/features/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/features/"><link rel="alternate" hreflang="x-default" href="https://omher.app/features/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"功能概览","item":"https://omher.app/zh/features/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide features-page">
+    <a class="skip-link" href="/zh/features/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/features/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/features/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/features/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/features/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/zh/features/#start">概览</a>
+<a href="/zh/features/#compare">哪一层能回答你的问题？</a>
+<a href="/zh/features/#questions">从你当前的问题入手</a>
+<a href="/zh/features/#evidence">在正确的边界上判断结果</a>
+<a href="/zh/features/#sources">实现来源</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">功能概览</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH 功能：工作流、记忆、模型与前端</h1><p>OMH 的各项功能围绕 Hermes，将经过审核的上下文、工作流建议和执行证据衔接起来，并提供终端与桌面界面。例如，保留迁移决策、选择审查工作流、停止并行运行，需要不同的功能。本页将这些决策分开说明，而不是把每个可见控件都当成执行引擎。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装与职责契约</a>是权威的入门参考。</p></header>
+<section class="docs-section" id="compare"><h2>哪一层能回答你的问题？</h2>
+<div class="feature-guide__table" role="region" aria-label="功能职责比较" tabindex="0"><table><thead><tr><th>决策</th><th>OMH 准备或展示的内容</th><th>执行与观察的边界</th></tr></thead><tbody>
+<tr><th><a href="/zh/docs/skill-router/">选择工作流</a></th><td>确定性的候选列表、分派建议或澄清请求。</td><td>Hermes 负责加载技能；候选标签不是工具结果。</td></tr>
+<tr><th><a href="/docs/model-routing/" lang="en" hreflang="en">选择模型<span class="locale-fallback"> (英文参考文档)</span></a></th><td>按工作类别划分的模型链与推理强度元数据。</td><td>宿主发起模型调用；推荐不等于实际观察到调用。</td></tr>
+<tr><th><a href="/zh/docs/memory/">保留审核过的知识</a></th><td>带作用域的记录与预算内的召回上下文。</td><td>宿主送达、模型使用仍与记录选择不同。</td></tr>
+<tr><th><a href="/zh/docs/tui/">使用终端前端</a></th><td>会话、运行树及明确的控制请求。</td><td>模型调用、工具执行和审批由 Hermes 负责；Esc 不会全局取消子任务。</td></tr>
+<tr><th><a href="/zh/desktop/">使用桌面应用</a></th><td>omher 在图形界面中呈现机器人、线程和工作。</td><td>请检查宿主的真实事件和结果，而不只是渲染出来的进度状态。</td></tr>
+<tr><th><a href="/zh/docs/dag-ulw/">组织任务图</a></th><td>依赖关系、写入范围、就绪节点和记录的结果。</td><td>父智能体分派 Hermes 子任务；任务图本身不执行任何工作。</td></tr>
+</tbody></table></div>
+<p>这些层可以为同一个目标协作，但不能互相替代。工作流告诉智能体如何处理工作；模型链说明某类工作应指定哪些模型。更换前端或召回一条事实，都不会授予额外的执行权限。</p>
+</section><section class="docs-section" id="questions"><h2>从你当前的问题入手</h2>
+<p><strong>“为什么请求进入了错误的工作流？”</strong>先阅读<a href="/zh/docs/skill-router/">技能路由</a>，再检查技能是否实际加载。如果只是想浏览可用流程，请查看<a href="/docs/skills/" lang="en" hreflang="en">技能目录<span class="locale-fallback"> (英文参考文档)</span></a>。目录条目说明有什么，并不解释某次请求为何匹配到它。</p>
+<p><strong>“为什么忘记了项目规则？”</strong>按照<a href="/zh/docs/memory/#diagnosis">召回诊断</a>，从存储、审核，逐步检查到选择、宿主上下文和使用情况。更换模型链不能修复作用域设置错误的记录。</p>
+<p><strong>“需要构建多个部分，但不能发生编辑冲突。”</strong>使用<a href="/zh/docs/dag-ulw/">dag-ulw 图工程</a>管理依赖、独立写入范围和验证。如果持续目标需要反复循环，而非并行节点，请阅读<a href="/docs/loop/" lang="en" hreflang="en">循环指南<span class="locale-fallback"> (英文参考文档)</span></a>。</p>
+<p><strong>“想在另一种窗口里处理同样的工作。”</strong>终端会话可选择 <a href="/zh/docs/tui/">OMH 终端界面</a>，桌面应用可选择 <a href="/desktop/download/" lang="en" hreflang="en">omher<span class="locale-fallback"> (英文参考文档)</span></a>。安装后工具缺失，应进行<a href="/zh/docs/plugin/">插件诊断</a>，而不是新建任务图。</p>
+</section><section class="docs-section" id="evidence"><h2>在正确的边界上判断结果</h2>
+<p>假设一次迁移请求召回了审核过的回滚决策，选中了规划工作流，并形成任务图。召回的记录是上下文，选中的工作流是指导，任务图是计划和状态记录。只有后续宿主调用和针对各项标准的验证，才能确认实际完成了什么。</p>
+<p>不要从准备就绪推断已经执行，也不要从看起来为绿色的界面推断成功完成。针对出错的决策，阅读对应指南，保留其作用范围并检查相应证据。这里比较的是现有功能，不承诺所有平台行为一致，也不表示新增了运行时能力。</p>
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">安装与前端职责</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">候选建议的证据边界</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">任务图准备与 Hermes 执行的区别</a> <code>src/plugin_bundle/omh/tools/dag_tool.py</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>基于实现依据的 OMH 功能指南。</span><a href="/zh/features/">功能对比</a><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></footer>
+  </body>
+</html>

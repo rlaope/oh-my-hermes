@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja" data-static-locale="ja" data-locale-page="/docs/dag-ulw/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+
+  <title>dag-ulw によるグラフエンジニアリング｜Oh My Hermes</title><link rel="canonical" href="https://omher.app/ja/docs/dag-ulw/"><meta property="og:title" content="dag-ulw によるグラフエンジニアリング｜Oh My Hermes"><meta name="twitter:title" content="dag-ulw によるグラフエンジニアリング｜Oh My Hermes"><meta name="description" content="dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。"><meta property="og:description" content="dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。"><meta name="twitter:description" content="dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/docs/dag-ulw/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/docs/dag-ulw/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/dag-ulw/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/dag-ulw/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/dag-ulw/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/dag-ulw/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"ja","url":"https://omher.app/ja/docs/dag-ulw/","mainEntity":[{"@type":"Question","name":"Hermes Agent は dag-ulw でサブエージェントをどのように並列実行しますか？","acceptedAnswer":{"@type":"Answer","text":"Hermes は作業をグラフとして計画し、OMH の omh_dag ツールで記録します。依存関係が確定したノードは実行可能になり、実行可能なノードは同時に動きます。各ノードは Hermes の delegate_task の子として、作業カテゴリのモデルに振り分けられます。同時実行できるノード同士は、書き込み範囲を共有しません。"}},{"@type":"Question","name":"dag-ulw を使わないほうがよいのはどのような場合ですか？","acceptedAnswer":{"@type":"Answer","text":"担当者が一人、確認が一つの小さな変更には使いません。その場合は Hermes が直接実行します。計画自体が未確定なら ulw-plan、ファイルによる引き継ぎではなく作業者同士が実行中に対話する必要があるなら ulw-work を使います。"}},{"@type":"Question","name":"dag-ulw は Codex や Claude Code などの外部コーディング CLI を呼び出しますか？","acceptedAnswer":{"@type":"Answer","text":"dag-ulw を開始する同じ依頼の中で、そのコーディング担当を指定した場合に限ります。指定しなければ、すべてのノードは Hermes 自身のサブエージェントとして動作し、外部 CLI は実行されません。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"dag-ulw","item":"https://omher.app/ja/docs/dag-ulw/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/ja/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">ドキュメント<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/ja/guide/">スタートガイド</a>
+        <a href="/docs/skills/" lang="en" hreflang="en">スキル<span class="locale-fallback"> (英語の資料)</span></a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">アーキテクチャ<span class="locale-fallback"> (英語の資料)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="言語を選択"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">日本語</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/dag-ulw/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/dag-ulw/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/dag-ulw/" aria-current="page">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/dag-ulw/">中文</a></li></ul></nav></nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="dag-ulw のセクション">
+        <a href="#start">概要</a>
+        <a href="#run">実行の流れ</a>
+        <a href="#example">依頼の例</a>
+        <a href="#rules">すべての実行で守るルール</a>
+        <a href="#not-for">使わないほうがよい場合</a>
+        <a href="#faq">よくある質問</a>
+        <a href="#graph-types">グラフの種類と利用画面</a>
+        <a href="#related">関連情報</a>
+      </aside>
+
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">dag-ulw</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">dag-ulw</p>
+          <h1>dag-ulw によるグラフエンジニアリング</h1>
+          <p>Oh My Hermes（OMH）におけるグラフエンジニアリングとは、目標を、依存関係・独立した書き込み範囲・検証を持つ <code>dag-ulw</code> タスクグラフとして組み立て、Hermes が委譲された作業を実行することです。API・UI・ドキュメントにまたがる変更に使います。担当者が一人の小さな編集には不要です。<code>/dag-ulw</code> と入力するか、目標とともに「dag ulw」と伝えると、計画承認の手順を挟まずに開始します。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">正式なツール契約（英語）</a>では、グラフの準備と実際の子の実行を区別しています。</p>
+        </header>
+
+        <section class="docs-section" id="run">
+          <h2>実行の流れ</h2>
+          <ol class="dag-ulw-steps">
+            <li><strong>目標と基準。</strong> Hermes は目標を一行にまとめ、依頼で指定された個別に確認できる成果を、それぞれ基準として記録します。会話にすでに承認した計画（<code>omh-plan</code>、<code>ulw-plan</code>、<code>omh-refactor-plan</code> によるもの）があれば、計画し直さず、その計画からグラフを作ります。</li>
+            <li><strong>グラフの定義。</strong> Hermes は、各ノードの ID、ラベル、作業カテゴリ、プロンプト、依存関係、書き込み範囲、役割（build、baseline、verify、review）を指定して、OMH の <code>omh_dag</code> ツールを呼び出します。OMH は実行前にグラフを検証し、描画します。<code>omh_dag</code> ツールは子を生成・実行しません。Hermes の <code>delegate_task</code> 呼び出しは親が行います。</li>
+            <li><strong>準備できたノードを並列実行。</strong> 各ノードは Hermes の <code>delegate_task</code> の子として、カテゴリに対応するモデルと推論 effort に振り分けられて実行されます。OMH のターミナル UI では、<code>/dag-ulw</code> がボックス型グラフを表示し、続いて各レーンのモデル・effort・トークンを含むライブツリーを表示します。</li>
+            <li><strong>引き継ぎファイルから状態を確定。</strong> 各子は引き継ぎファイルを作成します。Hermes はそれを読んでから、ノードを受け入れ済み・失敗・ブロック中として記録します。ノード間のデータは親の記憶ではなく、それらのファイルを通じて渡します。</li>
+            <li><strong>検証・修復・拡張。</strong> すべての成果物作成ノードに依存する <code>verify</code> ノードが、目標の基準に対して実際のコマンドを実行します。失敗したノードには修復ノードを追加します（各ノード最大 2 サイクル）。全ノードが通過しても目標確認で不足が見つかった場合は、実行を拡張します（各実行最大 2 ラウンド）。</li>
+            <li><strong>報告。</strong> 最終報告には、通過した項目、未解決の項目、観測された実行サマリーを含めます。</li>
+          </ol>
+        </section>
+
+        <section class="docs-section" id="example">
+          <h2>依頼の例</h2>
+          <div class="command" role="region" aria-label="dag-ulw への依頼の例" tabindex="0"><code>dag ulw: add the export API, its UI button and the docs page, then verify with the full test suite</code></div>
+          <p>Hermes は 4 つのノードを定義します。最初に <code>api</code>、その後に <code>ui</code> と <code>docs</code>、3 つすべての後に検証ノードを置きます。まず <code>api</code> を実行し、続いて <code>ui</code> と <code>docs</code> を同時に実行し、検証ノードを実行してから、実行サマリーとともに報告します。3 つの作成ノードを 1 つの順序制約と共通の検証手順でまとめることが、このグラフの用途です。</p>
+        </section>
+
+        <section class="docs-section" id="rules">
+          <h2>すべての実行で守るルール</h2>
+          <ul class="dag-ulw-rules">
+            <li>同時に実行できる 2 つのノードは、書き込み範囲を共有しません。共有ファイルには依存関係の辺を設けるか、担当者を一人にします。</li>
+            <li>ノード自身の報告は主張です。Hermes が引き継ぎファイルを読んだ後に限り、受け入れます。</li>
+            <li>検証の役割は作成の役割から分離します。対象となるオプトインの <code>fast</code> 経路では、別の子に委譲せず、親が検証ノードを実行できます。</li>
+            <li>検証ノードがすべての基準を確認した場合に限り、目標を達成したと報告します。</li>
+            <li>Hermes が質問するのは、範囲、支出、取り消せない手順についてだけです。質問が未回答なら、その部分は開始しません。</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="not-for">
+          <h2>dag-ulw を使わないほうがよい場合</h2>
+          <ul class="dag-ulw-rules">
+            <li>担当者が一人、確認が一つの小さな変更：Hermes が直接実行します。</li>
+            <li>計画自体がまだ決まっていない場合：先に <code>ulw-plan</code> を使い、レビューを経て判断します。</li>
+            <li>ファイルによる引き継ぎではなく、作業者同士が実行中に対話する必要がある場合：<code>ulw-work</code> を使います。</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="faq">
+          <h2>よくある質問</h2>
+          <div class="dag-ulw-faq">
+            <h3>Hermes Agent は dag-ulw でサブエージェントをどのように並列実行しますか？</h3><p>Hermes は作業をグラフとして計画し、OMH の <code>omh_dag</code> ツールで記録します。依存関係が確定したノードは実行可能になり、実行可能なノードは同時に動きます。各ノードは Hermes の <code>delegate_task</code> の子として、作業カテゴリのモデルに振り分けられます。同時実行できるノード同士は、書き込み範囲を共有しません。</p>
+<h3>dag-ulw を使わないほうがよいのはどのような場合ですか？</h3><p>担当者が一人、確認が一つの小さな変更には使いません。その場合は Hermes が直接実行します。計画自体が未確定なら <code>ulw-plan</code>、ファイルによる引き継ぎではなく作業者同士が実行中に対話する必要があるなら <code>ulw-work</code> を使います。</p>
+<h3>dag-ulw は Codex や Claude Code などの外部コーディング CLI を呼び出しますか？</h3><p>dag-ulw を開始する同じ依頼の中で、そのコーディング担当を指定した場合に限ります。指定しなければ、すべてのノードは Hermes 自身のサブエージェントとして動作し、外部 CLI は実行されません。</p>
+          </div>
+        </section>
+
+<section class="docs-section" id="graph-types"><h2>タスクグラフ・ループ・その他のグラフ</h2>
+<p>タスクグラフは、依存関係に基づいて作業を順序付けます。<a href="/docs/loop/" lang="en" hreflang="en">ループ<span class="locale-fallback"> (英語の資料)</span></a>は、基準と停止条件を満たすまで目標のサイクルを反復するもので、並列ディスパッチと同義ではありません。OMH codegraph は静的な Python ソース・import 分析とテスト選択の指針であり、選択したテストの実行ではありません。<a href="/ja/docs/memory/#storage">メモリグラフ</a>が表すのは、スコープ付きエンティティと時間的関係であり、作業者の依存関係ではありません。</p>
+<p><a href="/ja/docs/tui/">OMH のターミナル UI</a> でセッションと対象を指定した一時停止操作を確認するか、GUI での確認について<a href="/desktop/subagents/" lang="en" hreflang="en">デスクトップのサブエージェントガイド<span class="locale-fallback"> (英語の資料)</span></a>を参照してください。グラフが見えるだけでは、子が実行されたことや、目標確認に合格したことの証拠にはなりません。</p>
+<p>実装ソース：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依存関係の計算（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">グラフ検証と fast 検証（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph の制約（英語）</a>。保守について：グラフの動作が変わった場合は、これらの契約を再確認してください。このページが、グラフエンジニアリングと dag-ulw の唯一の正式ガイドです。</p>
+</section>
+        <section class="docs-section" id="related">
+          <h2>関連ガイド</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/docs/model-routing/" lang="en" hreflang="en"><span>モデルルーティング</span><h3>ノードごとのモデル</h3><p>作業カテゴリごとにモデルチェーンと推論 effort を指定する方法を説明します。</p><span class="locale-fallback"> (英語の資料)</span></a>
+            <a class="reference-link" href="/docs/intent-to-plan/" lang="en" hreflang="en"><span>依頼から計画へ</span><h3>グラフを作る前の計画</h3><p>dag-ulw がノードに変換できる計画を明確にし、承認します。</p><span class="locale-fallback"> (英語の資料)</span></a>
+            <a class="reference-link" href="/use-cases/coding/" lang="en" hreflang="en"><span>活用例</span><h3>コーディング向け Hermes Agent</h3><p>コーディング用スキル、依頼の例、引き継ぎガイドを紹介します。</p><span class="locale-fallback"> (英語の資料)</span></a>
+            <a class="reference-link" href="/docs/skills/" lang="en" hreflang="en"><span>スキルガイド</span><h3>OMH の全スキル</h3><p>ノードが読み込めるスキルをレーン別にまとめています。</p><span class="locale-fallback"> (英語の資料)</span></a>
+          </div>
+        </section>
+      </article>
+    </main>
+
+
+    <footer class="footer"><span>dag-ulw スキルとリンク先の実装契約に基づき保守しています。グラフ記録は実行の証拠ではありません。</span><span><a href="/docs/" lang="en" hreflang="en">ドキュメントに戻る<span class="locale-fallback"> (英語の資料)</span></a></span></footer>
+  </body>
+</html>

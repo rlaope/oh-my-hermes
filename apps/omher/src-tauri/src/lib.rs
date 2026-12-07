@@ -1131,21 +1131,22 @@ pub(crate) fn media_target<S: Fn(&str) -> bool>(path: &str, served: S) -> Result
 }
 
 /// Settings › Providers "Add key": open the system terminal running exactly
-/// `hermes auth add <provider> --type api-key` (rule 23). Hermes asks for the key there and stores it; omher
-/// takes only the provider id, checked by `hermes_auth::valid_provider`, and never sees the key.
+/// `hermes [-p <bot>] auth add <provider> --type api-key` (rule 23). Hermes asks for the key there and stores it; omher
+/// takes only the provider id (checked by `hermes_auth::valid_provider`) and optional bot id (`hermes_auth::valid_bot`),
+/// and never sees the key.
 #[tauri::command]
-async fn open_hermes_auth(shell: State<'_, Shell>, provider: String) -> Result<(), String> {
+async fn open_hermes_auth(shell: State<'_, Shell>, provider: String, bot: Option<String>) -> Result<(), String> {
     refuse_local_hermes_in_remote(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::ApiKey, &provider)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::ApiKey, &provider, bot.as_deref())).await.map_err(|e| e.to_string())?
 }
 
-/// The chat's connect block: open the person's own system terminal running exactly `hermes auth add <id>` (rule
+/// The chat's connect block: open the person's own system terminal running exactly `hermes [-p <bot>] auth add <id>` (rule
 /// 23), Hermes' own sign-in for that provider. Only `openai-codex` and `nous` pass
 /// (`hermes_auth::SIGN_IN`); omher never sees what the person types there.
 #[tauri::command]
-async fn open_hermes_sign_in(shell: State<'_, Shell>, provider: String) -> Result<(), String> {
+async fn open_hermes_sign_in(shell: State<'_, Shell>, provider: String, bot: Option<String>) -> Result<(), String> {
     refuse_local_hermes_in_remote(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::SignIn, &provider)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::SignIn, &provider, bot.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 /// New bot's Connect (Slack, Discord or Telegram): open the person's own system terminal running exactly
@@ -1154,7 +1155,7 @@ async fn open_hermes_sign_in(shell: State<'_, Shell>, provider: String) -> Resul
 #[tauri::command]
 async fn open_hermes_gateway_setup(shell: State<'_, Shell>, bot: String) -> Result<(), String> {
     refuse_local_hermes_in_remote(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot, None)).await.map_err(|e| e.to_string())?
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a

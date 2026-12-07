@@ -1,0 +1,1163 @@
+{
+  "schema_version": 1,
+  "locale": "zh",
+  "source_commit": "f96bef164cdb7611aeeb14b97221fc5b788678ef",
+  "common": {
+    "home_label": "首页",
+    "docs_label": "文档",
+    "english_fallback_label": "英文参考文档",
+    "faq_heading": "常见问题",
+    "language_label": "选择语言"
+  },
+  "llms": {
+    "title": "Oh My Hermes 简体中文资料",
+    "definition": "Oh My Hermes（OMH）是面向 Hermes Agent 的独立开源插件与工作层，提供工作流技能、模型路由、长期项目记忆和执行证据管理；omher 是其面向 Hermes 机器人的桌面应用。",
+    "notice": "OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。",
+    "pages_heading": "简体中文页面",
+    "english_heading": "英文参考资料",
+    "install_heading": "安装",
+    "full_heading": "完整简体中文正文"
+  },
+  "i18n_overrides": {
+    "hero.lead": "你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。",
+    "feat.models.title": "每个工作分支，都有合适的模型。",
+    "feat.models.body": "每个工作分支都有工作类别：<code>ultrabrain</code>、<code>deep</code>、<code>visual-engineering</code>、<code>quick</code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。",
+    "feat.models.link": "查看各工作分支使用的模型",
+    "feat.memory.title": "值得信赖的长期项目记忆。",
+    "feat.native.body": "直接运行 <code>omh</code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 <code>/theme</code> 切换启动外观。<code>/dag-ulw</code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 <code>!</code> 执行一行 shell 命令，并用 Esc Esc 回退。",
+    "feat.evidence.body": "每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。",
+    "ev.plan.body": "提示词或计划已就绪，尚未执行任何工作。",
+    "ev.running.body": "执行器正在运行，OMH 正在观察其进展。",
+    "ev.reported.body": "执行器报告已完成，但结果尚未检查。",
+    "ev.verified.body": "测试、审查或 CI 门禁已实际通过。",
+    "dag.caption": "OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。",
+    "dag.graph.caption": "根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。",
+    "install.doctor.note": "之后用 <code>omh update</code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。",
+    "sponsors.opengateway": "通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。",
+    "models.title": "每个工作分支使用各自的模型",
+    "models.lead": "十八个类别各有一条有序模型链。<code>omh model</code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，<code>/omh-model</code> 会打开同一个选择器。",
+    "route.state.owner_default": "没有符合条件的候选，所选执行者保留其默认模型。",
+    "chain.title": "内置模型链及其顺序",
+    "chain.edit": "每条模型链都可自行重新排序。编辑 <code>~/.omh/routing/model-chains.json</code>，再运行 <code>omh model-chains show</code>，输出当前生效的配置。",
+    "chain.review": "由另一个模型尝试找出变更中的问题",
+    "chain.swarm": "多个工作者并行处理互不重叠的部分",
+    "chain.forensics": "追查实时症状或已捕获追踪记录的根因",
+    "ulw.lead": "十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。",
+    "ulw.context.title": "术语对齐",
+    "ulw.interview.title": "深度访谈",
+    "ulw.research.title": "调研",
+    "ulw.research.body": "参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。",
+    "ulw.work.body": "把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。",
+    "ulw.loop.title": "目标循环",
+    "footer.definition": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+    "dag.graph.done": "七个工作分支全部被接受",
+    "nav.star": "加星标",
+    "nav.star.label": "在 GitHub 上为 oh-my-hermes 加星标",
+    "nav.star.stars": "{n} 个星标",
+    "guide.toc.dag": "规划 · dag-ulw",
+    "guide.toc.tui": "omh 终端界面",
+    "guide.toc.omher": "omher 桌面应用",
+    "guide.lede": "OMH 是构建在 <a href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent</a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。",
+    "guide.what.c1.d": "每个工作分支都有一个类别，例如 <code>quick</code> 或 <code>deep</code>；类别决定模型及其推理强度（effort）。",
+    "guide.what.c4.t": "长期项目记忆",
+    "guide.install.s3.d": "打开选择器，每个类别一行，用方向键切换模型和推理强度。",
+    "guide.dag.title": "规划与 dag-ulw",
+    "guide.dag.plan.t": "规划",
+    "guide.dag.prompt": "修复登录缺陷",
+    "guide.tui.title": "<code>omh</code> 终端界面",
+    "guide.tui.body": "直接运行 <code>omh</code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。<code>/dag-ulw</code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。",
+    "guide.omher.title": "omher 桌面应用（beta）",
+    "guide.more.evidence": "只有测试、审查或 CI 实际通过，运行才算经过验证。",
+    "guide.more.lsp": "定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"
+  },
+  "pages": {
+    "/": {
+      "mode": "existing_i18n",
+      "source_files": {
+        "site/index.html": "f41b908e82c8ef5b184bb03d306db98ae7e4783bcd9c1e95c7e9947c1cf5f45f",
+        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47"
+      },
+      "metadata": {
+        "title": "Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用",
+        "description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。",
+        "breadcrumb_name": "首页",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {
+          "/0/@graph/0/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+          "/0/@graph/1/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+          "/0/@graph/1/slogan": "连接 AI 同事的 ultrawork 智能体",
+          "/0/@graph/2/description": "omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。"
+        }
+      },
+      "faq": [],
+      "patches": [
+        {
+          "selector": "#h1",
+          "expect": {
+            "text": "The ultrawork agent with AI coworkers wired into you."
+          },
+          "inner_html": "连接 <span class=\"spec\">AI 同事</span>的 ultrawork 智能体。",
+          "data_tw": [
+            [
+              "连接 ",
+              ""
+            ],
+            [
+              "AI 同事",
+              "spec"
+            ],
+            [
+              "的 ultrawork 智能体。",
+              ""
+            ]
+          ]
+        },
+        {
+          "selector": "#lanes-t",
+          "expect": {
+            "text": "The right model for every lane."
+          },
+          "inner_html": "每个工作分支，<span class=\"dim\">都有合适的模型。</span>",
+          "data_tw": [
+            [
+              "每个工作分支，",
+              ""
+            ],
+            [
+              "都有合适的模型。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#ev-t",
+          "expect": {
+            "text": "Every status names its stage. Verified means a check passed."
+          },
+          "inner_html": "状态说明阶段。<span class=\"dim\">经过验证，才是检查通过。</span>",
+          "data_tw": [
+            [
+              "状态说明阶段。",
+              ""
+            ],
+            [
+              "经过验证，才是检查通过。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#in-t",
+          "expect": {
+            "text": "Install once. Set up once."
+          },
+          "inner_html": "安装一次。<span class=\"dim\">设置一次。</span>",
+          "data_tw": [
+            [
+              "安装一次。",
+              ""
+            ],
+            [
+              "设置一次。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "#km-t",
+          "expect": {
+            "text": "Meet Kami, omher agent."
+          },
+          "inner_html": "认识 Kami，<span class=\"spec\">omher 智能体。</span>",
+          "data_tw": [
+            [
+              "认识 Kami，",
+              ""
+            ],
+            [
+              "omher 智能体。",
+              "spec"
+            ]
+          ]
+        },
+        {
+          "selector": "#co-t",
+          "expect": {
+            "text": "Be with us."
+          },
+          "inner_html": "加入我们。",
+          "data_tw": [
+            [
+              "加入我们。",
+              ""
+            ]
+          ]
+        },
+        {
+          "selector": "[href=\"#lanes\"] i",
+          "expect": {
+            "text": "Lanes"
+          },
+          "text": "工作分支"
+        },
+        {
+          "selector": "[href=\"#evidence\"] i",
+          "expect": {
+            "text": "Evidence"
+          },
+          "text": "证据"
+        },
+        {
+          "selector": "[href=\"#skills\"] i",
+          "expect": {
+            "text": "Skills"
+          },
+          "text": "技能"
+        },
+        {
+          "selector": "[href=\"#install\"] i",
+          "expect": {
+            "text": "Install"
+          },
+          "text": "安装"
+        },
+        {
+          "selector": "[href=\"#community\"] i",
+          "expect": {
+            "text": "Community"
+          },
+          "text": "社区"
+        },
+        {
+          "selector": "#omher-t span",
+          "expect": {
+            "text": "Desktop"
+          },
+          "text": "桌面应用"
+        },
+        {
+          "selector": "[data-copy-text=\"curl -fsSL https://omher.app/omher | sh\"]",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "复制"
+        },
+        {
+          "selector": "#macdlg-t",
+          "expect": {
+            "text": "Install omher on your Mac"
+          },
+          "text": "在 Mac 上安装 omher"
+        },
+        {
+          "selector": ".macdlg__d",
+          "expect": {
+            "text": "Run this in Terminal and omher installs."
+          },
+          "text": "在终端运行此命令，即可安装 omher。"
+        },
+        {
+          "selector": ".macdlg__cmd button",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "复制"
+        },
+        {
+          "selector": ".macdlg__f span",
+          "expect": {
+            "text": "Copied to your clipboard."
+          },
+          "text": "已复制到剪贴板。"
+        },
+        {
+          "selector": ".macdlg__x",
+          "expect": {
+            "text": "Done"
+          },
+          "text": "完成"
+        },
+        {
+          "selector": ".hero__in .copy",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "复制"
+        },
+        {
+          "selector": ".ctas .btn--ghost",
+          "expect": {
+            "text": "Read the docs"
+          },
+          "text": "阅读文档"
+        },
+        {
+          "selector": "[data-sstep=\"\"]",
+          "expect": {
+            "text": "scroll"
+          },
+          "text": "向下滚动"
+        },
+        {
+          "selector": ".demo__cap .illus",
+          "expect": {
+            "text": "A real recording of the OMH TUI · 7 lanes · 4 layers · every lane accepted"
+          },
+          "text": "OMH 终端界面真实录屏 · 7 个工作分支 · 4 层 · 每个分支均被接受"
+        },
+        {
+          "selector": "[data-pp=\"\"]",
+          "expect": {
+            "text": "Pause"
+          },
+          "text": "暂停"
+        },
+        {
+          "selector": ".gstate .illus",
+          "expect": {
+            "text": "The graph from the demo run"
+          },
+          "text": "演示运行中的任务图"
+        },
+        {
+          "selector": "[data-layer=\"\"]",
+          "expect": {
+            "text": "Layer 1 of 4"
+          },
+          "text": "第 1/4 层"
+        },
+        {
+          "selector": ".lw--tilt .fbar",
+          "expect": {
+            "text": "LANE TAILrun:robot-simreplay · illustrativeStreaming"
+          },
+          "inner_html": "<span class=\"chip\">分支活动尾部记录</span><span class=\"chip\">run:robot-sim</span><span class=\"illus\">回放 · 示意</span><span class=\"live\">流式更新中</span>"
+        },
+        {
+          "selector": "[style=\"font-size:9.5px\"]",
+          "expect": {
+            "text": "Lane events"
+          },
+          "text": "分支事件"
+        },
+        {
+          "selector": ".tail tr",
+          "expect": {
+            "text": "TimeLaneCategoryModelEffortState"
+          },
+          "inner_html": "<th>时间</th><th>工作分支</th><th>类别</th><th>模型</th><th>推理强度</th><th>状态</th>"
+        },
+        {
+          "selector": "[data-tg-view=\"\"]",
+          "expect": {
+            "text": "Each lane is tagged with a work category. The category picks that lane's model chain and reasoning effort, and you can edit every chain."
+          },
+          "text": "每个工作分支都有一个工作类别，由类别决定该分支的模型链和推理强度。每条模型链都可自行编辑。"
+        },
+        {
+          "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
+          "expect": {
+            "text": "Eighteen categories, an ordered chain each"
+          },
+          "text": "十八个类别，各有一条有序模型链"
+        },
+        {
+          "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",
+          "expect": {
+            "text": "No silent downgrade"
+          },
+          "text": "不会悄悄降级"
+        },
+        {
+          "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] span",
+          "expect": {
+            "text": "When a provider rejects a model, the chain moves to the next one instead."
+          },
+          "text": "提供商拒绝某个模型时，模型链会转到下一个模型。"
+        },
+        {
+          "selector": "[style=\"--c:var(--peach);transition-delay:.42s\"] span",
+          "expect": {
+            "text": "Arrow keys pick the category; minus and plus change the effort."
+          },
+          "text": "方向键选择类别，减号和加号调整推理强度。"
+        },
+        {
+          "selector": ".rv [href=\"docs/model-routing/\"]",
+          "expect": {
+            "text": "Read the routing setup guide →"
+          },
+          "text": "阅读路由设置指南 →"
+        },
+        {
+          "selector": "[style=\"--c:var(--violet)\"] h3",
+          "expect": {
+            "text": "Plan · not run"
+          },
+          "text": "计划 · 尚未运行"
+        },
+        {
+          "selector": "[style=\"--c:var(--pink)\"] h3",
+          "expect": {
+            "text": "Code · running"
+          },
+          "text": "代码 · 正在运行"
+        },
+        {
+          "selector": "[style=\"--c:var(--amber)\"] h3",
+          "expect": {
+            "text": "Code · reported done"
+          },
+          "text": "代码 · 报告已完成"
+        },
+        {
+          "selector": "[style=\"--c:var(--lime)\"] h3",
+          "expect": {
+            "text": "Test · verified"
+          },
+          "text": "测试 · 已验证"
+        },
+        {
+          "selector": ".ulw-list",
+          "expect": {
+            "text": "ulw-context Terminology alignment Context Aligns the words a repository uses before plans and handoffs. Say ulw-context review project terms ulw-interview Clarification Deep Interview One question at a time until the brief is clear. Say deep-interview clarify ulw-research Decision grounding Research Reference implementations, live web evidence, verified claims. Say web research source-backed research ulw-plan Reviewed plan Ralplan Consensus planning with review gates. Say ralplan consensus plan ulw-work Parallel delivery Ultrawork Splits an accepted plan into disjoint lanes. Say ultrawork parallel work dag-ulw Graph run DAG ULW Plans a graph of small nodes, runs them in parallel, verifies and repairs. Say dag ulw /dag-ulw ulw-maestro External handoff Maestro Runs the work on Claude Code or Codex, spawned live with a steerable session. Say ulw-maestro coding handoff ulw-loop Goal loop Loop Interview → plan → research → build → review. Say loop long horizon goal ulw-qa Adversarial QA UltraQA Hostile scenarios, end-to-end runs, release QA. Say ultraqa release qa ulw-perf Measured optimization Ultraperf Finds where the system is actually slow, leaking, or expensive. Say ultraperf find the bottleneck"
+          },
+          "inner_html": "\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-context</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.context.tag\">术语对齐</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.context.title\">术语对齐</h3>\n              <p data-i18n=\"ulw.context.body\">在计划与交接之前，先对齐仓库使用的词汇。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>ulw-context</q> <q>核对项目术语</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-interview</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.interview.tag\">澄清</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.interview.title\">深度访谈</h3>\n              <p data-i18n=\"ulw.interview.body\">一次一问，直到简报清晰。最多六轮，每轮标注清晰度。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>deep-interview</q> <q>澄清需求</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-research</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.research.tag\">决策依据</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.research.title\">调研</h3>\n              <p data-i18n=\"ulw.research.body\">参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>网页调研</q> <q>基于来源的调研</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-plan</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.plan.tag\">评审过的计划</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.plan.title\">Ralplan</h3>\n              <p data-i18n=\"ulw.plan.body\">带评审关卡的共识规划：事实、方案、风险、验收标准、交接。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>ralplan</q> <q>共识计划</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-work</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.work.tag\">并行交付</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.work.title\">Ultrawork</h3>\n              <p data-i18n=\"ulw.work.body\">把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>ultrawork</q> <q>并行工作</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">dag-ulw</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.dag-ulw.tag\">图执行</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.dag-ulw.title\">DAG ULW</h3>\n              <p data-i18n=\"ulw.dag-ulw.body\">把工作规划成小节点组成的图，并行运行，再验证并修复。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>dag ulw</q> <q>/dag-ulw</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-maestro</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.maestro.tag\">外部交接</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.maestro.title\">Maestro</h3>\n              <p data-i18n=\"ulw.maestro.body\">在 Claude Code 或 Codex 上运行任务 —— 实时启动，会话可操控。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>ulw-maestro</q> <q>编码交接</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-loop</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.loop.tag\">目标循环</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.loop.title\">目标循环</h3>\n              <p data-i18n=\"ulw.loop.body\">访谈 → 规划 → 研究 → 构建 → 评审，循环直到真正的关卡通过。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>loop</q> <q>长期目标</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-qa</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.qa.tag\">对抗式 QA</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.qa.title\">UltraQA</h3>\n              <p data-i18n=\"ulw.qa.body\">恶意场景、端到端跑通、发版 QA 与修复循环 —— 显式且有据可依。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>ultraqa</q> <q>发布质量检查</q></p>\n            </div>\n          </li>\n          <li class=\"glass-card ulw-row\" data-reveal>\n            <div class=\"ulw-row__head\">\n              <code class=\"ulw-row__slug\">ulw-perf</code>\n              <span class=\"ulw-row__tag\" data-i18n=\"ulw.perf.tag\">以测量为准的优化</span>\n            </div>\n            <div class=\"ulw-row__body\">\n              <h3 data-i18n=\"ulw.perf.title\">Ultraperf</h3>\n              <p data-i18n=\"ulw.perf.body\">找出系统真正慢、漏、贵的地方 —— 然后逐条修复被测量过的热路径。</p>\n              <p class=\"ulw-row__say\"><em data-i18n=\"ulw.trigger\">这样说</em> <q>ultraperf</q> <q>找出瓶颈</q></p>\n            </div>\n          </li>\n        "
+        },
+        {
+          "selector": ".rv [data-cbtn=\"\"]",
+          "expect": {
+            "text": "Copy"
+          },
+          "text": "复制"
+        },
+        {
+          "selector": ".meet__tag",
+          "expect": {
+            "text": "say hi ↓"
+          },
+          "text": "打个招呼 ↓"
+        },
+        {
+          "selector": "[data-meet-say=\"\"]",
+          "expect": {
+            "text": "hi."
+          },
+          "text": "你好。"
+        },
+        {
+          "selector": "[data-meet-hint=\"\"]",
+          "expect": {
+            "text": "Grab his cheek"
+          },
+          "text": "捏捏他的脸颊"
+        },
+        {
+          "selector": "[href=\"https://discord.gg/SuwJxE84j\"] h3",
+          "expect": {
+            "text": "Community"
+          },
+          "text": "社区"
+        },
+        {
+          "selector": "[href=\"https://discord.gg/SuwJxE84j\"] p",
+          "expect": {
+            "text": "Ask questions, share workflows, and talk with other users."
+          },
+          "text": "提问、分享工作流，与其他用户交流。"
+        },
+        {
+          "selector": "[href=\"https://github.com/rlaope/oh-my-hermes\"] p",
+          "expect": {
+            "text": "Source, releases, issues and ongoing work."
+          },
+          "text": "源码、发布版本、议题及进行中的工作。"
+        },
+        {
+          "selector": "[href=\"https://x.com/rlaope\"] p",
+          "expect": {
+            "text": "Updates, release notes and project news."
+          },
+          "text": "更新、发布说明及项目动态。"
+        },
+        {
+          "selector": "[href=\"https://nousresearch.com\"] .caps",
+          "expect": {
+            "text": "Thanks"
+          },
+          "text": "致谢"
+        },
+        {
+          "selector": "[href=\"https://nousresearch.com\"] p",
+          "expect": {
+            "text": "Thank you for creating Hermes Agent."
+          },
+          "text": "感谢你们创造了 Hermes Agent。"
+        },
+        {
+          "selector": ".sponsor .caps",
+          "expect": {
+            "text": "Sponsor"
+          },
+          "text": "赞助方"
+        },
+        {
+          "selector": ".sponsor p",
+          "expect": {
+            "text": "One OpenAI-compatible endpoint for many model providers, with automatic failover. Thank you for backing open source."
+          },
+          "text": "通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。"
+        },
+        {
+          "selector": ".fcols",
+          "expect": {
+            "text": "ResourcesDocsFeaturesArchitectureModel routingFAQWorkflow referenceInstallation guide ProjectReleasesChangelogIssuesContributing"
+          },
+          "inner_html": "\n    <div><span class=\"caps\">资源</span><a href=\"docs/\">文档</a><a href=\"/features/\">功能</a><a href=\"docs/hermes-agent-architecture/\" title=\"See where Hermes ends and OMH begins.\" data-i18n=\"footer.architecture\">架构</a><a href=\"docs/model-routing/\">模型路由</a><a href=\"faq/\">常见问题</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md\">工作流参考</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md\">安装指南</a></div>\n    <div><span class=\"caps\">项目</span><a href=\"https://github.com/rlaope/oh-my-hermes/releases\">发布版本</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md\">更新日志</a><a href=\"https://github.com/rlaope/oh-my-hermes/issues\">议题</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md\">参与贡献</a></div>\n  "
+        },
+        {
+          "selector": "[data-spec=\"\"]",
+          "expect": {
+            "text": "Watch a real run →"
+          },
+          "inner_html": "观看真实运行 <span class=\"arr\">→</span>"
+        },
+        {
+          "selector": ".split .kicker",
+          "expect": {
+            "text": "02 Model routing"
+          },
+          "inner_html": "<b>02</b> 模型路由"
+        },
+        {
+          "selector": "[style=\"--c:var(--peach);transition-delay:.42s\"] b",
+          "expect": {
+            "text": "omh model opens the picker"
+          },
+          "inner_html": "<code>omh model</code> 打开选择器"
+        },
+        {
+          "selector": "#evidence .kicker",
+          "expect": {
+            "text": "03 Evidence before “done”"
+          },
+          "inner_html": "<b>03</b> 先有证据，再说“完成”"
+        },
+        {
+          "selector": "#install .kicker",
+          "expect": {
+            "text": "06 Install"
+          },
+          "inner_html": "<b>06</b> 安装"
+        },
+        {
+          "selector": ".steps",
+          "expect": {
+            "text": "Step 01Install the commandUse the macOS · Linux or Windows installer; it finds Python 3.11+ itself. Homebrew, Bun, and npm install the published release: Bun and npm also need Node 18+ and Python 3.11+ on PATH, and Homebrew brings its own Python. Step 02Set it up$omh setupCopyRun it after any of the installs above. Step 03Verify or troubleshoot$omh doctorCopyRefresh later with omh update: it upgrades the command through the installer that owns it, then refreshes the managed skills, the plugin bundle, and the Hermes registration."
+          },
+          "inner_html": "\n    <div class=\"step\"><span class=\"caps\">步骤 01</span><h3 data-i18n=\"install.step1\">安装命令行</h3><p data-i18n=\"install.prereq.note\">请使用 macOS · Linux 或 Windows 安装脚本，它会自行查找 Python 3.11+。Homebrew、Bun 与 npm 安装已发布的版本：Bun 和 npm 还需要 PATH 中有 Node 18+ 与 Python 3.11+，Homebrew 会自带 Python。</p></div>\n    <div class=\"step\"><span class=\"caps\">步骤 02</span><h3 data-i18n=\"install.step2\">完成设置</h3><div class=\"mini\"><span><span class=\"p\">$</span><code id=\"cmd-setup\">omh setup</code></span><button class=\"copy\" data-copy-text=\"omh setup\">复制</button></div><p data-i18n=\"install.step2.note\">无论用上面哪种方式安装，之后都运行它。</p></div>\n    <div class=\"step\"><span class=\"caps\">步骤 03</span><h3 data-i18n=\"install.doctor.title\">验证或排查问题</h3><div class=\"mini\"><span><span class=\"p\">$</span><code id=\"cmd-doctor\">omh doctor</code></span><button class=\"copy\" data-copy-text=\"omh doctor\">复制</button></div><p data-i18n-html=\"install.doctor.note\">之后用 <code>omh update</code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。</p></div>\n  "
+        },
+        {
+          "selector": "#community .kicker",
+          "expect": {
+            "text": "08 Community"
+          },
+          "inner_html": "<b>08</b> 社区"
+        },
+        {
+          "selector": "[data-nav=\"\"]",
+          "expect": {
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k Download app"
+          },
+          "attrs": {
+            "aria-label": "主导航"
+          }
+        },
+        {
+          "selector": "[aria-label=\"Discord: Oh-My-Hermes Community\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Discord：Oh-My-Hermes 社区"
+          }
+        },
+        {
+          "selector": ".nav__icon",
+          "expect": {
+            "text": "5.3k"
+          },
+          "attrs": {
+            "aria-label": "在 GitHub 上为 oh-my-hermes 加星标"
+          }
+        },
+        {
+          "selector": ".rail",
+          "expect": {
+            "text": "01/dag-ulw 02Lanes 03Evidence 04ulw-* 05Skills 06Install 07Kami 08Community"
+          },
+          "attrs": {
+            "aria-label": "页面章节"
+          }
+        },
+        {
+          "selector": "[data-app-film=\"\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "omher：你向 Kami 提出三项发布日工作，它自行分别打开线程；一个线程将修复交给 Claude Code，一个完成并产生 PR，一个等待你批准。终端区中，oh-my-hermes 下的 OMH 会话报告进展，api-server 并排分栏中的 Claude Code 开始工作；随后 Kami 用三个标注耗时的步骤和流式回答回应追问。"
+          }
+        },
+        {
+          "selector": "[src=\"assets/omher-app.webp\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "alt": "omher：Kami 将发布日请求拆成名下的三个线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成。下方终端区按文件夹显示名称、路径和分支：api-server 中并排运行 Codex 与 Claude Code，oh-my-hermes 中的 OMH 会话运行 /dag-ulw 计划；各自显示 CLI 标志，上方是任务区。"
+          }
+        },
+        {
+          "selector": "[aria-label=\"Soft 3D characters in the style of omher's bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "omher 机器人头像风格的柔和 3D 角色，在粉色天空下的淡紫色沙丘上弹跳、眨眼：三叶草、星星、爱心、幽灵、云朵和四个圆团。"
+          }
+        },
+        {
+          "selector": "[aria-label=\"omher with terminals side by side: Claude Code auditing with subagents, oh-my-hermes running a five-lane graph, a shell running tests, then a bot asked about a terminal and allowed to type into it.\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "omher 并排展示多个终端：Claude Code 使用子智能体审查，oh-my-hermes 运行五个分支的任务图，shell 执行测试；随后用户询问机器人某个终端的情况，并允许它在其中输入。"
+          }
+        },
+        {
+          "selector": "[src=\"assets/omh-logo-pinklight.png\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "alt": "Oh My Hermes 标志：Kami"
+          }
+        },
+        {
+          "selector": "#wordmark",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Oh My Hermes 标志"
+          }
+        },
+        {
+          "selector": "#wordmark [src=\"assets/oh-my-hermes-wordmark.png\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "alt": "Oh My Hermes 标志"
+          }
+        },
+        {
+          "selector": "[data-show=\"\"]",
+          "expect": {
+            "text": "01 · /dag-ulwscroll A real recording of the OMH TUI · 7 lanes · 4 layers · every lane acceptedPause The graph from the demo runLayer 1 of 4"
+          },
+          "attrs": {
+            "aria-label": "一次真实的 /dag-ulw 运行"
+          }
+        },
+        {
+          "selector": "[viewbox=\"0 0 420 396\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "七个工作分支、四层；每个分支最终都被接受。"
+          }
+        },
+        {
+          "selector": ".tail",
+          "expect": {
+            "text": "TimeLaneCategoryModelEffortState"
+          },
+          "attrs": {
+            "aria-label": "工作分支活动"
+          }
+        },
+        {
+          "selector": ".codecard",
+          "expect": {
+            "text": "~/.omh/routing/model-chains.json \"deep\": { \"chain\": [\"Claude Opus 5.5\", …], \"effort\": \"high\" }"
+          },
+          "attrs": {
+            "aria-label": "模型链配置"
+          }
+        },
+        {
+          "selector": ".meet__gh",
+          "expect": {
+            "text": "sionic-khope"
+          },
+          "attrs": {
+            "aria-label": "Kami 的 GitHub 账号：sionic-khope"
+          }
+        },
+        {
+          "selector": "[data-meet-cv=\"\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Kami 从 OH-MY-HERMES 字标上方探出头并挥手"
+          }
+        },
+        {
+          "selector": "[data-stmt=\"\"]",
+          "expect": {
+            "text": ""
+          },
+          "text": "你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。"
+        },
+        {
+          "selector": "#sk-t",
+          "expect": {
+            "text": "{skill_count} skills. You never call them."
+          },
+          "inner_html": "{skill_count} 项技能。<span class=\"dim\">无须你逐一点名。</span>",
+          "data_tw": [
+            [
+              "{skill_count} 项技能。",
+              ""
+            ],
+            [
+              "无须你逐一点名。",
+              "dim"
+            ]
+          ]
+        },
+        {
+          "selector": "[class=\"skillrain__in rv\"] [class=\"kicker caps\"]",
+          "expect": {
+            "text": "05 Skills"
+          },
+          "inner_html": "<b>05</b> 技能"
+        },
+        {
+          "selector": "[class=\"skillrain__in rv\"] [class=\"body\"]",
+          "expect": {
+            "text": "The router loads the right ones into the run."
+          },
+          "text": "路由器会在运行中加载合适的技能。"
+        },
+        {
+          "selector": "[class=\"skillcount mono\"]",
+          "expect": {
+            "text": "{skill_count} skills · omh-plan"
+          },
+          "inner_html": "<b data-skn=\"{skill_count}\">{skill_count}</b> 项技能 · <span data-skpick>omh-plan</span>"
+        }
+      ],
+      "runtime_strings": {
+        "hi.": "你好。",
+        "i run the lanes.": "我负责各个工作分支。",
+        "/dag-ulw? i got it.": "/dag-ulw？交给我。",
+        "need something?": "需要帮忙吗？",
+        "{skill_count} skills. i know them all.": "{skill_count} 项技能，我都熟悉。",
+        "hm?": "嗯？",
+        "oh, hi.": "哦，你好。",
+        "can i help?": "需要我帮忙吗？",
+        "you can poke me.": "你可以戳戳我。",
+        "go on, i won’t bite.": "来吧，我不会咬你。",
+        "hey.": "喂。",
+        "wait—": "等等——",
+        "h-hey.": "喂、喂。",
+        "ouch!": "哎哟！",
+        "owww—": "好痛——",
+        "not that far!": "别拉那么远！",
+        "@_@": "@_@",
+        "the room is spinning…": "天旋地转……",
+        "too… many… lanes…": "工作分支……太多了……",
+        "stop shaking me.": "别再晃我了。",
+        "thanks.": "谢谢。",
+        "my face, please.": "请把我的脸放回去。",
+        "hmph.": "哼。",
+        "!": "！",
+        "hi!": "你好！",
+        "oh, hello.": "哦，你好呀。",
+        "again?": "还来？",
+        "you like that, huh.": "你很喜欢这样，是吧。",
+        "okay, last time.": "好吧，最后一次。",
+        "You keep talking to Hermes. OMH picks the skill and a model for each lane, and runs the work in parallel.": "你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。",
+        "Copied": "已复制",
+        "scroll": "向下滚动",
+        "the real run": "真实运行",
+        "what OMH does": "OMH 的工作方式",
+        "Pause": "暂停",
+        "Play": "播放",
+        "Every lane accepted": "每个工作分支均被接受",
+        "Replaying": "正在重放",
+        "Workflows": "工作流",
+        "Just say": "这样说",
+        "phew.": "呼。",
+        "Physics core": "物理核心",
+        "Droid assets": "机器人资产",
+        "URDF rig": "URDF 骨架",
+        "3D sim viewer": "3D 仿真查看器",
+        "Gait controller": "步态控制器",
+        "Sim UI": "仿真界面",
+        "Integration": "集成"
+      }
+    },
+    "/guide/": {
+      "mode": "existing_i18n",
+      "source_files": {
+        "site/guide/index.html": "ab660b00a6e52b0eb127dbc721f5ff4a23762c799fc3d35cde38e7922c6b4940",
+        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47",
+        "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
+      },
+      "metadata": {
+        "title": "Oh My Hermes 入门指南：安装、模型路由与工作流",
+        "description": "从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。",
+        "breadcrumb_name": "入门指南",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [],
+      "patches": [
+        {
+          "selector": "[href=\"../docs/skills/\"]",
+          "expect": {
+            "text": "Skills →"
+          },
+          "text": "技能 →"
+        },
+        {
+          "selector": "[href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/MEMORY.md\"]",
+          "expect": {
+            "text": "Memory ↗"
+          },
+          "text": "长期项目记忆 ↗"
+        },
+        {
+          "selector": "[href=\"../docs/\"] .caps",
+          "expect": {
+            "text": "Docs"
+          },
+          "text": "文档"
+        },
+        {
+          "selector": ".nav",
+          "expect": {
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k"
+          },
+          "attrs": {
+            "aria-label": "主导航"
+          }
+        },
+        {
+          "selector": "[aria-label=\"Discord: Oh-My-Hermes Community\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "Discord：Oh-My-Hermes 社区"
+          }
+        },
+        {
+          "selector": ".nav__icon",
+          "expect": {
+            "text": "5.3k"
+          },
+          "attrs": {
+            "aria-label": "在 GitHub 上为 oh-my-hermes 加星标"
+          }
+        },
+        {
+          "selector": ".rail",
+          "expect": {
+            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08More"
+          },
+          "attrs": {
+            "aria-label": "页面章节"
+          }
+        },
+        {
+          "selector": "[data-fall=\"\"]",
+          "expect": {
+            "text": "deep Claude Opus 5.5highProvider said no GPT-6.2 SolhighNext in line runs"
+          },
+          "attrs": {
+            "aria-label": "回退示例"
+          }
+        },
+        {
+          "selector": "[viewbox=\"-40 0 840 330\"]",
+          "expect": {
+            "text": "same time if the check fails, fix again waitingRead the codewaitingReproducewaitingFixwaitingWrite a testwaitingCheck the goal"
+          },
+          "attrs": {
+            "aria-label": "dag-ulw 任务图：阅读代码与复现问题同时进行，然后修复、编写测试，再由独立步骤核对目标；如果检查失败，就再次修复"
+          }
+        },
+        {
+          "selector": "[viewbox=\"0 0 340 580\"]",
+          "expect": {
+            "text": "same time if the check fails, fix again waitingRead the codewaitingReproducewaitingFixwaitingWrite a testwaitingCheck the goal"
+          },
+          "attrs": {
+            "aria-label": "dag-ulw 任务图：阅读代码与复现问题同时进行，然后修复、编写测试，再由独立步骤核对目标；如果检查失败，就再次修复"
+          }
+        },
+        {
+          "selector": "[data-gvid=\"\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "aria-label": "OMH 终端界面运行 /dag-ulw：先绘制方框任务图，各工作分支使用自己的模型运行，最终均被接受"
+          }
+        },
+        {
+          "selector": "[src=\"../assets/omher-app-window.webp\"]",
+          "expect": {
+            "text": ""
+          },
+          "attrs": {
+            "alt": "omher 桌面应用：机器人 Kami 有三个工作线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成；下方终端区按文件夹显示名称、路径和分支，包括 api-server 中的 Codex 与 Claude Code 分栏、oh-my-hermes 中运行 /dag-ulw 计划的 OMH 会话，以及 tern-web 中的 Claude Code；中间聊天区的 Kami 回答追问并标注各步骤耗时。"
+          }
+        }
+      ]
+    },
+    "/desktop/": {
+      "mode": "partial",
+      "source_files": {
+        "site/desktop/index.html": "e3f1f985ee870f2946ff9cf59195e8bfce08f83017d4fc5e385964fd37484317"
+      },
+      "metadata": {
+        "title": "omher：面向 Hermes Agent 机器人的开源桌面应用",
+        "description": "了解 omher 如何在一个桌面窗口中展示 Hermes 机器人、主聊天、任务线程和终端会话，并只读查看其他平台的活动。包含 macOS、Windows、Linux 安装入口、相关指南与应用职责边界说明。",
+        "breadcrumb_name": "omher 桌面应用",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {
+          "/0/@graph/0/description": "omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。它支持 macOS、Windows 和 Linux，运行于同机已安装的 Hermes Agent 之上，不使用分叉版本。每个 Hermes 配置档案对应一个机器人，每个机器人有一个主聊天；应用还会显示它在其他地方的活动。"
+        }
+      },
+      "faq": [
+        {
+          "question": "什么是 omher？",
+          "answer_html": "<p>omher 是 Oh My Hermes（OMH）项目推出的开源 Hermes Agent 机器人桌面应用。每个 Hermes 配置档案显示为一个机器人，并拥有一个主聊天；应用还会只读列出该机器人在 Slack、Discord、Telegram 和 cron 中的活动。</p>"
+        },
+        {
+          "question": "omher 会替代 Hermes Agent 吗？",
+          "answer_html": "<p>不会。omher 是同机 Hermes Agent 的客户端，也可以通过 SSH 连接服务器上的 Hermes Agent。它绝不会修改 Hermes，所有模型调用均由 Hermes 发起。</p>"
+        },
+        {
+          "question": "omher 免费吗？",
+          "answer_html": "<p>是的。omher 以 MIT 许可证开源，通过 GitHub Releases 提供普通安装程序，没有 App Store 版本。</p>"
+        }
+      ],
+      "main_html": "pages/desktop/main.html"
+    },
+    "/features/": {
+      "mode": "partial",
+      "source_files": {
+        "site/features/index.html": "267b51c31b97fa6db762248ccc8ab618fc289d8500bb048b6e218304312df678"
+      },
+      "metadata": {
+        "title": "OMH 功能概览：工作流、长期项目记忆、模型与前端",
+        "description": "比较 OMH 的技能路由、模型路由、长期项目记忆、终端界面、omher 桌面应用与 dag-ulw 图工程，按当前问题找到对应指南，并明确区分上下文准备、工作流建议、宿主执行及验证证据。",
+        "breadcrumb_name": "功能概览",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [],
+      "main_html": "pages/features/main.html"
+    },
+    "/faq/": {
+      "mode": "partial",
+      "source_files": {
+        "site/faq/index.html": "ee92606fb203f677e3d445f06d18c74227d07b0c9fdb9c12bf0c4a62a4742257"
+      },
+      "metadata": {
+        "title": "Oh My Hermes 常见问题：OMH、omher、安装与模型",
+        "description": "根据项目公开文档，解答 OMH 与 Hermes Agent 的关系、omher 桌面应用、MIT 许可证、安装命令、模型选择、访问与网络边界、平台限制，以及获取帮助和报告问题的方法。",
+        "breadcrumb_name": "常见问题",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "什么是 Oh My Hermes（OMH）？",
+          "answer_html": "<p>Oh My Hermes（OMH）是面向 Nous Research 开发的 Hermes Agent 的开源（MIT）插件和工作层。你继续与 Hermes 对话，OMH 则为各工作分支安排拥有各自技能和模型的同事，并行处理工作。它增加了 <code>dag-ulw</code> 任务图运行等工作流技能、按工作类别配置的模型路由，以及区分计划中工作和已验证工作的状态标签。</p>"
+        },
+        {
+          "question": "OMH 与 Hermes Agent 是什么关系？它是官方项目吗？",
+          "answer_html": "<p>OMH 是构建在 Nous Research 开发的 Hermes Agent 之上的独立、非官方工作层。它以插件和技能包的形式加载到 Hermes 中，绝不修改或替代 Hermes。OMH 插件已列入 Hermes Marketplace，地址为 <a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">hermes-agent.nousresearch.com/marketplace/omh</a>，其中说明了工具及其在机器上写入的内容。</p>"
+        },
+        {
+          "question": "什么是 omher？",
+          "answer_html": "<p>omher 是适用于 macOS、Windows 和 Linux 的 Hermes 机器人桌面应用，每个 Hermes 配置档案对应一个机器人。它显示各机器人的主聊天、处理独立任务的线程，并只读展示机器人在 Slack、Discord、Telegram 和 cron 会话中的活动。它还列出你启动的终端会话，例如 Claude Code 或 Codex。omher 位于 OMH 仓库，但不属于 <code>omh</code> Python 包。</p>"
+        },
+        {
+          "question": "OMH 免费吗？使用什么许可证？",
+          "answer_html": "<p>是的，OMH 以 MIT 许可证免费开源，omher 桌面应用也使用 MIT 许可证。源码、发布版本及安装程序公开于 GitHub：<a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>。Kami 吉祥物以及 oh-my-hermes 和 omher 标志是项目的品牌资产，不在 MIT 许可证覆盖范围内。</p>"
+        },
+        {
+          "question": "如何安装 OMH 和 omher？",
+          "answer_html": "<p>在 macOS 和 Linux 上运行 <code>curl -fsSL https://omher.app/install | sh</code>，然后运行 <code>omh setup</code>。在原生 Windows 上，使用 PowerShell 5.1 或更新版本运行 <code>irm https://omher.app/install.ps1 | iex</code>，然后运行 <code>omh setup</code>。若要用一条命令安装 Hermes Agent、OMH 和 omher 桌面应用，运行 <code>curl -fsSL https://omher.app/omher | sh</code>；Windows 上则运行 <code>irm https://omher.app/omher.ps1 | iex</code>。其余步骤见<a href=\"/guide/\">入门指南</a>。</p>"
+        },
+        {
+          "question": "OMH 使用哪些模型？",
+          "answer_html": "<p>OMH 按工作类别选择你已确认可用的模型，而不是固定使用一个模型。每个工作分支标有 <code>ultrabrain</code>、<code>deep</code>、<code>visual-engineering</code> 或 <code>quick</code> 等类别，由类别指定可编辑的有序模型链和推理强度；<code>omh model</code> 可打开选择器。设置过程会跳过不可用候选。OMH 自身绝不调用模型，提供商配置仍由 Hermes 管理。详见<a href=\"/docs/model-routing/\">模型路由</a>。</p>"
+        },
+        {
+          "question": "omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？",
+          "answer_html": "<p>omher 不持有模型提供商的 API 密钥，也不自行调用模型；这些调用由 Hermes 处理。本地机器人聊天使用令牌保护的回环桥接，可选的远程机器人则使用你的 SSH 连接。应用更新和 GitHub／GitLab 功能有独立的网络路径。配置档案修改限于显示名称、头像，以及文档列明的经网关处理的例外。<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md\">omher 边界文档</a>列出了这些操作、本地文件及审批要求。</p>"
+        },
+        {
+          "question": "OMH 支持 Windows 和 Linux 吗？",
+          "answer_html": "<p>支持。OMH 可在 macOS、Linux 和原生 Windows 上运行，其完整测试套件是 Windows 上强制执行的 CI 门禁。Windows 请使用需要 Windows PowerShell 5.1 或更新版本的 PowerShell 安装程序；该平台目前尚不支持 npm 和 Bun 启动器。omher 应用面向 macOS 11 或更新版本、Windows，以及以 AppImage 形式提供的 Linux x86_64。其他 Linux 机器会安装 Hermes 和 OMH，但不安装该应用。</p>"
+        },
+        {
+          "question": "还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？",
+          "answer_html": "<p>这里的 Oh My Hermes 指 <a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a> 项目，网站是 omher.app，提供 <code>omh</code> 命令及 omher 桌面应用。<a href=\"https://github.com/witt3rd/oh-my-hermes\">github.com/witt3rd/oh-my-hermes</a> 和 <a href=\"https://github.com/Salomondiei08/oh-my-hermes\">github.com/Salomondiei08/oh-my-hermes</a> 等其他同名仓库是独立项目。本页问答仅适用于 rlaope/oh-my-hermes。</p>"
+        },
+        {
+          "question": "在哪里获取帮助或报告缺陷？",
+          "answer_html": "<p>缺陷、功能请求和文档遗漏，请在 <a href=\"https://github.com/rlaope/oh-my-hermes/issues\">github.com/rlaope/oh-my-hermes/issues</a> 提交 GitHub 议题。请先运行 <code>omh doctor</code>，并附上输出、操作系统、Python 版本、Hermes 配置位置，以及受影响的是安装、路由还是生成的技能文本。在 omher 中，“报告问题”会在浏览器打开预填的议题。安全漏洞请按 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">SECURITY.md</a> 的说明私下报告。</p>"
+        }
+      ],
+      "main_html": "pages/faq/main.html"
+    },
+    "/docs/memory/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/memory/index.html": "7c373c322fb514e9226a7d8593e9948bd12d089ef1e12aae410e7d9453ec5200"
+      },
+      "metadata": {
+        "title": "OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界",
+        "description": "了解 OMH 如何保存经过审核的长期项目记忆，在作用域和预算内选择召回记录，并区分上下文选择、宿主送达和模型实际使用。说明 JSON 存储、搜索索引、时间关系图，以及原生记忆只读检查的限制。",
+        "breadcrumb_name": "长期项目记忆",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "召回一条记录，能证明模型使用了它吗？",
+          "answer_html": "<p>不能。记录选择、上下文渲染、宿主送达和模型使用是需要分别观察的环节。</p>"
+        },
+        {
+          "question": "OMH 会直接编辑 Hermes 原生记忆文件吗？",
+          "answer_html": "<p>不会。OMH 维护自己经过审核的存储，并提供用于辅助检查的只读快照路径；原生文件的编辑仍由 Hermes 负责。</p>"
+        }
+      ],
+      "main_html": "pages/docs/memory/main.html"
+    },
+    "/docs/skill-router/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/skill-router/index.html": "14f45fb6a0ee23d2f09c9bf50808d23a510b936eac5cfff0b4dff4c20490b3fc"
+      },
+      "metadata": {
+        "title": "OMH 技能路由器：工作流选择、澄清与回退",
+        "description": "了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。",
+        "breadcrumb_name": "技能路由器",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "路由提示是否意味着技能已经运行？",
+          "answer_html": "<p>不是。候选建议、通过 skill_view 加载技能、实际执行工具，是不同阶段。</p>"
+        },
+        {
+          "question": "技能路由与模型路由是一回事吗？",
+          "answer_html": "<p>不是。技能路由选择工作流；模型路由记录某类工作的模型链及推理强度建议。</p>"
+        }
+      ],
+      "main_html": "pages/docs/skill-router/main.html"
+    },
+    "/docs/plugin/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/plugin/index.html": "7c854091691ff59b8ef2c96f7bf72dc575b61294298af685db57886f152578a9"
+      },
+      "metadata": {
+        "title": "OMH 插件：安装、启用与 Hermes 兼容性检查",
+        "description": "了解 OMH 插件如何通过 Hermes 扩展接口注册钩子、工具和记忆提供器，区分插件启用与提供器选用、兼容性声明与实际执行。包含安装检查、工具缺失排查、部分更新及卸载范围的操作说明。",
+        "breadcrumb_name": "插件",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "enabled 是否证明每个 OMH 钩子都运行过？",
+          "answer_html": "<p>不能。启用、加载器注册和功能执行需要分别观察。</p>"
+        },
+        {
+          "question": "安装 omher 会替代 OMH 插件吗？",
+          "answer_html": "<p>不会。omher 是桌面应用；OMH 插件向 Hermes 注册扩展。请诊断真正出错的那一层。</p>"
+        }
+      ],
+      "main_html": "pages/docs/plugin/main.html"
+    },
+    "/docs/tui/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/tui/index.html": "89b99d0f857d1ac266a4dafa3a1bfd4db0d82322785314ef49ca01c39b4e24b0"
+      },
+      "metadata": {
+        "title": "OMH 终端界面：会话、任务图控制、中断与恢复",
+        "description": "了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。",
+        "breadcrumb_name": "终端界面",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "Esc 会停止所有 dag-ulw 子任务吗？",
+          "answer_html": "<p>不会。作为停止键时，Esc 只停止父轮次，运行中的子任务仍可继续。请使用该次运行中需要确认的暂停控件。</p>"
+        },
+        {
+          "question": "网关恢复会自动重发丢失的轮次吗？",
+          "answer_html": "<p>不会。恢复可以重新打开会话，但不会自动重发丢失的运行中轮次。明确重试前，请检查历史和已产生的影响。</p>"
+        }
+      ],
+      "main_html": "pages/docs/tui/main.html"
+    },
+    "/docs/dag-ulw/": {
+      "mode": "partial",
+      "source_files": {
+        "site/docs/dag-ulw/index.html": "a4e3c5f2f2dc4169530e2ee52ef0909f96db4d0b57b489384cd88a24deb2d5f0"
+      },
+      "metadata": {
+        "title": "使用 dag-ulw 进行图工程：依赖、并行子任务与验证",
+        "description": "了解 OMH 如何将目标组织为 dag-ulw 任务图，由 Hermes 运行并行子智能体，通过独立写入范围和交接文件管理协作。包含请求示例、验证修复、适用边界，以及任务图、循环、代码图和记忆图的区别。",
+        "breadcrumb_name": "dag-ulw 图工程",
+        "image_alt": "Oh My Hermes：连接 AI 同事的 ultrawork 智能体",
+        "jsonld_strings": {}
+      },
+      "faq": [
+        {
+          "question": "Hermes Agent 如何通过 dag-ulw 并行运行子智能体？",
+          "answer_html": "<p>Hermes 将任务规划为图，并通过 OMH 的 <code>omh_dag</code> 工具记录。依赖均已处理完毕的节点进入就绪状态，并同时运行；每个节点都是 Hermes 的 <code>delegate_task</code> 子任务，路由到其工作类别对应的模型。可同时运行的节点绝不共享写入范围。</p>"
+        },
+        {
+          "question": "何时不应使用 dag-ulw？",
+          "answer_html": "<p>只有一位负责人、一项检查的小修改无需使用，由 Hermes 直接执行。计划本身尚未确定时，使用 <code>ulw-plan</code>；工作者必须在运行中交流而不能只通过文件交接时，使用 <code>ulw-work</code>。</p>"
+        },
+        {
+          "question": "dag-ulw 会调用 Codex 或 Claude Code 等外部编码 CLI 吗？",
+          "answer_html": "<p>只有你在启动 dag-ulw 的同一请求中明确指定该编码执行者时，才会调用。否则每个节点都由 Hermes 自己的子智能体运行，不会运行外部 CLI。</p>"
+        }
+      ],
+      "main_html": "pages/docs/dag-ulw/main.html"
+    }
+  }
+}

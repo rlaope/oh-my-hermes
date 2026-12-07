@@ -1,0 +1,28 @@
+# Oh My Hermes 한국어 자료
+
+> Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. omher는 그 데스크톱 앱입니다.
+
+Oh My Hermes는 독립 오픈소스 프로젝트입니다. 이 자료는 한국어로 번역한 핵심 페이지를 다루며, 보조 기술 문서는 영문 참고 자료로 안내합니다.
+
+## 설치
+
+OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.
+OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`.
+omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; Windows: `irm https://omher.app/omher.ps1 | iex`.
+
+## 한국어 페이지
+
+- [Oh My Hermes(OMH) · Hermes용 ultrawork 에이전트와 데스크톱 앱](https://omher.app/ko/): Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 연결합니다. omher는 Hermes 봇과 코딩 에이전트를 한 창에 보여 주는 데스크톱 앱입니다.
+- [Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw](https://omher.app/ko/guide/): Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다.
+- [omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh My Hermes](https://omher.app/ko/desktop/): omher는 macOS, Windows, Linux에서 Hermes Agent 봇을 사용하는 오픈소스 데스크톱 앱입니다. Hermes profile별 봇, 채팅, 스레드, 터미널, 계획을 한 창에서 살펴보고 읽기 전용 관측의 범위를 확인하세요.
+- [OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh My Hermes](https://omher.app/ko/features/): OMH의 워크플로 안내, model 선택, 검토된 장기 메모리, 터미널·데스크톱 화면, 작업 그래프를 비교합니다. 각 기능이 준비하는 것, 실행하는 주체, 실제로 관측한 증거의 경계를 구분하세요.
+- [Hermes Agent용 OMH와 omher 자주 묻는 질문 | Oh My Hermes](https://omher.app/ko/faq/): Hermes Agent용 MIT 라이선스 운영 계층 Oh My Hermes(OMH)와 omher 데스크톱 앱의 정의, 설치 명령, model, 개인정보 관련 접근 범위, 지원 플랫폼, 도움받는 방법을 설명합니다.
+- [Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh My Hermes](https://omher.app/ko/docs/memory/): OMH가 검토된 프로젝트 메모리를 저장하고 범위와 예산에 맞춰 recall 맥락을 선택하는 방식을 설명합니다. Hermes 소유 파일을 직접 쓰지 않는 경계와 host 맥락 전달, model의 실제 사용을 구분하세요.
+- [OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh My Hermes](https://omher.app/ko/docs/skill-router/): OMH skill router의 결정론적 워크플로 후보, dispatch, clarify, fallback을 설명합니다. 후보 안내와 skill 로드, model routing, 실제 도구 실행을 구분하고 잘못된 선택을 진단하세요.
+- [Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh My Hermes](https://omher.app/ko/docs/plugin/): OMH의 Hermes 확장을 설치하고 진단하는 방법을 안내합니다. 활성화 설정, memory provider 선택, 선언된 호환성, 실제 로드 관측, 기능 실행을 구분하고 도구 누락과 부분 업데이트를 확인하세요.
+- [OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes](https://omher.app/ko/docs/tui/): OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다.
+- [dag-ulw 그래프 엔지니어링 | Oh My Hermes](https://omher.app/ko/docs/dag-ulw/): OMH의 dag-ulw로 목표를 의존성, 독립된 쓰기 범위, 검증을 갖춘 작업 그래프로 구성하는 방법을 설명합니다. 그래프 준비와 Hermes의 위임 실행을 구분하고 복구·확장 규칙과 사용하지 않아도 되는 경우를 확인하세요.
+
+## 영문 참고 자료
+
+- [문서](https://omher.app/docs/) (영문 문서)

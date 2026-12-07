@@ -1,0 +1,28 @@
+# Oh My Hermes 简体中文资料
+
+> Oh My Hermes（OMH）是面向 Hermes Agent 的独立开源插件与工作层，提供工作流技能、模型路由、长期项目记忆和执行证据管理；omher 是其面向 Hermes 机器人的桌面应用。
+
+OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。
+
+## 安装
+
+OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.
+OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`.
+omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; Windows: `irm https://omher.app/omher.ps1 | iex`.
+
+## 简体中文页面
+
+- [Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用](https://omher.app/zh/): Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。
+- [Oh My Hermes 入门指南：安装、模型路由与工作流](https://omher.app/zh/guide/): 从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。
+- [omher：面向 Hermes Agent 机器人的开源桌面应用](https://omher.app/zh/desktop/): 了解 omher 如何在一个桌面窗口中展示 Hermes 机器人、主聊天、任务线程和终端会话，并只读查看其他平台的活动。包含 macOS、Windows、Linux 安装入口、相关指南与应用职责边界说明。
+- [OMH 功能概览：工作流、长期项目记忆、模型与前端](https://omher.app/zh/features/): 比较 OMH 的技能路由、模型路由、长期项目记忆、终端界面、omher 桌面应用与 dag-ulw 图工程，按当前问题找到对应指南，并明确区分上下文准备、工作流建议、宿主执行及验证证据。
+- [Oh My Hermes 常见问题：OMH、omher、安装与模型](https://omher.app/zh/faq/): 根据项目公开文档，解答 OMH 与 Hermes Agent 的关系、omher 桌面应用、MIT 许可证、安装命令、模型选择、访问与网络边界、平台限制，以及获取帮助和报告问题的方法。
+- [OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界](https://omher.app/zh/docs/memory/): 了解 OMH 如何保存经过审核的长期项目记忆，在作用域和预算内选择召回记录，并区分上下文选择、宿主送达和模型实际使用。说明 JSON 存储、搜索索引、时间关系图，以及原生记忆只读检查的限制。
+- [OMH 技能路由器：工作流选择、澄清与回退](https://omher.app/zh/docs/skill-router/): 了解 OMH 技能路由器的确定性候选匹配、分派、澄清和回退流程，区分候选建议、技能加载与实际执行，并排查已安装却无法加载的情况。工作流选择不等于模型选择，回归结果也不保证所有请求都准确。
+- [OMH 插件：安装、启用与 Hermes 兼容性检查](https://omher.app/zh/docs/plugin/): 了解 OMH 插件如何通过 Hermes 扩展接口注册钩子、工具和记忆提供器，区分插件启用与提供器选用、兼容性声明与实际执行。包含安装检查、工具缺失排查、部分更新及卸载范围的操作说明。
+- [OMH 终端界面：会话、任务图控制、中断与恢复](https://omher.app/zh/docs/tui/): 了解如何通过 OMH 终端界面打开和恢复 Hermes 会话、查看任务图并使用定向控制。明确 Esc 只中断父轮次、子任务仍可继续，以及运行暂停、网关恢复、丢失轮次重试和平台行为的限制。
+- [使用 dag-ulw 进行图工程：依赖、并行子任务与验证](https://omher.app/zh/docs/dag-ulw/): 了解 OMH 如何将目标组织为 dag-ulw 任务图，由 Hermes 运行并行子智能体，通过独立写入范围和交接文件管理协作。包含请求示例、验证修复、适用边界，以及任务图、循环、代码图和记忆图的区别。
+
+## 英文参考资料
+
+- [文档](https://omher.app/docs/) (英文参考文档)

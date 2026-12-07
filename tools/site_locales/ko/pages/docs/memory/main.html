@@ -1,0 +1,34 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="가이드 목차"><a href="/docs/memory/#start">개요</a>
+<a href="/docs/memory/#capture">무엇을 기억할까요?</a>
+<a href="/docs/memory/#selection">기록에서 host 맥락까지</a>
+<a href="/docs/memory/#storage">JSON, 검색, Drawer와 시간</a>
+<a href="/docs/memory/#diagnosis">기억한 규칙이 지켜지지 않을 때</a>
+<a href="/docs/memory/#native">Hermes 소유 메모리: 읽기는 쓰기가 아닙니다</a>
+<a href="/docs/memory/#faq">자주 묻는 질문</a>
+<a href="/docs/memory/#sources">구현 소스</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>Hermes Agent용 OMH 장기 프로젝트 메모리</h1><p>OMH 장기 프로젝트 메모리는 검토되고 범위가 지정된 기록을 저장합니다. Hermes 소유 메모리 파일을 직접 다시 쓰지 않고, 예산 안에서 Hermes용 recall 맥락을 준비합니다. 대화 전체를 되풀이하는 대신 프로젝트 결정을 세션 간에 유지할 때 사용하세요. recall은 맥락을 준비할 뿐, model이 이를 따랐다는 증거가 아닙니다. <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">프로젝트 메모리 계약</a>에서 저장소와 경계를 설명합니다.</p></header>
+<section class="docs-section" id="capture"><h2>무엇을 기억할까요?</h2>
+<p>Hermes에 범위가 명확하고 검토 가능한 사실을 자연어로 요청하세요. 예를 들어 “이 저장소에서는 생성된 API 클라이언트를 스키마에서 다시 빌드해야 한다고 기억해 주세요. 생성 파일은 직접 수정하지 마세요.”라고 요청할 수 있습니다. 이는 구체적인 이유와 범위가 있는 프로젝트 지침이지, 다음 turn에 파일을 수정해도 된다는 허가가 아닙니다.</p>
+<p>또 다른 유용한 요청은 “마이그레이션 프로젝트의 이 결정을 보관해 주세요. 서비스별 독립 롤백이 필요해서 공유 쓰기 큐를 채택하지 않았습니다. 이 요구가 바뀌면 다시 검토해 주세요.”입니다. “항상 별도 큐를 쓰세요”보다 거절한 대안과 그 조건을 함께 남기는 편이 유용합니다. 비밀번호, 일시적인 터미널 출력, 대화의 모든 문장은 저장하지 마세요.</p>
+<p>수집과 검토는 별도 단계입니다. 승인된 맥락으로 취급하기 전에 생성된 기록과 검토 상태를 확인하세요. 기억해 달라는 요청만으로 기록의 수용, 검토, 이후 turn에서의 선택이 입증되지는 않습니다.</p>
+</section><section class="docs-section" id="selection"><h2>기록에서 host 맥락까지</h2>
+<ol><li><strong>기록과 검토.</strong> OMH는 범위가 정해진 사실과 선택 자격을 결정하는 검토 내용을 저장합니다.</li><li><strong>범위 확인.</strong> 선택 시 현재 프로젝트, 명시적인 user-global 또는 user 범위, 스레드·대화 범위를 고려합니다. 기록의 저장 디렉터리만으로 전역 가시성이 부여되지는 않습니다.</li><li><strong>예산 안에서 선택.</strong> 공통 selector는 선택 자격, principal과 사용 화면 검사, 질의 관련성, 기록 수와 문자 수 예산을 적용합니다. 우선순위가 낮은 기록은 <code>over_budget</code>으로 제외될 수 있습니다.</li><li><strong>Hermes에 맥락 반환.</strong> provider가 선택된 자료를 host용으로 구성합니다. pack을 준비하거나 반환했다는 것은 model 전달이나 model 사용을 관측했다는 뜻이 아닙니다.</li></ol>
+<p>user 범위 기록에는 인증된 principal 맥락이 필요합니다. 공유 대화에는 더 엄격한 수용·recall 규칙이 적용됩니다. profile 이름은 사람의 신원을 입증하지 않습니다. 이 provider 밖에서 Hermes가 이미 주입한 native 맥락은 OMH가 분리할 수 없습니다. 모든 대화가 아니라 한 저장소에만 적용되는 선호라면 프로젝트 범위 기록으로 요청하세요.</p>
+</section><section class="docs-section" id="storage"><h2>JSON, 검색, Drawer와 시간</h2>
+<p>기록과 검토의 정본은 <code>.omh/memory/</code> 아래의 JSON이며, 계속 기준 자료로 유지됩니다. 폐기 후 재생성할 수 있는 SQLite 검색 인덱스는 검색을 빠르게 할 뿐, 별도의 권위 있는 메모리 저장소가 아닙니다. 간결한 “Closet” 요약은 선택 사항인 원문 “Drawer”와 구분됩니다. Drawer는 부모 기록이 검사를 통과한 뒤에만 필요할 때 읽습니다.</p>
+<p>재생성 가능한 이중 시간 entity graph는 범위별로 분리된 entity와 시간 정보가 있는 관계를 담습니다. 과거 시점의 <code>as_of</code> 질의도 포함합니다. 이는 <a href="/docs/dag-ulw/">dag-ulw</a>의 작업 의존성 그래프가 아닙니다. 인덱스 검색 결과나 그래프의 이웃 노드도 범위와 검토를 우회하지 못합니다.</p>
+</section><section class="docs-section" id="diagnosis"><h2>기억한 규칙이 지켜지지 않을 때</h2>
+<p>순서대로 진단하세요. 기록이 저장되었나요? 승인되었고 최신 상태인가요? 범위와 principal이 이 화면에 맞나요? 선택되었나요? 구성된 맥락의 예산에 들어갔나요? host가 받았나요? model이 실제로 사용했나요? recall 표시는 이 전체 과정 중 일부만 알려 줍니다. 대화에 이미 제공한 기록은 전문의 반복 주입을 생략할 수도 있습니다.</p>
+<p>“메모리가 고장 났다”고 단정하지 말고 Hermes에 관련 기록과 recall 제외 사유를 확인해 달라고 요청하세요. 예산을 늘리기 전에 오래된 범위나 검토 결정을 바로잡으세요. 맥락이 전달됐는데 답변이 무시했다면, 저장 문제와 별개로 지침 충돌과 model 동작을 조사하세요. 맥락 누락이 아니라 잘못된 워크플로가 원인이라면 <a href="/docs/skill-router/">skill router 가이드</a>를 확인하세요.</p>
+</section><section class="docs-section" id="native"><h2>Hermes 소유 메모리: 읽기는 쓰기가 아닙니다</h2>
+<p>OMH는 Hermes 소유의 <code>MEMORY.md</code>나 <code>USER.md</code>를 직접 다시 쓰지 않습니다. 자문용 구현은 해당 파일의 읽기 전용 스냅샷을 읽어 항목과 용량을 확인할 수 있습니다. 이는 파일을 수정하는 것과도, 불투명한 host 내부 상태에 접근한다고 주장하는 것과도 다릅니다. Hermes 자체 파일의 편집은 계속 Hermes native 메모리 도구가 담당합니다.</p>
+</section><section class="docs-section" id="faq"><h2>자주 묻는 질문</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>구현 소스</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">저장소, 범위, 아키텍처</a> <code>docs/MEMORY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_provider.py">provider 선택과 자문용 native 스냅샷</a> <code>src/plugin_bundle/omh/memory_provider.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_recall_selector.py">선택 자격, 순위, 예산에 따른 제외</a> <code>src/plugin_bundle/omh/memory_recall_selector.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/hermes_memory.py">Hermes 메모리 읽기 전용 검사</a> <code>src/plugin_bundle/omh/hermes_memory.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY-PREFETCH.md">준비된 맥락과 수신 확인의 한계</a> <code>docs/MEMORY-PREFETCH.md</code></li></ul><p class="feature-guide__maintenance">유지 안내: 직접 작성한 이 가이드는 링크된 구현 스냅샷을 기준으로 합니다. 동작이 바뀌면 원문 계약을 다시 확인하고, 화면의 답변과 구조화 데이터를 일치시켜 주세요. 예시는 지원되는 경로를 설명하며, 사용자 컴퓨터에서 실행을 관측했다는 뜻이 아닙니다.</p>
+</section>
+      </article>
+    </main>

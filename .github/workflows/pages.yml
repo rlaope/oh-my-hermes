@@ -16,6 +16,8 @@ on:
       - "src/catalogs/model_chain_table.py"
       - "tools/stamp_site_counts.py"
       - "tools/render_site_geo.py"
+      - "tools/render_site_locales.py"
+      - "tools/site_locales/**"
       - "README.md"
       - "docs/**"
   workflow_dispatch:
@@ -84,8 +86,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python tools/stamp_site_counts.py _site
+      - name: Render all reviewed static locale bodies (missing catalogs fail closed)
+        run: python tools/render_site_locales.py --build _site
       - name: Add llms.txt, sitemap lastmod and breadcrumbs for search and answer engines
         run: python tools/render_site_geo.py --build _site
+      - name: Verify final static locale and search invariants
+        run: python tools/render_site_locales.py --verify-build _site
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:

@@ -21,19 +21,22 @@ export function ProvidersPage() {
   const name = s.selectedBot ?? s.bots[0]?.name ?? null;
   const opts = name ? s.models[name] : undefined;
   const bot = s.bots.find((b) => b.name === name);
+  const offline = bot?.status === "offline";
   // on a server (rule 47) Hermes' sign-in runs there: no Add key here (it would run this computer's `hermes`)
   const remote = useServerMode().mode === "remote";
   // explicit open/closed per slug; unset = open only for the provider in use
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [key, setKey] = useState<{ provider: string; state: "opened" | "manual" | "error"; error?: string } | null>(null);
+  const [key, setKey] = useState<{ provider: string; bot?: string; state: "opened" | "manual" | "error"; error?: string } | null>(null);
   useEffect(() => {
-    if (name && !opts && bot?.status !== "offline") void s.loadModels(name);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setKey(null);
   }, [name]);
-  // After a terminal was opened, read the providers again whenever omher comes back to the front.
-  const opened = key?.state === "opened";
   useEffect(() => {
-    if (!opened || !name) return;
+    if (name && !offline) void s.loadModels(name);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, offline]);
+  // Read the providers again whenever omher comes back to the front so TUI /model or terminal auth changes sync at once.
+  useEffect(() => {
+    if (!name || offline) return;
     const again = () => {
       if (document.visibilityState === "visible") void s.loadModels(name);
     };
@@ -44,18 +47,22 @@ export function ProvidersPage() {
       document.removeEventListener("visibilitychange", again);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened, name]);
-  const addKey = useCallback((provider: string) => {
-    const host = authHost();
-    if (!host) {
-      setKey({ provider, state: "manual" });
-      return;
-    }
-    host.open(provider).then(
-      () => setKey({ provider, state: "opened" }),
-      (e: unknown) => setKey({ provider, state: "error", error: e instanceof Error ? e.message : String(e) }),
-    );
-  }, []);
+  }, [name, offline]);
+  const addKey = useCallback(
+    (provider: string) => {
+      const botName = name ?? undefined;
+      const host = authHost();
+      if (!host) {
+        setKey({ provider, bot: botName, state: "manual" });
+        return;
+      }
+      host.open(provider, botName).then(
+        () => setKey({ provider, bot: botName, state: "opened" }),
+        (e: unknown) => setKey({ provider, bot: botName, state: "error", error: e instanceof Error ? e.message : String(e) }),
+      );
+    },
+    [name],
+  );
   return (
     <div className="st-page">
       <div className="st-gh st-gh0">{t("set.providers")}</div>
@@ -75,6 +82,7 @@ export function ProvidersPage() {
               key={p.slug}
               p={p}
               opts={opts}
+              bot={name ?? undefined}
               open={open[p.slug] ?? p.slug === opts.current.provider}
               onToggle={(v) => setOpen((o) => ({ ...o, [p.slug]: v }))}
               onAddKey={remote ? undefined : addKey}
@@ -86,10 +94,10 @@ export function ProvidersPage() {
       {key && (
         <p className="st-note pv-keynote" data-testid="providers-key-note" role="status">
           {key.state === "opened"
-            ? tx("pv.opened", { cmd: <code>{authCommand(key.provider)}</code> })
+            ? tx("pv.opened", { cmd: <code>{authCommand(key.provider, key.bot)}</code> })
             : key.state === "manual"
-              ? tx("pv.manual", { cmd: <code>{authCommand(key.provider)}</code> })
-              : tx("pv.openFailed", { error: key.error ?? "", cmd: <code>{authCommand(key.provider)}</code> })}
+              ? tx("pv.manual", { cmd: <code>{authCommand(key.provider, key.bot)}</code> })
+              : tx("pv.openFailed", { error: key.error ?? "", cmd: <code>{authCommand(key.provider, key.bot)}</code> })}
         </p>
       )}
     </div>
@@ -160,12 +168,14 @@ function SetupLine() {
 function ProviderItem({
   p,
   opts,
+  bot,
   open,
   onToggle,
   onAddKey,
 }: {
   p: ModelProvider;
   opts: ModelOptions;
+  bot?: string;
   open: boolean;
   onToggle: (open: boolean) => void;
   /** Absent on a server: no Add key on a provider row. */
@@ -204,7 +214,7 @@ function ProviderItem({
             type="button"
             className="pv-key"
             aria-label={t("pv.addApiKey", { name: p.name })}
-            title={authCommand(p.slug)}
+            title={authCommand(p.slug, bot)}
             onClick={() => onAddKey(p.slug)}
             data-testid={`provider-key-${p.slug}`}
           >

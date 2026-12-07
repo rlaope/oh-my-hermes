@@ -1,0 +1,32 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="ガイドのセクション"><a href="/features/#start">概要</a>
+<a href="/features/#compare">どのレイヤーが疑問に答えますか？</a>
+<a href="/features/#questions">いま困っていることから始める</a>
+<a href="/features/#evidence">適切な境界で結果を判断する</a>
+<a href="/features/#sources">実装ソース</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH の機能：ワークフロー・メモリ・モデル・フロントエンド</h1><p>OMH の各機能は、レビュー済みコンテキスト、ワークフローの指針、実行の証拠を Hermes の周囲につなぎ、ターミナルとデスクトップから利用できるようにします。たとえば、移行方針の保存、レビューワークフローの選択、並列実行の停止には、それぞれ異なる機能が必要です。このハブでは、画面上のすべての操作を実行エンジンと見なさず、判断を分けて整理します。最初の正式な参照先は<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">インストールと責任範囲の契約（英語）</a>です。</p></header>
+<section class="docs-section" id="compare"><h2>どのレイヤーが疑問に答えますか？</h2>
+<div class="feature-guide__table" role="region" aria-label="機能の責任範囲の比較" tabindex="0"><table><thead><tr><th>判断すること</th><th>OMH が準備・表示するもの</th><th>実行と観測の境界</th></tr></thead><tbody>
+<tr><th><a href="/docs/skill-router/">ワークフローを選ぶ</a></th><td>決定的に得られる候補、dispatch の指針、または確認質問です。</td><td>スキルを読み込むのは Hermes です。候補ラベルはツールの結果ではありません。</td></tr>
+<tr><th><a href="/docs/model-routing/">モデルを選ぶ</a></th><td>カテゴリ別のチェーンと推論 effort のメタデータです。</td><td>モデル呼び出しはホストが行います。推薦は、呼び出しを観測した証拠ではありません。</td></tr>
+<tr><th><a href="/docs/memory/">レビュー済みの知識を残す</a></th><td>スコープ付きの記録と予算内の想起コンテキストです。</td><td>ホストへの配信とモデルによる利用は、選択とは別に扱います。</td></tr>
+<tr><th><a href="/docs/tui/">ターミナルのフロントエンドを使う</a></th><td>セッション、実行ツリー、明示的な制御リクエストです。</td><td>モデル呼び出し・ツール実行・承認は Hermes が管理します。Esc はすべての子を取り消す操作ではありません。</td></tr>
+<tr><th><a href="/desktop/">デスクトップアプリを使う</a></th><td>omher がボット・スレッド・作業を GUI に表示します。</td><td>表示された進捗だけでなく、ホストの実際のイベントと結果を確認してください。</td></tr>
+<tr><th><a href="/docs/dag-ulw/">タスクグラフを組む</a></th><td>依存関係、書き込み範囲、実行可能なノード、記録された成果です。</td><td>親が Hermes の子に作業を委譲します。グラフ単独では何も実行しません。</td></tr>
+</tbody></table></div>
+<p>これらのレイヤーは一つの目標に向けて連携できますが、互いに代替できるものではありません。ワークフローはエージェントに作業の進め方を伝え、モデルチェーンはカテゴリで指定すべきモデルを示します。別のフロントエンドを選んでも、事実を想起しても、実行権限が追加されるわけではありません。</p>
+</section><section class="docs-section" id="questions"><h2>いま困っていることから始める</h2>
+<p><strong>「依頼が誤ったワークフローに振り分けられたのはなぜですか？」</strong> <a href="/docs/skill-router/">スキルルーティング</a>を読み、実際のスキル読み込みを確認します。利用できる手順を眺めたいだけなら、代わりに<a href="/docs/skills/">スキルカタログ</a>を使います。カタログ項目は存在するものを示しますが、ある依頼が一致した理由は示しません。</p>
+<p><strong>「プロジェクトのルールを忘れたのはなぜですか？」</strong> <a href="/docs/memory/#diagnosis">想起の診断手順</a>に従い、保存とレビューから、選択、ホストのコンテキスト、利用までを追います。モデルチェーンを変えても、スコープが誤った記録は修正できません。</p>
+<p><strong>「編集を競合させず、複数の部分を作りたいです。」</strong> 依存関係、独立した書き込み範囲、検証には<a href="/docs/dag-ulw/">dag-ulw によるグラフエンジニアリング</a>を使います。並列ノードではなく反復サイクルが必要な継続的目標については、<a href="/docs/loop/">ループガイド</a>を参照してください。</p>
+<p><strong>「同じ作業を別のウィンドウで使いたいです。」</strong> ターミナルセッションには<a href="/docs/tui/">ターミナル UI</a>、デスクトップアプリには<a href="/desktop/download/">omher</a> を選びます。導入後にツールが見つからない問題は、新しいタスクグラフではなく<a href="/docs/plugin/">プラグインの診断</a>で扱います。</p>
+</section><section class="docs-section" id="evidence"><h2>適切な境界で結果を判断する</h2>
+<p>移行の依頼で、レビュー済みのロールバック判断を想起し、計画ワークフローを選び、グラフにまとめたとします。想起した記録はコンテキスト、選んだワークフローは指針、グラフは計画と状態の記録です。実際に何が行われたかを確定できるのは、その後のホスト呼び出しと、各基準に対応する検証だけです。</p>
+<p>準備から実行を推測したり、成功に見える表示から完了を推測したりしないでください。うまくいかなかった判断に対応する代表的なガイドを読み、そのスコープを保って該当する証拠を確認します。これは既存機能の比較であり、全プラットフォームでの動作の約束や、新しいランタイム機能の提供ではありません。</p>
+</section><section class="docs-section" id="sources"><h2>実装ソース</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">インストールとフロントエンドの責任範囲（英語）</a> <code>docs/INSTALLATION.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/routing/candidate_handoff.py">候補に関する証拠の境界（英語）</a> <code>src/routing/candidate_handoff.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">グラフの準備と Hermes による実行の違い（英語）</a> <code>src/plugin_bundle/omh/tools/dag_tool.py</code></li></ul><p class="feature-guide__maintenance">保守について：この手作業で作成したガイドは、リンク先の実装スナップショットに基づいています。動作が変わった場合はソース側の契約を再確認し、画面上の回答と構造化データの内容を一致させてください。例はサポートされる手順を示すもので、お使いのマシンでの実行を観測したものではありません。</p>
+</section>
+      </article>
+    </main>

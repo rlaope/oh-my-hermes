@@ -1,0 +1,80 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="dag-ulw 章节">
+        <a href="#start">概览</a>
+        <a href="#run">一次运行的流程</a>
+        <a href="#example">请求示例</a>
+        <a href="#rules">每次运行遵守的规则</a>
+        <a href="#not-for">何时不应使用</a>
+        <a href="#faq">常见问题</a>
+        <a href="#graph-types">图的类型与使用界面</a>
+        <a href="#related">相关指南</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">dag-ulw</p>
+          <h1>使用 dag-ulw 进行图工程</h1>
+          <p>在 Oh My Hermes（OMH）中，图工程是指将目标组织为带有依赖关系、独立写入范围和验证步骤的 <code>dag-ulw</code> 任务图，由 Hermes 执行委派任务。它适合包含 API、UI 和文档的多部分修改；只有一位负责人处理的小修改则无须使用。输入 <code>/dag-ulw</code>，或说出“dag ulw”并附上目标，即可开始，无须先经过计划审批。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/tools/dag_tool.py">权威工具契约</a>区分了任务图准备与子任务的实际执行。</p>
+        </header>
+
+        <section class="docs-section" id="run">
+          <h2>一次运行的流程</h2>
+          <ol class="dag-ulw-steps">
+            <li><strong>目标与标准。</strong>Hermes 用一句话写明目标，并将请求中每项可单独检查的预期结果记录为验收标准。如果对话中已有你接受的计划（来自 <code>omh-plan</code>、<code>ulw-plan</code> 或 <code>omh-refactor-plan</code>），就直接据此构建任务图，不再重新规划。</li>
+            <li><strong>定义任务图。</strong>Hermes 调用 OMH 的 <code>omh_dag</code> 工具，提交所有节点的 id、标签、工作类别、提示词、依赖、写入范围和角色（build、baseline、verify 或 review）。任何任务运行前，OMH 都会验证并绘制任务图。<code>omh_dag</code> 工具不会生成或执行子任务；父智能体负责调用 Hermes 的 <code>delegate_task</code>。</li>
+            <li><strong>并行运行就绪节点。</strong>每个节点作为 Hermes 的 <code>delegate_task</code> 子任务运行，并路由到其类别对应的模型和推理强度。在 OMH 终端界面中，<code>/dag-ulw</code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。</li>
+            <li><strong>根据交接文件确认结果。</strong>每个子任务写出交接文件。Hermes 读取后，才将节点标记为已接受、失败或受阻。节点间通过这些文件传递数据，而不是依赖父智能体的记忆。</li>
+            <li><strong>验证、修复与扩展。</strong>依赖所有产出节点的 <code>verify</code> 节点会实际运行命令，检查目标标准。失败节点会获得修复节点（每个节点最多两轮）；如果所有节点都通过，但目标检查仍发现遗漏，则扩展本次运行（每次运行最多两轮）。</li>
+            <li><strong>报告。</strong>最终报告说明通过了什么、还有哪些未完成，并附上实际观察到的运行摘要。</li>
+          </ol>
+        </section>
+
+        <section class="docs-section" id="example">
+          <h2>请求示例</h2>
+          <div class="command" role="region" aria-label="dag-ulw 请求示例" tabindex="0"><code>dag ulw: add the export API, its UI button and the docs page, then verify with the full test suite</code></div>
+          <p>Hermes 定义四个节点：<code>api</code>，依赖它的 <code>ui</code> 和 <code>docs</code>，以及依赖前三者的验证节点。它先运行 <code>api</code>，再同时运行 <code>ui</code> 和 <code>docs</code>，随后执行验证节点，并附上运行摘要进行报告。三个产出节点、产出间的一项先后约束和共享验证步骤，正是任务图适合组织的结构。</p>
+        </section>
+
+        <section class="docs-section" id="rules">
+          <h2>每次运行遵守的规则</h2>
+          <ul class="dag-ulw-rules">
+            <li>可以同时运行的两个节点绝不共享写入范围；共享文件必须有依赖边约束，或指定唯一负责人。</li>
+            <li>节点自己的报告只是一项声明；只有 Hermes 读取交接文件后，结果才会被接受。</li>
+            <li>验证角色始终与构建角色分开。在符合条件、明确选择启用的 <code>fast</code> 路径中，父智能体可以亲自执行验证节点，而不另派子任务。</li>
+            <li>只有验证节点确认每项标准都满足，才会报告目标达成。</li>
+            <li>Hermes 只会就范围、支出或不可逆步骤向你提问；问题未获回答时，相应部分不会启动。</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="not-for">
+          <h2>何时不应使用 dag-ulw</h2>
+          <ul class="dag-ulw-rules">
+            <li>只有一位负责人、一项检查的小修改：由 Hermes 直接执行。</li>
+            <li>计划本身尚未确定：先使用 <code>ulw-plan</code> 形成经过审查的决策。</li>
+            <li>工作者必须在运行中相互交流，而不能只通过文件交接：使用 <code>ulw-work</code>。</li>
+          </ul>
+        </section>
+
+        <section class="docs-section" id="faq">
+          <h2>常见问题</h2>
+          <div class="dag-ulw-faq">
+            <!-- locale:faq -->
+          </div>
+        </section>
+
+<section class="docs-section" id="graph-types"><h2>任务图、循环与其他图</h2>
+<p>任务图按依赖关系安排工作。<a href="/docs/loop/">循环</a>会重复目标周期，直到满足验收标准和停止条件；它不等于并行分派。OMH codegraph 是静态 Python 源码／导入分析及测试选择建议，并不执行选中的测试。<a href="/docs/memory/#storage">记忆图</a>表示有作用域的实体和时间关系，而非工作者依赖。</p>
+<p>在 <a href="/docs/tui/">OMH 终端界面</a>中查看会话和定向暂停控件，或阅读<a href="/desktop/subagents/">桌面子智能体指南</a>，了解图形界面中的观察方式。看见一张图，不能证明子任务已经运行或目标已经通过验证。</p>
+<p>实现来源：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依赖计算</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">任务图验证与快速验证</a>和 <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph 的限制</a>。维护说明：任务图行为变化时，请重新核对这些契约；本页是图工程和 dag-ulw 的唯一权威指南。</p>
+</section>
+        <section class="docs-section" id="related">
+          <h2>相关指南</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/docs/model-routing/"><span>模型路由</span><h3>每个节点的模型</h3><p>各工作类别如何指定模型链和推理强度。</p></a>
+            <a class="reference-link" href="/docs/intent-to-plan/"><span>从意图到计划</span><h3>先有计划，再建任务图</h3><p>澄清并接受计划，让 dag-ulw 将其转为节点。</p></a>
+            <a class="reference-link" href="/use-cases/coding/"><span>使用场景</span><h3>使用 Hermes Agent 编码</h3><p>编码技能、请求示例和交接指南。</p></a>
+            <a class="reference-link" href="/docs/skills/"><span>技能指南</span><h3>全部 OMH 技能</h3><p>按工作分支分组，查看节点可加载的技能。</p></a>
+          </div>
+        </section>
+      </article>
+    </main>

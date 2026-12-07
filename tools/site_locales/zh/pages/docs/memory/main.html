@@ -1,0 +1,34 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/docs/memory/#start">概览</a>
+<a href="/docs/memory/#capture">值得记住的内容</a>
+<a href="/docs/memory/#selection">从记录到宿主上下文</a>
+<a href="/docs/memory/#storage">JSON、搜索、抽屉与时间</a>
+<a href="/docs/memory/#diagnosis">记住的规则未被遵守时</a>
+<a href="/docs/memory/#native">Hermes 原生记忆：读取不等于写入</a>
+<a href="/docs/memory/#faq">常见问题</a>
+<a href="/docs/memory/#sources">实现来源</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>面向 Hermes Agent 的 OMH 长期项目记忆</h1><p>OMH 长期项目记忆保存经过审核、有明确作用域的记录，为 Hermes 准备预算内的召回上下文，而不直接改写归 Hermes 所有的记忆文件。它适合跨会话保留项目决策，无须重放整段聊天。召回只是准备上下文，并不能证明模型遵循了其中的内容。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">项目记忆契约</a>说明了存储方式及其边界。</p></header>
+<section class="docs-section" id="capture"><h2>值得记住的内容</h2>
+<p>用自然语言请 Hermes 记住一条范围明确、可供审核的事实。例如：“请为这个仓库记住：生成的 API 客户端必须从 schema 重新构建，不要编辑生成文件。”这是有具体理由和作用域的项目指导，并不授权它在下一轮修改文件。</p>
+<p>另一个有用的请求是：“请为迁移项目保留这项决策：我们否决了共享写入队列，因为各服务需要独立回滚。如果这项要求变化，请重新评估。”保留被否决的方案及其适用条件，比“永远使用独立队列”更有价值。不要保存密码、临时终端输出或对话中的每一句话。</p>
+<p>记录与审核是不同步骤。将记录视为已批准的上下文之前，请检查生成的记录及其审核状态。提出记忆请求，并不能证明该内容已被接纳、审核，或在后续轮次中被选中。</p>
+</section><section class="docs-section" id="selection"><h2>从记录到宿主上下文</h2>
+<ol><li><strong>记录与审核。</strong>OMH 保存范围明确的事实，以及决定它是否有资格参与召回的审核信息。</li><li><strong>确定作用域。</strong>选择时会考虑当前项目、明确的用户全局或用户作用域，以及线程／对话作用域。记录所在的存储目录本身并不赋予全局可见性。</li><li><strong>在预算内选择。</strong>共享选择器会检查资格、身份主体和使用界面，评估查询相关性，并应用记录数量与字符预算。优先级较低的记录可能以 <code>over_budget</code> 为由被排除。</li><li><strong>向 Hermes 返回上下文。</strong>提供器将选中的材料组织成宿主可用的上下文。准备或返回一个上下文包，并不等于已观察到它被送达模型，也不等于已观察到模型使用它。</li></ol>
+<p>用户作用域的记录需要经过身份验证的主体上下文。共享对话有更严格的接纳与召回规则；配置档案标签不能证明个人身份。对于 Hermes 已在此提供器之外注入的原生上下文，OMH 无法进行隔离。若偏好只适用于某个仓库，而非每次对话，请明确要求使用项目作用域。</p>
+</section><section class="docs-section" id="storage"><h2>JSON、搜索、抽屉与时间</h2>
+<p>权威记录和审核信息以 JSON 保存在 <code>.omh/memory/</code> 下，始终是事实依据。可随时重建的 SQLite 搜索索引用于加速检索，并不是第二套权威记忆存储。精简的“Closet（储物柜）”摘要与可选的逐字“Drawer（抽屉）”不同；只有父记录通过检查后，才会按需读取后者。</p>
+<p>可重建的双时态实体图保存按作用域隔离的实体及时间关系，支持历史 <code>as_of</code> 查询。它不是 <a href="/docs/dag-ulw/">dag-ulw</a> 使用的任务依赖图。索引命中或相邻图节点都不能绕过作用域或审核检查。</p>
+</section><section class="docs-section" id="diagnosis"><h2>记住的规则未被遵守时</h2>
+<p>按顺序排查：记录是否已存储；是否已批准且仍有效；作用域和身份主体是否匹配当前界面；是否被选中；是否符合渲染预算；宿主是否收到；模型是否真正使用？单个召回指示无法回答这整条链上的所有问题。已在当前对话中提供过的记录，也可能不会再次完整注入。</p>
+<p>请 Hermes 检查相关记录及召回排除原因，不要直接假定“记忆坏了”。先修正过期的作用域或审核决定，再考虑增加预算。如果上下文已经送达，但回答忽略了它，应将指令冲突和模型行为与存储问题分开调查。如果结果来自错误的工作流，而非缺失上下文，请参阅<a href="/docs/skill-router/">技能路由器指南</a>。</p>
+</section><section class="docs-section" id="native"><h2>Hermes 原生记忆：读取不等于写入</h2>
+<p>OMH 不会直接改写归 Hermes 所有的 <code>MEMORY.md</code> 或 <code>USER.md</code>。其辅助检查实现可以读取这些文件的只读快照，检查条目和容量。这既不等于修改文件，也不意味着可以访问不透明的宿主内部状态。Hermes 仍通过自己的原生记忆工具编辑这些文件。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">存储、作用域与架构</a> <code>docs/MEMORY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_provider.py">提供器选择与原生记忆只读快照辅助检查</a> <code>src/plugin_bundle/omh/memory_provider.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_recall_selector.py">资格、排序与预算裁剪</a> <code>src/plugin_bundle/omh/memory_recall_selector.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/hermes_memory.py">Hermes 记忆的只读检查</a> <code>src/plugin_bundle/omh/hermes_memory.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY-PREFETCH.md">准备好的上下文与回执的局限</a> <code>docs/MEMORY-PREFETCH.md</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>

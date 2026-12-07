@@ -1,0 +1,23 @@
+/* Loaded only after every locale catalog validates. Plain links work without JS. */
+[data-lang-switch]{display:none!important}
+.locale-picker{position:relative;display:inline-block;font:inherit;color:inherit;z-index:60}
+.locale-picker button,.locale-picker a{font:inherit;color:inherit;text-decoration:none;white-space:nowrap}
+.locale-picker button{cursor:pointer;padding:8px 12px;border:1px solid currentColor;border-radius:8px;background:transparent}
+.locale-picker ul{display:flex;gap:12px;flex-wrap:wrap;list-style:none;margin:0;padding:8px 12px;background:var(--canvas,#17131f)}
+.locale-picker [hidden]{display:none!important}
+.locale-picker button:not([hidden])+ul{position:absolute;right:0;top:100%;min-width:140px;display:block;border:1px solid currentColor;border-radius:8px}
+.locale-picker a{display:block;padding:6px}
+.locale-picker a[aria-current=page]{text-decoration:underline;text-underline-offset:4px}
+.locale-picker a:focus-visible,.locale-picker button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.locale-fallback{font-size:.8em;opacity:.8}
+.locale-breadcrumb{display:flex;flex-wrap:wrap;align-items:center;gap:.4em;margin:0 0 24px;font-size:.9rem;color:var(--ink-2,inherit)}
+:lang(ko){word-break:keep-all}
+/* Expanded fallback links need flow space, not a fixed, centered header slot. */
+.topbar:has(.locale-picker > button[hidden]){position:relative;height:auto}
+.topbar:has(.locale-picker > button[hidden]) .top__in{height:auto;min-height:68px;flex-wrap:wrap;gap:12px;padding-top:12px;padding-bottom:12px}
+.nav:has(.locale-picker){min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+.locale-picker:has(> button[hidden]){flex:1 0 100%;max-width:100%}
+@media(max-width:760px){
+  .top__in:has(.locale-picker){height:auto;min-height:68px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}
+  .top__in > .nav:has(.locale-picker > button:not([hidden])){margin-inline-start:auto}
+}

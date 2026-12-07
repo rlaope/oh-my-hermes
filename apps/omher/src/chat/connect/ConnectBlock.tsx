@@ -20,7 +20,8 @@ const LABEL: Record<SignIn, "cn.codex" | "cn.nous"> = {
   nous: "cn.nous",
 };
 
-export const signInCommand = (provider: SignIn) => `hermes auth add ${provider}`;
+export const signInCommand = (provider: SignIn, bot?: string) =>
+  bot ? `hermes -p ${bot} auth add ${provider}` : `hermes auth add ${provider}`;
 
 export function ConnectBlock({ bot }: { bot: Bot }) {
   const r = useBotReady(bot.name);
@@ -47,7 +48,7 @@ export function ConnectBlock({ bot }: { bot: Bot }) {
     if (!host) return setProblem({ provider });
     setProblem(null);
     getReady().waitFor(bot.name, provider);
-    host.open(provider).catch((e: unknown) => {
+    host.open(provider, bot.name).catch((e: unknown) => {
       getReady().stop(bot.name);
       setProblem({ provider, error: e instanceof Error ? e.message : String(e) });
     });
@@ -60,7 +61,7 @@ export function ConnectBlock({ bot }: { bot: Bot }) {
       </div>
       {remote ? (
         <div className="cn-t cn-sub" data-testid="connect-on-server">
-          {tx("remote.authOnServer", { cmd: <code>{signInCommand("nous")}</code> })}
+          {tx("remote.authOnServer", { cmd: <code>{signInCommand("nous", bot.name)}</code> })}
         </div>
       ) : (
       <div className="cn-row">
@@ -69,7 +70,7 @@ export function ConnectBlock({ bot }: { bot: Bot }) {
             key={p}
             type="button"
             className={`cn-go${r.waiting === p ? " on" : ""}`}
-            title={signInCommand(p)}
+            title={signInCommand(p, bot.name)}
             onClick={() => open(p)}
             data-testid={`connect-${p}`}
           >
@@ -84,8 +85,8 @@ export function ConnectBlock({ bot }: { bot: Bot }) {
       {problem && (
         <div className="cn-t cn-sub" role="status" data-testid="connect-problem">
           {problem.error
-            ? tx("cn.openFailed", { error: problem.error, cmd: <code>{signInCommand(problem.provider)}</code> })
-            : tx("cn.manual", { cmd: <code>{signInCommand(problem.provider)}</code> })}
+            ? tx("cn.openFailed", { error: problem.error, cmd: <code>{signInCommand(problem.provider, bot.name)}</code> })
+            : tx("cn.manual", { cmd: <code>{signInCommand(problem.provider, bot.name)}</code> })}
         </div>
       )}
     </div>

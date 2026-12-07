@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/docs/memory/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+
+
+  <title>OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界</title><link rel="canonical" href="https://omher.app/zh/docs/memory/"><meta property="og:title" content="OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界"><meta name="twitter:title" content="OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界"><meta name="description" content="了解 OMH 如何保存经过审核的长期项目记忆，在作用域和预算内选择召回记录，并区分上下文选择、宿主送达和模型实际使用。说明 JSON 存储、搜索索引、时间关系图，以及原生记忆只读检查的限制。"><meta property="og:description" content="了解 OMH 如何保存经过审核的长期项目记忆，在作用域和预算内选择召回记录，并区分上下文选择、宿主送达和模型实际使用。说明 JSON 存储、搜索索引、时间关系图，以及原生记忆只读检查的限制。"><meta name="twitter:description" content="了解 OMH 如何保存经过审核的长期项目记忆，在作用域和预算内选择召回记录，并区分上下文选择、宿主送达和模型实际使用。说明 JSON 存储、搜索索引、时间关系图，以及原生记忆只读检查的限制。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/docs/memory/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/docs/memory/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/docs/memory/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/docs/memory/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/docs/memory/"><link rel="alternate" hreflang="x-default" href="https://omher.app/docs/memory/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"zh-Hans","url":"https://omher.app/zh/docs/memory/","mainEntity":[{"@type":"Question","name":"召回一条记录，能证明模型使用了它吗？","acceptedAnswer":{"@type":"Answer","text":"不能。记录选择、上下文渲染、宿主送达和模型使用是需要分别观察的环节。"}},{"@type":"Question","name":"OMH 会直接编辑 Hermes 原生记忆文件吗？","acceptedAnswer":{"@type":"Answer","text":"不会。OMH 维护自己经过审核的存储，并提供用于辅助检查的只读快照路径；原生文件的编辑仍由 Hermes 负责。"}}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"长期项目记忆","item":"https://omher.app/zh/docs/memory/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="docs-page feature-guide">
+    <a class="skip-link" href="/zh/docs/memory/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/zh/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a href="/docs/hermes-agent-architecture/" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/docs/memory/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/docs/memory/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/docs/memory/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/docs/memory/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/zh/docs/memory/#start">概览</a>
+<a href="/zh/docs/memory/#capture">值得记住的内容</a>
+<a href="/zh/docs/memory/#selection">从记录到宿主上下文</a>
+<a href="/zh/docs/memory/#storage">JSON、搜索、抽屉与时间</a>
+<a href="/zh/docs/memory/#diagnosis">记住的规则未被遵守时</a>
+<a href="/zh/docs/memory/#native">Hermes 原生记忆：读取不等于写入</a>
+<a href="/zh/docs/memory/#faq">常见问题</a>
+<a href="/zh/docs/memory/#sources">实现来源</a>
+</aside>
+      <article class="docs-content"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">长期项目记忆</span></nav>
+        <header class="docs-hero docs-hero--clean" id="start"><h1>面向 Hermes Agent 的 OMH 长期项目记忆</h1><p>OMH 长期项目记忆保存经过审核、有明确作用域的记录，为 Hermes 准备预算内的召回上下文，而不直接改写归 Hermes 所有的记忆文件。它适合跨会话保留项目决策，无须重放整段聊天。召回只是准备上下文，并不能证明模型遵循了其中的内容。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">项目记忆契约</a>说明了存储方式及其边界。</p></header>
+<section class="docs-section" id="capture"><h2>值得记住的内容</h2>
+<p>用自然语言请 Hermes 记住一条范围明确、可供审核的事实。例如：“请为这个仓库记住：生成的 API 客户端必须从 schema 重新构建，不要编辑生成文件。”这是有具体理由和作用域的项目指导，并不授权它在下一轮修改文件。</p>
+<p>另一个有用的请求是：“请为迁移项目保留这项决策：我们否决了共享写入队列，因为各服务需要独立回滚。如果这项要求变化，请重新评估。”保留被否决的方案及其适用条件，比“永远使用独立队列”更有价值。不要保存密码、临时终端输出或对话中的每一句话。</p>
+<p>记录与审核是不同步骤。将记录视为已批准的上下文之前，请检查生成的记录及其审核状态。提出记忆请求，并不能证明该内容已被接纳、审核，或在后续轮次中被选中。</p>
+</section><section class="docs-section" id="selection"><h2>从记录到宿主上下文</h2>
+<ol><li><strong>记录与审核。</strong>OMH 保存范围明确的事实，以及决定它是否有资格参与召回的审核信息。</li><li><strong>确定作用域。</strong>选择时会考虑当前项目、明确的用户全局或用户作用域，以及线程／对话作用域。记录所在的存储目录本身并不赋予全局可见性。</li><li><strong>在预算内选择。</strong>共享选择器会检查资格、身份主体和使用界面，评估查询相关性，并应用记录数量与字符预算。优先级较低的记录可能以 <code>over_budget</code> 为由被排除。</li><li><strong>向 Hermes 返回上下文。</strong>提供器将选中的材料组织成宿主可用的上下文。准备或返回一个上下文包，并不等于已观察到它被送达模型，也不等于已观察到模型使用它。</li></ol>
+<p>用户作用域的记录需要经过身份验证的主体上下文。共享对话有更严格的接纳与召回规则；配置档案标签不能证明个人身份。对于 Hermes 已在此提供器之外注入的原生上下文，OMH 无法进行隔离。若偏好只适用于某个仓库，而非每次对话，请明确要求使用项目作用域。</p>
+</section><section class="docs-section" id="storage"><h2>JSON、搜索、抽屉与时间</h2>
+<p>权威记录和审核信息以 JSON 保存在 <code>.omh/memory/</code> 下，始终是事实依据。可随时重建的 SQLite 搜索索引用于加速检索，并不是第二套权威记忆存储。精简的“Closet（储物柜）”摘要与可选的逐字“Drawer（抽屉）”不同；只有父记录通过检查后，才会按需读取后者。</p>
+<p>可重建的双时态实体图保存按作用域隔离的实体及时间关系，支持历史 <code>as_of</code> 查询。它不是 <a href="/zh/docs/dag-ulw/">dag-ulw</a> 使用的任务依赖图。索引命中或相邻图节点都不能绕过作用域或审核检查。</p>
+</section><section class="docs-section" id="diagnosis"><h2>记住的规则未被遵守时</h2>
+<p>按顺序排查：记录是否已存储；是否已批准且仍有效；作用域和身份主体是否匹配当前界面；是否被选中；是否符合渲染预算；宿主是否收到；模型是否真正使用？单个召回指示无法回答这整条链上的所有问题。已在当前对话中提供过的记录，也可能不会再次完整注入。</p>
+<p>请 Hermes 检查相关记录及召回排除原因，不要直接假定“记忆坏了”。先修正过期的作用域或审核决定，再考虑增加预算。如果上下文已经送达，但回答忽略了它，应将指令冲突和模型行为与存储问题分开调查。如果结果来自错误的工作流，而非缺失上下文，请参阅<a href="/zh/docs/skill-router/">技能路由器指南</a>。</p>
+</section><section class="docs-section" id="native"><h2>Hermes 原生记忆：读取不等于写入</h2>
+<p>OMH 不会直接改写归 Hermes 所有的 <code>MEMORY.md</code> 或 <code>USER.md</code>。其辅助检查实现可以读取这些文件的只读快照，检查条目和容量。这既不等于修改文件，也不意味着可以访问不透明的宿主内部状态。Hermes 仍通过自己的原生记忆工具编辑这些文件。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<h3>召回一条记录，能证明模型使用了它吗？</h3><p>不能。记录选择、上下文渲染、宿主送达和模型使用是需要分别观察的环节。</p>
+<h3>OMH 会直接编辑 Hermes 原生记忆文件吗？</h3><p>不会。OMH 维护自己经过审核的存储，并提供用于辅助检查的只读快照路径；原生文件的编辑仍由 Hermes 负责。</p>
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY.md">存储、作用域与架构</a> <code>docs/MEMORY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_provider.py">提供器选择与原生记忆只读快照辅助检查</a> <code>src/plugin_bundle/omh/memory_provider.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/memory_recall_selector.py">资格、排序与预算裁剪</a> <code>src/plugin_bundle/omh/memory_recall_selector.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/hermes_memory.py">Hermes 记忆的只读检查</a> <code>src/plugin_bundle/omh/hermes_memory.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/MEMORY-PREFETCH.md">准备好的上下文与回执的局限</a> <code>docs/MEMORY-PREFETCH.md</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>基于实现依据的 OMH 功能指南。</span><a href="/zh/features/">功能对比</a><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a></footer>
+  </body>
+</html>

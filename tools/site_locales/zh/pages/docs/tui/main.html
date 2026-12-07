@@ -1,0 +1,41 @@
+<main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="指南章节"><a href="/docs/tui/#start">概览</a>
+<a href="/docs/tui/#launch">打开或返回会话</a>
+<a href="/docs/tui/#surfaces">智能体引擎、终端前端还是桌面应用？</a>
+<a href="/docs/tui/#controls">会话与任务图控制</a>
+<a href="/docs/tui/#stop">Esc 只中断父轮次，不会停止所有子任务</a>
+<a href="/docs/tui/#recovery">网关断连与平台限制</a>
+<a href="/docs/tui/#faq">常见问题</a>
+<a href="/docs/tui/#sources">实现来源</a>
+</aside>
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start"><h1>OMH 终端界面：Hermes 会话、任务图控制与恢复</h1><p>OMH 终端界面通过 Hermes 启动，显示会话、任务图运行及控制操作；模型调用、工具执行和审批仍由 Hermes 负责。你可以用它恢复仓库会话、检查运行中的任务图，而无须切换到桌面应用。<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">终端界面边界契约</a>准确规定了控件发送的请求；可见状态不能独立证明工作已经完成。</p></header>
+<section class="docs-section" id="launch"><h2>打开或返回会话</h2>
+<pre><code>omh
+omh --resume
+omh --resume &lt;session-id&gt;
+omh --continue
+omh -p &lt;profile&gt;</code></pre>
+<p>直接运行 <code>omh</code> 会通过 Hermes 启动器及 <code>HERMES_TUI_DIR</code> 选用 OMH 前端。配置档案、工作目录和会话归属仍由 Hermes 解析。恢复会话时，不带 id 会打开会话选择器；提供明确 id 会重新打开指定会话。继续会话时，会选择最近的会话。请使用指定配置档案的标志打开对应机器人的主目录，不要假定所有对话都归默认主目录所有。</p>
+<p>这些命令记录的是 CLI 契约，而非为本页面实际运行智能体的记录。如果前端无法启动，启动路径可能回退到 Hermes 自己的终端；这不能证明 OMH 前端已经启用。</p>
+</section><section class="docs-section" id="surfaces"><h2>智能体引擎、终端前端还是桌面应用？</h2>
+<p>Hermes Agent 负责引擎部分：模型调用、工具、会话状态和审批处理。OMH 终端界面绘制终端前端并转发受支持的请求。<a href="/desktop/download/">omher 桌面应用</a>则为机器人和线程提供图形界面。换一个前端，并不意味着用 OMH 模型执行引擎替代 Hermes。</p>
+<p>如果宿主提供原生共享网关 API，适配器会通过它接入；否则使用 Hermes 的 stdio 网关入口。选择依据是可用的宿主 API，而不是根据错误字符串猜测。接入成功，也不代表每个宿主版本或终端都支持每个控制操作。</p>
+<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="OMH 现有终端演示画面，显示 dag-ulw 任务图及各工作分支的状态"><figcaption>复用网站现有终端演示画面。它用于说明界面，不是实时运行记录或平台认证。</figcaption></figure>
+</section><section class="docs-section" id="controls"><h2>会话与任务图控制</h2>
+<p>打开 <code>/sessions</code> 查看有权访问的对话。选择器区分可恢复会话与只能查看记录的条目。重命名和删除需要明确操作；浏览会话列表不会执行历史提示词。审批选择会转交给 Hermes，而不是由前端自动决定。</p>
+<p>智能体列表和运行树提供针对特定对象的控制。在高亮子任务上按 <code>x</code>，再按一次确认，会请求中断；按 <code>s</code> 则发送你明确输入的引导文本。在某次运行的顶层行确认 <code>x</code>，会记录暂停状态，并请求 Hermes 中断该次运行的子任务和父轮次。它不会取消无关智能体，也不会关闭会话。</p>
+<p>在已暂停的运行中，<code>r</code> 只把已停止的节点作为新尝试重新打开，并发送继续提示；如果有正在运行的轮次，该提示会排在其后。确认回执的数量不能证明每个子任务已经停止。任务图依赖与验证方面，请继续阅读<a href="/docs/dag-ulw/">使用 dag-ulw 进行图工程</a>。</p>
+</section><section class="docs-section" id="stop"><h2>Esc 只中断父轮次，不会停止所有子任务</h2>
+<p>当 Esc 用作停止键时，它只请求中断父轮次。已运行的 dag-ulw 子任务仍可继续。请阅读剩余子任务提示，检查运行树；需要暂停整次运行时，使用需要确认的运行暂停控件。不要把父轮次已停止的指示当作全局取消回执。</p>
+<p>按键含义取决于上下文：Esc 可能关闭选择器，也可能在 Vim INSERT 模式中切换到 NORMAL 模式，而不是停止轮次。定向中断或暂停，不会回滚已经发生的文件修改、消息或其他外部影响。重试或恢复前请检查这些影响。</p>
+</section><section class="docs-section" id="recovery"><h2>网关断连与平台限制</h2>
+<p>对于符合恢复条件、已失败的网关子进程，恢复机制可以在有限重试次数内重新建立连接并恢复当前会话。未回答的问题会关闭，运行中的轮次会被报告为丢失。恢复机制绝不会自动重发该轮次。明确重新提交之前，请检查历史和外部影响，因为确认回执不确定，并不意味着什么都没发生。</p>
+<p>如果无法继续恢复，请使用恢复命令和正确的配置档案重新打开会话。网关仍持有旧插件代码时，请参阅<a href="/docs/plugin/">插件诊断</a>。文档中的 Windows 控制台路径和源码测试，并不能证明每个平台上的真实控制台行为；本指南不作此类保证。</p>
+</section><section class="docs-section" id="faq"><h2>常见问题</h2>
+<!-- locale:faq -->
+</section><section class="docs-section" id="sources"><h2>实现来源</h2>
+<ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">传输、控制、中断与恢复</a> <code>docs/OMH-TUI-BOUNDARY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/launch.py">Hermes 启动器与前端环境</a> <code>src/tui/launch.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/attach/gateway_attach.py">原生网关接入与 stdio 回退</a> <code>src/tui/attach/gateway_attach.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/app.py">停止键实现</a> <code>src/tui/app.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">配置档案与会话恢复命令参考</a> <code>docs/INSTALLATION.md</code></li></ul><p class="feature-guide__maintenance">维护说明：本手写指南依据所链接的实现快照编写。行为变化时，请重新核对源代码契约，并保持可见问答与结构化数据一致。示例说明的是受支持的使用方式，并不表示已在你的机器上实际执行。</p>
+</section>
+      </article>
+    </main>
