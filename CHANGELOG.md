@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: sidebar lists no longer leave a blank strip above their scroll cue.** Whole-row clipping now counts the
+  gap after the last visible card too; when that would leave too much empty space, the next row shows under the
+  existing fade instead. Split cards also recheck their measured box after a synchronous React commit so their cells
+  fill the card in the same resize frame. The Japanese Terminal auto-split label fits on one line in the 900px Settings
+  window, with its full explanation and toggle unchanged.
+
 - **omher: skills used in a task stay readable behind one small count.** The running and finished activity lines
   show a single skill-count pill. Hover, keyboard focus or touch opens a scrolling list of full skill names and
   their actual descriptions, loaded lazily once from the bot's existing skill catalogue. The list stays within the
