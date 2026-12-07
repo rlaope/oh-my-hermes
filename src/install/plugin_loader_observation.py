@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
-from ..plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
+from ..plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS, REQUIRED_HOOKS
 from ..system.hermes_install import hermes_install_dir
 from ..release_smoke_core import CommandResult, Runner, subprocess_runner_exact_env
 
@@ -17,7 +17,7 @@ _OBSERVATION_PREFIX = "OMH_PLUGIN_LOADER_OBSERVATION="
 _PROBE_SCRIPT = r"""
 import json
 
-from hermes_cli.plugins import PluginManager
+from hermes_cli.plugins import PluginManager, VALID_HOOKS
 
 try:
     from hermes_cli.version_info import get_version_info
@@ -33,6 +33,7 @@ payload = {
     "error": None if loaded is None else loaded.error,
     "tools": [] if loaded is None else sorted(loaded.tools_registered),
     "hooks": [] if loaded is None else sorted(loaded.hooks_registered),
+    "valid_hooks": sorted(VALID_HOOKS) if isinstance(VALID_HOOKS, (list, tuple, set, frozenset)) else None,
     "hermes_version": hermes_version,
 }
 print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps(payload, sort_keys=True))
@@ -109,8 +110,14 @@ def observe_real_loader_registration(
 
     tools = _string_list(payload.get("tools"))
     hooks = _string_list(payload.get("hooks"))
+    valid_hooks = _string_list(payload.get("valid_hooks"))
+    expected_hooks = (
+        sorted(h for h in PROVIDED_HOOKS if h in valid_hooks or h in REQUIRED_HOOKS)
+        if valid_hooks
+        else sorted(PROVIDED_HOOKS)
+    )
     enabled = payload.get("enabled") is True
-    ok = enabled and tools == sorted(PROVIDED_TOOLS) and hooks == sorted(PROVIDED_HOOKS)
+    ok = enabled and tools == sorted(PROVIDED_TOOLS) and hooks == expected_hooks
     error = payload.get("error")
     return {
         "schema_version": "plugin_loader_observation/v1",
@@ -122,7 +129,7 @@ def observe_real_loader_registration(
         "registered_tools": tools,
         "registered_hooks": hooks,
         "expected_tools": sorted(PROVIDED_TOOLS),
-        "expected_hooks": sorted(PROVIDED_HOOKS),
+        "expected_hooks": expected_hooks,
     }
 
 
@@ -251,7 +258,7 @@ def _runtime_argv_code_root(argv: list[str]) -> Path | None:
             try:
                 tree = ast.parse(argv[idx + 1])
             except SyntaxError:
-                return None
+                continue
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Call)

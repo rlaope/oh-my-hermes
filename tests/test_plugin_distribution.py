@@ -1178,24 +1178,7 @@ print(json.dumps(observed, ensure_ascii=False))
                     "omh_ui",
                 ],
             )
-            self.assertEqual(
-                plugin["registered_hooks"],
-                [
-                    "on_session_end",
-                    "on_session_start",
-                    "post_api_request",
-                    "post_llm_call",
-                    "post_tool_call",
-                    "pre_gateway_dispatch",
-                    "pre_llm_call",
-                    "pre_tool_call",
-                    "pre_verify",
-                    "subagent_start",
-                    "subagent_stop",
-                    "transform_llm_output",
-                    "transform_tool_result",
-                ],
-            )
+            self.assertEqual(plugin["registered_hooks"], list(PROVIDED_HOOKS))
 
             inspection = inspect_plugin_bundle(resolve_paths(omh_home, hermes_home))
             self.assertTrue(inspection["plugin_distribution_ready"])

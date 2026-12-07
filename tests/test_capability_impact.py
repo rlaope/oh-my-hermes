@@ -220,23 +220,9 @@ class PreVerifyHookTests(unittest.TestCase):
         # (on_session_start, post_api_request, post_llm_call, post_tool_call, pre_gateway_dispatch,
         # subagent_start, subagent_stop, transform_llm_output, transform_tool_result) still
         # register on this host.
-        self.assertEqual(
-            set(context.hooks),
-            {
-                "on_session_end",
-                "on_session_start",
-                "post_api_request",
-                "post_llm_call",
-                "pre_gateway_dispatch",
-                "pre_llm_call",
-                "pre_tool_call",
-                "post_tool_call",
-                "subagent_start",
-                "subagent_stop",
-                "transform_llm_output",
-                "transform_tool_result",
-            },
-        )
+        from omh.plugin_bundle.omh.metadata import PROVIDED_HOOKS
+
+        self.assertEqual(set(context.hooks), set(PROVIDED_HOOKS) - {"pre_verify"})
         self.assertIn("omh_capabilities", context.tools)
 
     def test_pre_verify_persists_bounded_host_observation_without_paths_or_response(self) -> None:

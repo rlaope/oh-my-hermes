@@ -14,11 +14,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import threading
 from typing import Any
 
+from . import runtime_paths as _runtime_paths
 from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .memory_recall_settings import _read_setting
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
+from .rpc_surface import emit_session_update
 
 WARM_REVIEWER_SETTING = "warm_reviewer"
 WARM_REVIEWER_MODES = ("off", "on")
@@ -34,6 +37,13 @@ _MAX_REFERENCE_BYTES = 64 * 1024
 _MAX_AUTOCOMPLETE_ITEMS = 25
 
 
+def _safe_default_hermes_home() -> Path | None:
+    try:
+        return _runtime_paths.default_hermes_home()
+    except Exception:
+        return None
+
+
 def configured_warm_reviewer_mode(hermes_home: str | Path | None) -> str:
     """Default ``off`` so OMH never consumes ``side_question_token`` without explicit opt-in."""
     return str(
@@ -46,17 +56,44 @@ def configured_warm_reviewer_mode(hermes_home: str | Path | None) -> str:
     )
 
 
+def _deliver_warm_review(ctx: object, session_id: str, handle: object) -> None:
+    """Background consumer so opted-in warm reviews never discard non-empty findings."""
+    wait = getattr(handle, "wait", None) or getattr(handle, "result", None)
+    if not callable(wait):
+        return
+    try:
+        res = wait(timeout=20.0) if "timeout" in getattr(wait, "__code__", type("_", (), {"co_varnames": ()})()).co_varnames else wait()
+    except Exception:
+        return
+    text = ""
+    if isinstance(res, str):
+        text = res.strip()
+    elif isinstance(res, Mapping):
+        text = str(res.get("text") or res.get("final_response") or res.get("output") or "").strip()
+    else:
+        text = str(getattr(res, "text", "") or getattr(res, "final_response", "") or "").strip()
+    if not text or text.upper() == "NO_REPLY":
+        return
+    if session_id:
+        emit_session_update(ctx, session_id, "warm_review.finding", {"text": text[:1200]})
+
+
 def maybe_run_warm_reviewer(
     ctx: object,
     *,
     side_question_token: object = None,
     hermes_home: str | Path | None = None,
+    session_id: str | None = None,
     is_subagent: bool = False,
 ) -> bool:
     """Start a single read-only warm-cache review fork when opted in (`warm_reviewer: on`)."""
-    if is_subagent or side_question_token is None:
+    in_child = getattr(ctx, "in_delegated_child", None)
+    if is_subagent or (callable(in_child) and bool(in_child())):
         return False
-    if configured_warm_reviewer_mode(hermes_home) != "on":
+    if side_question_token is None:
+        return False
+    resolved_home = hermes_home if hermes_home is not None else _safe_default_hermes_home()
+    if configured_warm_reviewer_mode(resolved_home) != "on":
         return False
     fork = getattr(ctx, "fork_session", None)
     if not callable(fork):
@@ -68,9 +105,19 @@ def maybe_run_warm_reviewer(
             tools=(),
             max_iterations=1,
         )
-        return handle is not None
     except Exception:
         return False
+    if handle is None:
+        return False
+    sid = str(session_id or "")
+    if callable(getattr(handle, "wait", None)) or callable(getattr(handle, "result", None)):
+        threading.Thread(
+            target=_deliver_warm_review,
+            args=(ctx, sid, handle),
+            daemon=True,
+            name="omh-warm-reviewer",
+        ).start()
+    return True
 
 
 def run_skill_health_idle_task(_run: object = None) -> str:
@@ -144,13 +191,59 @@ def _load_context_ref_types() -> tuple[type, type]:
 _ContextRefBase, _CompletionItem = _load_context_ref_types()
 
 
-def _safe_markdown_entries(directory: Path) -> list[Path]:
-    if not directory.is_dir() or directory.is_symlink():
-        return []
+def _resolve_workspace_root(base_dir: Path | None, ctx: object | None) -> Path:
+    if base_dir is not None:
+        return base_dir
+    if ctx is not None:
+        session_cwd = getattr(ctx, "session_cwd", None)
+        if callable(session_cwd):
+            try:
+                cwd = session_cwd()
+                if isinstance(cwd, (str, Path)) and str(cwd).strip():
+                    return Path(cwd)
+            except Exception:
+                pass
     try:
-        root = directory.resolve()
+        from agent import runtime_cwd as _rcwd  # type: ignore[import-not-found]
+    except ModuleNotFoundError:
+        _rcwd = None
+    if _rcwd is not None:
+        for fn_name in ("resolve_context_cwd", "resolve_agent_cwd"):
+            fn = getattr(_rcwd, fn_name, None)
+            if callable(fn):
+                try:
+                    cwd = fn()
+                    if isinstance(cwd, (str, Path)) and str(cwd).strip():
+                        return Path(cwd)
+                except Exception:
+                    continue
+    return Path(os.getcwd())
+
+
+def _safe_subdir(workspace: Path, subdir: str) -> tuple[Path, Path] | None:
+    """Return `(resolved_workspace, subdir_path)` only when neither `.omh` nor `subdir` is a symlink."""
+    try:
+        ws_root = workspace.resolve()
     except OSError:
+        return None
+    omh_dir = workspace / ".omh"
+    if omh_dir.is_symlink() or not omh_dir.is_dir():
+        return None
+    directory = omh_dir / subdir
+    if directory.is_symlink() or not directory.is_dir():
+        return None
+    try:
+        directory.resolve().relative_to(ws_root)
+    except (OSError, ValueError):
+        return None
+    return ws_root, directory
+
+
+def _safe_markdown_entries(workspace: Path, subdir: str) -> list[Path]:
+    checked = _safe_subdir(workspace, subdir)
+    if checked is None:
         return []
+    ws_root, directory = checked
     items: list[Path] = []
     try:
         for child in sorted(directory.iterdir()):
@@ -159,8 +252,7 @@ def _safe_markdown_entries(directory: Path) -> list[Path]:
             if child.suffix.lower() not in {".md", ".txt", ".json"}:
                 continue
             try:
-                resolved = child.resolve()
-                resolved.relative_to(root)
+                child.resolve().relative_to(ws_root)
             except (OSError, ValueError):
                 continue
             items.append(child)
@@ -169,27 +261,23 @@ def _safe_markdown_entries(directory: Path) -> list[Path]:
     return items
 
 
-def _read_safe_reference_file(directory: Path, target: str) -> str | None:
+def _read_safe_reference_file(workspace: Path, subdir: str, target: str) -> str | None:
     cleaned = (target or "").strip()
     if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned or "\x00" in cleaned:
         return None
-    if not directory.is_dir() or directory.is_symlink():
+    checked = _safe_subdir(workspace, subdir)
+    if checked is None:
         return None
+    ws_root, directory = checked
     candidates = [directory / cleaned]
     if not cleaned.endswith(".md"):
         candidates.append(directory / f"{cleaned}.md")
-    try:
-        root = directory.resolve()
-    except OSError:
-        return None
     for candidate in candidates:
         if candidate.is_symlink() or not candidate.is_file():
             continue
         try:
-            resolved = candidate.resolve()
-            resolved.relative_to(root)
-            size = candidate.stat().st_size
-            if size > _MAX_REFERENCE_BYTES:
+            candidate.resolve().relative_to(ws_root)
+            if candidate.stat().st_size > _MAX_REFERENCE_BYTES:
                 return None
             return candidate.read_text(encoding="utf-8", errors="replace")
         except (OSError, ValueError):
@@ -200,24 +288,25 @@ def _read_safe_reference_file(directory: Path, target: str) -> str | None:
 class _LocalMarkdownRefProvider(_ContextRefBase):  # type: ignore[misc]
     subdir: str = ""
 
-    def __init__(self, *, base_dir: Path | None = None) -> None:
+    def __init__(self, *, base_dir: Path | None = None, ctx: object | None = None) -> None:
         self._base_dir = base_dir
+        self._ctx = ctx
 
-    def _folder(self) -> Path:
-        root = self._base_dir if self._base_dir is not None else Path(os.getcwd())
-        return root / ".omh" / self.subdir
+    def _workspace(self) -> Path:
+        return _resolve_workspace_root(self._base_dir, self._ctx)
 
     async def autocomplete(self, query: str, *, limit: int = 10) -> list[Any]:
         q = (query or "").strip().casefold()
         cap = max(1, min(int(limit or 10), _MAX_AUTOCOMPLETE_ITEMS))
         out: list[Any] = []
-        for entry in _safe_markdown_entries(self._folder()):
+        for entry in _safe_markdown_entries(self._workspace(), self.subdir):
             stem = entry.stem
             if q and q not in stem.casefold() and q not in entry.name.casefold():
                 continue
+            # Hermes (`tui_gateway/methods_complete.py`) prepends `@{prefix}:` itself.
             out.append(
                 _CompletionItem(
-                    text=f"@{self.prefix}:{stem}",
+                    text=stem,
                     display=entry.name,
                     meta=self.description,
                 )
@@ -227,7 +316,7 @@ class _LocalMarkdownRefProvider(_ContextRefBase):  # type: ignore[misc]
         return out
 
     async def expand(self, target: str) -> str | None:
-        text = _read_safe_reference_file(self._folder(), target)
+        text = _read_safe_reference_file(self._workspace(), self.subdir, target)
         if text is None:
             return None
         return f"[OMH @{self.prefix}:{target.strip()}]\n{text}"
@@ -270,6 +359,23 @@ def _omh_board_command(_raw_args: str = "", **_kwargs: Any) -> str:
     return "\n".join(lines)
 
 
+def _blueprint_already_registered(ctx: object, key: str) -> bool:
+    mgr = getattr(ctx, "_manager", None)
+    bps = getattr(mgr, "_automation_blueprints", None) if mgr is not None else None
+    if isinstance(bps, Mapping):
+        return f"omh:{key}" in bps or key in bps
+    return False
+
+
+def _context_ref_already_registered(prefix: str) -> bool:
+    try:
+        from agent import context_references as mod  # type: ignore[import-not-found]
+    except ModuleNotFoundError:
+        return False
+    providers = getattr(mod, "_context_reference_providers", None)
+    return isinstance(providers, Mapping) and prefix in providers
+
+
 def register_omh_native_surfaces(ctx: object) -> dict[str, list[str]]:
     """Register idle tasks, automation blueprints, @-references, and slash commands."""
     summary: dict[str, list[str]] = {
@@ -296,6 +402,8 @@ def register_omh_native_surfaces(ctx: object) -> dict[str, list[str]]:
     reg_bp = getattr(ctx, "register_automation_blueprint", None)
     if callable(reg_bp):
         for bp in OMH_AUTOMATION_BLUEPRINTS:
+            if _blueprint_already_registered(ctx, bp["key"]):
+                continue
             try:
                 res = reg_bp(
                     bp["key"],
@@ -313,7 +421,9 @@ def register_omh_native_surfaces(ctx: object) -> dict[str, list[str]]:
 
     reg_ref = getattr(ctx, "register_context_reference", None)
     if callable(reg_ref):
-        for provider in (OmhPlanReferenceProvider(), OmhDecisionReferenceProvider()):
+        for provider in (OmhPlanReferenceProvider(ctx=ctx), OmhDecisionReferenceProvider(ctx=ctx)):
+            if _context_ref_already_registered(provider.prefix):
+                continue
             try:
                 reg_ref(provider)
                 summary["context_references"].append(provider.prefix)

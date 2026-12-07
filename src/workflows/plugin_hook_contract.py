@@ -21,10 +21,10 @@ handled a failure correctly, and nothing here may be read as saying it did.
 
 Host contract this mapping is pinned to
 ---------------------------------------
-Hermes 0.21.1, tag `v2026.9.7` of NousResearch/hermes-agent. Every value below
+Hermes 0.23.6 (`a6d60eda2a`) of NousResearch/hermes-agent. Every value below
 is read off that revision:
 
-- The hook vocabulary is `VALID_HOOKS` (hermes_cli/plugins.py:107-188), 37
+- The hook vocabulary is `VALID_HOOKS` (hermes_cli/plugins.py:114-219), 50
   names. A name outside it is `unknown`; absence from the mapping is never
   treated as safe.
 - `effect` refines the host's own three-value Category column in the shipped
@@ -288,8 +288,8 @@ HERMES_HOOK_CONTRACTS: Final[dict[str, HookContract]] = {
     "post_approval_response": HookContract("observer", "caller_thread", "not_applicable"),
     "on_human_input_request": HookContract("observer", "caller_thread", "not_applicable"),
     "on_human_input_resolved": HookContract("observer", "caller_thread", "not_applicable"),
-    "on_session_prompt": HookContract("observer", "caller_thread", "not_applicable"),
-    "on_session_prompt_settled": HookContract("observer", "caller_thread", "not_applicable"),
+    "on_session_prompt": HookContract("observer", "queued_worker", "not_applicable"),
+    "on_session_prompt_settled": HookContract("observer", "queued_worker", "not_applicable"),
     "on_kanban_task_updated": HookContract("observer", "caller_thread", "not_applicable"),
     "on_kanban_dispatch_tick": HookContract("observer", "caller_thread", "not_applicable"),
 }

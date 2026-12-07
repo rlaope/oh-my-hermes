@@ -84,8 +84,11 @@ class _FakeFullHermesCtx:
         self.emitted.append((session_id, event, dict(payload or {})))
         return True
 
-    def post_card(self, card: dict, *, session_key: object = None, origin: object = None) -> None:
+    def post_card(self, card: dict, *, session_key: object = None, origin: object = None) -> dict:
         self.cards.append((card, session_key, origin))
+        if card.get("reject"):
+            return {"ok": False, "error": "consent_required"}
+        return {"ok": True}
 
     def register_idle_task(self, name: str, fn: object, **kwargs: object) -> object:
         self.idle_tasks.append((name, fn, dict(kwargs)))
@@ -151,6 +154,20 @@ class DelegationProviderTests(unittest.TestCase):
         arch_route = provider.route_task({"goal": "design", "omh_role": "architect"}, config)
         self.assertEqual(arch_route, {"profile": "architect-bot", "label": "Architect Profile"})
 
+        # Profile in default_route must NOT shadow explicit model override in role/tier
+        profile_default_cfg = {
+            "backends": {
+                "omh": {
+                    "default_route": {"profile": "fast-bot"},
+                    "roles": {"architect": {"model": "claude-opus-4-6", "reasoning_effort": "max"}},
+                }
+            }
+        }
+        overridden = provider.route_task({"goal": "arch", "omh_role": "architect"}, profile_default_cfg)
+        self.assertNotIn("profile", overridden)
+        self.assertEqual(overridden["model"], "claude-opus-4-6")
+        self.assertEqual(overridden["reasoning_effort"], "max")
+
         empty_route = provider.route_task({"goal": "plain"}, {})
         self.assertEqual(empty_route, {})
 
@@ -184,15 +201,16 @@ class EcosystemHooksAndRpcTests(unittest.TestCase):
         )
 
         with TemporaryDirectory() as tmp:
-            on_skill_lifecycle(skill_name="omh-plan", action="edited", source="local", omh_home=tmp)
+            on_skill_lifecycle(skill_name="omh-plan", action="edited", provenance="local", omh_home=tmp)
             jsonl = Path(tmp) / "telemetry" / "skill-lifecycle.jsonl"
             self.assertTrue(jsonl.is_file())
             row = json.loads(jsonl.read_text(encoding="utf-8").strip())
             self.assertEqual(row["skill_name"], "omh-plan")
+            self.assertEqual(row["source"], "local")
 
-        kanban_task_claimed(task_id="T-1", board_id="B-1", worker="w1", session_id="sess-42")
-        kanban_task_blocked(task_id="T-2", board_id="B-1", worker="w2", session_id="sess-42")
-        kanban_task_completed(task_id="T-1", board_id="B-1", worker="w1", session_id="sess-42")
+        kanban_task_claimed(task_id="T-1", board="B-1", assignee="w1", session_id="sess-42")
+        kanban_task_blocked(task_id="T-2", board="B-1", assignee="w2", session_id="sess-42")
+        kanban_task_completed(task_id="T-1", board="B-1", assignee="w1", session_id="sess-42")
         on_human_input_request()
         post_compaction()
 
@@ -203,13 +221,18 @@ class EcosystemHooksAndRpcTests(unittest.TestCase):
         board = ctx.rpcs["plugin.omh.work_board"]({}, session_id="sess-42")
         self.assertEqual(board["skill_events_count"], 1)
         self.assertEqual(len(board["kanban_tasks"]), 2)
+        self.assertEqual(board["kanban_tasks"][0]["worker"], "w2")
         status = ctx.rpcs["plugin.omh.status"]({}, session_id="sess-42")
         self.assertEqual(status["compaction"]["compaction_count"], 1)
         self.assertEqual(status["human_input"]["request_count"], 1)
+        dag = ctx.rpcs["plugin.omh.dag_state"]({}, session_id=None)
+        self.assertEqual(dag["schema_version"], "omh_plugin_rpc_dag_state/v1")
+        self.assertIn("runs", dag["dag"])
 
         self.assertTrue(emit_session_update(ctx, "sess-42", "test", {"ok": True}))
-        self.assertTrue(post_omh_card(ctx, {"title": "OMH"}, session_key="sess-42"))
-        self.assertEqual(len(ctx.cards), 1)
+        self.assertTrue(post_omh_card(ctx, {"text": "OMH status"}, session_key="sess-42"))
+        self.assertFalse(post_omh_card(ctx, {"text": "OMH status", "reject": True}, session_key="sess-42"))
+        self.assertEqual(len(ctx.cards), 2)
 
 
 class NativeSurfacesTests(unittest.TestCase):
@@ -252,13 +275,22 @@ class NativeSurfacesTests(unittest.TestCase):
             dec_ref = OmhDecisionReferenceProvider(base_dir=root)
 
             items = asyncio.run(plan_ref.autocomplete("road"))
-            self.assertEqual([i.text for i in items], ["@plan:roadmap"])
+            # Hermes prepends `@plan:` itself, so providers return bare stem.
+            self.assertEqual([i.text for i in items], ["roadmap"])
             expanded = asyncio.run(plan_ref.expand("roadmap"))
             self.assertIn("Track B", expanded or "")
             self.assertIsNone(asyncio.run(plan_ref.expand("../secret.txt")))
 
             dec_expanded = asyncio.run(dec_ref.expand("adr-01"))
             self.assertIn("Use stdlib", dec_expanded or "")
+
+            # Symlinked .omh directory must be rejected outright
+            escape_ws = root / "escape_ws"
+            escape_ws.mkdir()
+            (escape_ws / ".omh").symlink_to(root / ".omh", target_is_directory=True)
+            sym_ref = OmhPlanReferenceProvider(base_dir=escape_ws)
+            self.assertEqual(asyncio.run(sym_ref.autocomplete("")), [])
+            self.assertIsNone(asyncio.run(sym_ref.expand("roadmap")))
 
     def test_register_omh_native_surfaces_registers_all_four_categories(self) -> None:
         ctx = _FakeFullHermesCtx()
@@ -290,6 +322,44 @@ class FullRegisterIntegrationTests(unittest.TestCase):
         self.assertEqual(ecosystem_snapshot()["compaction"]["compaction_count"], 1)
         ctx.unload_callbacks[0]()
         self.assertEqual(ecosystem_snapshot()["compaction"]["compaction_count"], 0)
+
+    def test_secondary_memory_collector_does_not_overwrite_plugin_surfaces(self) -> None:
+        from omh.plugin_bundle.omh import register
+
+        class _FakeManager:
+            def __init__(self) -> None:
+                self._plugins = {"omh": type("_Loaded", (), {"enabled": True})()}
+
+        class _FakeMemoryCollector:
+            def __init__(self, mgr: _FakeManager) -> None:
+                self._manager = mgr
+                self.memory_providers: list[object] = []
+                self.rpcs: dict[str, object] = {}
+                self.commands: dict[str, object] = {}
+
+            def _plugin_context(self) -> object:
+                return self
+
+            def register_tool(self, *_a: object, **_kw: object) -> None:
+                pass
+
+            def register_hook(self, *_a: object, **_kw: object) -> None:
+                pass
+
+            def register_memory_provider(self, provider: object) -> None:
+                self.memory_providers.append(provider)
+
+            def register_rpc(self, name: str, handler: object) -> None:
+                self.rpcs[name] = handler
+
+            def register_command(self, name: str, handler: object, **_kw: object) -> None:
+                self.commands[name] = handler
+
+        collector = _FakeMemoryCollector(_FakeManager())
+        register(collector)  # type: ignore[arg-type]
+        self.assertEqual(len(collector.memory_providers), 1)
+        self.assertEqual(collector.rpcs, {})
+        self.assertEqual(collector.commands, {})
 
 
 if __name__ == "__main__":

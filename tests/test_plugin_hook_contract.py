@@ -136,9 +136,17 @@ EXPECTED_BOUNDED_HOOKS = frozenset(
 )
 # hermes_cli/plugins_dispatch.py:60 -- the only hook whose timeout blocks.
 EXPECTED_FAIL_CLOSED_HOOKS = frozenset({"pre_tool_call"})
-# agent/plugin_stream_hooks.py:1-7 + on_room_member_activity (plugins.py:160-165).
+# agent/plugin_stream_hooks.py + on_room_member_activity + gateway/session_prompt_hooks.py.
 EXPECTED_QUEUED_HOOKS = frozenset(
-    {"on_interim_message", "on_room_member_activity", "on_stream_delta", "on_stream_end", "on_stream_start"}
+    {
+        "on_interim_message",
+        "on_room_member_activity",
+        "on_session_prompt",
+        "on_session_prompt_settled",
+        "on_stream_delta",
+        "on_stream_end",
+        "on_stream_start",
+    }
 )
 # Hooks whose consumed return can stop, refuse, or redirect the action.
 EXPECTED_POLICY_GATES = frozenset({"pre_gateway_dispatch", "pre_tool_call", "pre_verify"})
