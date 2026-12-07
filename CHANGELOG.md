@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
+  Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
+  error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures
+  retain their fail-open behavior but record only the exception class at debug level, never raw errors, prompts,
+  payloads or profile paths. The broad-exception inventory classifies the native plugin guards with these failure
+  signals; positive, negative and privacy regressions cover the public skill hook and native helper boundaries.
+
 ## 5.0.4 - 2026-12-07
 
 - **omher 1.2.8.**

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import sys
 import threading
@@ -17,6 +18,7 @@ from typing import Any
 
 from .. import runtime_paths
 
+_LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
 _MAX_SKILL_EVENTS = 128
 _MAX_KANBAN_TASKS = 128
@@ -69,8 +71,9 @@ def _append_skill_telemetry_jsonl(record: dict[str, Any], *, omh_home: Path | No
     target_home = omh_home
     if target_home is None:
         try:
-            target_home, _ = runtime_paths.resolve_runtime_roots()
-        except Exception:
+            target_home, _ = runtime_paths.resolve_homes()
+        except Exception as exc:
+            _LOGGER.debug("telemetry root resolution failed: %s", type(exc).__name__)
             return
     if target_home is None:
         return
@@ -80,7 +83,8 @@ def _append_skill_telemetry_jsonl(record: dict[str, Any], *, omh_home: Path | No
         path = telemetry_dir / "skill-lifecycle.jsonl"
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, sort_keys=True) + "\n")
-    except OSError:
+    except (OSError, ValueError) as exc:
+        _LOGGER.debug("telemetry persistence failed: %s", type(exc).__name__)
         return
 
 
@@ -93,7 +97,8 @@ def _emit_kanban_event(session_id: str, payload: dict[str, Any]) -> None:
             try:
                 emit(session_id, "kanban.changed", payload)
                 return
-            except Exception:
+            except Exception as exc:
+                _LOGGER.debug("kanban session delivery failed: %s", type(exc).__name__)
                 return
     # Hermes Kanban hooks fire from dispatcher/worker contexts without a session_id;
     # broadcast best-effort when the host has already loaded `hermes_cli.plugin_events`.
@@ -102,7 +107,8 @@ def _emit_kanban_event(session_id: str, payload: dict[str, Any]) -> None:
     if callable(broadcast):
         try:
             broadcast("omh", "kanban.changed", payload)
-        except Exception:
+        except Exception as exc:
+            _LOGGER.debug("kanban broadcast failed: %s", type(exc).__name__)
             return
 
 

@@ -13,6 +13,7 @@ Also provides safe, fail-open helpers for ``ctx.emit_to_session`` and
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Any
 
@@ -21,6 +22,7 @@ from . import runtime_paths as _runtime_paths
 from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
 
+_LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
 _REGISTERED_METHODS: list[str] = []
 
@@ -44,7 +46,8 @@ def emit_session_update(
         return False
     try:
         return bool(emit(session_id, event, payload or {}))
-    except Exception:
+    except Exception as exc:
+        _LOGGER.debug("optional RPC host call failed: %s", type(exc).__name__)
         return False
 
 
@@ -65,7 +68,8 @@ def post_omh_card(
         return False
     try:
         res = post(card, session_key=session_key, origin=origin)
-    except Exception:
+    except Exception as exc:
+        _LOGGER.debug("optional RPC host call failed: %s", type(exc).__name__)
         return False
     if isinstance(res, dict):
         return res.get("ok") is True
@@ -102,13 +106,19 @@ def _rpc_dag_state(
         limit = max(1, min(params["limit"], 100))
     runs_body: dict[str, Any] = {"runs": []}
     try:
-        omh_home, hermes_home = _runtime_paths.resolve_runtime_roots()
+        omh_home, hermes_home = _runtime_paths.resolve_homes()
         if omh_home is not None and hermes_home is not None:
             listed = _desktop_runs.list_runs(omh_home, hermes_home, session=sid, limit=limit)
-            if isinstance(listed, dict):
-                runs_body = listed
-    except Exception:
-        runs_body = {"runs": []}
+            if not isinstance(listed, dict):
+                raise TypeError("DAG reader response must be an object")
+            runs_body = listed
+    except Exception as exc:
+        return {
+            "schema_version": "omh_plugin_rpc_dag_state/v1",
+            "session_id": sid,
+            "dag": {"runs": []},
+            "error": type(exc).__name__,
+        }
     return {
         "schema_version": "omh_plugin_rpc_dag_state/v1",
         "session_id": sid,

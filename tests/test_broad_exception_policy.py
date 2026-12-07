@@ -121,79 +121,6 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/dashboard/plugin_api.py",
-        "_resolve_profile_omh_home",
-        INTENTIONAL,
-        "Fallback lookup of `runtime_paths.default_omh_home()` when a target profile's `config.yaml` "
-        "sets no explicit `omh_home`; a failure returns `None` so `read_omh_hud` uses its default store "
-        "resolution rather than crashing the Desktop HUD route.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/hooks/ecosystem_hooks.py",
-        "_append_skill_telemetry_jsonl",
-        INTENTIONAL,
-        "Best-effort local skill telemetry append inside a host lifecycle hook; a root-resolution "
-        "failure drops only the telemetry line and never aborts the enclosing Hermes hook.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/hooks/ecosystem_hooks.py",
-        "_emit_kanban_event",
-        INTENTIONAL,
-        "Best-effort `kanban.changed` session push inside a host hook; a host emit failure drops "
-        "only the live UI notification and never breaks the underlying hook or state write.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/native_surfaces.py",
-        "_safe_default_hermes_home",
-        INTENTIONAL,
-        "Fallback lookup of `_runtime_paths.default_hermes_home()` when no explicit `hermes_home` is "
-        "passed to the opt-in warm reviewer; a failure returns `None` so warm-reviewer opt-in stays off.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/native_surfaces.py",
-        "_deliver_warm_review",
-        INTENTIONAL,
-        "Daemon consumer thread awaiting an opted-in warm-review fork handle; any wait or timeout "
-        "failure exits the background thread quietly without touching the active session.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/native_surfaces.py",
-        "maybe_run_warm_reviewer",
-        INTENTIONAL,
-        "Opt-in background warm-reviewer fork around the host's `fork_session` API; any host "
-        "failure returns `False` so the caller distinguishes unlaunched forks from `True`.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/native_surfaces.py",
-        "_resolve_workspace_root",
-        INTENTIONAL,
-        "Host session/runtime CWD probes for `@plan:` and `@decision:` context references; a failing "
-        "host probe falls back to the next resolver and finally `os.getcwd()`, while `_safe_subdir` "
-        "still confines all reads to non-symlink `.omh` subtrees.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/rpc_surface.py",
-        "emit_session_update",
-        INTENTIONAL,
-        "Plugin RPC helper forwarding a session event to the host's `emit_to_session`; any host "
-        "error returns `False` so callers distinguish failed delivery from `True`.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/rpc_surface.py",
-        "post_omh_card",
-        INTENTIONAL,
-        "Plugin RPC helper posting a structured card via the host's `post_card`; any host error "
-        "returns `False` so callers distinguish failed delivery from `True`.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/rpc_surface.py",
-        "_rpc_dag_state",
-        INTENTIONAL,
-        "Plugin RPC `plugin.omh.dag_state` read boundary around `omh_dag_handler`; a read or JSON "
-        "parse failure returns an empty `dag` object under the versioned schema instead of "
-        "crashing the gateway RPC handler.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/dashboard/plugin_api.py",
         "run_payload",
         INTENTIONAL,
         "A failure reading one dag run inside the Hermes gateway becomes a record with `error` naming "
@@ -1142,6 +1069,46 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "means 'resolution unknown' and the hint keeps the manifest's installed set, which is exactly what it "
         "named before this check existed. The same question is answered independently, and surfaced, by "
         "the `hermes_skill_visibility` doctor row and the launch card's count warning.",
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/hooks/ecosystem_hooks.py', '_append_skill_telemetry_jsonl', INTENTIONAL,
+        'A failed runtime-root lookup stops optional persistence and logs only the exception class at debug, never the exception text or a claimed write.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/hooks/ecosystem_hooks.py', '_emit_kanban_event', INTENTIONAL,
+        'Optional session emission and broadcast failures are logged by class at debug; the in-memory transition remains authoritative and no successful delivery is claimed.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', '_safe_default_hermes_home', INTENTIONAL,
+        'The optional host home probe returns None and records its failure class at debug instead of silently making an unavailable home look like an absent API.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', '_deliver_warm_review', INTENTIONAL,
+        'A failed optional reviewer result read is logged by exception class at debug, never by finding text or traceback, while the host turn remains unaffected.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', 'maybe_run_warm_reviewer', INTENTIONAL,
+        'The explicitly opted-in fork returns False and records an exception class at debug when the host fails; it never claims a successful review or logs the token or prompt.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/native_surfaces.py', '_resolve_workspace_root', INTENTIONAL,
+        'Each failed optional workspace reader records its exception class at debug before trying the next declared resolver or the existing standalone cwd fallback; no paths or exception text are logged.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/rpc_surface.py', '_rpc_dag_state', INTENTIONAL,
+        'A delegated root or DAG read failure returns the existing schema with a class-only error field, which is distinct from a successful empty runs object and exposes no exception text.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/rpc_surface.py', 'emit_session_update', INTENTIONAL,
+        'An optional host emission failure returns False and logs only its exception class at debug; unsupported hosts remain quiet and neither payloads nor exception text enter the log.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/rpc_surface.py', 'post_omh_card', INTENTIONAL,
+        'An optional host card failure returns False and logs only its exception class at debug; explicit host refusal stays False and cards, origin and exception text are not logged.',
+    ),
+    ClassifiedSite(
+        'src/plugin_bundle/omh/dashboard/plugin_api.py', '_resolve_profile_omh_home', INTENTIONAL,
+        'The fallback runtime store lookup returns None on failure and records only the exception class at debug; it never logs the profile path or exception text or claims successful resolution.',
     ),
 )
 
