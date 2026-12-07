@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 下载 omher
 
-为 Hermes Agent 打造 · v5.0.3
+为 Hermes Agent 打造 · v5.0.4
 
 # 连接 AI 同事的 ultrawork 智能体。
 
