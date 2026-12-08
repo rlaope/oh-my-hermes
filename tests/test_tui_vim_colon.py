@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import unittest
 from unittest import mock
 
@@ -12,7 +13,7 @@ from test_tui_subagents import FIRST
 
 from omh.tui import app as app_module
 from omh.tui.app import Attachment, Rewind
-from omh.tui.gateway import Response
+from omh.tui.gateway import Event, Response
 from omh.tui.keys import (
     BACKSPACE,
     CHAR,
@@ -918,6 +919,215 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         self.assertEqual(len(app2.queued), 1)
         app2._hold_queue("Stopped")
         self.assertEqual(app2.composer.text, "")
+
+    def test_overlapping_effort_both_orders_reject_stale_callback(self) -> None:
+        # Order 1: old (high) answers first while newer (xhigh) is still pending
+        app, client, _clock = self._make_armed_app()
+        app.effort = "low"
+        app.queued.append(app_module.QueuedLine("queued prompt"))
+        self._run_colon(app, "effort high")
+        req_old = len(client.calls)
+        self._run_colon(app, "effort xhigh")
+        req_new = len(client.calls)
+
+        _answer(app, req_old, {"key": "reasoning", "value": "high"})
+        self.assertEqual(app.effort, "low")
+        self.assertEqual(app.effort_asked, "xhigh")
+        self.assertEqual(client.named("prompt.submit"), [])
+
+        _answer(app, req_new, {"key": "reasoning", "value": "xhigh"})
+        self.assertEqual(app.effort, "xhigh")
+        self.assertEqual(app.effort_asked, "")
+        self.assertEqual(len(client.named("prompt.submit")), 1)
+
+        # Order 2: new (xhigh) answers first, then stale old (high) arrives later
+        app2, client2, _clock2 = self._make_armed_app()
+        app2.effort = "low"
+        self._run_colon(app2, "effort high")
+        req_old2 = len(client2.calls)
+        self._run_colon(app2, "effort xhigh")
+        req_new2 = len(client2.calls)
+
+        _answer(app2, req_new2, {"key": "reasoning", "value": "xhigh"})
+        self.assertEqual(app2.effort, "xhigh")
+        self.assertEqual(app2.effort_asked, "")
+        app2.queued.append(app_module.QueuedLine("after xhigh"))
+        _answer(app2, req_old2, {"key": "reasoning", "value": "high"})
+        self.assertEqual(app2.effort, "xhigh")
+        self.assertEqual(app2.effort_asked, "")
+        self.assertEqual(client2.named("prompt.submit"), [])
+
+    def test_model_non_applied_outcomes_hold_queue_even_on_busy_completion(self) -> None:
+        for outcome in ("empty_value", "confirm_required_after_confirmed"):
+            with self.subTest(outcome=outcome):
+                app, client, clock = self._make_armed_app(busy=True)
+                app.model = "old-model"
+                if outcome == "empty_value":
+                    self._run_colon(app, "model new-model")
+                    req_id = len(client.calls)
+                    app.queued.append(app_module.QueuedLine("queued under old"))
+                    _answer(app, req_id, {"key": "model", "value": ""})
+                else:
+                    self._run_colon(app, "model guarded-model")
+                    req1 = len(client.calls)
+                    _answer(app, req1, {"key": "model", "value": "", "confirm_required": True, "confirm_message": "Costly."})
+                    self._answer_slot(app, clock, Key(CHAR, "2"))  # Confirm switch
+                    req2 = max(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "config.set")
+                    app.queued.append(app_module.QueuedLine("queued under old"))
+                    _answer(app, req2, {"key": "model", "value": "", "confirm_required": True, "confirm_message": "Still."})
+
+                self.assertTrue(app.queue_held)
+                self.assertEqual(client.named("prompt.submit"), [])
+                # Turn finishes later: held queue must NOT auto-send under old-model
+                app._on_event(Event("message.complete", SID, {"text": "done"}))
+                self.assertEqual(client.named("prompt.submit"), [])
+                self.assertTrue(app.queue_held)
+
+    def test_busy_steer_colon_provenance_never_leaks_to_composer(self) -> None:
+        # 1. Pending setting blocks busy :steer without touching composer
+        app, client, _clock = self._make_armed_app(busy=True)
+        _enter_normal(app, "keep draft")
+        app.effort_asked = "high"
+        self._run_colon(app, "steer colon steer")
+        self.assertEqual(app.composer.text, "keep draft")
+        self.assertEqual(client.named("session.steer"), [])
+
+        # 2. Refused busy :steer when turn ended and another prompt is starting -> must NOT give back to composer
+        app2, client2, _clock2 = self._make_armed_app(busy=True)
+        _enter_normal(app2, "keep draft")
+        self._run_colon(app2, "steer late colon steer")
+        steer_req = max(idx for idx, (m, _p) in enumerate(client2.calls, 1) if m == "session.steer")
+        # Simulate queued line + turn ended + starting
+        app2.turns_ended += 1
+        app2.starting = "other prompt"
+        _refuse(app2, steer_req, 4010, "turn already ended")
+        self.assertEqual(app2.composer.text, "keep draft")
+
+        # 3. Expired busy :steer -> must NOT give back to composer
+        app3, _client3, clock3 = self._make_armed_app(busy=True)
+        _enter_normal(app3, "keep draft")
+        self._run_colon(app3, "steer expired colon steer")
+        clock3.now += app_module.CALL_ANSWER_SECONDS + 1.0
+        app3._expire_calls()
+        self.assertEqual(app3.composer.text, "keep draft")
+
+        # 4. Session switch while busy :steer is in flight -> _steer_back must NOT give back to composer
+        app4, client4, _clock4 = self._make_armed_app(busy=True)
+        _enter_normal(app4, "keep draft")
+        self._run_colon(app4, "steer switched colon steer")
+        steer_req4 = max(idx for idx, (m, _p) in enumerate(client4.calls, 1) if m == "session.steer")
+        app4.sid = "other-sid"
+        _refuse(app4, steer_req4, 4010, "refused")
+        self.assertEqual(app4.composer.text, "keep draft")
+
+        # 5. Refused busy :steer re-queues with from_colon=True; stop/recall never put it into composer
+        app5, client5, _clock5 = self._make_armed_app(busy=True)
+        _enter_normal(app5, "keep draft")
+        self._run_colon(app5, "steer requeued colon steer")
+        steer_req5 = max(idx for idx, (m, _p) in enumerate(client5.calls, 1) if m == "session.steer")
+        # While turn is still busy (transcript.running=True), refusal queues into app5.queued with from_colon=True
+        _refuse(app5, steer_req5, 4010, "not steerable")
+        self.assertEqual(len(app5.queued), 1)
+        self.assertTrue(app5.queued[0].from_colon)
+        # With live draft, stop holds queue without touching draft
+        app5._hold_queue("Stopped")
+        self.assertEqual(app5.composer.text, "keep draft")
+        self.assertTrue(app5.queue_held)
+        self.assertTrue(app5.queued[0].from_colon)
+        # With empty draft, stop cancels colon-origin queued steer without giving it back to composer
+        app5.composer.replace(0, len(app5.composer.text), "")
+        app5.queue_held = False
+        app5._hold_queue("Stopped")
+        self.assertEqual(app5.composer.text, "")
+        self.assertEqual(app5.queued, deque())
+        self.assertFalse(app5.queue_held)
+
+        # 5b. Refused busy :steer when turn ended and default-model check holds starting:
+        # queued behind starting with from_colon=True (never given back to composer)
+        app5b, client5b, _clock5b = self._make_armed_app(busy=True)
+        app5b.default_route = ("old-model", "provider")
+        _enter_normal(app5b, "keep draft")
+        self._run_colon(app5b, "steer starting colon steer")
+        steer_req5b = max(idx for idx, (m, _p) in enumerate(client5b.calls, 1) if m == "session.steer")
+        app5b._on_event(Event("message.complete", SID, {"text": "done"}))
+        _refuse(app5b, steer_req5b, 4010, "not steerable")
+        self.assertIsNotNone(app5b.starting)
+        self.assertTrue(app5b.starting_from_colon)
+        self.assertEqual(app5b.composer.text, "keep draft")
+        # If gateway drops/session adopts while starting is held, starting_from_colon prevents giving back to composer
+        app5b._adopt_session({"session_id": "other-sid"})
+        self.assertEqual(app5b.composer.text, "keep draft")
+        self.assertIsNone(app5b.starting)
+        self.assertFalse(app5b.starting_from_colon)
+
+        # 6. Gateway lost with in-flight colon steer -> never gives back to composer
+        app6, _client6, _clock6 = self._make_armed_app(busy=True)
+        _enter_normal(app6, "keep draft")
+        self._run_colon(app6, "steer lost colon steer")
+        app6._settle_lost_calls()
+        self.assertEqual(app6.composer.text, "keep draft")
+
+    def test_expanded_colon_prompt_preserves_provenance_across_queue_stop_and_recall(self) -> None:
+        app, client, _clock = self._make_armed_app(busy=True)
+        self._register(app, "skill")
+        _enter_normal(app, "keep draft")
+
+        # :skill while busy queues the command, then on turn.ended runs slash.exec and expands into a prompt;
+        # if another turn starts while slash.exec is in flight, its "send" expansion becomes a queued prompt.
+        self._run_colon(app, "skill my-skill arg")
+        self.assertEqual(len(app.queued), 1)
+        self.assertTrue(app.queued[0].from_colon)
+        app._on_event(Event("message.complete", SID, {"text": "done"}))
+        slash_req = max(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
+        app.turn_pending = True
+        _answer(app, slash_req, {"type": "send", "message": "/not-a-slash expanded prompt", "display": ":skill my-skill arg"})
+        self.assertEqual(len(app.queued), 1)
+        self.assertTrue(app.queued[0].from_colon)
+        self.assertIsNone(app.queued[0].command)
+
+        # Up recall with live draft does not touch draft; with empty draft cancels colon-origin prompt without restoring text
+        app._on_input(Key(CHAR, "i"))
+        app._on_input(Key(UP))
+        self.assertEqual(app.composer.text, "keep draft")
+        self.assertEqual(len(app.queued), 1)
+
+        # Stop with empty draft cancels colon-origin prompt without giving it back to composer
+        app.composer.replace(0, len(app.composer.text), "")
+        app._hold_queue("Stopped")
+        self.assertEqual(app.composer.text, "")
+        self.assertEqual(len(app.queued), 0)
+
+        # Up recall with empty draft also cancels colon-origin prompt without restoring into composer
+        app_up, client_up, _clock_up = self._make_armed_app(busy=True)
+        self._register(app_up, "skill")
+        self._run_colon(app_up, "skill my-skill arg")
+        app_up._on_event(Event("message.complete", SID, {"text": "done"}))
+        slash_up = max(idx for idx, (m, _p) in enumerate(client_up.calls, 1) if m == "slash.exec")
+        app_up.turn_pending = True
+        _answer(app_up, slash_up, {"type": "send", "message": "/not-a-slash expanded prompt", "display": ":skill my-skill arg"})
+        self.assertEqual(len(app_up.queued), 1)
+        app_up._on_input(Key(CHAR, "i"))
+        app_up._on_input(Key(UP))
+        self.assertEqual(app_up.composer.text, "")
+        self.assertEqual(len(app_up.queued), 0)
+
+        # If drained while idle (e.g. from queue into _start_turn paused/held), never reruns as slash command or leaks to draft
+        app2, client2, _clock2 = self._make_armed_app(busy=True)
+        self._register(app2, "skill")
+        _enter_normal(app2, "keep draft")
+        self._run_colon(app2, "skill my-skill arg")
+        app2._on_event(Event("message.complete", SID, {"text": "done"}))
+        slash_req2 = max(idx for idx, (m, _p) in enumerate(client2.calls, 1) if m == "slash.exec")
+        app2.turn_pending = True
+        _answer(app2, slash_req2, {"type": "send", "message": "/quit", "display": ":skill my-skill arg"})
+        self.assertEqual(len(app2.queued), 1)
+        self.assertTrue(app2.queued[0].from_colon)
+        app2._on_event(Event("message.complete", SID, {"text": "done"}))
+        for idx, (method, _params) in enumerate(client2.calls, 1):
+            if method == "config.get":
+                _answer(app2, idx, {"value": "claude-sonnet-4"})
+        self.assertIsNone(app2.exit_code)
+        self.assertEqual(client2.named("prompt.submit"), [{"session_id": SID, "text": "/quit", "queued": True}])
 
 
 if __name__ == "__main__":

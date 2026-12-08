@@ -816,13 +816,12 @@ class ModesMixin:
         if sid != self.sid or (gen is not None and gen != self._session_generation):
             return True  # that session was left meanwhile
         is_current = seq is None or seq == self._effort_switch_seq
-        if is_current:
-            self.effort_asked = ""
+        if not is_current:
+            return True  # a newer effort request superseded this one
+        self.effort_asked = ""
         if not refusal and value != level:
             refusal = f"it answered {json.dumps(value)}"
         if refusal:
-            if not is_current:
-                return True
             self.transcript.add_notice(EFFORT_REFUSED_NOTICE.format(level, refusal), NOTICE_WARN)
             if self.queued:
                 self.queue_held = True
@@ -834,7 +833,7 @@ class ModesMixin:
                 self.transcript.add_notice(
                     EFFORT_SENDS_NOTICE.format(level, sent) if sent != level else EFFORT_SET_NOTICE.format(level)
                 )
-            if is_current and not self._pending_setting_block():
+            if not self._pending_setting_block():
                 self._drain_unless_busy()
         return True
 
