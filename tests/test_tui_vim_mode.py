@@ -1323,10 +1323,11 @@ class LeaderHintTests(unittest.TestCase):
                     {
                         "s": "sessions",
                         "r": "history",
-                        "m": "accept (no approvals)",
+                        "m": "model",
                         "b": "bots",
                         "u": "rewind",
                         "t": "effort",
+                        "Tab": "accept (no approvals)",
                         "Esc": "cancel",
                     },
                 )
@@ -1336,6 +1337,9 @@ class LeaderHintTests(unittest.TestCase):
                     below_text = line_text(below[0])
                     self.assertIn("SPC:", below_text)
                     self.assertIn("s sessions", below_text)
+                    self.assertIn("m model", below_text)
+                    if cols >= 120:
+                        self.assertIn("Tab accept (no approvals)", below_text)
                     self.assertIn("Esc cancel", below_text)
                     self.assertLessEqual(len(below_text), cols)
                 else:
@@ -1424,19 +1428,20 @@ class LeaderHintTests(unittest.TestCase):
         self.assertEqual(ctx_followers["y"], "copy")
         self.assertEqual(ctx_followers["d"], "diff")
 
-        # 7. Plan mode and accept-all mode labels for `m` on main's normal -> accept -> plan -> normal cycle.
+        # 7. Plan mode and accept-all mode labels for `Tab` on main's normal -> accept -> plan -> normal cycle.
         app, _client, _clock = vim_app(cols=80, rows=24)
         app.plan_mode = True
         app._on_input(ESC)
         app._on_input(Key(CHAR, " "))
-        self.assertEqual(dict(app._leader_followers())["m"], "normal mode")
+        self.assertEqual(dict(app._leader_followers())["m"], "model")
+        self.assertEqual(dict(app._leader_followers())["Tab"], "normal mode")
         app.plan_mode = False
         app.approvals_off = True
-        self.assertEqual(dict(app._leader_followers())["m"], "plan mode")  # Hermes-owned accept
+        self.assertEqual(dict(app._leader_followers())["Tab"], "plan mode")  # Hermes-owned accept
         app.yolo_by_tui = True
-        self.assertEqual(dict(app._leader_followers())["m"], "exit accept")  # TUI-owned accept
+        self.assertEqual(dict(app._leader_followers())["Tab"], "exit accept")  # TUI-owned accept
 
-        # 8. Open completion menu omits `m` and `p` and keeps menu cue on info line.
+        # 8. Open completion menu omits `Tab` and `p`, keeps `m model`, and keeps menu cue on info line.
         from unittest.mock import patch
 
         app, _client, _clock = vim_app(cols=80, rows=24)
@@ -1444,7 +1449,8 @@ class LeaderHintTests(unittest.TestCase):
         app._on_input(Key(CHAR, " "))
         with patch.object(app, "_menu_rows", return_value=[("/help", "Show commands")]):
             followers = dict(app._leader_followers())
-            self.assertNotIn("m", followers)
+            self.assertEqual(followers["m"], "model")
+            self.assertNotIn("Tab", followers)
             self.assertNotIn("p", followers)
 
         # 9. Narrow fallback yields to safety cues (ESCAPE_AGAIN) and preserves at least one draft row at 80x24.
@@ -1472,24 +1478,24 @@ class LeaderHintTests(unittest.TestCase):
         from omh.tui.screen import paint_line
         from omh.tui.session_picker import SessionPicker, SessionRow
 
-        # 40x15 idle empty (7 followers -> 6 omitted)
+        # 40x15 idle empty (8 followers -> 7 omitted)
         app40, _client, _clock = vim_app(cols=40, rows=15)
         app40._on_input(ESC)
         app40._on_input(Key(CHAR, " "))
         line40 = line_text(app40._info_line(40))
-        self.assertEqual(line40.strip(), "NORMAL · SPC · Esc cancel · +6")
+        self.assertEqual(line40.strip(), "NORMAL · SPC · Esc cancel · +7")
         self.assertLessEqual(len(line40), 40)
 
-        # 40x15 typed draft (9 followers -> 8 omitted; previously showed `s sessions · +7`)
+        # 40x15 typed draft (10 followers -> 9 omitted)
         app40_draft, _client, _clock = vim_app(cols=40, rows=15)
         type_text(app40_draft, "keep draft")
         app40_draft._on_input(ESC)
         app40_draft._on_input(Key(CHAR, " "))
         draft40 = line_text(app40_draft._info_line(40))
-        self.assertEqual(draft40.strip(), "NORMAL · SPC · Esc cancel · +8")
+        self.assertEqual(draft40.strip(), "NORMAL · SPC · Esc cancel · +9")
         self.assertLessEqual(len(draft40), 40)
 
-        # ANSI vs NO_COLOR rendering both preserve `Esc cancel · +8`
+        # ANSI vs NO_COLOR rendering both preserve `Esc cancel · +9`
         from omh.tui.theme import without_colour
 
         ansi_bytes = paint_line(app40_draft._info_line(40), 40)
@@ -1501,7 +1507,7 @@ class LeaderHintTests(unittest.TestCase):
         app40_nocolor._on_input(Key(CHAR, " "))
         nocolor_bytes = paint_line(app40_nocolor._info_line(40), 40)
         self.assertNotIn("\x1b[38;", nocolor_bytes)
-        self.assertIn("Esc cancel · +8", nocolor_bytes)
+        self.assertIn("Esc cancel · +9", nocolor_bytes)
 
         # Esc clears ONLY the leader, keeping NORMAL mode and the typed draft
         app40_draft._on_input(ESC)
@@ -1518,20 +1524,20 @@ class LeaderHintTests(unittest.TestCase):
         self.assertIn("Esc cancel", plan40)
         self.assertLessEqual(len(plan40), 40)
 
-        # 40x15 waiting SessionPicker omits `s sessions` (6 followers -> 5 omitted) and keeps `Esc cancel`
+        # 40x15 waiting SessionPicker omits `s sessions` (7 followers -> 6 omitted) and keeps `Esc cancel`
         app40_pick, _client, _clock = vim_app(cols=40, rows=15)
         app40_pick._on_input(ESC)
         app40_pick.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app40_pick.stored_id, waiting=True)
         app40_pick._on_input(Key(CHAR, " "))
         pick40 = line_text(app40_pick._info_line(40))
-        self.assertEqual(pick40.strip(), "NORMAL · SPC · Esc cancel · +5")
+        self.assertEqual(pick40.strip(), "NORMAL · SPC · Esc cancel · +6")
 
         # 60x20 shows `s sessions`, `Esc cancel`, and accurate `+N in Vim help`
         app60, _client, _clock = vim_app(cols=60, rows=20)
         app60._on_input(ESC)
         app60._on_input(Key(CHAR, " "))
         line60 = line_text(app60._info_line(60))
-        self.assertIn("s sessions · Esc cancel · +5 in Vim help", line60)
+        self.assertIn("s sessions · Esc cancel · +6 in Vim help", line60)
         self.assertLessEqual(len(line60), 60)
 
         # Safety cues still win over Space inline hints at 40x15
@@ -1560,7 +1566,9 @@ class LeaderHintTests(unittest.TestCase):
         self.assertIn("high", info80)
         below80 = line_text(app80._leader_below_lines(80)[0])
         self.assertIn("SPC:", below80)
+        self.assertIn("m model", below80)
         self.assertIn("Esc cancel", below80)
+        self.assertLessEqual(len(below80), 80)
 
 
 if __name__ == "__main__":

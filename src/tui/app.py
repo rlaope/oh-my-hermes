@@ -6343,7 +6343,9 @@ class App(ModesMixin, AgentViewMixin):
     def _leader_matches(self, event: Key | Paste, *chars: str) -> bool:
         """Take an unmodified NORMAL follower only while the main composer owns the keys."""
         if not (
-            self.slot is None and self._front_picker() is None and self.composer.normal and self.composer.leader
+            self.slot is None and self._front_picker() is None
+            and self.list_selected is None and self.tree_selected is None and self.proofread_review is None
+            and self.composer.normal and self.composer.leader
             and isinstance(event, Key) and event.name == CHAR and event.char in chars
             and not (event.ctrl or event.alt or event.shift or event.reported_shift)
         ):
@@ -6373,13 +6375,22 @@ class App(ModesMixin, AgentViewMixin):
             return True
         if isinstance(event, Key) and event.name == ESCAPE:
             return self._escape(event)
+        if (
+            self.slot is None and self._front_picker() is None
+            and self.list_selected is None and self.tree_selected is None and self.proofread_review is None
+            and isinstance(event, Key) and event.name == TAB
+            and not (event.ctrl or event.alt or event.shift or event.reported_shift)
+        ):
+            self.composer._drop_pending()
+            self._mode_key(Key(TAB, shift=True))
+            return True
         if not isinstance(event, Key) or event.name != CHAR or event.ctrl or event.alt or event.shift or event.reported_shift:
             self._on_composer(self._edit(self.composer, event), event)
             return True
         if self._sessions_key(event) or self._board_key(event) or self._plan_fold_key(event) or self._search_open_key(event):
             return True
         if self._leader_matches(event, "m"):
-            self._mode_key(Key(TAB, shift=True))
+            self._model("")
         elif self._leader_matches(event, "u"):
             self._rewind("")
         elif self._leader_matches(event, "y"):
@@ -6415,7 +6426,7 @@ class App(ModesMixin, AgentViewMixin):
         )
 
     def _leader_mode_label(self) -> str:
-        """What `Space m` (`_cycle_mode`) will do next on main's normal -> accept -> plan -> normal cycle."""
+        """What `Space Tab` (`_cycle_mode`) will do next on main's normal -> accept -> plan -> normal cycle."""
         if self.mode_request_open:
             next_mode = NEXT_MODE.get(self.mode_target or self.mode_asked, MODE_NORMAL)
             return {
@@ -6444,9 +6455,7 @@ class App(ModesMixin, AgentViewMixin):
         if self.picker is None:
             items.append(("s", "sessions"))
         items.append(("r", "history"))
-        menu_open = bool(self._menu_rows())
-        if not menu_open:
-            items.append(("m", self._leader_mode_label()))
+        items.append(("m", "model"))
         items.append(("b", "bots"))
         if not self._busy() and bool(self.sid):
             items.append(("u", "rewind"))
@@ -6454,10 +6463,13 @@ class App(ModesMixin, AgentViewMixin):
             items.append(("y", "copy"))
         if bool(self.session_cwd):
             items.append(("d", "diff"))
+        menu_open = bool(self._menu_rows())
         payload = self.hud.payload if self.hud is not None else None
         if not menu_open and plan_state(payload) == "open" and self.panel_shown and not self.plan_room_collapsed:
             items.append(("p", "expand plan" if self.plan_folded else "fold plan"))
         items.append(("t", "effort"))
+        if not menu_open:
+            items.append(("Tab", self._leader_mode_label()))
         if self.viewing is None and (self._busy() or bool(self.composer.text)):
             items.append(("c", "interrupt" if self._busy() else "clear"))
         if not self.composer.text.strip():

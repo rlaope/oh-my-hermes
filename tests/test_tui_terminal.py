@@ -743,6 +743,57 @@ class TerminalPtyTests(unittest.TestCase):
         with Terminal(self.slave, self.slave):
             self.close(self.master)
 
+    def test_vim_leader_model_mode_and_shift_tab_over_pty(self) -> None:
+        from test_tui_modes import make_app, type_text
+
+        with Terminal(self.slave, self.slave) as term:
+            self.master_output()
+            app, client = make_app()
+            app.composer.set_vim(True)
+            type_text(app, "keep draft")
+            decoder = KeyDecoder()
+
+            def send_bytes(payload: bytes) -> None:
+                os.write(self.master, payload)
+                raw = self.read_exactly(term, len(payload))
+                for event in decoder.feed(raw):
+                    app._on_input(event)
+
+            # Plain Shift+Tab in INSERT cycles mode
+            send_bytes(b"\x1b[Z")
+            self.assertTrue(app.plan_mode)
+            self.assertFalse(app.composer.normal)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Enter NORMAL; plain Shift+Tab still cycles mode
+            os.write(self.master, b"\x1b")
+            self.read_exactly(term, 1)
+            for event in decoder.feed(b"\x1b") or decoder.flush():
+                app._on_input(event)
+            self.assertTrue(app.composer.normal)
+            send_bytes(b"\x1b[Z")
+            self.assertFalse(app.plan_mode)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Space Tab in NORMAL cycles mode preserving draft
+            send_bytes(b" \t")
+            self.assertTrue(app.plan_mode)
+            self.assertFalse(app.composer.leader)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Space Shift+Tab in NORMAL does NOT cycle mode
+            send_bytes(b" \x1b[Z")
+            self.assertTrue(app.plan_mode)
+            self.assertFalse(app.composer.leader)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Space m in NORMAL opens /model picker preserving draft
+            send_bytes(b" m")
+            self.assertEqual(client.named("model.options"), [{"session_id": app.sid, "include_unconfigured": True}])
+            self.assertIsNotNone(app.model_picker)
+            self.assertFalse(app.composer.leader)
+            self.assertEqual(app.composer.text, "keep draft")
+
 
 if __name__ == "__main__":
     unittest.main()
