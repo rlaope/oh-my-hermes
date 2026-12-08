@@ -515,6 +515,12 @@ class ModesMixin:
         if not yolo:
             self.yolo_by_tui = False  # nothing has approvals off now, the TUI's own switch included
 
+    def _pending_setting_block(self) -> str:
+        return ""
+
+    def _drain_unless_busy(self) -> None:
+        return None
+
     def _mode_key(self, event: Key | Paste) -> bool:
         """Shift+Tab cycles the input mode; with a completion menu open it stays the no-op it was.
 
@@ -784,6 +790,8 @@ class ModesMixin:
         if sid == self.sid and self.effort_asked == level:
             self.effort_asked = ""
         self._say_unanswered(echo, "config.set", seconds)
+        if not self._pending_setting_block():
+            self._drain_unless_busy()
 
     def _on_effort_answer(self, sid: str, level: str, value: object, refusal: str = "", said: bool = False) -> bool:
         """Hermes answered an effort call: its `value` is the level it set, or `refusal` says why it set none."""
@@ -802,6 +810,8 @@ class ModesMixin:
                 self.transcript.add_notice(
                     EFFORT_SENDS_NOTICE.format(level, sent) if sent != level else EFFORT_SET_NOTICE.format(level)
                 )
+        if not self._pending_setting_block():
+            self._drain_unless_busy()
         return True
 
     def _turn_off_yolo_set_here(self, sid: str) -> None:
