@@ -71,6 +71,7 @@ from pathlib import Path
 import re
 import stat
 import time
+from urllib.parse import urlsplit
 
 from ..install.config_adapter import read_config
 from ..install.plugin_pack import PLUGIN_MANAGED_MANIFEST, read_plugin_manifest
@@ -109,6 +110,12 @@ NOTICE_DELETED_PROFILE_STORE = "deleted_profile_store"
 NOTICE_PROFILE_NOT_SERVED = "profile_store_unusable"
 NOTICE_STALE_BUNDLE = "stale_plugin_bundle"
 NOTICE_DRAINING = "draining"
+NOTICE_LOCAL_PROXY_AUTH_EXPIRED = "local_proxy_auth_expired"
+NOTICE_LOCAL_PROXY_AUTH_EXPIRING = "local_proxy_auth_expiring"
+LOCAL_PROXY_AUTH_WARN_SECONDS = 3600.0
+LOCAL_PROXY_AUTH_MAX_FILES = 64
+LOCAL_PROXY_AUTH_MAX_BYTES = 64 << 10
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 DRAIN_RESTART = "restart"
 DRAIN_REQUEST = "drain_request"
 DRAIN_STOPPING = "stopping"
@@ -308,6 +315,265 @@ def gateway_notices(
             f"run `{restart_command}` when a restart suits the bots it serves; OMH does not restart it",
         ))
     return notices
+
+
+def _is_reparse_point(st: os.stat_result) -> bool:
+    return bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def _strip_yaml_scalar(raw: str) -> str:
+    """Extract a single-line YAML scalar, stripping unquoted inline `# comments` and matching quotes."""
+    s = raw.strip()
+    if not s:
+        return ""
+    quote = ""
+    out: list[str] = []
+    for idx, ch in enumerate(s):
+        if quote:
+            out.append(ch)
+            if ch == quote and (quote == "'" or idx == 0 or s[idx - 1] != "\\"):
+                quote = ""
+            continue
+        if ch in ("'", '"') and not out:
+            quote = ch
+            out.append(ch)
+            continue
+        if ch == "#" and (idx == 0 or s[idx - 1].isspace()):
+            break
+        out.append(ch)
+    cleaned = "".join(out).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+        return cleaned[1:-1].strip()
+    return cleaned
+
+
+def _split_yaml_kv(text: str) -> tuple[str, str] | None:
+    """Split a YAML `key: value` line respecting quoted keys (returns `(clean_key, raw_value)` or None)."""
+    quote = ""
+    for idx, ch in enumerate(text):
+        if quote:
+            if ch == quote and (quote == "'" or idx == 0 or text[idx - 1] != "\\"):
+                quote = ""
+            continue
+        if ch in ("'", '"') and idx == 0:
+            quote = ch
+            continue
+        if ch == ":":
+            key = _strip_yaml_scalar(text[:idx])
+            return (key, text[idx + 1 :]) if key else None
+    return None
+
+
+def _parse_local_proxy_config(raw: str) -> tuple[str, str, str, bool]:
+    """Stdlib-only scan of `<hermes_home>/config.yaml` for `(provider, default_model, base_url, has_fallback)`."""
+    section = ""
+    sub_provider = ""
+    sub_indent: int | None = None
+    seq_name = ""
+    seq_url = ""
+    seq_indent: int | None = None
+    provider_name = ""
+    default_model = ""
+    model_base_url = ""
+    provider_urls: dict[str, str] = {}
+    has_fallback = False
+
+    def _flush_seq() -> None:
+        nonlocal seq_name, seq_url
+        if seq_name and seq_url:
+            provider_urls[seq_name] = seq_url
+        seq_name, seq_url = "", ""
+
+    for raw_line in raw.splitlines():
+        line = raw_line.replace("\t", "  ")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            _flush_seq()
+            sub_provider, sub_indent, seq_indent = "", None, None
+            kv = _split_yaml_kv(stripped)
+            if kv is None:
+                section = ""
+                continue
+            section, rest = kv
+            val = _strip_yaml_scalar(rest)
+            if section in ("fallback_providers", "fallback_model"):
+                if val and val.lower() not in ("[]", "{}", "null", "none", "~"):
+                    has_fallback = True
+            continue
+        if section == "model":
+            kv = _split_yaml_kv(stripped)
+            if kv is not None:
+                k, v = kv[0], _strip_yaml_scalar(kv[1])
+                if k == "provider":
+                    provider_name = v
+                elif k == "default":
+                    default_model = v
+                elif k in ("base_url", "url") and v:
+                    model_base_url = v
+        elif section in ("providers", "custom_providers"):
+            if stripped.startswith("-"):
+                if seq_indent is None or indent <= seq_indent:
+                    _flush_seq()
+                    seq_indent = indent
+                after_dash = stripped[1:].strip()
+                kv = _split_yaml_kv(after_dash)
+                if kv is not None:
+                    k, v = kv[0], _strip_yaml_scalar(kv[1])
+                    if k in ("name", "id", "provider") and v:
+                        seq_name = v
+                    elif k in ("base_url", "url") and v:
+                        seq_url = v
+            elif seq_indent is not None and indent > seq_indent:
+                kv = _split_yaml_kv(stripped)
+                if kv is not None:
+                    k, v = kv[0], _strip_yaml_scalar(kv[1])
+                    if k in ("name", "id", "provider") and v:
+                        seq_name = v
+                    elif k in ("base_url", "url") and v:
+                        seq_url = v
+            else:
+                if sub_indent is None or indent <= sub_indent:
+                    kv = _split_yaml_kv(stripped)
+                    if kv is not None:
+                        sub_provider = kv[0]
+                        sub_indent = indent
+                elif sub_provider:
+                    kv = _split_yaml_kv(stripped)
+                    if kv is not None and kv[0] in ("base_url", "url"):
+                        val = _strip_yaml_scalar(kv[1])
+                        if val:
+                            provider_urls[sub_provider] = val
+        elif section == "fallback_providers":
+            if stripped.startswith("-"):
+                has_fallback = True
+        elif section == "fallback_model":
+            if stripped.startswith("-"):
+                has_fallback = True
+            else:
+                kv = _split_yaml_kv(stripped)
+                if kv is not None and kv[0] in ("provider", "model") and _strip_yaml_scalar(kv[1]):
+                    has_fallback = True
+    _flush_seq()
+    resolved_url = provider_urls.get(provider_name, "") or model_base_url
+    return provider_name, default_model, resolved_url, has_fallback
+
+
+def _is_loopback_http_url(url: str) -> bool:
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+
+
+def local_proxy_auth_notice(
+    hermes_home: Path, *, auth_dir: Path | None = None, now: float | None = None
+) -> GatewayNotice | None:
+    """Read-only preflight: warn when a configured local Claude OAuth proxy's auth files are all expired or expiring.
+
+    Only activates when `<hermes_home>/config.yaml` points its active `model.provider` (or `model.base_url`) at a
+    loopback proxy URL (e.g. `http://127.0.0.1:8317/v1`) serving a Claude route. Reads only `type`, `disabled`, and
+    `expired` metadata from `~/.cli-proxy-api/claude-*.json` (never token/secret values, never follows symlinks,
+    never calls the network).
+    """
+    config_path = hermes_home / "config.yaml"
+    try:
+        cfg_st = os.lstat(config_path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(cfg_st.st_mode) or _is_reparse_point(cfg_st) or cfg_st.st_size > GATEWAY_STATE_BYTES:
+        return None
+    try:
+        raw_cfg = read_config(config_path)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not isinstance(raw_cfg, str) or not raw_cfg.strip():
+        return None
+    provider_name, default_model, base_url, has_fallback = _parse_local_proxy_config(raw_cfg)
+    if not _is_loopback_http_url(base_url):
+        return None
+    if "claude" not in provider_name.lower() and "claude" not in default_model.lower():
+        return None
+
+    directory = auth_dir if auth_dir is not None else (Path.home() / ".cli-proxy-api")
+    try:
+        dir_st = os.lstat(directory)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(dir_st.st_mode) or _is_reparse_point(dir_st):
+        return None
+    moment = time.time() if now is None else now
+    expiries: list[float] = []
+    try:
+        all_candidates = sorted(directory.glob("claude-*.json"))
+    except OSError:
+        return None
+    truncated = len(all_candidates) > LOCAL_PROXY_AUTH_MAX_FILES
+    candidates = all_candidates[:LOCAL_PROXY_AUTH_MAX_FILES]
+    for path in candidates:
+        try:
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode) or _is_reparse_point(st) or st.st_size > LOCAL_PROXY_AUTH_MAX_BYTES:
+                continue
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("disabled") is True:
+            continue
+        kind = str(payload.get("type") or "claude").strip().lower()
+        if kind != "claude":
+            continue
+        raw_exp = payload.get("expired")
+        if not isinstance(raw_exp, str) or not raw_exp.strip():
+            continue
+        try:
+            parsed = strict_fromisoformat(raw_exp.strip())
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        expiries.append(parsed.timestamp())
+
+    if not expiries:
+        return None
+    total = len(expiries)
+    live = [exp for exp in expiries if exp > moment]
+    if not live:
+        if truncated:
+            # Fail open: we did not inspect files past the cap, so a healthy token may exist beyond index 64.
+            return None
+        if has_fallback:
+            text = (
+                f"Local Claude proxy OAuth tokens are all expired ({total}/{total}) — "
+                "run `cliproxyapi -claude-login` to restore Claude, or sessions will use your fallback provider."
+            )
+            action = "run `cliproxyapi -claude-login` to renew Claude OAuth"
+        else:
+            text = (
+                f"Local Claude proxy OAuth tokens are all expired ({total}/{total}) and no fallback provider is set — "
+                "run `cliproxyapi -claude-login`, switch with `/model`, or add a backup with `hermes fallback add`."
+            )
+            action = "run `cliproxyapi -claude-login` and configure a backup with `hermes fallback add`"
+        return GatewayNotice(NOTICE_LOCAL_PROXY_AUTH_EXPIRED, text, "", action)
+    remaining = max(live) - moment
+    if remaining <= LOCAL_PROXY_AUTH_WARN_SECONDS:
+        mins = max(1, int(remaining // 60))
+        text = (
+            f"Local Claude proxy OAuth tokens expire in ~{mins}m ({len(live)}/{total} active) — "
+            "run `cliproxyapi -claude-login` soon to avoid interruptions."
+        )
+        return GatewayNotice(
+            NOTICE_LOCAL_PROXY_AUTH_EXPIRING,
+            text,
+            "",
+            "run `cliproxyapi -claude-login` to refresh Claude OAuth",
+        )
+    return None
 
 
 def gateway_session_store_status(hermes_home: Path, *, now: float | None = None) -> str | None:

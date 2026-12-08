@@ -349,6 +349,52 @@ class WorkingRowTests(unittest.TestCase):
         self.assertEqual(working_rows(app)[0][2:], "No response from provider in 120s — reconnecting… (0s · esc to interrupt)")
         self.assertEqual(line_width(app._tail(30)[-2]), 30)  # a narrow row is cut at the edge
 
+    def test_non_ascii_hermes_spinner_verbs_fall_back_to_english_working(self) -> None:
+        # Even when Hermes' `display.language` is non-English (e.g. Korean `숙고 중`), OMH Native TUI keeps
+        # its working row English-only instead of mixing `숙고 중…` with English facts.
+        app, clock = self.busy()
+        app.effort = "high"
+        app.transcript.activity = "(◔_◔) 숙고 중..."
+        clock.now += 152
+        row = working_rows(app, 90)[0]
+        self.assertEqual(row[2:], "Working… (2m 32s · thinking with high effort · esc to interrupt)")
+        self.assertNotIn("숙고", row)
+        # If an English spinner verb was already active earlier in the turn, keep it rather than replacing with Korean.
+        app.transcript.activity = "(⌐■_■) analyzing..."
+        self.assertTrue(working_rows(app, 90)[0][2:].startswith("Analyzing…"))
+        app.transcript.activity = "(°ロ°) 고민 중..."
+        self.assertTrue(working_rows(app, 90)[0][2:].startswith("Analyzing…"))
+
+    def test_auto_recovery_retry_status_stays_visible_in_warn_on_narrow_split_panes_and_clears_on_output(self) -> None:
+        app, clock = self.busy()
+        app.effort = "high"
+        app.transcript.activity = "(◔_◔) 숙고 중..."
+        app.transcript.status = (
+            "⏳ Provider temporarily unavailable — retrying automatically in 64s (cycle 3/5); press Esc to stop"
+        )
+        clock.now += 152
+        # Even on an 80-col split pane, the retry countdown stays primary in warn style (never hidden behind effort).
+        tail = app._tail(80)
+        row = tail[-2]
+        text = line_text(row)
+        self.assertIn("Retrying in 64s (cycle 3/5) — provider unavailable…", text)
+        self.assertNotIn("thinking with high effort", text)
+        self.assertEqual((row[0].style, row[2].style), (THEME.warn, THEME.warn))
+        # Once the retry succeeds and tokens stream, the recovery warning clears back to the normal accent spinner.
+        from omh.tui.gateway import Event
+
+        app.transcript.apply(Event("message.delta", None, {"text": "Recovered."}))
+        self.assertEqual(app.transcript.status, "")
+        normal_row = app._tail(90)[-2]
+        self.assertEqual(normal_row[0].style, THEME.accent)
+        self.assertTrue(line_text(normal_row)[2:].startswith("Working…"))
+        # OMH memory recall lines mentioning "rate limit" or "overloaded" must never trigger warn mode or clear.
+        app.transcript.status = "◫ OMH — recalled 2 memories (rate limit notes)"
+        recall_row = app._tail(120)[-2]
+        self.assertEqual(recall_row[0].style, THEME.accent)
+        app.transcript.apply(Event("message.delta", None, {"text": "more"}))
+        self.assertEqual(app.transcript.status, "◫ OMH — recalled 2 memories (rate limit notes)")
+
     def test_a_narrow_row_drops_the_effort_before_the_interrupt(self) -> None:
         app, clock = self.busy()
         app.transcript.activity, app.effort = "(⌐■_■) synthesizing...", "high"

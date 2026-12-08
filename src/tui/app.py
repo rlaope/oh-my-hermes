@@ -403,6 +403,7 @@ from .transcript import (
     NOTICE_OK,
     NOTICE_WARN,
     OUTPUT_FAILED,
+    is_recovery_status,
     OUTPUT_INDENT,
     OUTPUT_MARK,
     OUTPUT_MARKED,
@@ -2106,6 +2107,28 @@ def spinner_shaped(text: str) -> bool:
     return bool(working_verb(stripped)) and stripped.endswith((SPINNER_DOTS, "…"))
 
 
+_AUTORECOVER_NOTICE_RE = re.compile(
+    r"^provider\s+temporarily\s+unavailable\s+[—-]\s+retrying\s+automatically\s+in\s+"
+    r"(\d+(?:\.\d+)?s|\d+m(?:\s*\d+s)?)\s*\((cycle\s+\d+/\d+)\)",
+    re.IGNORECASE,
+)
+_STOP_HINT_TAIL_RE = re.compile(
+    r"\s*;\s*(?:press\s+esc\s+to\s+stop|send\s+/stop\s+to\s+cancel)\s*$",
+    re.IGNORECASE,
+)
+
+
+def recovery_status_label(text: str) -> str:
+    """Compact, English-first primary label for a provider retry/recovery status (omits duplicate stop hints)."""
+    cleaned = _STOP_HINT_TAIL_RE.sub("", working_verb(text)).strip()
+    if not cleaned:
+        return WORKING_VERB
+    match = _AUTORECOVER_NOTICE_RE.match(cleaned)
+    if match:
+        return f"Retrying in {match.group(1)} ({match.group(2)}) — provider unavailable"
+    return cleaned
+
+
 def working_spans(text: str, frame: int, theme: Theme) -> list[Span]:
     """What Hermes is doing, muted, with a bright highlight `SWEEP_CLUSTERS` wide at `frame`'s place; it sweeps
     across and starts over after a pause as long as itself. Frame 0 falls in that pause, so the first frame,
@@ -3314,7 +3337,12 @@ class App(ModesMixin, AgentViewMixin):
         leaves out the old-plugin-code hint, which a TUI relaunched for an
         update says itself (`GATEWAY_UPDATE_NOTICE`).
         """
-        from ..maintenance.hermes_gateway import NOTICE_STALE_BUNDLE, gateway_notice_home, gateway_notices
+        from ..maintenance.hermes_gateway import (
+            NOTICE_STALE_BUNDLE,
+            gateway_notice_home,
+            gateway_notices,
+            local_proxy_auth_notice,
+        )
 
         history = history_path(self.environ)
         if history is None:
@@ -3328,6 +3356,9 @@ class App(ModesMixin, AgentViewMixin):
             for notice in gateway_notices(home, label=label, restart_command=command):
                 if not (skip_stale and notice.kind == NOTICE_STALE_BUNDLE):
                     self.transcript.add_notice(notice.text, NOTICE_WARN)
+        proxy_notice = local_proxy_auth_notice(current)
+        if proxy_notice is not None:
+            self.transcript.add_notice(proxy_notice.text, NOTICE_WARN)
 
     def _whats_new_on_launch(self) -> None:
         """Put this version's What's new under the launch card when it is due (`whats_new.is_due`), to be recorded as
@@ -12851,29 +12882,53 @@ class App(ModesMixin, AgentViewMixin):
                    Span(f" ({elapsed}{written})", self.theme.muted))
             lines.append(truncate_line(row, cols))
         elif self._busy():
-            # The verb slot keeps Hermes' spinner verb (the last one this turn while a status says more); a status it
-            # reports (`◫ OMH — recalled 4 memories`) goes after the facts, dim, and is the first to give way.
-            spun = working_verb(self.transcript.activity) if spinner_shaped(self.transcript.activity) else ""
+            # Keep OMH Native TUI spinner verbs English-only (ignore localized non-ASCII spinner verbs from Hermes
+            # like Korean "숙고 중" when `display.language` is non-English). When Hermes reports a provider retry or
+            # auto-recovery backoff on `status.update`, promote it to the primary warn slot instead of hiding it as a
+            # dim tail that gets dropped on split panes while leaving `Working… (… · thinking with high effort)`.
+            activity_is_spinner = spinner_shaped(self.transcript.activity)
+            raw_spun = working_verb(self.transcript.activity) if activity_is_spinner else ""
+            has_non_ascii_letter = any(
+                unicodedata.category(ch)[0] in "LM" and not ch.isascii() for ch in raw_spun
+            )
+            spun = raw_spun if (raw_spun and not has_non_ascii_letter) else ""
             self.spinner_verb = spun or self.spinner_verb
             verb = self.spinner_verb or WORKING_VERB
-            raw_status = self.transcript.status if self.transcript.status.strip() else ("" if spun else self.transcript.activity)
-            recall_parts = omh_recall_status_parts(raw_status)
-            said = (recall_parts[1] if recall_parts else "") or working_verb(self.transcript.status) or ("" if spun else working_verb(self.transcript.activity))
-            text = f"{verb}…"
-            if self.transcript.moa:
-                text = f"{text} · {self.transcript.moa}"
+            recovery_source = self.transcript.status if (not self.transcript.tool_running() and is_recovery_status(self.transcript.status)) else ""
             frame = self._spinner_frame()
             elapsed = elapsed_text(now - (self.busy_since or now))
             written = f"↓{compact_count(self.turn_shown)} tokens" if self.turn_shown else ""
+            interrupt = self._interrupt_hint() if self._esc_interrupts() else ""  # else Esc means something else now
+            if recovery_source:
+                recovery_text = f"{recovery_status_label(recovery_source)}…"
+                lead = (Span(WORKING_GLYPHS[frame % len(WORKING_GLYPHS)], self.theme.warn), Span(" "),
+                        Span(recovery_text, self.theme.warn))
+                row: Line = lead
+                for facts in ((elapsed, written, interrupt), (elapsed, interrupt), (interrupt,)):
+                    joined = " · ".join(fact for fact in facts if fact)
+                    candidate = (*lead, *((Span(f" ({joined})", self.theme.muted),) if joined else ()))
+                    if line_width(candidate) <= cols:
+                        row = candidate
+                        break
+                lines.append(truncate_line(row, cols))
+                tip = self._tip_line(cols)
+                if tip is not None:
+                    lines.append(tip)
+                return lines
+            raw_status = self.transcript.status if self.transcript.status.strip() else ("" if activity_is_spinner else self.transcript.activity)
+            recall_parts = omh_recall_status_parts(raw_status)
+            said = (recall_parts[1] if recall_parts else "") or working_verb(self.transcript.status) or ("" if activity_is_spinner else working_verb(self.transcript.activity))
+            text = f"{verb}…"
+            if self.transcript.moa:
+                text = f"{text} · {self.transcript.moa}"
             effort = ""
             if self.effort in contract.REASONING_LEVELS and self.effort != "none":  # `none` is thinking off
                 effort = THINKING_EFFORT.format(self.effort_shown)
-            interrupt = self._interrupt_hint() if self._esc_interrupts() else ""  # else Esc means something else now
             lead = (Span(WORKING_GLYPHS[frame % len(WORKING_GLYPHS)], self.theme.accent), Span(" "),
                     *working_spans(text, frame, self.theme))
             # A narrow row drops whole facts, the effort first (the info line says it where it has room), then the
             # tokens, the time, and the interrupt last; only a verb too long for the row alone is cut at the edge.
-            row: Line = lead
+            row = lead
             if recall_parts:
                 recall_glyph, recall_text = recall_parts
                 status: Line = (
