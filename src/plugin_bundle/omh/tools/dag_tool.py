@@ -1977,7 +1977,7 @@ def export_units(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
     return units
 
 
-def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]]) -> str:
+def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]], *, omh_home: Path | None = None) -> str:
     """The goal text frozen into the contract: the run's goal, then each unit's own instructions under its id."""
     nodes = {str(node["id"]): node for node in record["nodes"]}
     lines = [f"dag-ulw run {record['name']}: {record.get('goal') or record['name']}",
@@ -1988,7 +1988,9 @@ def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]]) -> str:
         lines += ["", dag_run.CRITERIA_HEAD_LINE, *(f"- {item['id']}: {item['text']}" for item in criteria)]
     for unit in units:
         node = nodes[unit["unit_id"]]
-        lines += ["", f"## {unit['unit_id']}", str(node["prompt"])]
+        prompt = (dag_run.expand_handoffs(str(node["prompt"]), record, node, omh_home)
+                  if omh_home is not None else str(node["prompt"]))
+        lines += ["", f"## {unit['unit_id']}", prompt]
         # An exported builder gets the focus the verifier will judge it on, as a native one does in `task_for`.
         # The shared-machine line is not repeated here: the fanout unit prompt carries its own
         # (`unit.shared_machine`), and a second copy in the goal section was the g62 verifier's duplicate.
@@ -2026,7 +2028,7 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
                 "spawn_plan_required",
                 f"{len(units)} units need a spawn_plan answering {', '.join(SPAWN_PLAN_FIELDS)}.")
         payload["spawn_plan"] = {field: str(plan[field]) for field in SPAWN_PLAN_FIELDS}
-    goal = export_goal(record, units)
+    goal = export_goal(record, units, omh_home=omh_home)
     fanout_id = "fanout-" + hashlib.sha256(" ".join(goal.split()).encode("utf-8")).hexdigest()[:12]
     folder = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), "x").parent
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
