@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from _tui_lines import line_text
-from test_tui_modes import SID, make_app, type_text
+from test_tui_modes import SID, make_app, notices as transcript_notices, type_text
 from test_tui_rewind import Clock
 from test_tui_subagents import FIRST
 
@@ -653,6 +653,271 @@ class DraftProtectionTests(unittest.TestCase):
         app._session_generation += 1
         self._answer_slot(app, clock, Key(CHAR, "2"))
         self.assertEqual(client.named("slash.exec"), [])
+
+
+class Lane4BlockerRegressionTests(unittest.TestCase):
+    """Regression tests for Lane 4 blockers 1-7 and secondary polish."""
+
+    def _make_armed_app(self, *, busy: bool = False):
+        clock = Clock()
+        app, client = make_app(busy=busy, clock=clock)
+        app.size = (80, 24)
+        app.composer.set_vim(True)
+        return app, client, clock
+
+    def _run_colon(self, app: app_module.App, command: str) -> None:
+        app._on_input(Key(ESCAPE))
+        app._on_input(Key(CHAR, ":"))
+        _press(app, command)
+        app._on_input(Key(ENTER))
+
+    def _answer_slot(self, app: app_module.App, clock: Clock, key: Key) -> None:
+        clock.now += app_module.SLOT_ARM_SECONDS + 0.1
+        app._on_input(key)
+
+    def _register(self, app: app_module.App, *names: str) -> None:
+        app.catalog = tuple((name, name) for name in names)
+        app.known_slash = app_module.known_names(app.catalog)
+
+    def test_blocker1_queued_prompt_held_on_effort_refused_and_expired(self) -> None:
+        for mode in ("refused", "expired"):
+            with self.subTest(mode=mode):
+                app, client, clock = self._make_armed_app()
+                app.effort = "low"
+                self._run_colon(app, "effort high")
+                req_id = len(client.calls)
+                app.queued.append(app_module.QueuedLine("queued prompt"))
+                self.assertEqual(client.named("prompt.submit"), [])
+                self.assertEqual(len(app.queued), 1)
+                if mode == "refused":
+                    _refuse(app, req_id, 4002, "bad effort")
+                else:
+                    clock.now += app_module.CALL_ANSWER_SECONDS + 1.0
+                    app._expire_calls()
+                self.assertEqual(client.named("prompt.submit"), [])
+                self.assertTrue(app.queue_held)
+                self.assertIn(app_module.QUEUE_HELD_SETTING_NOTICE, transcript_notices(app))
+                # Fresh send afterward works normally
+                app._on_input(Key(CHAR, "i"))
+                type_text(app, "fresh send")
+                app._on_input(Key(ENTER))
+                self.assertEqual(
+                    client.named("prompt.submit"),
+                    [{"session_id": SID, "text": "fresh send"}],
+                )
+
+    def test_blocker1_queued_prompt_held_on_model_refused_expired_and_keep(self) -> None:
+        for mode in ("refused", "expired", "keep"):
+            with self.subTest(mode=mode):
+                app, client, clock = self._make_armed_app()
+                app.model = "current-model"
+                self._run_colon(app, "model guarded-model")
+                req_id = len(client.calls)
+                app.queued.append(app_module.QueuedLine("queued prompt"))
+                self.assertEqual(client.named("prompt.submit"), [])
+                if mode == "refused":
+                    _refuse(app, req_id, 4003, "model unavailable")
+                elif mode == "expired":
+                    clock.now += app_module.CALL_ANSWER_SECONDS + 1.0
+                    app._expire_calls()
+                else:
+                    _answer(app, req_id, {"key": "model", "value": "", "confirm_required": True, "confirm_message": "Costly."})
+                    self._answer_slot(app, clock, Key(CHAR, "1"))  # Keep current model
+                self.assertEqual(client.named("prompt.submit"), [])
+                self.assertTrue(app.queue_held)
+                # Fresh send afterward works normally
+                app._on_input(Key(CHAR, "i"))
+                type_text(app, "fresh send")
+                app._on_input(Key(ENTER))
+                self.assertEqual(
+                    client.named("prompt.submit"),
+                    [{"session_id": SID, "text": "fresh send"}],
+                )
+
+        # Successful model switch still auto-drains queued prompt
+        app, client, _clock = self._make_armed_app()
+        self._run_colon(app, "model good-model")
+        req_id = len(client.calls)
+        app.queued.append(app_module.QueuedLine("queued prompt"))
+        _answer(app, req_id, {"key": "model", "value": "good-model"})
+        self.assertEqual(
+            client.named("prompt.submit"),
+            [{"session_id": SID, "text": "queued prompt", "queued": True}],
+        )
+
+    def test_blocker2_overlapping_model_and_effort_keep_pending_gate(self) -> None:
+        app, client, _clock = self._make_armed_app()
+        app.model = "base-model"
+        self._run_colon(app, "model model-A")
+        req_a = len(client.calls)
+        self._run_colon(app, "model model-B")
+        _answer(app, req_a, {"key": "model", "value": "model-A"})
+        self.assertEqual(app.model_asked, "model-B")
+        self.assertNotEqual(app.model, "model-A")
+        self.assertTrue(app._pending_setting_block())
+        app._on_input(Key(CHAR, "i"))
+        type_text(app, "too early")
+        app._on_input(Key(ENTER))
+        self.assertEqual(client.named("prompt.submit"), [])
+
+        app2, client2, _clock2 = self._make_armed_app()
+        app2.effort = "low"
+        self._run_colon(app2, "effort high")
+        req_1 = len(client2.calls)
+        self._run_colon(app2, "effort medium")
+        self._run_colon(app2, "effort high")
+        _answer(app2, req_1, {"key": "reasoning", "value": "high"})
+        self.assertEqual(app2.effort_asked, "high")
+        self.assertTrue(app2._pending_setting_block())
+        app2._on_input(Key(CHAR, "i"))
+        type_text(app2, "too early")
+        app2._on_input(Key(ENTER))
+        self.assertEqual(client2.named("prompt.submit"), [])
+
+    def test_blocker3_stale_aba_session_replies_do_not_overwrite_revisited_session(self) -> None:
+        app, client, _clock = self._make_armed_app()
+        app.model = "orig-model"
+        app.effort = "low"
+        self._run_colon(app, "model stale-model")
+        model_req = len(client.calls)
+        self._run_colon(app, "effort high")
+        effort_req = len(client.calls)
+
+        # Adopt B (gen 1) then re-adopt A (gen 2)
+        app._adopt_session({"session_id": "sess-b", "info": {"model": "model-b", "reasoning_effort": "medium"}})
+        app._adopt_session({"session_id": SID, "info": {"model": "fresh-model", "reasoning_effort": ""}})
+        self.assertEqual(app._session_generation, 2)
+        revisited_effort = app.effort
+
+        _answer(app, model_req, {"key": "model", "value": "stale-model"})
+        _answer(app, effort_req, {"key": "reasoning", "value": "high"})
+        self.assertEqual(app.model, "fresh-model")
+        self.assertEqual(app.effort, revisited_effort)
+        self.assertNotEqual(app.effort, "high")
+
+    def test_blocker4_slash_driven_sends_and_busy_steer_blocked_by_pending_setting(self) -> None:
+        app, client, _clock = self._make_armed_app()
+        self._register(app, "plan", "skillcmd")
+        self._run_colon(app, "model pending-m")
+
+        # :plan returning "send"
+        self._run_colon(app, "plan build it")
+        plan_req = len(client.calls)
+        _answer(app, plan_req, {"type": "send", "message": "plan prompt"})
+        self.assertEqual(client.named("prompt.submit"), [])
+        self.assertEqual(app.composer.text, "")
+
+        # :skillcmd returning "skill"
+        self._run_colon(app, "skillcmd")
+        skill_req = len(client.calls)
+        _answer(app, skill_req, {"type": "skill", "message": "skill body"})
+        self.assertEqual(client.named("prompt.submit"), [])
+        self.assertEqual(app.composer.text, "")
+
+        # Non-colon plan mode typed prompt + Ctrl+T while setting pending
+        app.plan_mode = True
+        app._on_input(Key(CHAR, "i"))  # enter INSERT
+        type_text(app, "user typed")
+        app._on_input(Key(ENTER))
+        pm_req = len(client.calls)
+        _answer(app, pm_req, {"type": "send", "message": "wrapped plan"})
+        self.assertEqual(client.named("prompt.submit"), [])
+        self.assertEqual(app.composer.text, "user typed")
+
+        # Busy :steer while setting pending
+        app2, client2, _clock2 = self._make_armed_app(busy=True)
+        self._run_colon(app2, "model pending-m")
+        self._run_colon(app2, "steer nudge")
+        self.assertEqual(client2.named("session.steer"), [])
+        self.assertEqual(app2.composer.text, "")
+
+    def test_blocker5_colon_steer_idle_leaves_rewind_and_composer_intact(self) -> None:
+        app, client, _clock = self._make_armed_app()
+        rewind = Rewind("row-1", 1, ())
+        _enter_normal(app, "my draft")
+
+        # Blocked by pending setting: neither rewind nor composer touched
+        self._run_colon(app, "model pending-m")
+        model_req = len(client.calls)
+        app.rewind = rewind
+        app._on_input(Key(CHAR, ":"))
+        _press(app, "steer side question")
+        app._on_input(Key(ENTER))
+        self.assertEqual(client.named("prompt.submit"), [])
+        self.assertIs(app.rewind, rewind)
+        self.assertEqual(app.composer.text, "my draft")
+
+        # Unblocked: sends steer prompt without consuming rewind or draft
+        _answer(app, model_req, {"key": "model", "value": "pending-m"})
+        app._on_input(Key(CHAR, ":"))
+        _press(app, "steer side question")
+        app._on_input(Key(ENTER))
+        self.assertEqual(client.named("prompt.submit"), [{"session_id": SID, "text": "side question"}])
+        self.assertIs(app.rewind, rewind)
+        self.assertEqual(app.composer.text, "my draft")
+
+    def test_blocker6_rerouted_local_handlers_preserve_from_colon_for_prefill(self) -> None:
+        for cmd in ("reasoning show", "model --global", "export"):
+            with self.subTest(cmd=cmd):
+                app, client, clock = self._make_armed_app()
+                self._register(app, cmd.split()[0])
+                app.export_said = True
+                _enter_normal(app, "keep me")
+                self._run_colon(app, cmd)
+                req_id = len(client.calls)
+                _answer(app, req_id, {"type": "prefill", "message": "wiped"})
+                self.assertIsNotNone(app.slot)
+                self.assertEqual(app._draft().text, "keep me")
+                self._answer_slot(app, clock, Key(CHAR, "1"))  # Cancel
+                self.assertEqual(app.composer.text, "keep me")
+
+    def test_blocker7_branched_session_id_confirms_for_non_branch_and_after_draft_edit(self) -> None:
+        # Non-"branch" command returning branched_session_id
+        app, client, clock = self._make_armed_app()
+        self._register(app, "fork")
+        _enter_normal(app, "keep me")
+        self._run_colon(app, "fork")
+        req_id = len(client.calls)
+        _answer(app, req_id, {"type": "exec", "output": "forked", "branched_session_id": "child-1"})
+        self.assertIsNotNone(app.slot)
+        self.assertEqual(app.sid, SID)
+        self._answer_slot(app, clock, Key(CHAR, "1"))  # Cancel
+        self.assertEqual(app.sid, SID)
+        self.assertEqual(app.composer.text, "keep me")
+
+        # :branch approved on draft v1, then draft edited to v2 before branched_session_id returns
+        app2, client2, clock2 = self._make_armed_app()
+        self._register(app2, "branch")
+        _enter_normal(app2, "draft v1")
+        self._run_colon(app2, "branch")
+        self._answer_slot(app2, clock2, Key(CHAR, "2"))  # Approve branch on v1
+        req_id2 = max(idx for idx, (m, _p) in enumerate(client2.calls, 1) if m == "slash.exec")
+        app2.composer.replace(len(app2.composer.text), len(app2.composer.text), " v2")
+        _answer(app2, req_id2, {"type": "exec", "output": "branched", "branched_session_id": "child-2"})
+        self.assertIsNotNone(app2.slot)
+        self.assertEqual(app2.sid, SID)
+
+    def test_secondary_quit_with_draft_and_colon_queued_command_on_stop(self) -> None:
+        # :quit with live draft confirms; cancel keeps session open
+        app, _client, clock = self._make_armed_app()
+        _enter_normal(app, "unsent draft")
+        self._run_colon(app, "quit")
+        self.assertIsNotNone(app.slot)
+        self.assertIsNone(app.exit_code)
+        self._answer_slot(app, clock, Key(CHAR, "1"))
+        self.assertIsNone(app.exit_code)
+        self.assertEqual(app.composer.text, "unsent draft")
+        self._run_colon(app, "quit")
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(app.exit_code, 0)
+
+        # Queued colon command on stop does not inject into empty composer
+        app2, _client2, _clock2 = self._make_armed_app(busy=True)
+        self._register(app2, "compact")
+        self._run_colon(app2, "compact")
+        self.assertEqual(len(app2.queued), 1)
+        app2._hold_queue("Stopped")
+        self.assertEqual(app2.composer.text, "")
 
 
 if __name__ == "__main__":
