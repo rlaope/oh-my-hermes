@@ -408,6 +408,120 @@ class MemoryBridgeOpsTest(unittest.TestCase):
                 ob.export_memory_icons(str(out_dir))
             self.assertEqual(ctx.exception.code, "memory_export_failed")
 
+    def test_memory_summary_resilient_when_older_omh_lacks_memory_drawer(self) -> None:
+        _seed_memory_store(self.hermes_home, self.omh_home)
+        blocked = {
+            "omh.plugin_bundle.omh.memory_drawer",
+            "omh.plugin_bundle.omh.memory_graph",
+            "omh.plugin_bundle.omh.memory_recall_settings",
+            "omh.plugin_bundle.omh.memory_recall_support",
+            "omh.plugin_bundle.omh.memory_store_io",
+        }
+        real_import = __import__
+
+        def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name in blocked:
+                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+            return real_import(name, globals, locals, fromlist, level)
+
+        with mock.patch.object(ob, "_ensure_omh_importable", return_value=None):
+            with mock.patch("builtins.__import__", side_effect=fake_import):
+                summary = ob.read_memory_summary(self.hermes_home, self.omh_home)
+
+        self.assertEqual(summary["approved_count"], 2)
+        self.assertEqual(summary["drawer_count"], 1)
+        self.assertEqual(summary["wing_count"], 1)
+        self.assertEqual(summary["recall_glyphs"]["discord"], "◫")
+
+    def test_memory_actions_raise_clean_omh_update_required_when_older_omh(self) -> None:
+        blocked = {
+            "omh.workflows.memory_reflect",
+            "omh.workflows.memory_wiki_export",
+        }
+        real_import = __import__
+
+        def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name in blocked:
+                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+            return real_import(name, globals, locals, fromlist, level)
+
+        with mock.patch.object(ob, "_ensure_omh_importable", return_value=None):
+            with mock.patch("builtins.__import__", side_effect=fake_import):
+                with self.assertRaises(ob.BridgeError) as ctx_reflect:
+                    ob.run_bridge_memory_reflect(self.hermes_home, self.omh_home)
+                self.assertEqual(ctx_reflect.exception.code, "omh_update_required")
+
+                export_dir = self.root / "wiki-out"
+                export_dir.mkdir()
+                with self.assertRaises(ob.BridgeError) as ctx_wiki:
+                    ob.run_bridge_memory_export_wiki(self.hermes_home, self.omh_home, str(export_dir))
+                self.assertEqual(ctx_wiki.exception.code, "omh_update_required")
+
+    def test_discord_sync_makes_zero_http_calls_when_older_omh(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        http_calls: list[tuple[str, str]] = []
+
+        def spy_req(method, path, token, body):
+            http_calls.append((method, path))
+            raise AssertionError("Discord API must not be called when omh is too old")
+
+        real_import = __import__
+
+        def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "omh.plugin_bundle.omh.memory_recall_settings":
+                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+            return real_import(name, globals, locals, fromlist, level)
+
+        with mock.patch.object(ob, "_ensure_omh_importable", return_value=None):
+            with mock.patch("builtins.__import__", side_effect=fake_import):
+                self.assertIsNone(
+                    ob.auto_sync_discord_emoji_if_needed(
+                        self.hermes_home, self.omh_home, request_fn=spy_req
+                    )
+                )
+                with self.assertRaises(ob.BridgeError) as ctx:
+                    ob.sync_discord_emoji(self.hermes_home, self.omh_home, request_fn=spy_req)
+                self.assertEqual(ctx.exception.code, "omh_update_required")
+
+        self.assertEqual(http_calls, [])
+
+    def test_ensure_omh_importable_prefers_candidate_with_memory_drawer(self) -> None:
+        old_pkg = self.root / "old-site"
+        (old_pkg / "omh").mkdir(parents=True)
+        (old_pkg / "omh" / "__init__.py").write_text("OLD = True\n", encoding="utf-8")
+        new_pkg = self.root / "new-site"
+        (new_pkg / "omh" / "plugin_bundle" / "omh").mkdir(parents=True)
+        (new_pkg / "omh" / "__init__.py").write_text("NEW = True\n", encoding="utf-8")
+        (new_pkg / "omh" / "plugin_bundle" / "__init__.py").write_text("", encoding="utf-8")
+        (new_pkg / "omh" / "plugin_bundle" / "omh" / "__init__.py").write_text("", encoding="utf-8")
+        (new_pkg / "omh" / "plugin_bundle" / "omh" / "memory_drawer.py").write_text(
+            "MARKER = 'v5.0.4'\n", encoding="utf-8"
+        )
+        (new_pkg / "omh" / "plugin_bundle" / "omh" / "memory_recall_settings.py").write_text(
+            "RECALL_GLYPH_SURFACES = ('default', 'console', 'discord', 'slack', 'telegram')\n",
+            encoding="utf-8",
+        )
+        self.assertFalse(ob._has_memory_drawer(old_pkg))
+        self.assertTrue(ob._has_memory_drawer(new_pkg))
+
+    def test_memory_summary_works_when_recall_glyph_surfaces_missing_but_reader_exists(self) -> None:
+        import types
+
+        _seed_memory_store(self.hermes_home, self.omh_home)
+        partial_mod = types.ModuleType("omh.plugin_bundle.omh.memory_recall_settings")
+        partial_mod.read_recall_glyph_setting = lambda _pdir, surface="": {
+            "value": "<:omh_book:987654321098765432>" if surface == "discord" else "◫",
+            "source": "recall_glyph_discord" if surface == "discord" else "default",
+        }
+        with mock.patch.object(ob, "_ensure_omh_importable", return_value=None):
+            with mock.patch.dict(sys.modules, {"omh.plugin_bundle.omh.memory_recall_settings": partial_mod}):
+                summary = ob.read_memory_summary(self.hermes_home, self.omh_home)
+
+        self.assertEqual(summary["approved_count"], 2)
+        self.assertEqual(summary["recall_glyphs"]["discord"], "<:omh_book:987654321098765432>")
+        self.assertTrue(summary["discord_emoji_synced"])
+        self.assertIn("console", summary["recall_glyphs"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1475,6 +1475,8 @@ export type Action =
       held?: boolean;
       /** Held, and steered into the running turn at once: it joins that turn, so the answer is not kept above it. */
       steer?: boolean;
+      /** Restored from sessionStorage after reload: skip the send chime. */
+      silent?: boolean;
     }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
@@ -2689,6 +2691,119 @@ export function heldDrafts(state: AppState, drafts: Record<string, string>): Rec
   return out;
 }
 
+/** Same-window reload survival for text-only held queue items (survives Ctrl+R / F5, clears on full app close). */
+export const HELD_QUEUE_KEY = "omher.heldQueue";
+const HELD_QUEUE_MAX_CHATS = 40;
+const HELD_QUEUE_MAX_ITEMS = 20;
+const HELD_QUEUE_MAX_TEXT = 20_000;
+
+export interface SavedHeldItem {
+  text: string;
+  wire: string;
+  tsMs: number;
+  afterId?: string;
+  reply_to?: string;
+  reply?: { source: string; label: string };
+  skills?: string[];
+}
+
+export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
+  if (typeof sessionStorage === "undefined") return {};
+  try {
+    const raw = sessionStorage.getItem(HELD_QUEUE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, SavedHeldItem[]> = {};
+    let chatCount = 0;
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (chatCount >= HELD_QUEUE_MAX_CHATS) break;
+      if (!key || key.length > 256 || !Array.isArray(val)) continue;
+      const items: SavedHeldItem[] = [];
+      for (const entry of val) {
+        if (items.length >= HELD_QUEUE_MAX_ITEMS) break;
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const e = entry as Record<string, unknown>;
+        if (typeof e.text !== "string" || typeof e.wire !== "string" || typeof e.tsMs !== "number" || !Number.isFinite(e.tsMs)) continue;
+        const text = e.text.slice(0, HELD_QUEUE_MAX_TEXT);
+        const wire = e.wire.slice(0, HELD_QUEUE_MAX_TEXT);
+        if (!text.trim() || !wire.trim()) continue;
+        const item: SavedHeldItem = { text, wire, tsMs: e.tsMs };
+        if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
+        if (typeof e.reply_to === "string" && e.reply_to && e.reply_to.length <= 256) item.reply_to = e.reply_to;
+        if (e.reply && typeof e.reply === "object" && !Array.isArray(e.reply)) {
+          const r = e.reply as Record<string, unknown>;
+          if (typeof r.source === "string" && typeof r.label === "string" && r.source.length <= 256 && r.label.length <= 256) {
+            item.reply = { source: r.source, label: r.label };
+          }
+        }
+        if (Array.isArray(e.skills)) {
+          const skills = e.skills.filter((s): s is string => typeof s === "string" && s.length > 0 && s.length <= 128).slice(0, 20);
+          if (skills.length) item.skills = skills;
+        }
+        items.push(item);
+      }
+      if (items.length) {
+        out[key] = items;
+        chatCount += 1;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveHeldQueues(next: Record<string, SavedHeldItem[]>): void {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    if (Object.keys(next).length) sessionStorage.setItem(HELD_QUEUE_KEY, JSON.stringify(next));
+    else sessionStorage.removeItem(HELD_QUEUE_KEY);
+  } catch {
+    /* storage full or unavailable */
+  }
+}
+
+export const sessionHeldQueueStorage = {
+  read: readSavedHeldQueues,
+  save: saveHeldQueues,
+};
+
+/** Remove saved held-queue texts from resume drafts when sessionStorage is restoring those items to the timeline
+ *  queue (handles mixed queues where a file/autoSteer item precedes text-only items, and prevents duplicate display). */
+export function stripSavedHeldFromDrafts(
+  drafts: Record<string, string>,
+  saved: Record<string, SavedHeldItem[]>,
+): Record<string, string> {
+  const out = { ...drafts };
+  for (const [key, items] of Object.entries(saved)) {
+    let cur = out[key];
+    if (!cur || !items.length) continue;
+    let cursor = 0;
+    for (const item of items) {
+      const needle = item.text.trim();
+      if (!needle) continue;
+      let idx = cur.indexOf(needle, cursor);
+      while (idx !== -1) {
+        const leftOk = idx === 0 || cur[idx - 1] === "\n";
+        const end = idx + needle.length;
+        const rightOk = end === cur.length || cur[end] === "\n";
+        if (leftOk && rightOk) {
+          const before = idx > 0 ? cur.slice(0, idx - 1) : "";
+          const after = end < cur.length ? cur.slice(end + 1) : "";
+          cur = before && after ? `${before}\n${after}` : before || after;
+          cursor = before ? before.length + 1 : 0;
+          break;
+        }
+        idx = cur.indexOf(needle, idx + 1);
+      }
+    }
+    if (cur) out[key] = cur;
+    else delete out[key];
+  }
+  return out;
+}
+
 /** Whether a message typed now in `bot`'s main chat is held instead of sent: a turn runs, others wait before it,
  *  a send's turn has not started, or the chat is being read again after the bridge came back. */
 /** The view a page returns to: the one it was opened from, or (page to page) where the first page returns. */
@@ -3152,6 +3267,11 @@ export interface StoreOptions {
   watchSeen?: { get(bot: string): number | null; set(bot: string, ts: number): void };
   /** Automation answers found on (re)opening a chat that the person has not seen: the app shows one note per bot. */
   onWatchMissed?: (bot: string, rows: Msg[], state: AppState) => void;
+  /** Same-window reload persistence for text-only held queue items (`getStore()` wires `sessionHeldQueueStorage`). */
+  heldQueue?: {
+    read(): Record<string, SavedHeldItem[]>;
+    save(next: Record<string, SavedHeldItem[]>): void;
+  };
 }
 
 /** The automation answers in `msgs` the person has not seen: newer than `seen` and not already in `chat`. A bot with
@@ -3212,6 +3332,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state
   const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
+  const heldQueueStore = opts.heldQueue;
+  const initialSavedHeld = heldQueueStore ? heldQueueStore.read() : {};
+  const pendingRestoredQueues = new Map<string, SavedHeldItem[]>(Object.entries(initialSavedHeld));
+  let lastSavedHeldJson = pendingRestoredQueues.size ? JSON.stringify(initialSavedHeld) : "";
+  let restoringQueue = false;
   const dispatch = (a: Action) => {
     const next = reduce(state, a);
     if (next === state) return;
@@ -3219,7 +3344,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     snapshot = null;
     for (const l of [...listeners]) l();
     opts.onAction?.(a, state);
-    flushQueues();
+    if (!restoringQueue) flushQueues();
   };
   // Thread chats (`fold:<bot>:<thread>` keys threadRoute made) and the ones removed here: a removed thread's held
   // rows never go out, not even when the archive itself ends its turn
@@ -3232,6 +3357,94 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const { bot, session } = chatTarget(key, botNames(state));
     return !(state.threads[bot] ?? []).some((r) => r.thread === session);
   };
+  /** Synchronously mirror confirmed waiting text-only queue items into sessionStorage so a page reload (Ctrl+R / F5)
+   *  keeps them queued in the timeline instead of dropping them. In-flight autoSteer and file-bearing items are left
+   *  out (in-flight steers may already be in Hermes; file closures cannot cross reload and fall back to heldDrafts). */
+  const persistHeldQueues = () => {
+    if (!heldQueueStore) return;
+    const out: Record<string, SavedHeldItem[]> = {};
+    for (const [key, items] of pendingRestoredQueues) {
+      if (items.length && !threadGone(key)) out[key] = items;
+    }
+    for (const [key, c] of Object.entries(state.chats)) {
+      if (threadGone(key) || !c.queue?.length) continue;
+      const rows: SavedHeldItem[] = [];
+      for (const id of c.queue) {
+        const p = held.get(id);
+        if (!p || p.files?.length) continue;
+        const rowIdx = c.items.findIndex((i) => i.kind === "user" && i.id === id);
+        const row = rowIdx >= 0 ? (c.items[rowIdx] as MessageItem) : undefined;
+        if (!row || !row.held || row.autoSteer || row.steerUnknown || row.steerPending) continue;
+        let afterId: string | undefined;
+        for (let j = rowIdx - 1; j >= 0; j -= 1) {
+          const prev = c.items[j];
+          if ((prev.kind === "user" || prev.kind === "assistant") && !prev.held && !prev.waiting && !prev.id.startsWith("local-")) {
+            afterId = prev.id;
+            break;
+          }
+        }
+        rows.push({
+          text: p.text,
+          wire: p.wire,
+          tsMs: Math.round(row.ts * 1000),
+          ...(afterId ? { afterId } : {}),
+          ...(p.reply_to ? { reply_to: p.reply_to } : {}),
+          ...(row.reply ? { reply: row.reply } : {}),
+          ...(row.skills?.length ? { skills: row.skills } : {}),
+        });
+      }
+      if (rows.length) out[key] = out[key] ? [...out[key], ...rows] : rows;
+    }
+    const nextJson = Object.keys(out).length ? JSON.stringify(out) : "";
+    if (nextJson === lastSavedHeldJson) return;
+    lastSavedHeldJson = nextJson;
+    heldQueueStore.save(out);
+  };
+  /** Re-enqueue saved held items for `key` right after its first `chat.opened` completes. */
+  const restoreHeldQueue = (key: string) => {
+    const saved = pendingRestoredQueues.get(key);
+    if (!saved?.length) return;
+    pendingRestoredQueues.delete(key);
+    if (threadGone(key)) {
+      persistHeldQueues();
+      return;
+    }
+    // Capture server rows before dispatching so two identical queued items do not dedupe each other,
+    // and suppress flushQueues/persistHeldQueues mid-batch so multi-item queues are restored atomically.
+    const existing = state.chats[key]?.items ?? [];
+    restoringQueue = true;
+    try {
+      for (const item of saved) {
+        const anchor = item.afterId ? existing.findIndex((i) => i.id === item.afterId) : -1;
+        const scope = anchor >= 0 ? existing.slice(anchor + 1) : existing;
+        const dup = scope.some(
+          (i) =>
+            i.kind === "user" &&
+            !i.held &&
+            i.ts * 1000 >= item.tsMs - 1_000 &&
+            (i.text === item.text || i.text === item.wire || i.sent === item.wire),
+        );
+        if (dup) continue;
+        const id = `local-${++localSeq}`;
+        held.set(id, { bot: key, text: item.text, wire: item.wire, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
+        dispatch({
+          type: "local.user",
+          bot: key,
+          id,
+          text: item.text,
+          now: Math.max(item.tsMs, now()),
+          sent: item.wire,
+          ...(item.reply ? { reply: item.reply } : {}),
+          ...(item.skills?.length ? { skills: item.skills } : {}),
+          held: true,
+          silent: true,
+        });
+      }
+    } finally {
+      restoringQueue = false;
+    }
+    flushQueues();
+  };
   /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). */
   const flushQueues = () => {
     for (const bot of Object.keys(state.chats)) {
@@ -3241,6 +3454,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a message now held behind a turn (any path: typed, files, put back by a refused steer)
       if (waitsOnRead(state.chats[bot]) && !quietFor.has(bot)) watchTurn(bot);
     }
+    persistHeldQueues();
   };
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
@@ -3532,6 +3746,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!current()) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
+    restoreHeldQueue(bot);
   };
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
@@ -3835,11 +4050,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const r = await threadReq("thread.list", { bot });
       dispatch({ type: "threads", bot, threads: r.threads });
       for (const row of r.threads) threadRoute(bot, row.thread);
+      // Drop any saved held-queue entries for threads of this bot that were archived/deleted during reload.
+      const liveThreads = new Set(r.threads.map((row) => threadKey(bot, row.thread)));
+      const known = botNames(state);
+      let prunedThreads = false;
+      for (const key of [...pendingRestoredQueues.keys()]) {
+        if (!key.startsWith("fold:")) continue;
+        const target = chatTarget(key, known);
+        if (target.bot === bot && target.session && !liveThreads.has(key)) {
+          pendingRestoredQueues.delete(key);
+          prunedThreads = true;
+        }
+      }
+      if (prunedThreads) persistHeldQueues();
       // a thread Hermes is running or that waits on the person, not read in this run (omher started again while
       // Hermes ran on): read it now, as peekAsks asks a bot outside the list, so its row runs and its asks reach
       // Needs you without a click. One open per thread at a time, PEEK_THREADS at once; the ones already read are
       // re-read elsewhere.
-      const busy = r.threads.filter((row) => (row.running || row.needs) && !state.chats[threadKey(bot, row.thread)]?.loaded);
+      const busy = r.threads.filter(
+        (row) =>
+          (row.running || row.needs || pendingRestoredQueues.has(threadKey(bot, row.thread))) &&
+          !state.chats[threadKey(bot, row.thread)]?.loaded,
+      );
       let next = 0;
       const peek = async () => {
         while (next < busy.length) {
@@ -3864,6 +4096,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const res = await threadReq("thread.open", { bot, thread });
       if (!current()) return;
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
+      restoreHeldQueue(key);
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
@@ -4038,6 +4271,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // Drop any saved held-queue entries belonging to bots that no longer exist.
+        const knownBots = bots.map((b) => b.name);
+        let prunedQueues = false;
+        for (const key of [...pendingRestoredQueues.keys()]) {
+          const owner = key.startsWith("fold:") ? chatTarget(key, knownBots).bot : key;
+          if (!knownBots.includes(owner)) {
+            pendingRestoredQueues.delete(key);
+            prunedQueues = true;
+          }
+        }
+        if (prunedQueues) persistHeldQueues();
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
         // is gone takes them with it)
         const saved = opts.resume?.();
@@ -4065,8 +4309,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
+        const toOpen = new Set<string>(
+          selectSidebarBots(state)
+            .filter((b) => b.name !== first && online(b))
+            .map((b) => b.name),
+        );
+        for (const b of state.bots) {
+          if (b.name !== first && pendingRestoredQueues.has(b.name)) toOpen.add(b.name);
+        }
         await Promise.allSettled([
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
+          ...[...toOpen].map((name) => loadChat(name)),
           // every listed sidebar bot, not only `online` ones: at cold boot (bridge without --eager) bots.list
           // reports offline until attached on demand; thread.list attaches and loads threads, and if a bot is
           // genuinely offline it is caught silently and retried when the bot comes online
@@ -4811,6 +5063,7 @@ export function getStore(): Store {
       }
     },
     hiddenBots: () => readList("omher.hidden"),
+    heldQueue: sessionHeldQueueStorage,
   }));
 }
 
@@ -4829,7 +5082,7 @@ function watchingChat(state: AppState, key: string): boolean {
 /** Sounds: your own send (any chat), and a bot's or SESSIONS chat's events. A chat's (re)load and a dropped
  *  connection tell the board which asks are replays. */
 export function soundOf(a: Action, state: AppState, board: SoundBoard): void {
-  if (a.type === "local.user") board.offer("send");
+  if (a.type === "local.user" && !a.silent) board.offer("send");
   else if (a.type === "chat.opened") board.opened(a.bot);
   else if (a.type === "conn" && a.status !== "open") board.unsettle();
   else if (a.type === "event") {

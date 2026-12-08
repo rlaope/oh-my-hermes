@@ -123,6 +123,31 @@ describe("resume snapshot", () => {
     expect(gone.sessions).toHaveLength(3);
   });
 
+  it("keeps thread drafts (fold:<bot>:<thread>) for known bots and drops them for unknown bots", () => {
+    const snap = parseResume(
+      JSON.stringify(
+        buildResume(
+          input({
+            drafts: {
+              kami: "main draft",
+              "fold:kami:t-1": "thread draft",
+              "fold:friren:t-2": "other thread draft",
+              "fold:ghost:t-9": "orphan thread draft",
+            },
+          }),
+          T,
+        ),
+      ),
+    )!;
+    expect(snap.drafts).toEqual({
+      kami: "main draft",
+      "fold:kami:t-1": "thread draft",
+      "fold:friren:t-2": "other thread draft",
+    });
+    const pruned = forBots(snap, ["friren"]);
+    expect(pruned.drafts).toEqual({ "fold:friren:t-2": "other thread draft" });
+  });
+
   it("Claude Code, Codex and OmO continue by themselves; the others wait for Resume", () => {
     expect(continuesItself({ agent: "claude", view: "chat", agentSession: "u" })).toBe(true);
     expect(continuesItself({ agent: "codex", view: "chat", agentSession: "t" })).toBe(true);

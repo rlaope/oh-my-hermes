@@ -36,8 +36,16 @@ export class ImeInput {
   private held: string | null = null;
   constructor(private out: ImeOut) {}
 
-  /** Send the held syllable, if any. */
+  /** Send any open composition or held syllable and clear dangling IME state (e.g. focusout mid-composition). */
   flush(): void {
+    if (this.composing) {
+      this.composing = false;
+      const p = this.preedit;
+      this.preedit = "";
+      this.sentEarly = Boolean(p);
+      this.out.show(null);
+      if (p) this.out.send(p);
+    }
     if (this.held === null) return;
     const h = this.held;
     this.held = null;

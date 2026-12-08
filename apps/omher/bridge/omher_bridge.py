@@ -38,6 +38,7 @@ import math
 import ntpath
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -6346,42 +6347,142 @@ DISCORD_EMOJI_ANSWER_MAX = 1_048_576
 _MEMORY_APPROVED_STATES = frozenset({"approved_auto_safe", "approved_manual"})
 
 
-def _ensure_omh_importable() -> None:
-    """Ensure the stdlib-only `omh` package is importable (installed venv, repo checkout, or omh data venv)."""
-    try:
-        import omh  # noqa: F401
-        return
-    except ImportError:
-        pass
-    candidates: list[Path] = []
-    here = Path(__file__).resolve()
-    if len(here.parents) >= 4:
-        repo_src = here.parents[3] / "src"
-        if (repo_src / "omh" / "__init__.py").is_file():
-            candidates.append(repo_src)
-    home = Path.home()
-    data = Path(os.environ["XDG_DATA_HOME"]) if os.path.isabs(os.environ.get("XDG_DATA_HOME") or "") else home / ".local" / "share"
-    venv_roots = [data / "omh" / "current" / "venv", data / "omh" / "venv"]
+def _venv_site_packages(venv: Path) -> list[Path]:
+    """Return existing `site-packages` directories inside a Python virtualenv root."""
+    out: list[Path] = []
     if os.name == "nt":
-        local = os.environ.get("LOCALAPPDATA") or ""
-        if local:
-            venv_roots = [Path(local, "omh", "current", "venv"), Path(local, "omh", "venv"), *venv_roots]
-    for venv in venv_roots:
-        if os.name == "nt":
-            sp = venv / "Lib" / "site-packages"
+        sp = venv / "Lib" / "site-packages"
+        if sp.is_dir():
+            out.append(sp)
+        return out
+    lib = venv / "lib"
+    if lib.is_dir():
+        for py_dir in sorted(lib.glob("python*"), reverse=True):
+            sp = py_dir / "site-packages"
             if sp.is_dir():
-                candidates.append(sp)
-        else:
-            lib = venv / "lib"
-            if lib.is_dir():
-                for py_dir in sorted(lib.glob("python*"), reverse=True):
-                    sp = py_dir / "site-packages"
-                    if sp.is_dir():
-                        candidates.append(sp)
-    for cand in candidates:
-        s = str(cand)
-        if s not in sys.path:
-            sys.path.append(s)
+                out.append(sp)
+    return out
+
+
+def _has_memory_drawer(cand: Path) -> bool:
+    """True when `cand` contains the v5.0.4+ `memory_drawer` and `RECALL_GLYPH_SURFACES` modules."""
+    for base in (cand / "omh" / "plugin_bundle" / "omh", cand / "plugin_bundle" / "omh"):
+        drawer = base / "memory_drawer.py"
+        settings = base / "memory_recall_settings.py"
+        if drawer.is_file() and settings.is_file():
+            try:
+                if "RECALL_GLYPH_SURFACES" in settings.read_text(encoding="utf-8", errors="ignore"):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+_OMH_IMPORT_LOCK = threading.Lock()
+
+
+def _omh_module_from(cand: Path) -> bool:
+    """True when the already-imported `omh` package lives under `cand`."""
+    mod = sys.modules.get("omh")
+    mod_file = getattr(mod, "__file__", None) if mod is not None else None
+    if not mod_file:
+        return False
+    try:
+        Path(mod_file).resolve().relative_to(cand.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _ensure_omh_importable() -> None:
+    """Ensure the stdlib-only `omh` package (preferring a v5.0.4+ copy with `memory_drawer` & `RECALL_GLYPH_SURFACES`) is importable."""
+    import importlib
+
+    with _OMH_IMPORT_LOCK:
+        try:
+            import omh.plugin_bundle.omh.memory_drawer  # noqa: F401
+            from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES  # noqa: F401
+            return
+        except ImportError:
+            pass
+
+        candidates: list[Path] = []
+        seen: set[str] = set()
+
+        def _add(p: Path) -> None:
+            s = str(p)
+            if s not in seen and p.is_dir():
+                seen.add(s)
+                candidates.append(p)
+
+        here = Path(__file__).resolve()
+        if len(here.parents) >= 4:
+            repo_src = here.parents[3] / "src"
+            if (repo_src / "omh" / "__init__.py").is_file():
+                _add(repo_src)
+
+        # Also check the active `omh` CLI executable's own venv (covers uv tool, pipx, conda, custom installs).
+        omh_bin = shutil.which("omh")
+        if omh_bin:
+            try:
+                bin_path = Path(omh_bin).resolve()
+                for sp in _venv_site_packages(bin_path.parent.parent):
+                    _add(sp)
+            except OSError:
+                pass
+
+        home = Path.home()
+        data = Path(os.environ["XDG_DATA_HOME"]) if os.path.isabs(os.environ.get("XDG_DATA_HOME") or "") else home / ".local" / "share"
+        venv_roots = [
+            data / "omh" / "current" / "venv",
+            data / "omh" / "venv",
+            data / "uv" / "tools" / "oh-my-hermes",
+            home / ".local" / "pipx" / "venvs" / "oh-my-hermes",
+            data / "pipx" / "venvs" / "oh-my-hermes",
+        ]
+        if os.name == "nt":
+            local = os.environ.get("LOCALAPPDATA") or ""
+            roaming = os.environ.get("APPDATA") or ""
+            nt_roots: list[Path] = [home / "pipx" / "venvs" / "oh-my-hermes"]
+            if local:
+                nt_roots.extend([
+                    Path(local, "omh", "current", "venv"),
+                    Path(local, "omh", "venv"),
+                    Path(local, "uv", "tools", "oh-my-hermes"),
+                ])
+            if roaming:
+                nt_roots.extend([
+                    Path(roaming, "uv", "tools", "oh-my-hermes"),
+                    Path(roaming, "pipx", "venvs", "oh-my-hermes"),
+                ])
+            venv_roots = [*nt_roots, *venv_roots]
+        for venv in venv_roots:
+            for sp in _venv_site_packages(venv):
+                _add(sp)
+
+        # Prefer a candidate that ships v5.0.4+ memory_drawer ahead of an older stale `omh` on sys.path.
+        modern = next((c for c in candidates if _has_memory_drawer(c)), None)
+        if modern is not None:
+            s = str(modern)
+            if s in sys.path:
+                sys.path.remove(s)
+            sys.path.insert(0, s)
+            # Evict stale `omh` modules only when `omh` came from a different (older) location.
+            if "omh" in sys.modules and not _omh_module_from(modern):
+                for mod in [k for k in sys.modules if k == "omh" or k.startswith("omh.")]:
+                    sys.modules.pop(mod, None)
+                importlib.invalidate_caches()
+            try:
+                import omh.plugin_bundle.omh.memory_drawer  # noqa: F401
+                from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES  # noqa: F401
+            except ImportError:
+                pass
+            return
+
+        for cand in candidates:
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.append(s)
 
 
 def _memory_icon_assets() -> dict[str, Path]:
@@ -6647,6 +6748,13 @@ def _extract_discord_emoji_id(data: object, name: str) -> str | None:
 def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
                        hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict:
     """Ensure Discord Application Emoji `omh_book` exists and persist `recall_glyph_discord` in `config.yaml`."""
+    _ensure_omh_importable()
+    try:
+        from omh.install.config_adapter import set_plugin_setting, update_config
+        from omh.installer import OmhError
+        from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
+    except ImportError:
+        raise BridgeError("omh_update_required", "This feature requires oh-my-hermes v5.0.4 or newer. Run `omh update` and restart omher.")
     token = _read_discord_bot_token(profile_dir, hermes_home)
     if not token:
         raise BridgeError("no_discord_token", "Discord bot token is not configured for this profile.")
@@ -6681,10 +6789,6 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
             raise BridgeError("discord_sync_failed", "Discord API did not return a valid emoji id.")
         created = True
     glyph = f"<:{DISCORD_EMOJI_NAME}:{emoji_id}>"
-    _ensure_omh_importable()
-    from omh.install.config_adapter import set_plugin_setting, update_config
-    from omh.installer import OmhError
-    from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
     config_path = profile_dir / "config.yaml"
     try:
         result = update_config(
@@ -6708,10 +6812,13 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
     }
 
 
-def _discord_glyph_configured(profile_dir: Path) -> bool:
-    """True when `recall_glyph_discord` (or `recall_glyph.discord`) is explicitly set in `config.yaml`."""
+def _discord_glyph_configured(profile_dir: Path) -> bool | None:
+    """True when `recall_glyph_discord` is set, False when unset, None when `omh` is too old to persist it."""
     _ensure_omh_importable()
-    from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
+    try:
+        from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
+    except ImportError:
+        return None
     setting = read_recall_glyph_setting(profile_dir, "discord")
     return setting.get("source") in ("recall_glyph_discord", "recall_glyph.discord")
 
@@ -6721,7 +6828,8 @@ def auto_sync_discord_emoji_if_needed(profile_dir: Path, omh_home: Path, *, bot_
     """Best-effort one-shot Discord emoji sync when Discord token is present and `recall_glyph_discord` is unset."""
     if not _read_discord_bot_token(profile_dir, hermes_home):
         return None
-    if _discord_glyph_configured(profile_dir):
+    configured = _discord_glyph_configured(profile_dir)
+    if configured is None or configured:
         return None
     return sync_discord_emoji(
         profile_dir,
@@ -6751,16 +6859,95 @@ def _memory_omh_home_for(profile_dir: Path) -> Path:
     return omh_home_for(profile_dir)
 
 
+def _safe_real_dir(path: Path) -> bool:
+    """True when `path` is a real directory (not a symlink or Windows junction)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and not _is_link_info(st)
+
+
+def _safe_real_file(path: Path) -> bool:
+    """True when `path` is a real regular file (not a symlink/reparse point)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and not _is_link_info(st)
+
+
+def _fallback_open_readonly_graph(memory_dir: Path):
+    """Best-effort read-only sqlite graph opener when `omh` is older than v5.0.4 (zero disk writes, symlink/junction-safe)."""
+    import sqlite3
+
+    if not _safe_real_dir(memory_dir):
+        return None
+    db_path = Path(os.path.abspath(memory_dir / "graph.sqlite"))
+    if not _safe_real_file(db_path):
+        return None
+    if os.path.lexists(f"{db_path}-wal") or os.path.lexists(f"{db_path}-journal"):
+        return None
+    try:
+        return sqlite3.connect(f"{db_path.as_uri()}?mode=ro&immutable=1", uri=True)
+    except (sqlite3.Error, ValueError, OSError):
+        return None
+
+
+def _fallback_read_memory_records(omh_home: Path) -> list[dict]:
+    """Read `<omh_home>/memory/records/*.json` directly when `omh.plugin_bundle.omh.memory_store_io` is absent."""
+    mem_dir = omh_home / "memory"
+    records_dir = mem_dir / "records"
+    if not _safe_real_dir(mem_dir) or not _safe_real_dir(records_dir):
+        return []
+    out: list[dict] = []
+    try:
+        for entry in os.scandir(records_dir):
+            if not entry.name.endswith(".json"):
+                continue
+            entry_path = Path(entry.path)
+            if not _safe_real_file(entry_path):
+                continue
+            try:
+                obj = json.loads(entry_path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(obj, dict):
+                out.append(obj)
+    except OSError:
+        return []
+    return out
+
+
 def read_memory_summary(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
                         hermes_home: Path | None = None) -> dict:
-    """Live OMH memory stats and recall glyph state for `profile_dir` (read-only)."""
+    """Live OMH memory stats and recall glyph state for `profile_dir` (read-only, version-skew resilient)."""
     import sqlite3
     _ensure_omh_importable()
-    from omh.plugin_bundle.omh.memory_drawer import memory_drawers_dir
-    from omh.plugin_bundle.omh.memory_graph import _open_readonly_graph
-    from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES, read_recall_glyph_setting
-    from omh.plugin_bundle.omh.memory_recall_support import record_wing
-    from omh.plugin_bundle.omh.memory_store_io import read_project_memory_records
+    try:
+        from omh.plugin_bundle.omh.memory_drawer import memory_drawers_dir
+    except ImportError:
+        memory_drawers_dir = lambda root: root / "memory" / "drawers"  # noqa: E731
+    try:
+        from omh.plugin_bundle.omh.memory_graph import _open_readonly_graph
+    except ImportError:
+        _open_readonly_graph = lambda memory_dir, no_disk_writes=True: _fallback_open_readonly_graph(memory_dir)  # noqa: E731
+    try:
+        from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
+    except ImportError:
+        read_recall_glyph_setting = lambda _pdir, _surface="": {"value": "◫", "source": "default"}  # noqa: E731
+    try:
+        from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES
+    except ImportError:
+        RECALL_GLYPH_SURFACES = ("default", "console", "discord", "slack", "telegram")
+    try:
+        from omh.plugin_bundle.omh.memory_recall_support import record_wing
+    except ImportError:
+        record_wing = lambda rec: str(rec.get("wing") or "")  # noqa: E731
+    try:
+        from omh.plugin_bundle.omh.memory_store_io import read_project_memory_records
+    except ImportError:
+        read_project_memory_records = _fallback_read_memory_records
 
     records = read_project_memory_records(omh_home)
     approved = [
@@ -6819,8 +7006,11 @@ def run_bridge_memory_reflect(profile_dir: Path, omh_home: Path) -> dict:
     """Run deterministic offline OMH memory reflection (`dry_run=False`) in a worker thread."""
     import sqlite3
     _ensure_omh_importable()
-    from omh.system.paths import OmhPaths
-    from omh.workflows.memory_reflect import run_memory_reflect
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory_reflect import run_memory_reflect
+    except ImportError:
+        raise BridgeError("omh_update_required", "Memory reflection requires oh-my-hermes v5.0.4 or newer. Run `omh update` and restart omher.")
 
     paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
     try:
@@ -6842,8 +7032,11 @@ def run_bridge_memory_export_wiki(profile_dir: Path, omh_home: Path, output_dir:
     """Validate `output_dir` and export approved OMH memory records as an Obsidian Markdown wiki."""
     target_dir = _validate_memory_export_dir(output_dir, label="export_wiki")
     _ensure_omh_importable()
-    from omh.system.paths import OmhPaths
-    from omh.workflows.memory_wiki_export import export_memory_wiki
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory_wiki_export import export_memory_wiki
+    except ImportError:
+        raise BridgeError("omh_update_required", "Obsidian wiki export requires oh-my-hermes v5.0.4 or newer. Run `omh update` and restart omher.")
 
     paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
     try:

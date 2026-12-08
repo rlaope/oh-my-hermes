@@ -199,12 +199,19 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   };
 }
 
+/** True when draft key `k` belongs to one of `bots` (main chat `<bot>` or thread chat `fold:<bot>:<thread>`). */
+function isBotDraftKey(k: string, bots: readonly string[]): boolean {
+  if (bots.includes(k)) return true;
+  if (!k.startsWith("fold:")) return false;
+  return bots.some((b) => k.startsWith(`fold:${b}:`) && k.length > b.length + 6);
+}
+
 /** What the store restores once the bot list is known: a bot that is gone takes its panel, Plans view and
  *  draft with it (the app then opens the first bot as on a fresh start). */
 export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const known = !!snap.bot && bots.includes(snap.bot);
   const sessionKeys = new Set(snap.sessions.map((s) => `agent:${s.id}`));
-  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => bots.includes(k) || sessionKeys.has(k)));
+  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k)));
   return known
     ? { ...snap, drafts }
     : { ...snap, bot: null, panelOpen: false, runsFull: false, runId: null, drafts };
@@ -238,7 +245,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   });
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
-  const keep = (k: string) => i.bots.includes(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
+  const keep = (k: string) => isBotDraftKey(k, i.bots) || (k.startsWith("agent:") && ids.has(k.slice(6)));
   return {
     v: RESUME_VERSION,
     at: now,
