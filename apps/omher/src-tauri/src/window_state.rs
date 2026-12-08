@@ -557,6 +557,28 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
     if cfg!(target_os = "macos") && max_after {
         let _ = window.maximize();
     }
+    // Explicitly focus a visible main window on launch and re-verify once (~300ms) if still unfocused:
+    // after an in-app update relaunch (Windows NSIS installer teardown or macOS `open -n` parent exit),
+    // the dying installer/parent can otherwise drop foreground focus before WebView2 TSF / WKWebView TSM
+    // binds the Korean/CJK IME input context.
+    if conf.visible {
+        let _ = window.set_focus();
+        let focus_app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let main_app = focus_app.clone();
+            let _ = focus_app.run_on_main_thread(move || {
+                if let Some(w) = main_app.get_webview_window("main") {
+                    if w.is_visible().unwrap_or(false)
+                        && !w.is_minimized().unwrap_or(false)
+                        && !w.is_focused().unwrap_or(true)
+                    {
+                        let _ = w.set_focus();
+                    }
+                }
+            });
+        });
+    }
     let state = Arc::new(WindowState {
         home,
         positions,

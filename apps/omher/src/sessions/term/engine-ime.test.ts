@@ -102,4 +102,23 @@ describe("composition events (Chromium, and Japanese or Chinese everywhere)", ()
     expect(ime.keydown({ key: "Process", keyCode: 229 })).toBe(true);
     expect(ime.keydown({ key: "Enter", keyCode: 229 })).toBe(true);
   });
+
+  it("losing focus mid-composition flushes preedit, ignores trailing compositionend, and keeps subsequent Korean working", () => {
+    const { ime, sent, shown } = make();
+    ime.compositionStart();
+    ime.compositionUpdate("한");
+    // focus leaves before (or without) compositionend firing (Windows WebView2 / focus bounce)
+    ime.flush();
+    expect(sent).toEqual(["한"]);
+    expect(shown.at(-1)).toBeNull();
+    // trailing compositionend from browser after focusout must not double-send "한"
+    ime.compositionEnd("한");
+    expect(sent).toEqual(["한"]);
+    // subsequent input (both direct insertText and a new composition) works normally
+    expect(ime.input("insertText", "a", false)).toBe(false);
+    ime.compositionStart();
+    ime.compositionUpdate("글");
+    ime.compositionEnd("글");
+    expect(sent).toEqual(["한", "글"]);
+  });
 });

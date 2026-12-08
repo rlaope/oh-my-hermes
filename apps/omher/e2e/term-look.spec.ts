@@ -95,7 +95,8 @@ test("Terminal is a Settings page after General; omher's own two themes lead the
   await page.getByTestId("nav-settings").click();
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
-  expect(names.indexOf("Terminal")).toBe(names.indexOf("General") + 1);
+  expect(names.indexOf("Usage")).toBe(names.indexOf("General") + 1);
+  expect(names.indexOf("Terminal")).toBe(names.indexOf("Usage") + 1);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");
 
