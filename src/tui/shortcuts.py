@@ -110,6 +110,8 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                        "prompt now on an empty composer; Space c interrupts a running turn, else clears the draft into "
                        "session history. Esc or an unmapped key cancels the leader; Ctrl+C, Ctrl+O, Ctrl+L and Ctrl+Z "
                        "cancel it and do what they always do. "
+                       "In NORMAL, : opens the command line to run any registered / command without losing the draft "
+                       "(Esc or Ctrl+C cancels; commands that would replace the draft or leave the session ask first). "
                        "A picker taking input also cancels pending leader and Vim commands; a session picker waiting "
                        "while you type leaves typing, leader shortcuts and Enter with the composer until ↑, ↓, Esc or "
                        "Ctrl+C or Ctrl+N / Ctrl+P takes the picker; Ctrl+J / Ctrl+K still edit a typed draft. "
@@ -204,6 +206,7 @@ VIM_SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("Space Esc", "Cancel Space leader (Ctrl+C/O/L/Z also cancel and run)"),
     )),
     ("Send, focus & cancel", (
+        (": command", "Open NORMAL command line to run any / command without losing the draft (Esc/Ctrl+C cancels)"),
         ("Enter", "Send or steer in any mode; Space is not a leader in VISUAL"),
         ("Esc Esc", "Between turns clears draft or opens /rewind; 2x Esc interrupts"),
         ("Pickers & menus", "Waiting session picker keeps Vim keys until ↑/↓/Ctrl+N/P/Esc"),

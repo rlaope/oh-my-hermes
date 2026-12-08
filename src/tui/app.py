@@ -682,6 +682,8 @@ SIDE_ANSWERS_LEFT_NOTICE = (
 # The new session a `/branch` answer names (the gateway child's answer, after the owner's `session.mutate branch`).
 BRANCHED_SESSION = "branched_session_id"
 BRANCHED_NOTICE = "⑂ Branched: this is a new session copied from {parent}; `/sessions {parent}` goes back."
+COLON_MUTATING_DRAFT_COMMANDS = frozenset({"branch", "undo", "retry"})
+DRAFT_CONFIRM_CHANGED_NOTICE = "Session or draft changed; action canceled."
 # Claude Code's /export saves the conversation; Hermes' writes a profile archive. Said once, then it runs.
 EXPORT_NOTE = (
     "Hermes' /export writes a profile archive (config, skills, theme), not this transcript; /export again runs it. "
@@ -2665,6 +2667,9 @@ class App(ModesMixin, AgentViewMixin):
         self.region = self._new_region()
         self.sid = ""
         self.stored_id = ""
+        self._session_generation = 0
+        self._rewind_picker_from_colon = False
+        self._session_picker_from_colon = False
         # Whether the session runs on Hermes' shared gateway (its answer named this connection's view), not the stdio
         # entry of an older Hermes.
         self.shared_gateway = False
@@ -3595,6 +3600,9 @@ class App(ModesMixin, AgentViewMixin):
             self._give_back_prompt(self.starting[0], self.starting_images)
             self.starting, self.starting_images = None, ()
         self.sid = as_text(result.get("session_id"))
+        self._session_generation += 1
+        self._rewind_picker_from_colon = False
+        self._session_picker_from_colon = False
         self.shared_gateway = bool(as_text(result.get("subscription_id")))
         self.pending_queue = PendingQueue()
         if self.shared_gateway:
@@ -4573,6 +4581,7 @@ class App(ModesMixin, AgentViewMixin):
             # Hermes moved the session to a newer id (a compression's tip). Its events under that id were dropped until
             # now, so neither `seen` nor `running` says what the shown turn did: it closes, and its later events show.
             self.sid = answered
+            self._session_generation += 1
             self.pending_queue = PendingQueue()
             self._update_pending_queue(result)
             self._provider_ops_inflight.clear()
@@ -7124,7 +7133,7 @@ class App(ModesMixin, AgentViewMixin):
 
     # ── rewind ──
 
-    def _rewind(self, arg: str) -> None:
+    def _rewind(self, arg: str, *, from_colon: bool = False) -> None:
         """`/rewind` (and Esc Esc): between turns, list this session's prompts to go back to.
 
         It has no echo, so what it says during a turn waits under what runs rather than close it.
@@ -7135,12 +7144,17 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
         else:
             sid = self.sid
-            self._ask_list("rewind", "/rewind", "session.history", {"session_id": sid},
-                           lambda result: self._open_rewind_picker(sid, result))
+            session_gen = self._session_generation
+            self._ask_list(
+                "rewind", "/rewind", "session.history", {"session_id": sid},
+                lambda result: self._open_rewind_picker(sid, result, session_gen=session_gen, from_colon=from_colon),
+            )
 
-    def _open_rewind_picker(self, sid: str, result: dict[str, Any]) -> None:
+    def _open_rewind_picker(
+        self, sid: str, result: dict[str, Any], *, session_gen: int | None = None, from_colon: bool = False,
+    ) -> None:
         """The list came: it opens unless the session was left, a turn started meanwhile, or a picker is open."""
-        if sid != self.sid or self.rewind_picker is not None:
+        if sid != self.sid or (session_gen is not None and session_gen != self._session_generation) or self.rewind_picker is not None:
             return
         if self._busy():
             self.transcript.add_aside(NoticeBlock(REWIND_BUSY_NOTICE, NOTICE_WARN))
@@ -7154,6 +7168,7 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(REWIND_NONE_NOTICE)
             return
         self.rewind_messages = messages
+        self._rewind_picker_from_colon = from_colon
         self.rewind_picker = RewindPicker(rows)
         self._settle_list()
 
@@ -7165,9 +7180,24 @@ class App(ModesMixin, AgentViewMixin):
         action = picker.handle_key(event)
         if action is None:
             return
+        from_colon = self._rewind_picker_from_colon
+        self._rewind_picker_from_colon = False
         self.rewind_picker = None
         if action.kind == REWIND_PICK and action.row is not None:
             row = action.row
+            if from_colon and self._live_draft_nonempty():
+                def apply_rewind(draft: Composer, _approved: tuple[str, int, object]) -> None:
+                    before = tuple(self.rewind_messages[: row.index]) if row.index <= len(self.rewind_messages) else ()
+                    self.rewind = Rewind(row.row_id, row.ordinal, before)
+                    self._keep_draft(draft, row.text)
+                    draft.replace(0, len(draft.text), row.text)
+
+                self._confirm_draft_effect(
+                    "Replace the current draft with the selected prompt for rewind?",
+                    "Replace draft",
+                    apply_rewind,
+                )
+                return
             before = tuple(self.rewind_messages[: row.index]) if row.index <= len(self.rewind_messages) else ()
             self.rewind = Rewind(row.row_id, row.ordinal, before)
             self._keep_draft(self.composer, row.text)
@@ -7377,6 +7407,54 @@ class App(ModesMixin, AgentViewMixin):
         ]}
         self._on_server_request(ServerRequest(request_id, "clarify", params))
         return request_id
+
+    def _live_draft_nonempty(self, draft: Composer | None = None) -> bool:
+        target = self._draft() if draft is None else draft
+        return bool(target.text or target.pastes or target.images)
+
+    def _draft_version(self, draft: Composer | None = None) -> tuple[int, str, tuple[tuple[str, str], ...], tuple[str, ...]]:
+        target = self._draft() if draft is None else draft
+        return (
+            target.__dict__.get("_generation", 0),
+            target.text,
+            tuple(sorted(target.pastes.items())),
+            tuple(sorted(target.images.keys())),
+        )
+
+    def _confirm_draft_effect(
+        self,
+        question: str,
+        proceed_choice: str,
+        proceed: Callable[[Composer, tuple[str, int, object]], None],
+        *,
+        on_cancel: Callable[[], None] | None = None,
+        draft: Composer | None = None,
+    ) -> None:
+        """Gate a colon-origin or draft-replacing effect behind `_ask_locally`, revalidating session and draft."""
+        expected_sid = self.sid
+        expected_gen = self._session_generation
+        expected_draft = self._draft() if draft is None else draft
+        expected_ver = self._draft_version(expected_draft)
+        approved = (expected_sid, expected_gen, expected_ver)
+
+        def decided(choice: str) -> None:
+            if choice != proceed_choice:
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            if (
+                self.sid != expected_sid
+                or self._session_generation != expected_gen
+                or self._draft() is not expected_draft
+                or self._draft_version(expected_draft) != expected_ver
+            ):
+                self.transcript.add_notice(DRAFT_CONFIRM_CHANGED_NOTICE, NOTICE_WARN)
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            proceed(expected_draft, approved)
+
+        self._ask_locally(question, ("Keep draft", proceed_choice), decided)
 
     # ── Hermes' configured default model ──
 
@@ -9726,12 +9804,19 @@ class App(ModesMixin, AgentViewMixin):
         command = invocation.command
         if command is not None and command.route == RENAMED:
             self._route_slash(SlashInvocation(command.target, invocation.arg, None, rewind=invocation.rewind,
-                                              images=invocation.images, from_colon=invocation.from_colon), depth)
+                                              images=invocation.images, from_colon=invocation.from_colon,
+                                              approved_draft=invocation.approved_draft), depth)
             return
         if command is not None and command.route in (LOCAL, HERMES, DROPPED) or not self.sid:
             if command is not None and command.route == LOCAL:
                 if command.name == "sessions" and not invocation.arg:
-                    self._profile_sessions()
+                    self._profile_sessions(from_colon=invocation.from_colon)
+                elif command.name == "sessions":
+                    self._sessions(invocation.arg, from_colon=invocation.from_colon)
+                elif command.name == "new":
+                    self._new_session(invocation.arg, from_colon=invocation.from_colon)
+                elif command.name == "rewind":
+                    self._rewind(invocation.arg, from_colon=invocation.from_colon)
                 else:
                     self._local_handlers()[command.name](invocation.arg)
             elif command is not None and command.route == HERMES:
@@ -9742,22 +9827,42 @@ class App(ModesMixin, AgentViewMixin):
                 self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             self._keep_images(invocation.images, f"/{invocation.name}")  # none of these sends a prompt
         else:
-            compressing = invocation.name.lower() in COMPRESS_COMMANDS
+            lowered = invocation.name.lower()
+            if (
+                invocation.from_colon
+                and invocation.approved_draft is None
+                and lowered in COLON_MUTATING_DRAFT_COMMANDS
+                and self._live_draft_nonempty()
+            ):
+                questions = {
+                    "branch": ("Branch into a new session and discard the current draft?", "Branch session"),
+                    "undo": ("Undo the last turn and replace the current draft?", "Undo and replace"),
+                    "retry": ("Retry the last turn? This mutates the session.", "Retry turn"),
+                }
+                question, proceed_choice = questions[lowered]
+                self._confirm_draft_effect(
+                    question,
+                    proceed_choice,
+                    lambda _draft, approved: self._route_slash(replace(invocation, approved_draft=approved), depth),
+                )
+                return
+            compressing = lowered in COMPRESS_COMMANDS
             preview = bool(COMPRESS_PREVIEW_FLAGS & {word.lower() for word in invocation.arg.split()})
             held = not compressing and self._compression_left() is not None
             if held and self.shared_gateway:  # the stdio entry refuses a turn-back as busy instead
                 self.transcript.add_notice(COMPRESSION_HELD_NOTICE.format(name=invocation.name))
             echo = self.transcript.command
-            if invocation.name.lower() == "stop" and self._busy():
+            if lowered == "stop" and self._busy():
                 self.stop_asked = True  # the turn it interrupts ends `interrupted`: the person's stop
                 self.command_cut_in = False  # the queue waits for the person, a cut-in command with it
                 self._note_turn(TURN_STOPPED)
             sid = self.sid
+            session_gen = self._session_generation
             self._request(
                 "slash.exec",
                 {"command": invocation.text, "session_id": sid},
-                lambda result: self._on_slash_result(invocation, result, depth, sid),
-                lambda error: self._on_slash_refused(invocation, error, depth, sid),
+                lambda result: self._on_slash_result(invocation, result, depth, sid, session_gen=session_gen),
+                lambda error: self._on_slash_refused(invocation, error, depth, sid, session_gen=session_gen),
                 (lambda seconds: self._compress_unanswered(echo, seconds)) if compressing else None,
                 seconds=COMPRESS_ANSWER_SECONDS if compressing else None,
                 compressing=compressing and not preview,
@@ -9799,7 +9904,9 @@ class App(ModesMixin, AgentViewMixin):
         with self._for_command(echo):
             self.transcript.add_notice(COMPRESS_UNANSWERED_NOTICE.format(seconds=seconds), NOTICE_WARN)
 
-    def _on_slash_refused(self, invocation: SlashInvocation, error: dict[str, Any], depth: int, sid: str) -> bool:
+    def _on_slash_refused(
+        self, invocation: SlashInvocation, error: dict[str, Any], depth: int, sid: str, *, session_gen: int | None = None,
+    ) -> bool:
         """`slash.exec` refusing a command `command.dispatch` owns (4018) falls back to it, as Ink does, in the
         session `sid` it ran in: once the person has left it, nothing is asked.
 
@@ -9819,13 +9926,13 @@ class App(ModesMixin, AgentViewMixin):
         if error.get("code") != contract.NOT_MINE:
             self._keep_images(invocation.images, f"/{invocation.name}")
             return False
-        if self._slash_left(invocation, sid):
+        if self._slash_left(invocation, sid, session_gen=session_gen):
             self._keep_images(invocation.images, f"/{invocation.name}")
             return True
         self._request(
             "command.dispatch",
             {"name": invocation.name, "arg": invocation.arg, "session_id": sid},
-            lambda result: self._on_dispatch(invocation, result, depth, sid),
+            lambda result: self._on_dispatch(invocation, result, depth, sid, session_gen=session_gen),
         )
         return True
 
@@ -9848,19 +9955,21 @@ class App(ModesMixin, AgentViewMixin):
         else:
             self.transcript.add_notice(hermes_notice(SlashCommand("topup", HERMES, "")))
 
-    def _slash_left(self, invocation: SlashInvocation, sid: str) -> bool:
+    def _slash_left(self, invocation: SlashInvocation, sid: str, *, session_gen: int | None = None) -> bool:
         """Whether the person left `sid`, where `invocation` ran, before its answer: then what it returned does nothing
         here (no prompt, no draft, no alias, no branch), and a notice says so. Output is still shown, plain or an
         `exec`'s (`_on_dispatch`), under the echo repeated in the session now live."""
-        if sid == self.sid:
+        if sid == self.sid and (session_gen is None or session_gen == self._session_generation):
             return False
         with self._for_command(None):  # the echo it was answered under is the left session's
             self.transcript.add_aside(NoticeBlock(SLASH_LEFT_NOTICE.format(name=invocation.name), NOTICE_WARN))
         return True
 
-    def _on_slash_result(self, invocation: SlashInvocation, result: dict[str, Any], depth: int, sid: str) -> None:
+    def _on_slash_result(
+        self, invocation: SlashInvocation, result: dict[str, Any], depth: int, sid: str, *, session_gen: int | None = None,
+    ) -> None:
         if result.get("type"):
-            self._on_dispatch(invocation, result, depth, sid)
+            self._on_dispatch(invocation, result, depth, sid, session_gen=session_gen)
             return
         body = as_text(result.get("output")) or f"/{invocation.name}: no output"
         warning = as_text(result.get("warning"))
@@ -9869,7 +9978,13 @@ class App(ModesMixin, AgentViewMixin):
         self._keep_images(invocation.images, f"/{invocation.name}")  # it printed: no prompt took them
 
     def _on_dispatch(
-        self, invocation: SlashInvocation, result: dict[str, Any], depth: int, sid: str | None = None,
+        self,
+        invocation: SlashInvocation,
+        result: dict[str, Any],
+        depth: int,
+        sid: str | None = None,
+        *,
+        session_gen: int | None = None,
     ) -> None:
         """What `command.dispatch` (or `slash.exec`) made of a command run in session `sid` (None: this one): the
         prompt it sends takes the invocation's images; any other outcome gives their tokens back (`_keep_images`).
@@ -9878,6 +9993,7 @@ class App(ModesMixin, AgentViewMixin):
         side task stays that session's; nothing else it returned runs here
         (`_slash_left`)."""
         sid = self.sid if sid is None else sid
+        stale = sid != self.sid or (session_gen is not None and session_gen != self._session_generation)
         kind = as_text(result.get("type"))
         if kind in ("exec", "plugin"):
             self._show_output(f"/{invocation.text}", as_text(result.get("output")) or "(no output)",
@@ -9888,15 +10004,15 @@ class App(ModesMixin, AgentViewMixin):
                 self.side_tasks[task] = sid
             child = as_text(result.get(BRANCHED_SESSION))
             # /branch made a new session: the TUI goes there, as Ink does, unless the person left the one it ran in.
-            if child and self.sid and not self._slash_left(invocation, sid):
+            if child and self.sid and not self._slash_left(invocation, sid, session_gen=session_gen):
                 self._switch_session(child, BRANCHED_NOTICE.format(parent=self.stored_id))
             return
-        if sid != self.sid:
+        if stale:
             other = as_text(result.get("output")) or as_text(result.get("display"))
             if other and kind not in SLASH_ACTING_KINDS:
                 self._show_output(f"/{invocation.text}", other, level=_reply_level(invocation))
             else:
-                self._slash_left(invocation, sid)
+                self._slash_left(invocation, sid, session_gen=session_gen)
             self._keep_images(invocation.images, f"/{invocation.name}")
             return
         if kind == "alias":
@@ -9904,7 +10020,13 @@ class App(ModesMixin, AgentViewMixin):
             aliased = parse_slash(f"/{target} {invocation.arg}") if target and depth == 0 else None
             if aliased is not None:
                 self._run_slash(
-                    replace(aliased, rewind=invocation.rewind, images=invocation.images, from_colon=invocation.from_colon),
+                    replace(
+                        aliased,
+                        rewind=invocation.rewind,
+                        images=invocation.images,
+                        from_colon=invocation.from_colon,
+                        approved_draft=invocation.approved_draft,
+                    ),
                     depth + 1,
                 )
             else:
@@ -9948,8 +10070,24 @@ class App(ModesMixin, AgentViewMixin):
         elif kind == "prefill":
             if message:
                 draft = self._draft()
-                self._keep_draft(draft, message)
-                draft.replace(0, len(draft.text), message)
+                if (
+                    invocation.from_colon
+                    and self._live_draft_nonempty(draft)
+                    and invocation.approved_draft != (self.sid, self._session_generation, self._draft_version(draft))
+                ):
+                    def apply_prefill(target_draft: Composer, _approved: tuple[str, int, object]) -> None:
+                        self._keep_draft(target_draft, message)
+                        target_draft.replace(0, len(target_draft.text), message)
+
+                    self._confirm_draft_effect(
+                        f"Replace the current draft with /{invocation.name}?",
+                        "Replace draft",
+                        apply_prefill,
+                        draft=draft,
+                    )
+                else:
+                    self._keep_draft(draft, message)
+                    draft.replace(0, len(draft.text), message)
         else:
             other = as_text(result.get("output")) or as_text(result.get("display"))
             if other:
@@ -10102,10 +10240,17 @@ class App(ModesMixin, AgentViewMixin):
             self._request("session.close", {"session_id": self.sid}, lambda result: None, lambda error: True)
         self.exit_code = 0
 
-    def _new_session(self, arg: str) -> None:
+    def _new_session(self, arg: str, *, from_colon: bool = False) -> None:
         """Create the new session first; the current one closes only once that worked."""
         if not self.sid:
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
+            return
+        if from_colon and self._live_draft_nonempty():
+            self._confirm_draft_effect(
+                "Start a new session and discard the current draft?",
+                "New session",
+                lambda _draft, _approved: self._new_session(arg, from_colon=False),
+            )
             return
         self._cancel_view_open()  # a subagent open still out belongs to the session being left
         self.switch_counter += 1
@@ -10205,7 +10350,7 @@ class App(ModesMixin, AgentViewMixin):
             self.profile_inventory = None
             self.dirty = True
 
-    def _profile_sessions(self) -> None:
+    def _profile_sessions(self, *, from_colon: bool = False) -> None:
         """Bare /sessions combines one authenticated list with a foreground-only local observer."""
         from . import profile_sessions
 
@@ -10220,6 +10365,7 @@ class App(ModesMixin, AgentViewMixin):
         profile = self.launch_profile  # only the gateway's session info names its effective profile
         picker = SessionPicker([], current=self.stored_id, profiles=(), gateway_profile=profile, gateway_loading=True,
                                inventory_status="Reading local profiles…", gateway_status="Waiting for Hermes…")
+        self._session_picker_from_colon = from_colon
         self.picker = picker
         self.profile_inventory = None
         self._settle_list()
@@ -10329,21 +10475,35 @@ class App(ModesMixin, AgentViewMixin):
                     self._show_session_history(row, result, local=True)
                 self.dirty = True
 
-    def _sessions(self, arg: str) -> None:
+    def _sessions(self, arg: str, *, from_colon: bool = False) -> None:
         self.list_asked_draft = self.composer.text
         if not self.sid:
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
         elif arg:
-            self._switch_session(arg, by_title=True)
+            if from_colon and arg != self.stored_id and self._live_draft_nonempty():
+                self._confirm_draft_effect(
+                    f"Leave this session and resume {arg}? The current draft will be lost.",
+                    "Resume session",
+                    lambda _draft, _approved: self._switch_session(arg, by_title=True),
+                )
+            else:
+                self._switch_session(arg, by_title=True)
         else:  # once per session while it is out (`_ask_list`)
-            self._ask_list("sessions", "/resume", "session.list", {"limit": SESSION_LIST_LIMIT},
-                           self._open_session_picker, self._session_list_refused, self._session_list_unanswered)
+            self._ask_list(
+                "sessions",
+                "/resume",
+                "session.list",
+                {"limit": SESSION_LIST_LIMIT},
+                lambda result: self._open_session_picker(result, from_colon=from_colon),
+                self._session_list_refused,
+                self._session_list_unanswered,
+            )
 
     def _sessions_loading(self) -> bool:
         """Whether a bare `/sessions` list call is out (`SESSIONS_LOADING_LINE`)."""
         return self._list_waiting("sessions")
 
-    def _open_session_picker(self, result: dict[str, Any]) -> None:
+    def _open_session_picker(self, result: dict[str, Any], *, from_colon: bool = False) -> None:
         """The picker over the listed sessions, its filter empty: what was typed while the list was out stays in the
         composer, which comes back as it was when the picker closes. With none listed, a notice; bare /sessions has
         no echo, so during a turn it is drawn under what runs."""
@@ -10353,15 +10513,18 @@ class App(ModesMixin, AgentViewMixin):
         if not rows and not next_page:
             self.transcript.add_aside(NoticeBlock(SESSIONS_EMPTY_NOTICE))
         elif not self._picker_taken("/resume"):
-            self._open_picker(rows, next_page=next_page)
+            self._open_picker(rows, next_page=next_page, from_colon=from_colon)
 
-    def _open_picker(self, rows: list[SessionRow], query: str = "", *, next_page: str = "") -> None:
+    def _open_picker(
+        self, rows: list[SessionRow], query: str = "", *, next_page: str = "", from_colon: bool = False,
+    ) -> None:
         """Open the session picker over `rows`. When the person typed into the composer while its list was out, it
         waits (`SessionPicker.waiting`): typing stays in the composer, and only a key of the picker's own, or an
         empty composer, hands it the keys (`_picker_arms`)."""
         draft = self.composer.text
         typed = bool(draft) and self.list_asked_draft is not None and draft != self.list_asked_draft
         self.list_asked_draft = None
+        self._session_picker_from_colon = from_colon
         self.picker = SessionPicker(rows, current=self.stored_id, query=query, waiting=typed, next_page=next_page)
         self._settle_list()
 
@@ -10502,12 +10665,21 @@ class App(ModesMixin, AgentViewMixin):
                 return
         self.picker = None
         self.profile_inventory = None
+        self._session_picker_from_colon = False
 
     def _open_picker_row(self, row: SessionRow) -> None:
+        from_colon = self._session_picker_from_colon
+        self._session_picker_from_colon = False
         self.picker = None
         self.profile_inventory = None
         if row.read_only:
             self._read_session(row)
+        elif from_colon and row.id != self.stored_id and self._live_draft_nonempty():
+            self._confirm_draft_effect(
+                f"Leave this session and resume {row.label or row.id}? The current draft will be lost.",
+                "Resume session",
+                lambda _draft, _approved: self._switch_session(row.id, label=row.label),
+            )
         else:
             self._switch_session(row.id, label=row.label)
 

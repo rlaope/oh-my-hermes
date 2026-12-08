@@ -395,5 +395,26 @@ class WaitingForAListTests(unittest.TestCase):
                 self.assertFalse(any(app_module.LIST_WAIT_LINE in line for line in drawn(app)))
 
 
+class SessionGenerationRoundTripTests(unittest.TestCase):
+    def test_a_to_b_to_a_round_trip_rejects_stale_prefill_and_rewind(self) -> None:
+        from test_tui_modes import SID
+
+        app, _client = make_app()
+        rid_prefill = run(app, "/undo")
+        rid_rewind = run(app, "/rewind")
+        # Leave session A for B, then return to A (same sid, new _session_generation)
+        switch_to_b(app)
+        app._enter_session({"session_id": SID, "stored_id": SID})
+        type_text(app, "fresh draft in A")
+
+        app._on_response(Response(rid_prefill, {"type": "prefill", "message": "stale undo"}, None))
+        self.assertEqual(app.composer.text, "fresh draft in A")
+        self.assertIsNone(app.slot)
+
+        app._on_response(Response(rid_rewind, HISTORY, None))
+        self.assertIsNone(app.rewind_picker)
+        self.assertIsNone(app.rewind)
+
+
 if __name__ == "__main__":
     unittest.main()

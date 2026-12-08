@@ -1965,6 +1965,12 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         tree_info = "".join(span.text for span in tapp._info_line(120))
         self.assertIn("↑↓", tree_info)
 
+    def test_keys_vim_lists_colon_command_line(self) -> None:
+        from omh.tui.shortcuts import vim_shortcut_lines
+
+        rendered = "\n".join("".join(span.text for span in line) for line in vim_shortcut_lines(100, DEFAULT_THEME))
+        self.assertIn(": command", rendered)
+        self.assertIn("NORMAL command line", rendered)
 
 
 if __name__ == "__main__":
