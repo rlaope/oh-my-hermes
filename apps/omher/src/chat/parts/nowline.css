@@ -19,8 +19,7 @@
   padding: 0 10px;
   border-radius: 0 0 6px 6px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-  backdrop-filter: blur(6px);
+  background: var(--bg);
   color: var(--body);
   font-size: 12px;
   line-height: 28px;

@@ -64,9 +64,10 @@ test("defaults: OMH colours, soft bubbles, small text", async ({ page }) => {
   expect(await css(page, "bubble-bot", "background-color")).toBe("rgb(29, 26, 32)");
 });
 
-test("colour set: picking one repaints your bubble, links and accent, and the logo stays", async ({ page }) => {
+test("colour set: picking one repaints your bubble, links, accent, and top-left brand mark", async ({ page }) => {
   await open(page);
   const logoBefore = await page.locator(".brand b").evaluate((e) => getComputedStyle(e).backgroundImage);
+  const markBefore = await page.locator(".brand .ui-omh-mark").evaluate((e) => getComputedStyle(e).backgroundImage);
   const meBefore = await css(page, "bubble-user", "background-color");
   await appearance(page);
   await expect(page.getByTestId("palette-omh")).toHaveAttribute("aria-checked", "true");
@@ -81,7 +82,9 @@ test("colour set: picking one repaints your bubble, links and accent, and the lo
   await page.getByRole("button", { name: "Close settings" }).click();
   expect(await css(page, "bubble-user", "background-color")).not.toBe(meBefore);
   expect(await css(page, "bubble-user", "background-color")).toBe("rgb(31, 49, 80)"); // #1f3150
-  expect(await page.locator(".brand b").evaluate((e) => getComputedStyle(e).backgroundImage)).toBe(logoBefore);
+  expect(await page.locator(".brand b").evaluate((e) => getComputedStyle(e).backgroundImage)).not.toBe(logoBefore);
+  expect(await page.locator(".brand .ui-omh-mark").evaluate((e) => getComputedStyle(e).backgroundImage)).not.toBe(markBefore);
+  expect(await page.locator(".brand .ui-omh-mark").evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("rgb(47, 111, 228)");
   // light theme has its own tint for the same set
   await page.evaluate(async () => {
     const m = await import(/* @vite-ignore */ "/src/state/store.ts");
@@ -114,10 +117,10 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   const token = (name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
   const omh = { bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") };
   await appearance(page);
-  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
-  // seven sets on one row
+  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button, live dots and the brand mark.");
+  // eight sets on one row
   const tops = await page.getByTestId("palette").getByRole("radio").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
-  expect(tops).toHaveLength(7);
+  expect(tops).toHaveLength(8);
   expect(new Set(tops).size).toBe(1);
 
   await page.getByTestId("palette-hermes").click();
@@ -154,9 +157,41 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   await page.getByTestId("palette-ocean").click();
   expect({ bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") }).toEqual(omh);
   expect(await face(".head-title")).not.toBe("Oswald");
-  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
+  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button, live dots and the brand mark.");
   await expect(page.getByTestId("brand-hermes")).toHaveCount(0);
   await expect(page.locator(".brand b")).toHaveText("omher");
+});
+
+test("Amethyst switches to solid matte obsidian/light surfaces, multi-hue accents, and unboxed diagonal-gradient mark", async ({ page }) => {
+  await open(page);
+  const token = (name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+  await appearance(page);
+  await page.getByTestId("palette-amethyst").click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "amethyst");
+  await expect(page.getByTestId("palette-amethyst")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("palette-amethyst")).toHaveText("Amethyst");
+  await expect(page.getByTestId("palette-hint")).toContainText("solid matte obsidian");
+
+  // dark: obsidian surfaces, amethyst-to-rose stops, unboxed masked mark
+  expect([await token("--bg"), await token("--side"), await token("--a1"), await token("--a2"), await token("--a3")]).toEqual([
+    "#08070d",
+    "#100d14",
+    "#6c48b5",
+    "#8f4587",
+    "#a84e73",
+  ]);
+  expect(await page.locator(".brand .ui-omh-mark").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  expect(await page.locator(".brand .ui-omh-mark").evaluate((e) => getComputedStyle(e, "::before").backgroundImage)).toContain("linear-gradient");
+
+  // light: crisp white stage, soft violet sidebar, deep amethyst links & gradient stops
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect([await token("--bg"), await token("--side"), await token("--link"), await token("--ink")]).toEqual([
+    "#ffffff",
+    "#f5f2f8",
+    "#5d42a8",
+    "#13111a",
+  ]);
 });
 
 test("Hermes: the set is its colours, its titles and its corners, with no gradient, glow or animation of its own", async ({ page }) => {

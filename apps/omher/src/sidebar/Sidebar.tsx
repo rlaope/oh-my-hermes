@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getRestarts } from "./restart";
 import "./sidebar.css";
-import logo from "../assets/omher-mark.png";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { slots } from "../features";
-import { CalendarIcon, GearIcon, GridIcon, IconButton, PlugIcon, PlusIcon, SearchIcon } from "../ui";
+import { CalendarIcon, GearIcon, GridIcon, IconButton, OmherMark, PlugIcon, PlusIcon, SearchIcon } from "../ui";
 import { BotRow } from "./BotRow";
 import { useRowDrag } from "./useRowDrag";
 import { AttachCard } from "../peers/AttachCard";
@@ -179,7 +178,7 @@ export function Sidebar() {
     >
       <div className="side-top">
         <div className="brand">
-          <img src={logo} alt="" />
+          <OmherMark size={20} />
           {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
         </div>
         <div className="side-add">

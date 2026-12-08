@@ -19,8 +19,10 @@ child, the local proofreader, the show-reel, channel-watch, PR-watch and
 monitor-recipe scripts, `omh_dag`'s Desktop run event, omher)
 is stated in `docs/IMPLEMENTATION-BOUNDARIES.md`, summarized in `AGENTS.md`,
 and held by the invariants in `tests/test_handoff_safety_contract_enforcement.py`.
-omher (`apps/omher/`) has its own toolchain, CI and rules: `apps/omher/README.md`
-(Develop, Release, Repository rules); a PR touching both runs both checks.
+omher (`apps/omher/`) has its own toolchain, CI, design contract, and rules:
+`apps/omher/README.md` (Develop, Release, Repository rules),
+`apps/omher/DESIGN.md` (desktop UI tokens, solid-matte surface rules, and brand
+marks), and `docs/OMHER-BOUNDARY.md`; a PR touching both runs both checks.
 
 ## Build & Test
 

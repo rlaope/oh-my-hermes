@@ -772,7 +772,7 @@
 }
 .ap-sw {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
 }
 .ap-swb {
@@ -804,6 +804,10 @@
 /* Hermes changes the surfaces too: its swatch is half its navy, half its blue (and is told from Ocean's) */
 .ap-swc[data-palette="hermes"] {
   background: linear-gradient(135deg, #0e0e23 50%, var(--a1) 50%);
+}
+/* Amethyst changes surfaces to solid obsidian and adds the multi-hue amethyst -> orchid -> rose accent */
+.ap-swc[data-palette="amethyst"] {
+  background: linear-gradient(135deg, #08070d 44%, var(--a1) 44%, var(--a2) 74%, var(--a3) 100%);
 }
 .ap-swb.on .ap-swc {
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--muted);

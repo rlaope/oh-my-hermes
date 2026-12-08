@@ -450,14 +450,17 @@ The desktop app in `apps/omher/` for macOS, Windows and Linux (Tauri shell,
 React UI, a Python bridge), released separately under `omher-v*` tags. The
 name means the app only: "OMH" and "oh-my-hermes" mean the harness this repo
 ships (the `omh` package, plugin, skills and TUI). One Hermes profile is one
-bot; each bot has one main chat, the session titled `Bot Chat`, and omher
-shows its other sessions read-only. The app starts the bridge, which reaches
-the person's own Hermes gateway over loopback through Hermes' `connect_gateway`;
-omher makes no model or API call and is not part of the `omh` Python package.
-Its SESSIONS list starts one of a fixed set of agent programs (`claude`,
-`codex`, `omo`, `dsh`, `omh`, `pi`, `omp`, `grok`) in a folder the person
-picks, as a chat over the agent's structured mode or as a terminal. Boundary:
-`docs/OMHER-BOUNDARY.md`.
+bot; each bot has one main chat (the session titled `Bot Chat`) plus work
+threads under it, Multi-Bot Rooms over Hermes' host-scoped `groups.*` grant,
+and read-only views of its sessions elsewhere. The app starts the bridge, which
+reaches the person's own Hermes gateway over loopback through Hermes'
+`connect_gateway`; omher makes no model or API call and is not part of the
+`omh` Python package. Its TERMINALS section groups local and SSH terminal
+sessions in a 3-tier **Device → Folder → Session** tree, running either a plain
+login shell or an allow-listed coding CLI (`claude`, `codex`, `omo`, `omh`,
+`pi`, `omp`, `grok`, `opencode`, `gemini`, `qwen`, `kimi`, `copilot`, `cline`,
+`agy`, plus user-configured custom ACP agents). Boundary:
+`docs/OMHER-BOUNDARY.md`; desktop UI design contract: `apps/omher/DESIGN.md`.
 _Avoid_: counting omher as an OMH execution surface, the OMH TUI, a Hermes
 Desktop plugin, "OMH desktop" or "omher" for the harness
 

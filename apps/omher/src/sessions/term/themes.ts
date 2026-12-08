@@ -117,6 +117,57 @@ const HERMES_LIGHT: ITheme = {
   brightWhite: "#ffffff",
 };
 
+// omher's own two under the Amethyst colour set (theme/tokens.css "amethyst"): obsidian void dark and crisp white
+// light, aligned with its ink, amethyst cursor/magenta, warm gold yellow and WCAG AA ANSI ladder.
+const AMETHYST_DARK: ITheme = {
+  background: "#08070d",
+  foreground: "#ddd7e9",
+  cursor: "#b9a3e9",
+  cursorAccent: "#08070d",
+  selectionBackground: "#6c48b555",
+  selectionInactiveBackground: "#6c48b533",
+  black: "#13111a",
+  red: "#ee868e",
+  green: "#6fd1a0",
+  yellow: "#eaaf55",
+  blue: "#8db4f5",
+  magenta: "#c696e8",
+  cyan: "#70ced6",
+  white: "#ddd7e9",
+  brightBlack: "#7a708c",
+  brightRed: "#f7a4ab",
+  brightGreen: "#95e2ba",
+  brightYellow: "#f4ca82",
+  brightBlue: "#aecbff",
+  brightMagenta: "#dcb8f5",
+  brightCyan: "#96e0e6",
+  brightWhite: "#f5f2f8",
+};
+const AMETHYST_LIGHT: ITheme = {
+  background: "#ffffff",
+  foreground: "#27222e",
+  cursor: "#6a48b0",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#6441ab33",
+  selectionInactiveBackground: "#6441ab1f",
+  black: "#13111a",
+  red: "#bf3844",
+  green: "#166c44",
+  yellow: "#8b5808",
+  blue: "#2e54b5",
+  magenta: "#883f80",
+  cyan: "#0d6b75",
+  white: "#e5dfee",
+  brightBlack: "#685e7a",
+  brightRed: "#d8525e",
+  brightGreen: "#228558",
+  brightYellow: "#a66c12",
+  brightBlue: "#456cd1",
+  brightMagenta: "#a4549c",
+  brightCyan: "#188590",
+  brightWhite: "#ffffff",
+};
+
 /** Every theme a person can pick. omher's own two come first and are the defaults. */
 export const TERM_THEMES: readonly TermTheme[] = [
   { id: "omher-dark", name: "omher Dark", kind: "dark", theme: OMHER_DARK },
@@ -131,18 +182,24 @@ export const ANSI_BRIGHT = ["brightBlack", "brightRed", "brightGreen", "brightYe
 
 export const termThemeById = (id: string): TermTheme | undefined => TERM_THEMES.find((t) => t.id === id);
 
-/** A catalog theme as it is drawn now. omher's own two are "the page's own colours", so under the Hermes colour
- *  set, whose page is navy, they are that set's pair; they keep their id and name, and every other theme (a pick
- *  from the catalog, an import, an edit) is drawn as it is. */
+/** A catalog theme as it is drawn now. omher's own two are "the page's own colours", so under surface-redefining
+ *  colour sets ("hermes", "amethyst") they take that set's pair; they keep their id and name, and every other theme
+ *  (a pick from the catalog, an import, an edit) is drawn as it is. */
 export function termThemeAsDrawn(t: TermTheme): TermTheme {
-  if (pagePalette() !== "hermes") return t;
-  return HERMES_OWN[t.id] ?? t;
+  const pal = pagePalette();
+  if (pal === "hermes") return HERMES_OWN[t.id] ?? t;
+  if (pal === "amethyst") return AMETHYST_OWN[t.id] ?? t;
+  return t;
 }
 // made once: a caller that holds the entry (Settings > Terminal's preview redraws when its theme object changes)
 // gets the same object on every call, as it does from the catalog
 const HERMES_OWN: Record<string, TermTheme> = {
   "omher-dark": { ...TERM_THEMES[0], theme: HERMES_DARK },
   "omher-light": { ...TERM_THEMES[1], theme: HERMES_LIGHT },
+};
+const AMETHYST_OWN: Record<string, TermTheme> = {
+  "omher-dark": { ...TERM_THEMES[0], theme: AMETHYST_DARK },
+  "omher-light": { ...TERM_THEMES[1], theme: AMETHYST_LIGHT },
 };
 
 /** The id the person's own theme (Settings › Terminal › Import from…) is picked by. */

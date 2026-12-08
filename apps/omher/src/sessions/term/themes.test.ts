@@ -193,3 +193,35 @@ describe("omher's own themes under the Hermes colour set", () => {
     }
   });
 });
+
+describe("omher's own themes under the Amethyst colour set", () => {
+  afterEach(() => setPagePalette("omh"));
+  const contrast = (a: string | undefined, b: string | undefined) => {
+    const [hi, lo] = [luminance(a)!, luminance(b)!].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("switches omher Dark and omher Light to the Amethyst obsidian/white pair with stable object identity", () => {
+    setPagePalette("amethyst");
+    const dark = termThemePick("dark", TERM_DEFAULTS);
+    const light = termThemePick("light", TERM_DEFAULTS);
+    expect([dark.id, dark.name, dark.kind]).toEqual(["omher-dark", "omher Dark", "dark"]);
+    expect([light.id, light.name, light.kind]).toEqual(["omher-light", "omher Light", "light"]);
+    expect(dark.theme).toMatchObject({ background: "#08070d", foreground: "#ddd7e9", cursor: "#b9a3e9" });
+    expect(light.theme).toMatchObject({ background: "#ffffff", foreground: "#27222e", cursor: "#6a48b0" });
+    expect(termThemePick("dark", TERM_DEFAULTS)).toBe(dark);
+    expect(termThemePick("light", TERM_DEFAULTS)).toBe(light);
+    expect(termTheme("dark", { ...TERM_DEFAULTS, themeDark: "dracula" }).background).toBe("#282a36");
+  });
+
+  it("gives every slot a hex colour, brighter brights, and WCAG AA contrast on both modes", () => {
+    setPagePalette("amethyst");
+    for (const mode of ["dark", "light"] as const) {
+      const th = termTheme(mode, TERM_DEFAULTS) as Record<string, string | undefined>;
+      for (const key of ["background", "foreground", "cursor", "cursorAccent", ...ANSI_NORMAL, ...ANSI_BRIGHT]) expect(th[key], `${mode} ${key}`).toMatch(/^#[0-9a-f]{6}$/);
+      expect(brightIsBrighter(th)).toBe(true);
+      expect(contrast(th.foreground, th.background), `${mode} foreground`).toBeGreaterThanOrEqual(7);
+      for (const hue of ["red", "green", "yellow", "blue", "magenta", "cyan"]) expect(contrast(th[hue], th.background), `${mode} ${hue}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

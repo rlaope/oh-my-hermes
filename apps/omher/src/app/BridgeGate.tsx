@@ -9,7 +9,7 @@
 // Details, closed at first, so a person who never used a terminal sees no shell text. A failed install is named in
 // one sentence (classifyInstallFailure) with Try again.
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import mark from "../assets/omher-mark.png";
+import { OmherMark } from "../ui";
 import "./gate.css";
 import { t } from "../i18n";
 import { hermesInstalled } from "../onboarding/omhPrompt";
@@ -365,7 +365,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
   const changeForm = changing && (
     <div className="gate gate-over" data-testid="change-server">
       <div className="gate-box gate-setup">
-        <img className="gate-mark" src={mark} alt="" width={44} height={44} />
+        <OmherMark className="gate-mark" size={44} />
         <div className="gate-head">{t("remote.changeHead")}</div>
         <RemoteConnect shell={shell} onCancel={() => setChanging(false)} onDone={() => window.location.reload()} />
       </div>
@@ -416,7 +416,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     return (
       <div className="gate" data-testid="bridge-gate" data-state={status?.state ?? "starting"} data-mode="remote">
         <div className="gate-box gate-setup" data-testid="remote-gate">
-          <img className="gate-mark" src={mark} alt="" width={44} height={44} />
+          <OmherMark className="gate-mark" size={44} />
           <div className="gate-head" data-testid="remote-head">
             {failed ? t("remote.unreachable", { label: name }) : t("remote.connecting", { label: name })}
           </div>

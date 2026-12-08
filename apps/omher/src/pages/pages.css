@@ -1694,6 +1694,9 @@
   background: var(--bub-me);
   color: var(--ink);
 }
+:root[data-palette="amethyst"]:not([data-bubbles="solid"]) .rm-msg.u .rm-bubble {
+  background: var(--bub-me-grad, var(--bub-me));
+}
 [data-bubbles="solid"] .rm-msg.u .rm-bubble {
   background: var(--g-accent);
   color: var(--on-accent);

@@ -1,4 +1,4 @@
-/* omher design tokens, ported from the approved sketch (sketches/omher/e-simple/index.html).
+/* omher design tokens, governed by apps/omher/DESIGN.md.
    Dark is the default (:root); light lives under [data-theme="light"]. The app resolves the
    "system" preference to dark/light in JS and writes the result to <html data-theme>. */
 
@@ -211,9 +211,9 @@
 }
 
 /* ---- colour sets ------------------------------------------------------------------------------
-   Each sets the accent gradient, the link colour and your bubble's tint, for dark and light.
-   "omh" is the default above (the logo's own colours). Selection states stay gray in every set.
-   "hermes" is the one set that goes further (surfaces, text, corners): it has its own section below. */
+   Each sets the accent gradient, the brand mark/wordmark gradient, the link colour and your bubble's
+   tint, for dark and light. "omh" is the default above. Selection states stay neutral in accent sets.
+   "hermes" and "amethyst" also redefine surfaces, text and dividers in their own sections below. */
 
 /* "omh" restated so a swatch inside another set still shows the logo colours */
 [data-palette="omh"] {
@@ -228,6 +228,7 @@
   --spin: #a3a8b1;
   --link: #c9cdd4;
   --bub-me: #34363b;
+  --g-word: linear-gradient(90deg, #d6dae2, #a8aeb9 55%, #848b97);
 }
 [data-palette="ocean"] {
   --a1: #2457c9;
@@ -236,6 +237,7 @@
   --spin: #5ea2f5;
   --link: #8cbcff;
   --bub-me: #1f3150;
+  --g-word: linear-gradient(90deg, #8cbcff, #5ea2f5 55%, #7fd1d6);
 }
 [data-palette="forest"] {
   --a1: #157a51;
@@ -244,6 +246,7 @@
   --spin: #4cc08a;
   --link: #86d9ab;
   --bub-me: #1d3a2c;
+  --g-word: linear-gradient(90deg, #86d9ab, #4cc08a 55%, #a8d870);
 }
 [data-palette="sunset"] {
   --a1: #d2461f;
@@ -252,6 +255,7 @@
   --spin: #f2884b;
   --link: #ffb48c;
   --bub-me: #45291d;
+  --g-word: linear-gradient(90deg, #ffb48c, #f2884b 55%, #eaaf55);
 }
 [data-palette="rose"] {
   --a1: #c42f66;
@@ -260,27 +264,33 @@
   --spin: #ec6a9a;
   --link: #ffa3c2;
   --bub-me: #45202f;
+  --g-word: linear-gradient(90deg, #ffa3c2, #ec6a9a 55%, #e8a0b8);
 }
 
 [data-theme="light"][data-palette="graphite"] {
   --link: #3f4550;
   --bub-me: #e4e5e8;
+  --g-word: linear-gradient(90deg, #3f4550, #565c67 55%, #6a707c);
 }
 [data-theme="light"][data-palette="ocean"] {
   --link: #1d5fd1;
   --bub-me: #d8e7fa;
+  --g-word: linear-gradient(90deg, #1d5fd1, #2f6fe4 55%, #0f7f86);
 }
 [data-theme="light"][data-palette="forest"] {
   --link: #16794d;
   --bub-me: #d9eedf;
+  --g-word: linear-gradient(90deg, #157a51, #1d9160 55%, #3c8d45);
 }
 [data-theme="light"][data-palette="sunset"] {
   --link: #b5521f;
   --bub-me: #fae4d4;
+  --g-word: linear-gradient(90deg, #b5451a, #d25624 55%, #b87414);
 }
 [data-theme="light"][data-palette="rose"] {
   --link: #b8285f;
   --bub-me: #f8dce6;
+  --g-word: linear-gradient(90deg, #b8285f, #d6477c 55%, #a83c6a);
 }
 
 /* ---- "hermes": Hermes Agent's desktop app ---------------------------------------------------------
@@ -378,6 +388,104 @@
   --shadow: 0 30px 80px rgba(18, 20, 38, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --pop-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --scrollbar: #d0d0d0;
+}
+
+/* ---- "amethyst": solid matte obsidian + toned-down multi-hue amethyst/orchid/rose/gold ------------
+   Changes surfaces, ink ladder, solid hairlines, multi-hue accent/wordmark gradients, and the unboxed
+   diagonal-gradient brand mark while keeping omher's layout and corners intact (apps/omher/DESIGN.md).
+   All surfaces are 100% solid opaque matte and every text/accent pair meets WCAG 2.2 AA (tokens.test.ts).
+
+   The first block is the accent alone, so the swatch in Settings (<span data-palette>) reads it too. */
+[data-palette="amethyst"] {
+  --a1: #6c48b5;
+  --a2: #8f4587;
+  --a3: #a84e73;
+  --spin: #b9a3e9;
+  --link: #c0adf3;
+  --bub-me: #1f172a;
+}
+:root[data-palette="amethyst"]:not([data-theme="light"]) {
+  --page: #050408;
+  --bg: #08070d;
+  --side: #100d14;
+  --raise: #13111a;
+  --raise2: #1d1928;
+  --line: #27222e;
+  --line-soft: #1b1724;
+  --line-strong: #3b3350;
+  --hover: rgba(185, 163, 233, 0.05);
+  --active-row: #1a1626;
+  --search-bg: #13111a;
+  --grp-bg: #100d14;
+  --pop: #13111a;
+  --seg-on: #262131;
+  --knob: #ddd7e9;
+  --toggle-off: #262131;
+  --toggle-off-line: #3b3350;
+
+  --ink: #f5f2f8;
+  --body: #ddd7e9;
+  --muted: #a39bb3;
+  --quiet: #8e81a6;
+  --ok: #6fd1a0;
+  --ok-text: #6fd1a0;
+  --danger: #ee868e;
+  --accent: #b9a3e9;
+  --g-word: linear-gradient(90deg, #b9a3e9 0%, #ce8fd2 46%, #e0a2ba 78%, #eaaf55 100%);
+  --g-mark: linear-gradient(135deg, #b9a3e9 0%, #ce8fd2 52%, #e29eb8 100%);
+  --bub-me-grad: linear-gradient(135deg, #211834 0%, #2c1d30 100%);
+
+  --bub-bot: #13111a;
+  --user: #1d1928;
+
+  --shadow: 0 40px 120px rgba(0, 0, 0, 0.72), 0 0 0 1px #27222e;
+  --pop-shadow: 0 18px 48px rgba(0, 0, 0, 0.8), 0 0 0 1px #3b3350;
+  --scrollbar: #2b2538;
+}
+:root[data-theme="light"][data-palette="amethyst"] {
+  --a1: #6441ab;
+  --a2: #883f80;
+  --a3: #a1486c;
+
+  --page: #eae7f1;
+  --bg: #ffffff;
+  --side: #f5f2f8;
+  --raise: #efebf5;
+  --raise2: #e5dfee;
+  --line: #dcd5e8;
+  --line-soft: #eae5f2;
+  --line-strong: #c1b7d4;
+  --hover: rgba(100, 65, 171, 0.045);
+  --active-row: #e7e0f4;
+  --search-bg: #efebf5;
+  --grp-bg: #f8f6fc;
+  --pop: #ffffff;
+  --seg-on: #ffffff;
+  --knob: #ffffff;
+  --toggle-off: #d6cee4;
+  --toggle-off-line: #c1b7d4;
+
+  --ink: #13111a;
+  --body: #27222e;
+  --muted: #594f6b;
+  --quiet: #685e7a;
+  --ok: #166c44;
+  --ok-text: #166c44;
+  --danger: #bf3844;
+  --accent: #6a48b0;
+  --link: #5d42a8;
+  --spin: #6a48b0;
+  --g-word: linear-gradient(90deg, #5c3da3 0%, #883f80 48%, #a84c72 80%, #b07420 100%);
+  --g-mark: linear-gradient(135deg, #6441ab 0%, #8b4284 52%, #ae4f74 100%);
+  --bub-me-grad: linear-gradient(135deg, #ece5fa 0%, #f5e6f0 100%);
+
+  --bub-bot: #f2eff8;
+  --bub-me: #ebe4f7;
+  --user: #efebf5;
+
+  --shadow: 0 30px 80px rgba(20, 14, 34, 0.16), 0 0 0 1px #dcd5e8;
+  --pop-shadow: 0 12px 32px rgba(20, 14, 34, 0.14), 0 0 0 1px #c1b7d4;
+  --scrollbar: #cfc7dc;
 }
 
 [data-text="medium"] {

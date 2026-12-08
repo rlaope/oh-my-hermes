@@ -169,7 +169,9 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     for byte.
   - **omher** (`apps/omher/`): not core; every widening is a numbered rule in
     [docs/OMHER-BOUNDARY.md](docs/OMHER-BOUNDARY.md), pinned by
-    `tests/test_omher_boundary.py`; read it before touching the app.
+    `tests/test_omher_boundary.py`; read it before touching app behavior, and
+    read [`apps/omher/DESIGN.md`](apps/omher/DESIGN.md) before touching desktop
+    UI tokens, themes, brand marks, or surfaces.
 - No Hermes core patching.
 - Runtime artifacts are local, deterministic, schema-versioned, and
   metadata-only by default.

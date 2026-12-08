@@ -2935,9 +2935,7 @@ body.split-dragging .xterm {
   justify-content: center;
   align-items: flex-start;
   padding-top: min(13vh, 108px);
-  background: rgba(0, 0, 0, 0.46);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.56);
   animation: ss-launch-fade 120ms ease-out both;
 }
 [data-theme="light"] .ss-launcher-veil {

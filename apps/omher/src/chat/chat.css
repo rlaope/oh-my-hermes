@@ -344,6 +344,9 @@
   max-width: min(100% - 40px, max(70%, 380px), 640px);
   white-space: pre-wrap;
 }
+:root[data-palette="amethyst"]:not([data-bubbles="solid"]) .msg.u .b {
+  background: var(--bub-me-grad, var(--bub-me));
+}
 .msg.a .b {
   background: var(--bub-bot);
   color: var(--body);

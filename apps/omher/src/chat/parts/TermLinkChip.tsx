@@ -3,7 +3,7 @@
 // so it may have finished or be waiting; waiting: idle at its prompt; done: ended with 0; ended: ended otherwise, failed, or paused after a restart). A click opens the session. A link
 // whose session is not in this computer's TERMINALS reads "Terminal not on this computer" and opens nothing.
 import { memo, type MouseEvent } from "react";
-import logo from "../../assets/omher-mark.png";
+import { OmherMark } from "../../ui";
 import { t, type Key } from "../../i18n";
 import { getStore } from "../../state/store";
 import { isNews, termFallbackName, termMarkAgent, type SessionRec, type Unseen } from "../../sessions/agents";
@@ -62,7 +62,7 @@ const Known = memo(function Known({ url, rec, unseen, label }: { url: string; re
       title={`${title} · ${stateText}\n${url}`}
       onClick={(e) => open(e, rec.id)}
     >
-      <img src={logo} alt="" className="lk-term-omh" width={12} height={12} />
+      <OmherMark className="lk-term-omh" size={12} />
       <TermRowMark agent={termMarkAgent(rec)} size={12} />
       <span className="lk-t">{label ?? title}</span>
       {/* news takes the accent (links.css colours the other states) */}
@@ -79,7 +79,7 @@ export const TermLinkChip = memo(function TermLinkChip({ url, label }: { url: st
   if (rec) return <Known url={url} rec={rec} unseen={ss.unseen[rec.id]} label={label} />;
   return (
     <span className="lk lk-term gone" data-testid="term-link-chip" data-state="gone" title={url}>
-      <img src={logo} alt="" className="lk-term-omh" width={12} height={12} />
+      <OmherMark className="lk-term-omh" size={12} />
       <span className="lk-t">{t("tlink.gone")}</span>
     </span>
   );

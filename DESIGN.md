@@ -2,6 +2,11 @@
 
 ## Purpose
 
+This file governs the static documentation and marketing site (`site/` and
+`site/styles.css`) only. For the `omher` desktop application UI tokens, themes,
+brand marks, and surface rules, read
+[`apps/omher/DESIGN.md`](apps/omher/DESIGN.md).
+
 The static site explains a local orchestration product to technical operators
 and Hermes users. Pages must make ownership and evidence boundaries readable
 before adding decorative detail. This document is a design decision source; it
