@@ -883,6 +883,8 @@ export interface OpMap {
       name: string;
       members: string[];
       room_members?: { member_id: string; profile: string; handle: string; display_name: string }[];
+      context?: { purpose: string; notes: string; routing: string; lead_member_id: string };
+      routing_modes?: string[];
       driver_status: string;
       member_activity?: {
         member_id: string;
@@ -895,8 +897,21 @@ export interface OpMap {
         tool?: string;
       }[];
       max_rounds?: number | null;
+      max_continues?: number | null;
       last_error?: string | null;
       pending_actions_count?: number;
+      pending_actions?: {
+        kind: string;
+        member_id: string;
+        display_name: string;
+        task_id: string;
+        execution_generation: number;
+        request_id?: string;
+        command?: string;
+        description?: string;
+        reason?: string;
+      }[];
+      change_events?: boolean;
     };
   };
   "rooms.log": {
@@ -904,6 +919,9 @@ export interface OpMap {
     result: {
       events: {
         seq: number;
+        event_id?: string;
+        thread_id?: string;
+        discussion_event_id?: string;
         sender: string;
         profile?: string;
         actor_kind?: string;
@@ -918,6 +936,13 @@ export interface OpMap {
         status?: string;
         passed?: boolean;
         round_index?: number;
+        attachments?: {
+          attachment_id: string;
+          name: string;
+          mime: string;
+          kind: string;
+          size_bytes: number;
+        }[];
       }[];
       cursor?: number;
       latest_seq: number;
@@ -925,10 +950,67 @@ export interface OpMap {
     };
   };
   "rooms.send": {
-    params: { bot: string; room_id: string; text: string };
+    params: {
+      bot: string;
+      room_id: string;
+      text: string;
+      thread_id?: string;
+      attachments?: {
+        attachment_id: string;
+        name: string;
+        mime: string;
+        kind: string;
+        size_bytes: number;
+      }[];
+    };
     result: { accepted: boolean; driver_started: boolean };
   };
   "rooms.stop": { params: { bot: string; room_id: string }; result: { cancelled: boolean } };
+  "rooms.rename": { params: { bot: string; room_id: string; name: string }; result: { room_id: string; name: string } };
+  "rooms.disband": { params: { bot: string; room_id: string }; result: { disbanded: boolean } };
+  "rooms.context": {
+    params: {
+      bot: string;
+      room_id: string;
+      purpose?: string;
+      notes?: string;
+      routing?: "everyone" | "auto" | "lead";
+      lead_member_id?: string;
+    };
+    result: { purpose: string; notes: string; routing: string; lead_member_id: string };
+  };
+  "rooms.continue": {
+    params: { bot: string; room_id: string; discussion_event_id: string };
+    result: { continued: boolean };
+  };
+  "rooms.approve": {
+    params: {
+      bot: string;
+      room_id: string;
+      member_id: string;
+      task_id: string;
+      execution_generation: number;
+      choice: "once" | "deny";
+      request_id: string;
+    };
+    result: { approved: boolean };
+  };
+  "rooms.retry": {
+    params: { bot: string; room_id: string; task_id: string; member_id?: string; execution_generation?: number };
+    result: { retried: boolean };
+  };
+  "rooms.discard": {
+    params: { bot: string; room_id: string; task_id: string; member_id?: string; execution_generation?: number };
+    result: { discarded: boolean };
+  };
+  "rooms.attachUpload": {
+    params: { bot: string; room_id: string; name: string; mime: string; kind?: string; data_base64: string };
+    result: { attachment_id: string; name: string; mime: string; kind: string; size_bytes: number };
+  };
+  "rooms.attachDownload": {
+    params: { bot: string; room_id: string; event_id: string; attachment_id: string };
+    result: { attachment_id: string; name: string; mime: string; data_base64: string };
+  };
   /** Bot Desktop virtual display status and preview thumbnail via Hermes `display.*` (rule 87). */
   "display.status": {
     params: { bot: string };
@@ -1504,7 +1586,9 @@ export type BridgeEvent =
   | (EventBase & { event: "plan"; items: PlanItem[] })
   /** A SESSIONS agent took back the person's last message and what came after it (its own rewind); `text` is
    *  that message as the agent read it, when it says. */
-  | (EventBase & { event: "rewound"; text?: string });
+  | (EventBase & { event: "rewound"; text?: string })
+  /** Hosted multi-bot room moved (forwarded from Hermes `groups.changed` watcher). */
+  | (EventBase & { event: "rooms.changed"; room_ids: string[]; broadcast_id?: string });
 
 /** One file's change in the diff view. `lines` start with `+`, `-`, ` ` or `@@`; `more` lines were not sent. */
 export interface DiffFile {

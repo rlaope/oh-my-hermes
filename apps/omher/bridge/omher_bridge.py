@@ -11118,6 +11118,8 @@ PEER_FORWARD = frozenset({
     "panel.terminal", "panel.worktrees", "panel.diff", "media.read", "automations.add", "automations.pause",
     "automations.resume", "automations.remove", "inbox.list", "inbox.read",
     "rooms.list", "rooms.create", "rooms.state", "rooms.log", "rooms.send", "rooms.stop",
+    "rooms.rename", "rooms.disband", "rooms.context", "rooms.continue",
+    "rooms.approve", "rooms.retry", "rooms.discard", "rooms.attachUpload", "rooms.attachDownload",
     "display.status", "display.thumbnail",
     "plugins.list", "plugins.catalog", "plugins.inspect", "plugins.audit", "skills.detail",
     "plugins.install", "plugins.toggle", "plugins.update", "plugins.remove", "plugins.reload",
@@ -12144,6 +12146,12 @@ class Bridge:
             "rooms.list": self.op_rooms_list, "rooms.create": self.op_rooms_create,
             "rooms.state": self.op_rooms_state, "rooms.log": self.op_rooms_log,
             "rooms.send": self.op_rooms_send, "rooms.stop": self.op_rooms_stop,
+            "rooms.rename": self.op_rooms_rename, "rooms.disband": self.op_rooms_disband,
+            "rooms.context": self.op_rooms_context, "rooms.continue": self.op_rooms_continue,
+            "rooms.approve": self.op_rooms_approve, "rooms.retry": self.op_rooms_retry,
+            "rooms.discard": self.op_rooms_discard,
+            "rooms.attachUpload": self.op_rooms_attach_upload,
+            "rooms.attachDownload": self.op_rooms_attach_download,
             "display.status": self.op_display_status, "display.thumbnail": self.op_display_thumbnail,
             "plugins.list": self.op_plugins_list, "plugins.catalog": self.op_plugins_catalog,
             "plugins.inspect": self.op_plugins_inspect, "plugins.audit": self.op_plugins_audit,
@@ -15615,15 +15623,37 @@ class Bridge:
         await self._call_optional_rpc(conn, "inbox.read", session_id=sid.strip(), read=bool(read))
         return {"ok": True}
 
-    @staticmethod
-    async def _drain_owner_events(client: Any) -> None:
-        """Discard unsolicited broadcast events on the persistent owner client so `client.events` never fills up."""
+    async def _drain_owner_events(self, bot_name: str, client: Any) -> None:
+        """Drain broadcast events on the persistent owner client and forward `groups.changed` as `rooms.changed`."""
         q = getattr(client, "events", None)
         if q is None or not hasattr(q, "get"):
             return
         try:
             while True:
-                await q.get()
+                ev = await q.get()
+                if not isinstance(ev, dict):
+                    continue
+                # Real Hermes GatewayClient.events envelope:
+                # {"jsonrpc":"2.0","method":"event","params":{"type":"groups.changed","session_id":"","payload":{...}}}
+                params = ev.get("params") if isinstance(ev.get("params"), dict) else {}
+                ev_name = (
+                    params.get("type")
+                    if ev.get("method") == "event" and isinstance(params.get("type"), str)
+                    else (ev.get("event") or ev.get("method"))
+                )
+                if ev_name == "groups.changed":
+                    payload = (
+                        params.get("payload")
+                        if isinstance(params.get("payload"), dict)
+                        else (params if params else ev)
+                    )
+                    raw_ids = payload.get("room_ids")
+                    room_ids = (
+                        [str(x).strip() for x in raw_ids if isinstance(x, str) and x.strip()]
+                        if isinstance(raw_ids, list) else []
+                    )
+                    bid = str(payload.get("broadcast_id") or "")
+                    await self.emit("rooms.changed", bot_name, room_ids=room_ids, broadcast_id=bid)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -15653,10 +15683,14 @@ class Bridge:
                             cached = self._group_owner_clients.get(cache_key)
                             if cached is None:
                                 endpoint = await asyncio.to_thread(discover_owner, home)
-                                cm = connect_owner(home, endpoint, scope="host")
+                                try:
+                                    cm = connect_owner(home, endpoint, scope="host", max_size=24 * 1024 * 1024)
+                                except TypeError:
+                                    cm = connect_owner(home, endpoint, scope="host")
                                 client = await cm.__aenter__()
+                                bot_name = str((bot_info or {}).get("name") or "default")
                                 drain_task = (
-                                    asyncio.create_task(self._drain_owner_events(client))
+                                    asyncio.create_task(self._drain_owner_events(bot_name, client))
                                     if getattr(client, "events", None) is not None
                                     else None
                                 )
@@ -15722,6 +15756,27 @@ class Bridge:
             })
         return {"rooms": rooms, "seatable": seatable}
 
+    @staticmethod
+    def _room_member_handle(profile: str, display_name: str | None, used: set[str]) -> str:
+        """Derive a clean, unique, Hermes-valid mention handle (e.g. display_name 'Hermes' -> 'hermes' instead of 'default')."""
+        candidates: list[str] = []
+        for raw in (display_name or "", profile):
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", raw.strip().lower()).strip("-._")
+            if slug and slug[0].isalnum():
+                candidates.append(slug[:48])
+        base = next((c for c in candidates if c not in {"all", "everyone"}), None) or "bot"
+        if base in {"all", "everyone"}:
+            base = "bot"
+        if base not in used:
+            used.add(base)
+            return base
+        i = 2
+        while f"{base}-{i}" in used:
+            i += 1
+        out = f"{base}-{i}"
+        used.add(out)
+        return out
+
     async def op_rooms_create(self, p) -> dict:
         """Create a hosted multi-bot room via Hermes `groups.create` (rule 87)."""
         name = p.get("name")
@@ -15743,11 +15798,12 @@ class Bridge:
             raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
         discovered = await asyncio.to_thread(discover_bots, self.home) if self.home else []
         bot_labels = {b["name"]: b["display_name"] for b in discovered}
+        used_handles: set[str] = {"all", "everyone"}
         member_objects = [
             {
                 "member_id": m,
                 "profile": m,
-                "handle": m,
+                "handle": self._room_member_handle(m, bot_labels.get(m), used_handles),
                 **({"display_name": bot_labels[m]} if bot_labels.get(m) else {}),
             }
             for m in clean_members
@@ -15765,7 +15821,7 @@ class Bridge:
         }
 
     async def op_rooms_state(self, p) -> dict:
-        """Read hosted room state & live per-bot member_activity via Hermes `groups.state` (rule 87)."""
+        """Read hosted room state, context, pending actions & live per-bot member_activity via Hermes `groups.state` (rule 87)."""
         rid = p.get("room_id")
         if not isinstance(rid, str) or not rid.strip():
             raise BridgeError("bad_request", "room_id is required")
@@ -15805,7 +15861,7 @@ class Bridge:
                 "display_name": meta["display_name"],
                 "status": str(item.get("status") or "queued"),
             }
-            if isinstance(item.get("round_index"), int):
+            if isinstance(item.get("round_index"), int) and not isinstance(item.get("round_index"), bool):
                 act_entry["round_index"] = item["round_index"]
             if isinstance(item.get("started_at"), (int, float)) and not isinstance(item.get("started_at"), bool):
                 act_entry["started_at"] = float(item["started_at"])
@@ -15815,8 +15871,45 @@ class Bridge:
                 act_entry["tool"] = item["tool"].strip()[:64]
             member_activity.append(act_entry)
 
-        pending = raw_ds.get("pending_actions") if isinstance(raw_ds.get("pending_actions"), list) else []
-        max_rounds = raw_ds.get("max_rounds") if isinstance(raw_ds.get("max_rounds"), int) else None
+        raw_pending = raw_ds.get("pending_actions") if isinstance(raw_ds.get("pending_actions"), list) else []
+        pending_actions = []
+        for pa in raw_pending:
+            if not isinstance(pa, dict):
+                continue
+            mid = str(pa.get("member_id") or "").strip()
+            meta = member_index.get(mid) or {"profile": mid, "display_name": mid or "bot"}
+            pa_entry: dict[str, Any] = {
+                "kind": str(pa.get("kind") or ("approval" if pa.get("request_id") else "retry")),
+                "member_id": mid,
+                "display_name": meta["display_name"],
+                "task_id": str(pa.get("task_id") or ""),
+                "execution_generation": int(pa.get("execution_generation") or 0),
+            }
+            if isinstance(pa.get("request_id"), str) and pa["request_id"].strip():
+                pa_entry["request_id"] = pa["request_id"].strip()
+            if isinstance(pa.get("command"), str) and pa["command"].strip():
+                pa_entry["command"] = mask_secrets(pa["command"].strip())[:300]
+            if isinstance(pa.get("description"), str) and pa["description"].strip():
+                pa_entry["description"] = mask_secrets(pa["description"].strip())[:300]
+            if isinstance(pa.get("reason"), str) and pa["reason"].strip():
+                pa_entry["reason"] = mask_secrets(pa["reason"].strip())[:300]
+            pending_actions.append(pa_entry)
+
+        raw_ctx = res.get("context") if isinstance(res.get("context"), dict) else {}
+        context = {
+            "purpose": str(raw_ctx.get("purpose") or ""),
+            "notes": str(raw_ctx.get("notes") or ""),
+            "routing": str(raw_ctx.get("routing") or "everyone"),
+            "lead_member_id": str(raw_ctx.get("lead_member_id") or ""),
+        }
+        raw_modes = raw_ds.get("routing_modes")
+        routing_modes = (
+            [str(m).strip() for m in raw_modes if isinstance(m, str) and m.strip()]
+            if isinstance(raw_modes, list) and raw_modes
+            else ["everyone", "auto", "lead"]
+        )
+        max_rounds = raw_ds.get("max_rounds") if isinstance(raw_ds.get("max_rounds"), int) and not isinstance(raw_ds.get("max_rounds"), bool) else None
+        max_continues = raw_ds.get("max_continues") if isinstance(raw_ds.get("max_continues"), int) and not isinstance(raw_ds.get("max_continues"), bool) else None
         last_error = str(raw_ds.get("last_error") or "").strip()[:300] or None
 
         return {
@@ -15824,11 +15917,16 @@ class Bridge:
             "name": str(room.get("name") or rid.strip()),
             "members": self._room_member_names(raw_members),
             "room_members": room_members,
+            "context": context,
+            "routing_modes": routing_modes,
             "driver_status": self._room_driver_status(res.get("driver_status")),
             "member_activity": member_activity,
             "max_rounds": max_rounds,
+            "max_continues": max_continues,
             "last_error": last_error,
-            "pending_actions_count": len(pending),
+            "pending_actions_count": len(pending_actions),
+            "pending_actions": pending_actions,
+            "change_events": bool(res.get("change_events", False)),
         }
 
     async def op_rooms_log(self, p) -> dict:
@@ -15840,8 +15938,9 @@ class Bridge:
         raw_limit = p.get("limit")
         limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) and 1 <= raw_limit <= 500 else 200
         kwargs: dict[str, Any] = {"room_id": rid.strip(), "limit": limit}
-        if isinstance(p.get("since_seq"), int) and p["since_seq"] >= 0:
-            kwargs["since_seq"] = p["since_seq"]
+        raw_since = p.get("since_seq")
+        if isinstance(raw_since, int) and not isinstance(raw_since, bool) and raw_since >= 0:
+            kwargs["since_seq"] = raw_since
         res = await self._call_group_rpc(conn, "groups.log", **kwargs)
         raw = res.get("events") if isinstance(res.get("events"), list) else []
         events = []
@@ -15869,6 +15968,12 @@ class Bridge:
                 "kind": str(ev.get("kind") or ev.get("type") or "message"),
                 "text": text[:32000],
             }
+            if isinstance(ev.get("event_id"), str) and ev["event_id"].strip():
+                entry["event_id"] = ev["event_id"].strip()
+            if isinstance(payload.get("thread_id"), str) and payload["thread_id"].strip():
+                entry["thread_id"] = payload["thread_id"].strip()[:64]
+            if isinstance(payload.get("discussion_event_id"), str) and payload["discussion_event_id"].strip():
+                entry["discussion_event_id"] = payload["discussion_event_id"].strip()
             if actor_kind:
                 entry["actor_kind"] = actor_kind
             if actor_id:
@@ -15890,8 +15995,24 @@ class Bridge:
                 entry["status"] = payload["status"].strip()[:40]
             if isinstance(payload.get("passed"), bool):
                 entry["passed"] = payload["passed"]
-            if isinstance(payload.get("round_index"), int):
+            if isinstance(payload.get("round_index"), int) and not isinstance(payload.get("round_index"), bool):
                 entry["round_index"] = payload["round_index"]
+            raw_atts = payload.get("attachments")
+            if isinstance(raw_atts, list) and raw_atts:
+                clean_atts = []
+                for att in raw_atts:
+                    if not isinstance(att, dict) or not att.get("attachment_id"):
+                        continue
+                    att_size = att.get("size") if isinstance(att.get("size"), int) and not isinstance(att.get("size"), bool) else att.get("size_bytes")
+                    clean_atts.append({
+                        "attachment_id": str(att.get("attachment_id") or ""),
+                        "name": str(att.get("name") or "file")[:200],
+                        "mime": str(att.get("mime") or "application/octet-stream")[:120],
+                        "kind": self._room_attachment_kind(att.get("kind"), att.get("mime")),
+                        "size_bytes": int(att_size or 0),
+                    })
+                if clean_atts:
+                    entry["attachments"] = clean_atts
             events.append(entry)
         raw_cursor = res.get("cursor")
         page_max_seq = max((e["seq"] for e in events), default=0)
@@ -15903,26 +16024,61 @@ class Bridge:
             "has_more": bool(res.get("has_more")),
         }
 
+    @staticmethod
+    def _room_attachment_kind(raw_kind: Any, raw_mime: Any) -> str:
+        """Normalize attachment kind to Hermes' exact allowed set: `image`, `pdf`, or `file`."""
+        mime = str(raw_mime or "").strip().lower()
+        k = str(raw_kind or "").strip().lower()
+        if k in ("image", "pdf", "file"):
+            return k
+        if mime.startswith("image/"):
+            return "image"
+        if mime == "application/pdf":
+            return "pdf"
+        return "file"
+
     async def op_rooms_send(self, p) -> dict:
-        """Post a message into a hosted room via Hermes `groups.send` (rule 87)."""
+        """Post a message (with optional thread_id and attachments) into a hosted room via Hermes `groups.send` (rule 87)."""
         rid = p.get("room_id")
         text = p.get("text")
+        raw_atts = p.get("attachments")
         if not isinstance(rid, str) or not rid.strip():
             raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(text, str) or not text.strip():
-            raise BridgeError("bad_request", "text is required")
+        clean_text = text.strip() if isinstance(text, str) else ""
+        attachments: list[dict[str, Any]] = []
+        if isinstance(raw_atts, list):
+            for att in raw_atts[:8]:
+                if not isinstance(att, dict) or not att.get("attachment_id"):
+                    continue
+                att_size = att.get("size") if isinstance(att.get("size"), int) and not isinstance(att.get("size"), bool) else att.get("size_bytes")
+                size_int = int(att_size or 0)
+                if size_int <= 0:
+                    continue
+                mime_str = str(att.get("mime") or "application/octet-stream").strip()[:120]
+                attachments.append({
+                    "attachment_id": str(att["attachment_id"]).strip(),
+                    "kind": self._room_attachment_kind(att.get("kind"), mime_str),
+                    "name": str(att.get("name") or "file").strip()[:200],
+                    "mime": mime_str,
+                    "size": size_int,
+                })
+        if not clean_text and not attachments:
+            raise BridgeError("bad_request", "text or attachments is required")
         thread_id = p.get("thread_id")
         if not isinstance(thread_id, str) or not thread_id.strip():
             thread_id = "main"
         else:
             thread_id = thread_id.strip()[:64]
+        payload: dict[str, Any] = {"text": clean_text, "thread_id": thread_id}
+        if attachments:
+            payload["attachments"] = attachments
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(
             conn,
             "groups.send",
             room_id=rid.strip(),
             event_id=f"omher-{uuid.uuid4().hex}",
-            payload={"text": text.strip(), "thread_id": thread_id},
+            payload=payload,
         )
         return {
             "accepted": bool(res.get("accepted", True)),
@@ -15937,6 +16093,208 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(conn, "groups.stop", room_id=rid.strip())
         return {"cancelled": bool(res.get("cancelled", False))}
+
+    async def op_rooms_rename(self, p) -> dict:
+        """Rename a hosted room atomically via Hermes `groups.rename` (rule 87)."""
+        rid = p.get("room_id")
+        name = p.get("name")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(name, str) or not name.strip():
+            raise BridgeError("bad_request", "name is required")
+        clean_name = name.strip()[:80]
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(
+            conn, "groups.rename", room_id=rid.strip(), event_id=f"omher-ren-{uuid.uuid4().hex}", name=clean_name,
+        )
+        room = res.get("room") if isinstance(res.get("room"), dict) else {}
+        return {"room_id": str(room.get("room_id") or rid.strip()), "name": str(room.get("name") or clean_name)}
+
+    async def op_rooms_disband(self, p) -> dict:
+        """Disband (permanently delete) a hosted room via Hermes `groups.disband` (rule 87)."""
+        rid = p.get("room_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        conn = await self._conn(p.get("bot"))
+        await self._call_group_rpc(
+            conn, "groups.disband", room_id=rid.strip(), cancel_id=f"omher-disband-{uuid.uuid4().hex[:12]}",
+        )
+        return {"disbanded": True}
+
+    async def op_rooms_context(self, p) -> dict:
+        """Update hosted room purpose, notes, routing mode (`everyone`/`auto`/`lead`) & lead via `groups.context` (rule 87)."""
+        rid = p.get("room_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        purpose = str(p.get("purpose") or "").strip()[:400]
+        raw_notes = str(p.get("notes") or "").strip()
+        notes = raw_notes.encode("utf-8")[:4096].decode("utf-8", "ignore")
+        routing = p.get("routing")
+        if routing is not None and routing not in ("everyone", "auto", "lead"):
+            raise BridgeError("bad_request", "routing must be everyone, auto, or lead")
+        lead_member_id = p.get("lead_member_id")
+        if lead_member_id is not None:
+            lead_member_id = str(lead_member_id).strip()
+        if routing == "lead" and not lead_member_id:
+            raise BridgeError("bad_request", "lead_member_id is required for lead routing")
+        kwargs: dict[str, Any] = {
+            "room_id": rid.strip(),
+            "event_id": f"omher-ctx-{uuid.uuid4().hex}",
+            "purpose": purpose,
+            "notes": notes,
+            "routing": routing,
+            "lead_member_id": lead_member_id if routing == "lead" else ("" if routing is not None else None),
+        }
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(conn, "groups.context", **kwargs)
+        payload = (
+            res.get("context")
+            if isinstance(res.get("context"), dict)
+            else (res.get("payload") if isinstance(res.get("payload"), dict) else res)
+        )
+        return {
+            "purpose": str(payload.get("purpose") if payload.get("purpose") is not None else purpose),
+            "notes": str(payload.get("notes") if payload.get("notes") is not None else notes),
+            "routing": str(payload.get("routing") or routing or "everyone"),
+            "lead_member_id": str(payload.get("lead_member_id") or (lead_member_id if routing == "lead" else "")),
+        }
+
+    async def op_rooms_continue(self, p) -> dict:
+        """Continue a bounded room discussion (+1 round/message budget) via Hermes `groups.continue` (rule 87)."""
+        rid = p.get("room_id")
+        did = p.get("discussion_event_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(did, str) or not did.strip():
+            raise BridgeError("bad_request", "discussion_event_id is required")
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(
+            conn, "groups.continue", room_id=rid.strip(), discussion_event_id=did.strip(),
+        )
+        return {"continued": bool(res.get("continued", True))}
+
+    async def op_rooms_approve(self, p) -> dict:
+        """Approve or deny a pending hosted room approval via Hermes `groups.approve` (rule 87)."""
+        rid = p.get("room_id")
+        member_id = p.get("member_id")
+        task_id = p.get("task_id")
+        request_id = p.get("request_id")
+        choice = p.get("choice")
+        gen = p.get("execution_generation", 0)
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(member_id, str) or not member_id.strip():
+            raise BridgeError("bad_request", "member_id is required")
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise BridgeError("bad_request", "task_id is required")
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise BridgeError("bad_request", "request_id is required")
+        if choice not in ("once", "deny"):
+            raise BridgeError("bad_request", "choice must be once or deny")
+        if isinstance(gen, bool) or not isinstance(gen, int):
+            raise BridgeError("bad_request", "execution_generation must be an integer")
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(
+            conn, "groups.approve",
+            room_id=rid.strip(), member_id=member_id.strip(), task_id=task_id.strip(),
+            execution_generation=gen, choice=choice, request_id=request_id.strip(),
+        )
+        return {"approved": bool(res.get("approved", True))}
+
+    async def op_rooms_retry(self, p) -> dict:
+        """Retry an indeterminate hosted room task via Hermes `groups.retry` (rule 87)."""
+        rid = p.get("room_id")
+        task_id = p.get("task_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise BridgeError("bad_request", "task_id is required")
+        kwargs: dict[str, Any] = {"room_id": rid.strip(), "task_id": task_id.strip()}
+        if isinstance(p.get("member_id"), str) and p["member_id"].strip():
+            kwargs["member_id"] = p["member_id"].strip()
+        gen = p.get("execution_generation")
+        if isinstance(gen, int) and not isinstance(gen, bool):
+            kwargs["execution_generation"] = gen
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(conn, "groups.retry", **kwargs)
+        return {"retried": bool(res.get("retried", True))}
+
+    async def op_rooms_discard(self, p) -> dict:
+        """Discard an indeterminate hosted room task via Hermes `groups.discard` (rule 87)."""
+        rid = p.get("room_id")
+        task_id = p.get("task_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise BridgeError("bad_request", "task_id is required")
+        kwargs: dict[str, Any] = {"room_id": rid.strip(), "task_id": task_id.strip()}
+        if isinstance(p.get("member_id"), str) and p["member_id"].strip():
+            kwargs["member_id"] = p["member_id"].strip()
+        gen = p.get("execution_generation")
+        if isinstance(gen, int) and not isinstance(gen, bool):
+            kwargs["execution_generation"] = gen
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(conn, "groups.discard", **kwargs)
+        return {"discarded": bool(res.get("discarded", True))}
+
+    async def op_rooms_attach_upload(self, p) -> dict:
+        """Upload one attachment for a hosted room message via Hermes `groups.attachment.upload` (rule 87)."""
+        rid = p.get("room_id")
+        name = p.get("name")
+        mime = p.get("mime")
+        kind = p.get("kind")
+        data_b64 = p.get("data_base64")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(name, str) or not name.strip():
+            raise BridgeError("bad_request", "name is required")
+        if not isinstance(data_b64, str) or not data_b64.strip():
+            raise BridgeError("bad_request", "data_base64 is required")
+        if len(data_b64) > 8 * 1024 * 1024:
+            raise BridgeError("bad_request", "attachment exceeds 6 MiB upload limit")
+        clean_mime = str(mime or "application/octet-stream").strip()[:120]
+        clean_kind = self._room_attachment_kind(kind, clean_mime)
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(
+            conn, "groups.attachment.upload",
+            room_id=rid.strip(),
+            upload_id=f"omher-up-{uuid.uuid4().hex}",
+            kind=clean_kind,
+            name=name.strip()[:200],
+            mime=clean_mime,
+            data_base64=data_b64,
+        )
+        raw_size = res.get("size") if isinstance(res.get("size"), int) and not isinstance(res.get("size"), bool) else res.get("size_bytes")
+        return {
+            "attachment_id": str(res.get("attachment_id") or ""),
+            "name": str(res.get("name") or name.strip()[:200]),
+            "mime": str(res.get("mime") or clean_mime),
+            "kind": self._room_attachment_kind(res.get("kind") or clean_kind, clean_mime),
+            "size_bytes": int(raw_size or 0),
+        }
+
+    async def op_rooms_attach_download(self, p) -> dict:
+        """Download one committed room attachment via Hermes `groups.attachment.download` (rule 87)."""
+        rid = p.get("room_id")
+        event_id = p.get("event_id")
+        att_id = p.get("attachment_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise BridgeError("bad_request", "event_id is required")
+        if not isinstance(att_id, str) or not att_id.strip():
+            raise BridgeError("bad_request", "attachment_id is required")
+        conn = await self._conn(p.get("bot"))
+        res = await self._call_group_rpc(
+            conn, "groups.attachment.download",
+            room_id=rid.strip(), event_id=event_id.strip(), attachment_id=att_id.strip(),
+        )
+        return {
+            "attachment_id": str(res.get("attachment_id") or att_id.strip()),
+            "name": str(res.get("name") or "file"),
+            "mime": str(res.get("mime") or "application/octet-stream"),
+            "data_base64": str(res.get("data_base64") or ""),
+        }
 
     async def op_display_status(self, p) -> dict:
         """Read Bot Desktop virtual display status via Hermes `display.status` (rule 87)."""

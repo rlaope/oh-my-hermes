@@ -3,15 +3,23 @@ import type { OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore } from "../state/store";
 import { t } from "../i18n";
-import { Avatar, PlusIcon } from "../ui";
+import { Avatar, GearIcon, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
 import { Markdown } from "../chat/parts/Markdown";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
 import { errorLine } from "./kit";
+import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
+import { RoomSettingsPopover } from "./RoomSettingsPopover";
 
 type RoomEvent = OpMap["rooms.log"]["result"]["events"][number];
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
+type RoomContext = NonNullable<OpMap["rooms.state"]["result"]["context"]>;
+type PendingAction = NonNullable<OpMap["rooms.state"]["result"]["pending_actions"]>[number];
+type RoomAttachment = NonNullable<OpMap["rooms.send"]["params"]["attachments"]>[number];
+
+const DEFAULT_CONTEXT: RoomContext = { purpose: "", notes: "", routing: "everyone", lead_member_id: "" };
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 function isCronPost(ev: RoomEvent): boolean {
   const aid = ev.actor_id || "";
@@ -71,6 +79,57 @@ function formatElapsed(startedAt: number | undefined, nowSec: number): string {
   return `${m}m ${s}s`;
 }
 
+/** Client-side preview handle matching bridge `_room_member_handle` for the Create Room composer. */
+function deriveHandle(profile: string, displayName: string | undefined, used: Set<string>): string {
+  const candidates: string[] = [];
+  for (const raw of [displayName || "", profile]) {
+    const slug = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^[-._]+|[-._]+$/g, "");
+    if (slug && /^[a-z0-9]/.test(slug)) candidates.push(slug.slice(0, 48));
+  }
+  const base = candidates.find((c) => c !== "all" && c !== "everyone") || "bot";
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  let i = 2;
+  while (used.has(`${base}-${i}`)) i += 1;
+  const out = `${base}-${i}`;
+  used.add(out);
+  return out;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("read failed"));
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function triggerBase64Download(name: string, mime: string, b64: string): void {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name || "file";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 /** Single-pane hosted Multi-Bot Rooms workspace backed by Hermes `groups.*` RPCs (rule 87).
  *  Room switching lives in the main left sidebar (`RoomsSection`), eliminating double sidebars. */
 export function RoomsPage() {
@@ -87,24 +146,40 @@ export function RoomsPage() {
   const creating = s.ui.roomsCreating;
 
   const [showAllBots, setShowAllBots] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [events, setEvents] = useState<RoomEvent[]>([]);
   const [driverStatus, setDriverStatus] = useState<string>("idle");
   const [memberActivity, setMemberActivity] = useState<MemberActivity[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMemberMeta[]>([]);
+  const [roomContext, setRoomContext] = useState<RoomContext>(DEFAULT_CONTEXT);
+  const [routingModes, setRoutingModes] = useState<string[]>(["everyone", "auto", "lead"]);
   const [maxRounds, setMaxRounds] = useState<number | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
-  const [pendingActionsCount, setPendingActionsCount] = useState(0);
+  const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
+  const [changeEvents, setChangeEvents] = useState(false);
   const [awaitingStart, setAwaitingStart] = useState(false);
   const [optimisticText, setOptimisticText] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [pickedMembers, setPickedMembers] = useState<string[]>([]);
   const [firstMsgDraft, setFirstMsgDraft] = useState("");
   const [msgDraft, setMsgDraft] = useState("");
+  const [replyTarget, setReplyTarget] = useState<{
+    seq: number;
+    sender: string;
+    handle?: string;
+    threadId: string;
+  } | null>(null);
+  const [stagedAtts, setStagedAtts] = useState<RoomAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [mentionAnchor, setMentionAnchor] = useState<ActiveMention | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [creatingBusy, setCreatingBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
+  const [continuingId, setContinuingId] = useState<string | null>(null);
   const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
 
@@ -112,6 +187,8 @@ export function RoomsPage() {
   const logEndRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
 
@@ -123,7 +200,9 @@ export function RoomsPage() {
   const optimisticTextRef = useRef<string | null>(null);
   const awaitingSinceRef = useRef(0);
   const autoSeededRef = useRef(false);
+  const lastSeenChangedSeqRef = useRef(s.roomsChangedSeq);
   const pendingFirstMsgRef = useRef<{ roomId: string; text: string } | null>(null);
+  const failedFirstByRoomRef = useRef<Map<string, { text: string; error: string }>>(new Map());
   const activeRef = useRef<{ host: string | null; roomId: string | null; creating: boolean }>({
     host: hostName,
     roomId: selectedId,
@@ -196,7 +275,7 @@ export function RoomsPage() {
   }, [hostName, hostLabel]);
 
   const loadRoomDetail = useCallback(
-    async (opts?: { showBusy?: boolean; full?: boolean }) => {
+    async (opts?: { showBusy?: boolean; full?: boolean; keepErr?: boolean }) => {
       const targetHost = hostName;
       const targetRoom = selectedId;
       if (!targetHost || !targetRoom) return;
@@ -214,7 +293,6 @@ export function RoomsPage() {
         if (activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) return;
 
         let allIncoming = lg.events;
-        // Advance page cursor ONLY from returned page cursor / returned event seqs (never `latest_seq`, which is tip-of-log).
         let cursor = Math.max(lg.cursor ?? 0, maxEventSeq(lg.events));
         let hasMore = lg.has_more;
         let pages = 0;
@@ -231,13 +309,16 @@ export function RoomsPage() {
         }
 
         if (cursor > latestSeqRef.current) latestSeqRef.current = cursor;
-        setErr(null);
+        if (!opts?.keepErr) setErr(null);
         setDriverStatus(st.driver_status);
         setMemberActivity(st.member_activity ?? []);
         if (st.room_members) setRoomMembers(st.room_members);
+        if (st.context) setRoomContext(st.context);
+        if (st.routing_modes && st.routing_modes.length > 0) setRoutingModes(st.routing_modes);
         setMaxRounds(st.max_rounds ?? null);
         setLastError(st.last_error ?? null);
-        setPendingActionsCount(st.pending_actions_count ?? 0);
+        setPendingActions(st.pending_actions ?? []);
+        setChangeEvents(!!st.change_events);
 
         if (opts?.full) {
           setEvents(mergeEventsBySeq([], allIncoming));
@@ -245,7 +326,6 @@ export function RoomsPage() {
           setEvents((prev) => mergeEventsBySeq(prev, allIncoming));
         }
 
-        // Clear optimistic bubble only when the newly sent user event is confirmed (matching seq or text).
         const pendingOpt = optimisticTextRef.current;
         if (
           pendingOpt !== null &&
@@ -257,11 +337,8 @@ export function RoomsPage() {
           setOptimisticText(null);
         }
 
-        // Clear awaitingStart once live activity starts, any turn outcome arrives after send, or grace window expires.
         const hasActivity = (st.member_activity && st.member_activity.length > 0) || st.driver_status !== "idle";
-        const hasNewOutcome = allIncoming.some(
-          (e) => e.seq > preSendSeqRef.current && isTurnOutcomeEvent(e),
-        );
+        const hasNewOutcome = allIncoming.some((e) => e.seq > preSendSeqRef.current && isTurnOutcomeEvent(e));
         const graceExpired =
           st.driver_status === "idle" &&
           awaitingSinceRef.current > 0 &&
@@ -295,19 +372,31 @@ export function RoomsPage() {
     inFlightRef.current = false;
     initialScrolledRef.current = false;
     stickyBottomRef.current = true;
-    const pendingFirst = !creating && selectedId && pendingFirstMsgRef.current?.roomId === selectedId
-      ? pendingFirstMsgRef.current
-      : null;
+    setSettingsOpen(false);
+    setReplyTarget(null);
+    setStagedAtts([]);
+    setMentionAnchor(null);
+
+    const pendingFirst =
+      !creating && selectedId && pendingFirstMsgRef.current?.roomId === selectedId
+        ? pendingFirstMsgRef.current
+        : null;
     if (pendingFirst) pendingFirstMsgRef.current = null;
+
+    const stashedFail = !creating && selectedId ? failedFirstByRoomRef.current.get(selectedId) ?? null : null;
+    if (stashedFail && selectedId) failedFirstByRoomRef.current.delete(selectedId);
 
     setEvents([]);
     setMemberActivity([]);
     setRoomMembers([]);
+    setRoomContext(DEFAULT_CONTEXT);
     setMaxRounds(null);
     setLastError(null);
-    setPendingActionsCount(0);
+    setPendingActions([]);
+    setChangeEvents(false);
     preSendSeqRef.current = 0;
-    setErr(null);
+    setErr(stashedFail ? stashedFail.error : null);
+    if (stashedFail) setMsgDraft(stashedFail.text);
     setLoading(false);
 
     if (pendingFirst && hostName) {
@@ -331,6 +420,7 @@ export function RoomsPage() {
           }
           await loadRoomDetail({ full: true });
         } catch (e) {
+          const errText = errorLine(e, hostLabel);
           if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
             optimisticTextRef.current = null;
             awaitingSinceRef.current = 0;
@@ -338,8 +428,10 @@ export function RoomsPage() {
             setAwaitingStart(false);
             setDriverStatus("idle");
             setMsgDraft(pendingFirst.text);
-            setErr(errorLine(e, hostLabel));
-            void loadRoomDetail({ full: true });
+            setErr(errText);
+            void loadRoomDetail({ full: true, keepErr: true });
+          } else {
+            failedFirstByRoomRef.current.set(targetRoom, { text: pendingFirst.text, error: errText });
           }
         } finally {
           if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
@@ -355,7 +447,7 @@ export function RoomsPage() {
       setOptimisticText(null);
       setSending(false);
       if (!creating && selectedId) {
-        void loadRoomDetail({ full: true });
+        void loadRoomDetail({ full: true, keepErr: !!stashedFail });
       }
     }
     return () => {
@@ -364,13 +456,25 @@ export function RoomsPage() {
     };
   }, [loadRoomDetail, creating, selectedId, hostName, hostLabel]);
 
-  const driverAlive = driverStatus === "working" || driverStatus === "blocked" || memberActivity.length > 0 || awaitingStart;
+  // Real-time push refresh ONLY when `roomsChangedSeq` actually increments (never spuriously on room switch).
+  useEffect(() => {
+    if (s.roomsChangedSeq === lastSeenChangedSeqRef.current) return;
+    lastSeenChangedSeqRef.current = s.roomsChangedSeq;
+    if (!hostName || !selectedId || creating) return;
+    if (s.roomsChangedIds.length > 0 && !s.roomsChangedIds.includes(selectedId)) return;
+    void loadRoomDetail();
+  }, [s.roomsChangedSeq, s.roomsChangedIds, hostName, selectedId, creating, loadRoomDetail]);
+
+  const driverAlive =
+    driverStatus === "working" || driverStatus === "blocked" || memberActivity.length > 0 || awaitingStart;
   useEffect(() => {
     if (!hostName || !selectedId || creating || !driverAlive) return;
     setNowSec(Date.now() / 1000);
+    // When gateway pushes live `groups.changed` events, keep a gentle 5s backstop; otherwise poll every 1s.
+    const pollMs = changeEvents ? 5000 : 1000;
     const poll = window.setInterval(() => {
       void loadRoomDetail();
-    }, 1000);
+    }, pollMs);
     const tick = window.setInterval(() => {
       setNowSec(Date.now() / 1000);
     }, 1000);
@@ -378,9 +482,9 @@ export function RoomsPage() {
       window.clearInterval(poll);
       window.clearInterval(tick);
     };
-  }, [hostName, selectedId, creating, driverAlive, loadRoomDetail]);
+  }, [hostName, selectedId, creating, driverAlive, changeEvents, loadRoomDetail]);
 
-  // Auto-focus room name input only when Create card opens (never on unrelated store updates).
+  // Auto-focus room name input only when Create opens (never on unrelated store updates).
   const selectedRoom = rooms.find((r) => r.room_id === selectedId) ?? null;
   const selectedRoomId = selectedRoom?.room_id ?? null;
   const waitingColdLoad = !s.roomsLoaded && !creating && (!!selectedId || loading) && !err;
@@ -393,6 +497,7 @@ export function RoomsPage() {
     }
     setShowAllBots(false);
     setFirstMsgDraft("");
+    setMentionAnchor(null);
     const id = window.setTimeout(() => nameInputRef.current?.focus(), 40);
     return () => window.clearTimeout(id);
   }, [showCreate]);
@@ -426,6 +531,57 @@ export function RoomsPage() {
     return m;
   }, [roomMembers, localBots]);
 
+  const memberHandleMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const rm of roomMembers) {
+      m.set(rm.member_id, rm.handle);
+      m.set(rm.profile, rm.handle);
+    }
+    return m;
+  }, [roomMembers]);
+
+  // Mention candidates: actual roomMembers in an active room, or derived clean handles on the Create canvas.
+  const mentionSourceMembers = useMemo(() => {
+    if (!showCreate && roomMembers.length > 0) return roomMembers;
+    const used = new Set<string>(["all", "everyone"]);
+    return pickedMembers.map((name) => {
+      const bot = localBots.find((b) => b.name === name);
+      const displayName = bot?.display_name || name;
+      return {
+        member_id: name,
+        profile: name,
+        handle: deriveHandle(name, displayName, used),
+        display_name: displayName,
+      };
+    });
+  }, [showCreate, roomMembers, pickedMembers, localBots]);
+
+  const knownHandles = useMemo(() => {
+    const set = new Set<string>();
+    for (const rm of mentionSourceMembers) set.add(rm.handle.toLowerCase());
+    return set;
+  }, [mentionSourceMembers]);
+
+  const mentionOptions = useMemo(
+    () => (mentionAnchor ? filterMentionOptions(mentionSourceMembers, mentionAnchor.query, t("rooms.mentionAll")) : []),
+    [mentionAnchor, mentionSourceMembers],
+  );
+
+  useEffect(() => {
+    setMentionIndex((i) => (mentionOptions.length === 0 ? 0 : Math.min(i, mentionOptions.length - 1)));
+  }, [mentionOptions.length]);
+
+  const continuedLatestSeqByDiscussion = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const ev of events) {
+      if (ev.kind === "room.continued" && ev.discussion_event_id) {
+        const prev = map.get(ev.discussion_event_id) ?? 0;
+        if (ev.seq > prev) map.set(ev.discussion_event_id, ev.seq);
+      }
+    }
+    return map;
+  }, [events]);
+
   const timelineItems = useMemo(() => {
     return events.filter((ev) => {
       if (isUserEvent(ev) || isBotMessage(ev)) return true;
@@ -433,6 +589,7 @@ export function RoomsPage() {
       if (ev.kind === "turn.settled" && ev.passed) return true;
       if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") return true;
       if (ev.kind === "room.activity" && ev.status === "bounded") return true;
+      if (ev.kind === "room.continued") return true;
       return false;
     });
   }, [events]);
@@ -469,6 +626,66 @@ export function RoomsPage() {
     resizeComposer();
   }, [msgDraft, firstMsgDraft, showCreate, resizeComposer]);
 
+  const syncMentionFromCaret = (val: string, caret: number | null) => {
+    if (caret === null) {
+      setMentionAnchor(null);
+      return;
+    }
+    const found = activeMentionAt(val, caret);
+    setMentionAnchor(found);
+    if (!found) setMentionIndex(0);
+  };
+
+  const selectMention = (handle: string, isCreateDraft: boolean) => {
+    if (!mentionAnchor) return;
+    const current = isCreateDraft ? firstMsgDraft : msgDraft;
+    const { nextText, nextCaret } = applyMention(current, mentionAnchor.start, mentionAnchor.end, handle);
+    if (isCreateDraft) setFirstMsgDraft(nextText);
+    else setMsgDraft(nextText);
+    setMentionAnchor(null);
+    setMentionIndex(0);
+    window.requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const handleComposerKeyDown = (
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
+    isCreateDraft: boolean,
+    onSubmit: () => void,
+  ) => {
+    if (mentionAnchor && mentionOptions.length > 0 && !composing(e)) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionOptions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        selectMention(mentionOptions[mentionIndex].handle, isCreateDraft);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionAnchor(null);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
+      e.preventDefault();
+      onSubmit();
+    }
+  };
+
   const autoRoomName = useMemo(() => {
     if (pickedMembers.length === 0) return "";
     return pickedMembers.map((m) => memberNameMap.get(m) || m).join(", ");
@@ -496,6 +713,7 @@ export function RoomsPage() {
       setNameDraft("");
       setFirstMsgDraft("");
       setPickedMembers([]);
+      setMentionAnchor(null);
       if (getStore().getState().ui.view === "rooms") {
         getStore().actions.openRooms(created.room_id, { create: false });
       }
@@ -511,18 +729,27 @@ export function RoomsPage() {
     const targetHost = hostName;
     const targetRoom = selectedId;
     const body = msgDraft.trim();
-    if (!targetHost || !targetRoom || !body || sending) return;
+    const atts = stagedAtts;
+    const replySnapshot = replyTarget;
+    const targetThread = replySnapshot?.threadId;
+    if (!targetHost || !targetRoom || (!body && atts.length === 0) || sending || uploading) return;
     setSending(true);
     setErr(null);
     stickyBottomRef.current = true;
     setMsgDraft("");
+    setStagedAtts([]);
+    setReplyTarget(null);
+    setMentionAnchor(null);
     preSendSeqRef.current = latestSeqRef.current;
-    optimisticTextRef.current = body;
+    optimisticTextRef.current = body || atts.map((a) => a.name).join(", ");
     awaitingSinceRef.current = Date.now();
-    setOptimisticText(body);
+    setOptimisticText(optimisticTextRef.current);
     setAwaitingStart(true);
     try {
-      const res = await getStore().actions.roomsSend(targetHost, targetRoom, body);
+      const res = await getStore().actions.roomsSend(targetHost, targetRoom, body, {
+        ...(targetThread ? { threadId: targetThread } : {}),
+        ...(atts.length > 0 ? { attachments: atts } : {}),
+      });
       if (activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) return;
       if (res.driver_started) {
         setDriverStatus("working");
@@ -538,6 +765,8 @@ export function RoomsPage() {
         setOptimisticText(null);
         setAwaitingStart(false);
         setMsgDraft(body);
+        setStagedAtts(atts);
+        setReplyTarget(replySnapshot);
         setErr(errorLine(e, hostLabel));
       }
     } finally {
@@ -564,6 +793,119 @@ export function RoomsPage() {
     }
   };
 
+  const continueDiscussion = async (discussionEventId: string) => {
+    if (!hostName || !selectedId || continuingId) return;
+    setContinuingId(discussionEventId);
+    setErr(null);
+    try {
+      await getStore().actions.roomsContinue(hostName, selectedId, discussionEventId);
+      setDriverStatus("working");
+      setAwaitingStart(true);
+      awaitingSinceRef.current = Date.now();
+      await loadRoomDetail();
+    } catch (e) {
+      setErr(errorLine(e, hostLabel));
+    } finally {
+      setContinuingId(null);
+    }
+  };
+
+  const resolvePendingApproval = async (pa: PendingAction, choice: "once" | "deny") => {
+    if (!hostName || !selectedId || !pa.request_id || actionBusyKey) return;
+    const key = `${pa.task_id}:${pa.request_id}`;
+    setActionBusyKey(key);
+    setErr(null);
+    try {
+      await getStore().actions.roomsApprove(hostName, selectedId, {
+        member_id: pa.member_id,
+        task_id: pa.task_id,
+        execution_generation: pa.execution_generation,
+        choice,
+        request_id: pa.request_id,
+      });
+      await loadRoomDetail();
+    } catch (e) {
+      setErr(errorLine(e, hostLabel));
+    } finally {
+      setActionBusyKey(null);
+    }
+  };
+
+  const resolvePendingTask = async (pa: PendingAction, verb: "retry" | "discard") => {
+    if (!hostName || !selectedId || actionBusyKey) return;
+    const key = `${pa.task_id}:${verb}`;
+    setActionBusyKey(key);
+    setErr(null);
+    try {
+      const payload = {
+        task_id: pa.task_id,
+        ...(pa.member_id ? { member_id: pa.member_id } : {}),
+        execution_generation: pa.execution_generation,
+      };
+      if (verb === "retry") {
+        await getStore().actions.roomsRetry(hostName, selectedId, payload);
+        setDriverStatus("working");
+      } else {
+        await getStore().actions.roomsDiscard(hostName, selectedId, payload);
+      }
+      await loadRoomDetail();
+    } catch (e) {
+      setErr(errorLine(e, hostLabel));
+    } finally {
+      setActionBusyKey(null);
+    }
+  };
+
+  const onFilesPicked = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !hostName || !selectedId) return;
+    setUploading(true);
+    setErr(null);
+    try {
+      const uploaded: RoomAttachment[] = [];
+      for (const f of Array.from(files).slice(0, 5)) {
+        if (f.size > MAX_UPLOAD_BYTES) {
+          setErr(t("rooms.attachTooBig"));
+          continue;
+        }
+        const b64 = await fileToBase64(f);
+        const res = await getStore().actions.roomsAttachUpload(hostName, selectedId, {
+          name: f.name,
+          mime: f.type || "application/octet-stream",
+          kind: f.type.startsWith("image/") ? "image" : f.type === "application/pdf" ? "pdf" : "file",
+          data_base64: b64,
+        });
+        if (res.attachment_id) uploaded.push(res);
+      }
+      if (uploaded.length > 0) setStagedAtts((prev) => [...prev, ...uploaded]);
+    } catch (e) {
+      setErr(errorLine(e, hostLabel));
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const downloadAttachment = async (eventId: string, att: RoomAttachment) => {
+    if (!hostName || !selectedId || !eventId) return;
+    try {
+      const res = await getStore().actions.roomsAttachDownload(hostName, selectedId, eventId, att.attachment_id);
+      if (res.data_base64) triggerBase64Download(res.name || att.name, res.mime || att.mime, res.data_base64);
+    } catch (e) {
+      setErr(errorLine(e, hostLabel));
+    }
+  };
+
+  const startReplyTo = (ev: RoomEvent) => {
+    const user = isUserEvent(ev);
+    const handle = !user ? memberHandleMap.get(ev.profile || "") || memberHandleMap.get(ev.member_id || "") : undefined;
+    const threadId = ev.thread_id && ev.thread_id !== "main" ? ev.thread_id : `t-${ev.seq}`;
+    setReplyTarget({ seq: ev.seq, sender: ev.sender, handle, threadId });
+    if (handle) {
+      setMsgDraft((prev) => (prev.trim().startsWith(`@${handle}`) ? prev : `@${handle} ${prev}`));
+    }
+    composerRef.current?.focus();
+  };
+
   const toggleMember = (botName: string) =>
     setPickedMembers((prev) =>
       prev.includes(botName) ? prev.filter((x) => x !== botName) : prev.length < 6 ? [...prev, botName] : prev,
@@ -588,6 +930,43 @@ export function RoomsPage() {
   const atMaxMembers = pickedMembers.length >= 6;
   const headerOverflow = selectedRoom ? Math.max(0, selectedRoom.members.length - 4) : 0;
 
+  const routingBadge =
+    roomContext.routing === "auto"
+      ? t("rooms.routingAuto")
+      : roomContext.routing === "lead"
+        ? t("rooms.routingBadgeLead", {
+            who: memberNameMap.get(roomContext.lead_member_id) || roomContext.lead_member_id || "-",
+          })
+        : null;
+
+  const renderMentionPopover = (isCreateDraft: boolean) =>
+    mentionAnchor && mentionOptions.length > 0 ? (
+      <div className="rm-mention-pop" role="listbox" data-testid="room-mention-pop">
+        {mentionOptions.map((opt, idx) => (
+          <button
+            key={opt.handle}
+            type="button"
+            role="option"
+            aria-selected={idx === mentionIndex}
+            className={`rm-mention-opt${idx === mentionIndex ? " on" : ""}`}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              selectMention(opt.handle, isCreateDraft);
+            }}
+            data-testid={`room-mention-opt-${opt.handle}`}
+          >
+            {opt.isAll ? (
+              <span className="rm-mention-all-dot" aria-hidden="true">@</span>
+            ) : (
+              <Avatar bot={resolveRoomBot(opt.profile || opt.displayName, localBots)} size={18} />
+            )}
+            <span className="rm-mention-opt-name">{opt.displayName}</span>
+            <span className="rm-mention-opt-handle">@{opt.handle}</span>
+          </button>
+        ))}
+      </div>
+    ) : null;
+
   return (
     <div className="pg rm-page" data-testid="rooms-page">
       <header className="rm-top">
@@ -607,9 +986,12 @@ export function RoomsPage() {
                 {headerOverflow > 0 && <span className="rm-av-more">+{headerOverflow}</span>}
               </div>
               <div className="rm-top-meta">
-                <div className="rm-chat-title">{selectedRoom.name}</div>
+                <div className="rm-chat-title-row">
+                  <span className="rm-chat-title">{selectedRoom.name}</span>
+                  {routingBadge && <span className="rm-mode-tag">{routingBadge}</span>}
+                </div>
                 <div className="rm-chat-sub">
-                  {t("rooms.members", { list: selectedRoom.members.join(" · ") || "-" })}
+                  {roomContext.purpose || t("rooms.members", { list: selectedRoom.members.join(" · ") || "-" })}
                 </div>
               </div>
             </>
@@ -631,6 +1013,43 @@ export function RoomsPage() {
                   {t("rooms.stop")}
                 </button>
               )}
+              <div className="rm-set-wrap">
+                <button
+                  ref={settingsBtnRef}
+                  type="button"
+                  className={`pg-btn rm-icon-btn${settingsOpen ? " on" : ""}`}
+                  aria-label={t("rooms.settings")}
+                  title={t("rooms.settings")}
+                  onClick={() => setSettingsOpen((v) => !v)}
+                  data-testid="room-settings-btn"
+                >
+                  <GearIcon size={14} />
+                </button>
+                {settingsOpen && hostName && (
+                  <RoomSettingsPopover
+                    roomName={selectedRoom.name}
+                    roomMembers={roomMembers}
+                    localBots={localBots}
+                    context={roomContext}
+                    routingModes={routingModes}
+                    triggerRef={settingsBtnRef}
+                    onError={(e) => setErr(errorLine(e, hostLabel))}
+                    onRename={async (nextName) => {
+                      await getStore().actions.roomsRename(hostName, selectedRoom.room_id, nextName);
+                      await getStore().actions.loadRooms(hostName, { quiet: true });
+                    }}
+                    onSaveContext={async (patch) => {
+                      const saved = await getStore().actions.roomsContext(hostName, selectedRoom.room_id, patch);
+                      setRoomContext(saved);
+                    }}
+                    onDisband={async () => {
+                      await getStore().actions.roomsDisband(hostName, selectedRoom.room_id);
+                      await getStore().actions.loadRooms(hostName, { quiet: true });
+                    }}
+                    onClose={() => setSettingsOpen(false)}
+                  />
+                )}
+              </div>
             </>
           )}
           <button
@@ -745,32 +1164,43 @@ export function RoomsPage() {
             </div>
 
             <div className="rm-composer">
-              <div className="rm-composer-in">
-                <textarea
-                  ref={composerRef}
-                  rows={1}
-                  className="rm-composer-input"
-                  value={firstMsgDraft}
-                  onChange={(e) => setFirstMsgDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
-                      e.preventDefault();
-                      if (canCreate && firstMsgDraft.trim()) void create(firstMsgDraft);
+              <div className="rm-composer-stack">
+                {renderMentionPopover(true)}
+                <div className="rm-composer-in">
+                  <textarea
+                    ref={composerRef}
+                    rows={1}
+                    className="rm-composer-input"
+                    value={firstMsgDraft}
+                    onChange={(e) => {
+                      setFirstMsgDraft(e.target.value);
+                      syncMentionFromCaret(e.target.value, e.target.selectionStart);
+                    }}
+                    onClick={(e) => syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart)}
+                    onKeyUp={(e) => {
+                      if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
+                        syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart);
+                      }
+                    }}
+                    onKeyDown={(e) =>
+                      handleComposerKeyDown(e, true, () => {
+                        if (canCreate && firstMsgDraft.trim()) void create(firstMsgDraft);
+                      })
                     }
-                  }}
-                  placeholder={t("rooms.sendPh")}
-                  aria-label={t("rooms.sendPh")}
-                  data-testid="room-msg-input"
-                />
-                <button
-                  type="button"
-                  className="rm-send-btn"
-                  disabled={!canCreate || !firstMsgDraft.trim()}
-                  onClick={() => void create(firstMsgDraft)}
-                  data-testid="room-send-btn"
-                >
-                  {t("rooms.send")}
-                </button>
+                    placeholder={t("rooms.sendPh")}
+                    aria-label={t("rooms.sendPh")}
+                    data-testid="room-msg-input"
+                  />
+                  <button
+                    type="button"
+                    className="rm-send-btn"
+                    disabled={!canCreate || !firstMsgDraft.trim()}
+                    onClick={() => void create(firstMsgDraft)}
+                    data-testid="room-send-btn"
+                  >
+                    {t("rooms.send")}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -786,7 +1216,7 @@ export function RoomsPage() {
                       ))}
                     </div>
                     <div className="rm-empty-title">{selectedRoom!.name}</div>
-                    <div className="rm-empty-sub">{t("rooms.sendPh")}</div>
+                    <div className="rm-empty-sub">{roomContext.purpose || t("rooms.sendPh")}</div>
                     {roomMembers.length > 0 && (
                       <div className="rm-mention-row">
                         {roomMembers.map((rm) => (
@@ -818,6 +1248,13 @@ export function RoomsPage() {
                         </div>
                       );
                     }
+                    if (ev.kind === "room.continued") {
+                      return (
+                        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+                          <span>{t("rooms.continued")}</span>
+                        </div>
+                      );
+                    }
                     if (ev.kind === "turn.settled" && ev.passed) {
                       const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
                       return (
@@ -835,36 +1272,87 @@ export function RoomsPage() {
                       );
                     }
                     if (ev.kind === "room.activity" && ev.status === "bounded") {
+                      const did = ev.discussion_event_id || "";
+                      const alreadyContinued = !!did && (continuedLatestSeqByDiscussion.get(did) ?? 0) > ev.seq;
                       return (
                         <div key={key} className="rm-sys-pill warn" data-testid={`room-sys-${ev.seq}`}>
                           <span>{t("rooms.bounded")}</span>
+                          {did && !alreadyContinued && !driverAlive && (
+                            <button
+                              type="button"
+                              className="rm-continue-btn"
+                              disabled={continuingId === did}
+                              onClick={() => void continueDiscussion(did)}
+                              data-testid="room-continue-btn"
+                            >
+                              {t("rooms.continue")}
+                            </button>
+                          )}
                         </div>
                       );
                     }
                     const user = isUserEvent(ev);
                     const botKey = resolveRoomBot(ev.profile || ev.sender, localBots);
+                    const subThread = !!ev.thread_id && ev.thread_id !== "main";
                     return (
                       <div key={key} className={`rm-msg${user ? " u" : " b"}`} data-testid={`room-msg-${ev.seq}`}>
                         {!user && <Avatar bot={botKey} size={26} />}
                         <div className="rm-bubble-wrap">
-                          {!user && (
-                            <div className="rm-sender-row">
-                              <span className="rm-sender">{ev.sender}</span>
-                              {typeof ev.round_index === "number" && ev.round_index > 0 && (
-                                <span className="rm-round-tag">R{ev.round_index + 1}</span>
-                              )}
+                          <div className={`rm-sender-row${user ? " u" : ""}`}>
+                            {!user && <span className="rm-sender">{ev.sender}</span>}
+                            {typeof ev.round_index === "number" && ev.round_index > 0 && (
+                              <span className="rm-round-tag">R{ev.round_index + 1}</span>
+                            )}
+                            {subThread && <span className="rm-round-tag">{t("rooms.threadTag")}</span>}
+                            <span className="rm-msg-acts">
                               <button
                                 type="button"
                                 className="rm-copy-btn"
-                                onClick={() => copyText(ev.seq, ev.text)}
-                                aria-label={t("rooms.copyLabel")}
+                                onClick={() => startReplyTo(ev)}
+                                data-testid={`room-reply-${ev.seq}`}
                               >
-                                {copiedSeq === ev.seq ? "✓" : t("rooms.copy")}
+                                {t("rooms.reply")}
                               </button>
-                            </div>
-                          )}
+                              {!user && (
+                                <button
+                                  type="button"
+                                  className="rm-copy-btn"
+                                  onClick={() => copyText(ev.seq, ev.text)}
+                                  aria-label={t("rooms.copyLabel")}
+                                >
+                                  {copiedSeq === ev.seq ? "✓" : t("rooms.copy")}
+                                </button>
+                              )}
+                            </span>
+                          </div>
                           <div className={`rm-bubble${user ? "" : " md"}`}>
-                            {user ? ev.text : <Markdown text={ev.text} allowImages={false} />}
+                            {user ? (
+                              splitMentions(ev.text, knownHandles).map((seg, i) =>
+                                seg.mention ? (
+                                  <span key={i} className="rm-mention-hi">
+                                    {seg.text}
+                                  </span>
+                                ) : (
+                                  <span key={i}>{seg.text}</span>
+                                ),
+                              )
+                            ) : (
+                              <Markdown text={ev.text} allowImages={false} />
+                            )}
+                            {ev.attachments && ev.attachments.length > 0 && (
+                              <div className="rm-att-list">
+                                {ev.attachments.map((att) => (
+                                  <button
+                                    key={att.attachment_id}
+                                    type="button"
+                                    className="rm-att-chip"
+                                    onClick={() => ev.event_id && void downloadAttachment(ev.event_id, att)}
+                                  >
+                                    <span>{att.name}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -875,7 +1363,17 @@ export function RoomsPage() {
                 {optimisticText && (
                   <div className="rm-msg u is-optimistic" data-testid="room-msg-optimistic">
                     <div className="rm-bubble-wrap">
-                      <div className="rm-bubble">{optimisticText}</div>
+                      <div className="rm-bubble">
+                        {splitMentions(optimisticText, knownHandles).map((seg, i) =>
+                          seg.mention ? (
+                            <span key={i} className="rm-mention-hi">
+                              {seg.text}
+                            </span>
+                          ) : (
+                            <span key={i}>{seg.text}</span>
+                          ),
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -929,8 +1427,8 @@ export function RoomsPage() {
                     ) : driverStatus === "blocked" ? (
                       <div className="rm-live-row">
                         <span className="rm-live-action">
-                          {pendingActionsCount > 0
-                            ? t("rooms.blockedWaiting", { count: pendingActionsCount })
+                          {pendingActions.length > 0
+                            ? t("rooms.blockedWaiting", { count: pendingActions.length })
                             : t("rooms.blockedIdle")}
                         </span>
                       </div>
@@ -957,33 +1455,154 @@ export function RoomsPage() {
               </div>
             </div>
 
+            {pendingActions.length > 0 && (
+              <div className="rm-pending-stack" data-testid="room-pending-actions">
+                {pendingActions.map((pa, i) => {
+                  const isApproval = !!pa.request_id;
+                  const busy = !!actionBusyKey && actionBusyKey.startsWith(`${pa.task_id}:`);
+                  return (
+                    <div key={`${pa.task_id}-${pa.request_id || i}`} className="rm-pending-card">
+                      <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={22} />
+                      <div className="rm-pending-copy">
+                        <div className="rm-pending-who">{pa.display_name}</div>
+                        <div className="rm-pending-desc">{pa.command || pa.description || pa.reason || t("rooms.blockedIdle")}</div>
+                      </div>
+                      <div className="rm-pending-acts">
+                        {isApproval ? (
+                          <>
+                            <button
+                              type="button"
+                              className="pg-btn pri"
+                              disabled={busy}
+                              onClick={() => void resolvePendingApproval(pa, "once")}
+                              data-testid="room-approve-once"
+                            >
+                              {t("rooms.allowOnce")}
+                            </button>
+                            <button
+                              type="button"
+                              className="pg-btn danger"
+                              disabled={busy}
+                              onClick={() => void resolvePendingApproval(pa, "deny")}
+                              data-testid="room-approve-deny"
+                            >
+                              {t("rooms.deny")}
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="pg-btn pri"
+                              disabled={busy}
+                              onClick={() => void resolvePendingTask(pa, "retry")}
+                              data-testid="room-retry-btn"
+                            >
+                              {t("rooms.retry")}
+                            </button>
+                            {!pa.task_id.startsWith("prepare-stall:") && (
+                              <button
+                                type="button"
+                                className="pg-btn"
+                                disabled={busy}
+                                onClick={() => void resolvePendingTask(pa, "discard")}
+                                data-testid="room-discard-btn"
+                              >
+                                {t("rooms.discard")}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="rm-composer">
-              <div className="rm-composer-in">
-                <textarea
-                  ref={composerRef}
-                  rows={1}
-                  className="rm-composer-input"
-                  value={msgDraft}
-                  onChange={(e) => setMsgDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                  placeholder={t("rooms.sendPh")}
-                  aria-label={t("rooms.sendPh")}
-                  data-testid="room-msg-input"
-                />
-                <button
-                  type="button"
-                  className="rm-send-btn"
-                  disabled={sending || !msgDraft.trim()}
-                  onClick={() => void send()}
-                  data-testid="room-send-btn"
-                >
-                  {t("rooms.send")}
-                </button>
+              <div className="rm-composer-stack">
+                {renderMentionPopover(false)}
+                {(replyTarget || stagedAtts.length > 0 || uploading) && (
+                  <div className="rm-composer-meta">
+                    {replyTarget && (
+                      <span className="rm-reply-chip" data-testid="room-reply-banner">
+                        <span>{t("rooms.replyingTo", { who: replyTarget.sender })}</span>
+                        <button
+                          type="button"
+                          className="rm-chip-x"
+                          onClick={() => setReplyTarget(null)}
+                          aria-label={t("page.cancel")}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                    {stagedAtts.map((att) => (
+                      <span key={att.attachment_id} className="rm-att-chip staged">
+                        <span>{att.name}</span>
+                        <button
+                          type="button"
+                          className="rm-chip-x"
+                          onClick={() => setStagedAtts((prev) => prev.filter((x) => x.attachment_id !== att.attachment_id))}
+                          aria-label={t("page.cancel")}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    {uploading && <span className="rm-att-chip muted">{t("rooms.uploading")}</span>}
+                  </div>
+                )}
+                <div className="rm-composer-in">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="vh"
+                    onChange={(e) => void onFilesPicked(e.target.files)}
+                  />
+                  <button
+                    type="button"
+                    className="rm-attach-btn"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label={t("rooms.attach")}
+                    title={t("rooms.attach")}
+                    data-testid="room-attach-btn"
+                  >
+                    <PlusIcon size={15} />
+                  </button>
+                  <textarea
+                    ref={composerRef}
+                    rows={1}
+                    className="rm-composer-input"
+                    value={msgDraft}
+                    onChange={(e) => {
+                      setMsgDraft(e.target.value);
+                      syncMentionFromCaret(e.target.value, e.target.selectionStart);
+                    }}
+                    onClick={(e) => syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart)}
+                    onKeyUp={(e) => {
+                      if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
+                        syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart);
+                      }
+                    }}
+                    onKeyDown={(e) => handleComposerKeyDown(e, false, () => void send())}
+                    placeholder={t("rooms.sendPh")}
+                    aria-label={t("rooms.sendPh")}
+                    data-testid="room-msg-input"
+                  />
+                  <button
+                    type="button"
+                    className="rm-send-btn"
+                    disabled={sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0)}
+                    onClick={() => void send()}
+                    data-testid="room-send-btn"
+                  >
+                    {t("rooms.send")}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
