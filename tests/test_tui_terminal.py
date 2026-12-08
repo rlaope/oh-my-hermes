@@ -353,6 +353,25 @@ class TerminalPtyTests(unittest.TestCase):
             data += chunk
         return data
 
+    def test_vim_leader_shortcuts_dispatch_from_pty_bytes(self) -> None:
+        from omh.tui.keys import ESCAPE, Key
+        from test_tui_modes import make_app, type_text
+
+        for chord, handler in ((b" u", "_rewind"), (b" y", "_copy"), (b" d", "_diff")):
+            with self.subTest(chord=chord):
+                app, _ = make_app()
+                app.composer.set_vim(True)
+                type_text(app, "keep this draft")
+                app._on_input(Key(ESCAPE))
+                with Terminal(self.slave, self.slave) as term, patch.object(app, handler) as command:
+                    os.write(self.master, chord)
+                    for key in KeyDecoder().feed(self.read_exactly(term, len(chord))):
+                        app._on_input(key)
+                    command.assert_called_once_with("")
+                self.assertTrue(app.composer.normal)
+                self.assertFalse(app.composer.leader)
+                self.assertEqual(app.composer.text, "keep this draft")
+
     def test_raw_mode_while_inside_and_restored_after(self) -> None:
         before = termios.tcgetattr(self.slave)
         with Terminal(self.slave, self.slave):
