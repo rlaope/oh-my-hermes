@@ -175,6 +175,26 @@ export function folderGroups<T extends { cwd: string }>(list: readonly T[]): { c
   return [...out.values()];
 }
 
+/** Normalize a remote session's folder path so `"~"`, `"~/"`, `""` collapse to `"~"` and trailing slashes are trimmed. */
+export function normalizeRemoteCwd(raw?: string): string {
+  const s = (raw ?? "").trim().replace(/\\/g, "/");
+  if (!s || s === "~" || s === "~/") return "~";
+  if (s === "/") return "/";
+  return s.replace(/\/+$/, "") || "/";
+}
+
+/** Group a remote machine's terminal sessions by normalized `remoteCwd` (newest folder first, matching local `folderGroups`). */
+export function remoteFolderGroups<T extends { remoteCwd?: string }>(list: readonly T[]): { cwd: string; rows: T[] }[] {
+  const out = new Map<string, { cwd: string; rows: T[] }>();
+  for (const r of list) {
+    const cwd = normalizeRemoteCwd(r.remoteCwd);
+    const g = out.get(cwd);
+    if (g) g.rows.push(r);
+    else out.set(cwd, { cwd, rows: [r] });
+  }
+  return [...out.values()];
+}
+
 export const isCollapsed = (p: FolderPrefs, cwd: string): boolean => p.collapsed.includes(pathKey(cwd));
 export const allCollapsed = (p: FolderPrefs, all: readonly string[]): boolean => all.length > 0 && all.every((c) => isCollapsed(p, c));
 

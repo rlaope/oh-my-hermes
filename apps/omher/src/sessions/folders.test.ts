@@ -2,7 +2,7 @@
 // "New folder…" are parsed defensively, listed once, put at the top of the saved order, and removed without
 // touching the rest.
 import { describe, expect, it } from "vitest";
-import { addFolder, addedFolders, allCollapsed, folderSummary, goneFolders, groupSpaces, isFolderGone, ranElsewhere, setFolderGone, spaceBadge, worktreeParentName, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, isCollapsed, moveFolder, orderFolders, parseFolderPrefs, removeFolder, setAllFolders, toggleFolder, withAdded, type FolderPrefs, type SpaceGroup } from "./folders";
+import { addFolder, addedFolders, allCollapsed, folderSummary, goneFolders, groupSpaces, isFolderGone, normalizeRemoteCwd, ranElsewhere, remoteFolderGroups, setFolderGone, spaceBadge, worktreeParentName, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, isCollapsed, moveFolder, orderFolders, parseFolderPrefs, removeFolder, setAllFolders, toggleFolder, withAdded, type FolderPrefs, type SpaceGroup } from "./folders";
 
 const NONE: FolderPrefs = { collapsed: [], order: [] };
 const shown = (p: FolderPrefs, sessions: string[]) => orderFolders(withAdded(sessions.map((cwd) => ({ cwd, rows: [cwd] })), addedFolders(p)), p.order).map((g) => g.cwd);
@@ -500,6 +500,33 @@ describe("groupSpaces", () => {
       { cwd: "/Users/x/code/orphan-worktrees/feat/a", rows: ["a1"], worktrees: [] },
       { cwd: "/Users/x/code/orphan-worktrees/feat/b", rows: ["b1", "b2"], worktrees: [] },
       { cwd: "/Users/x/code/solo-wt/only", rows: ["s1"], worktrees: [] },
+    ]);
+  });
+});
+
+describe("normalizeRemoteCwd & remoteFolderGroups", () => {
+  it("defaults empty or whitespace remote cwds to ~ and trims trailing slashes", () => {
+    expect(normalizeRemoteCwd(undefined)).toBe("~");
+    expect(normalizeRemoteCwd("")).toBe("~");
+    expect(normalizeRemoteCwd("   ")).toBe("~");
+    expect(normalizeRemoteCwd("~/")).toBe("~");
+    expect(normalizeRemoteCwd("~/work/api/")).toBe("~/work/api");
+    expect(normalizeRemoteCwd("/srv/app///")).toBe("/srv/app");
+    expect(normalizeRemoteCwd("/")).toBe("/");
+  });
+
+  it("groups remote sessions by normalized remoteCwd preserving first-seen folder order", () => {
+    const groups = remoteFolderGroups([
+      { id: "r1", remoteCwd: "~/work/api/" },
+      { id: "r2", remoteCwd: undefined },
+      { id: "r3", remoteCwd: "~/work/api" },
+      { id: "r4", remoteCwd: "/srv/gpu" },
+      { id: "r5", remoteCwd: "~/" },
+    ]);
+    expect(groups).toEqual([
+      { cwd: "~/work/api", rows: [{ id: "r1", remoteCwd: "~/work/api/" }, { id: "r3", remoteCwd: "~/work/api" }] },
+      { cwd: "~", rows: [{ id: "r2", remoteCwd: undefined }, { id: "r5", remoteCwd: "~/" }] },
+      { cwd: "/srv/gpu", rows: [{ id: "r4", remoteCwd: "/srv/gpu" }] },
     ]);
   });
 });
