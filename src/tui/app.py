@@ -1517,6 +1517,9 @@ class SwitchHeld(NamedTuple):
     chips: tuple[tuple[str, str], ...] = ()
     images: tuple[Attachment, ...] = ()
     from_colon: bool = False
+    is_command: bool | None = None
+    typed: str = ""
+    notice: str = ""
 
 
 class QueuedLine(NamedTuple):
@@ -1525,7 +1528,9 @@ class QueuedLine(NamedTuple):
     `shell` says it is a `!` line the person sent, which runs with `shell.exec`; only `_shell_line` sets it, so
     a prompt whose text starts with `!` (a refused steer, a message Hermes composed) stays a prompt. `command` says
     it is a slash command sent during a turn (`_run_slash`), which runs as that command when it goes; `text` is
-    then what was typed for it.
+    then what was typed for it. `from_colon` says it came from the Vim NORMAL `:` command line (even after a
+    command like `:skill` expanded into a prompt, or a busy `:steer` queued), so it is never given back to the
+    composer.
     """
 
     text: str
@@ -1536,12 +1541,13 @@ class QueuedLine(NamedTuple):
     notice: str = ""  # what the skill command that sent it said (Hermes' dispatch notice), shown under its row
     images: tuple[Attachment, ...] = ()  # the images it goes with, for Up to put back as tokens
     command: SlashInvocation | None = None
+    from_colon: bool = False
 
     @property
     def alone(self) -> bool:
-        """Whether Up takes it back on its own, never joined to another line: a `!` line, or a command the person
-        typed (joined, a prompt would become its argument, or it a prompt's text)."""
-        return self.shell or (self.command is not None and not self.command.for_plan_mode)
+        """Whether Up takes it back on its own, never joined to another line: a `!` line, a colon-origin line, or a
+        command the person typed (joined, a prompt would become its argument, or it a prompt's text)."""
+        return self.shell or self.from_colon or (self.command is not None and not self.command.for_plan_mode)
 
 
 @dataclass(frozen=True)
@@ -1799,6 +1805,8 @@ class UnsentPrompt:
     text: str
     images: tuple[Attachment, ...]
     cancelled: bool = False
+    from_colon: bool = False
+    queued_line: QueuedLine | None = None
 
 
 @dataclass
@@ -2633,6 +2641,7 @@ class App(ModesMixin, AgentViewMixin):
         # and the session it was typed in, the only one it may go to.
         self.starting: tuple[str, Callable[[], None], str] | None = None
         self.starting_images: tuple[Attachment, ...] = ()  # the images of the prompt `starting` holds
+        self.starting_from_colon = False
         self.local_questions: dict[str, Callable[[dict[str, Any]], None]] = {}  # asked in the slot, by request id
         self.local_serial = 0
         self.chains_open = False  # /omh-model's picker has the terminal (`_omh_model`)
@@ -3600,8 +3609,9 @@ class App(ModesMixin, AgentViewMixin):
         self._close_profile_picker()
         if self.starting is not None and self.starting[2] != as_text(result.get("session_id")):
             # A prompt held for the default check was typed in the session being left: back to the draft.
-            self._give_back_prompt(self.starting[0], self.starting_images)
-            self.starting, self.starting_images = None, ()
+            if not self.starting_from_colon:
+                self._give_back_prompt(self.starting[0], self.starting_images)
+            self.starting, self.starting_images, self.starting_from_colon = None, (), False
         self.sid = as_text(result.get("session_id"))
         self._session_generation += 1
         self._rewind_picker_from_colon = False
@@ -4385,8 +4395,9 @@ class App(ModesMixin, AgentViewMixin):
         # old one's admission goes with it, as its running turn does. The next send stages from the TUI's bytes.
         self._reset_staging(UNSENT_BACK_RESPAWN)
         if self.starting is not None:  # the prompt it held never went: back to the draft, never sent again
-            self._give_back_prompt(self.starting[0], self.starting_images)
-            self.starting, self.starting_images = None, ()
+            if not self.starting_from_colon:
+                self._give_back_prompt(self.starting[0], self.starting_images)
+            self.starting, self.starting_images, self.starting_from_colon = None, (), False
         self._give_back_tell()
         old: GatewayClient | None = self.client
         said = False
@@ -4662,15 +4673,25 @@ class App(ModesMixin, AgentViewMixin):
         if self.queue_command_calls is not None:  # settled with the rest: the next gateway's ids start over
             self.queue_command_calls.clear()
         steers = 0
+        colon_steers = 0
         for call in calls:
             if call.steer is not None:
                 self.transcript.steer_answered(call.steer, STEER_REFUSED, STEER_LOST_OUTCOME)
-                self._give_back(call.steer.text)
-                steers += 1
+                if call.steer.from_colon:
+                    colon_steers += 1
+                else:
+                    self._give_back(call.steer.text)
+                    steers += 1
             if call.command is not None:
                 self.transcript.close_command(call.command)
         if steers:
             self.transcript.add_notice(STEER_LOST_NOTICE.format(count=steers, s="" if steers == 1 else "s"), NOTICE_WARN)
+        if colon_steers:
+            noun = "steer" if colon_steers == 1 else "steers"
+            self.transcript.add_notice(
+                f"The Hermes gateway exited before it answered {colon_steers} colon {noun}; not sent again.",
+                NOTICE_WARN,
+            )
         self._pause_calls_lost()  # a pause is said even when its interrupts will never be answered
         self._provider_ops_inflight.clear()
         if self.model_picker is not None and self.model_picker.busy_provider:
@@ -7333,6 +7354,9 @@ class App(ModesMixin, AgentViewMixin):
         if result.get("confirm_required"):
             if confirmed:  # a turn or another switch landed between the ask and the yes
                 self.transcript.add_notice(MODEL_CONFIRM_STALE_NOTICE, NOTICE_WARN)
+                if self.queued:
+                    self.queue_held = True
+                    self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
             elif sid == self.sid:
                 model = (contract.model_switch_parts(value) or (value, ""))[0]
                 current = self.model or "its model"
@@ -7346,8 +7370,9 @@ class App(ModesMixin, AgentViewMixin):
         model = as_text(result.get("value")).strip()
         if not model:
             self.transcript.add_notice(MODEL_UNNAMED_NOTICE, NOTICE_WARN)
-            if not self._pending_setting_block():
-                self._drain_unless_busy()
+            if self.queued:
+                self.queue_held = True
+                self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
             return
         if result.get("deferred"):
             self.model_deferred = (model, self.turns_ended)
@@ -7527,19 +7552,23 @@ class App(ModesMixin, AgentViewMixin):
         """
         start, self.starting = self.starting, None
         images, self.starting_images = self.starting_images, ()
+        from_colon, self.starting_from_colon = self.starting_from_colon, False
         if start is None:
             return
         text, send, sid = start
         if sid != self.sid:
-            self._give_back(text, images)
+            if not from_colon:
+                self._give_back(text, images)
         elif self.pending_queue.paused:
-            self._give_back_prompt(text, images)
+            if not from_colon:
+                self._give_back_prompt(text, images)
             self._notice_paused_queue()
         else:
             send()
 
     def _start_turn(
-        self, text: str, start: Callable[[], None], line: QueuedLine | None = None, images: Sequence[Attachment] = ()
+        self, text: str, start: Callable[[], None], line: QueuedLine | None = None, images: Sequence[Attachment] = (),
+        *, from_colon: bool = False,
     ) -> None:
         """Start a turn with `start` once Hermes' default model is checked, so the turn runs on the default it has.
 
@@ -7558,13 +7587,17 @@ class App(ModesMixin, AgentViewMixin):
         line it came from, its images with it) or, with none, to the draft,
         its images tokens again.
         """
+        colon = from_colon or (line is not None and line.from_colon)
         if self.pending_queue.paused:
-            self._give_back_prompt(text, images)
+            if not colon:
+                self._give_back_prompt(text, images)
             self._notice_paused_queue()
             return
         if self.starting is not None:
             if line is not None:
                 self.queued.appendleft(line)
+            elif colon:
+                self.queued.appendleft(QueuedLine(text, images=tuple(images), from_colon=True))
             else:
                 self._give_back(text, images)
             return
@@ -7573,6 +7606,7 @@ class App(ModesMixin, AgentViewMixin):
             return
         self.starting = (text, start, self.sid)
         self.starting_images = tuple(images)
+        self.starting_from_colon = colon
         if not self.default_asked:  # one that is out settles into this start
             self._check_default()
 
@@ -8140,12 +8174,13 @@ class App(ModesMixin, AgentViewMixin):
             return
         if self._busy():  # a turn started meanwhile: the row it names may be gone by its end
             self.transcript.add_notice(REWIND_BUSY_NOTICE, NOTICE_WARN)
-            self._give_back(typed or text, images)
+            if not from_colon:
+                self._give_back(typed or text, images)
             return
         kept = self.transcript  # the screen before the cut, put back if Hermes refuses it
         self._restart_transcript(list(rewind.before))
         self._submit_prompt(text, shown, truncate=rewind.row_id, before_cut=kept, notice=notice, typed=typed,
-                            images=images)
+                            images=images, from_colon=from_colon)
         self._full_redraw()
 
     def _restart_transcript(self, messages: list[dict[str, Any]]) -> None:
@@ -8158,7 +8193,8 @@ class App(ModesMixin, AgentViewMixin):
         self._draw_history(messages)
 
     def _on_rewind_refused(
-        self, sid: str, kept: Transcript, error: dict[str, Any], text: str = "", images: Sequence[Attachment] = ()
+        self, sid: str, kept: Transcript, error: dict[str, Any], text: str = "", images: Sequence[Attachment] = (),
+        *, from_colon: bool = False,
     ) -> bool:
         """The rewound prompt did not start a turn: the screen goes back to `kept`, as it was before the send.
 
@@ -8185,7 +8221,7 @@ class App(ModesMixin, AgentViewMixin):
         self.transcript = kept
         self._full_redraw()
         self._release_staged()
-        if cut:
+        if cut and not from_colon:
             self._give_back(text, images)  # what the person typed, after any draft begun since: never over it
         self.transcript.add_notice((REWIND_CUT_NOTICE if cut else REWIND_KEPT_NOTICE).format(reason=reason), NOTICE_WARN)
         self.turn_pending = False  # no turn starts; the queue waits for the history read
@@ -8503,7 +8539,7 @@ class App(ModesMixin, AgentViewMixin):
                 held_text = f"/{invocation.text}" if from_colon else (give_back_text or seen)
                 self.switch_held.append(SwitchHeld(
                     held_text, seen, () if from_colon else tuple(chips), () if from_colon else tuple(images),
-                    from_colon=from_colon,
+                    from_colon=from_colon, is_command=True,
                 ))
                 return
         self._run_slash(
@@ -8615,15 +8651,27 @@ class App(ModesMixin, AgentViewMixin):
             # A prompt sent while a `/compress` is out waits in the queue, never steering (no turn runs to steer), and
             # goes by itself once the compression settles (`_compression_settled`), on either gateway entry: the
             # stdio one would refuse it as busy, and the shared one would hold it unseen behind the compression.
-            self.queued.append(QueuedLine(text, shown, typed, chips=chips, notice=notice, images=images))
+            self.queued.append(QueuedLine(
+                text, shown, typed, chips=chips, notice=notice, images=images, from_colon=from_colon,
+            ))
             return
         # The prompt of a command the queue ran goes as the queue's lines go; from here the turn it starts holds the
         # queue (`_busy`, `starting`), not its calls.
         queued, self.queue_command_open = self.queue_command_open, False
+        line = (
+            QueuedLine(text, shown, typed, chips=chips, notice=notice, images=images, from_colon=True)
+            if from_colon else None
+        )
         try:
-            self._start_turn(typed or text,
-                             lambda: self._submit_prompt(text, shown, queued=queued, notice=notice, images=images),
-                             images=images)
+            self._start_turn(
+                typed or text,
+                lambda: self._submit_prompt(
+                    text, shown, queued=queued, notice=notice, images=images, typed=typed, from_colon=from_colon,
+                ),
+                line=line,
+                images=images,
+                from_colon=from_colon,
+            )
         finally:
             self.queue_command_open = queued
 
@@ -8643,6 +8691,7 @@ class App(ModesMixin, AgentViewMixin):
     def _submit_prompt(
         self, text: str, shown: str = "", queued: bool = False, truncate: int | None = None,
         before_cut: Transcript | None = None, notice: str = "", typed: str = "", images: Sequence[Attachment] = (),
+        *, from_colon: bool = False,
     ) -> None:
         """Send one prompt; `queued` says the queue sent it.
 
@@ -8668,15 +8717,19 @@ class App(ModesMixin, AgentViewMixin):
         self.turn_pending = True  # a prompt sent meanwhile goes behind this one
         self.busy_since = self.clock()
         self._forget_waits()  # a turn starts: the last wait and its end line were the idle session's
-        unsent = UnsentPrompt(typed or text, tuple(images))
+        queued_line = (
+            QueuedLine(text, shown, typed, notice=notice, images=tuple(images), from_colon=True)
+            if from_colon else None
+        )
+        unsent = UnsentPrompt(typed or text, tuple(images), from_colon=from_colon, queued_line=queued_line)
         self.unsent.append(unsent)
         self._after_claim(lambda: self._stage_images(
             unsent, lambda taken, paths: self._send_submit(text, shown, queued, truncate, before_cut, notice, typed,
-                                                            taken, paths)), sends=True)
+                                                            taken, paths, from_colon=from_colon)), sends=True)
 
     def _send_submit(
         self, text: str, shown: str, queued: bool, truncate: int | None, before_cut: Transcript | None, notice: str,
-        typed: str, images: Sequence[Attachment], paths: Sequence[str],
+        typed: str, images: Sequence[Attachment], paths: Sequence[str], *, from_colon: bool = False,
     ) -> None:
         """`prompt.submit`, with `images` staged in Hermes under `paths`; nothing else is staged until Hermes has
         taken them (`_claimed`)."""
@@ -8713,7 +8766,9 @@ class App(ModesMixin, AgentViewMixin):
             sid, kept = self.sid, before_cut or self.transcript
             self._request(
                 "prompt.submit", params, self._on_submitted,
-                lambda error: self._on_rewind_refused(sid, kept, error, typed or text, tuple(images)),
+                lambda error: self._on_rewind_refused(
+                    sid, kept, error, typed or text, tuple(images), from_colon=from_colon,
+                ),
             )
             return
         self._request("prompt.submit", params, self._on_submitted, self._on_submit_error)
@@ -8867,22 +8922,35 @@ class App(ModesMixin, AgentViewMixin):
         for prompt in unsent:
             prompt.cancelled = True
         cut, self.cut_in = self.cut_in, None
+        cut_returned = False
         if cut is not None:  # a cut-in not sent yet: it goes back as any unsent prompt, its row with it
             self.transcript.withdraw_steer(cut.block)
             line = cut.line
             if keep_draft:
                 self.queued.appendleft(line)
-            elif not (line.command is not None and line.command.from_colon):
+                cut_returned = True
+            elif not (line.from_colon or (line.command is not None and line.command.from_colon)):
                 self._give_back(line.text, line.images)
+                cut_returned = True
             if not unsent:
-                return True
+                return cut_returned
         if keep_draft:
             for prompt in reversed(unsent):
-                self.queued.appendleft(QueuedLine(prompt.text, images=prompt.images, command=parse_slash(prompt.text)))
+                if prompt.queued_line is not None:
+                    self.queued.appendleft(prompt.queued_line)
+                else:
+                    self.queued.appendleft(QueuedLine(
+                        prompt.text, images=prompt.images,
+                        command=None if prompt.from_colon else parse_slash(prompt.text),
+                        from_colon=prompt.from_colon,
+                    ))
             return bool(unsent)
+        returned = cut_returned
         for prompt in unsent:
-            self._give_back_prompt(prompt.text, prompt.images)
-        return self._give_back_held() or bool(unsent)
+            if not prompt.from_colon:
+                self._give_back_prompt(prompt.text, prompt.images)
+                returned = True
+        return self._give_back_held() or returned
 
     def _screen_held(self) -> list[HeldSubmit]:
         """The submits held for their pastes that the composer on screen owns (`_screen_owner`)."""
@@ -9055,13 +9123,18 @@ class App(ModesMixin, AgentViewMixin):
             return
         draft = self._draft()
         if not draft.text:
-            if self.queued[0].command is not None and self.queued[0].command.from_colon:
+            head = self.queued[0]
+            if head.from_colon or (head.command is not None and head.command.from_colon):
                 dropped = self.queued.popleft()
                 self.command_cut_in = False
                 if not self.queued:
                     self.queue_held = False
-                assert dropped.command is not None
-                self.transcript.add_notice(f"{why} — cancelled queued :{dropped.command.text}.")
+                if dropped.command is not None:
+                    self.transcript.add_notice(f"{why} — cancelled queued :{dropped.command.text}.")
+                else:
+                    label = (dropped.typed or dropped.shown or "").lstrip("/")
+                    detail = f":{label}" if label else "colon prompt"
+                    self.transcript.add_notice(f"{why} — cancelled queued {detail}.")
             else:
                 self._take_back_queue(draft)
                 notice = QUEUE_BACK_NOTICE if draft is self.composer else QUEUE_BACK_HIDDEN_NOTICE
@@ -9250,7 +9323,9 @@ class App(ModesMixin, AgentViewMixin):
             else:
                 self._start_turn(line.typed or line.text,
                                  lambda: self._submit_prompt(line.text, line.shown, queued=True, notice=line.notice,
-                                                             images=line.images), line, line.images)
+                                                             images=line.images, typed=line.typed,
+                                                             from_colon=line.from_colon),
+                                 line, line.images, from_colon=line.from_colon)
 
     def _run_queued_command(self, invocation: SlashInvocation, echo: str) -> None:
         """Run a command the queue held, as it would have run when typed; the queue goes on once it is answered.
@@ -9266,10 +9341,18 @@ class App(ModesMixin, AgentViewMixin):
             self.queue_command_open = False
         if self._switching():
             for line in self.queued:
+                colon = line.from_colon or (line.command is not None and line.command.from_colon)
                 typed = line.typed or line.text
-                self.switch_held.append(SwitchHeld(typed, "" if line.typed else line.shown,
-                                                   () if line.typed else line.chips, line.images,
-                                                   from_colon=line.command is not None and line.command.from_colon))
+                self.switch_held.append(SwitchHeld(
+                    line.text if colon else typed,
+                    line.shown if colon else ("" if line.typed else line.shown),
+                    () if (line.typed or colon) else line.chips,
+                    line.images,
+                    from_colon=colon,
+                    is_command=line.command is not None,
+                    typed=line.typed,
+                    notice=line.notice,
+                ))
             self.queued.clear()
         elif not self._queued_command_out():
             self._drain_unless_busy()
@@ -9392,10 +9475,15 @@ class App(ModesMixin, AgentViewMixin):
         while self.queued and not taken[0].alone and not self.queued[0].alone:
             taken.append(self.queued.popleft())
         first = taken[0]
-        if first.command is not None and first.command.from_colon:
+        if first.from_colon or (first.command is not None and first.command.from_colon):
             if not self.queued:
                 self.queue_held = False
-            self.transcript.add_notice(f"Cancelled queued :{first.command.text}.")
+            if first.command is not None:
+                self.transcript.add_notice(f"Cancelled queued :{first.command.text}.")
+            else:
+                label = (first.typed or first.shown or "").lstrip("/")
+                detail = f":{label}" if label else "colon prompt"
+                self.transcript.add_notice(f"Cancelled queued {detail}.")
             return
         if first.alone and first.command is not None and first.chips:  # a typed command: its chips again, as typed
             composer.restore(first.shown, first.chips, _tokens(first.images))
@@ -9574,7 +9662,7 @@ class App(ModesMixin, AgentViewMixin):
                     self._give_back(arg)
                 self.transcript.add_notice(reason, NOTICE_WARN)
                 return
-            self._steer(arg, method="session.steer")  # Hermes' /steer: after the next tool call, never interrupting
+            self._steer(arg, method="session.steer", from_colon=from_colon)  # Hermes' /steer: after the next tool call, never interrupting
         elif from_colon:
             self._send_prompt(arg, from_colon=True)
         elif self.rewind is not None:
@@ -9582,7 +9670,9 @@ class App(ModesMixin, AgentViewMixin):
         else:
             self._send_typed(arg)
 
-    def _steer(self, text: str, queued: QueuedLine | None = None, method: str = "session.redirect") -> None:
+    def _steer(
+        self, text: str, queued: QueuedLine | None = None, method: str = "session.redirect", *, from_colon: bool = False,
+    ) -> None:
         """Send `text` into the running turn now. Its only callers pass what the person typed and sent; `queued` is
         the queue's line the send-now key took it from.
 
@@ -9603,7 +9693,8 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             return
         sid, turn = self.sid, self.turns_ended  # `turn`: which turn it was meant for, by the turns ended before it
-        block = self.transcript.add_steer(text)  # `↪ steer · <text>` under the live blocks, until Hermes answers
+        colon = from_colon or (queued is not None and queued.from_colon)
+        block = self.transcript.add_steer(text, from_colon=colon)  # `↪ steer · <text>` under the live blocks, until Hermes answers
         self._send_steer(method, sid, block, queued, turn)
 
     def _send_steer(self, method: str, sid: str, block: SteerBlock, queued: QueuedLine | None, turn: int) -> None:
@@ -9627,7 +9718,7 @@ class App(ModesMixin, AgentViewMixin):
         status = as_text(result.get("status"))
         redirect = method == "session.redirect"
         if sid != self.sid:
-            self._steer_back(block.text)
+            self._steer_back(block.text, from_colon=block.from_colon)
         elif status == contract.STEER_REJECTED and redirect and self._busy() and turn == self.turns_ended:
             self._send_steer("session.steer", sid, block, queued, turn)
         elif status == contract.STEER_REJECTED:
@@ -9656,7 +9747,7 @@ class App(ModesMixin, AgentViewMixin):
         """Hermes could not steer (an agent still starting, or one that takes no steer): the text is the next prompt.
         A redirect the agent does not support goes again as a steer, its row and turn kept."""
         if sid != self.sid:
-            self._steer_back(block.text)
+            self._steer_back(block.text, from_colon=block.from_colon)
             return True
         if method == "session.redirect" and error.get("code") == contract.REDIRECT_UNSUPPORTED:
             self._send_steer("session.steer", sid, block, queued, turn)
@@ -9735,7 +9826,7 @@ class App(ModesMixin, AgentViewMixin):
         Hermes may have taken the steer, so its text is never sent or queued again.
         """
         if sid != self.sid:
-            self._steer_back(block.text, STEER_LEFT_UNANSWERED_NOTICE.format(seconds=seconds))
+            self._steer_back(block.text, STEER_LEFT_UNANSWERED_NOTICE.format(seconds=seconds), from_colon=block.from_colon)
         else:
             self._steer_unanswered(block, seconds)
 
@@ -9745,7 +9836,7 @@ class App(ModesMixin, AgentViewMixin):
         back to (`_give_back_from`)."""
         if sid != self.sid:
             said = AGENT_STEER_LEFT_UNANSWERED_NOTICE.format(name=block.agent, seconds=seconds, session=session)
-            self._steer_back(block.text, said, owner)
+            self._steer_back(block.text, said, owner, from_colon=block.from_colon)
         else:
             self._steer_unanswered(block, seconds, owner)
 
@@ -9753,7 +9844,8 @@ class App(ModesMixin, AgentViewMixin):
         """A steer, the main turn's or an agent's, unanswered in the `seconds` its call was waited for: its row says
         so and its text is given back."""
         self.transcript.steer_answered(block, STEER_REFUSED, STEER_UNANSWERED_OUTCOME.format(seconds=seconds))
-        self._give_back_from(owner, block.text)
+        if not block.from_colon:
+            self._give_back_from(owner, block.text)
 
     def _give_back_from(self, owner: str, text: str) -> None:
         """Text not taken back to the composer it was typed in: main's draft for "", else that agent's
@@ -9782,7 +9874,7 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.steer_answered(
                 block, STEER_REFUSED, STEER_REFUSED_OUTCOME.format(fallback=STEER_FALLBACK_COMPOSER, reason=reason)
             )
-            if not (queued.command is not None and queued.command.from_colon):
+            if not (queued.from_colon or block.from_colon or (queued.command is not None and queued.command.from_colon)):
                 self._give_back(queued.text)
             self.transcript.add_notice(SENT_NOW_LATE_NOTICE, NOTICE_WARN)
             return
@@ -9795,11 +9887,17 @@ class App(ModesMixin, AgentViewMixin):
             return
         fallback = STEER_FALLBACK_QUEUED if self._busy() else STEER_FALLBACK_SENT
         self.transcript.steer_answered(block, STEER_REFUSED, STEER_REFUSED_OUTCOME.format(fallback=fallback, reason=reason))
-        self._send_typed(block.text)
+        if block.from_colon:
+            self._send_prompt(block.text, from_colon=True)
+        else:
+            self._send_typed(block.text)
 
-    def _steer_back(self, text: str, notice: str = STEER_LEFT_NOTICE, owner: str = "") -> None:
+    def _steer_back(
+        self, text: str, notice: str = STEER_LEFT_NOTICE, owner: str = "", *, from_colon: bool = False,
+    ) -> None:
         """A steer settled after its session was left: the text returns to the person, never to the live session."""
-        self._give_back_from(owner, text)
+        if not from_colon:
+            self._give_back_from(owner, text)
         self.transcript.add_notice(notice, NOTICE_WARN)
 
     def _draft(self) -> Composer:
@@ -9850,8 +9948,11 @@ class App(ModesMixin, AgentViewMixin):
         `chips` in `echo` for Up.
         """
         if not depth and not drained and not runs_during_turn(invocation) and self._queue_waits():
-            self.queued.append(QueuedLine(invocation.typed, echo or invocation.shown, chips=tuple(chips),
-                                          images=tuple(invocation.images), command=invocation))
+            images = tuple(img for img in invocation.images if isinstance(img, Attachment))
+            self.queued.append(QueuedLine(
+                invocation.typed, echo or invocation.shown, chips=tuple(chips),
+                images=images, command=invocation, from_colon=invocation.from_colon,
+            ))
             return
         command = invocation.command
         echoed = command is None or (command.echo and (bool(invocation.arg) or command.echo_bare))
@@ -10710,9 +10811,17 @@ class App(ModesMixin, AgentViewMixin):
         held, self.switch_held = self.switch_held, []
         for line in held:
             if line.from_colon:
-                invocation = parse_slash(line.shown or line.text)
-                if invocation is not None:
-                    self._submit_slash(invocation, echo=f"/{invocation.text}", from_colon=True)
+                if line.is_command is not False:
+                    invocation = parse_slash(line.shown or line.text)
+                    if invocation is not None:
+                        self._submit_slash(invocation, echo=f"/{invocation.text}", from_colon=True)
+                        continue
+                    if line.is_command:
+                        continue
+                self._send_prompt(
+                    line.text, line.shown, typed=line.typed, chips=line.chips,
+                    notice=line.notice, images=line.images, from_colon=True,
+                )
             else:
                 self._submit(line.text, line.shown, line.chips, line.images)
 

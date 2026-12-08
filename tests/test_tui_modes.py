@@ -2907,7 +2907,9 @@ class EffortTests(unittest.TestCase):
         app._on_input(CTRL_T)
         self.assertEqual(client.calls, [effort_call("medium"), effort_call("high")])
         app._on_response(Response(1, effort_set("medium"), None))
-        self.assertEqual(app.effort, "medium")
+        # Stale superseded effort callback (seq 1 while seq 2 is pending) is ignored
+        self.assertEqual(app.effort, "low")
+        self.assertEqual(app.effort_asked, "high")
         app._on_response(Response(2, effort_set("high"), None))
         self.assertEqual(app.effort, "high")
         app._on_input(CTRL_T)
