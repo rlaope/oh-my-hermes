@@ -1,8 +1,23 @@
 // Steer queue (a bot's main chat): a message typed while a turn runs is steered into it at once (chat.steer, no
 // interrupt). Where Hermes refuses the steer it is held in omher and goes out with chat.send when the turn ends, in
 // order, exactly once. Holds across a reconnect, a bot switch and Stop.
-import { describe, expect, it } from "vitest";
-import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat } from "./store";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  answerSlot,
+  createStore,
+  HELD_QUEUE_KEY,
+  heldDrafts,
+  initialState,
+  readSavedHeldQueues,
+  reduce,
+  reduceQueue,
+  sessionHeldQueueStorage,
+  soundOf,
+  stripSavedHeldFromDrafts,
+  type AppState,
+  type BridgeLike,
+  type Chat,
+} from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 
@@ -579,5 +594,368 @@ describe("steer queue: review fixes", () => {
     const drafts = heldDrafts(store.getState(), { kami: "typing this", friren: "other" });
     expect(drafts).toEqual({ kami: "first held\nsecond held\nmaybe steered\ntyping this", friren: "other" });
     expect(heldDrafts(store.getState(), {})).toEqual({ kami: "first held\nsecond held\nmaybe steered" });
+  });
+});
+
+function stubSessionStorage() {
+  const map = new Map<string, string>();
+  const storage = {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    key: (i: number) => [...map.keys()][i] ?? null,
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      map.set(k, String(v));
+    },
+  } satisfies Storage;
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { value: storage, configurable: true, writable: true });
+  return {
+    storage,
+    restore() {
+      if (prev) Object.defineProperty(globalThis, "sessionStorage", prev);
+      else delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    },
+  };
+}
+
+describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
+  let cleanup: (() => void) | null = null;
+  afterEach(() => {
+    cleanup?.();
+    cleanup = null;
+  });
+
+  const busyPersisted = async () => {
+    const f = fake();
+    f.setSteer("rejected");
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10), heldQueue: sessionHeldQueueStorage });
+    await store.actions.init();
+    f.emit({ event: "turn.start", bot: "kami" });
+    return { f, store, a: store.actions, chat: () => store.getState().chats.kami };
+  };
+
+  it("restores queued messages into the timeline across reload while turn is still running, then sends on turn.end without a phantom chime", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const { a } = await busyPersisted();
+    await a.send("queued before reload");
+    const saved = readSavedHeldQueues();
+    expect(saved.kami).toHaveLength(1);
+    expect(saved.kami[0]).toMatchObject({ text: "queued before reload", wire: "queued before reload" });
+
+    // Simulate page reload while the bot's turn is still running
+    const f2 = fake();
+    f2.setRunning(true);
+    let clock = T0 + 5_000;
+    const chimes: string[] = [];
+    const store2 = createStore(f2.bridge, {
+      now: () => (clock += 10),
+      heldQueue: sessionHeldQueueStorage,
+      onAction: (act, st) =>
+        soundOf(act, st, {
+          offer: (s: string) => {
+            chimes.push(s);
+            return true;
+          },
+          opened: () => {},
+          settle: () => {},
+          unsettle: () => {},
+        } as unknown as Parameters<typeof soundOf>[2]),
+    });
+    await store2.actions.init();
+
+    const chat2 = store2.getState().chats.kami;
+    expect(heldIds(chat2)).toHaveLength(1);
+    expect(userTexts(chat2)).toEqual(["queued before reload"]);
+    expect(chat2.turn?.before).toBe(heldIds(chat2)[0]);
+    expect(f2.sends()).toEqual([]);
+    expect(chimes).toEqual([]); // silent restore: no spurious send chime
+
+    // Turn ends -> restored item sends automatically and clears sessionStorage
+    await turn(f2);
+    expect(f2.sends()).toEqual(["queued before reload"]);
+    expect(readSavedHeldQueues()).toEqual({});
+    expect(ss.storage.getItem(HELD_QUEUE_KEY)).toBeNull();
+  });
+
+  it("flushes multiple restored queued messages in FIFO order when the turn already finished during reload", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const { a } = await busyPersisted();
+    await a.send("first queued");
+    await a.send("second queued");
+    expect(readSavedHeldQueues().kami).toHaveLength(2);
+
+    const f2 = fake();
+    f2.setRunning(false);
+    let clock = T0 + 5_000;
+    const store2 = createStore(f2.bridge, { now: () => (clock += 10), heldQueue: sessionHeldQueueStorage });
+    await store2.actions.init();
+    await tick();
+
+    // First goes out immediately; second waits behind its pendingTurn until turn.start/turn.end
+    expect(f2.sends()).toEqual(["first queued"]);
+    expect(readSavedHeldQueues().kami?.map((x) => x.text)).toEqual(["second queued"]);
+
+    await start(f2);
+    await turn(f2);
+    expect(f2.sends()).toEqual(["first queued", "second queued"]);
+    expect(readSavedHeldQueues()).toEqual({});
+  });
+
+  it("skips restoring an item if the server transcript already contains it, and clears sessionStorage", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const { a } = await busyPersisted();
+    await a.send("already delivered");
+    expect(readSavedHeldQueues().kami).toHaveLength(1);
+
+    const f2 = fake();
+    const origReq = f2.bridge.request;
+    f2.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.open") {
+        return {
+          session_id: "s-kami",
+          messages: [{ id: "m-1", role: "user", text: "already delivered", ts: (T0 + 50) / 1000 }],
+          running: true,
+          model: "m",
+          provider: "p",
+          reasoning: "high",
+        };
+      }
+      return (origReq as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, params);
+    }) as BridgeLike["request"];
+
+    const store2 = createStore(f2.bridge, { now: () => T0 + 5_000, heldQueue: sessionHeldQueueStorage });
+    await store2.actions.init();
+
+    expect(heldIds(store2.getState().chats.kami)).toEqual([]);
+    expect(userTexts(store2.getState().chats.kami)).toEqual(["already delivered"]);
+    expect(readSavedHeldQueues()).toEqual({});
+  });
+
+  it("restores queued messages inside a thread (fold:<bot>:<thread>) across reload", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const makeThreadBridge = (running: boolean) => {
+      const f = fake();
+      const orig = f.bridge.request;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "thread.list") {
+          return { threads: [{ thread: "t-1", title: "Work", last: T0 / 1000, running }] };
+        }
+        if (op === "thread.open") {
+          return { thread: "t-1", messages: [], running, model: "m", provider: "p", reasoning: "high" };
+        }
+        return (orig as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, params);
+      }) as BridgeLike["request"];
+      return f;
+    };
+
+    const f1 = makeThreadBridge(true);
+    f1.setSteer("rejected");
+    const store1 = createStore(f1.bridge, { now: () => T0, heldQueue: sessionHeldQueueStorage });
+    await store1.actions.init();
+    await store1.actions.loadThreads("kami");
+    await store1.actions.openThread("kami", "t-1");
+    await store1.actions.threadSend("kami", "t-1", "thread follow-up");
+    await tick();
+
+    expect(readSavedHeldQueues()["fold:kami:t-1"]?.map((x) => x.text)).toEqual(["thread follow-up"]);
+
+    // Reload while thread is still running: loadThreads automatically restores the thread queue
+    const f2 = makeThreadBridge(true);
+    const store2 = createStore(f2.bridge, { now: () => T0 + 5_000, heldQueue: sessionHeldQueueStorage });
+    await store2.actions.init();
+    for (let i = 0; i < 4; i++) await tick();
+
+    const tc = store2.getState().chats["fold:kami:t-1"];
+    expect(tc).toBeDefined();
+    expect(heldIds(tc)).toHaveLength(1);
+    expect(userTexts(tc)).toEqual(["thread follow-up"]);
+
+    f2.emit({ event: "turn.end", bot: "kami", session: "t-1", outcome: "done" });
+    await tick();
+    await tick();
+    expect(f2.calls.filter((c) => c.op === "chat.send" && c.params.session === "t-1").map((c) => c.params.text)).toEqual(["thread follow-up"]);
+    expect(readSavedHeldQueues()).toEqual({});
+  });
+
+  it("does not persist file-bearing held items to sessionStorage (they fall back to heldDrafts)", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const { a, chat } = await busyPersisted();
+    await a.sendWithFiles("with photo", [{ name: "a.png", size: 10, kind: "image", attach: "image", url: null, read: async () => "AA==" }]);
+    expect(heldIds(chat())).toHaveLength(1);
+    expect(readSavedHeldQueues()).toEqual({});
+  });
+
+  it("does not falsely dedupe a legitimate repeated message queued after an identical prompt started the turn", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const f1 = fake();
+    f1.setSteer("rejected");
+    const orig1 = f1.bridge.request;
+    f1.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.open") {
+        return {
+          session_id: "s-kami",
+          messages: [{ id: "m-turn1", role: "user", text: "continue", ts: T0 / 1000 }],
+          running: true,
+          model: "m",
+          provider: "p",
+          reasoning: "high",
+        };
+      }
+      return (orig1 as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, params);
+    }) as BridgeLike["request"];
+
+    // User queues "continue" 10 seconds after Turn 1's identical "continue" prompt
+    const store1 = createStore(f1.bridge, { now: () => T0 + 10_000, heldQueue: sessionHeldQueueStorage });
+    await store1.actions.init();
+    await store1.actions.send("continue");
+    await tick();
+    expect(readSavedHeldQueues().kami?.[0]).toMatchObject({ text: "continue", afterId: "m-turn1" });
+
+    // Reload while Turn 1 is still running: queued "continue" MUST survive (not deduped against m-turn1)
+    const f2 = fake();
+    const orig2 = f2.bridge.request;
+    f2.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.open") {
+        return {
+          session_id: "s-kami",
+          messages: [{ id: "m-turn1", role: "user", text: "continue", ts: T0 / 1000 }],
+          running: true,
+          model: "m",
+          provider: "p",
+          reasoning: "high",
+        };
+      }
+      return (orig2 as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, params);
+    }) as BridgeLike["request"];
+
+    const store2 = createStore(f2.bridge, { now: () => T0 + 15_000, heldQueue: sessionHeldQueueStorage });
+    await store2.actions.init();
+
+    const chat2 = store2.getState().chats.kami;
+    expect(heldIds(chat2)).toHaveLength(1);
+    expect(userTexts(chat2)).toEqual(["continue", "continue"]);
+    await turn(f2);
+    expect(f2.sends()).toEqual(["continue"]);
+  });
+
+  it("batch-restores multi-item queues atomically without transiently wiping sessionStorage mid-restore", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    const { a } = await busyPersisted();
+    await a.send("A");
+    await a.send("B");
+
+    const writes: Record<string, unknown>[] = [];
+    const tracked = {
+      read: sessionHeldQueueStorage.read,
+      write: (next: Record<string, { text: string }[]>) => {
+        writes.push(Object.fromEntries(Object.entries(next).map(([k, v]) => [k, v.map((x) => x.text)])));
+        sessionHeldQueueStorage.write(next as Parameters<typeof sessionHeldQueueStorage.write>[0]);
+      },
+    };
+
+    const f2 = fake();
+    f2.setRunning(false);
+    const store2 = createStore(f2.bridge, { now: () => T0 + 5_000, heldQueue: tracked });
+    await store2.actions.init();
+    await tick();
+
+    // First item A is taken and sent, while B remains saved — sessionStorage was NEVER transiently empty!
+    expect(writes).toEqual([{ kami: ["B"] }]);
+    expect(f2.sends()).toEqual(["A"]);
+  });
+
+  it("prunes orphaned saved queues for removed bots and archived threads, and opens offline non-selected bots with saved queues", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+
+    ss.storage.setItem(
+      HELD_QUEUE_KEY,
+      JSON.stringify({
+        ghost: [{ text: "orphan bot", wire: "orphan bot", tsMs: T0 }],
+        "fold:kami:gone-thread": [{ text: "orphan thread", wire: "orphan thread", tsMs: T0 }],
+        friren: [{ text: "for offline friren", wire: "for offline friren", tsMs: T0 }],
+      }),
+    );
+
+    const f = fake();
+    const orig = f.bridge.request;
+    f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "bots.list") {
+        return {
+          bots: [
+            { name: "kami", display_name: "kami", is_default: true, model: "m", provider: "p", description: "", status: "online", running: false },
+            { name: "friren", display_name: "friren", is_default: false, model: "m", provider: "p", description: "", status: "offline", running: false },
+          ],
+        };
+      }
+      if (op === "thread.list") {
+        return { threads: [{ thread: "live-thread", title: "Live", last: T0 / 1000, running: false }] };
+      }
+      if (op === "chat.open" && params.bot === "friren") {
+        return { session_id: "s-friren", messages: [], running: true, model: "m", provider: "p", reasoning: "high" };
+      }
+      return (orig as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, params);
+    }) as BridgeLike["request"];
+
+    const store = createStore(f.bridge, { now: () => T0 + 5_000, heldQueue: sessionHeldQueueStorage });
+    await store.actions.init();
+    await store.actions.loadThreads("kami");
+
+    // ghost and fold:kami:gone-thread were pruned; offline friren was opened and its queue restored
+    expect(Object.keys(readSavedHeldQueues())).toEqual(["friren"]);
+    expect(heldIds(store.getState().chats.friren)).toHaveLength(1);
+    expect(userTexts(store.getState().chats.friren)).toEqual(["for offline friren"]);
+  });
+
+  it("stripSavedHeldFromDrafts removes restored queue items (including mixed file+text queues) without stripping partial substrings", () => {
+    const saved = {
+      kami: [
+        { text: "queued 1", wire: "queued 1", tsMs: T0 },
+        { text: "queued 2", wire: "queued 2", tsMs: T0 + 1 },
+      ],
+      "fold:kami:t-1": [{ text: "only queued", wire: "only queued", tsMs: T0 }],
+      mixed: [{ text: "text queued", wire: "text queued", tsMs: T0 }],
+      partial: [{ text: "foo", wire: "foo", tsMs: T0 }],
+    };
+    expect(
+      stripSavedHeldFromDrafts(
+        {
+          kami: "queued 1\nqueued 2\nstill typing",
+          "fold:kami:t-1": "only queued",
+          mixed: "file caption\ntext queued\nstill typing",
+          partial: "foobar",
+          friren: "unrelated draft",
+        },
+        saved,
+      ),
+    ).toEqual({
+      kami: "still typing",
+      mixed: "file caption\nstill typing",
+      partial: "foobar",
+      friren: "unrelated draft",
+    });
+    // Empty sessionStorage (full quit & reopen) keeps drafts intact
+    expect(stripSavedHeldFromDrafts({ kami: "queued 1" }, {})).toEqual({ kami: "queued 1" });
   });
 });

@@ -6364,11 +6364,17 @@ def _venv_site_packages(venv: Path) -> list[Path]:
 
 
 def _has_memory_drawer(cand: Path) -> bool:
-    """True when `cand` contains the v5.0.4+ `memory_drawer` module (wheel layout or repo checkout)."""
-    return (
-        (cand / "omh" / "plugin_bundle" / "omh" / "memory_drawer.py").is_file()
-        or (cand / "plugin_bundle" / "omh" / "memory_drawer.py").is_file()
-    )
+    """True when `cand` contains the v5.0.4+ `memory_drawer` and `RECALL_GLYPH_SURFACES` modules."""
+    for base in (cand / "omh" / "plugin_bundle" / "omh", cand / "plugin_bundle" / "omh"):
+        drawer = base / "memory_drawer.py"
+        settings = base / "memory_recall_settings.py"
+        if drawer.is_file() and settings.is_file():
+            try:
+                if "RECALL_GLYPH_SURFACES" in settings.read_text(encoding="utf-8", errors="ignore"):
+                    return True
+            except OSError:
+                continue
+    return False
 
 
 _OMH_IMPORT_LOCK = threading.Lock()
@@ -6388,12 +6394,13 @@ def _omh_module_from(cand: Path) -> bool:
 
 
 def _ensure_omh_importable() -> None:
-    """Ensure the stdlib-only `omh` package (preferring a v5.0.4+ copy with `memory_drawer`) is importable."""
+    """Ensure the stdlib-only `omh` package (preferring a v5.0.4+ copy with `memory_drawer` & `RECALL_GLYPH_SURFACES`) is importable."""
     import importlib
 
     with _OMH_IMPORT_LOCK:
         try:
             import omh.plugin_bundle.omh.memory_drawer  # noqa: F401
+            from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES  # noqa: F401
             return
         except ImportError:
             pass
@@ -6460,12 +6467,13 @@ def _ensure_omh_importable() -> None:
                 sys.path.remove(s)
             sys.path.insert(0, s)
             # Evict stale `omh` modules only when `omh` came from a different (older) location.
-            if "omh" in sys.modules and "omh.plugin_bundle.omh.memory_drawer" not in sys.modules and not _omh_module_from(modern):
+            if "omh" in sys.modules and not _omh_module_from(modern):
                 for mod in [k for k in sys.modules if k == "omh" or k.startswith("omh.")]:
                     sys.modules.pop(mod, None)
                 importlib.invalidate_caches()
             try:
                 import omh.plugin_bundle.omh.memory_drawer  # noqa: F401
+                from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES  # noqa: F401
             except ImportError:
                 pass
             return
@@ -6924,10 +6932,13 @@ def read_memory_summary(profile_dir: Path, omh_home: Path, *, bot_name: str = "d
     except ImportError:
         _open_readonly_graph = lambda memory_dir, no_disk_writes=True: _fallback_open_readonly_graph(memory_dir)  # noqa: E731
     try:
-        from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES, read_recall_glyph_setting
+        from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
     except ImportError:
-        RECALL_GLYPH_SURFACES = ("default", "discord", "slack", "telegram", "cli")
         read_recall_glyph_setting = lambda _pdir, _surface="": {"value": "◫", "source": "default"}  # noqa: E731
+    try:
+        from omh.plugin_bundle.omh.memory_recall_settings import RECALL_GLYPH_SURFACES
+    except ImportError:
+        RECALL_GLYPH_SURFACES = ("default", "console", "discord", "slack", "telegram")
     try:
         from omh.plugin_bundle.omh.memory_recall_support import record_wing
     except ImportError:

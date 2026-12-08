@@ -6,7 +6,7 @@
 // own save request and an explicit save (Restart again's) write: the debounce and the unload listeners keep the
 // snapshot taken before the terminals were torn down. After an unclean end (a crash, a kill, a power loss) the saved
 // TERMINALS rows wait for the person's choice instead (restoreAsk.ts); the snapshot keeps carrying them meanwhile.
-import { getStore, heldDrafts, type AppState } from "../state/store";
+import { getStore, heldDrafts, readSavedHeldQueues, stripSavedHeldFromDrafts, type AppState } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
@@ -154,7 +154,7 @@ export function bootResume(): void {
   booted = true;
   previous = read();
   if (previous) {
-    loadDrafts(previous.drafts);
+    loadDrafts(stripSavedHeldFromDrafts(previous.drafts, readSavedHeldQueues()));
     // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
     const ask = askAtBoot(readLastEnd(), readAsk());
     // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start

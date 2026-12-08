@@ -497,8 +497,30 @@ class MemoryBridgeOpsTest(unittest.TestCase):
         (new_pkg / "omh" / "plugin_bundle" / "omh" / "memory_drawer.py").write_text(
             "MARKER = 'v5.0.4'\n", encoding="utf-8"
         )
+        (new_pkg / "omh" / "plugin_bundle" / "omh" / "memory_recall_settings.py").write_text(
+            "RECALL_GLYPH_SURFACES = ('default', 'console', 'discord', 'slack', 'telegram')\n",
+            encoding="utf-8",
+        )
         self.assertFalse(ob._has_memory_drawer(old_pkg))
         self.assertTrue(ob._has_memory_drawer(new_pkg))
+
+    def test_memory_summary_works_when_recall_glyph_surfaces_missing_but_reader_exists(self) -> None:
+        import types
+
+        _seed_memory_store(self.hermes_home, self.omh_home)
+        partial_mod = types.ModuleType("omh.plugin_bundle.omh.memory_recall_settings")
+        partial_mod.read_recall_glyph_setting = lambda _pdir, surface="": {
+            "value": "<:omh_book:987654321098765432>" if surface == "discord" else "◫",
+            "source": "recall_glyph_discord" if surface == "discord" else "default",
+        }
+        with mock.patch.object(ob, "_ensure_omh_importable", return_value=None):
+            with mock.patch.dict(sys.modules, {"omh.plugin_bundle.omh.memory_recall_settings": partial_mod}):
+                summary = ob.read_memory_summary(self.hermes_home, self.omh_home)
+
+        self.assertEqual(summary["approved_count"], 2)
+        self.assertEqual(summary["recall_glyphs"]["discord"], "<:omh_book:987654321098765432>")
+        self.assertTrue(summary["discord_emoji_synced"])
+        self.assertIn("console", summary["recall_glyphs"])
 
 
 if __name__ == "__main__":
