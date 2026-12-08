@@ -497,5 +497,163 @@ class PendingModelEffortOrderingTests(unittest.TestCase):
         self.assertIn(f"claude-opus-4{PENDING_MARK}", right)
 
 
+class DraftProtectionTests(unittest.TestCase):
+    def _make_armed_app(self):
+        clock = Clock()
+        app, client = make_app(clock=clock)
+        return app, client, clock
+
+    def _seed_rich_draft(self, app: app_module.App) -> dict[str, object]:
+        app.composer.set_vim(True)
+        type_text(app, "line one\n")
+        app._on_input(Paste("pasted\nchunk\nlines\nfour\nfive"))
+        type_text(app, " ")
+        app.composer.insert_image("img1", Attachment("img1", "image/png", b"png"))
+        type_text(app, " tail")
+        app._on_input(Key(ESCAPE))
+        app._on_input(Key(CHAR, "h"))
+        return {
+            "text": app.composer.text,
+            "pastes": dict(app.composer.pastes),
+            "images": dict(app.composer.images),
+            "caret": app.composer.caret,
+            "undo_len": len(app.composer._undo),
+        }
+
+    def _assert_draft_intact(self, app: app_module.App, snap: dict[str, object]) -> None:
+        draft = app._draft()
+        self.assertEqual(draft.text, snap["text"])
+        self.assertEqual(draft.pastes, snap["pastes"])
+        self.assertEqual(draft.images, snap["images"])
+        self.assertEqual(draft.caret, snap["caret"])
+        self.assertEqual(len(draft._undo), snap["undo_len"])
+
+    def _register(self, app: app_module.App, *names: str) -> None:
+        app.catalog = tuple((name, name) for name in names)
+        app.known_slash = app_module.known_names(app.catalog)
+
+    def _run_colon(self, app: app_module.App, command: str) -> None:
+        app._on_input(Key(CHAR, ":"))
+        _press(app, command)
+        app._on_input(Key(ENTER))
+
+    def _answer_slot(self, app: app_module.App, clock: Clock, key: Key) -> None:
+        clock.now += app_module.SLOT_ARM_SECONDS + 0.1
+        app._on_input(key)
+
+    def test_colon_new_confirms_and_cancel_preserves_rich_draft(self) -> None:
+        app, client, clock = self._make_armed_app()
+        snap = self._seed_rich_draft(app)
+        self._run_colon(app, "new")
+        self.assertEqual(client.named("session.create"), [])
+        self.assertIsNotNone(app.slot)
+        self._answer_slot(app, clock, Key(CHAR, "1"))
+        self.assertIsNone(app.slot)
+        self._assert_draft_intact(app, snap)
+        self.assertEqual(client.named("session.create"), [])
+
+        # Approve proceeds without double confirmation
+        self._run_colon(app, "new")
+        self.assertIsNotNone(app.slot)
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(len(client.named("session.create")), 1)
+
+    def test_colon_resume_target_confirms_and_cancel_preserves_draft(self) -> None:
+        app, client, clock = self._make_armed_app()
+        snap = self._seed_rich_draft(app)
+        self._run_colon(app, "resume s-b")
+        self.assertEqual(client.named("session.resume"), [])
+        self.assertIsNotNone(app.slot)
+        self._answer_slot(app, clock, Key(CHAR, "1"))
+        self._assert_draft_intact(app, snap)
+        self.assertEqual(client.named("session.resume"), [])
+
+        self._run_colon(app, "resume s-b")
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(len(client.named("session.resume")), 1)
+        self.assertEqual(client.named("session.resume")[0]["session_id"], "s-b")
+
+    def test_colon_branch_confirms_before_rpc_and_does_not_double_confirm(self) -> None:
+        app, client, clock = self._make_armed_app()
+        self._register(app, "branch")
+        snap = self._seed_rich_draft(app)
+        self._run_colon(app, "branch")
+        self.assertEqual(client.named("slash.exec"), [])
+        self.assertIsNotNone(app.slot)
+        self._answer_slot(app, clock, Key(CHAR, "1"))
+        self._assert_draft_intact(app, snap)
+        self.assertEqual(client.named("slash.exec"), [])
+
+        self._run_colon(app, "branch")
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        calls = client.named("slash.exec")
+        self.assertEqual(len(calls), 1)
+        req_id = next(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
+        _answer(app, req_id, {"type": "exec", "output": "Branched.", "branched_session_id": "s-child"})
+        self.assertIsNone(app.slot)
+        self.assertEqual(client.named("session.resume")[-1]["session_id"], "s-child")
+
+    def test_colon_undo_and_retry_confirm_before_rpc_and_undo_prefill_no_double_confirm(self) -> None:
+        app, client, clock = self._make_armed_app()
+        self._register(app, "undo", "retry")
+        snap = self._seed_rich_draft(app)
+        self._run_colon(app, "retry")
+        self.assertEqual(client.named("slash.exec"), [])
+        self._answer_slot(app, clock, Key(CHAR, "1"))
+        self._assert_draft_intact(app, snap)
+
+        self._run_colon(app, "undo")
+        self.assertEqual(client.named("slash.exec"), [])
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(len(client.named("slash.exec")), 1)
+        req_id = next(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
+        _answer(app, req_id, {"type": "prefill", "message": "restored prompt"})
+        self.assertIsNone(app.slot)
+        self.assertEqual(app.composer.text, "restored prompt")
+
+    def test_colon_async_prefill_and_alias_confirm_at_effect_boundary(self) -> None:
+        app, client, clock = self._make_armed_app()
+        self._register(app, "myalias", "fill")
+        snap = self._seed_rich_draft(app)
+        self._run_colon(app, "myalias")
+        req_id = next(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
+        _answer(app, req_id, {"type": "alias", "target": "fill"})
+        req_id2 = max(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
+        _answer(app, req_id2, {"type": "prefill", "message": "aliased prefill"})
+        self.assertIsNotNone(app.slot)
+        self._assert_draft_intact(app, snap)
+        self._answer_slot(app, clock, Key(CHAR, "1"))
+        self._assert_draft_intact(app, snap)
+
+        # Now approve
+        self._run_colon(app, "fill")
+        req_id3 = max(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
+        _answer(app, req_id3, {"type": "prefill", "message": "direct prefill"})
+        self.assertIsNotNone(app.slot)
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(app.composer.text, "direct prefill")
+
+    def test_confirm_revalidates_draft_change_while_open(self) -> None:
+        app, client, clock = self._make_armed_app()
+        self._seed_rich_draft(app)
+        self._run_colon(app, "new")
+        self.assertIsNotNone(app.slot)
+        assert app.slot_draft is not None
+        app.slot_draft.replace(0, 0, "edited ")
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(client.named("session.create"), [])
+        self.assertIn(app_module.DRAFT_CONFIRM_CHANGED_NOTICE, [e.text for e in app.transcript.blocks if isinstance(e, NoticeBlock)])
+
+    def test_confirm_revalidates_session_switch_while_open(self) -> None:
+        app, client, clock = self._make_armed_app()
+        self._register(app, "branch")
+        self._seed_rich_draft(app)
+        self._run_colon(app, "branch")
+        self.assertIsNotNone(app.slot)
+        app._session_generation += 1
+        self._answer_slot(app, clock, Key(CHAR, "2"))
+        self.assertEqual(client.named("slash.exec"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

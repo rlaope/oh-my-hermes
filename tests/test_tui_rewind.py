@@ -818,5 +818,40 @@ class DocumentedRewindTests(unittest.TestCase):
         self.assertIn("`truncate_before_row_id` and `confirm_truncate`", prose)
 
 
+class ColonRewindDraftProtectionTests(unittest.TestCase):
+    def test_colon_rewind_pick_confirms_and_cancel_preserves_live_draft(self) -> None:
+        clock = Clock()
+        app, client = make_app(clock=clock)
+        app.composer.set_vim(True)
+        type_text(app, "live draft")
+        app._on_input(Key(ESCAPE))
+        app._on_input(Key(CHAR, ":"))
+        for ch in "rewind":
+            app._on_input(Key(CHAR, ch))
+        app._on_input(Key(ENTER))
+        answer(app, client, HISTORY)
+        self.assertIsNotNone(app.rewind_picker)
+        app._on_input(Key(ENTER))
+        # Confirmation slot opens instead of overwriting immediately
+        self.assertIsNotNone(app.slot)
+        self.assertIsNone(app.rewind)
+        clock.now += 1.0
+        app._on_input(Key(CHAR, "1"))
+        self.assertEqual(app.composer.text, "live draft")
+        self.assertIsNone(app.rewind)
+
+        # Re-open via :rewind and approve
+        app._on_input(Key(CHAR, ":"))
+        for ch in "rewind":
+            app._on_input(Key(CHAR, ch))
+        app._on_input(Key(ENTER))
+        answer(app, client, HISTORY)
+        app._on_input(Key(ENTER))
+        clock.now += 1.0
+        app._on_input(Key(CHAR, "2"))
+        self.assertIsNotNone(app.rewind)
+        self.assertEqual(app.composer.text, SECOND_PROMPT)
+
+
 if __name__ == "__main__":
     unittest.main()
