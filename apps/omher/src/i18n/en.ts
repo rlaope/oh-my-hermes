@@ -3479,9 +3479,5 @@ export const en = {
   "rooms.routingTo": "Routing to {names}…",
   "rooms.blockedWaiting": "Waiting for approval ({count} pending)",
   "rooms.blockedIdle": "Paused — action required",
-  "rooms.presetTriage": "Release Triage",
-  "rooms.presetArch": "Architecture Review",
-  "rooms.presetAudit": "Code Audit",
-  "rooms.presetIncident": "Incident War Room",
   "goto.actOpenRooms": "Open Multi-Bot Rooms",
 };

@@ -15838,7 +15838,7 @@ class Bridge:
             raise BridgeError("bad_request", "room_id is required")
         conn = await self._conn(p.get("bot"))
         raw_limit = p.get("limit")
-        limit = raw_limit if isinstance(raw_limit, int) and 1 <= raw_limit <= 500 else 200
+        limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) and 1 <= raw_limit <= 500 else 200
         kwargs: dict[str, Any] = {"room_id": rid.strip(), "limit": limit}
         if isinstance(p.get("since_seq"), int) and p["since_seq"] >= 0:
             kwargs["since_seq"] = p["since_seq"]

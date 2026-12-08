@@ -3475,9 +3475,5 @@ export const ja: Record<Key, string> = {
   "rooms.routingTo": "{names} に振り分け中…",
   "rooms.blockedWaiting": "承認待ち（{count}件）",
   "rooms.blockedIdle": "一時停止 — 対応が必要です",
-  "rooms.presetTriage": "リリーストリアージ",
-  "rooms.presetArch": "アーキテクチャレビュー",
-  "rooms.presetAudit": "コード監査",
-  "rooms.presetIncident": "障害対応ルーム",
   "goto.actOpenRooms": "マルチボットルームを開く",
 };

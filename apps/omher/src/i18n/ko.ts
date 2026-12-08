@@ -3475,9 +3475,5 @@ export const ko: Record<Key, string> = {
   "rooms.routingTo": "{names}에게 전달하는 중…",
   "rooms.blockedWaiting": "승인 대기 중 ({count}건)",
   "rooms.blockedIdle": "일시 정지 — 확인이 필요해요",
-  "rooms.presetTriage": "릴리스 트리아지",
-  "rooms.presetArch": "아키텍처 리뷰",
-  "rooms.presetAudit": "코드 감사",
-  "rooms.presetIncident": "장애 대응실",
   "goto.actOpenRooms": "멀티봇 룸 열기",
 };

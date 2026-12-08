@@ -13,13 +13,6 @@ type RoomEvent = OpMap["rooms.log"]["result"]["events"][number];
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
 
-const ROOM_PRESET_KEYS = [
-  { id: "release-triage", key: "rooms.presetTriage" },
-  { id: "architecture-review", key: "rooms.presetArch" },
-  { id: "code-audit", key: "rooms.presetAudit" },
-  { id: "incident-war-room", key: "rooms.presetIncident" },
-] as const;
-
 function isCronPost(ev: RoomEvent): boolean {
   const aid = ev.actor_id || "";
   return aid.startsWith("cron:") || aid.startsWith("cron-notice:");
@@ -105,6 +98,7 @@ export function RoomsPage() {
   const [optimisticText, setOptimisticText] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [pickedMembers, setPickedMembers] = useState<string[]>([]);
+  const [firstMsgDraft, setFirstMsgDraft] = useState("");
   const [msgDraft, setMsgDraft] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -128,23 +122,41 @@ export function RoomsPage() {
   const preSendSeqRef = useRef(0);
   const optimisticTextRef = useRef<string | null>(null);
   const awaitingSinceRef = useRef(0);
-  const activeRef = useRef<{ host: string | null; roomId: string | null }>({ host: hostName, roomId: selectedId });
-  activeRef.current = { host: hostName, roomId: selectedId };
+  const autoSeededRef = useRef(false);
+  const pendingFirstMsgRef = useRef<{ roomId: string; text: string } | null>(null);
+  const activeRef = useRef<{ host: string | null; roomId: string | null; creating: boolean }>({
+    host: hostName,
+    roomId: selectedId,
+    creating,
+  });
+  activeRef.current = { host: hostName, roomId: selectedId, creating };
+
+  // Bots already active in existing rooms count as primary alongside the sidebar roster so benchmark/sub-profiles stay hidden.
+  const roomBotNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of rooms) {
+      for (const m of r.members) {
+        const resolved = resolveRoomBot(m, localBots);
+        if (resolved) set.add(resolved);
+      }
+    }
+    return set;
+  }, [rooms, localBots]);
 
   // Prefer bots the gateway reports as seatable; fall back to local bots when capabilities aren't reported.
   const eligibleBots = useMemo(() => {
     const seatSet = seatable && seatable.length > 0 ? new Set(seatable) : null;
     const base = seatSet ? localBots.filter((b) => seatSet.has(b.name)) : localBots;
     return [...base].sort((a, b) => {
-      const ar = sidebarNames.has(a.name) ? 0 : 1;
-      const br = sidebarNames.has(b.name) ? 0 : 1;
+      const ar = sidebarNames.has(a.name) ? 0 : roomBotNames.has(a.name) ? 1 : 2;
+      const br = sidebarNames.has(b.name) ? 0 : roomBotNames.has(b.name) ? 1 : 2;
       if (ar !== br) return ar - br;
       const ao = a.status === "online" ? 0 : 1;
       const bo = b.status === "online" ? 0 : 1;
       if (ao !== bo) return ao - bo;
       return a.display_name.localeCompare(b.display_name);
     });
-  }, [localBots, seatable, sidebarNames]);
+  }, [localBots, seatable, sidebarNames, roomBotNames]);
 
   // Prune pickedMembers if host/capabilities change.
   useEffect(() => {
@@ -156,13 +168,19 @@ export function RoomsPage() {
   }, [eligibleBots]);
 
   const primaryBots = useMemo(() => {
-    const roster = eligibleBots.filter((b) => sidebarNames.has(b.name));
-    if (roster.length >= 2) return roster;
-    return eligibleBots.slice(0, 6);
-  }, [eligibleBots, sidebarNames]);
+    const active = eligibleBots.filter((b) => sidebarNames.has(b.name) || roomBotNames.has(b.name));
+    if (active.length >= 2) return active;
+    return eligibleBots.slice(0, Math.min(4, eligibleBots.length));
+  }, [eligibleBots, sidebarNames, roomBotNames]);
 
-  const extraBotsCount = Math.max(0, eligibleBots.length - primaryBots.length);
-  const shownPickerBots = showAllBots ? eligibleBots : primaryBots;
+  const shownPickerBots = useMemo(() => {
+    if (showAllBots) return eligibleBots;
+    const pickedSet = new Set(pickedMembers);
+    const primarySet = new Set(primaryBots.map((b) => b.name));
+    const extrasPicked = eligibleBots.filter((b) => pickedSet.has(b.name) && !primarySet.has(b.name));
+    return extrasPicked.length > 0 ? [...primaryBots, ...extrasPicked] : primaryBots;
+  }, [showAllBots, eligibleBots, primaryBots, pickedMembers]);
+  const extraBotsCount = Math.max(0, eligibleBots.length - (showAllBots ? primaryBots.length : shownPickerBots.length));
 
   const refreshRooms = useCallback(async () => {
     if (!hostName) return;
@@ -277,28 +295,74 @@ export function RoomsPage() {
     inFlightRef.current = false;
     initialScrolledRef.current = false;
     stickyBottomRef.current = true;
+    const pendingFirst = !creating && selectedId && pendingFirstMsgRef.current?.roomId === selectedId
+      ? pendingFirstMsgRef.current
+      : null;
+    if (pendingFirst) pendingFirstMsgRef.current = null;
+
     setEvents([]);
-    setDriverStatus("idle");
     setMemberActivity([]);
     setRoomMembers([]);
     setMaxRounds(null);
     setLastError(null);
     setPendingActionsCount(0);
     preSendSeqRef.current = 0;
-    optimisticTextRef.current = null;
-    awaitingSinceRef.current = 0;
-    setAwaitingStart(false);
-    setOptimisticText(null);
     setErr(null);
     setLoading(false);
-    if (!creating && selectedId) {
-      void loadRoomDetail({ full: true });
+
+    if (pendingFirst && hostName) {
+      const targetHost = hostName;
+      const targetRoom = pendingFirst.roomId;
+      optimisticTextRef.current = pendingFirst.text;
+      awaitingSinceRef.current = Date.now();
+      setOptimisticText(pendingFirst.text);
+      setDriverStatus("working");
+      setAwaitingStart(true);
+      setSending(true);
+      void (async () => {
+        try {
+          const res = await getStore().actions.roomsSend(targetHost, targetRoom, pendingFirst.text);
+          if (activeRef.current.creating || activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) {
+            return;
+          }
+          if (!res.driver_started) {
+            awaitingSinceRef.current = 0;
+            setAwaitingStart(false);
+          }
+          await loadRoomDetail({ full: true });
+        } catch (e) {
+          if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+            optimisticTextRef.current = null;
+            awaitingSinceRef.current = 0;
+            setOptimisticText(null);
+            setAwaitingStart(false);
+            setDriverStatus("idle");
+            setMsgDraft(pendingFirst.text);
+            setErr(errorLine(e, hostLabel));
+            void loadRoomDetail({ full: true });
+          }
+        } finally {
+          if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+            setSending(false);
+          }
+        }
+      })();
+    } else {
+      optimisticTextRef.current = null;
+      awaitingSinceRef.current = 0;
+      setDriverStatus("idle");
+      setAwaitingStart(false);
+      setOptimisticText(null);
+      setSending(false);
+      if (!creating && selectedId) {
+        void loadRoomDetail({ full: true });
+      }
     }
     return () => {
       detailSeqRef.current += 1;
       inFlightRef.current = false;
     };
-  }, [loadRoomDetail, creating, selectedId]);
+  }, [loadRoomDetail, creating, selectedId, hostName, hostLabel]);
 
   const driverAlive = driverStatus === "working" || driverStatus === "blocked" || memberActivity.length > 0 || awaitingStart;
   useEffect(() => {
@@ -323,10 +387,22 @@ export function RoomsPage() {
   const showCreate = !waitingColdLoad && (creating || (!selectedRoom && !err));
 
   useEffect(() => {
-    if (!showCreate) return;
+    if (!showCreate) {
+      autoSeededRef.current = false;
+      return;
+    }
+    setShowAllBots(false);
+    setFirstMsgDraft("");
     const id = window.setTimeout(() => nameInputRef.current?.focus(), 40);
     return () => window.clearTimeout(id);
   }, [showCreate]);
+
+  // Pre-seat the user's top 2 primary bots at most once per Create open so deselection is never fought.
+  useEffect(() => {
+    if (!showCreate || autoSeededRef.current || primaryBots.length < 2) return;
+    autoSeededRef.current = true;
+    setPickedMembers((prev) => (prev.length > 0 ? prev : primaryBots.slice(0, 2).map((b) => b.name)));
+  }, [showCreate, primaryBots]);
 
   useEffect(() => {
     if (!showCreate || !selectedRoomId) return;
@@ -391,27 +467,40 @@ export function RoomsPage() {
 
   useEffect(() => {
     resizeComposer();
-  }, [msgDraft, resizeComposer]);
+  }, [msgDraft, firstMsgDraft, showCreate, resizeComposer]);
 
-  const canCreate = !creatingBusy && !!hostName && !!nameDraft.trim() && pickedMembers.length >= 2 && pickedMembers.length <= 6;
+  const autoRoomName = useMemo(() => {
+    if (pickedMembers.length === 0) return "";
+    return pickedMembers.map((m) => memberNameMap.get(m) || m).join(", ");
+  }, [pickedMembers, memberNameMap]);
 
-  const create = async () => {
-    if (creatingBusy || !hostName || !nameDraft.trim()) return;
+  const canCreate = !creatingBusy && !!hostName && pickedMembers.length >= 2 && pickedMembers.length <= 6;
+
+  const create = async (firstMessage?: string) => {
+    if (creatingBusy || !hostName) return;
     if (pickedMembers.length < 2 || pickedMembers.length > 6) {
       setErr(t("rooms.needMembers"));
       return;
     }
+    const finalName = nameDraft.trim() || autoRoomName;
+    if (!finalName) return;
+    const body = firstMessage?.trim() || "";
     setCreatingBusy(true);
     setErr(null);
     try {
-      const created = await getStore().actions.roomsCreate(hostName, nameDraft.trim(), pickedMembers);
-      setNameDraft("");
-      setPickedMembers([]);
+      const created = await getStore().actions.roomsCreate(hostName, finalName, pickedMembers);
+      if (body) {
+        pendingFirstMsgRef.current = { roomId: created.room_id, text: body };
+      }
       await getStore().actions.loadRooms(hostName, { quiet: true });
+      setNameDraft("");
+      setFirstMsgDraft("");
+      setPickedMembers([]);
       if (getStore().getState().ui.view === "rooms") {
-        s.openRooms(created.room_id, { create: false });
+        getStore().actions.openRooms(created.room_id, { create: false });
       }
     } catch (e) {
+      pendingFirstMsgRef.current = null;
       setErr(errorLine(e, hostLabel));
     } finally {
       setCreatingBusy(false);
@@ -576,107 +665,63 @@ export function RoomsPage() {
         {waitingColdLoad ? (
           <div className="rm-timeline-empty">{t("rooms.title")}…</div>
         ) : showCreate ? (
-          <div className="rm-create-wrap">
-            <div className="rm-create-card" data-testid="room-create-card">
-              <div className="rm-stage">
+          <div className="rm-chat" data-testid="room-create-card">
+            <div className="rm-new-wrap">
+              <div className="rm-new-stage">
                 <div className="rm-stage-avatars" aria-hidden="true">
-                  {pickedMembers.length === 0 ? (
-                    <>
-                      <span className="rm-stage-ghost" />
-                      <span className="rm-stage-ghost" />
-                    </>
-                  ) : (
-                    pickedMembers.map((m) => (
-                      <span key={m} className="rm-stage-av">
-                        <Avatar bot={m} size={34} />
-                      </span>
-                    ))
-                  )}
+                  {pickedMembers.map((m) => (
+                    <span key={m} className="rm-stage-av">
+                      <Avatar bot={m} size={40} />
+                    </span>
+                  ))}
                 </div>
-                <div className="rm-stage-copy">
-                  <div className="rm-create-title">{t("rooms.create")}</div>
-                  <div className="rm-create-sub">{t("rooms.needMembers")}</div>
-                </div>
-                <span className={`rm-stage-badge${pickedMembers.length >= 2 ? " ready" : ""}`}>
-                  {pickedMembers.length} / 6
-                </span>
-              </div>
 
-              <div className="rm-field-group">
                 <input
                   ref={nameInputRef}
                   type="text"
-                  className="rm-name-input"
+                  className="rm-title-in"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !composing(e) && canCreate) void create();
+                    if (e.key === "Enter" && !composing(e) && canCreate) void create(firstMsgDraft);
                   }}
-                  placeholder={t("rooms.namePh")}
+                  placeholder={autoRoomName || t("rooms.namePh")}
                   aria-label={t("rooms.namePh")}
                   data-testid="room-name-input"
                 />
-                <div className="rm-presets" role="group" aria-label={t("rooms.namePh")}>
-                  {ROOM_PRESET_KEYS.map((preset) => {
-                    const label = t(preset.key);
+
+                <div className="rm-member-row" role="group" aria-label={t("rooms.needMembers")}>
+                  {shownPickerBots.map((b) => {
+                    const picked = pickedMembers.includes(b.name);
+                    const disabledPick = !picked && atMaxMembers;
                     return (
                       <button
-                        key={preset.id}
+                        key={b.name}
                         type="button"
-                        className={`rm-preset${nameDraft === label ? " on" : ""}`}
-                        onClick={() => setNameDraft(label)}
-                        data-testid={`room-preset-${preset.id}`}
+                        className={`rm-bot-pill${picked ? " on" : ""}`}
+                        aria-pressed={picked}
+                        disabled={disabledPick}
+                        onClick={() => toggleMember(b.name)}
+                        data-testid={`room-member-${b.name}`}
                       >
-                        {label}
+                        <Avatar bot={b.name} size={18} />
+                        <span className="rm-bot-pill-name">{b.display_name}</span>
                       </button>
                     );
                   })}
-                </div>
-              </div>
-
-              <div className="rm-bot-grid" role="group" aria-label={t("rooms.needMembers")}>
-                {shownPickerBots.map((b) => {
-                  const picked = pickedMembers.includes(b.name);
-                  const disabledPick = !picked && atMaxMembers;
-                  return (
+                  {extraBotsCount > 0 && (
                     <button
-                      key={b.name}
                       type="button"
-                      className={`rm-bot-pill${picked ? " on" : ""}`}
-                      aria-pressed={picked}
-                      disabled={disabledPick}
-                      onClick={() => toggleMember(b.name)}
-                      data-testid={`room-member-${b.name}`}
+                      className="rm-bot-more"
+                      onClick={() => setShowAllBots((v) => !v)}
+                      data-testid="room-members-more"
                     >
-                      <Avatar bot={b.name} size={20} />
-                      <span className="rm-bot-pill-name">{b.display_name}</span>
-                      {picked ? (
-                        <span className="rm-check" aria-hidden="true">✓</span>
-                      ) : (
-                        <span className={`rm-dot${b.status === "online" ? " live" : ""}`} aria-hidden="true" />
-                      )}
+                      {showAllBots ? "−" : `+${extraBotsCount}`}
                     </button>
-                  );
-                })}
-                {extraBotsCount > 0 && (
-                  <button
-                    type="button"
-                    className="rm-bot-more"
-                    onClick={() => setShowAllBots((v) => !v)}
-                    data-testid="room-members-more"
-                  >
-                    {showAllBots ? "−" : `+${extraBotsCount}`}
-                  </button>
-                )}
-              </div>
+                  )}
+                </div>
 
-              <div className="rm-create-foot">
-                <span className="rm-count">
-                  {pickedMembers.length >= 2
-                    ? pickedMembers.map((m) => memberNameMap.get(m) || m).join(" · ")
-                    : t("rooms.needMembers")}
-                </span>
-                <div className="rm-head-actions">
+                <div className="rm-new-actions">
                   {selectedRoom && (
                     <button
                       type="button"
@@ -690,12 +735,42 @@ export function RoomsPage() {
                     type="button"
                     className="pg-btn pri rm-create-submit"
                     disabled={!canCreate}
-                    onClick={() => void create()}
+                    onClick={() => void create(firstMsgDraft)}
                     data-testid="room-create-btn"
                   >
                     {t("rooms.create")}
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div className="rm-composer">
+              <div className="rm-composer-in">
+                <textarea
+                  ref={composerRef}
+                  rows={1}
+                  className="rm-composer-input"
+                  value={firstMsgDraft}
+                  onChange={(e) => setFirstMsgDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
+                      e.preventDefault();
+                      if (canCreate && firstMsgDraft.trim()) void create(firstMsgDraft);
+                    }
+                  }}
+                  placeholder={t("rooms.sendPh")}
+                  aria-label={t("rooms.sendPh")}
+                  data-testid="room-msg-input"
+                />
+                <button
+                  type="button"
+                  className="rm-send-btn"
+                  disabled={!canCreate || !firstMsgDraft.trim()}
+                  onClick={() => void create(firstMsgDraft)}
+                  data-testid="room-send-btn"
+                >
+                  {t("rooms.send")}
+                </button>
               </div>
             </div>
           </div>
