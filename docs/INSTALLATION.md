@@ -1431,9 +1431,11 @@ wake pipe on real Windows pipes.
   built, goes to the model even when its text starts with `!`, and ↑ takes
   a queued `!` line back on its own, never joined to a prompt.
 - Esc twice (within 0.8 s) on an empty composer between turns, or `/rewind`,
-  lists this session's prompts, newest first; the one you take comes back
-  into the composer, and the info line says that sending it replaces that
-  prompt and everything after it. Send it (edited or not) and Hermes drops
+  lists this session's prompts, newest first. Highlighting a prompt previews
+  its text and shows where sending it would cut the history. Enter puts the
+  prompt into the composer without sending or cutting anything. The info line
+  reminds you that sending it replaces that prompt and everything after it.
+  Send it (edited or not) and Hermes drops
   that prompt and what followed (`prompt.submit` with
   `truncate_before_row_id` and `confirm_truncate`), and the screen is redrawn
   from the cut with your prompt under it; Esc instead cancels and empties the

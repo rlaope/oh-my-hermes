@@ -28,6 +28,7 @@ from omh.tui.rewind_picker import CLOSE, PICK, RewindPicker, rewind_rows
 from omh.tui.slash import SlashInvocation
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.transcript import NOTICE_WARN, AssistantBlock, CommandBlock, NoticeBlock, UserBlock
+from omh.tui.width import line_width
 
 
 def recorded_result(segment: str) -> dict:
@@ -91,7 +92,75 @@ class PickerTests(unittest.TestCase):
     def test_the_slot_names_what_picking_does(self) -> None:
         rows = lines_text(RewindPicker(rewind_rows(HISTORY)).lines(100, DEFAULT_THEME, 6, 1792006300.0))
         self.assertEqual(rows[0].rstrip(), " Rewind to a prompt (2)")  # its keys are the info line's
-        self.assertTrue(rows[2].startswith("❯ #2 Reply with exactly the word: two"), rows)  # under the header's rule
+        self.assertTrue(any(row.startswith("❯ #2 Reply with exactly the word: two") for row in rows), rows)
+        self.assertIn(" On send: replace #2 and later", rows)
+
+    def test_preview_follows_the_highlight_and_filter_but_not_the_fuzzy_result_position(self) -> None:
+        picker = RewindPicker(rewind_rows({"messages": [
+            {"role": "user", "row_id": 5, "text": "Repeated title\nfirst detail"},
+            {"role": "assistant", "text": "assistant reply outside the preview"},
+            {"role": "user", "row_id": 40, "text": "Repeated title\nsecond detail"},
+        ]}))
+        newest = lines_text(picker.lines(80, DEFAULT_THEME, 10, 0))
+        self.assertIn(" On send: replace #2 and later", newest)
+        self.assertIn("  second detail", newest)
+        picker.handle_key(Key(DOWN))
+        older = lines_text(picker.lines(80, DEFAULT_THEME, 10, 0))
+        self.assertIn(" On send: replace #1 and later", older)
+        self.assertIn("  first detail", older)
+        self.assertNotIn("assistant reply outside the preview", "\n".join(older))
+        for char in "second":
+            picker.handle_key(Key(CHAR, char))
+        filtered = lines_text(picker.lines(80, DEFAULT_THEME, 10, 0))
+        self.assertIn(" On send: replace #2 and later", filtered)
+        self.assertEqual(picker.handle_key(Key(ENTER)).row.row_id, 40)
+
+    def test_preview_respects_the_row_budget_and_keeps_the_filter_caret_on_its_row(self) -> None:
+        text = "title\n\x1b[31m中文 👩‍💻 detail\x1b[0m\n" + "long " * 1000
+        picker = RewindPicker(rewind_rows({"messages": [{"role": "user", "row_id": 3, "text": text}]}), query="title")
+        for width, budget in ((120, 12), (80, 10), (60, 8), (40, 6), (20, 4), (12, 2), (1, 1), (40, 0)):
+            with self.subTest(width=width, budget=budget):
+                lines = picker.lines(width, DEFAULT_THEME, budget, 0)
+                self.assertLessEqual(len(lines), budget)
+                self.assertTrue(all(line_width(line) <= width for line in lines))
+                if budget >= 2:
+                    self.assertEqual(picker.caret, (len(lines) - 1, 7))
+                    self.assertTrue(line_text(lines[-1]).endswith("title"))
+                else:
+                    self.assertIsNone(picker.caret)
+        full = "\n".join(lines_text(picker.lines(40, DEFAULT_THEME, 12, 0)))
+        self.assertIn("中文 👩‍💻 detail", full)
+        self.assertIn("…", full)
+        self.assertNotIn("[31m", full)
+        self.assertEqual(picker.handle_key(Key(ENTER)).row.text, text)
+
+    def test_no_match_never_previews_the_previously_highlighted_prompt(self) -> None:
+        picker = RewindPicker(rewind_rows(HISTORY))
+        picker.handle_key(Key(CHAR, "Ω"))
+        rows = lines_text(picker.lines(80, DEFAULT_THEME, 8, 0))
+        self.assertIn(" no prompt matches the filter", rows)
+        self.assertFalse(any("On send:" in row for row in rows))
+        self.assertIsNone(picker.handle_key(Key(ENTER)))
+
+    def test_preview_and_enter_never_send_or_cut_the_session(self) -> None:
+        app, client = make_app()
+        app._rewind("")
+        answer(app, client, HISTORY)
+        before = list(client.calls)
+        app._on_input(Key(DOWN))
+        self.assertIn(" On send: replace #1 and later", lines_text(app._slot_lines(80, 24)))
+        self.assertIsNone(app.rewind)
+        esc(app)
+        self.assertIsNone(app.rewind)
+        self.assertEqual(app.composer.text, "")
+        self.assertEqual(client.calls, before)
+        app._rewind("")
+        answer(app, client, HISTORY)
+        before = list(client.calls)
+        app._on_input(Key(ENTER))
+        self.assertEqual(app.composer.text, SECOND_PROMPT)
+        self.assertEqual(app.rewind.row_id, 7)
+        self.assertEqual(client.calls, before)
 
 
 class DoubleEscapeTests(unittest.TestCase):
@@ -807,6 +876,145 @@ class RewindCommandTests(unittest.TestCase):
         answer(app, client, {"type": "send", "message": "a prompt usage sent"})
         self.assertEqual(client.calls[-1][1].get("truncate_before_row_id"), 7)
         self.assertIsNone(app.rewind)
+
+
+class RewindPtyTests(unittest.TestCase):
+    """Real PTY + VTScreen verification of `/rewind` inline preview across terminal sizes."""
+
+    def _run_preview_case(self, rows: int, cols: int) -> None:
+        import codecs
+        import importlib.util
+        import os
+        from pathlib import Path
+        import select
+        import signal
+        import subprocess
+        import sys
+        import time
+
+        if importlib.util.find_spec("termios") is None:
+            self.skipTest("the OMH TUI needs termios")
+        import pty
+        import termios
+        from _delegation_state import PARENT, homes
+        from _tui_gateway_replay import Scenario, client_frames, materialize, recorded_answer, replay_env, spans
+        from _vt_screen import VTScreen
+
+        repo = Path(__file__).resolve().parents[1]
+        now = time.time()
+        history = {
+            "count": 4,
+            "messages": [
+                {"role": "user", "row_id": 1, "text": "first prompt\nsecond line from prompt one", "timestamp": now - 120},
+                {"role": "assistant", "row_id": 2, "text": "first reply", "timestamp": now - 110},
+                {"role": "user", "row_id": 7, "text": "latest prompt\nwith preview context", "timestamp": now - 30},
+                {"role": "assistant", "row_id": 8, "text": "latest reply", "timestamp": now - 20},
+            ],
+        }
+        with homes() as home:
+            root = home.omh.parent
+            materialize(root, Scenario("session", spans("session", "startup"), answers=(
+                ("config.get", {"result": {"config": {}}}),
+                ("config.get", {"result": {"mtime": 100.0}}),
+                ("commands.catalog", recorded_answer("session", "commands_catalog")),
+                ("session.list", recorded_answer("session", "session_list")),
+                ("model.options", recorded_answer("parity", "model_options")),
+                ("session.create", {"result": {
+                    "session_id": "live-rewind-pty", "stored_session_id": PARENT, "message_count": 4, "messages": [],
+                    "info": {"model": "m", "tools": {}, "skills": {}, "cwd": str(root), "lazy": False},
+                }}),
+                ("session.history", {"result": history}),
+            )))
+            env = replay_env(root)
+            env.update(HOME=str(root), HERMES_HOME=str(home.hermes), OMH_HOME=str(home.omh), HERMES_CWD=str(root),
+                       TERM="xterm-256color", TERM_PROGRAM="Apple_Terminal",
+                       PYTHONPATH=os.pathsep.join((str(repo), str(repo / "tests"))), PYTHONDONTWRITEBYTECODE="1",
+                       OMH_TUI_UPDATE_CHECK="0", OMH_NO_TUI="0", OMH_TUI_KEYBOARD="legacy")
+            master, slave = pty.openpty()
+            termios.tcsetwinsize(slave, (rows, cols))
+            screen = VTScreen(rows=rows, cols=cols)
+            decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            child_process = None
+
+            def text() -> str:
+                return "\n".join(screen.lines())
+
+            def pump(seconds: float = 0.12) -> None:
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    if select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+                        try:
+                            chunk = os.read(master, 65536)
+                        except OSError:
+                            break
+                        if not chunk:
+                            break
+                        screen.feed(decoder.decode(chunk))
+
+            def wait_for(found, what: str, seconds: float = 20.0) -> None:
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    pump()
+                    if found():
+                        return
+                    if child_process is not None and child_process.poll() is not None:
+                        break
+                self.fail(f"never saw {what}\nSCREEN ({cols}x{rows}):\n{text()}")
+
+            def send(data: bytes) -> None:
+                os.write(master, data)
+                pump(0.25)
+
+            try:
+                child_process = subprocess.Popen(
+                    [sys.executable, "-B", "-c", "import os; from omh.tui.app import main; "
+                     "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
+                    cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                )
+                os.close(slave)
+                slave = None
+                wait_for(lambda: "❯" in text() or "›" in text() or "/help" in text(), "the TUI composer")
+
+                send(b"/rewind\r")
+                wait_for(lambda: "Rewind to a prompt (2)" in text(), "the rewind picker")
+                self.assertIn("On send: replace #2 and later", text())
+                self.assertIn("with preview context", text())
+
+                send(b"\x1b[B")  # Down -> #1
+                wait_for(lambda: "On send: replace #1 and later" in text(), "the #1 preview")
+                self.assertIn("second line from prompt one", text())
+
+                send(b"\r")  # Enter edits only; nothing sent or cut
+                wait_for(
+                    lambda: "Rewind to a prompt (2)" not in text()
+                    and ("replaces prompt #1" in text() or "replaces #1+" in text()),
+                    "armed rewind",
+                )
+                self.assertIn("first prompt", text())
+                self.assertIn("second line from prompt one", text())
+                methods = [frame.get("method") for frame in client_frames(root)]
+                self.assertNotIn("prompt.submit", methods)
+                send(b"\x1b")  # Esc cancels armed rewind
+                wait_for(lambda: "replaces prompt #1" not in text() and "replaces #1+" not in text(), "cancelled rewind")
+            finally:
+                if slave is not None:
+                    os.close(slave)
+                if child_process is not None and child_process.poll() is None:
+                    try:
+                        os.killpg(os.getpgid(child_process.pid), signal.SIGTERM)
+                        child_process.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        try:
+                            os.killpg(os.getpgid(child_process.pid), signal.SIGKILL)
+                            child_process.wait(timeout=5)
+                        except OSError:
+                            pass
+                os.close(master)
+
+    def test_rewind_preview_in_real_pty_at_80x24_and_120x36(self) -> None:
+        for cols, rows in ((80, 24), (120, 36)):
+            with self.subTest(size=f"{cols}x{rows}"):
+                self._run_preview_case(rows=rows, cols=cols)
 
 
 class DocumentedRewindTests(unittest.TestCase):
