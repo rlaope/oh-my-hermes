@@ -93,6 +93,134 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         )
         self.assertFalse(ollama_cloud["active"])
 
+    def test_known_cloud_proxy_provider_id_matches_exact_normalized_names(self) -> None:
+        matches = local_runtime.is_known_cloud_proxy_provider_id
+        for name in ("cliproxyapi", "cli-proxy-api", "claude-proxy", "cliproxy", "cliproxyapi-direct"):
+            for provider in (name, f"  CuStOm: {name.upper()}  "):
+                with self.subTest(provider=provider):
+                    self.assertTrue(matches(provider))
+        for provider in (None, 8317, "", "  ", "custom:", "custom:  ", "cpa", "custom", "auto",
+                         "custom:custom:cliproxyapi", "custom: custom:cliproxyapi",
+                         "my-cliproxyapi", "cliproxyapi/v1", "my-cliproxyapi-test"):
+            with self.subTest(provider=provider):
+                self.assertFalse(matches(provider))
+
+    def test_known_cloud_proxy_providers_keep_cloud_posture_and_expose_omh_dag(self) -> None:
+        # Exact aliases, single custom: prefix, and case/whitespace variants stay cloud even on loopback.
+        for provider in (
+            "cliproxyapi",
+            "cli-proxy-api",
+            "claude-proxy",
+            "cliproxy",
+            "cliproxyapi-direct",
+            "custom:cliproxyapi",
+            "custom:cliproxyapi-direct",
+            "  CUSTOM:CLIProxyAPI  ",
+            "custom: claude-proxy",
+        ):
+            with self.subTest(proxy_provider=provider):
+                (self.home / "config.yaml").write_text(
+                    f"model:\n  provider: {json.dumps(provider)}\n  default: claude-opus-5-5\n"
+                    "  base_url: http://127.0.0.1:8317/v1\n",
+                    encoding="utf-8",
+                )
+                posture = local_runtime.read_local_runtime_posture(self.home)
+                self.assertFalse(posture["active"])
+                self.assertFalse(posture["detected_local"])
+                self.assertEqual(posture["reasons"], [])
+                self.assertEqual(posture["toolset_mode"], "full")
+                self.assertEqual(posture["concurrent_slots"], 4)
+                self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+                self.assertFalse(local_runtime.local_flush_deferred(self.home))
+
+        # Local-looking model names served through a known cloud proxy also stay cloud.
+        for model_name in ("gemma4:31b", "qwen4-35b-a3b-q4_k_m.gguf"):
+            with self.subTest(proxy_model=model_name):
+                posture = local_runtime.read_local_runtime_posture(
+                    self.home,
+                    provider="cliproxyapi",
+                    model=model_name,
+                    base_url="http://127.0.0.1:8317/v1",
+                )
+                self.assertFalse(posture["active"])
+                self.assertEqual(posture["reasons"], [])
+
+        # Ambiguous, generic, or double-prefixed provider ids preserve existing loopback local detection.
+        for provider in ("cpa", "custom:cpa", "custom", "auto", "custom:custom:cliproxyapi", "cliproxyapi-extra", ""):
+            with self.subTest(non_proxy_provider=provider):
+                provider_line = f"  provider: {provider}\n" if provider else ""
+                (self.home / "config.yaml").write_text(
+                    f"model:\n{provider_line}  default: claude-opus-5-5\n  base_url: http://127.0.0.1:8080/v1\n",
+                    encoding="utf-8",
+                )
+                posture = local_runtime.read_local_runtime_posture(self.home)
+                self.assertTrue(posture["active"])
+                self.assertEqual(posture["toolset_mode"], "lean")
+
+        # Turn-level provider switches work in both directions.
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  base_url: http://localhost:11434/v1\n  default: qwen4:35b-a3b\n",
+            encoding="utf-8",
+        )
+        switched_to_proxy = local_runtime.read_local_runtime_posture(
+            self.home,
+            provider="cliproxyapi",
+            model="claude-opus-5-5",
+            base_url="http://127.0.0.1:8317/v1",
+        )
+        self.assertFalse(switched_to_proxy["active"])
+
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: cliproxyapi\n  base_url: http://127.0.0.1:8317/v1\n  default: claude-opus-5-5\n",
+            encoding="utf-8",
+        )
+        switched_to_local = local_runtime.read_local_runtime_posture(
+            self.home,
+            provider="ollama",
+            model="qwen4:35b-a3b",
+            base_url="",
+        )
+        self.assertTrue(switched_to_local["active"])
+
+    def test_known_cloud_proxy_preserves_explicit_overrides_and_env_precedence(self) -> None:
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: cliproxyapi\n  default: claude-opus-5-5\n  base_url: http://127.0.0.1:8317/v1\n"
+            "plugins:\n  entries:\n    omh:\n      settings:\n        local_profile: on\n",
+            encoding="utf-8",
+        )
+        forced_on = local_runtime.read_local_runtime_posture(self.home)
+        self.assertTrue(forced_on["active"])
+        self.assertFalse(forced_on["detected_local"])
+        self.assertEqual(forced_on["toolset_mode"], "lean")
+        self.assertEqual(forced_on["concurrent_slots"], 1)
+        self.assertFalse(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
+        # Env beats YAML.
+        os.environ[local_runtime.LOCAL_PROFILE_ENV] = "off"
+        env_off = local_runtime.read_local_runtime_posture(self.home)
+        self.assertFalse(env_off["active"])
+        self.assertEqual(env_off["toolset_mode"], "full")
+        self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
+        # Explicit toolset override still applies on an inactive cloud-proxy profile.
+        os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "lean"
+        lean_override = local_runtime.read_local_runtime_posture(self.home)
+        self.assertFalse(lean_override["active"])
+        self.assertEqual(lean_override["toolset_mode"], "lean")
+        self.assertFalse(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
+        # Explicit local_toolset: full still applies on an active local engine.
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n",
+            encoding="utf-8",
+        )
+        os.environ.pop(local_runtime.LOCAL_PROFILE_ENV, None)
+        os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "full"
+        full_override = local_runtime.read_local_runtime_posture(self.home)
+        self.assertTrue(full_override["active"])
+        self.assertEqual(full_override["toolset_mode"], "full")
+        self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
     def test_dual_register_deduplicates_middleware_and_never_squats_context_engine_slot(self) -> None:
         manager = type("_Mgr", (), {"_middleware": {}, "_context_engine": None, "_system_prompt_sections": {}})()
 
@@ -182,6 +310,21 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             ]
             self.assertEqual(set(local_enabled), set(local_runtime.LOCAL_LEAN_CORE_TOOLS))
 
+            (self.home / "config.yaml").write_text(
+                "model:\n  provider: cliproxyapi\n  default: claude-opus-5-5\n  base_url: http://127.0.0.1:8317/v1\n",
+                encoding="utf-8",
+            )
+            proxy_enabled = [
+                name for name, fn in registered
+                if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
+            ]
+            self.assertEqual(len(proxy_enabled), 24)
+            self.assertIn("omh_dag", proxy_enabled)
+
+            (self.home / "config.yaml").write_text(
+                "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n",
+                encoding="utf-8",
+            )
             os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "full"
             override_enabled = [
                 name for name, fn in registered
@@ -635,6 +778,22 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             )
             checks_off = {c.name: c for c in run_doctor(paths, state_write=False)}
             self.assertEqual(checks_off["local_llm_posture"].severity, "ok")
+
+            # Known cloud proxy on loopback reports inactive/full with unchanged schema.
+            (hermes_home / "config.yaml").write_text(
+                "model:\n  provider: cliproxyapi\n  default: claude-opus-5-5\n"
+                "  base_url: http://127.0.0.1:8317/v1\n",
+                encoding="utf-8",
+            )
+            checks_proxy = {c.name: c for c in run_doctor(paths, state_write=False)}
+            proxy_check = checks_proxy["local_llm_posture"]
+            self.assertEqual(proxy_check.severity, "ok")
+            self.assertEqual(proxy_check.detail["schema_version"], "local_llm_posture/v1")
+            self.assertFalse(proxy_check.detail["active"])
+            self.assertFalse(proxy_check.detail["detected_local"])
+            self.assertEqual(proxy_check.detail["toolset_mode"], "full")
+            self.assertEqual(proxy_check.detail["concurrent_slots"], 4)
+            self.assertFalse(proxy_check.detail["memory_flush_deferred"])
 
     def test_model_chains_preset_cli_and_edge_cases(self) -> None:
         local_only = build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", fast_model="devstral:24b")

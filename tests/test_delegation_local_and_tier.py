@@ -13,13 +13,16 @@ options, read-only:
 """
 
 import contextlib
+import json
+import os
 import unittest
+from unittest import mock
 
 from _local_package import load_local_package
 
 load_local_package()
 
-from omh.plugin_bundle.omh import dag_run  # noqa: E402
+from omh.plugin_bundle.omh import dag_run, local_runtime  # noqa: E402
 from omh.plugin_bundle.omh.delegation_backend_mode import (  # noqa: E402
     FAST_TIER_CATEGORIES,
     category_local_options,
@@ -28,6 +31,7 @@ from omh.plugin_bundle.omh.delegation_backend_mode import (  # noqa: E402
     option_chain,
     read_backend_mode,
 )
+from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 
 LOCAL_CONFIG = """\
 delegation:
@@ -108,6 +112,27 @@ class LocalOptionTest(unittest.TestCase):
         # A provider Hermes serves locally, pointed at a cloud host, is not local.
         self.assertFalse(is_local_option(option(provider="lmstudio", base_url="https://api.example.com/v1")))
 
+    def test_known_cloud_proxy_providers_on_loopback_are_not_local(self):
+        for provider in (
+            "cliproxyapi",
+            "cli-proxy-api",
+            "claude-proxy",
+            "cliproxy",
+            "cliproxyapi-direct",
+            "custom:cliproxyapi",
+            "custom:cliproxyapi-direct",
+            "  CUSTOM:CLIProxyAPI  ",
+            "custom: claude-proxy",
+        ):
+            with self.subTest(proxy_provider=provider):
+                self.assertFalse(is_local_option(option(provider=provider, base_url="http://127.0.0.1:8317/v1")))
+                with mock.patch.dict(os.environ, {local_runtime.LOCAL_PROFILE_ENV: "on"}):
+                    self.assertFalse(is_local_option(option(provider=provider, base_url="http://localhost:8317/v1")))
+
+        for provider in ("cpa", "custom:cpa", "custom", "auto", "custom:custom:cliproxyapi", "cliproxyapi-extra", ""):
+            with self.subTest(non_proxy_provider=provider):
+                self.assertTrue(is_local_option(option(provider=provider, base_url="http://127.0.0.1:8080/v1")))
+
 
 class CategoryLocalOptionsTest(unittest.TestCase):
     def mode(self, text: str) -> dict:
@@ -134,6 +159,31 @@ class CategoryLocalOptionsTest(unittest.TestCase):
         self.assertEqual(category_local_options(self.mode(CLOUD_ONLY_CONFIG), chains), {"quick": []})
         self.assertEqual(category_local_options({"backend": "default", "status": "read"}, chains), {})
         self.assertEqual(category_local_options({"backend": "model_map", "status": "unreadable"}, chains), {})
+
+    def test_mixed_map_excludes_known_cloud_proxy_from_local_options_only(self):
+        mixed = """\
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: proxy
+      options:
+        - name: proxy
+          provider: cliproxyapi
+          base_url: http://127.0.0.1:8317/v1
+          model: glm-5.3-flash
+          reasoning_effort: low
+        - name: lan
+          base_url: http://192.168.0.20:8000/v1
+          model: qwen-local
+        - name: studio
+          provider: lmstudio
+          model: gemma-local
+"""
+        chains = {"quick": (("glm-5.3-flash", "low"),)}
+        mode = self.mode(mixed)
+        self.assertEqual(category_local_options(mode, chains), {"quick": ["lan", "studio"]})
+        self.assertEqual(category_options(mode, chains)["quick"], ["proxy"])
 
 
 class SpeedTierTest(unittest.TestCase):
@@ -225,6 +275,67 @@ class LocalDagNodeTest(unittest.TestCase):
                 self.assertEqual(result["held_for_local_model"], ["secret"])
                 self.assertIn("never go to a cloud model", result["say"])
                 self.assertIn("base_url", result["say"])
+
+    def test_a_local_node_is_held_when_only_known_cloud_proxy_options_exist(self):
+        proxy_only = """\
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: proxy
+      options:
+        - name: proxy
+          provider: cliproxyapi
+          base_url: http://127.0.0.1:8317/v1
+          model: glm-5.3-flash
+          reasoning_effort: low
+"""
+        with mock.patch.dict(os.environ, {local_runtime.LOCAL_PROFILE_ENV: "on"}):
+            _home, _call, result = self.run_dag(proxy_only, self.nodes())
+        by_node = {node_id: row for row in result["calls"] for node_id in row["nodes"]}
+        self.assertEqual(list(by_node), ["api"])
+        self.assertEqual(by_node["api"]["tasks"][0]["option"], "proxy")
+        self.assertEqual(result["held_for_local_model"], ["secret"])
+
+    def test_mixed_map_keeps_local_node_and_identity_local_options_off_known_cloud_proxy(self):
+        mixed = """\
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: proxy
+      options:
+        - name: proxy
+          provider: custom:cliproxyapi-direct
+          base_url: http://localhost:8317/v1
+          model: glm-5.3-flash
+          reasoning_effort: low
+        - name: lan
+          base_url: http://192.168.0.20:8000/v1
+          model: qwen-local
+        - name: studio
+          provider: lmstudio
+          model: gemma-local
+"""
+        home, _call, result = self.run_dag(mixed, self.nodes())
+        by_node = {node_id: row for row in result["calls"] for node_id in row["nodes"]}
+        self.assertEqual(by_node["api"]["tasks"][0]["option"], "proxy")
+        self.assertEqual(by_node["secret"]["tasks"][0]["option"], "lan")
+        routing = home.omh / "routing"
+        routing.mkdir(parents=True, exist_ok=True)
+        (routing / "identities.json").write_text(json.dumps({
+            "schema_version": "omh_identity_profiles/v1",
+            "identities": {"qa": {"prompt": "Review the change.", "model_chain": [
+                {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
+                {"model_id": "qwen-local"},
+            ]}},
+        }), encoding="utf-8")
+        backend = dag_tool.delegation_backend(home.omh, home.hermes)
+        self.assertIsNotNone(backend)
+        for options in backend["local_options"].values():
+            self.assertNotIn("proxy", options)
+        self.assertEqual(backend["identity_options"]["custom:qa"], ["proxy", "lan"])
+        self.assertEqual(backend["identity_local_options"]["custom:qa"], ["lan"])
 
     def test_local_false_is_an_ordinary_node_with_the_digest_it_had(self):
         from test_dag_tool import node
