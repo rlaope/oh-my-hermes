@@ -228,6 +228,7 @@ from .modes import (
     NEXT_MODE,
     NO_SESSION_NOTICE,
     PENDING_MARK,
+    QUEUE_HELD_SETTING_NOTICE,
     ModesMixin,
     chip_column,
     configured_effort,
@@ -2706,6 +2707,8 @@ class App(ModesMixin, AgentViewMixin):
         self.yolo_reported: bool | None = None  # `session.info`'s yolo since the last yolo call went out
         self.yolo_confirmed_at: float | None = None  # when Hermes confirmed the TUI's on; None once one session.info was held
         self.effort_asked = ""  # the newest effort still waiting for Hermes' answer; the next Ctrl+T steps on from it
+        self._model_switch_seq = 0
+        self._effort_switch_seq = 0
         # What `commands.catalog` last said, bound to the live session: completion and `/help` read it.
         self.catalog: list[tuple[str, str]] = []
         self.catalog_skills: frozenset[str] = frozenset()  # which catalog names are skills (`catalog_skill_names`)
@@ -3663,11 +3666,13 @@ class App(ModesMixin, AgentViewMixin):
         self.model_deferred = None
         self.model_asked = ""
         self.model_confirm_id = ""
+        self._model_switch_seq += 1
         self.colon = None
         self.colon_menu_index = 0
         self._leave_tell()  # what to tell Hermes was for a turn of the session being left
         self.approvals_off = self.yolo_by_tui = self.hermes_approvals_said = False
         self.effort_asked = ""
+        self._effort_switch_seq += 1
         self.effort = self.effort_configured  # until this session says its own (Hermes' lazy info names none)
         self.effort_said = False
         self.effort_sent = self.effort_sent_for = ""
@@ -4792,14 +4797,18 @@ class App(ModesMixin, AgentViewMixin):
 
     # ── /gateway restart ──
 
-    def _gateway_command(self, arg: str) -> None:
+    def _gateway_command(
+        self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
+    ) -> None:
         """`/gateway restart`: ask, naming what the restart interrupts, then run Hermes' own restart and reattach.
         `/gateway` with anything else is Hermes' (its alias of `/platforms`), sent as typed.
 
         A named profile the shared gateway serves is asked which restart: Hermes' own for the profile, which only
         re-serves it inside the shared process, or the whole gateway (`-p default`), the one that loads new code."""
         if arg.strip().lower() != GATEWAY_RESTART_ARG:
-            self._route_slash(SlashInvocation("gateway", arg, None), 0)
+            self._route_slash(
+                SlashInvocation("gateway", arg, None, from_colon=from_colon, approved_draft=approved_draft), 0,
+            )
             return
         command = manual_command(self.launch_profile)
         if self.gateway_restart is not None:
@@ -7213,7 +7222,9 @@ class App(ModesMixin, AgentViewMixin):
         else:
             self.transcript.add_notice(TODOS_NONE_NOTICE)
 
-    def _model(self, arg: str) -> None:
+    def _model(
+        self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
+    ) -> None:
         """`/model <name> [--provider <slug>]` switches this session as Hermes' own TUI does (`config.set model`).
 
         Bare, or with `--refresh` alone, it opens a picker of what Hermes
@@ -7228,7 +7239,9 @@ class App(ModesMixin, AgentViewMixin):
         if value:
             self._switch_model(value)
         elif arg and not refresh:
-            self._route_slash(SlashInvocation("model", arg, None), 0)
+            self._route_slash(
+                SlashInvocation("model", arg, None, from_colon=from_colon, approved_draft=approved_draft), 0,
+            )
         elif not self.sid:
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
         else:
@@ -7254,6 +7267,9 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             return
         sid = self.sid
+        gen = self._session_generation
+        self._model_switch_seq += 1
+        seq = self._model_switch_seq
         params = model_switch_params(value, sid, confirmed)
         echo = self.transcript.command
         target_model = (contract.model_switch_parts(value) or (value, ""))[0]
@@ -7264,47 +7280,56 @@ class App(ModesMixin, AgentViewMixin):
 
         def refused(error: dict[str, Any]) -> bool:
             settled()
-            if sid != self.sid:
+            if sid != self.sid or gen != self._session_generation or seq != self._model_switch_seq:
                 return True
-            if self.model_asked == target_model:
-                self.model_asked = ""
+            self.model_asked = ""
+            if self.queued:
+                self.queue_held = True
+                self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
             if self.shared_gateway and refusal_reason(error) == "unknown_execution":
                 self.transcript.add_notice("A lost turn is blocking the model switch. Run /queue first.", NOTICE_WARN)
-                if not self._pending_setting_block():
-                    self._drain_unless_busy()
                 return True
-            if not self._pending_setting_block():
-                self._drain_unless_busy()
             return False
 
         def unanswered(seconds: float) -> None:
             settled()
-            if sid == self.sid and self.model_asked == target_model:
+            is_current = sid == self.sid and gen == self._session_generation and seq == self._model_switch_seq
+            if is_current:
                 self.model_asked = ""
             with self._for_command(echo):
                 self.transcript.add_notice(CALL_EXPIRED_NOTICE.format(method="config.set", seconds=seconds), NOTICE_WARN)
-            if sid == self.sid and not self._pending_setting_block():
-                self._drain_unless_busy()
+            if is_current and self.queued:
+                self.queue_held = True
+                self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
 
         # An info said before this switch went out names the route being left, not the one Hermes confirms for it.
         since = self.info_routes_dropped + len(self.info_routes)
         self.model_asked = target_model
-        sent = self._request(
-            "config.set", params,
-            lambda result: (settled(), self._on_model_switched(sid, value, confirmed, result, since)),
-            refused, unanswered,
-        )
+
+        def on_result(result: dict[str, Any]) -> None:
+            settled()
+            self._on_model_switched(sid, value, confirmed, result, since, gen=gen, seq=seq)
+
+        sent = self._request("config.set", params, on_result, refused, unanswered)
         if sent is None:
-            if self.model_asked == target_model:
+            if seq == self._model_switch_seq and self.model_asked == target_model:
                 self.model_asked = ""
         elif echo is not None and not echo.done:
             self.transcript.add_notice(line)  # under the echo until the answer takes its place
 
-    def _on_model_switched(self, sid: str, value: str, confirmed: bool, result: dict[str, Any], since: int = -1) -> None:
+    def _on_model_switched(
+        self, sid: str, value: str, confirmed: bool, result: dict[str, Any], since: int = -1,
+        *, gen: int | None = None, seq: int | None = None,
+    ) -> None:
         """A `config.set model` answer: switched (for this session, or as Hermes' default too), switched at the next
         turn, or not until the person confirms."""
-        if sid == self.sid:
-            self.model_asked = ""
+        if (
+            sid != self.sid
+            or (gen is not None and gen != self._session_generation)
+            or (seq is not None and seq != self._model_switch_seq)
+        ):
+            return  # the person left that session, or a newer switch superseded this one
+        self.model_asked = ""
         if result.get("confirm_required"):
             if confirmed:  # a turn or another switch landed between the ask and the yes
                 self.transcript.add_notice(MODEL_CONFIRM_STALE_NOTICE, NOTICE_WARN)
@@ -7369,16 +7394,28 @@ class App(ModesMixin, AgentViewMixin):
         message = as_text(result.get("confirm_message")).strip() or "Hermes guards this model."
         keep_choice, switch_choice = MODEL_KEEP_CHOICE.format(current=current), MODEL_SWITCH_CHOICE.format(model=model)
         req_id: list[str] = []
+        expected_sid = self.sid
+        expected_gen = self._session_generation
+        expected_seq = self._model_switch_seq
 
         def decided(choice: str) -> None:
             if req_id and self.model_confirm_id == req_id[0]:
                 self.model_confirm_id = ""
+            if (
+                self.sid != expected_sid
+                or self._session_generation != expected_gen
+                or self._model_switch_seq != expected_seq
+            ):
+                return
             if choice == switch_choice:
                 switch()
+                if not self._pending_setting_block():
+                    self._drain_unless_busy()
             else:
                 keep()
-            if not self._pending_setting_block():
-                self._drain_unless_busy()
+                if self.queued and self.queue_command_calls is None:
+                    self.queue_held = True
+                    self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
 
         question = MODEL_CONFIRM_QUESTION.format(intro=intro, message=message, model=model)
         created = self._ask_locally(question, (keep_choice, switch_choice), decided)
@@ -8046,25 +8083,34 @@ class App(ModesMixin, AgentViewMixin):
                 picker.notice = ""
                 self.dirty = True
 
-    def _reasoning_command(self, arg: str) -> None:
+    def _reasoning_command(
+        self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
+    ) -> None:
         """`/reasoning <level>` sets this session's effort as `/effort <level>` does: `slash.exec` would run it in a
         worker apart from the live agent, which keeps its effort. Anything else (alone, `show`, `--global`, `reset`)
         is Hermes' `/reasoning` as typed."""
         if arg.strip().lower() in contract.REASONING_LEVELS:
             self._effort_command(arg)
         else:
-            self._route_slash(SlashInvocation("reasoning", arg, None), 0)
+            self._route_slash(
+                SlashInvocation("reasoning", arg, None, from_colon=from_colon, approved_draft=approved_draft), 0,
+            )
 
-    def _export(self, arg: str) -> None:
+    def _export(
+        self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
+    ) -> None:
         """Hermes' /export, once the person has been told it is a profile archive and not the transcript."""
         if not self.export_said:
             self.export_said = True
             self.transcript.add_notice(EXPORT_NOTE)
             return
-        self._route_slash(SlashInvocation("export", arg, None), 0)
+        self._route_slash(
+            SlashInvocation("export", arg, None, from_colon=from_colon, approved_draft=approved_draft), 0,
+        )
 
     def _send_rewind(
-        self, text: str, shown: str = "", typed: str = "", notice: str = "", images: Sequence[Attachment] = ()
+        self, text: str, shown: str = "", typed: str = "", notice: str = "", images: Sequence[Attachment] = (),
+        *, from_colon: bool = False,
     ) -> None:
         """Send `text` in place of the picked prompt: Hermes drops it and what came after, and the screen restarts there.
 
@@ -8088,7 +8134,8 @@ class App(ModesMixin, AgentViewMixin):
             return
         if reason := self._pending_setting_block():
             self.rewind = rewind
-            self._give_back(typed or text, images)
+            if not from_colon:
+                self._give_back(typed or text, images)
             self.transcript.add_notice(reason, NOTICE_WARN)
             return
         if self._busy():  # a turn started meanwhile: the row it names may be gone by its end
@@ -8543,7 +8590,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _send_prompt(
         self, text: str, shown: str = "", typed: str = "", chips: tuple[tuple[str, str], ...] = (), notice: str = "",
-        images: Sequence[Attachment] = (),
+        images: Sequence[Attachment] = (), *, from_colon: bool = False,
     ) -> None:
         """Send `text`, or queue it behind the running turn; `typed` is what Up puts back in the composer.
 
@@ -8558,6 +8605,11 @@ class App(ModesMixin, AgentViewMixin):
         if not self.sid:
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             self._keep_images(images, "A prompt with no session")
+            return
+        if reason := self._pending_setting_block():
+            if not from_colon:
+                self._give_back(typed or text, images)
+            self.transcript.add_notice(reason, NOTICE_WARN)
             return
         if self._queue_waits() or self._compression_left() is not None:
             # A prompt sent while a `/compress` is out waits in the queue, never steering (no turn runs to steer), and
@@ -9003,9 +9055,17 @@ class App(ModesMixin, AgentViewMixin):
             return
         draft = self._draft()
         if not draft.text:
-            self._take_back_queue(draft)
-            notice = QUEUE_BACK_NOTICE if draft is self.composer else QUEUE_BACK_HIDDEN_NOTICE
-            self.transcript.add_notice(notice.format(why=why))
+            if self.queued[0].command is not None and self.queued[0].command.from_colon:
+                dropped = self.queued.popleft()
+                self.command_cut_in = False
+                if not self.queued:
+                    self.queue_held = False
+                assert dropped.command is not None
+                self.transcript.add_notice(f"{why} — cancelled queued :{dropped.command.text}.")
+            else:
+                self._take_back_queue(draft)
+                notice = QUEUE_BACK_NOTICE if draft is self.composer else QUEUE_BACK_HIDDEN_NOTICE
+                self.transcript.add_notice(notice.format(why=why))
         if self.queued:
             self.queue_held = True
             self.transcript.add_notice(QUEUE_HELD_NOTICE.format(why=why))
@@ -9332,6 +9392,11 @@ class App(ModesMixin, AgentViewMixin):
         while self.queued and not taken[0].alone and not self.queued[0].alone:
             taken.append(self.queued.popleft())
         first = taken[0]
+        if first.command is not None and first.command.from_colon:
+            if not self.queued:
+                self.queue_held = False
+            self.transcript.add_notice(f"Cancelled queued :{first.command.text}.")
+            return
         if first.alone and first.command is not None and first.chips:  # a typed command: its chips again, as typed
             composer.restore(first.shown, first.chips, _tokens(first.images))
         elif not first.shell and not first.typed and first.shown and first.text.startswith(SHELL_PREFIX):
@@ -9498,13 +9563,20 @@ class App(ModesMixin, AgentViewMixin):
         self.transcript.withdraw_steer(cut.block)
         self._submit(cut.line.text, cut.line.shown, cut.line.chips, images=cut.line.images)
 
-    def _steer_command(self, arg: str) -> None:
+    def _steer_command(self, arg: str, *, from_colon: bool = False) -> None:
         """`/steer <text>`: what Ctrl+Enter does, on any terminal. Idle, the text goes as a prompt: in place of the
         picked one when a rewind is picked, as Enter sends it."""
         if not arg:
             self.transcript.add_aside(NoticeBlock(STEER_USAGE, NOTICE_WARN))  # no echo: it must not close what runs
         elif self._busy():
+            if reason := self._pending_setting_block():
+                if not from_colon:
+                    self._give_back(arg)
+                self.transcript.add_notice(reason, NOTICE_WARN)
+                return
             self._steer(arg, method="session.steer")  # Hermes' /steer: after the next tool call, never interrupting
+        elif from_colon:
+            self._send_prompt(arg, from_colon=True)
         elif self.rewind is not None:
             self._send_rewind(arg)
         else:
@@ -9817,6 +9889,25 @@ class App(ModesMixin, AgentViewMixin):
                     self._new_session(invocation.arg, from_colon=invocation.from_colon)
                 elif command.name == "rewind":
                     self._rewind(invocation.arg, from_colon=invocation.from_colon)
+                elif command.name == "quit":
+                    self._quit(invocation.arg, from_colon=invocation.from_colon)
+                elif command.name == "steer":
+                    self._steer_command(invocation.arg, from_colon=invocation.from_colon)
+                elif command.name == "model":
+                    self._model(invocation.arg, from_colon=invocation.from_colon,
+                                approved_draft=invocation.approved_draft)
+                elif command.name == "reasoning":
+                    self._reasoning_command(invocation.arg, from_colon=invocation.from_colon,
+                                            approved_draft=invocation.approved_draft)
+                elif command.name == "export":
+                    self._export(invocation.arg, from_colon=invocation.from_colon,
+                                 approved_draft=invocation.approved_draft)
+                elif command.name == "gateway":
+                    self._gateway_command(invocation.arg, from_colon=invocation.from_colon,
+                                          approved_draft=invocation.approved_draft)
+                elif command.name == "topup":
+                    self._topup(invocation.arg, from_colon=invocation.from_colon,
+                                approved_draft=invocation.approved_draft)
                 else:
                     self._local_handlers()[command.name](invocation.arg)
             elif command is not None and command.route == HERMES:
@@ -9835,7 +9926,7 @@ class App(ModesMixin, AgentViewMixin):
                 and self._live_draft_nonempty()
             ):
                 questions = {
-                    "branch": ("Branch into a new session and discard the current draft?", "Branch session"),
+                    "branch": ("Leave the current session with an unsent draft and branch?", "Branch session"),
                     "undo": ("Undo the last turn and replace the current draft?", "Undo and replace"),
                     "retry": ("Retry the last turn? This mutates the session.", "Retry turn"),
                 }
@@ -9947,11 +10038,15 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_aside(NoticeBlock(SIDE_ANSWER_ELSEWHERE.format(session=origin, line=line) if origin
                                                   else line))
 
-    def _topup(self, arg: str) -> None:
+    def _topup(
+        self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
+    ) -> None:
         """Hermes' /topup: the balance and the portal link on a shared gateway, where it is a read. Hermes' stdio
         entry runs it in its CLI worker, whose top-up menus are interactive, so there it is Hermes' own terminal's."""
         if self.shared_gateway:
-            self._route_slash(SlashInvocation("topup", arg, None), 0)
+            self._route_slash(
+                SlashInvocation("topup", arg, None, from_colon=from_colon, approved_draft=approved_draft), 0,
+            )
         else:
             self.transcript.add_notice(hermes_notice(SlashCommand("topup", HERMES, "")))
 
@@ -10005,7 +10100,19 @@ class App(ModesMixin, AgentViewMixin):
             child = as_text(result.get(BRANCHED_SESSION))
             # /branch made a new session: the TUI goes there, as Ink does, unless the person left the one it ran in.
             if child and self.sid and not self._slash_left(invocation, sid, session_gen=session_gen):
-                self._switch_session(child, BRANCHED_NOTICE.format(parent=self.stored_id))
+                notice_text = BRANCHED_NOTICE.format(parent=self.stored_id)
+                if (
+                    invocation.from_colon
+                    and self._live_draft_nonempty()
+                    and invocation.approved_draft != (self.sid, self._session_generation, self._draft_version(self._draft()))
+                ):
+                    self._confirm_draft_effect(
+                        "Leave the current session with an unsent draft?",
+                        "Switch session",
+                        lambda _draft, _approved: self._switch_session(child, notice_text),
+                    )
+                else:
+                    self._switch_session(child, notice_text)
             return
         if stale:
             other = as_text(result.get("output")) or as_text(result.get("display"))
@@ -10055,15 +10162,18 @@ class App(ModesMixin, AgentViewMixin):
             with self._for_command(None):
                 shown = display or (echo.command if echo is not None else invocation.shown)
                 if rewinds:
-                    self._send_rewind(message, shown, typed=invocation.typed, notice=notice, images=invocation.images)
+                    self._send_rewind(message, shown, typed=invocation.typed, notice=notice, images=invocation.images,
+                                      from_colon=invocation.from_colon)
                 else:
-                    self._send_prompt(message, shown, typed=invocation.typed, notice=notice, images=invocation.images)
+                    self._send_prompt(message, shown, typed=invocation.typed, notice=notice, images=invocation.images,
+                                      from_colon=invocation.from_colon)
             return
         if notice:
             self.transcript.add_notice(notice)
         if sends:
             shown = display or invocation.shown
-            self._send_prompt(message, shown, typed=invocation.typed, images=invocation.images)
+            self._send_prompt(message, shown, typed=invocation.typed, images=invocation.images,
+                              from_colon=invocation.from_colon)
             return
         if kind in ("send", "skill"):
             self.transcript.add_notice(f"/{invocation.name}: empty message", NOTICE_WARN)
@@ -10231,8 +10341,15 @@ class App(ModesMixin, AgentViewMixin):
         full = word in ("full", "all", "ref", "reference")
         self._show_pager(KeysPager(self.size[0], self.theme, full=full, vim=vim))
 
-    def _quit(self, arg: str) -> None:
+    def _quit(self, arg: str, *, from_colon: bool = False) -> None:
         """Close the session first, so Hermes ends its runtime before the gateway reads end of input."""
+        if from_colon and self._live_draft_nonempty():
+            self._confirm_draft_effect(
+                "Leave the current session with an unsent draft?",
+                "Quit",
+                lambda _draft, _approved: self._quit(arg, from_colon=False),
+            )
+            return
         self.yolo_confirm_id = None
         self.local_questions.clear()
         if self.sid:
@@ -10247,7 +10364,7 @@ class App(ModesMixin, AgentViewMixin):
             return
         if from_colon and self._live_draft_nonempty():
             self._confirm_draft_effect(
-                "Start a new session and discard the current draft?",
+                "Leave the current session with an unsent draft and start a new one?",
                 "New session",
                 lambda _draft, _approved: self._new_session(arg, from_colon=False),
             )
@@ -10482,7 +10599,7 @@ class App(ModesMixin, AgentViewMixin):
         elif arg:
             if from_colon and arg != self.stored_id and self._live_draft_nonempty():
                 self._confirm_draft_effect(
-                    f"Leave this session and resume {arg}? The current draft will be lost.",
+                    f"Leave the current session with an unsent draft and resume {arg}?",
                     "Resume session",
                     lambda _draft, _approved: self._switch_session(arg, by_title=True),
                 )
@@ -10676,7 +10793,7 @@ class App(ModesMixin, AgentViewMixin):
             self._read_session(row)
         elif from_colon and row.id != self.stored_id and self._live_draft_nonempty():
             self._confirm_draft_effect(
-                f"Leave this session and resume {row.label or row.id}? The current draft will be lost.",
+                f"Leave the current session with an unsent draft and resume {row.label or row.id}?",
                 "Resume session",
                 lambda _draft, _approved: self._switch_session(row.id, label=row.label),
             )
