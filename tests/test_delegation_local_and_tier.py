@@ -226,13 +226,15 @@ class SpeedTierTest(unittest.TestCase):
 class LocalDagNodeTest(unittest.TestCase):
     """`omh_dag` never hands a local node to a model that is not local."""
 
-    def run_dag(self, config: str | None, nodes: list[dict]):
+    def run_dag(self, config: str | None, nodes: list[dict], *, env: dict[str, str] | None = None):
         from _delegation_state import homes
         from test_dag_tool import call, slots_table
 
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         home = stack.enter_context(homes())
+        if env:
+            stack.enter_context(mock.patch.dict(os.environ, env))
         slots_table(home)
         if config is not None:
             (home.hermes / "config.yaml").write_text(config, encoding="utf-8")
@@ -290,8 +292,11 @@ delegation:
           model: glm-5.3-flash
           reasoning_effort: low
 """
-        with mock.patch.dict(os.environ, {local_runtime.LOCAL_PROFILE_ENV: "on"}):
-            _home, _call, result = self.run_dag(proxy_only, self.nodes())
+        _home, _call, result = self.run_dag(
+            proxy_only,
+            self.nodes(),
+            env={local_runtime.LOCAL_PROFILE_ENV: "on"},
+        )
         by_node = {node_id: row for row in result["calls"] for node_id in row["nodes"]}
         self.assertEqual(list(by_node), ["api"])
         self.assertEqual(by_node["api"]["tasks"][0]["option"], "proxy")
