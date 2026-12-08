@@ -2754,7 +2754,7 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
   }
 }
 
-export function writeSavedHeldQueues(next: Record<string, SavedHeldItem[]>): void {
+export function saveHeldQueues(next: Record<string, SavedHeldItem[]>): void {
   if (typeof sessionStorage === "undefined") return;
   try {
     if (Object.keys(next).length) sessionStorage.setItem(HELD_QUEUE_KEY, JSON.stringify(next));
@@ -2766,7 +2766,7 @@ export function writeSavedHeldQueues(next: Record<string, SavedHeldItem[]>): voi
 
 export const sessionHeldQueueStorage = {
   read: readSavedHeldQueues,
-  write: writeSavedHeldQueues,
+  save: saveHeldQueues,
 };
 
 /** Remove saved held-queue texts from resume drafts when sessionStorage is restoring those items to the timeline
@@ -3270,7 +3270,7 @@ export interface StoreOptions {
   /** Same-window reload persistence for text-only held queue items (`getStore()` wires `sessionHeldQueueStorage`). */
   heldQueue?: {
     read(): Record<string, SavedHeldItem[]>;
-    write(next: Record<string, SavedHeldItem[]>): void;
+    save(next: Record<string, SavedHeldItem[]>): void;
   };
 }
 
@@ -3398,7 +3398,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const nextJson = Object.keys(out).length ? JSON.stringify(out) : "";
     if (nextJson === lastSavedHeldJson) return;
     lastSavedHeldJson = nextJson;
-    heldQueueStore.write(out);
+    heldQueueStore.save(out);
   };
   /** Re-enqueue saved held items for `key` right after its first `chat.opened` completes. */
   const restoreHeldQueue = (key: string) => {

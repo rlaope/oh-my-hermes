@@ -868,9 +868,9 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     const writes: Record<string, unknown>[] = [];
     const tracked = {
       read: sessionHeldQueueStorage.read,
-      write: (next: Record<string, { text: string }[]>) => {
+      save: (next: Record<string, { text: string }[]>) => {
         writes.push(Object.fromEntries(Object.entries(next).map(([k, v]) => [k, v.map((x) => x.text)])));
-        sessionHeldQueueStorage.write(next as Parameters<typeof sessionHeldQueueStorage.write>[0]);
+        sessionHeldQueueStorage.save(next as Parameters<typeof sessionHeldQueueStorage.save>[0]);
       },
     };
 
