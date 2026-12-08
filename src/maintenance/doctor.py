@@ -995,7 +995,7 @@ def _hermes_gateway_checks(paths: OmhPaths) -> list[Check]:
     would load now, and a draining gateway, which starts no new turns until
     it is done.
     """
-    from .hermes_gateway import GATEWAY_PID_FILENAME, gateway_notice_homes, gateway_notices
+    from .hermes_gateway import GATEWAY_PID_FILENAME, gateway_notice_homes, gateway_notices, local_proxy_auth_notice
 
     checks: list[Check] = []
     for index, (home, label, command) in enumerate(gateway_notice_homes(paths.hermes_home)):
@@ -1017,6 +1017,16 @@ def _hermes_gateway_checks(paths: OmhPaths) -> list[Check]:
                 if running else f"no running Hermes gateway recorded in {home}",
                 observed=running,
             ))
+    proxy_notice = local_proxy_auth_notice(paths.hermes_home)
+    if proxy_notice is not None:
+        checks.append(Check(
+            "local_proxy_auth",
+            True,
+            proxy_notice.text,
+            severity="warning",
+            next_action=proxy_notice.next_action,
+            detail={"findings": [proxy_notice.kind]},
+        ))
     return checks
 
 

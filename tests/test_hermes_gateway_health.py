@@ -639,5 +639,184 @@ class DoctorRowTests(unittest.TestCase):
         self.assertIn("`hermes --profile kami gateway restart`", checks[1].next_action)
 
 
+class LocalProxyAuthNoticeTests(unittest.TestCase):
+    def _write_cfg(self, home: Path, *, fallback: bool = False, base_url: str = "http://127.0.0.1:8317/v1") -> None:
+        home.mkdir(parents=True, exist_ok=True)
+        fb = (
+            "fallback_providers:\n  - provider: openai-codex\n    model: gpt-5.4\n"
+            if fallback
+            else "fallback_providers: []\n"
+        )
+        (home / "config.yaml").write_text(
+            "model:\n"
+            "  provider: claude-proxy\n"
+            "  default: claude-opus-5-5\n"
+            "providers:\n"
+            "  claude-proxy:\n"
+            f"    base_url: {base_url}\n"
+            + fb,
+            encoding="utf-8",
+        )
+
+    def _write_auth(self, auth_dir: Path, name: str, *, expired: str, disabled: bool = False) -> None:
+        auth_dir.mkdir(parents=True, exist_ok=True)
+        (auth_dir / name).write_text(
+            json.dumps({"type": "claude", "email": "user@example.com", "disabled": disabled, "expired": expired}),
+            encoding="utf-8",
+        )
+
+    def _iso(self, at: float) -> str:
+        return datetime.fromtimestamp(at, UTC).isoformat()
+
+    def test_warns_when_all_local_claude_proxy_tokens_are_expired(self) -> None:
+        from omh.maintenance.hermes_gateway import NOTICE_LOCAL_PROXY_AUTH_EXPIRED, local_proxy_auth_notice
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, auth_dir = root / "home", root / "auth"
+            self._write_cfg(home, fallback=False)
+            self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 3600))
+            self._write_auth(auth_dir, "claude-b.json", expired=self._iso(NOW - 120))
+            notice = local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW)
+        self.assertIsNotNone(notice)
+        assert notice is not None
+        self.assertEqual(notice.kind, NOTICE_LOCAL_PROXY_AUTH_EXPIRED)
+        self.assertIn("2/2", notice.text)
+        self.assertIn("no fallback provider is set", notice.text)
+        self.assertIn("cliproxyapi -claude-login", notice.text)
+
+    def test_notes_fallback_when_configured_and_warns_when_expiring_soon(self) -> None:
+        from omh.maintenance.hermes_gateway import (
+            NOTICE_LOCAL_PROXY_AUTH_EXPIRED,
+            NOTICE_LOCAL_PROXY_AUTH_EXPIRING,
+            local_proxy_auth_notice,
+        )
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, auth_dir = root / "home", root / "auth"
+            self._write_cfg(home, fallback=True)
+            self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60))
+            expired_notice = local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW)
+            self.assertIsNotNone(expired_notice)
+            assert expired_notice is not None
+            self.assertEqual(expired_notice.kind, NOTICE_LOCAL_PROXY_AUTH_EXPIRED)
+            self.assertIn("fallback provider", expired_notice.text)
+
+            self._write_auth(auth_dir, "claude-b.json", expired=self._iso(NOW + 1800))
+            soon_notice = local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW)
+            self.assertIsNotNone(soon_notice)
+            assert soon_notice is not None
+            self.assertEqual(soon_notice.kind, NOTICE_LOCAL_PROXY_AUTH_EXPIRING)
+            self.assertIn("~30m", soon_notice.text)
+
+            # Healthy token > 1h away clears the warning
+            self._write_auth(auth_dir, "claude-c.json", expired=self._iso(NOW + 7200))
+            self.assertIsNone(local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW))
+
+    def test_ignores_non_loopback_provider_and_disabled_or_symlink_auth_files(self) -> None:
+        from omh.maintenance.hermes_gateway import local_proxy_auth_notice
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, auth_dir = root / "home", root / "auth"
+            self._write_cfg(home, base_url="https://api.example.com/v1")
+            self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60))
+            self.assertIsNone(local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW))
+
+            self._write_cfg(home, base_url="http://127.0.0.1:8317/v1")
+            self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60), disabled=True)
+            self.assertIsNone(local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW))
+
+    def test_parses_inline_comments_quoted_keys_model_base_url_block_fallback_and_ipv6(self) -> None:
+        from omh.maintenance.hermes_gateway import NOTICE_LOCAL_PROXY_AUTH_EXPIRED, local_proxy_auth_notice
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            auth_dir = root / "auth"
+            self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60))
+
+            # Inline comments + quoted provider key + 4-space indent + IPv6 loopback + commented empty fallback
+            h1 = root / "h1"
+            h1.mkdir()
+            (h1 / "config.yaml").write_text(
+                'model:\n'
+                '    provider: "claude-proxy"  # local proxy\n'
+                '    default: claude-opus-5-5  # primary\n'
+                'providers:\n'
+                '    "claude-proxy":\n'
+                '        base_url: "http://[::1]:8317/v1"  # ipv6 loopback\n'
+                'fallback_providers: []  # none yet\n',
+                encoding="utf-8",
+            )
+            n1 = local_proxy_auth_notice(h1, auth_dir=auth_dir, now=NOW)
+            self.assertIsNotNone(n1)
+            assert n1 is not None
+            self.assertEqual(n1.kind, NOTICE_LOCAL_PROXY_AUTH_EXPIRED)
+            self.assertIn("no fallback provider is set", n1.text)
+
+            # model.base_url directly + legacy block-mapping fallback_model
+            h2 = root / "h2"
+            h2.mkdir()
+            (h2 / "config.yaml").write_text(
+                "model:\n"
+                "  provider: custom\n"
+                "  default: claude-sonnet-5-5\n"
+                "  base_url: http://127.0.0.1/v1\n"
+                "fallback_model:\n"
+                "  provider: openai-codex\n"
+                "  model: gpt-5.4\n",
+                encoding="utf-8",
+            )
+            n2 = local_proxy_auth_notice(h2, auth_dir=auth_dir, now=NOW)
+            self.assertIsNotNone(n2)
+            assert n2 is not None
+            self.assertIn("fallback provider", n2.text)
+
+            # Sequence-shaped custom_providers
+            h3 = root / "h3"
+            h3.mkdir()
+            (h3 / "config.yaml").write_text(
+                "model:\n"
+                "  provider: claude-proxy\n"
+                "  default: claude-opus-5-5\n"
+                "custom_providers:\n"
+                "  - name: claude-proxy\n"
+                "    base_url: http://localhost:8317/v1\n",
+                encoding="utf-8",
+            )
+            self.assertIsNotNone(local_proxy_auth_notice(h3, auth_dir=auth_dir, now=NOW))
+
+    def test_ignores_symlinked_auth_files_and_dirs_and_fails_open_past_file_cap(self) -> None:
+        from omh.maintenance.hermes_gateway import LOCAL_PROXY_AUTH_MAX_FILES, local_proxy_auth_notice
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            self._write_cfg(home)
+
+            # Symlinked auth file and symlinked auth dir are both ignored safely
+            real_dir = root / "real_auth"
+            self._write_auth(real_dir, "outside.json", expired=self._iso(NOW - 60))
+            sym_dir = root / "sym_auth_dir"
+            link_dir = root / "link_files"
+            link_dir.mkdir()
+            try:
+                os.symlink(real_dir, sym_dir)
+                os.symlink(real_dir / "outside.json", link_dir / "claude-linked.json")
+            except (OSError, NotImplementedError):
+                pass
+            else:
+                self.assertIsNone(local_proxy_auth_notice(home, auth_dir=sym_dir, now=NOW))
+                self.assertIsNone(local_proxy_auth_notice(home, auth_dir=link_dir, now=NOW))
+
+            # > LOCAL_PROXY_AUTH_MAX_FILES expired files + healthy token past cap: fail open (no false alarm)
+            many = root / "many"
+            for i in range(LOCAL_PROXY_AUTH_MAX_FILES):
+                self._write_auth(many, f"claude-{i:03d}.json", expired=self._iso(NOW - 60))
+            self._write_auth(many, "claude-zzz-healthy.json", expired=self._iso(NOW + 7200))
+            self.assertIsNone(local_proxy_auth_notice(home, auth_dir=many, now=NOW))
+
+
 if __name__ == "__main__":
     unittest.main()

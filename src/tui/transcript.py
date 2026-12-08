@@ -1783,6 +1783,25 @@ def block_rows(
 # ── the model ─────────────────────────────────────────────────────────────
 
 
+_RECOVERY_STATUS_RE = re.compile(
+    r"\b(?:retrying(?:\s+automatically)?|temporarily\s+unavailable|auto-recovery|"
+    r"reconnecting|auth_unavailable|no\s+auth\s+available|"
+    r"no\s+response\s+from\s+provider|no\s+output\s+from\s+provider|"
+    r"provider\s+unavailable|rate\s+limit(?:ed)?|overloaded)\b",
+    re.IGNORECASE,
+)
+
+
+def is_recovery_status(text: str) -> bool:
+    """Whether `text` is a provider retry, backoff, reconnect, or unavailability notice that must stay visible."""
+    if not text:
+        return False
+    stripped = text.lstrip()
+    if "OMH — recalled" in stripped or stripped.startswith(("◫ ", "🧠 OMH", "◈ OMH")):
+        return False
+    return bool(_RECOVERY_STATUS_RE.search(stripped))
+
+
 class Transcript:
     """Blocks in order, the turn's transient state, and how far the terminal has been handed lines."""
 
@@ -2432,10 +2451,15 @@ class Transcript:
         self._steered = False
         self.running = True
 
+    def _clear_recovery_status(self) -> None:
+        if self.status and is_recovery_status(self.status):
+            self.status = ""
+
     def _on_message_delta(self, payload: dict[str, Any]) -> None:
         text = as_text(payload.get("text"))
         if not text:
             return
+        self._clear_recovery_status()
         block = self._live(AssistantBlock)
         if block is None:
             block = AssistantBlock()
@@ -2528,6 +2552,7 @@ class Transcript:
         text = as_text(payload.get("text"))
         if not text:
             return
+        self._clear_recovery_status()
         block = self._live(ThinkingBlock)
         if block is None:
             block = ThinkingBlock(started_at=self._clock())
@@ -2559,6 +2584,7 @@ class Transcript:
             self._tool_group().tools.append(ToolRow(tool_id="", name=name))
 
     def _on_tool_start(self, payload: dict[str, Any]) -> None:
+        self._clear_recovery_status()
         tool_id = as_text(payload.get("tool_id"))
         name = _first_line(as_text(payload.get("name"))) or "tool"
         group = self._tool_group()
