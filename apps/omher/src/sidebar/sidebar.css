@@ -2484,7 +2484,7 @@ body.row-dragging .bot-w .bot-new {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 148px;
+  max-height: 224px;
   overflow-y: auto;
 }
 .side-room-row {

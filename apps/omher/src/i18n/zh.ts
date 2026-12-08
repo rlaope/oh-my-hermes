@@ -3475,9 +3475,5 @@ export const zh: Record<Key, string> = {
   "rooms.routingTo": "正在分配给 {names}…",
   "rooms.blockedWaiting": "等待确认（{count} 项）",
   "rooms.blockedIdle": "已暂停 — 需要处理",
-  "rooms.presetTriage": "发布排查",
-  "rooms.presetArch": "架构评审",
-  "rooms.presetAudit": "代码审计",
-  "rooms.presetIncident": "故障应急室",
   "goto.actOpenRooms": "打开多机器人讨论室",
 };
