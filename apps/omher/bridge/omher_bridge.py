@@ -12060,6 +12060,9 @@ class Bridge:
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
         self._split_lock = asyncio.Lock()  # one write of omher's split thread record at a time (`_record_split`)
         self._memory_lock = asyncio.Lock()
+        self._group_owner_lock = asyncio.Lock()
+        self._group_owner_closing = False
+        self._group_owner_clients: dict[str, tuple[Any, Any, asyncio.Task[None] | None]] = {}
         self.brief_runner = brief_runner
         self._brief_started = False
         self.home = Path(hermes_home) if hermes_home else default_hermes_home()
@@ -12201,6 +12204,17 @@ class Bridge:
         return self.port
 
     async def close(self) -> None:
+        async with self._group_owner_lock:
+            self._group_owner_closing = True
+            owner_entries = list(self._group_owner_clients.values())
+            self._group_owner_clients.clear()
+        for cm, _client, drain_task in owner_entries:
+            if drain_task is not None:
+                drain_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await drain_task
+            with contextlib.suppress(Exception):
+                await cm.__aexit__(None, None, None)
         if self.server is not None:
             self.server.close()
             for ws in list(self.clients):
@@ -15562,11 +15576,10 @@ class Bridge:
                 return "blocked"
             if val.get("working"):
                 return "working"
-            if val.get("running"):
-                return "running"
             return "idle"
         if isinstance(val, str) and val.strip():
-            return val.strip()
+            s = val.strip()
+            return "idle" if s == "running" else s
         return "idle"
 
     async def op_inbox_list(self, p) -> dict:
@@ -15602,10 +15615,24 @@ class Bridge:
         await self._call_optional_rpc(conn, "inbox.read", session_id=sid.strip(), read=bool(read))
         return {"ok": True}
 
+    @staticmethod
+    async def _drain_owner_events(client: Any) -> None:
+        """Discard unsolicited broadcast events on the persistent owner client so `client.events` never fills up."""
+        q = getattr(client, "events", None)
+        if q is None or not hasattr(q, "get"):
+            return
+        try:
+            while True:
+                await q.get()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+
     async def _call_group_rpc(self, conn: Conn, method: str, **kwargs) -> dict:
-        """Call a Hermes `groups.*` RPC using the host-scoped owner grant (`scope='host'`, matching native Desktop)
-        so hosted rooms may seat served sibling profiles; falls back to `_call_optional_rpc` in tests or older
-        Hermes gateways without `tui_gateway.owner_forward`."""
+        """Call a Hermes `groups.*` RPC using a cached host-scoped owner grant (`scope='host'`, matching native Desktop)
+        so hosted rooms may seat served sibling profiles without re-handshaking on every poll; falls back to
+        `_call_optional_rpc` in tests or older Hermes gateways without `tui_gateway.owner_forward`."""
         bot_info = getattr(conn, "bot", None)
         bot_path = bot_info.get("path") if isinstance(bot_info, dict) else None
         if bot_path is not None:
@@ -15614,33 +15641,71 @@ class Bridge:
             except ImportError:
                 connect_owner = discover_owner = None
             if connect_owner is not None and discover_owner is not None:
-                try:
-                    home = Path(bot_path)
-                    endpoint = await asyncio.to_thread(discover_owner, home)
-                    async with connect_owner(home, endpoint, scope="host") as client:
-                        res = await client.rpc(method, **kwargs)
-                    return res if isinstance(res, dict) else {}
-                except BridgeError:
-                    raise
-                except Exception as e:
-                    if _named(e, "GatewayRPCError"):
-                        if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
-                            raise BridgeError("unsupported", f"this Hermes gateway does not support {method}") from None
-                        detail = (getattr(e, "data", None) or {}).get("detail") if isinstance(getattr(e, "data", None), dict) else None
-                        raise BridgeError(str(e) or "rpc_error", str(detail or e)) from None
-                    raise BridgeError("gateway_error", _clip(str(e), 300)) from None
+                home = Path(bot_path)
+                cache_key = str(home)
+                last_err: Exception | None = None
+                for attempt in range(2):
+                    used_client: Any = None
+                    try:
+                        async with self._group_owner_lock:
+                            if self._group_owner_closing:
+                                raise BridgeError("gateway_error", "bridge is closing")
+                            cached = self._group_owner_clients.get(cache_key)
+                            if cached is None:
+                                endpoint = await asyncio.to_thread(discover_owner, home)
+                                cm = connect_owner(home, endpoint, scope="host")
+                                client = await cm.__aenter__()
+                                drain_task = (
+                                    asyncio.create_task(self._drain_owner_events(client))
+                                    if getattr(client, "events", None) is not None
+                                    else None
+                                )
+                                self._group_owner_clients[cache_key] = (cm, client, drain_task)
+                            else:
+                                cm, client, _drain = cached
+                            used_client = client
+                        res = await used_client.rpc(method, **kwargs)
+                        return res if isinstance(res, dict) else {}
+                    except BridgeError:
+                        raise
+                    except Exception as e:
+                        if _named(e, "GatewayRPCError"):
+                            if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
+                                raise BridgeError("unsupported", f"this Hermes gateway does not support {method}") from None
+                            detail = (getattr(e, "data", None) or {}).get("detail") if isinstance(getattr(e, "data", None), dict) else None
+                            raise BridgeError(str(e) or "rpc_error", str(detail or e)) from None
+                        # Evict only the exact stale client instance that failed (never a newer concurrent reconnect).
+                        stale: tuple[Any, Any, asyncio.Task[None] | None] | None = None
+                        async with self._group_owner_lock:
+                            cur = self._group_owner_clients.get(cache_key)
+                            if cur is not None and cur[1] is used_client:
+                                stale = self._group_owner_clients.pop(cache_key, None)
+                        if stale is not None:
+                            cm_old, _cli_old, drain_old = stale
+                            if drain_old is not None:
+                                drain_old.cancel()
+                                with contextlib.suppress(BaseException):
+                                    await drain_old
+                            with contextlib.suppress(Exception):
+                                await cm_old.__aexit__(None, None, None)
+                        last_err = e
+                        if attempt == 1:
+                            raise BridgeError("gateway_error", _clip(str(last_err), 300)) from None
         return await self._call_optional_rpc(conn, method, **kwargs)
 
     async def op_rooms_list(self, p) -> dict:
         """List hosted multi-bot group rooms via Hermes `groups.list` (rule 87)."""
         conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.list")
-        seatable: list[str] = []
-        with contextlib.suppress(Exception):
-            caps = await self._call_group_rpc(conn, "groups.capabilities")
-            raw_seat = caps.get("seatable_profiles")
-            if isinstance(raw_seat, list):
-                seatable = [str(s) for s in raw_seat if isinstance(s, str) and s.strip()]
+
+        async def _caps() -> list[str]:
+            with contextlib.suppress(Exception):
+                caps = await self._call_group_rpc(conn, "groups.capabilities")
+                raw_seat = caps.get("seatable_profiles")
+                if isinstance(raw_seat, list):
+                    return [str(s) for s in raw_seat if isinstance(s, str) and s.strip()]
+            return []
+
+        res, seatable = await asyncio.gather(self._call_group_rpc(conn, "groups.list"), _caps())
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
         rooms = []
         for r in raw:
@@ -15676,7 +15741,8 @@ class Bridge:
                     clean_members.append(trimmed)
         if not (2 <= len(clean_members) <= 6):
             raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
-        bot_labels = {b["name"]: b["display_name"] for b in discover_bots(self.home)} if self.home else {}
+        discovered = await asyncio.to_thread(discover_bots, self.home) if self.home else []
+        bot_labels = {b["name"]: b["display_name"] for b in discovered}
         member_objects = [
             {
                 "member_id": m,
@@ -15699,27 +15765,81 @@ class Bridge:
         }
 
     async def op_rooms_state(self, p) -> dict:
-        """Read hosted room state via Hermes `groups.state` (rule 87)."""
+        """Read hosted room state & live per-bot member_activity via Hermes `groups.state` (rule 87)."""
         rid = p.get("room_id")
         if not isinstance(rid, str) or not rid.strip():
             raise BridgeError("bad_request", "room_id is required")
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(conn, "groups.state", room_id=rid.strip())
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
+        raw_members = room.get("members") if isinstance(room.get("members"), list) else []
+        room_members = []
+        member_index: dict[str, dict[str, str]] = {}
+        for m in raw_members:
+            if not isinstance(m, dict):
+                continue
+            mid = str(m.get("member_id") or m.get("profile") or m.get("handle") or "").strip()
+            if not mid:
+                continue
+            prof = str(m.get("profile") or mid).strip()
+            handle = str(m.get("handle") or prof).strip()
+            dname = str(m.get("display_name") or handle or prof).strip()
+            info = {"member_id": mid, "profile": prof, "handle": handle, "display_name": dname}
+            room_members.append(info)
+            member_index[mid] = info
+            member_index[prof] = info
+
+        raw_ds = res.get("driver_status") if isinstance(res.get("driver_status"), dict) else {}
+        raw_act = raw_ds.get("member_activity") if isinstance(raw_ds.get("member_activity"), list) else []
+        member_activity = []
+        for item in raw_act:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("member_id") or "").strip()
+            if not mid:
+                continue
+            meta = member_index.get(mid) or {"profile": mid, "display_name": mid}
+            act_entry: dict[str, Any] = {
+                "member_id": mid,
+                "profile": meta["profile"],
+                "display_name": meta["display_name"],
+                "status": str(item.get("status") or "queued"),
+            }
+            if isinstance(item.get("round_index"), int):
+                act_entry["round_index"] = item["round_index"]
+            if isinstance(item.get("started_at"), (int, float)) and not isinstance(item.get("started_at"), bool):
+                act_entry["started_at"] = float(item["started_at"])
+            if isinstance(item.get("progress_at"), (int, float)) and not isinstance(item.get("progress_at"), bool):
+                act_entry["progress_at"] = float(item["progress_at"])
+            if isinstance(item.get("tool"), str) and item["tool"].strip():
+                act_entry["tool"] = item["tool"].strip()[:64]
+            member_activity.append(act_entry)
+
+        pending = raw_ds.get("pending_actions") if isinstance(raw_ds.get("pending_actions"), list) else []
+        max_rounds = raw_ds.get("max_rounds") if isinstance(raw_ds.get("max_rounds"), int) else None
+        last_error = str(raw_ds.get("last_error") or "").strip()[:300] or None
+
         return {
             "room_id": str(room.get("room_id") or rid.strip()),
             "name": str(room.get("name") or rid.strip()),
-            "members": self._room_member_names(room.get("members")),
+            "members": self._room_member_names(raw_members),
+            "room_members": room_members,
             "driver_status": self._room_driver_status(res.get("driver_status")),
+            "member_activity": member_activity,
+            "max_rounds": max_rounds,
+            "last_error": last_error,
+            "pending_actions_count": len(pending),
         }
 
     async def op_rooms_log(self, p) -> dict:
-        """Read hosted room event log via Hermes `groups.log` (rule 87)."""
+        """Read hosted room event log incrementally via Hermes `groups.log` (rule 87)."""
         rid = p.get("room_id")
         if not isinstance(rid, str) or not rid.strip():
             raise BridgeError("bad_request", "room_id is required")
         conn = await self._conn(p.get("bot"))
-        kwargs: dict[str, Any] = {"room_id": rid.strip(), "limit": 50}
+        raw_limit = p.get("limit")
+        limit = raw_limit if isinstance(raw_limit, int) and 1 <= raw_limit <= 500 else 200
+        kwargs: dict[str, Any] = {"room_id": rid.strip(), "limit": limit}
         if isinstance(p.get("since_seq"), int) and p["since_seq"] >= 0:
             kwargs["since_seq"] = p["since_seq"]
         res = await self._call_group_rpc(conn, "groups.log", **kwargs)
@@ -15731,22 +15851,54 @@ class Bridge:
             payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
             actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else None
             profile = ""
+            actor_kind = ""
+            actor_id = ""
             if actor is not None:
                 sender = str(actor.get("display_name") or actor.get("profile") or actor.get("id") or actor.get("kind") or "bot")
                 profile = str(actor.get("profile") or actor.get("id") or "")
+                actor_kind = str(actor.get("kind") or "")
+                actor_id = str(actor.get("id") or "")
             else:
                 sender = str(ev.get("sender") or payload.get("sender") or ev.get("actor") or "bot")
                 profile = sender
             text = str(payload.get("text") or payload.get("content") or ev.get("text") or "")
-            events.append({
+            entry: dict[str, Any] = {
                 "seq": int(ev.get("seq") or 0),
                 "sender": sender,
                 "profile": profile,
                 "kind": str(ev.get("kind") or ev.get("type") or "message"),
-                "text": text[:2000],
-            })
+                "text": text[:32000],
+            }
+            if actor_kind:
+                entry["actor_kind"] = actor_kind
+            if actor_id:
+                entry["actor_id"] = actor_id
+            if isinstance(ev.get("created_at"), (int, float)) and not isinstance(ev.get("created_at"), bool):
+                entry["created_at"] = float(ev["created_at"])
+            mids = payload.get("member_ids")
+            if isinstance(mids, list):
+                clean_mids = [str(x).strip() for x in mids if isinstance(x, str) and x.strip()]
+                if clean_mids:
+                    entry["member_ids"] = clean_mids
+            if isinstance(payload.get("member_id"), str) and payload["member_id"].strip():
+                entry["member_id"] = payload["member_id"].strip()
+            if isinstance(payload.get("error"), str) and payload["error"].strip():
+                entry["error"] = payload["error"].strip()[:400]
+            if isinstance(payload.get("reason"), str) and payload["reason"].strip():
+                entry["reason"] = payload["reason"].strip()[:200]
+            if isinstance(payload.get("status"), str) and payload["status"].strip():
+                entry["status"] = payload["status"].strip()[:40]
+            if isinstance(payload.get("passed"), bool):
+                entry["passed"] = payload["passed"]
+            if isinstance(payload.get("round_index"), int):
+                entry["round_index"] = payload["round_index"]
+            events.append(entry)
+        raw_cursor = res.get("cursor")
+        page_max_seq = max((e["seq"] for e in events), default=0)
+        cursor = int(raw_cursor) if isinstance(raw_cursor, int) and not isinstance(raw_cursor, bool) and raw_cursor >= 0 else page_max_seq
         return {
             "events": events,
+            "cursor": cursor,
             "latest_seq": int(res.get("latest_seq") or 0),
             "has_more": bool(res.get("has_more")),
         }

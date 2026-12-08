@@ -878,12 +878,48 @@ export interface OpMap {
   };
   "rooms.state": {
     params: { bot: string; room_id: string };
-    result: { room_id: string; name: string; members: string[]; driver_status: string };
+    result: {
+      room_id: string;
+      name: string;
+      members: string[];
+      room_members?: { member_id: string; profile: string; handle: string; display_name: string }[];
+      driver_status: string;
+      member_activity?: {
+        member_id: string;
+        profile: string;
+        display_name: string;
+        status: string;
+        round_index?: number;
+        started_at?: number;
+        progress_at?: number;
+        tool?: string;
+      }[];
+      max_rounds?: number | null;
+      last_error?: string | null;
+      pending_actions_count?: number;
+    };
   };
   "rooms.log": {
-    params: { bot: string; room_id: string; since_seq?: number };
+    params: { bot: string; room_id: string; since_seq?: number; limit?: number };
     result: {
-      events: { seq: number; sender: string; profile?: string; kind: string; text: string }[];
+      events: {
+        seq: number;
+        sender: string;
+        profile?: string;
+        actor_kind?: string;
+        actor_id?: string;
+        created_at?: number;
+        kind: string;
+        text: string;
+        member_ids?: string[];
+        member_id?: string;
+        error?: string;
+        reason?: string;
+        status?: string;
+        passed?: boolean;
+        round_index?: number;
+      }[];
+      cursor?: number;
       latest_seq: number;
       has_more: boolean;
     };

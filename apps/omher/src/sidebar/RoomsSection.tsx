@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { Bot } from "../lib/protocol";
-import { getStore, useStore } from "../state/store";
+import { getStore, pickRoomHost, useStore } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
 import { t } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
@@ -18,16 +18,14 @@ export function resolveRoomBot(label: string, localBots: readonly Bot[]): string
 export function RoomsSection({ needle }: { needle: string }) {
   const s = useStore();
   const localBots = useMemo(() => s.bots.filter((b) => !b.host), [s.bots]);
-  const firstOnlineHost = useMemo(
-    () => localBots.find((b) => b.status === "online")?.name ?? null,
-    [localBots],
-  );
+  const canonicalHost = useMemo(() => pickRoomHost(s.bots), [s.bots]);
+  const hostName = canonicalHost && canonicalHost.status === "online" ? canonicalHost.name : null;
   const canHost = localBots.length >= 2;
 
   useEffect(() => {
-    if (s.conn !== "open" || !firstOnlineHost || !canHost) return;
-    void getStore().actions.loadRooms(firstOnlineHost, { quiet: true });
-  }, [s.conn, firstOnlineHost, canHost]);
+    if (s.conn !== "open" || !hostName || !canHost) return;
+    void getStore().actions.loadRooms(hostName, { quiet: true });
+  }, [s.conn, hostName, canHost]);
 
   const rooms = useMemo(
     () => (needle ? s.rooms.filter((r) => matchesSearch(needle, r.name, ...r.members)) : s.rooms),
@@ -74,8 +72,8 @@ export function RoomsSection({ needle }: { needle: string }) {
               data-testid={`side-room-${r.room_id}`}
             >
               <span className="side-room-avatars" aria-hidden="true">
-                {r.members.slice(0, 2).map((m) => (
-                  <Avatar key={m} bot={resolveRoomBot(m, localBots)} size={18} />
+                {r.members.slice(0, 2).map((m, idx) => (
+                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
                 ))}
               </span>
               <span className="side-room-meta">
