@@ -742,6 +742,9 @@ export interface AppState {
   /** Served sibling profiles the gateway can seat in a Multi-Bot Room (`groups.capabilities`). */
   roomsSeatable: string[] | null;
   roomsLoaded: boolean;
+  /** Monotonic push counter + affected room ids from bridge `rooms.changed` (Hermes `groups.changed`). */
+  roomsChangedSeq: number;
+  roomsChangedIds: string[];
   /** Every local bot's messaging platforms (`bots.platforms`, OMH's read-only reader); null until read. */
   platforms: PlatformsRead | null;
   models: Record<string, ModelOptions>;
@@ -992,6 +995,8 @@ export function initialState(): AppState {
     rooms: [],
     roomsSeatable: null,
     roomsLoaded: false,
+    roomsChangedSeq: 0,
+    roomsChangedIds: [],
     platforms: null,
     models: {},
     replyTo: {},
@@ -2012,6 +2017,12 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       const item: BriefNoticeItem = { kind: "briefNotice", id: `brief-notice-${bot}`, ts: now / 1000, bot };
       return touchChat(state, bot, (c) => withItems(c, [...c.items, item]));
     }
+    case "rooms.changed":
+      return {
+        ...state,
+        roomsChangedSeq: state.roomsChangedSeq + 1,
+        roomsChangedIds: Array.isArray(ev.room_ids) ? ev.room_ids : [],
+      };
     case "plugin.added": {
       const id = `plugin-added-${ev.name}-${ev.ts}`;
       if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
@@ -3051,8 +3062,47 @@ export interface Actions {
   roomsCreate(bot: string, name: string, members: string[]): Promise<OpMap["rooms.create"]["result"]>;
   roomsState(bot: string, roomId: string): Promise<OpMap["rooms.state"]["result"]>;
   roomsLog(bot: string, roomId: string, sinceSeq?: number, limit?: number): Promise<OpMap["rooms.log"]["result"]>;
-  roomsSend(bot: string, roomId: string, text: string): Promise<OpMap["rooms.send"]["result"]>;
+  roomsSend(
+    bot: string,
+    roomId: string,
+    text: string,
+    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"] },
+  ): Promise<OpMap["rooms.send"]["result"]>;
   roomsStop(bot: string, roomId: string): Promise<OpMap["rooms.stop"]["result"]>;
+  roomsRename(bot: string, roomId: string, name: string): Promise<OpMap["rooms.rename"]["result"]>;
+  roomsDisband(bot: string, roomId: string): Promise<OpMap["rooms.disband"]["result"]>;
+  roomsContext(
+    bot: string,
+    roomId: string,
+    patch: Omit<OpMap["rooms.context"]["params"], "bot" | "room_id">,
+  ): Promise<OpMap["rooms.context"]["result"]>;
+  roomsContinue(bot: string, roomId: string, discussionEventId: string): Promise<OpMap["rooms.continue"]["result"]>;
+  roomsApprove(
+    bot: string,
+    roomId: string,
+    p: Omit<OpMap["rooms.approve"]["params"], "bot" | "room_id">,
+  ): Promise<OpMap["rooms.approve"]["result"]>;
+  roomsRetry(
+    bot: string,
+    roomId: string,
+    p: Omit<OpMap["rooms.retry"]["params"], "bot" | "room_id">,
+  ): Promise<OpMap["rooms.retry"]["result"]>;
+  roomsDiscard(
+    bot: string,
+    roomId: string,
+    p: Omit<OpMap["rooms.discard"]["params"], "bot" | "room_id">,
+  ): Promise<OpMap["rooms.discard"]["result"]>;
+  roomsAttachUpload(
+    bot: string,
+    roomId: string,
+    p: Omit<OpMap["rooms.attachUpload"]["params"], "bot" | "room_id">,
+  ): Promise<OpMap["rooms.attachUpload"]["result"]>;
+  roomsAttachDownload(
+    bot: string,
+    roomId: string,
+    eventId: string,
+    attachmentId: string,
+  ): Promise<OpMap["rooms.attachDownload"]["result"]>;
   displayStatus(bot: string): Promise<OpMap["display.status"]["result"]>;
   displayThumbnail(bot: string): Promise<OpMap["display.thumbnail"]["result"]>;
   pluginsAudit(bot: string, name: string): Promise<OpMap["plugins.audit"]["result"]>;
@@ -3906,6 +3956,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           void loadAutomations();
         if (ev.event === "bots.update") void reloadBots();
         if (ev.event === "platforms.update") void loadPlatforms();
+        if (ev.event === "rooms.changed" && (!ev.room_ids || ev.room_ids.length === 0)) void actions.loadRooms(ev.bot, { quiet: true });
         const tev = threadEvent(ev);
         if (tev) {
           if (tev.event === "thread.removed") {
@@ -4663,8 +4714,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(sinceSeq !== undefined ? { since_seq: sinceSeq } : {}),
         ...(limit !== undefined ? { limit } : {}),
       }),
-    roomsSend: (bot, roomId, text) => bridge.request("rooms.send", { bot, room_id: roomId, text }),
+    roomsSend: (bot, roomId, text, opts) =>
+      bridge.request("rooms.send", {
+        bot,
+        room_id: roomId,
+        text,
+        ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
+        ...(opts?.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
+      }),
     roomsStop: (bot, roomId) => bridge.request("rooms.stop", { bot, room_id: roomId }),
+    roomsRename: (bot, roomId, name) => bridge.request("rooms.rename", { bot, room_id: roomId, name }),
+    roomsDisband: (bot, roomId) => bridge.request("rooms.disband", { bot, room_id: roomId }),
+    roomsContext: (bot, roomId, patch) => bridge.request("rooms.context", { bot, room_id: roomId, ...patch }),
+    roomsContinue: (bot, roomId, discussionEventId) =>
+      bridge.request("rooms.continue", { bot, room_id: roomId, discussion_event_id: discussionEventId }),
+    roomsApprove: (bot, roomId, p) => bridge.request("rooms.approve", { bot, room_id: roomId, ...p }),
+    roomsRetry: (bot, roomId, p) => bridge.request("rooms.retry", { bot, room_id: roomId, ...p }),
+    roomsDiscard: (bot, roomId, p) => bridge.request("rooms.discard", { bot, room_id: roomId, ...p }),
+    roomsAttachUpload: (bot, roomId, p) => bridge.request("rooms.attachUpload", { bot, room_id: roomId, ...p }),
+    roomsAttachDownload: (bot, roomId, eventId, attachmentId) =>
+      bridge.request("rooms.attachDownload", { bot, room_id: roomId, event_id: eventId, attachment_id: attachmentId }),
     displayStatus: (bot) => bridge.request("display.status", { bot }),
     displayThumbnail: (bot) => bridge.request("display.thumbnail", { bot }),
     pluginsAudit: (bot, name) => bridge.request("plugins.audit", { bot, name }),

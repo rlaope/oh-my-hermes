@@ -629,6 +629,26 @@
         }
       }
     },
+    "rooms.changed": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "broadcast_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "room_ids": {
+          "optional": false,
+          "type": "string[]"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "routine.added": {
       "fields": {
         "bot": {
@@ -2204,6 +2224,135 @@
       },
       "result": "{ success: boolean; restored_to: string; reason: string; restored_files: string[]; history_removed: number; error: string }"
     },
+    "rooms.approve": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "choice": {
+          "optional": false,
+          "type": "\"once\" | \"deny\""
+        },
+        "execution_generation": {
+          "optional": false,
+          "type": "number"
+        },
+        "member_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "task_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ approved: boolean }"
+    },
+    "rooms.attachDownload": {
+      "params": {
+        "attachment_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "event_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ attachment_id: string; name: string; mime: string; data_base64: string }"
+    },
+    "rooms.attachUpload": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "data_base64": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": true,
+          "type": "string"
+        },
+        "mime": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ attachment_id: string; name: string; mime: string; kind: string; size_bytes: number }"
+    },
+    "rooms.context": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "lead_member_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "notes": {
+          "optional": true,
+          "type": "string"
+        },
+        "purpose": {
+          "optional": true,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "routing": {
+          "optional": true,
+          "type": "\"everyone\" | \"auto\" | \"lead\""
+        }
+      },
+      "result": "{ purpose: string; notes: string; routing: string; lead_member_id: string }"
+    },
+    "rooms.continue": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "discussion_event_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ continued: boolean }"
+    },
     "rooms.create": {
       "params": {
         "bot": {
@@ -2220,6 +2369,44 @@
         }
       },
       "result": "{ room_id: string; name: string; members: string[] }"
+    },
+    "rooms.disband": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ disbanded: boolean }"
+    },
+    "rooms.discard": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "execution_generation": {
+          "optional": true,
+          "type": "number"
+        },
+        "member_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "task_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ discarded: boolean }"
     },
     "rooms.list": {
       "params": {
@@ -2249,10 +2436,56 @@
           "type": "number"
         }
       },
-      "result": "{ events: { seq: number; sender: string; profile?: string; actor_kind?: string; actor_id?: string; created_at?: number; kind: string; text: string; member_ids?: string[]; member_id?: string; error?: string; reason?: string; status?: string; passed?: boolean; round_index?: number }[]; cursor?: number; latest_seq: number; has_more: boolean }"
+      "result": "{ events: { seq: number; event_id?: string; thread_id?: string; discussion_event_id?: string; sender: string; profile?: string; actor_kind?: string; actor_id?: string; created_at?: number; kind: string; text: string; member_ids?: string[]; member_id?: string; error?: string; reason?: string; status?: string; passed?: boolean; round_index?: number; attachments?: { attachment_id: string; name: string; mime: string; kind: string; size_bytes: number }[] }[]; cursor?: number; latest_seq: number; has_more: boolean }"
+    },
+    "rooms.rename": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ room_id: string; name: string }"
+    },
+    "rooms.retry": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "execution_generation": {
+          "optional": true,
+          "type": "number"
+        },
+        "member_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "task_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ retried: boolean }"
     },
     "rooms.send": {
       "params": {
+        "attachments": {
+          "optional": true,
+          "type": "{ attachment_id: string; name: string; mime: string; kind: string; size_bytes: number }[]"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -2263,6 +2496,10 @@
         },
         "text": {
           "optional": false,
+          "type": "string"
+        },
+        "thread_id": {
+          "optional": true,
           "type": "string"
         }
       },
@@ -2279,7 +2516,7 @@
           "type": "string"
         }
       },
-      "result": "{ room_id: string; name: string; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number | null; last_error?: string | null; pending_actions_count?: number }"
+      "result": "{ room_id: string; name: string; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number | null; max_continues?: number | null; last_error?: string | null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string }[]; change_events?: boolean }"
     },
     "rooms.stop": {
       "params": {

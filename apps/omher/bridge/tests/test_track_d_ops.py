@@ -110,6 +110,102 @@ class TrackDBridgeOpsTests(unittest.TestCase):
         self.assertEqual(len(calls), 11)
         self.assertNotIn("automations.run_now", bridge.ops)
 
+    def test_rooms_handles_context_actions_and_bool_guards(self) -> None:
+        used: set[str] = {"all", "everyone"}
+        self.assertEqual(ob.Bridge._room_member_handle("default", "Hermes", used), "hermes")
+        self.assertEqual(ob.Bridge._room_member_handle("hermes-2", "Hermes", used), "hermes-2")
+        self.assertEqual(ob.Bridge._room_member_handle("dev-bot", "개발봇", used), "dev-bot")
+        self.assertEqual(ob.Bridge._room_member_handle("all", "Everyone", used), "bot")
+
+        bridge, calls = self._bridge({
+            "groups.log": {
+                "events": [{
+                    "seq": 2, "event_id": "e2", "kind": "message.user",
+                    "actor": {"kind": "user", "id": "desktop"},
+                    "payload": {
+                        "text": "see file", "thread_id": "main",
+                        "attachments": [{"attachment_id": "a1", "kind": "file", "name": "diff.txt", "mime": "text/plain", "size": 4}],
+                    },
+                }],
+                "cursor": 2, "latest_seq": 2, "has_more": False,
+            },
+            "groups.send": {"accepted": True, "driver_started": True},
+            "groups.rename": {"room": {"room_id": "r1", "name": "Renamed"}},
+            "groups.context": {"context": {"purpose": "Audit", "notes": "Split", "routing": "lead", "lead_member_id": "default"}},
+            "groups.continue": {"continued": True},
+            "groups.approve": {"approved": True},
+            "groups.retry": {"retried": True},
+            "groups.discard": {"discarded": True},
+            "groups.disband": {"tombstone": {"room_id": "r1"}},
+            "groups.attachment.upload": {"attachment_id": "a1", "name": "diff.txt", "mime": "text/plain", "kind": "file", "size": 4},
+            "groups.attachment.download": {"attachment_id": "a1", "name": "diff.txt", "mime": "text/plain", "data_base64": "dGVzdA=="},
+        })
+        # bools must be ignored for both limit and since_seq, and Hermes `size` maps to `size_bytes`
+        lg = asyncio.run(bridge.op_rooms_log({"bot": "default", "room_id": "r1", "limit": True, "since_seq": True}))
+        log_kw = next(kw for m, kw in calls if m == "groups.log")
+        self.assertEqual(log_kw["limit"], 200)
+        self.assertNotIn("since_seq", log_kw)
+        self.assertEqual(lg["events"][0]["attachments"][0]["size_bytes"], 4)
+        self.assertEqual(lg["events"][0]["attachments"][0]["kind"], "file")
+
+        self.assertEqual(asyncio.run(bridge.op_rooms_rename({"bot": "default", "room_id": "r1", "name": "Renamed"}))["name"], "Renamed")
+        ctx = asyncio.run(bridge.op_rooms_context({
+            "bot": "default", "room_id": "r1", "purpose": "Audit", "notes": "Split", "routing": "lead", "lead_member_id": "default",
+        }))
+        self.assertEqual(ctx["routing"], "lead")
+        self.assertEqual(ctx["lead_member_id"], "default")
+        self.assertTrue(asyncio.run(bridge.op_rooms_continue({"bot": "default", "room_id": "r1", "discussion_event_id": "e1"}))["continued"])
+        self.assertTrue(asyncio.run(bridge.op_rooms_approve({
+            "bot": "default", "room_id": "r1", "member_id": "default", "task_id": "t1",
+            "execution_generation": 1, "choice": "once", "request_id": "req1",
+        }))["approved"])
+        self.assertTrue(asyncio.run(bridge.op_rooms_retry({"bot": "default", "room_id": "r1", "task_id": "t1"}))["retried"])
+        self.assertTrue(asyncio.run(bridge.op_rooms_discard({"bot": "default", "room_id": "r1", "task_id": "t1"}))["discarded"])
+        up = asyncio.run(bridge.op_rooms_attach_upload({
+            "bot": "default", "room_id": "r1", "name": "diff.txt", "mime": "text/plain", "data_base64": "dGVzdA==",
+        }))
+        self.assertEqual(up["attachment_id"], "a1")
+        self.assertEqual(up["kind"], "file")
+        self.assertEqual(up["size_bytes"], 4)
+        # Verify outgoing groups.send attachment manifest matches Hermes exact 5 keys (`size`, not `size_bytes`)
+        asyncio.run(bridge.op_rooms_send({"bot": "default", "room_id": "r1", "text": "", "attachments": [up]}))
+        send_kw = next(kw for m, kw in calls if m == "groups.send")
+        self.assertEqual(
+            send_kw["payload"]["attachments"],
+            [{"attachment_id": "a1", "kind": "file", "name": "diff.txt", "mime": "text/plain", "size": 4}],
+        )
+        dl = asyncio.run(bridge.op_rooms_attach_download({
+            "bot": "default", "room_id": "r1", "event_id": "e1", "attachment_id": "a1",
+        }))
+        self.assertEqual(dl["data_base64"], "dGVzdA==")
+        self.assertTrue(asyncio.run(bridge.op_rooms_disband({"bot": "default", "room_id": "r1"}))["disbanded"])
+
+        # Verify real Hermes JSON-RPC groups.changed envelope forwards to UI as rooms.changed
+        emitted: list[tuple[str, str, dict]] = []
+
+        async def _fake_emit(event: str, bot: str, **fields) -> None:
+            emitted.append((event, bot, fields))
+
+        bridge.emit = _fake_emit  # type: ignore[method-assign]
+
+        async def _run_drain() -> None:
+            q: asyncio.Queue = asyncio.Queue()
+            await q.put({
+                "jsonrpc": "2.0", "method": "event",
+                "params": {"type": "groups.changed", "session_id": "", "payload": {"room_ids": ["r1"], "broadcast_id": "ep:1"}},
+            })
+            cli = type("_Cli", (), {"events": q})()
+            task = asyncio.create_task(bridge._drain_owner_events("default", cli))
+            await asyncio.sleep(0.02)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(_run_drain())
+        self.assertEqual(emitted, [("rooms.changed", "default", {"room_ids": ["r1"], "broadcast_id": "ep:1"})])
+
     def test_plugins_audit_and_skills_detail_local_reads(self) -> None:
         with TemporaryDirectory() as tmp:
             bot_dir = Path(tmp)
