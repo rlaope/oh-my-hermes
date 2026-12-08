@@ -197,9 +197,9 @@ Protocol version 1: 110 ops, 43 events. `?` marks an optional param. Types are T
 | `rollback.restore` | `bot`, `hash`, `file_path?`, `all?`, `session?` | `{ success: boolean; restored_to: string; reason: string; restored_files: string[]; history_removed: number; error: string }` |
 | `rooms.create` | `bot`, `name`, `members` | `{ room_id: string; name: string; members: string[] }` |
 | `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] }` |
-| `rooms.log` | `bot`, `room_id`, `since_seq?` | `{ events: { seq: number; sender: string; profile?: string; kind: string; text: string }[]; latest_seq: number; has_more: boolean }` |
+| `rooms.log` | `bot`, `room_id`, `since_seq?`, `limit?` | `{ events: { seq: number; sender: string; profile?: string; actor_kind?: string; actor_id?: string; created_at?: number; kind: string; text: string; member_ids?: string[]; member_id?: string; error?: string; reason?: string; status?: string; passed?: boolean; round_index?: number }[]; cursor?: number; latest_seq: number; has_more: boolean }` |
 | `rooms.send` | `bot`, `room_id`, `text` | `{ accepted: boolean; driver_started: boolean }` |
-| `rooms.state` | `bot`, `room_id` | `{ room_id: string; name: string; members: string[]; driver_status: string }` |
+| `rooms.state` | `bot`, `room_id` | `{ room_id: string; name: string; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number \| null; last_error?: string \| null; pending_actions_count?: number }` |
 | `rooms.stop` | `bot`, `room_id` | `{ cancelled: boolean }` |
 | `routines.list` | `bot` | `{ routines: Routine[] }` |
 | `runs.cli` | `agent?`, `cwd?`, `since?` | `{ runs: AgentRunSummary[]; agents: Record<CliAgent, CliAgentStatus> }` |

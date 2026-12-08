@@ -2773,6 +2773,18 @@ export function askText(it: ApprovalItem | ClarifyItem): string {
 
 let sideCache: { bots: Bot[]; pinned: string[]; roster: string[] | null; out: Bot[] } | null = null;
 
+/** Canonical local host bot for hosted Multi-Bot Rooms so Sidebar, RoomsPage, and store never split across profiles. */
+export function pickRoomHost(bots: readonly Bot[]): Bot | null {
+  const locals = bots.filter((b) => !b.host);
+  return (
+    locals.find((b) => b.name === "default" && b.status === "online") ??
+    locals.find((b) => b.status === "online") ??
+    locals.find((b) => b.name === "default") ??
+    locals[0] ??
+    null
+  );
+}
+
 /** The sidebar's bots: the roster's bots that Hermes still lists, pinned ones first (in pin order), then the rest
  *  in the order they joined. ⌘1…⌘9 follow this order too. Memoised. */
 export function selectSidebarBots(state: AppState): Bot[] {
@@ -3038,7 +3050,7 @@ export interface Actions {
   roomsList(bot: string): Promise<OpMap["rooms.list"]["result"]>;
   roomsCreate(bot: string, name: string, members: string[]): Promise<OpMap["rooms.create"]["result"]>;
   roomsState(bot: string, roomId: string): Promise<OpMap["rooms.state"]["result"]>;
-  roomsLog(bot: string, roomId: string, sinceSeq?: number): Promise<OpMap["rooms.log"]["result"]>;
+  roomsLog(bot: string, roomId: string, sinceSeq?: number, limit?: number): Promise<OpMap["rooms.log"]["result"]>;
   roomsSend(bot: string, roomId: string, text: string): Promise<OpMap["rooms.send"]["result"]>;
   roomsStop(bot: string, roomId: string): Promise<OpMap["rooms.stop"]["result"]>;
   displayStatus(bot: string): Promise<OpMap["display.status"]["result"]>;
@@ -4163,11 +4175,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async loadRooms(bot, opts) {
       const locals = state.bots.filter((b) => !b.host);
-      const host =
-        (bot && locals.find((b) => b.name === bot)) ||
-        (state.selectedBot && locals.find((b) => b.name === state.selectedBot && b.status === "online")) ||
-        locals.find((b) => b.status === "online") ||
-        locals[0];
+      const host = (bot && locals.find((b) => b.name === bot)) || pickRoomHost(state.bots);
       if (!host) return;
       const seq = ++roomsSeq;
       try {
@@ -4648,7 +4656,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     roomsList: (bot) => bridge.request("rooms.list", { bot }),
     roomsCreate: (bot, name, members) => bridge.request("rooms.create", { bot, name, members }),
     roomsState: (bot, roomId) => bridge.request("rooms.state", { bot, room_id: roomId }),
-    roomsLog: (bot, roomId, sinceSeq) => bridge.request("rooms.log", sinceSeq !== undefined ? { bot, room_id: roomId, since_seq: sinceSeq } : { bot, room_id: roomId }),
+    roomsLog: (bot, roomId, sinceSeq, limit) =>
+      bridge.request("rooms.log", {
+        bot,
+        room_id: roomId,
+        ...(sinceSeq !== undefined ? { since_seq: sinceSeq } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      }),
     roomsSend: (bot, roomId, text) => bridge.request("rooms.send", { bot, room_id: roomId, text }),
     roomsStop: (bot, roomId) => bridge.request("rooms.stop", { bot, room_id: roomId }),
     displayStatus: (bot) => bridge.request("display.status", { bot }),
