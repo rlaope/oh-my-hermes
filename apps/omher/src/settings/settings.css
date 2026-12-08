@@ -74,6 +74,12 @@
 .st-gh0 {
   margin-top: 0;
 }
+.st-gh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .st-note {
   font-size: 11.5px;
   color: var(--quiet);

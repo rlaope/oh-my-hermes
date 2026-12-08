@@ -1050,8 +1050,8 @@ export interface OpMap {
   };
   /** The title a Claude Code or Codex conversation has in the agent's own session files (`""` when none yet). */
   "cli.title": { params: { agent: "claude" | "codex"; session: string; cwd?: string }; result: { title: string; model?: string; started?: number } };
-  /** Subscription usage of the CLIs on this machine (from their own session files) and local API-key usage (read-only). */
-  "usage.read": { params: Record<string, never>; result: UsageResult };
+  /** Subscription usage of the CLIs on this machine (from their own session files, ocx pool, or agy usage) and local API-key usage (read-only). */
+  "usage.read": { params: { sources?: Record<string, string> }; result: UsageResult };
   /** The coding CLIs on this computer with their logins: the CLI's own home first, then omher's added ones. */
   "accounts.list": { params: Record<string, never>; result: { groups: AccountGroup[] } };
   /** A bot's Hermes credential pool (`hermes -p <bot> auth list`, BOUNDARY rule 73): rows only, nothing token-shaped. */
@@ -1189,24 +1189,31 @@ export interface UsageProvider {
   state: UsageState;
   /** mtime of the file the numbers came from; null when only the CLI was found on PATH. */
   source_mtime: number | null;
-  /** Claude only, with two or more logins on this computer: each one and only its own usage record. */
+  /** Where this provider's quota came from when multiple sources exist ("local" | "ocx" | "cli"). */
+  source?: "local" | "ocx" | "cli";
+  /** Quota sources available on this machine for this provider (e.g. ["local", "ocx"]). */
+  available_sources?: string[];
+  /** Multi-account rows (Claude logins on this computer, or OpenCodex pool accounts for Codex/Claude). */
   accounts?: UsageAccount[];
-  /** Local token and turn totals when the CLI writes transcript usage but no percentage quota (Antigravity). */
+  /** Local token and turn totals from Antigravity transcripts (shown alongside quota windows when available). */
   activity?: UsageActivity;
 }
 
 export interface UsageAccount {
   email: string;
   label: string;
-  /** cli = Claude Code's own login, omher = added in omher, cpa = a local CLIProxyAPI's. */
-  source: "cli" | "omher" | "cpa";
+  /** cli = Claude Code's own login, omher = added in omher, cpa = a local CLIProxyAPI's, ocx = OpenCodex pool. */
+  source: "cli" | "omher" | "cpa" | "ocx";
   in_cpa: boolean;
   /** "no_record": nothing on this computer says how much of this login is used. */
-  state: UsageState | "no_record";
+  state: UsageState | "no_record" | "paused" | "reauth";
   /** Limited: when the limit lifts. Otherwise the reset of the fullest window, beside its `used_percent`. */
   resets_at?: number;
   /** The fullest live window's %, only when this login's own record gave one. */
   used_percent?: number;
+  active?: boolean;
+  paused?: boolean;
+  needs_reauth?: boolean;
 }
 
 export interface TerminalRun {

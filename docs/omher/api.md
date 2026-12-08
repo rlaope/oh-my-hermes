@@ -216,7 +216,7 @@ Protocol version 1: 110 ops, 43 events. `?` marks an optional param. Types are T
 | `tasks.linear` | `bot` | `{ configured: boolean; server: string }` |
 | `term.git_stamps` | `folders` | `{ stamps: Record<string, string \| null> }` |
 | `term.git_status` | `folder` | `{ state: FolderGitState \| null; later?: boolean }` |
-| `usage.read` | none | `UsageResult` |
+| `usage.read` | `sources?` | `UsageResult` |
 | `voice.info` | `bot` | `VoiceInfo` |
 | `voice.speak` | `bot`, `text`, `part` | `VoiceSpeech` |
 | `voice.transcribe` | `bot`, `data_base64`, `mime` | `{ transcript: string; provider: string }` |

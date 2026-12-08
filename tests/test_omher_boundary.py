@@ -2578,7 +2578,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # _hermes_run: rule 24's one `hermes -p <bot> cron create` for the briefing (rule 41's run_hermes_mcp is a
         # Popen, pinned in AppsThroughTheBotsOwnHermes, as is rule 43's run_omh_read in MessagingPlatformsThroughOmh;
         # _windows_kill_tree: rule 49's fixed taskkill, pinned in StopRunEndsTheTreeOnWindows)
-        self.assertEqual(sorted(name for name, _ in calls), ["_git", "_hermes_run", "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
+        self.assertEqual(sorted(name for name, _ in calls), ["_git", "_hermes_run", "_run_usage_cli", "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
         fn = fns["gh_pr_view"]
         body = ast.unparse(ast.Module(body=fn.body[1:], type_ignores=[]))  # the code, without its docstring
         self.assertIn("timeout=timeout", body)
@@ -2649,7 +2649,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                          ["['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
-                          "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
+                          "argv", "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 17's _run_usage_cli (UsageCliQuotaBoundary), rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
         # (MessagingPlatformsThroughOmh), rule 62's capped read of the argv _git built (_git_capped,
@@ -9042,3 +9042,19 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn(".usage.json", skills_src)
         self.assertIn("followlinks=False", skills_src)
         self.assertIn("is_symlink()", skills_src)
+
+
+class UsageCliQuotaBoundary(unittest.TestCase):
+    """Rule 17 addition (#3480): fixed read-only CLI quota reads for `agy usage --json` and `ocx account list --quota --json`."""
+
+    def test_usage_cli_only_runs_fixed_readonly_argv_without_refresh(self) -> None:
+        src = BRIDGE.read_text(encoding="utf-8")
+        cli_src = src[src.index("_USAGE_CLI_ARGV:"):src.index("def _read_jobs(")]
+        self.assertIn('"agy": ("usage", "--json")', cli_src)
+        self.assertIn('"ocx": ("account", "list", "--quota", "--json")', cli_src)
+        self.assertIn("_CLI_USAGE_CACHE_TTL = 60.0", cli_src)
+        self.assertIn("_CLI_USAGE_TIMEOUT = 10.0", cli_src)
+        self.assertNotIn('"--refresh"', cli_src)
+        self.assertNotIn("'--refresh'", cli_src)
+        for banned in ("auth.json", "write_text", "write_bytes", "unlink", "http.client"):
+            self.assertNotIn(banned, cli_src, banned)

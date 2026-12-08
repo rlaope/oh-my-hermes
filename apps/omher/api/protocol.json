@@ -2478,7 +2478,12 @@
       "result": "{ state: FolderGitState | null; later?: boolean }"
     },
     "usage.read": {
-      "params": {},
+      "params": {
+        "sources": {
+          "optional": true,
+          "type": "Record<string, string>"
+        }
+      },
       "result": "UsageResult"
     },
     "voice.info": {
