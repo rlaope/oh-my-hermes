@@ -528,16 +528,10 @@ def local_proxy_auth_notice(
         kind = str(payload.get("type") or "claude").strip().lower()
         if kind != "claude":
             continue
-        raw_exp = payload.get("expired")
-        if not isinstance(raw_exp, str) or not raw_exp.strip():
+        exp_epoch = _iso_epoch(payload.get("expired"))
+        if exp_epoch is None:
             continue
-        try:
-            parsed = strict_fromisoformat(raw_exp.strip())
-        except ValueError:
-            continue
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=UTC)
-        expiries.append(parsed.timestamp())
+        expiries.append(exp_epoch)
 
     if not expiries:
         return None
