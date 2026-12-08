@@ -3,6 +3,7 @@ import { initialState, reduce, type Action, type AppState } from "../state/store
 import type { Bot, BridgeEvent } from "../lib/protocol";
 import type { ThreadRow } from "./types";
 import { buildOverview, folderLeaf, threadsBadgeState } from "./overviewModel";
+import { rowPreview, rowStatus } from "./ThreadTree";
 
 const T0 = 1_800_000_000_000;
 const ev = (s: AppState, e: BridgeEvent, now = T0) => reduce(s, { type: "event", ev: e, now } as Action);
@@ -241,5 +242,84 @@ describe("threads overview model", () => {
     s = reduce(s, { type: "ui.closeSettings" });
     expect(s.ui.view).toBe("session");
     expect(s.ui.session).toBe("term-1");
+  });
+
+  it("keeps threads running while background subagents outlive a finished turn", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("orca", "Orca")] });
+    s = { ...s, ui: { ...s.ui, roster: ["orca"] } };
+    const tr = row("th-sub", "/goal whipper", { last: 200, cwd: "/work/jrdo" });
+    s = reduce(s, { type: "threads", bot: "orca", threads: [tr] } as Action);
+
+    // Main turn delegates two background subagents and then completes (`outcome: "done"`).
+    s = ev(s, { event: "turn.start", bot: "orca", session: "th-sub" } as BridgeEvent, T0);
+    s = ev(
+      s,
+      {
+        event: "subagent",
+        bot: "orca",
+        session: "th-sub",
+        id: "sub-1",
+        index: 0,
+        count: 2,
+        delegation: "del-1",
+        goal: "Write v7 R1 spec",
+        state: "running",
+        step: "Searching code",
+        model: "claude-opus-5-5",
+      } as BridgeEvent,
+      T0 + 2_000,
+    );
+    s = ev(
+      s,
+      {
+        event: "subagent",
+        bot: "orca",
+        session: "th-sub",
+        id: "sub-2",
+        index: 1,
+        count: 2,
+        delegation: "del-1",
+        goal: "Build Whipper engine",
+        state: "running",
+        step: "Running code",
+        model: "claude-opus-5-5",
+      } as BridgeEvent,
+      T0 + 5_000,
+    );
+    s = ev(s, { event: "message", bot: "orca", session: "th-sub", id: "m-1", text: "Started collaboration." } as BridgeEvent, T0 + 8_000);
+    s = ev(s, { event: "turn.end", bot: "orca", session: "th-sub", outcome: "done" } as BridgeEvent, T0 + 9_000);
+
+    // Overview, sidebar row, and badge must all show `running` (never `done` ✓) while subagents remain active.
+    const overview = buildOverview(s, "all", "");
+    expect(overview.counts.working).toBe(1);
+    expect(overview.counts.done).toBe(0);
+    const entry = overview.groups[0]!.entries[0]!;
+    expect(entry.status).toBe("running");
+    expect(entry.startedAtMs).toBe(T0 + 2_000);
+    expect(entry.liveStep).toBe("Running code");
+    expect(entry.harnesses).toHaveLength(2);
+    expect(threadsBadgeState(s)).toBe("running");
+    expect(rowStatus(s, "orca", tr)).toBe("running");
+    expect(rowPreview(s, "orca", tr, T0 + 12_000).kind).toBe("live");
+
+    // Once both subagents finish, the thread transitions cleanly to `done`.
+    s = ev(
+      s,
+      { event: "subagent", bot: "orca", session: "th-sub", id: "sub-1", index: 0, count: 2, delegation: "del-1", goal: "Write v7 R1 spec", state: "done" } as BridgeEvent,
+      T0 + 20_000,
+    );
+    expect(buildOverview(s, "all", "").groups[0]!.entries[0]!.status).toBe("running");
+    s = ev(
+      s,
+      { event: "subagent", bot: "orca", session: "th-sub", id: "sub-2", index: 1, count: 2, delegation: "del-1", goal: "Build Whipper engine", state: "done" } as BridgeEvent,
+      T0 + 25_000,
+    );
+    const after = buildOverview(s, "all", "");
+    expect(after.counts.working).toBe(0);
+    expect(after.counts.done).toBe(1);
+    expect(after.groups[0]!.entries[0]!.status).toBe("done");
+    expect(after.groups[0]!.entries[0]!.startedAtMs).toBeNull();
+    expect(threadsBadgeState(s)).toBe("idle");
+    expect(rowStatus(s, "orca", tr)).toBe("done");
   });
 });

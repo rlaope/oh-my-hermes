@@ -20,33 +20,75 @@ import { threadKey, THREADS_SHOWN, type ThreadRow } from "./types";
 import { ConfirmRemove } from "./ConfirmRemove";
 import { HarnessStack } from "../harness/HarnessMark";
 import type { HarnessFacts } from "../harness/registry";
-import { subagentEnded, type Chat } from "../state/store";
+import { subagentEnded, type ActivityItem, type Chat, type SubagentRow, type Turn } from "../state/store";
 import { PrMark, prMarkText, shownPrs, useRowsInView, useThreadPrs } from "./ThreadPrs";
 import { Avatar } from "../ui";
 import "./threads.css";
 
-/** A thread's state from what the store holds: its chat (turn, last turn, open asks) and the bridge's list row. */
+/** Every subagent still running in `chat` (across the active turn, the last turn, and any earlier activity item
+ *  whose background fan-out outlived its turn). */
+export function liveSubagents(chat: Chat | undefined): SubagentRow[] {
+  if (!chat) return [];
+  const seenTurns = new Set<string>();
+  const turns: Turn[] = [];
+  const pushTurn = (turn: Turn | null | undefined) => {
+    if (!turn || seenTurns.has(turn.id)) return;
+    seenTurns.add(turn.id);
+    turns.push(turn);
+  };
+  pushTurn(chat.turn);
+  pushTurn(chat.lastTurn);
+  for (const it of chat.items ?? []) {
+    if (it.kind === "activity") pushTurn((it as ActivityItem).turn);
+  }
+  const seenSubs = new Set<string>();
+  const out: SubagentRow[] = [];
+  for (const turn of turns) {
+    for (const f of turn.fanouts ?? []) {
+      for (const sub of f.subs) {
+        if (!subagentEnded(sub) && !seenSubs.has(sub.id)) {
+          seenSubs.add(sub.id);
+          out.push(sub);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether `chat` still has live work running: either its main turn is active or a child subagent is still out. */
+export function threadHasLiveWork(chat: Chat | undefined): boolean {
+  return !!chat?.turn || liveSubagents(chat).length > 0;
+}
+
+/** Epoch ms when the thread's current live work started (active turn, else earliest running subagent), or null. */
+export function threadLiveStartedAt(chat: Chat | undefined): number | null {
+  if (chat?.turn) return chat.turn.startedAt;
+  const subs = liveSubagents(chat);
+  if (!subs.length) return null;
+  let earliest = subs[0]!.startedAt;
+  for (let i = 1; i < subs.length; i += 1) {
+    if (subs[i]!.startedAt < earliest) earliest = subs[i]!.startedAt;
+  }
+  return earliest;
+}
+
+/** A thread's state from what the store holds: its chat (turn, live subagents, last turn, open asks) and the bridge's list row. */
 export function rowStatus(state: AppState, bot: string, row: ThreadRow): ThreadStatus {
   const key = threadKey(bot, row.thread);
   const chat = state.chats[key];
   const asks = selectAsks(state).filter((a) => a.bot === key).length;
   return threadStatus({
-    running: chat ? !!chat.turn : row.running,
+    running: chat ? threadHasLiveWork(chat) : row.running,
     asks: chat ? asks : row.needs ? 1 : 0,
     lastOutcome: chat?.lastTurn?.outcome ?? null,
   });
 }
 
-/** Who works in a thread now: its subagents still out (in the running turn, or ones that outlived the last turn),
+/** Who works in a thread now: its subagents still out (in the running turn, or ones that outlived an earlier turn),
  *  as harness facts (a CLI's own name, else a Hermes child on its model). Empty when nobody is out. */
 export function threadHarness(chat: Chat | undefined): HarnessFacts[] {
-  if (!chat) return [];
-  const turns = [chat.turn, chat.lastTurn].filter((t): t is NonNullable<typeof t> => !!t);
-  const facts: HarnessFacts[] = [];
-  for (const t of turns)
-    for (const f of t.fanouts ?? [])
-      for (const sub of f.subs) if (!subagentEnded(sub)) facts.push({ executor: sub.agent ?? null, model: sub.model ?? "hermes" });
-  return facts;
+  return liveSubagents(chat).map((sub) => ({ executor: sub.agent ?? null, model: sub.model ?? "hermes" }));
 }
 
 /** A thread's second line and the time of its last activity, from what the store holds (no new reads): the question
@@ -63,7 +105,8 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const asks = selectAsks(state).filter((a) => a.bot === key);
   // plain text on every kind: an ask names its command in backticks ("Allow `pnpm build:docs`?")
   if (asks.length) return { text: plain(askText(asks[asks.length - 1]!.item)), kind: "ask", ts };
-  if (chat?.turn) return { text: t("thread.working", { name, time: liveSpan((nowMs - chat.turn.startedAt) / 1000) }), kind: "live", ts };
+  const liveStart = threadLiveStartedAt(chat);
+  if (liveStart !== null) return { text: t("thread.working", { name, time: liveSpan((nowMs - liveStart) / 1000) }), kind: "live", ts };
   if (said && (said.kind === "assistant" || said.kind === "user" || said.kind === "splitTask")) {
     const text = plain(said.kind === "splitTask" ? said.task : said.text);
     if (text) return { text: t("thread.said", { name: said.kind === "user" ? t("thread.you") : name, text }), kind: "said", ts };
@@ -108,10 +151,10 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
   const [asking, setAsking] = useState<{ thread: string; at: DOMRect } | null>(null);
   // a working thread's "· 2m 05s" counts to the second (read before any return: the tree stays mounted from 0 threads to 1)
   // a finished thread's done mark lapses after DONE_MARK_MS: a slow tick while one shows
-  const busy = rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn);
+  const busy = rows.some((r) => threadHasLiveWork(s.chats[threadKey(bot, r.thread)]));
   const nowMs = useNow(busy, 1_000);
   // one wake-up when the next unseen mark lapses, no tick
-  const ends = rows.map((r) => { const c = s.chats[threadKey(bot, r.thread)]; return c?.turn ? null : markEnd(c?.lastDone, nowMs); });
+  const ends = rows.map((r) => { const c = s.chats[threadKey(bot, r.thread)]; return threadHasLiveWork(c) ? null : markEnd(c?.lastDone, nowMs); });
   useWakeAt(ends.reduce<number | null>((a, e) => (e !== null && (a === null || e < a) ? e : a), null));
   const name = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const remote = !!s.bots.find((b) => b.name === bot)?.host;
@@ -134,7 +177,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
         const last = i === shown.length - 1 && !more;
         const pv = rowPreview(s, bot, r, nowMs);
         // the turn that ended while the person looked elsewhere: ✓ and its length (or ! stopped / failed) in the time's place
-        const done = st === "needs_you" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
+        const done = st === "needs_you" || st === "running" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
         const ts = pv.ts;
         const pr = shownPrs(s.chats[threadKey(bot, r.thread)]?.items, prs.get(bot, r.thread))[0];
         // answers the person has not read (the Dock or taskbar counts them): a count as the bot row shows one; an open

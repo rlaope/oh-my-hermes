@@ -120,6 +120,8 @@ export function CommentBox({ where, onSave, onCancel }: { where: string; onSave:
         ref={ref}
         rows={3}
         value={body}
+        autoCapitalize="off"
+        autoCorrect="off"
         aria-label={t("dc.boxLabel", { where })}
         placeholder={t("dc.placeholder")}
         onChange={(e) => setBody(e.target.value)}

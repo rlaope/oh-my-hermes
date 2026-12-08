@@ -2359,20 +2359,98 @@ def _format_cost_usd(total: float, has_cost: bool) -> float | None:
     return rounded if rounded > 0 else total
 
 
-def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None) -> list[dict]:
-    """Read-only API-key usage aggregates from Hermes' local `state.db` `session_model_usage` tables
-    (`~/.hermes/state.db` and `~/.hermes/profiles/*/state.db`). Excludes `subscription_included` rows,
-    skips symlinks, never exposes base URLs or secrets, and omits USD cost (`None`) when not recorded."""
+# OAuth / subscription providers whose token rows in Hermes `state.db` belong to a CLI subscription
+# meter (Claude Code, Codex, Antigravity, Gemini CLI) rather than pay-as-you-go API-key billing.
+_SUBSCRIPTION_API_PROVIDERS = frozenset({
+    "openai-codex",
+    "codex",
+    "claude-code",
+    "claude_code",
+    "claude-oauth",
+    "claude-proxy",
+    "antigravity",
+    "antigravity-oauth",
+    "gemini-cli",
+    "gemini-oauth",
+    "xai-oauth",
+})
+_SUBSCRIPTION_BILLING_MODES = frozenset({
+    "subscription_included",
+    "subscription",
+    "oauth",
+    "claude_oauth",
+    "claude-oauth",
+})
+_PAYG_BILLING_MODES = frozenset({
+    "api_key",
+    "api-key",
+    "api",
+    "pay_as_you_go",
+    "payg",
+    "metered",
+})
+
+
+def _subscription_bucket_for_provider(provider: str) -> str:
+    if provider in ("anthropic", "claude-code", "claude_code", "claude-oauth", "claude-proxy"):
+        return "claude"
+    if "antigravity" in provider:
+        return "agy"
+    if "codex" in provider:
+        return "codex"
+    if provider.startswith("gemini"):
+        return "gemini"
+    return "other"
+
+
+def _classify_subscription_row(
+    provider: str,
+    mode: str,
+    cost_status: str,
+    actual: float | None,
+    *,
+    claude_oauth_signed_in: bool,
+) -> str | None:
+    """Return the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`) when a `session_model_usage`
+    row reflects OAuth/subscription usage rather than pay-as-you-go API billing, else `None`."""
+    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
+        return _subscription_bucket_for_provider(provider)
+    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
+        return _subscription_bucket_for_provider(provider)
+    # Hermes logs Claude Code OAuth turns under `billing_provider="anthropic"` with blank `billing_mode`,
+    # `actual_cost_usd=0.0`, and `cost_status="estimated"`. When Claude Code OAuth is signed in and the row
+    # has no real invoice (`actual_cost_usd > 0`) and no explicit pay-as-you-go `billing_mode`, treat it as
+    # Claude Code subscription activity rather than a fake Anthropic API bill.
+    if provider == "anthropic" and claude_oauth_signed_in and mode not in _PAYG_BILLING_MODES:
+        has_actual = actual is not None and math.isfinite(actual) and actual > 0
+        if not has_actual:
+            return "claude"
+    return None
+
+
+def _read_hermes_usage_tables(
+    hermes_home: Path | None = None,
+    *,
+    now: float | None = None,
+    claude_oauth_signed_in: bool = False,
+) -> tuple[list[dict], dict[str, dict]]:
+    """Read-only scan of Hermes' local `state.db` `session_model_usage` tables (`~/.hermes/state.db` and
+    `~/.hermes/profiles/*/state.db`). Splits rows into:
+      1. pay-as-you-go `api_providers` aggregates (30d / 24h), and
+      2. local 7d / 24h subscription `activity` per CLI provider (`claude`, `agy`, `codex`, ...) for rows
+         excluded as OAuth/subscription usage.
+    Skips symlinks, never exposes base URLs or secrets, and omits USD cost (`None`) when not recorded."""
     import sqlite3
 
     home = Path(hermes_home) if hermes_home is not None else default_hermes_home()
     now_ts = time.time() if now is None else float(now)
     cutoff_month = now_ts - API_USAGE_DAYS * 86400
+    cutoff_week = now_ts - 7 * 86400
     cutoff_day = now_ts - 86400
 
     # Deduplicate identical session_model_usage primary-key rows across scanned DBs (when session_id is present).
-    deduped: dict[tuple, tuple[float, int, str, str, int, int, int, int, float | None]] = {}
-    anonymous_rows: list[tuple[float, int, str, str, int, int, int, int, float | None]] = []
+    deduped: dict[tuple, tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = {}
+    anonymous_rows: list[tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = []
 
     for db in _api_db_paths(home):
         sidecars = [Path(f"{db}{sfx}") for sfx in ("-wal", "-shm", "-journal")]
@@ -2404,6 +2482,7 @@ def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None)
                 "cache_read_tokens" if "cache_read_tokens" in cols else "0",
                 "actual_cost_usd" if "actual_cost_usd" in cols else "NULL",
                 "estimated_cost_usd" if "estimated_cost_usd" in cols else "NULL",
+                "cost_status" if "cost_status" in cols else "''",
                 "last_seen",
             ]
             rows = con.execute(
@@ -2416,10 +2495,24 @@ def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None)
             con.close()
 
         for row in rows:
-            sid, raw_model, raw_prov, raw_url, raw_mode, raw_task, raw_calls, raw_in, raw_out, raw_cache, raw_actual, raw_est, raw_seen = row
+            (
+                sid,
+                raw_model,
+                raw_prov,
+                raw_url,
+                raw_mode,
+                raw_task,
+                raw_calls,
+                raw_in,
+                raw_out,
+                raw_cache,
+                raw_actual,
+                raw_est,
+                raw_cost_status,
+                raw_seen,
+            ) = row
             mode = str(raw_mode or "").strip().lower()
-            if mode == "subscription_included":
-                continue
+            cost_status = str(raw_cost_status or "").strip().lower()
             provider = _clean_api_provider(raw_prov)
             if not provider:
                 continue
@@ -2433,15 +2526,23 @@ def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None)
             total_tok = inp + out + cache
             actual = _num(raw_actual)
             est = _num(raw_est)
+            sub_bucket = _classify_subscription_row(
+                provider,
+                mode,
+                cost_status,
+                actual,
+                claude_oauth_signed_in=claude_oauth_signed_in,
+            )
             row_cost: float | None = None
-            if actual is not None and math.isfinite(actual) and actual > 0:
-                row_cost = actual
-            elif est is not None and math.isfinite(est) and est > 0:
-                row_cost = est
+            if sub_bucket is None:
+                if actual is not None and math.isfinite(actual) and actual > 0:
+                    row_cost = actual
+                elif est is not None and math.isfinite(est) and est > 0:
+                    row_cost = est
             if total_tok <= 0 and calls <= 0 and row_cost is None:
                 continue
             model = _clean_short_model(raw_model) or ""
-            entry = (seen, total_tok, provider, model, calls, inp, out, cache, row_cost)
+            entry = (seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost)
             sid_text = str(sid or "").strip()
             if sid_text:
                 pk = (sid_text, str(raw_model or ""), str(raw_prov or ""), str(raw_url or ""), mode, str(raw_task or ""))
@@ -2452,7 +2553,38 @@ def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None)
                 anonymous_rows.append(entry)
 
     by_provider: dict[str, dict] = {}
-    for seen, total_tok, provider, model, calls, inp, out, cache, row_cost in (*deduped.values(), *anonymous_rows):
+    sub_buckets: dict[str, dict] = {}
+    for seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost in (*deduped.values(), *anonymous_rows):
+        if sub_bucket is not None:
+            if seen >= cutoff_week and sub_bucket != "other":
+                sb = sub_buckets.get(sub_bucket)
+                if sb is None:
+                    sb = {
+                        "day": {"tokens": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "calls": 0},
+                        "week": {"tokens": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "calls": 0},
+                        "latest_ts": 0.0,
+                        "latest_model": None,
+                        "source_mtime": 0.0,
+                    }
+                    sub_buckets[sub_bucket] = sb
+                sb["week"]["calls"] += calls
+                sb["week"]["tokens"] += total_tok
+                sb["week"]["input_tokens"] += inp
+                sb["week"]["output_tokens"] += out
+                sb["week"]["cache_read_tokens"] += cache
+                if seen >= cutoff_day:
+                    sb["day"]["calls"] += calls
+                    sb["day"]["tokens"] += total_tok
+                    sb["day"]["input_tokens"] += inp
+                    sb["day"]["output_tokens"] += out
+                    sb["day"]["cache_read_tokens"] += cache
+                if seen > sb["source_mtime"]:
+                    sb["source_mtime"] = seen
+                if model and seen >= sb["latest_ts"]:
+                    sb["latest_ts"] = seen
+                    sb["latest_model"] = model
+            continue
+
         bucket = by_provider.get(provider)
         if bucket is None:
             bucket = {
@@ -2511,7 +2643,37 @@ def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None)
             r["provider"],
         )
     )
-    return result
+
+    sub_activity: dict[str, dict] = {}
+    for pid, sb in sub_buckets.items():
+        if sb["week"]["tokens"] <= 0 and sb["week"]["calls"] <= 0:
+            continue
+        sub_activity[pid] = {
+            "source_mtime": sb["source_mtime"] or None,
+            "activity": {
+                "day": sb["day"],
+                "week": sb["week"],
+                "model": sb["latest_model"],
+            },
+        }
+    return result, sub_activity
+
+
+def read_api_usage(
+    hermes_home: Path | None = None,
+    *,
+    now: float | None = None,
+    claude_oauth_signed_in: bool = False,
+) -> list[dict]:
+    """Read-only API-key usage aggregates from Hermes' local `state.db` `session_model_usage` tables
+    (`~/.hermes/state.db` and `~/.hermes/profiles/*/state.db`). Excludes OAuth/subscription rows,
+    skips symlinks, never exposes base URLs or secrets, and omits USD cost (`None`) when not recorded."""
+    rows, _ = _read_hermes_usage_tables(
+        hermes_home,
+        now=now,
+        claude_oauth_signed_in=claude_oauth_signed_in,
+    )
+    return rows
 
 
 def read_usage(user_home: Path | None = None, *, now: float | None = None, which=None,
@@ -2600,7 +2762,34 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
             providers.append(found)
     if with_api:
         api_home = Path(hermes_home) if hermes_home is not None else (user_home / ".hermes" if explicit_home else default_hermes_home())
-        api_rows = read_api_usage(api_home, now=now)
+        claude_oauth_signed_in = _signed_in("claude", user_home) or any(
+            p.get("id") == "claude" and bool(p.get("accounts"))
+            for p in providers
+        )
+        api_rows, sub_activity = _read_hermes_usage_tables(
+            api_home,
+            now=now,
+            claude_oauth_signed_in=claude_oauth_signed_in,
+        )
+        if sub_activity:
+            by_pid = {p["id"]: p for p in providers}
+            for pid, sub_act in sub_activity.items():
+                existing = by_pid.get(pid)
+                if existing is not None:
+                    if not existing.get("activity"):
+                        existing["activity"] = sub_act["activity"]
+                        if existing.get("source_mtime") is None and sub_act.get("source_mtime") is not None:
+                            existing["source_mtime"] = sub_act["source_mtime"]
+                        if existing.get("state") == "connected" and not existing.get("windows"):
+                            existing["state"] = "ok"
+                elif pid == "claude" and claude_oauth_signed_in:
+                    providers.append({
+                        "id": "claude",
+                        "windows": [],
+                        "state": "ok",
+                        "source_mtime": sub_act.get("source_mtime"),
+                        "activity": sub_act["activity"],
+                    })
     else:
         api_rows = []
     return {"providers": providers, "api_providers": api_rows}

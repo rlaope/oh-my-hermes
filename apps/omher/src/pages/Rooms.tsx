@@ -3,7 +3,7 @@ import type { OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore } from "../state/store";
 import { t } from "../i18n";
-import { Avatar, GearIcon, PlusIcon } from "../ui";
+import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
 import { Markdown } from "../chat/parts/Markdown";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
@@ -614,12 +614,12 @@ export function RoomsPage() {
     stickyBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
-  // Auto-grow textarea composer up to 140px.
+  // Auto-grow textarea composer up to 160px.
   const resizeComposer = useCallback(() => {
     const el = composerRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(140, Math.max(40, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(160, Math.max(30, el.scrollHeight))}px`;
   }, []);
 
   useEffect(() => {
@@ -1099,6 +1099,8 @@ export function RoomsPage() {
                   ref={nameInputRef}
                   type="text"
                   className="rm-title-in"
+                  autoCapitalize="off"
+                  autoCorrect="off"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -1166,40 +1168,44 @@ export function RoomsPage() {
             <div className="rm-composer">
               <div className="rm-composer-stack">
                 {renderMentionPopover(true)}
-                <div className="rm-composer-in">
-                  <textarea
-                    ref={composerRef}
-                    rows={1}
-                    className="rm-composer-input"
-                    value={firstMsgDraft}
-                    onChange={(e) => {
-                      setFirstMsgDraft(e.target.value);
-                      syncMentionFromCaret(e.target.value, e.target.selectionStart);
-                    }}
-                    onClick={(e) => syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart)}
-                    onKeyUp={(e) => {
-                      if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
-                        syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart);
+                <div className={`rm-composer-box${firstMsgDraft.trim() ? " has" : ""}`}>
+                  <div className="rm-composer-in">
+                    <textarea
+                      ref={composerRef}
+                      rows={1}
+                      className="rm-composer-input"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      value={firstMsgDraft}
+                      onChange={(e) => {
+                        setFirstMsgDraft(e.target.value);
+                        syncMentionFromCaret(e.target.value, e.target.selectionStart);
+                      }}
+                      onClick={(e) => syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart)}
+                      onKeyUp={(e) => {
+                        if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
+                          syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart);
+                        }
+                      }}
+                      onKeyDown={(e) =>
+                        handleComposerKeyDown(e, true, () => {
+                          if (canCreate && firstMsgDraft.trim()) void create(firstMsgDraft);
+                        })
                       }
-                    }}
-                    onKeyDown={(e) =>
-                      handleComposerKeyDown(e, true, () => {
-                        if (canCreate && firstMsgDraft.trim()) void create(firstMsgDraft);
-                      })
-                    }
-                    placeholder={t("rooms.sendPh")}
-                    aria-label={t("rooms.sendPh")}
-                    data-testid="room-msg-input"
-                  />
-                  <button
-                    type="button"
-                    className="rm-send-btn"
-                    disabled={!canCreate || !firstMsgDraft.trim()}
-                    onClick={() => void create(firstMsgDraft)}
-                    data-testid="room-send-btn"
-                  >
-                    {t("rooms.send")}
-                  </button>
+                      placeholder={t("rooms.sendPh")}
+                      aria-label={t("rooms.sendPh")}
+                      data-testid="room-msg-input"
+                    />
+                    <button
+                      type="button"
+                      className="rm-send-btn"
+                      disabled={!canCreate || !firstMsgDraft.trim()}
+                      onClick={() => void create(firstMsgDraft)}
+                      data-testid="room-send-btn"
+                    >
+                      {t("rooms.send")}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1239,7 +1245,6 @@ export function RoomsPage() {
                       const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
                       return (
                         <div key={key} className="rm-sys-pill" data-testid={`room-sys-${ev.seq}`}>
-                          <span className="rm-sys-dot" aria-hidden="true" />
                           <span>
                             {ev.kind === "room.assignment"
                               ? t("rooms.assignedTo", { names })
@@ -1390,42 +1395,42 @@ export function RoomsPage() {
                                 ? t("rooms.roundOf", { n: act.round_index + 1, max: maxRounds })
                                 : t("rooms.round", { n: act.round_index + 1 })
                               : "";
+                          const metaParts = [roundText, elapsed].filter(Boolean);
                           return (
                             <div key={act.member_id} className="rm-live-row" data-testid={`room-act-${act.member_id}`}>
-                              <Avatar bot={resolveRoomBot(act.profile || act.display_name, localBots)} size={22} />
-                              <span className="rm-live-who">{act.display_name}</span>
-                              <span className="rm-live-action">
-                                {act.status === "stopping" ? (
-                                  t("rooms.stopping")
-                                ) : act.tool ? (
-                                  <>
-                                    {t("rooms.runningTool")} <code className="rm-live-tool">{act.tool}</code>
-                                  </>
-                                ) : (
-                                  t("rooms.thinking")
+                              <LiveRing on size={26} gap={2} seed={act.member_id}>
+                                <Avatar bot={resolveRoomBot(act.profile || act.display_name, localBots)} size={26} />
+                              </LiveRing>
+                              <div className="rm-live-line">
+                                <span className="rm-live-who">{act.display_name}</span>
+                                <span className="rm-live-action">
+                                  {act.status === "stopping" ? (
+                                    t("rooms.stopping")
+                                  ) : act.tool ? (
+                                    <>
+                                      {t("rooms.runningTool")} <code className="rm-live-tool">{act.tool}</code>
+                                    </>
+                                  ) : (
+                                    t("rooms.thinking")
+                                  )}
+                                </span>
+                                {metaParts.length > 0 && (
+                                  <span className="rm-live-meta">{metaParts.join(" · ")}</span>
                                 )}
-                              </span>
-                              <span className="rm-live-meta">
-                                {roundText && <span className="rm-round-tag">{roundText}</span>}
-                                {elapsed && <span className="rm-live-elapsed">{elapsed}</span>}
-                              </span>
+                              </div>
                             </div>
                           );
                         })}
                         {queuedActs.length > 0 && (
                           <div className="rm-live-queue">
                             <span className="rm-live-qlabel">{t("rooms.upNext")}</span>
-                            {queuedActs.map((q) => (
-                              <span key={q.member_id} className="rm-live-qchip">
-                                <Avatar bot={resolveRoomBot(q.profile || q.display_name, localBots)} size={15} />
-                                {q.display_name}
-                              </span>
-                            ))}
+                            <span className="rm-live-qnames">{queuedActs.map((q) => q.display_name).join(", ")}</span>
                           </div>
                         )}
                       </div>
                     ) : driverStatus === "blocked" ? (
-                      <div className="rm-live-row">
+                      <div className="rm-live-row rm-live-row-indent">
+                        <span className="rm-live-dot blocked" aria-hidden="true" />
                         <span className="rm-live-action">
                           {pendingActions.length > 0
                             ? t("rooms.blockedWaiting", { count: pendingActions.length })
@@ -1433,12 +1438,10 @@ export function RoomsPage() {
                         </span>
                       </div>
                     ) : (
-                      <div className="rm-live-row">
-                        <span className="rm-typing-dots" aria-hidden="true">
-                          <i />
-                          <i />
-                          <i />
-                        </span>
+                      <div className="rm-live-row rm-live-row-indent">
+                        <LiveRing on size={8} gap={2} seed={selectedId || "room"}>
+                          <span className="rm-live-ring-c" />
+                        </LiveRing>
                         <span className="rm-live-action">
                           {t("rooms.routingTo", {
                             names:
@@ -1523,85 +1526,89 @@ export function RoomsPage() {
             <div className="rm-composer">
               <div className="rm-composer-stack">
                 {renderMentionPopover(false)}
-                {(replyTarget || stagedAtts.length > 0 || uploading) && (
-                  <div className="rm-composer-meta">
-                    {replyTarget && (
-                      <span className="rm-reply-chip" data-testid="room-reply-banner">
-                        <span>{t("rooms.replyingTo", { who: replyTarget.sender })}</span>
-                        <button
-                          type="button"
-                          className="rm-chip-x"
-                          onClick={() => setReplyTarget(null)}
-                          aria-label={t("page.cancel")}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    )}
-                    {stagedAtts.map((att) => (
-                      <span key={att.attachment_id} className="rm-att-chip staged">
-                        <span>{att.name}</span>
-                        <button
-                          type="button"
-                          className="rm-chip-x"
-                          onClick={() => setStagedAtts((prev) => prev.filter((x) => x.attachment_id !== att.attachment_id))}
-                          aria-label={t("page.cancel")}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                    {uploading && <span className="rm-att-chip muted">{t("rooms.uploading")}</span>}
+                <div className={`rm-composer-box${msgDraft.trim() || stagedAtts.length > 0 ? " has" : ""}`}>
+                  {(replyTarget || stagedAtts.length > 0 || uploading) && (
+                    <div className="rm-composer-meta">
+                      {replyTarget && (
+                        <span className="rm-reply-chip" data-testid="room-reply-banner">
+                          <span>{t("rooms.replyingTo", { who: replyTarget.sender })}</span>
+                          <button
+                            type="button"
+                            className="rm-chip-x"
+                            onClick={() => setReplyTarget(null)}
+                            aria-label={t("page.cancel")}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      )}
+                      {stagedAtts.map((att) => (
+                        <span key={att.attachment_id} className="rm-att-chip staged">
+                          <span>{att.name}</span>
+                          <button
+                            type="button"
+                            className="rm-chip-x"
+                            onClick={() => setStagedAtts((prev) => prev.filter((x) => x.attachment_id !== att.attachment_id))}
+                            aria-label={t("page.cancel")}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {uploading && <span className="rm-att-chip muted">{t("rooms.uploading")}</span>}
+                    </div>
+                  )}
+                  <div className="rm-composer-in">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      className="vh"
+                      onChange={(e) => void onFilesPicked(e.target.files)}
+                    />
+                    <button
+                      type="button"
+                      className="rm-attach-btn"
+                      disabled={uploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      aria-label={t("rooms.attach")}
+                      title={t("rooms.attach")}
+                      data-testid="room-attach-btn"
+                    >
+                      <PlusIcon size={15} />
+                    </button>
+                    <textarea
+                      ref={composerRef}
+                      rows={1}
+                      className="rm-composer-input"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      value={msgDraft}
+                      onChange={(e) => {
+                        setMsgDraft(e.target.value);
+                        syncMentionFromCaret(e.target.value, e.target.selectionStart);
+                      }}
+                      onClick={(e) => syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart)}
+                      onKeyUp={(e) => {
+                        if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
+                          syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart);
+                        }
+                      }}
+                      onKeyDown={(e) => handleComposerKeyDown(e, false, () => void send())}
+                      placeholder={t("rooms.sendPh")}
+                      aria-label={t("rooms.sendPh")}
+                      data-testid="room-msg-input"
+                    />
+                    <button
+                      type="button"
+                      className="rm-send-btn"
+                      disabled={sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0)}
+                      onClick={() => void send()}
+                      data-testid="room-send-btn"
+                    >
+                      {t("rooms.send")}
+                    </button>
                   </div>
-                )}
-                <div className="rm-composer-in">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    className="vh"
-                    onChange={(e) => void onFilesPicked(e.target.files)}
-                  />
-                  <button
-                    type="button"
-                    className="rm-attach-btn"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label={t("rooms.attach")}
-                    title={t("rooms.attach")}
-                    data-testid="room-attach-btn"
-                  >
-                    <PlusIcon size={15} />
-                  </button>
-                  <textarea
-                    ref={composerRef}
-                    rows={1}
-                    className="rm-composer-input"
-                    value={msgDraft}
-                    onChange={(e) => {
-                      setMsgDraft(e.target.value);
-                      syncMentionFromCaret(e.target.value, e.target.selectionStart);
-                    }}
-                    onClick={(e) => syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart)}
-                    onKeyUp={(e) => {
-                      if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
-                        syncMentionFromCaret(e.currentTarget.value, e.currentTarget.selectionStart);
-                      }
-                    }}
-                    onKeyDown={(e) => handleComposerKeyDown(e, false, () => void send())}
-                    placeholder={t("rooms.sendPh")}
-                    aria-label={t("rooms.sendPh")}
-                    data-testid="room-msg-input"
-                  />
-                  <button
-                    type="button"
-                    className="rm-send-btn"
-                    disabled={sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0)}
-                    onClick={() => void send()}
-                    data-testid="room-send-btn"
-                  >
-                    {t("rooms.send")}
-                  </button>
                 </div>
               </div>
             </div>

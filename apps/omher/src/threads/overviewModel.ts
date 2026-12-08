@@ -4,7 +4,7 @@ import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
 import { t } from "../i18n";
 import type { HarnessFacts } from "../harness/registry";
-import { threadHarness } from "./ThreadTree";
+import { liveSubagents, threadHarness, threadHasLiveWork, threadLiveStartedAt } from "./ThreadTree";
 import { threadStatus, type ThreadStatus } from "./status";
 import { threadKey, type ThreadRow } from "./types";
 
@@ -82,13 +82,24 @@ function latestSteps(chat: Chat | undefined): Step[] {
 
 function currentLiveStep(chat: Chat | undefined): string | null {
   const turn = chat?.turn;
-  if (!turn) return null;
-  if (turn.status?.trim()) return plain(turn.status);
-  for (let i = turn.steps.length - 1; i >= 0; i -= 1) {
-    const step = turn.steps[i]!;
-    if (step.endedAt === undefined) {
-      return step.detail ? `${step.name}: ${plain(step.detail)}` : step.name;
+  if (turn) {
+    if (turn.status?.trim()) return plain(turn.status);
+    for (let i = turn.steps.length - 1; i >= 0; i -= 1) {
+      const step = turn.steps[i]!;
+      if (step.endedAt === undefined) {
+        return step.detail ? `${step.name}: ${plain(step.detail)}` : step.name;
+      }
     }
+  }
+  const subs = liveSubagents(chat);
+  if (subs.length > 0) {
+    let freshest = subs[0]!;
+    for (let i = 1; i < subs.length; i += 1) {
+      const cur = subs[i]!;
+      if ((cur.lastAt ?? cur.startedAt) >= (freshest.lastAt ?? freshest.startedAt)) freshest = cur;
+    }
+    const label = freshest.step?.trim() || freshest.tool?.trim() || freshest.goal?.trim();
+    if (label) return plain(label);
   }
   return null;
 }
@@ -186,7 +197,7 @@ export function threadsBadgeState(state: AppState): "needs" | "running" | "idle"
       const chat = state.chats[key];
       const hasAsk = chat ? askKeys.has(key) : row.needs;
       if (hasAsk) return "needs";
-      if (chat ? !!chat.turn : row.running) running = true;
+      if (chat ? threadHasLiveWork(chat) : row.running) running = true;
     }
   }
   return running ? "running" : "idle";
@@ -211,8 +222,8 @@ export function buildOverview(
   for (const bot of bots) {
     const rows = state.threads[bot.name] ?? [];
     const botDisplay = bot.display_name || bot.name;
-    // Only mark main chat working when the bot's main chat itself has an active turn (not because a thread runs).
-    const mainRunning = !!state.chats[bot.name]?.turn;
+    // Only mark main chat working when the bot's main chat itself has an active turn or live subagent (not because a thread runs).
+    const mainRunning = threadHasLiveWork(state.chats[bot.name]);
     let workingCount = 0;
     let needsCount = 0;
     const allEntries: ThreadOverviewEntry[] = [];
@@ -222,14 +233,14 @@ export function buildOverview(
       const chat = state.chats[key];
       const ask = asksByKey.get(key) ?? null;
       const status = threadStatus({
-        running: chat ? !!chat.turn : row.running,
+        running: chat ? threadHasLiveWork(chat) : row.running,
         asks: chat ? (ask !== null ? 1 : 0) : row.needs ? 1 : 0,
         lastOutcome: chat?.lastTurn?.outcome ?? null,
       });
       const unread = status === "needs_you" ? 0 : (state.unread[key] ?? 0);
       const recent = recentMessages(chat);
       const pv = previewFrom(botDisplay, row, recent, ask);
-      const startedAtMs = chat?.turn ? chat.turn.startedAt : null;
+      const startedAtMs = threadLiveStartedAt(chat);
 
       if (status === "running") workingCount += 1;
       if (status === "needs_you") needsCount += 1;

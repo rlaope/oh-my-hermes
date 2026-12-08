@@ -343,7 +343,7 @@ export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: strin
               void send();
             }}
           >
-            <textarea value={text} maxLength={COMMENT_MAX} onChange={(e) => setText(e.target.value)} placeholder={t("items.commentPh")} aria-label={t("items.comment")} rows={2} data-testid="items-comment-box" />
+            <textarea value={text} maxLength={COMMENT_MAX} autoCapitalize="off" autoCorrect="off" onChange={(e) => setText(e.target.value)} placeholder={t("items.commentPh")} aria-label={t("items.comment")} rows={2} data-testid="items-comment-box" />
             {actErr && <p className="tk-err">{t("page.failed", { error: actErr })}</p>}
             <button type="submit" className="tk-btn" disabled={busy || !text.trim()} data-testid="items-comment-send">
               {t("items.comment")}

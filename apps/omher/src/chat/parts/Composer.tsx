@@ -563,6 +563,8 @@ export function Composer({
               rows={1}
               value={text}
               disabled={offline}
+              autoCapitalize="off"
+              autoCorrect="off"
               placeholder={
                 offline
                   ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
