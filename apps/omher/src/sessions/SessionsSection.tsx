@@ -14,8 +14,9 @@
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { getStore, useStore } from "../state/store";
-import { CloseIcon, LiveRing, PlusIcon, Popover, TypingDots } from "../ui";
+import { CloseIcon, LiveRing, PlusIcon, SearchIcon, TypingDots } from "../ui";
 import { busyFor, shortTime } from "../app/time";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
@@ -36,7 +37,7 @@ import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, st
 import type { TermPort } from "./termPorts";
 import { countRender, flowingShown, termActs, useAnyFlowing, useTermFace } from "./termActivity";
 import { agentWorking, gitFace, useFolderGit } from "./folderGit";
-import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, groupSpaces, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, spaceBadge, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
+import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, groupSpaces, isAddedFolder, normalizeRemoteCwd, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, remoteFolderGroups, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, spaceBadge, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost } from "./host";
@@ -51,7 +52,7 @@ import type { Account, AccountCli, AccountGroup } from "../lib/protocol";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { CloseToasts } from "./CloseToasts";
-import { askEndRemote, MachineGlyph, RemoteDeviceDrawer, RemoteDevicePill, RemoteEndAsk, remoteStateLine, useRemoteDevices, useRemoteTick } from "./RemoteTerm";
+import { AddMachineGlyph, askEndRemote, LaptopGlyph, MachineGlyph, RemoteDeviceRail, RemoteEndAsk, RemoteQuickConnectStrip, remoteStateLine, useRemoteDevices, useRemoteTick } from "./RemoteTerm";
 import { askMoveConv, canMoveNow, MoveConvAsk } from "./MoveConv";
 import { isRemote, readRemoteFolders, REMOTE_AGENT_IDS, validRemoteCwd, type RemoteProbe } from "./rterm";
 import { AttachCard, type AttachSeed } from "../peers/AttachCard";
@@ -104,6 +105,8 @@ export function SessionsHeader() {
   const [inDevice, setInDevice] = useState<string | undefined>(undefined);
   const [attachSeed, setAttachSeed] = useState<AttachSeed | null>(null);
   const plus = useRef<HTMLButtonElement>(null);
+  const remoteOnly = useServerMode().mode === "remote";
+  const remoteTermsOn = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).remoteTerms;
   useEffect(
     () =>
       onOpenNewSessionMenu((opts) => {
@@ -118,13 +121,25 @@ export function SessionsHeader() {
       <span>{t("nav.terminals")}</span>
       <span className="ss-add">
         <CollapseAllButton />
+        {remoteTermsOn && !remoteOnly && (
+          <button
+            type="button"
+            className="ss-plus ss-add-dev"
+            aria-label={t("rterm.addMachine")}
+            title={t("rterm.addMachine")}
+            onClick={() => setAttachSeed({})}
+            data-testid="session-add-machine"
+          >
+            <AddMachineGlyph size={13} />
+          </button>
+        )}
         <button
           ref={plus}
           type="button"
           className="ss-plus"
           aria-label={t("term.new")}
           title={t("term.new")}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => {
             setInFolder(undefined);
@@ -168,102 +183,6 @@ export function SessionsHeader() {
   );
 }
 
-/** The menu spans the section, 8px inside both sidebar edges. */
-const MENU_W = "min(240px, calc(var(--side-w) - 16px))";
-
-/** Space kept between the menu and what it must not cover. */
-const MENU_GAP = 6;
-/** Space kept between the menu's edge and a sidebar row it stops at. */
-const ROW_CLEAR = 2;
-/** Opened above its row, the menu keeps at least this much air under the row above it: a band of the sidebar's own
- *  colour (`.ss-pop.ui-pop-top::before`, the same height) covers what lies there. Sidebar rows stand 2px apart, so the
- *  air reaches into the next row's empty top padding, which the band hides; no row shows half. */
-export const MENU_AIR = 6;
-
-/** Where the + menu goes, how tall it may be in all (`max`) and, opened above its row, how tall the band of air over
- *  it is (`air`). It opens under its row when the whole list fits above the sidebar's bottom rows (Automations,
- *  Plugins, Settings, You), else on the side with more room. A list that fits whole above its row is never cut: the
- *  sidebar row its top edge would cross is hidden whole by the band instead. A list that does not fit scrolls
- *  inside, and its edge stops on a row boundary. Either way no row shows half. */
-export function fitMenu(
-  anchor: { top: number; bottom: number },
-  natural: number,
-  gap: number,
-  limits: { top: number; bottom: number },
-  rows: { top: number; bottom: number }[],
-): { side: "top" | "bottom"; max: number; air: number } {
-  const below = limits.bottom - (anchor.bottom + gap);
-  const above = anchor.top - gap - limits.top;
-  if (natural <= below || below >= above) {
-    let end = Math.min(anchor.bottom + gap + natural, limits.bottom);
-    // pull the edge back past every row it would cross (moving it can reach the row before)
-    for (let cut; (cut = rows.find((r) => r.top < end + ROW_CLEAR && r.bottom > end && r.top >= anchor.bottom)); ) end = cut.top - ROW_CLEAR;
-    return { side: "bottom", max: Math.max(0, end - anchor.bottom - gap), air: 0 };
-  }
-  const whole = anchor.top - gap - natural;
-  if (whole >= limits.top) {
-    // the band grows up to the top of each row it would cross (rows stand 2px apart: it ends 1px under the row
-    // before); never over the sidebar's own top rows, where the list is cut as below
-    let air = MENU_AIR;
-    for (let cut; (cut = rows.find((r) => r.top < whole - air + 1 && r.bottom > whole - air - 1 && r.bottom <= anchor.top)); ) air = whole - cut.top + 1;
-    if (whole - air >= limits.top - MENU_GAP) return { side: "top", max: natural, air };
-  }
-  let start = Math.max(whole, limits.top);
-  // a row that begins above the band must end above it; one that begins in the band is hidden by it and the menu. The
-  // edge lands within a px of `start` (offsets round), so a row within 1px of the band counts as in it, and the menu
-  // then stops 1px further down; with rows 2px apart that never reaches the next row's top.
-  for (let cut; (cut = rows.find((r) => r.top < start - MENU_AIR + 1 && r.bottom > start - MENU_AIR - 1 && r.bottom <= anchor.top)); ) start = cut.bottom + MENU_AIR + 1;
-  return { side: "top", max: Math.max(0, anchor.top - gap - start), air: MENU_AIR };
-}
-
-/** Measure the open menu `box` (its list scrolls in `.ss-scroll`) against the sidebar, and again on resize and
- *  whenever `shape` changes (the folded agents opened or closed). */
-function useMenuFit(box: RefObject<HTMLDivElement | null>, ready: boolean, shape = "") {
-  const [fit, setFit] = useState<{ side: "top" | "bottom"; max: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!ready) return;
-    const pop = box.current?.closest<HTMLElement>(".ss-pop");
-    const measure = () => {
-      const menu = box.current;
-      const list = menu?.querySelector<HTMLElement>(".ss-scroll");
-      // the row the menu is placed against (its positioned container)
-      const anchor = pop?.offsetParent;
-      if (!menu || !pop || !list || !(anchor instanceof HTMLElement)) return;
-      const side = anchor.closest(".side");
-      const a = anchor.getBoundingClientRect();
-      const top = side?.querySelector(".side-top")?.getBoundingClientRect().bottom ?? 0;
-      const foot = side?.querySelector(".side-foot")?.getBoundingClientRect().top ?? innerHeight;
-      // the menu's own header, padding and border around the list, and the list's full height
-      const chrome = pop.offsetHeight - list.clientHeight;
-      const natural = chrome + list.scrollHeight;
-      // the gap between the row and the menu, the same on both sides (offsets ignore the pop-in transform)
-      const gap = Math.max(0, pop.classList.contains("ui-pop-bottom") ? pop.offsetTop - anchor.offsetHeight : -pop.offsetTop - pop.offsetHeight);
-      // rows as drawn: a group's rows, not the group (TERMINALS lists folder groups), and only what its list shows
-      const rows = [...(side?.querySelectorAll(".bot-list:not(.ss-list) > *, .ss-list .tg > *, .side-sec > .side-sh, .side > :not(.side-sec)") ?? [])]
-        .map((r) => {
-          const b = r.getBoundingClientRect();
-          const box = r.closest(".bot-list")?.getBoundingClientRect();
-          return box && (b.bottom <= box.top || b.top >= box.bottom) ? null : b;
-        })
-        .filter((b): b is DOMRect => !!b);
-      const f = fitMenu(a, natural, gap, { top: Math.max(top, 0) + MENU_GAP, bottom: Math.min(foot, innerHeight) - MENU_GAP }, rows);
-      // the band above an upward menu (`.ss-pop.ui-pop-top::before`) is as tall as the air it keeps
-      pop.style.setProperty("--ss-air", `${f.air}px`);
-      // whole px down: a fraction up would set the menu's edge into the row it stops at
-      setFit({ side: f.side, max: Math.max(0, Math.floor(f.max - chrome)) });
-    };
-    measure();
-    addEventListener("resize", measure);
-    return () => {
-      removeEventListener("resize", measure);
-      // the next thing shown in this box keeps the plain band
-      pop?.style.removeProperty("--ss-air");
-    };
-    // measured again once placed on its side: the gap to the row differs above and below
-  }, [box, ready, fit?.side, shape]);
-  return fit;
-}
-
 /** Whether the list `el` has more below what it shows: its bottom edge then fades, saying it scrolls. */
 function useMoreBelow(el: RefObject<HTMLDivElement | null>, on: boolean, shape: boolean) {
   const [more, setMore] = useState(false);
@@ -286,11 +205,9 @@ function useMoreBelow(el: RefObject<HTMLDivElement | null>, on: boolean, shape: 
 /** Primary remote harnesses shown above the "More agents" fold when a remote computer is selected. */
 const REMOTE_PRIMARY: readonly AgentId[] = ["claude", "codex", "omo", "omh", "grok", "agy"];
 
-/** The SESSIONS + menu: the installed agents with their mark and name (by tier; the last one used has the focus), then one "More
- *  agents" row that opens the agents that are not installed, dimmed, each with its install line as text (picking one
- *  copies that line; omher installs nothing), there as the menu first opens. A compact
- *  device picker beside the "New terminal" heading switches between this computer (default) and any remote computer.
- *  Arrow keys move, Tab toggles the device drawer, Enter picks, Esc closes. */
+/** Centered 500px command launcher for New terminal (`Cmd+T` defaults to this computer; per-device `+` pre-selects
+ *  that machine and optional folder). 1-depth horizontal device rail (Tab cycles), unified folder chip (⌘D) + instant
+ *  agent/shell filter, zero nested box-in-box, zero sidebar occlusion. */
 function NewSessionMenu({
   onClose,
   trigger,
@@ -307,6 +224,8 @@ function NewSessionMenu({
   const ss = useSessions();
   const accounts = useAccounts();
   const box = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
   }, [ss.agents]);
@@ -315,14 +234,17 @@ function NewSessionMenu({
   const remoteTermsOn = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).remoteTerms;
   const devices = useRemoteDevices();
   const [device, setDevice] = useState<string>(() => (initialDevice && remoteTermsOn ? initialDevice : "local"));
-  const [deviceOpen, setDeviceOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
   const currentDevice = device === "local" ? null : devices.find((d) => d.on === device) ?? null;
   const isRemoteMode = !!currentDevice;
-  const [remoteCwd, setRemoteCwd] = useState<string>("~");
+  const [remoteCwd, setRemoteCwd] = useState<string>(() =>
+    initialDevice && initialDevice !== "local" && initialFolder ? normalizeRemoteCwd(initialFolder) : "~",
+  );
   const [remoteCwdDraft, setRemoteCwdDraft] = useState<string>("");
   const [remoteCwdErr, setRemoteCwdErr] = useState(false);
   const [remoteProbe, setRemoteProbe] = useState<RemoteProbe | null>(null);
   const [probing, setProbing] = useState(false);
+  const [filter, setFilter] = useState("");
 
   // non-blocking probe whenever a remote computer is picked: populates installed harnesses & tmux badge without blocking clicks
   useEffect(() => {
@@ -351,34 +273,42 @@ function NewSessionMenu({
   const here = (a: { id: string }) => !remote || agentDef(a.id).mode !== "hermes";
   const parts = all && remote ? { shown: all.shown.filter(here), more: all.more.filter(here) } : all;
   const agents = parts ? [...parts.shown, ...parts.more] : null;
-  // the agents that are not installed stay folded until the person opens them
   const [unfold, setUnfold] = useState(false);
   const [copied, setCopied] = useState<AgentId | null>(null);
-  // the first row takes the focus once the list is there (installed first, so it is the one Enter should pick)
   const ready = agents !== null;
-  // the folder it starts in: the chip at the top (the last folder used, else home)
-  const [folder, setFolder] = useState<string | null>(initialFolder ?? null);
+  const [folder, setFolder] = useState<string | null>(initialDevice && initialDevice !== "local" ? null : (initialFolder ?? null));
   const [folders, setFolders] = useState(false);
-  // measured again whenever its rows change (the folded agents, the folder list, the device drawer)
-  const fit = useMenuFit(box, ready, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${deviceOpen ? "dev" : ""}:${device}`);
-  // once placed (a hidden menu cannot take focus)
-  const placed = fit !== null;
-  const list = useRef<HTMLDivElement>(null);
-  const more = useMoreBelow(list, placed, unfold);
+  const more = useMoreBelow(list, ready, unfold);
   const first = parts ? menuFocus(parts.shown, ss.recent) : null;
+
   useEffect(() => {
-    if (!placed) return;
-    const row = first ? box.current?.querySelector<HTMLButtonElement>(`[data-testid="session-agent-${first}"]`) : null;
-    (row ?? box.current?.querySelector<HTMLButtonElement>("[role=menuitem]"))?.focus({ preventScroll: true });
-    // focus once, when the menu is placed
+    if (!ready && !isRemoteMode) return;
+    const rowEl = first && !isRemoteMode ? box.current?.querySelector<HTMLButtonElement>(`[data-testid="session-agent-${first}"]`) : null;
+    (rowEl ?? box.current?.querySelector<HTMLButtonElement>('[data-testid^="session-agent-"]'))?.focus({ preventScroll: true });
+    // focus once when ready so Enter launches immediately (typing anywhere focuses filter smoothly)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placed]);
-  const close = (why: "escape" | "outside" | "pick") => {
-    onClose();
-    if (why === "escape") trigger.current?.focus();
-  };
-  // the default is the folder of the terminal open now (a new one goes under the folder the person works in), else
-  // the last folder used, else home; never a folder found gone (nothing starts there)
+  }, [ready, isRemoteMode]);
+
+  const close = useCallback(
+    (why: "escape" | "outside" | "pick") => {
+      onClose();
+      if (why === "escape") trigger.current?.focus();
+    },
+    [onClose, trigger],
+  );
+
+  // Close on Escape even if focus is outside the dialog (never interrupt IME composition)
+  useEffect(() => {
+    const onWinKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
+      if (box.current?.contains(document.activeElement)) return;
+      e.preventDefault();
+      close("escape");
+    };
+    window.addEventListener("keydown", onWinKey);
+    return () => window.removeEventListener("keydown", onWinKey);
+  }, [close]);
+
   const goneNow = useGoneFolders();
   const ui = getStore().getSnapshot().ui;
   const openId = ui.view === "session" ? ui.session : null;
@@ -395,22 +325,31 @@ function NewSessionMenu({
     }
     getSessions().startTerminal(id, at || undefined);
   };
-  /** Shell ▸: a Shell row that runs shell `shell` (an id from the shell's own list). */
   const pickShell = (shell: string) => {
     close("pick");
     getSessions().startTerminal(SHELL, at || undefined, shell);
   };
   const selectDevice = (id: string) => {
     setDevice(id);
-    setDeviceOpen(false);
+    setQuickOpen(false);
     setFolders(false);
     setShellsOpen(false);
     setRemoteCwd("~");
     setRemoteCwdDraft("");
     setRemoteCwdErr(false);
     requestAnimationFrame(() => {
-      box.current?.querySelector<HTMLButtonElement>('[data-testid="session-agent-claude"], [data-testid="session-agent-shell"]')?.focus({ preventScroll: true });
+      box.current?.querySelector<HTMLButtonElement>('[data-testid="session-agent-claude"], [data-testid="session-agent-shell"], [data-testid^="session-agent-"]')?.focus({ preventScroll: true });
     });
+  };
+  const cycleDevice = (dir: 1 | -1) => {
+    const ids = ["local", ...devices.map((d) => d.on)];
+    if (ids.length <= 1) {
+      if (!remote) setQuickOpen((v) => !v);
+      return;
+    }
+    const idx = Math.max(0, ids.indexOf(device));
+    const next = ids[(idx + dir + ids.length) % ids.length]!;
+    selectDevice(next);
   };
   const applyRemoteFolder = () => {
     const v = remoteCwdDraft.trim() || "~";
@@ -418,7 +357,7 @@ function NewSessionMenu({
       setRemoteCwdErr(true);
       return;
     }
-    setRemoteCwd(v);
+    setRemoteCwd(normalizeRemoteCwd(v));
     setRemoteCwdDraft("");
     setRemoteCwdErr(false);
     setFolders(false);
@@ -429,12 +368,11 @@ function NewSessionMenu({
     const primary: AgentId[] = [...REMOTE_PRIMARY];
     const rest: AgentId[] = REMOTE_AGENT_IDS.filter((id) => !primary.includes(id));
     if (!installed) return { shown: primary, more: rest, installed };
-    // lift any detected secondary harness into primary while keeping primary harnesses easy to reach
     const shown = [...primary.filter((id) => installed.has(id)), ...rest.filter((id) => installed.has(id)), ...primary.filter((id) => !installed.has(id))];
     const moreIds = rest.filter((id) => !installed.has(id));
     return { shown, more: moreIds, installed };
   }, [remoteProbe]);
-  // Shell ▸: the shells this computer offers, when there is more than one (the plain Shell row keeps the default)
+
   const shells = useShells();
   const [shellsOpen, setShellsOpen] = useState(false);
   const shellMore = useRef<HTMLButtonElement>(null);
@@ -453,13 +391,28 @@ function NewSessionMenu({
     setFolders(false);
   };
   const { recent: recentFolders, home } = folderChoices(ss.recent, ss.home);
-  // an agent that is not installed: its install line goes to the clipboard, as text (omher runs nothing)
   const copyInstall = (id: AgentId) => {
     void navigator.clipboard?.writeText(installLine(id)).then(
       () => setCopied(id),
       () => undefined,
     );
   };
+
+  const q = filter.trim().toLowerCase();
+  const shellMatches = !q || matchesSearch(q, t("term.shell"), "shell", "terminal", "zsh", "bash", "fish");
+  const filterLocal = (listIn: NonNullable<typeof agents>) =>
+    !q ? listIn : listIn.filter((a) => matchesSearch(q, a.id, agentLabel(a.id, ss.agents), sessionAccountSuffix(accounts.groups, a.id)));
+  const filterRemote = (listIn: AgentId[]) =>
+    !q ? listIn : listIn.filter((id) => matchesSearch(q, id, agentDef(id).label));
+
+  const shownLocal = filterLocal(parts?.shown ?? []);
+  const moreLocal = filterLocal(parts?.more ?? []);
+  const shownRemote = filterRemote(remoteOrdered.shown);
+  const moreRemote = filterRemote(remoteOrdered.more);
+  const hasAnyMatch = isRemoteMode
+    ? shellMatches || shownRemote.length > 0 || moreRemote.length > 0
+    : shellMatches || shownLocal.length > 0 || moreLocal.length > 0;
+
   const row = (a: NonNullable<typeof agents>[number]) => {
     const label = agentLabel(a.id, ss.agents);
     const account = sessionAccountSuffix(accounts.groups, a.id);
@@ -480,21 +433,21 @@ function NewSessionMenu({
         </span>
         <span className="ss-n ss-n-as" title={account ? `${label} ${account}` : label}>
           {missing ? (
-            // the state word shares the name's line, so the install line under them has the whole width
             <span className="ss-head">
               <span className="ss-l">{label}</span>
               <span className="ss-missing">{copied === a.id ? t("ss.copiedInstall") : t("sessions.notInstalled")}</span>
             </span>
           ) : (
-            <span className="ss-l">{label}</span>
-          )}
-          {account && !missing && (
-            <span className="ss-as" data-testid={`session-account-${a.id}`}>
-              {account}
+            <span className="ss-head ss-head-inline">
+              <span className="ss-l">{label}</span>
+              {account && (
+                <span className="ss-as" data-testid={`session-account-${a.id}`}>
+                  {account}
+                </span>
+              )}
             </span>
           )}
           {missing && (
-            // whole, on as many lines as it needs; it breaks between its words before it breaks inside one
             <span className="ss-as ss-install" data-testid={`session-install-${a.id}`}>
               {installLine(a.id).split(" ").map((word, i) => (
                 <Fragment key={i}>
@@ -530,44 +483,77 @@ function NewSessionMenu({
       </button>
     );
   };
-  return (
-    <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("term.new")} className={`ss-pop${ready && !fit ? " ss-pop-measuring" : ""}`}>
+
+  const launcher = (
+    <div
+      className="ss-launcher-veil"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close("outside");
+      }}
+      data-testid="session-launcher-veil"
+    >
       <div
         ref={box}
-        role="menu"
+        role="dialog"
+        aria-modal="true"
         aria-label={t("term.new")}
+        className="ss-launcher-dlg ss-pop"
         data-testid="session-menu"
         data-device={device}
         onKeyDown={(e) => {
-          // typing inside the remote folder input uses normal text keys
-          if ((e.target as HTMLElement | null)?.tagName === "INPUT") {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
+          const target = e.target as HTMLElement | null;
+          const inInput = target?.tagName === "INPUT";
+          // ⌘D / Ctrl+D toggles folder picker
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+            e.preventDefault();
+            setFolders((v) => !v);
+            return;
+          }
+          // Tab / Shift+Tab switches devices cleanly when not navigating inside an open sub-panel
+          if (e.key === "Tab" && remoteTermsOn && !folders && !quickOpen && (!inInput || target?.dataset.testid === "session-filter") && (devices.length > 0 || !remote)) {
+            e.preventDefault();
+            cycleDevice(e.shiftKey ? -1 : 1);
+            return;
+          }
+          if (e.key === "Escape") {
+            if (composing(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (folders) {
               setFolders(false);
+              return;
+            }
+            if (quickOpen) {
+              setQuickOpen(false);
+              return;
+            }
+            if (shellsOpen) {
+              closeShells();
+              return;
+            }
+            if (inInput && filter) {
+              setFilter("");
+              return;
+            }
+            close("escape");
+            return;
+          }
+          if (inInput) {
+            if (target?.dataset.testid === "session-filter") {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+                return;
+              }
+              if (e.key === "Enter" && !composing(e)) {
+                e.preventDefault();
+                list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(.off)')?.click();
+                return;
+              }
             }
             return;
           }
-          // Tab toggles the device selector drawer cleanly from anywhere inside the popover
-          if (e.key === "Tab" && remoteTermsOn) {
-            e.preventDefault();
-            setDeviceOpen((v) => {
-              const next = !v;
-              if (next) {
-                requestAnimationFrame(() => box.current?.querySelector<HTMLButtonElement>('[data-testid="session-device-local"]')?.focus({ preventScroll: true }));
-              }
-              return next;
-            });
-            return;
-          }
-          if (deviceOpen && e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            setDeviceOpen(false);
-            return;
-          }
-          // inside Shell ▸: Esc and ← close the list only, back on its chevron
-          if (shellsOpen && shellList.current?.contains(document.activeElement) && (e.key === "Escape" || e.key === "ArrowLeft")) {
+          if (shellsOpen && shellList.current?.contains(document.activeElement) && e.key === "ArrowLeft") {
             e.preventDefault();
             e.stopPropagation();
             closeShells();
@@ -578,46 +564,60 @@ function NewSessionMenu({
             setShellsOpen(true);
             return;
           }
-          const items = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+          const items = [...(list.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
           const i = items.indexOf(document.activeElement as HTMLButtonElement);
-          const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
-          if (to === null || !items.length) return;
-          e.preventDefault();
-          const next = items[(to + items.length) % items.length];
-          next?.focus({ preventScroll: true });
-          next?.scrollIntoView({ block: "nearest" });
+          if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+            if (!items.length) return;
+            e.preventDefault();
+            if (e.key === "ArrowUp" && i <= 0) {
+              filterRef.current?.focus({ preventScroll: true });
+              return;
+            }
+            const to = e.key === "ArrowDown" ? (i < 0 ? 0 : i + 1) : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : items.length - 1;
+            const next = items[(to + items.length) % items.length];
+            next?.focus({ preventScroll: true });
+            next?.scrollIntoView({ block: "nearest" });
+            return;
+          }
+          // Printable non-space character typed while focused on a list item appends to filter without dropping the first char
+          if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !composing(e)) {
+            e.preventDefault();
+            setFilter((prev) => prev + e.key);
+            setShellsOpen(false);
+            filterRef.current?.focus({ preventScroll: true });
+          }
         }}
       >
-        <div className="ss-h-row">
-          <div className="ss-h">{t("term.new")}</div>
-          {remoteTermsOn && (
-            <RemoteDevicePill
-              device={device}
-              devices={devices}
-              open={deviceOpen}
-              onToggle={() => setDeviceOpen((v) => !v)}
-            />
-          )}
-        </div>
-        {deviceOpen && remoteTermsOn && (
-          <RemoteDeviceDrawer
+        {remoteTermsOn ? (
+          <RemoteDeviceRail
             device={device}
             devices={devices}
             remoteOnlyMode={remote}
+            quickOpen={quickOpen}
             onPick={selectDevice}
+            onToggleQuick={() => setQuickOpen((v) => !v)}
+          />
+        ) : (
+          <div className="ss-launch-head">
+            <span className="ss-h">{t("term.new")}</span>
+          </div>
+        )}
+        {quickOpen && remoteTermsOn && (
+          <RemoteQuickConnectStrip
+            devices={devices}
+            remoteOnlyMode={remote}
             onConnect={(seed) => {
               close("pick");
               onConnectMachine?.(seed);
             }}
           />
         )}
-        {!isRemoteMode && agents === null && <div className="ss-empty">{t("ss.lookingAgents")}</div>}
-        {isRemoteMode ? (
-          <>
+
+        <div className="ss-launch-bar">
+          {isRemoteMode ? (
             <button
               type="button"
-              role="menuitem"
-              className={`ss-item ss-at remote${currentDevice.mode === "ssh" ? " ssh" : ""}`}
+              className={`ss-launch-folder remote${currentDevice.mode === "ssh" ? " ssh" : ""}${folders ? " on" : ""}`}
               aria-expanded={folders}
               title={remoteCwd}
               onClick={() => setFolders((v) => !v)}
@@ -626,61 +626,14 @@ function NewSessionMenu({
               <span className="ss-ic" aria-hidden="true">
                 <FolderGlyph />
               </span>
-              <span className="ss-n">{remoteCwd === "~" ? "~" : folderName(remoteCwd)}</span>
-              <span className="ss-path">{remoteCwd === "~" ? (probing ? t("rterm.probing") : currentDevice.label) : parentPath(remoteCwd) || remoteCwd}</span>
+              <span className="ss-lf-name">{remoteCwd === "~" ? "~" : folderName(remoteCwd)}</span>
+              <span className="ss-lf-path">{remoteCwd === "~" ? (probing ? t("rterm.probing") : currentDevice.label) : parentPath(remoteCwd) || remoteCwd}</span>
+              <ChevronDown size={9} />
             </button>
-            {folders && (
-              <div className="ss-folders ss-rfolder" data-testid="session-folders">
-                {["~", ...remoteRecent].map((cwd) => (
-                  <button
-                    key={cwd}
-                    type="button"
-                    role="menuitem"
-                    className={`ss-item${remoteCwd === cwd ? " on" : ""}`}
-                    title={cwd}
-                    onClick={() => {
-                      setRemoteCwd(cwd);
-                      setFolders(false);
-                    }}
-                    data-testid="session-folder-pick"
-                  >
-                    <span className="ss-ic" />
-                    <span className="ss-n">{cwd === "~" ? "~" : folderName(cwd)}</span>
-                    <span className="ss-path">{cwd === "~" ? remoteProbe?.home || "" : parentPath(cwd)}</span>
-                  </button>
-                ))}
-                <div className="ss-rfolder-in">
-                  <input
-                    value={remoteCwdDraft}
-                    onChange={(e) => {
-                      setRemoteCwdDraft(e.target.value);
-                      if (remoteCwdErr) setRemoteCwdErr(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        applyRemoteFolder();
-                      }
-                    }}
-                    placeholder={t("rterm.remoteFolderPh")}
-                    spellCheck={false}
-                    aria-label={t("rterm.remoteFolder")}
-                    data-testid="session-remote-cwd-input"
-                  />
-                  <button type="button" className="ss-rfolder-go" onClick={applyRemoteFolder} data-testid="session-remote-cwd-apply">
-                    {t("rterm.remoteFolderApply")}
-                  </button>
-                </div>
-                {remoteCwdErr && <div className="ss-rfolder-err">{t("rterm.remoteFolderBad")}</div>}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
+          ) : (
             <button
               type="button"
-              role="menuitem"
-              className="ss-item ss-at"
+              className={`ss-launch-folder${folders ? " on" : ""}`}
               aria-expanded={folders}
               title={at}
               onClick={() => setFolders((v) => !v)}
@@ -689,133 +642,215 @@ function NewSessionMenu({
               <span className="ss-ic" aria-hidden="true">
                 <FolderGlyph />
               </span>
-              <span className="ss-n">{at ? folderName(at) : t("sessions.findingHome")}</span>
-              <span className="ss-path">{at ? parentPath(tildePath(at, ss.home)) : ""}</span>
+              <span className="ss-lf-name">{at ? folderName(at) : t("sessions.findingHome")}</span>
+              {at && parentPath(tildePath(at, ss.home)) && <span className="ss-lf-path">{parentPath(tildePath(at, ss.home))}</span>}
+              <ChevronDown size={9} />
             </button>
-            {folders && (
-              <div className="ss-folders" data-testid="session-folders">
-                {[...recentFolders, ...(home ? [home] : [])].map((cwd) => (
-                  <button
-                    key={cwd}
-                    type="button"
-                    role="menuitem"
-                    className={`ss-item${at && pathKey(cwd) === pathKey(at) ? " on" : ""}`}
-                    title={cwd}
-                    onClick={() => {
-                      setFolder(cwd);
-                      setFolders(false);
-                    }}
-                    data-testid="session-folder-pick"
-                  >
-                    <span className="ss-ic" />
-                    <span className="ss-n">{folderName(cwd)}</span>
-                    <span className="ss-path">{parentPath(tildePath(cwd, ss.home))}</span>
-                  </button>
-                ))}
-                <button type="button" role="menuitem" className="ss-item" onClick={() => void choose()} data-testid="session-choose">
-                  <span className="ss-ic" />
-                  <span className="ss-n">{t("sessions.choose")}</span>
-                </button>
-              </div>
-            )}
-          </>
-        )}
-        <div className="ss-sep" />
-        <div ref={list} className={`ss-scroll${more ? " more" : ""}${deviceOpen ? " dim" : ""}`} style={fit ? { maxHeight: fit.max } : undefined} data-testid="session-menu-list">
-        {isRemoteMode ? (
-          <>
-            <div className="ss-shell-row" key="shell">
-              <button type="button" role="menuitem" className="ss-item" title={t("rterm.tip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
-                <span className="ss-ic">
-                  <TermRowMark agent={null} size={16} />
+          )}
+          <div className="ss-launch-search">
+            <span className="ss-launch-search-ic" aria-hidden="true">
+              <SearchIcon />
+            </span>
+            <input
+              ref={filterRef}
+              type="text"
+              className="ss-launch-in"
+              value={filter}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFilter(v);
+                if (v) setShellsOpen(false);
+              }}
+              placeholder={t("rterm.filterAgentsPh")}
+              aria-label={t("rterm.filterAgentsPh")}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              data-testid="session-filter"
+            />
+          </div>
+        </div>
+
+        {folders && isRemoteMode && (
+          <div className="ss-folders ss-rfolder ss-launch-folders" data-testid="session-folders">
+            {["~", ...remoteRecent].map((cwd) => (
+              <button
+                key={cwd}
+                type="button"
+                role="menuitem"
+                className={`ss-item${remoteCwd === cwd ? " on" : ""}`}
+                title={cwd}
+                onClick={() => {
+                  setRemoteCwd(cwd);
+                  setFolders(false);
+                }}
+                data-testid="session-folder-pick"
+              >
+                <span className="ss-ic" aria-hidden="true">
+                  <FolderGlyph />
                 </span>
-                <span className="ss-n">{t("term.shell")}</span>
-                {remoteProbe?.has_tmux && <span className="ss-rtag">{t("rterm.tmux")}</span>}
+                <span className="ss-n">{cwd === "~" ? "~" : folderName(cwd)}</span>
+                <span className="ss-path">{cwd === "~" ? remoteProbe?.home || "" : parentPath(cwd)}</span>
+              </button>
+            ))}
+            <div className="ss-rfolder-in">
+              <input
+                value={remoteCwdDraft}
+                onChange={(e) => {
+                  setRemoteCwdDraft(e.target.value);
+                  if (remoteCwdErr) setRemoteCwdErr(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !composing(e)) {
+                    e.preventDefault();
+                    applyRemoteFolder();
+                  }
+                }}
+                placeholder={t("rterm.remoteFolderPh")}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-label={t("rterm.remoteFolder")}
+                data-testid="session-remote-cwd-input"
+              />
+              <button type="button" className="ss-rfolder-go" onClick={applyRemoteFolder} data-testid="session-remote-cwd-apply">
+                {t("rterm.remoteFolderApply")}
               </button>
             </div>
-            {remoteOrdered.shown.map(remoteRow)}
-            {remoteOrdered.more.length > 0 && (
-              <button
-                type="button"
-                role="menuitem"
-                className="ss-item ss-more"
-                aria-expanded={unfold}
-                onClick={() => setUnfold((v) => !v)}
-                data-testid="session-more"
-              >
-                <span className="ss-ic ss-more-ic" aria-hidden="true">
-                  {unfold ? "⌄" : "›"}
-                </span>
-                <span className="ss-n">{t("ss.moreAgents")}</span>
-                <span className="ss-missing">{remoteOrdered.more.length}</span>
-              </button>
-            )}
-            {unfold && remoteOrdered.more.map(remoteRow)}
-          </>
-        ) : (
-          <>
-            {ready && (
-              <div className="ss-shell-row" key="shell">
-                <button type="button" role="menuitem" className="ss-item" title={t("term.shellTip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
-                  <span className="ss-ic">
-                    <TermRowMark agent={null} size={16} />
-                  </span>
-                  <span className="ss-n ss-n-as">
-                    <span className="ss-l">{t("term.shell")}</span>
-                  </span>
-                </button>
-                {shells && shells.length > 1 && (
-                  <button
-                    ref={shellMore}
-                    type="button"
-                    role="menuitem"
-                    className={`ss-item ss-shell-more${shellsOpen ? " on" : ""}`}
-                    aria-haspopup="menu"
-                    aria-expanded={shellsOpen}
-                    aria-label={t("term.shellPick")}
-                    title={t("term.shellPick")}
-                    onClick={() => setShellsOpen((v) => !v)}
-                    data-testid="session-shell-more"
-                  >
-                    <ChevronRight size={10} />
-                  </button>
-                )}
-              </div>
-            )}
-            {ready && shellsOpen && shells && shells.length > 1 && (
-              <div ref={shellList} className="ss-shells" role="group" aria-label={t("term.shellPick")} data-testid="session-shells">
-                {shells.map((s) => {
-                  const isDefault = defaultShell ? s.id === defaultShell : s.default;
-                  return (
-                    <button key={s.id} type="button" role="menuitem" className="ss-item" title={s.path} onClick={() => pickShell(s.id)} data-testid="session-shell-pick" data-shell={s.id}>
-                      <span className="ss-ic" />
-                      <span className="ss-n">{s.label}</span>
-                      {isDefault && <span className="ss-missing">{t("term.shellDefault")}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {(parts?.shown ?? []).map(row)}
-            {parts && parts.more.length > 0 && (
-              <button
-                type="button"
-                role="menuitem"
-                className="ss-item ss-more"
-                aria-expanded={unfold}
-                onClick={() => setUnfold((v) => !v)}
-                data-testid="session-more"
-              >
-                <span className="ss-ic ss-more-ic" aria-hidden="true">
-                  {unfold ? "⌄" : "›"}
-                </span>
-                <span className="ss-n">{t("ss.moreAgents")}</span>
-                <span className="ss-missing">{parts.more.length}</span>
-              </button>
-            )}
-            {unfold && parts?.more.map(row)}
-          </>
+            {remoteCwdErr && <div className="ss-rfolder-err">{t("rterm.remoteFolderBad")}</div>}
+          </div>
         )}
+
+        {folders && !isRemoteMode && (
+          <div className="ss-folders ss-launch-folders" data-testid="session-folders">
+            {[...recentFolders, ...(home ? [home] : [])].map((cwd) => (
+              <button
+                key={cwd}
+                type="button"
+                role="menuitem"
+                className={`ss-item${at && pathKey(cwd) === pathKey(at) ? " on" : ""}`}
+                title={cwd}
+                onClick={() => {
+                  setFolder(cwd);
+                  setFolders(false);
+                }}
+                data-testid="session-folder-pick"
+              >
+                <span className="ss-ic" aria-hidden="true">
+                  <FolderGlyph />
+                </span>
+                <span className="ss-n">{folderName(cwd)}</span>
+                <span className="ss-path">{parentPath(tildePath(cwd, ss.home))}</span>
+              </button>
+            ))}
+            <button type="button" role="menuitem" className="ss-item" onClick={() => void choose()} data-testid="session-choose">
+              <span className="ss-ic" />
+              <span className="ss-n">{t("sessions.choose")}</span>
+            </button>
+          </div>
+        )}
+
+        {!isRemoteMode && agents === null && <div className="ss-empty">{t("ss.lookingAgents")}</div>}
+
+        <div ref={list} role="menu" aria-label={t("term.new")} className={`ss-scroll ss-launch-list${more ? " more" : ""}`} data-testid="session-menu-list">
+          {!hasAnyMatch ? (
+            <div className="ss-empty">{t("rterm.filterEmpty")}</div>
+          ) : isRemoteMode ? (
+            <>
+              {shellMatches && (
+                <div className="ss-shell-row" key="shell">
+                  <button type="button" role="menuitem" className="ss-item" title={t("rterm.tip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
+                    <span className="ss-ic">
+                      <TermRowMark agent={null} size={16} />
+                    </span>
+                    <span className="ss-n">{t("term.shell")}</span>
+                    {remoteProbe?.has_tmux && <span className="ss-rtag">{t("rterm.tmux")}</span>}
+                  </button>
+                </div>
+              )}
+              {shownRemote.map(remoteRow)}
+              {moreRemote.length > 0 && !q && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ss-item ss-more"
+                  aria-expanded={unfold}
+                  onClick={() => setUnfold((v) => !v)}
+                  data-testid="session-more"
+                >
+                  <span className="ss-ic ss-more-ic" aria-hidden="true">
+                    {unfold ? "⌄" : "›"}
+                  </span>
+                  <span className="ss-n">{t("ss.moreAgents")}</span>
+                  <span className="ss-missing">{moreRemote.length}</span>
+                </button>
+              )}
+              {(unfold || !!q) && moreRemote.map(remoteRow)}
+            </>
+          ) : (
+            <>
+              {ready && shellMatches && (
+                <div className="ss-shell-row" key="shell">
+                  <button type="button" role="menuitem" className="ss-item" title={t("term.shellTip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
+                    <span className="ss-ic">
+                      <TermRowMark agent={null} size={16} />
+                    </span>
+                    <span className="ss-n ss-n-as">
+                      <span className="ss-l">{t("term.shell")}</span>
+                    </span>
+                  </button>
+                  {shells && shells.length > 1 && (
+                    <button
+                      ref={shellMore}
+                      type="button"
+                      role="menuitem"
+                      className={`ss-item ss-shell-more${shellsOpen ? " on" : ""}`}
+                      aria-haspopup="menu"
+                      aria-expanded={shellsOpen}
+                      aria-label={t("term.shellPick")}
+                      title={t("term.shellPick")}
+                      onClick={() => setShellsOpen((v) => !v)}
+                      data-testid="session-shell-more"
+                    >
+                      <ChevronRight size={10} />
+                    </button>
+                  )}
+                </div>
+              )}
+              {ready && shellsOpen && shellMatches && shells && shells.length > 1 && (
+                <div ref={shellList} className="ss-shells" role="group" aria-label={t("term.shellPick")} data-testid="session-shells">
+                  {shells.map((s) => {
+                    const isDefault = defaultShell ? s.id === defaultShell : s.default;
+                    return (
+                      <button key={s.id} type="button" role="menuitem" className="ss-item" title={s.path} onClick={() => pickShell(s.id)} data-testid="session-shell-pick" data-shell={s.id}>
+                        <span className="ss-ic" />
+                        <span className="ss-n">{s.label}</span>
+                        {isDefault && <span className="ss-missing">{t("term.shellDefault")}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {shownLocal.map(row)}
+              {moreLocal.length > 0 && !q && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ss-item ss-more"
+                  aria-expanded={unfold}
+                  onClick={() => setUnfold((v) => !v)}
+                  data-testid="session-more"
+                >
+                  <span className="ss-ic ss-more-ic" aria-hidden="true">
+                    {unfold ? "⌄" : "›"}
+                  </span>
+                  <span className="ss-n">{t("ss.moreAgents")}</span>
+                  <span className="ss-missing">{moreLocal.length}</span>
+                </button>
+              )}
+              {(unfold || !!q) && moreLocal.map(row)}
+            </>
+          )}
         </div>
         {more && (
           <button
@@ -831,9 +866,29 @@ function NewSessionMenu({
           </button>
         )}
         {!remote && hermesOnly(ss.agents) && <AddOmhLine onPick={() => close("pick")} />}
+        <div className="ss-launch-foot">
+          <span className="ss-launch-hints">
+            {remoteTermsOn && (
+              <span>
+                <kbd>⇥</kbd> {t("rterm.keySwitch")}
+              </span>
+            )}
+            <span>
+              <kbd>⌘D</kbd> {t("rterm.keyFolder")}
+            </span>
+            <span>
+              <kbd>↵</kbd> {t("rterm.keyOpen")}
+            </span>
+          </span>
+          <span className="ss-launch-esc">
+            <kbd>Esc</kbd>
+          </span>
+        </div>
       </div>
-    </Popover>
+    </div>
   );
+
+  return createPortal(launcher, document.body);
 }
 
 /** How long ago `at` (seconds since the epoch) was: \"now\", \"5m\", \"3h\", \"2d\". */
@@ -898,7 +953,7 @@ function SessionStart() {
           type="button"
           className="ss-start"
           title={tip}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => {
             setPickedDevice(undefined);
@@ -924,8 +979,8 @@ function SessionStart() {
             onClose={() => setAttachSeed(null)}
             onDone={(st) => {
               setAttachSeed(null);
-              setPickedDevice(st.id);
-              setOpen(true);
+              // Adding the first remote device switches SessionList out of SessionStart, so delegate via SessionsHeader
+              openNewSessionMenu({ device: st.id });
             }}
           />
         )}
@@ -967,18 +1022,24 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   useAgentStatesVersion();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [refocus, setRefocus] = useState<string | null>(null);
-  // the header's x asks here (askCloseRow): its row's folder (and parent Space if nested worktree) opens so the question shows
+  // the header's x asks here (askCloseRow): its row's folder (and parent device / Space if nested) opens so the question shows
   useEffect(() => {
     const ask = (id: string) => {
       const now = getSessions().getState();
       const rec = now.list.find((r) => r.id === id);
       if (!rec) return;
-      openFolder(rec.cwd);
-      const local = now.list.filter((r) => isTerminalRec(now.agents, r) && !isRemote(r));
-      const parent = groupSpaces(withAdded(folderGroups(local), addedFolders(getFolderPrefs()))).find((sp) =>
-        sp.worktrees.some((wt) => pathKey(wt.cwd) === pathKey(rec.cwd)),
-      );
-      if (parent) openFolder(parent.cwd);
+      if (isRemote(rec)) {
+        openFolder(`remote:${rec.on}`);
+        openFolder(`remote:${rec.on}:${normalizeRemoteCwd(rec.remoteCwd)}`);
+      } else {
+        openFolder("device:local");
+        openFolder(rec.cwd);
+        const local = now.list.filter((r) => isTerminalRec(now.agents, r) && !isRemote(r));
+        const parent = groupSpaces(withAdded(folderGroups(local), addedFolders(getFolderPrefs()))).find((sp) =>
+          sp.worktrees.some((wt) => pathKey(wt.cwd) === pathKey(rec.cwd)),
+        );
+        if (parent) openFolder(parent.cwd);
+      }
       setConfirm(id);
     };
     closeAskers.add(ask);
@@ -1001,11 +1062,15 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const folders = useFolderPrefs();
   const currentRec = current ? ss.list.find((r) => r.id === current) : undefined;
   const currentGroupKey = currentRec ? (isRemote(currentRec) ? `remote:${currentRec.on}` : currentRec.cwd) : undefined;
-  // the open terminal's folder (and parent Space if nested in a git worktree) or remote computer group opens (reveal)
+  const currentRemoteFolderKey = currentRec && isRemote(currentRec) ? `remote:${currentRec.on}:${normalizeRemoteCwd(currentRec.remoteCwd)}` : undefined;
+  // the open terminal's folder (and parent device / Space if nested) opens (reveal)
   useEffect(() => {
     if (currentGroupKey === undefined) return;
     openFolder(currentGroupKey);
-    if (!currentGroupKey.startsWith("remote:")) {
+    if (currentRemoteFolderKey) {
+      openFolder(currentRemoteFolderKey);
+    } else if (!currentGroupKey.startsWith("remote:")) {
+      openFolder("device:local");
       const now = getSessions().getState();
       const local = now.list.filter((r) => isTerminalRec(now.agents, r) && !isRemote(r));
       const parent = groupSpaces(withAdded(folderGroups(local), addedFolders(getFolderPrefs()))).find((sp) =>
@@ -1013,7 +1078,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
       );
       if (parent) openFolder(parent.cwd);
     }
-  }, [current, currentGroupKey]);
+  }, [current, currentGroupKey, currentRemoteFolderKey]);
   // ...and stays in view when the region changes size (the dock gains a row, the window shrinks) or rows land above
   // it (a newer folder lists first): only then, never against the person's own scrolling
   const nav = useRef<HTMLElement>(null);
@@ -1070,14 +1135,19 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   }, []);
   countRender("SessionList");
   const peers = usePeers();
+  const remoteDevices = useRemoteDevices();
   const terms = ss.list.filter((r) => isTerminalRec(ss.agents, r));
   // each row's spinner and age, and a collapsed folder's spinner, follow the terminal's output on their own
   // (termActivity.ts): output never re-renders this list
   // the ages tick while any terminal runs (as one list-wide clock did before)
   const ticking = terms.some((r) => r.status === "running" || r.status === "starting");
   const added = addedFolders(folders);
-  if (terms.length === 0 && added.length === 0) return <SessionStart />;
-  // with no search typed every split is one card at the top of its folder (or remote computer group, from its first
+  const localTerms = terms.filter((r) => !isRemote(r));
+  const remoteTerms = terms.filter((r) => isRemote(r));
+  // 3-tier Device → Folder → Session tree activates whenever any remote computer is registered or has sessions
+  const multiDevice = remoteDevices.length > 0 || remoteTerms.length > 0;
+  if (terms.length === 0 && added.length === 0 && !multiDevice) return <SessionStart />;
+  // with no search typed every split is one card at the top of its folder (or remote folder, from its first
   // pane's session), above that group's lone terminals, and its sessions are not rows in their groups again
   const cards = needle ? [] : sp.groups.filter((g) => groupSessions(g).some((id) => terms.some((r) => r.id === id)));
   const inCard = new Set(cards.flatMap(groupSessions));
@@ -1086,28 +1156,49 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const cardFolder = (g: (typeof cards)[number]) => pathKey(cardFirst(g).cwd);
   // a row asking "Stop?" (the header's x on a lone terminal) shows whatever the search
   const shown = terms.filter((r) => !inCard.has(r.id) && (r.id === confirm || sessionMatches(r, needle)));
-  // separate local folder groups from remote computer groups so remote rows never mix with local home/git headers
-  const localTerms = terms.filter((r) => !isRemote(r));
-  const remoteTerms = terms.filter((r) => isRemote(r));
   const firsts = new Set(cards.map((g) => cardFirst(g).id));
   const ordered = folderGroups(localTerms.filter((r) => firsts.has(r.id) || shown.includes(r))).map((g) => ({ cwd: g.cwd, rows: g.rows.filter((r) => !inCard.has(r.id)) }));
   const groups = orderFolders(withAdded(ordered, needle ? added.filter((c) => matchesSearch(needle, c)) : added), folders.order);
   // nest git worktree folders under their parent Space; flatten during search so matching worktrees show directly
   const spaces = needle ? groups.map((g) => ({ cwd: g.cwd, rows: g.rows, worktrees: [] as { cwd: string; label: string; rows: SessionRec[] }[] })) : groupSpaces(groups);
-  // remote computer groups, ordered by newest session on each computer
-  const remoteGroupMap = new Map<string, { on: string; label: string; rows: SessionRec[] }>();
+  // every registered remote computer appears in the sidebar (even with 0 open sessions), plus any orphaned remote session
+  const remoteGroupMap = new Map<
+    string,
+    { on: string; label: string; host?: string; mode: "hermes" | "ssh"; state: string; rows: SessionRec[] }
+  >();
+  for (const d of remoteDevices) {
+    remoteGroupMap.set(d.on, {
+      on: d.on,
+      label: d.label,
+      host: d.host,
+      mode: d.mode === "ssh" ? "ssh" : "hermes",
+      state: d.state,
+      rows: [],
+    });
+  }
   for (const r of remoteTerms) {
     if (!firsts.has(r.id) && !shown.includes(r)) continue;
     const on = r.on!;
     const existing = remoteGroupMap.get(on);
-    const peerLabel = peers.find((p) => p.id === on)?.label ?? r.onLabel ?? on;
     if (existing) {
       if (!inCard.has(r.id)) existing.rows.push(r);
     } else {
-      remoteGroupMap.set(on, { on, label: peerLabel, rows: inCard.has(r.id) ? [] : [r] });
+      const peer = peers.find((p) => p.id === on);
+      remoteGroupMap.set(on, {
+        on,
+        label: peer?.label ?? r.onLabel ?? on,
+        host: peer?.host,
+        mode: peer?.mode === "ssh" ? "ssh" : "hermes",
+        state: peer?.mode === "ssh" ? "ready" : (peer?.state ?? "connected"),
+        rows: inCard.has(r.id) ? [] : [r],
+      });
     }
   }
-  const remoteGroups = [...remoteGroupMap.values()];
+  const remoteGroups = [...remoteGroupMap.values()].filter((rg) => {
+    if (!needle) return true;
+    const hasCards = cards.some((c) => isRemote(cardFirst(c)) && cardFirst(c).on === rg.on);
+    return rg.rows.length > 0 || hasCards || matchesSearch(needle, rg.label, rg.host);
+  });
   // asking before a running session closes, in its row's place (a split member's under its card)
   const confirmRow = (rec: SessionRec) => (
     <div
@@ -1142,24 +1233,18 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
       </button>
     </div>
   );
-  return (
-    <nav ref={navRef} className="bot-list ss-list" aria-label={t("nav.terminals")} data-testid="session-list">
-      {needle && groups.length === 0 && remoteGroups.length === 0 && (
-        <div className="bot-empty" data-testid="session-none-match">
-          {t("side.noSession", { q: query })}
-        </div>
-      )}
-      {spaces.map((g, gi, all) => {
-        // a search shows every match, collapsed or not
-        const shut = !needle && isCollapsed(folders, g.cwd);
-        const mine = cards.filter((c) => !isRemote(cardFirst(c)) && cardFolder(c) === pathKey(g.cwd));
-        const wtCards = g.worktrees.map((wt) => cards.filter((c) => !isRemote(cardFirst(c)) && cardFolder(c) === pathKey(wt.cwd)));
-        const members = [
-          ...mine.flatMap(cardRecs),
-          ...g.rows,
-          ...g.worktrees.flatMap((wt, wi) => [...wtCards[wi].flatMap(cardRecs), ...wt.rows]),
-        ];
-        return (
+  const renderLocalSpaces = () =>
+    spaces.map((g, gi, all) => {
+      // a search shows every match, collapsed or not
+      const shut = !needle && isCollapsed(folders, g.cwd);
+      const mine = cards.filter((c) => !isRemote(cardFirst(c)) && cardFolder(c) === pathKey(g.cwd));
+      const wtCards = g.worktrees.map((wt) => cards.filter((c) => !isRemote(cardFirst(c)) && cardFolder(c) === pathKey(wt.cwd)));
+      const members = [
+        ...mine.flatMap(cardRecs),
+        ...g.rows,
+        ...g.worktrees.flatMap((wt, wi) => [...wtCards[wi].flatMap(cardRecs), ...wt.rows]),
+      ];
+      return (
         <div key={g.cwd} className={`tg${shut ? " shut" : ""}`} role="group" aria-label={folderName(g.cwd)} data-testid="term-group" data-cwd={g.cwd} data-collapsed={shut ? "true" : undefined}>
           <FolderHead
             cwd={g.cwd}
@@ -1183,13 +1268,14 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
                 </Fragment>
               );
             })}
-          {!shut && g.rows.map((rec) =>
-            confirm === rec.id ? (
-              confirmRow(rec)
-            ) : (
-              <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-            ),
-          )}
+          {!shut &&
+            g.rows.map((rec) =>
+              confirm === rec.id ? (
+                confirmRow(rec)
+              ) : (
+                <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+              ),
+            )}
           {!shut &&
             g.worktrees.map((wt, wi) => {
               const wMine = wtCards[wi];
@@ -1232,54 +1318,167 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
               );
             })}
         </div>
-        );
-      })}
-      {remoteGroups.map((rg, ri) => {
-        const key = `remote:${rg.on}`;
-        const shut = !needle && isCollapsed(folders, key);
-        const mine = cards.filter((c) => isRemote(cardFirst(c)) && cardFirst(c).on === rg.on);
-        const members = [...mine.flatMap(cardRecs), ...rg.rows];
-        const peer = peers.find((p) => p.id === rg.on);
-        return (
-          <div key={key} className={`tg tg-remote${shut ? " shut" : ""}`} role="group" aria-label={rg.label} data-testid="term-remote-group" data-on={rg.on} data-collapsed={shut ? "true" : undefined}>
-            <RemoteGroupHead
-              on={rg.on}
-              label={rg.label}
-              host={peer?.host}
-              mode={peer?.mode === "ssh" ? "ssh" : "hermes"}
-              state={peer?.mode === "ssh" ? "ready" : (peer?.state ?? "connected")}
-              shut={shut}
-              first={groups.length === 0 && ri === 0}
-              running={members.filter((r) => r.status === "running" || r.status === "starting").length}
-              count={members.length}
-            />
-            {!shut &&
-              mine.map((c) => {
-                const ids = groupSessions(c);
-                const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-                return (
-                  <Fragment key={ids.join("+")}>
-                    <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={s.ui.lang} onClose={ask} kit={ROW_MENU} />
-                    {asking && confirmRow(asking)}
-                  </Fragment>
-                );
-              })}
-            {!shut &&
-              rg.rows.map((rec) =>
-                confirm === rec.id ? (
-                  confirmRow(rec)
+      );
+    });
+  const localShut = !needle && isCollapsed(folders, "device:local");
+  const localRunning = localTerms.filter((r) => r.status === "running" || r.status === "starting").length;
+  return (
+    <nav ref={navRef} className="bot-list ss-list" aria-label={t("nav.terminals")} data-testid="session-list">
+      {needle && groups.length === 0 && remoteGroups.length === 0 && (
+        <div className="bot-empty" data-testid="session-none-match">
+          {t("side.noSession", { q: query })}
+        </div>
+      )}
+      {multiDevice ? (
+        <>
+          <div className={`tg-dev tg-dev-local${localShut ? " shut" : ""}`} role="group" aria-label={t("rterm.thisComputer")} data-testid="term-local-group" data-collapsed={localShut ? "true" : undefined}>
+            <LocalDeviceHead shut={localShut} running={localRunning} count={localTerms.length} />
+            {!localShut && (
+              <div className="tg-dev-body">
+                {spaces.length > 0 ? (
+                  renderLocalSpaces()
                 ) : (
-                  <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-                ),
-              )}
+                  !needle && (
+                    <button
+                      type="button"
+                      className="tg-dev-empty"
+                      onClick={() => openNewSessionMenu({ device: "local" })}
+                      data-testid="term-local-empty"
+                    >
+                      {t("rterm.emptyDevice")}
+                    </button>
+                  )
+                )}
+              </div>
+            )}
           </div>
-        );
-      })}
+          {remoteGroups.map((rg) => {
+            const key = `remote:${rg.on}`;
+            const shut = !needle && isCollapsed(folders, key);
+            const mine = cards.filter((c) => isRemote(cardFirst(c)) && cardFirst(c).on === rg.on);
+            const members = [...mine.flatMap(cardRecs), ...rg.rows];
+            // Group remote folders by each card's primary pane (matching local folder grouping) so multi-folder splits never create phantom empty folder headers
+            const remoteFolders = remoteFolderGroups([...mine.map(cardFirst), ...rg.rows]);
+            return (
+              <Fragment key={key}>
+                <div className="tg-dev-sep" role="separator" />
+                <div className={`tg tg-dev tg-remote${shut ? " shut" : ""}`} role="group" aria-label={rg.label} data-testid="term-remote-group" data-on={rg.on} data-collapsed={shut ? "true" : undefined}>
+                  <RemoteGroupHead
+                    on={rg.on}
+                    label={rg.label}
+                    host={rg.host}
+                    mode={rg.mode}
+                    state={rg.state}
+                    shut={shut}
+                    running={members.filter((r) => r.status === "running" || r.status === "starting").length}
+                    count={members.length}
+                  />
+                  {!shut && (
+                    <div className="tg-dev-body">
+                      {members.length === 0 ? (
+                        <button
+                          type="button"
+                          className="tg-dev-empty"
+                          onClick={() => openNewSessionMenu({ device: rg.on })}
+                          data-testid={`term-remote-empty-${rg.on}`}
+                        >
+                          {t("rterm.emptyDevice")}
+                        </button>
+                      ) : (
+                        remoteFolders.map((rf) => {
+                          const fKey = `remote:${rg.on}:${rf.cwd}`;
+                          const fShut = !needle && isCollapsed(folders, fKey);
+                          const fMine = mine.filter((c) => normalizeRemoteCwd(cardFirst(c).remoteCwd) === rf.cwd);
+                          const fRows = rg.rows.filter((r) => normalizeRemoteCwd(r.remoteCwd) === rf.cwd);
+                          const fCount = fMine.reduce((n, c) => n + cardRecs(c).length, 0) + fRows.length;
+                          return (
+                            <div
+                              key={fKey}
+                              className={`tg-rfolder${fShut ? " shut" : ""}`}
+                              role="group"
+                              aria-label={rf.cwd === "~" ? "~" : folderName(rf.cwd)}
+                              data-testid="term-remote-folder"
+                              data-on={rg.on}
+                              data-cwd={rf.cwd}
+                              data-collapsed={fShut ? "true" : undefined}
+                            >
+                              <RemoteFolderHead on={rg.on} label={rg.label} cwd={rf.cwd} shut={fShut} count={fCount} />
+                              {!fShut &&
+                                fMine.map((c) => {
+                                  const ids = groupSessions(c);
+                                  const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
+                                  return (
+                                    <Fragment key={ids.join("+")}>
+                                      <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={s.ui.lang} onClose={ask} kit={ROW_MENU} />
+                                      {asking && confirmRow(asking)}
+                                    </Fragment>
+                                  );
+                                })}
+                              {!fShut &&
+                                fRows.map((rec) =>
+                                  confirm === rec.id ? (
+                                    confirmRow(rec)
+                                  ) : (
+                                    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+                                  ),
+                                )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              </Fragment>
+            );
+          })}
+        </>
+      ) : (
+        renderLocalSpaces()
+      )}
     </nav>
   );
 }
 
-/** A remote computer's collapsible group header in TERMINALS (with live status dot and + to open a new terminal on it). */
+/** Local computer device header in the 3-tier multi-device sidebar tree (`This computer`, with `+` defaulting to local). */
+function LocalDeviceHead({ shut, running, count }: { shut: boolean; running: number; count: number }) {
+  const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), "device:local"));
+  return (
+    <div className="tg-dev-h tg-local-h" data-testid="term-local-group-head">
+      <button
+        type="button"
+        className="tg-dev-open"
+        aria-expanded={!shut}
+        aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name: t("rterm.thisComputer") })}
+        onClick={toggle}
+        data-testid="term-local-group-toggle"
+      >
+        <span className="tg-chev" aria-hidden="true">{shut ? <ChevronRight size={9} /> : <ChevronDown size={9} />}</span>
+        <span className="tg-ic tg-local-ic">
+          <LaptopGlyph size={12} />
+        </span>
+        <span className="tg-dev-n">{t("rterm.thisComputer")}</span>
+        {(running > 0 || count > 0) && (
+          <span className="tg-dev-b">
+            {running > 0 ? t("term.folderRunning", { n: running }) : count === 1 ? t("term.folderCount1") : t("term.folderCountN", { n: count })}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        className="tg-dev-plus"
+        aria-label={t("rterm.newOn", { computer: t("rterm.thisComputer") })}
+        title={t("rterm.newOn", { computer: t("rterm.thisComputer") })}
+        onClick={() => openNewSessionMenu({ device: "local" })}
+        data-testid="term-local-group-new"
+      >
+        <PlusIcon size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** A remote computer's collapsible device header in TERMINALS (with live status dot and + to open a new terminal on it). */
 function RemoteGroupHead({
   on,
   label,
@@ -1287,7 +1486,6 @@ function RemoteGroupHead({
   mode,
   state,
   shut,
-  first,
   running,
   count,
 }: {
@@ -1297,34 +1495,71 @@ function RemoteGroupHead({
   mode: "hermes" | "ssh";
   state: string;
   shut: boolean;
-  first: boolean;
   running: number;
   count: number;
 }) {
   const key = `remote:${on}`;
   const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), key));
   return (
-    <div className={`tg-h tg-remote-h${mode === "ssh" ? " ssh" : ""}${first ? " first" : ""}`} title={host || label} data-testid="term-remote-group-head" data-on={on}>
-      <button type="button" className="tg-open" aria-expanded={!shut} aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name: label })} onClick={toggle} data-testid="term-remote-group-toggle">
+    <div className={`tg-dev-h tg-remote-h${mode === "ssh" ? " ssh" : ""}`} title={host || label} data-testid="term-remote-group-head" data-on={on}>
+      <button type="button" className="tg-dev-open" aria-expanded={!shut} aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name: label })} onClick={toggle} data-testid="term-remote-group-toggle">
         <span className="tg-chev" aria-hidden="true">{shut ? <ChevronRight size={9} /> : <ChevronDown size={9} />}</span>
         <span className="tg-ic tg-remote-ic">
           <MachineGlyph size={12} />
         </span>
-        <span className="tg-n">{label}</span>
-        <span className="tg-b tg-remote-b">
+        <span className="tg-dev-n">{label}</span>
+        <span className="tg-dev-b tg-remote-b">
           <span className={`ss-dev-dot ${state}`} aria-hidden="true" />
-          {mode === "ssh" ? t("rterm.sshOnly") : running > 0 ? t("term.folderRunning", { n: running }) : count === 1 ? t("term.folderCount1") : t("term.folderCountN", { n: count })}
+          {mode === "ssh" ? t("rterm.sshOnly") : running > 0 ? t("term.folderRunning", { n: running }) : count > 0 ? (count === 1 ? t("term.folderCount1") : t("term.folderCountN", { n: count })) : null}
         </span>
       </button>
       <button
         type="button"
-        className="tg-plus tg-remote-plus"
+        className="tg-dev-plus tg-remote-plus"
         aria-label={t("rterm.newOn", { computer: label })}
         title={t("rterm.newOn", { computer: label })}
         onClick={() => openNewSessionMenu({ device: on })}
         data-testid="term-remote-group-new"
       >
         <PlusIcon size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** A remote folder row nested under a remote computer in the 3-tier sidebar tree (with per-folder `+`). */
+function RemoteFolderHead({ on, label, cwd, shut, count }: { on: string; label: string; cwd: string; shut: boolean; count: number }) {
+  const fKey = `remote:${on}:${cwd}`;
+  const name = cwd === "~" ? "~" : folderName(cwd);
+  const sub = cwd === "~" ? "" : parentPath(cwd);
+  const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), fKey));
+  return (
+    <div className="tg-rfolder-h" title={cwd} data-testid="term-remote-folder-head" data-cwd={cwd}>
+      <button
+        type="button"
+        className="tg-rfolder-open"
+        aria-expanded={!shut}
+        aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name })}
+        onClick={toggle}
+        data-testid="term-remote-folder-toggle"
+      >
+        <span className="tg-chev" aria-hidden="true">{shut ? <ChevronRight size={9} /> : <ChevronDown size={9} />}</span>
+        <span className="tg-ic">
+          <FolderGlyph />
+        </span>
+        <span className="tg-rfolder-n">{name}</span>
+        {sub && <span className="tg-rfolder-sub">{sub}</span>}
+        {shut && <span className="tg-rfolder-cnt">{count}</span>}
+      </button>
+      <button
+        type="button"
+        className="tg-rfolder-plus"
+        aria-label={t("rterm.newInFolder", { folder: name, computer: label })}
+        title={t("rterm.newInFolder", { folder: name, computer: label })}
+        onClick={() => openNewSessionMenu({ device: on, folder: cwd })}
+        data-testid="term-remote-folder-new"
+      >
+        <PlusIcon size={11} />
       </button>
     </div>
   );
@@ -1367,7 +1602,7 @@ function CollapseAllButton() {
   const ss = useSessions();
   const prefs = useFolderPrefs();
   // one entry per folder, however a session and an added folder spell it
-  const all = withAdded(folderGroups(ss.list.filter((r) => isTerminalRec(ss.agents, r))), addedFolders(prefs)).map((g) => g.cwd);
+  const all = withAdded(folderGroups(ss.list.filter((r) => isTerminalRec(ss.agents, r) && !isRemote(r))), addedFolders(prefs)).map((g) => g.cwd);
   if (all.length < 2) return null;
   const shut = allCollapsed(prefs, all);
   const label = shut ? t("term.expandAll") : t("term.collapseAll");

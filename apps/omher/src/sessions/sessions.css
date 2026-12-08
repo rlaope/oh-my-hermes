@@ -401,6 +401,10 @@ body.side-resizing * {
 .ag-img {
   border-radius: 4px;
 }
+.ag-img[data-mark="omh"],
+.ag-img[data-mark="omp"] {
+  border-radius: 0;
+}
 .ag-pi {
   color: var(--ink);
   padding: 1px;
@@ -2692,10 +2696,78 @@ body.split-dragging .xterm {
   border-color: color-mix(in srgb, var(--ansi-3, #e6c46a) 30%, transparent);
 }
 
-/* ---- Sidebar remote computer group header ---- */
-.tg-remote-h {
+/* ---- Sidebar 3-tier multi-device hierarchy (Device → Folder → Session) ---- */
+.ss-add-dev {
+  margin-right: 1px;
+}
+.tg-dev {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tg-dev.shut {
+  padding-bottom: 2px;
+}
+.tg-dev-sep {
+  height: 1px;
+  margin: 8px var(--side-x) 8px;
+  background: var(--line);
+  flex: none;
+}
+.tg-dev-h {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  color: var(--ink);
+  flex: none;
+}
+.tg-dev-open {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 28px 0 calc(var(--side-x) - 6px);
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-focus) var(--ease-out-quint);
+}
+.tg-dev-open:hover {
   background: var(--hover);
-  border-radius: var(--r-sm);
+}
+.tg-dev-open:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
+.tg-dev-n {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tg-dev-b {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+.tg-local-ic {
+  color: var(--muted);
 }
 .tg-remote-h .tg-remote-ic {
   color: var(--ok);
@@ -2703,16 +2775,560 @@ body.split-dragging .xterm {
 .tg-remote-h.ssh .tg-remote-ic {
   color: var(--ansi-4, #7aa7f5);
 }
-.tg-remote-b {
+.tg-dev-plus {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity var(--dur-focus) var(--ease-out-quint), background var(--dur-focus) var(--ease-out-quint), color var(--dur-focus) var(--ease-out-quint);
+}
+.tg-dev-h:hover .tg-dev-plus,
+.tg-dev-plus:focus-visible {
+  opacity: 1;
+}
+.tg-dev-plus:hover {
+  background: var(--raise2);
+  color: var(--ink);
+}
+.tg-dev-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 8px;
+}
+.tg-dev-body > .tg {
+  padding-bottom: 6px;
+}
+.tg-dev-body > .tg:last-child {
+  padding-bottom: 2px;
+}
+.tg-dev-body .tg-h.first {
+  margin-top: 2px;
+}
+.tg-dev-empty {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 10px 0 18px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--quiet);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-dev-empty:hover,
+.tg-dev-empty:focus-visible {
+  background: var(--hover);
+  color: var(--muted);
+  outline: none;
+}
+
+/* Remote folder group nested under a remote computer */
+.tg-rfolder {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 6px;
+}
+.tg-rfolder.shut {
+  padding-bottom: 2px;
+}
+.tg-rfolder-h {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  color: var(--ink);
+}
+.tg-rfolder-open {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 26px 0 calc(var(--side-x) - 8px);
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-rfolder-open:hover {
+  background: var(--hover);
+}
+.tg-rfolder-open:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
+.tg-rfolder-n {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg-rfolder-sub {
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tg-rfolder-cnt {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--muted);
+  flex: none;
+}
+.tg-rfolder-plus {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-focus) var(--ease-out-quint), background var(--dur-focus) var(--ease-out-quint);
+}
+.tg-rfolder-h:hover .tg-rfolder-plus,
+.tg-rfolder-plus:focus-visible {
+  opacity: 1;
+}
+.tg-rfolder-plus:hover {
+  background: var(--raise2);
+  color: var(--ink);
+}
+
+/* ---- Centered 500px Cmd+T New Terminal Launcher (GotoPicker aesthetic, 1-depth device rail) ---- */
+.ss-launcher-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: min(13vh, 108px);
+  background: rgba(0, 0, 0, 0.46);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: ss-launch-fade 120ms ease-out both;
+}
+[data-theme="light"] .ss-launcher-veil {
+  background: rgba(15, 16, 20, 0.22);
+}
+@keyframes ss-launch-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.ss-launcher-dlg,
+.ss-launcher-dlg.ss-pop {
+  position: relative;
+  left: auto;
+  right: auto;
+  width: min(500px, calc(100vw - 32px));
+  max-height: min(70vh, 540px);
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--pop) 97%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--line-strong) 85%, transparent);
+  border-radius: 12px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  animation: ss-launch-rise 140ms var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+[data-theme="light"] .ss-launcher-dlg,
+[data-theme="light"] .ss-launcher-dlg.ss-pop {
+  background: var(--pop);
+  border-color: var(--line-strong);
+  box-shadow:
+    0 20px 56px rgba(15, 16, 20, 0.16),
+    0 2px 8px rgba(15, 16, 20, 0.06);
+}
+@keyframes ss-launch-rise {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ss-launch-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.ss-launch-head .ss-h {
+  padding: 0;
+}
+
+/* 1-depth horizontal device rail */
+.ss-dev-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--raise) 55%, transparent);
+  flex: none;
+}
+.ss-dev-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ss-dev-tabs::-webkit-scrollbar {
+  display: none;
+}
+.ss-dev-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background 110ms ease, color 110ms ease;
+}
+.ss-dev-tab:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ss-dev-tab.on {
+  background: var(--raise2);
+  color: var(--ink);
+}
+[data-theme="light"] .ss-dev-tab.on {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.ss-dev-tab.dim {
+  opacity: 0.65;
+}
+.ss-dev-tab-nm {
+  max-width: 136px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ss-dev-tab-tag {
+  font-size: 9.5px;
+  font-family: var(--mono);
+  color: var(--muted);
+  opacity: 0.85;
+}
+.ss-dev-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background 110ms ease, color 110ms ease;
+}
+.ss-dev-add-btn:hover,
+.ss-dev-add-btn.on {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* Lightweight inline ~/.ssh/config quick-connect strip */
+.ss-dev-quickstrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raise);
+  flex: none;
+}
+.ss-dev-qhosts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ss-dev-qlabel {
+  font-size: 10.5px;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.ss-dev-qchips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ss-dev-qchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--raise2);
+  color: var(--body);
+  font-size: 11px;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+.ss-dev-qchip:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ss-dev-qadd {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-left: auto;
 }
-.tg-remote-plus {
-  opacity: 0.78;
+.ss-dev-qadd:hover {
+  background: var(--hover);
 }
-.tg-remote-h:hover .tg-remote-plus {
-  opacity: 1;
+
+/* Unified folder chip + instant filter bar */
+.ss-launch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.ss-launch-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 56%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--raise);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  transition: background 110ms ease;
+}
+.ss-launch-folder:hover,
+.ss-launch-folder.on {
+  background: var(--raise2);
+}
+.ss-launch-folder .ss-ic {
+  width: 14px;
+  color: var(--muted);
+}
+.ss-launch-folder.remote .ss-ic {
+  color: var(--ok);
+}
+.ss-launch-folder.remote.ssh .ss-ic {
+  color: var(--ansi-4, #7aa7f5);
+}
+.ss-lf-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ss-lf-path {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.ss-launch-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 130px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+.ss-launch-search-ic {
+  color: var(--quiet);
+  flex: none;
+}
+.ss-launch-in {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  outline: none;
+}
+.ss-launch-in::placeholder {
+  color: var(--quiet);
+}
+
+.ss-launch-folders {
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--raise) 48%, transparent);
+  max-height: 184px;
+  overflow-y: auto;
+  flex: none;
+}
+.ss-launch-folders .ss-item.on {
+  background: var(--raise2);
+  font-weight: 500;
+}
+
+.ss-launch-list {
+  padding: 6px 8px 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ss-launch-list .ss-item {
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.ss-launch-list .ss-item:has(.ss-as) {
+  height: 42px;
+}
+.ss-launch-list .ss-item:has(.ss-install) {
+  height: auto;
+  min-height: 44px;
+}
+.ss-launch-list .ss-ic {
+  width: 20px;
+}
+.ss-head-inline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.ss-head-inline .ss-l {
+  flex: 1;
+  min-width: 0;
+}
+.ss-launcher-dlg .ss-add-omh {
+  padding: 0 8px 6px;
+  margin-top: 0;
+}
+
+/* Footer key hint strip */
+.ss-launch-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--raise) 45%, transparent);
+  font-size: 11px;
+  color: var(--quiet);
+  flex: none;
+}
+.ss-launch-hints {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ss-launch-hints > span,
+.ss-launch-esc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ss-launch-foot kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-launcher-veil,
+  .ss-launcher-dlg {
+    animation: none;
+  }
 }
 
 /* ---- Main terminal header remote host chip ---- */

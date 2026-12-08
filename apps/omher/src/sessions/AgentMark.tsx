@@ -9,14 +9,14 @@
 // with Hermes but not oh-my-hermes, the oh-my-hermes
 // row is a plain Hermes chat and shows Hermes Agent's official mark (NousResearch/hermes-agent `assets/icon-master.svg`,
 // MIT, the repo's `assets/hermes-agent-icon.png` render, unchanged).
-import logo from "../assets/omher-mark.png";
 import { assetRaw, assetUrl } from "../harness/assets";
 import { AgentIcon, fileMark, ModelIcon } from "../ui";
 import { acpRow, agentDef, hermesOnly, isBuiltin, type AgentId } from "./agents";
 import { useSessions } from "./sessions";
 
-const IMG: Partial<Record<AgentId, string>> = { omp: assetUrl("omp.svg"), omo: assetUrl("omo.svg") };
+const IMG: Partial<Record<AgentId, string>> = { omp: assetUrl("omp.svg") };
 const hermesMark = assetUrl("hermes-agent.png");
+const omhMark = assetUrl("omh.png");
 
 // DeepSeek Harness's mark is one black path; drawn inline in currentColor so it shows on both themes
 const DSH_PATH = /\sd="([^"]+)"/.exec(assetRaw("dsh.svg") ?? "")?.[1] ?? "";
@@ -28,6 +28,7 @@ export function AgentMark({ agent, size = 16 }: { agent: AgentId; size?: number 
   if (agent === "codex") return <ModelIcon model="codex" size={size} className="ag-mark ag-codex" />;
   if (agent === "grok") return <ModelIcon model="grok" size={size} className="ag-mark" />;
   if (agent === "opencode") return <AgentIcon id="opencode" size={size} className="ag-mark" />;
+  if (agent === "omo") return <AgentIcon id="omo" file="omo.svg" size={size} className="ag-mark" />;
   const row = acpRow(agent);
   if (row) {
     const m = fileMark(row.mark, row.label);
@@ -52,5 +53,5 @@ export function AgentMark({ agent, size = 16 }: { agent: AgentId; size?: number 
   const img = IMG[agent];
   if (img) return <img src={img} alt="" className="ag-mark ag-img" style={box} data-mark={agent} />;
   if (hermes) return <img src={hermesMark} alt="" className="ag-mark ag-img ag-hermes" style={box} data-mark="hermes" />;
-  return <img src={logo} alt="" className="ag-mark ag-img" style={box} data-mark="omh" />;
+  return <img src={omhMark} alt="" className="ag-mark ag-img" style={box} data-mark="omh" />;
 }
