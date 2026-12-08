@@ -132,6 +132,8 @@ export function RoomSettingsPopover({
           id="rm-set-name"
           type="text"
           className="rm-set-in"
+          autoCapitalize="off"
+          autoCorrect="off"
           value={nameDraft}
           onChange={(e) => setNameDraft(e.target.value)}
           data-testid="room-rename-input"
@@ -187,6 +189,8 @@ export function RoomSettingsPopover({
           id="rm-set-purpose"
           type="text"
           className="rm-set-in"
+          autoCapitalize="off"
+          autoCorrect="off"
           value={purpose}
           onChange={(e) => setPurpose(e.target.value)}
           placeholder={t("rooms.purposePh")}
@@ -200,6 +204,8 @@ export function RoomSettingsPopover({
           id="rm-set-notes"
           rows={3}
           className="rm-set-ta"
+          autoCapitalize="off"
+          autoCorrect="off"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder={t("rooms.notesPh")}

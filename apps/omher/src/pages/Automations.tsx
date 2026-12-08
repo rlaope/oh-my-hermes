@@ -462,7 +462,7 @@ function NewForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string; onD
       </p>
       <label className="au-f">
         <span>{t("auto.form.prompt")}</span>
-        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t("auto.form.promptPh")} rows={3} maxLength={8000} data-testid="form-prompt" />
+        <textarea value={prompt} autoCapitalize="off" autoCorrect="off" onChange={(e) => setPrompt(e.target.value)} placeholder={t("auto.form.promptPh")} rows={3} maxLength={8000} data-testid="form-prompt" />
       </label>
       <div className="au-f">
         <span>{t("auto.form.deliver")}</span>

@@ -1927,11 +1927,12 @@ class ReadOnlyRule(BridgeCase):
     def test_bridge_makes_no_model_or_http_call(self):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
         # Whole words: the gateway's own `open_requests` snapshot key is not the `requests` library.
-        for needle in ("urllib.request", "requests", "httpx", "aiohttp", "anthropic"):
+        for needle in ("urllib.request", "requests", "httpx", "aiohttp"):
             self.assertIsNone(re.search(rf"\b{re.escape(needle)}\b", src), needle)
-        # `openai` is also one of Hermes' speech provider ids, which the voice notice names (BOUNDARY rule 54): no
-        # client of it is imported or used
+        # `openai` (voice notice, rule 54) and `anthropic` (Hermes `session_model_usage.billing_provider` slug)
+        # appear as provider ids only: neither client library is ever imported or called.
         self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
+        self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
         # the two HTTP uses are rule 54's `voice_request` and rule 85's `discord_emoji_request` (tests/test_omher_boundary.py pins both)
         self.assertEqual(re.findall(r"^\s*import http\.client$", src, re.M), ["    import http.client", "    import http.client"])
 
@@ -1949,6 +1950,7 @@ class ReadOnlyRule(BridgeCase):
                             and n.attr in ("run", "Popen", "call", "check_call", "check_output"):
                         uses.append(fn.name)
         # _hermes_run: rule 24's one `hermes -p <bot> cron create` for the briefing (test_brief_setup pins its argv);
+        # _run_usage_cli: read-only `ocx status --json` / `agy usage --json` quota probes for Settings › Usage;
         # _run_hermes_argv: rule 41's `hermes -p <bot> mcp install|login|remove <name>` (test_apps pins its argv) and
         # rule 44's `hermes -p default profile create <name> --no-alias` (test_bot_create pins it), each built by its own
         # checked argv function; run_omh_read: rules 43, 44 and 77's read-only `omh` argvs from OMH_READS (test_platforms
@@ -1956,8 +1958,8 @@ class ReadOnlyRule(BridgeCase):
         # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
         # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller); run_hermes_kanban:
         # rule 74's `hermes -p <bot> kanban list|show|comment|unblock` (test_kanban_items pins kanban_argv)
-        self.assertEqual(uses, ["_git", "_git_capped", "run_omh_read", "_hermes_run", "gh_pr_view", "run_hermes_restart",
-                                "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban"])
+        self.assertEqual(uses, ["_git", "_git_capped", "run_omh_read", "_run_usage_cli", "_hermes_run", "gh_pr_view",
+                                "run_hermes_restart", "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)
         self.assertEqual(ob.GIT_READS, {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",),
@@ -5090,6 +5092,75 @@ class Usage(unittest.TestCase):
         # Integrated in read_usage
         full = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
         self.assertEqual(full["api_providers"], rows)
+
+    def test_oauth_and_claude_code_rows_excluded_from_api_usage_and_routed_to_claude_activity(self):
+        import sqlite3
+        h = self.home()
+        hermes = h / ".hermes"
+        now = 1796558400.0
+        db = hermes / "state.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute(
+            """CREATE TABLE session_model_usage (
+                session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+                billing_mode TEXT, task TEXT, api_call_count INTEGER, input_tokens INTEGER,
+                output_tokens INTEGER, cache_read_tokens INTEGER,
+                estimated_cost_usd REAL, actual_cost_usd REAL, cost_status TEXT, last_seen REAL
+            )"""
+        )
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                # Claude Code OAuth turn logged by Hermes as billing_provider='anthropic' with estimated-only cost
+                ("s-cc-1", "claude-opus-4-6", "anthropic", "https://api.anthropic.com", "", "", 12, 500000, 10000, 1000000, 477.81, 0.0, "estimated", now - 3600),
+                ("s-cc-2", "claude-sonnet-4-6", "anthropic", "https://api.anthropic.com", "", "", 8, 200000, 5000, 300000, 120.0, 0.0, "estimated", now - 3 * 86400),
+                # OAuth providers with blank billing_mode must never leak into API usage
+                ("s-agy", "gemini-3-pro", "antigravity-oauth", "", "", "", 6, 150000, 5000, 0, 0.0, 0.0, "unpriced", now - 1800),
+                ("s-codex", "gpt-5.4", "openai-codex", "", "", "", 4, 80000, 4000, 0, 0.0, 0.0, "unpriced", now - 1800),
+                ("s-proxy", "claude-opus-4-6", "claude-proxy", "http://127.0.0.1:8317/v1", "", "", 2, 10000, 1000, 0, 0.0, 0.0, "unpriced", now - 1800),
+                # Row marked cost_status='included' must also be excluded
+                ("s-inc", "qwen-max", "custom", "", "", "", 3, 20000, 2000, 0, 1.5, 0.0, "included", now - 1800),
+                # Real pay-as-you-go API provider stays in API usage
+                ("s-og", "deepseek-v4", "og", "https://og.example/v1", "api_key", "", 5, 4000, 1000, 0, 0.05, 0.04, "actual", now - 1800),
+            ],
+        )
+        con.commit()
+        con.close()
+
+        # Without Claude Code login: OAuth/included rows excluded, anthropic estimated rows still count as API
+        no_cc = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
+        self.assertEqual([r["provider"] for r in no_cc["api_providers"]], ["anthropic", "og"])
+
+        # With Claude Code OAuth signed in (.claude.json oauthAccount.emailAddress):
+        # estimated-only anthropic rows leave API usage and populate Claude Code local activity!
+        self.write(h / ".claude.json", json.dumps({"oauthAccount": {"emailAddress": "dev@example.com"}}))
+        with_cc = ob.read_usage(
+            h,
+            now=now,
+            which=lambda c: "/usr/local/bin/claude" if c == "claude" else None,
+            hermes_home=hermes,
+        )
+        self.assertEqual([r["provider"] for r in with_cc["api_providers"]], ["og"])
+        claude_p = next(p for p in with_cc["providers"] if p["id"] == "claude")
+        self.assertEqual(claude_p["state"], "ok")
+        self.assertEqual(claude_p["activity"]["model"], "claude-opus-4-6")
+        self.assertEqual(claude_p["activity"]["day"]["calls"], 14)  # s-cc-1 (12) + s-proxy (2)
+        self.assertEqual(claude_p["activity"]["day"]["tokens"], 1521000)
+        self.assertEqual(claude_p["activity"]["week"]["calls"], 22)
+        self.assertEqual(claude_p["activity"]["week"]["tokens"], 2026000)
+
+        # If a user ALSO has a real invoiced Anthropic API call (actual_cost_usd > 0), that row stays in API usage
+        con = sqlite3.connect(str(db))
+        con.execute(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("s-paid", "claude-opus-4-6", "anthropic", "https://api.anthropic.com", "api_key", "", 2, 10000, 2000, 0, 0.5, 0.42, "actual", now - 600),
+        )
+        con.commit()
+        con.close()
+        mixed = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
+        self.assertEqual([r["provider"] for r in mixed["api_providers"]], ["anthropic", "og"])
+        self.assertEqual(mixed["api_providers"][0]["month"]["cost_usd"], 0.42)
 
     def test_agy_parse_hour_24_spellings_tiebreaker_and_huge_ints(self):
         from datetime import datetime as real_datetime, timedelta

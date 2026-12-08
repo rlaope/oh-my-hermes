@@ -523,6 +523,8 @@ function MiniChat({ bot, open }: { bot: Bot; open: boolean }) {
           rows={1}
           value={text}
           disabled={offline}
+          autoCapitalize="off"
+          autoCorrect="off"
           placeholder={t("her.say")}
           aria-label={t("her.say")}
           data-testid="her-input"

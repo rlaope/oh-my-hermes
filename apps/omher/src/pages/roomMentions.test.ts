@@ -14,7 +14,7 @@ describe("roomMentions", () => {
   });
 
   it("ignores emails and completed tokens after spaces", () => {
-    expect(activeMentionAt("khope@sionic.ai", 15)).toBeNull();
+    expect(activeMentionAt("demo@example.com", 16)).toBeNull();
     expect(activeMentionAt("@kami check this", 16)).toBeNull();
   });
 
@@ -37,12 +37,12 @@ describe("roomMentions", () => {
 
   it("highlights only known handles and @everyone/@all", () => {
     const known = new Set(["hermes", "kami"]);
-    expect(splitMentions("hi @hermes and @everyone mail a@kami.com @unknown", known)).toEqual([
+    expect(splitMentions("hi @hermes and @everyone mail demo@example.com @unknown", known)).toEqual([
       { text: "hi ", mention: false },
       { text: "@hermes", mention: true },
       { text: " and ", mention: false },
       { text: "@everyone", mention: true },
-      { text: " mail a@kami.com @unknown", mention: false },
+      { text: " mail demo@example.com @unknown", mention: false },
     ]);
   });
 });
