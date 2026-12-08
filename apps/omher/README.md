@@ -5,14 +5,18 @@ chat, and the app shows what that bot is doing in its other sessions (Slack, Dis
 read-only. Work happens in threads under a bot: right-click a bot for "New thread · <bot>", or let the bot open
 threads itself when a request splits into separate tasks. Each thread row shows its live state (running, needs you,
 done, failed) and the marks of whoever works in it (Hermes, or a harness it handed work to such as Claude Code or
-Codex); its x archives the thread in Hermes, never deletes it. Under the bots, TERMINALS lists the terminal sessions
-you start yourself (a plain Terminal running your shell, or a coding CLI such as Claude Code or Codex), grouped by folder; each row carries the
-official logo of the CLI running in it. Above the bots, Tasks lists open issues and pull or merge requests read-only
-through your own `gh` or `glab`, and starts a thread from one; Linear shows a connect screen. Ctrl+` opens a bottom
-terminal panel running your own login shell in the open thread's folder. It is part of this repository but is not
-part of the `omh` Python package.
+Codex); its x archives the thread in Hermes, never deletes it. Under the bots, **Rooms** hosts Multi-Bot Rooms directly in the sidebar, and **TERMINALS** lists the terminal sessions
+you start yourself (a plain Terminal running your shell, or a coding CLI such as Claude Code or Codex) in a 3-tier
+**Device → Folder → Session** tree (This Mac, connected SSH remotes, and `~/.ssh/config` hosts); each row carries the
+bare official mark of the CLI running in it. Switch sidebar focus between `All`, `Spaces`, and `Agents`, pin the 36px
+Space Rail, or press `⌘P` (`Ctrl+Shift+P` off macOS) for the Goto quick switcher. Above the bots, Tasks lists open
+issues and pull or merge requests read-only through your own `gh` or `glab`, and starts a thread from one; Linear shows
+a connect screen. Ctrl+` opens a bottom terminal panel running your own login shell in the open thread's folder. It is
+part of this repository but is not part of the `omh` Python package.
 
-Boundary: [`docs/OMHER-BOUNDARY.md`](../../docs/OMHER-BOUNDARY.md).
+- Boundary: [`docs/OMHER-BOUNDARY.md`](../../docs/OMHER-BOUNDARY.md).
+- Design contract: [`DESIGN.md`](DESIGN.md) (desktop UI tokens, solid-matte surface rules, brand marks, contrast floors).
+- Bridge protocol: [`docs/omher/api.md`](../../docs/omher/api.md).
 
 When Hermes sends a public progress update during a turn, the main chat and threads show it as a separate
 live note, not part of the final reply. Raw Hermes reasoning stays hidden. These notes are not reconstructed
@@ -453,6 +457,45 @@ Rules the code keeps:
   thing in its chat, or nothing. A line in that chat says so once, with Turn off; removing the job in Automations
   stops omher from ever creating it again. A Mac that sleeps pauses it; a bot on an SSH remote is set up there by
   its own bridge. Slack only for now.
+- **3-tier multi-device sidebar & centered `⌘T` launcher** (`src/sessions/SessionsSection.tsx`, `src/sessions/RemoteTerm.tsx`,
+  `src/sessions/AgentMark.tsx`): TERMINALS groups sessions by **Device → Folder → Session** (This Mac plus connected
+  SSH hosts and a `~/.ssh/config` quickstrip), renders bare official agent marks without enclosing tiles, and opens a
+  centered 500px `⌘T` / `⌘N` launcher with a 1-depth device rail so local and remote sessions start from one place.
+- **Sidebar modes, Space Rail & Goto quick switcher (`⌘P` / `Ctrl+Shift+P`)** (`src/sidebar/Sidebar.tsx`,
+  `src/sidebar/SpaceRail.tsx`, `src/app/GotoPicker.tsx`): toggle the sidebar between `All`, `Spaces`, and `Agents`
+  modes, optionally show the 36px Space Rail, or open `⌘P` to jump across Needs you, Recent (MRU), Spaces,
+  Agents/Sessions, and layout actions with full keyboard navigation and focus restoration.
+- **Multi-Bot Rooms, Cron Inbox, Plugin Risk Audit, Skills Inventory & Bot Desktop** (`src/pages/Rooms.tsx`,
+  `src/pages/RoomSettingsPopover.tsx`, `src/pages/CronInboxSection.tsx`, `src/elsewhere/SkillsTab.tsx`,
+  `src/elsewhere/BotDesktopCard.tsx`, `BOUNDARY.md` rule 87): Multi-Bot Rooms live in the sidebar (no nested double
+  sidebar) with borderless Create Room, `@mention` autocomplete, routing/settings popover, Continue, approvals,
+  attachments, threads, and live activity push over Hermes' host-scoped `groups.*` grant (`2–6` bots). Cron Inbox
+  reads Hermes inbox items, Plugin Risk Audit runs offline OMH `audit_plugin_risk` on installed plugins, Skills
+  Inventory inspects `.usage.json` lock state and `SKILL.md` token weights, and Bot Desktop renders Hermes `display.*`
+  status/thumbnails.
+- **Session Time-Machine, TUI Parity & Live Subagent Inspector** (`src/chat/parts/SessionToolsBar.tsx`,
+  `src/elsewhere/RollbackTab.tsx`, `src/elsewhere/SubagentsTab.tsx`, `BOUNDARY.md` rule 86): header context and prompt
+  cache breakdown badge (`session.context`), `/btw` side-questions (`chat.btw`), session branching and compression
+  (`chat.branch`, `chat.compress`), shadow-git rollback diff and two-step restore (`rollback.list|diff|restore`), and a
+  live subagent inspector (`subagents.list|tail|steer|interrupt`).
+- **Built-in localhost preview & Design Mode** (`src/preview/PreviewPane.tsx`, `BOUNDARY.md` rule 84): opt-in under
+  `Settings › Terminal › Built-in preview & Design Mode`; clicking a detected local dev-server port chip opens a split
+  loopback-proxied preview panel with a Design Mode element picker that drafts formatted element context into the
+  active composer (never auto-sending).
+- **Shape by Asking (`~/.omher/layout.json`)** (`src/layout/layoutConfig.ts`, `src-tauri/src/layout.rs`, `BOUNDARY.md`
+  rule 83): live-watched declarative layout file supporting Default, Kanban (`working` / `needs_you` / `done`), and
+  Focus Terminals views, optional Live Ops Top Bar (working count, CPU, disk, quick links), compact or hidden sidebar,
+  and one-click layout guide export / reset in `Settings › General › Appearance`.
+- **Usage quota readers & Settings › Usage** (`src/sidebar/Usage.tsx`, `src/settings/UsagePage.tsx`): live quota
+  tracking across Claude/Anthropic, Codex/OpenAI, OpenCodex (`ocx`), and Antigravity (`agy`), with per-provider
+  visibility toggles in `Settings › Usage`.
+- **Settings › Memory & Diff line comments** (`src/settings/memory/`, `src/elsewhere/DiffNotes.tsx`, `BOUNDARY.md`
+  rules 81 and 85): OMH memory summary, offline `memory.reflect`, wiki and icon export, optional Discord recall-glyph
+  sync, and inline line comments on hunks in the right panel's Diff tab.
+- **Appearance, themes & colour sets** (`DESIGN.md`, `src/theme/tokens.css`, `src/settings/Appearance.tsx`,
+  `src/ui/OmherMark.tsx`): Dark, Light, and System themes, eight colour sets (`OMH`, `Graphite`, `Ocean`, `Forest`,
+  `Sunset`, `Rose`, `Hermes`, `Amethyst`), theme-synced top-left brand mark and wordmark, bubble styles, message text
+  size, and solid-matte WCAG AA rules defined in [`DESIGN.md`](DESIGN.md).
 - **Four languages.** English, Korean, Japanese and Chinese (`src/i18n/`), picked in Settings › General › Language.
 
 ## Develop

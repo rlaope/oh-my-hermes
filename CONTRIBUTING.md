@@ -66,6 +66,9 @@ repo, and the Python setup above is not needed for it. What lives where:
 - `apps/omher/src` is the React UI.
 - `apps/omher/src-tauri/src` is the Rust shell (Tauri).
 - `apps/omher/bridge` is the Python bridge between the UI and the Hermes gateway.
+- `apps/omher/DESIGN.md` is the desktop UI design contract (tokens, solid-matte
+  surface rules, brand marks, contrast floors). Read it before changing UI
+  styling or themes.
 - `docs/OMHER-BOUNDARY.md` lists what the app may and may not do. Its pin test is
   `tests/test_omher_boundary.py`.
 

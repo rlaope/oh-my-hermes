@@ -170,6 +170,9 @@ findable only by knowing its filename.
 | Bounded retry/replan/stop/escalate decisions for an observed error | [Failure Mender](failure-mender.md) |
 | What the OMH TUI and its gateway child send, answer, write, and may import | [OMH TUI Boundary](OMH-TUI-BOUNDARY.md) |
 | What the omher desktop app and its bridge send, write, and may import | [omher Boundary](OMHER-BOUNDARY.md) |
+| Desktop UI design tokens, solid-matte surface rules, and brand marks for `apps/omher/` | [omher Design Contract](../apps/omher/DESIGN.md) |
+| UI–bridge WebSocket protocol reference for `apps/omher/` | [omher API](omher/api.md) |
+| How `apps/omher/` identifies Hermes vs external coding harnesses and marks | [omher Harness Identification](omher/harness-identification.md) |
 | Full text of every scoped exception to core OMH's no-network rule (summarized in `AGENTS.md`) | [Implementation Boundaries](IMPLEMENTATION-BOUNDARIES.md) |
 | Long form of the engineering pitfalls `CLAUDE.md` lists one line each | [Engineering Pitfalls](ENGINEERING-PITFALLS.md) |
 | Repo-wide CI invariants, bundle/SQLite/Desktop rules, and fast pre-push contract gate for multi-session agents | [Multi-Session Agent Contributor Invariants](AGENT-INVARIANTS.md) |
