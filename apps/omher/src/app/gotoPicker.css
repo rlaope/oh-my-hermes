@@ -7,9 +7,7 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: min(14vh, 112px);
-  background: rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.56);
   animation: goto-fade 120ms ease-out both;
 }
 

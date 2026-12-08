@@ -17,10 +17,12 @@ const PALETTE_NAME: Record<Exclude<Palette, keyof typeof BRAND_NAME>, Key> = {
   forest: "look.forest",
   sunset: "look.sunset",
   rose: "look.rose",
+  amethyst: "look.amethyst",
 };
 const paletteName = (p: Palette) => (p === "omh" || p === "hermes" ? BRAND_NAME[p] : t(PALETTE_NAME[p]));
-// Hermes is the one set that changes more than the accent, and the line under "Colour" says so while it is picked
-const paletteHint = (p: Palette): Key => (p === "hermes" ? "look.colourHintHermes" : "look.colourHint");
+// Surface-redefining sets say so in the line under "Colour" while picked
+const paletteHint = (p: Palette): Key =>
+  p === "hermes" ? "look.colourHintHermes" : p === "amethyst" ? "look.colourHintAmethyst" : "look.colourHint";
 const BUBBLE_NAME: Record<BubbleStyle, Key> = { soft: "look.soft", solid: "look.solid", open: "look.open" };
 const BUBBLE_HINT: Record<BubbleStyle, Key> = { soft: "look.softHint", solid: "look.solidHint", open: "look.openHint" };
 const THEMES: { value: Theme; label: Key }[] = [

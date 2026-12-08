@@ -658,9 +658,9 @@ export interface ReplyChip {
 }
 
 export type Theme = "system" | "dark" | "light";
-/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes.
- *  "hermes" is the one set that also changes the surfaces, the text and the corners (theme/tokens.css). */
-export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose" | "hermes";
+/** Colour set for bubbles, links, the brand mark and the accent points (send, badges, live dots).
+ *  "hermes" and "amethyst" also redefine surfaces, text and dividers (theme/tokens.css). */
+export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose" | "hermes" | "amethyst";
 /** soft = both sides in tinted bubbles (default); solid = your bubble in the accent colour; open = the bot
  *  writes on the page and only your messages are bubbles. */
 export type BubbleStyle = "soft" | "solid" | "open";
@@ -673,7 +673,7 @@ export interface Look {
   /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
   blobs: boolean;
 }
-export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes"];
+export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes", "amethyst"];
 export interface Ui {
   panelOpen: boolean;
   panelTab: PanelTabId;

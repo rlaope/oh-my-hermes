@@ -219,8 +219,8 @@
   padding: 3px;
   gap: 3px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--pop);
+  border: 1px solid var(--line);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
   opacity: 0;
   transform: translateY(-2px);

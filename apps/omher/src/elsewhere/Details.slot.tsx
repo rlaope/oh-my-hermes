@@ -7,8 +7,7 @@ import type { Away, Bot, Routine } from "../lib/protocol";
 import { replyChipFor, useStore } from "../state/store";
 import { openExternal } from "../lib/openExternal";
 import { shortTime } from "../app/time";
-import { Avatar, CloseIcon, IconButton, SourceIcon } from "../ui";
-import logo from "../assets/omher-mark.png";
+import { Avatar, CloseIcon, IconButton, OmherMark, SourceIcon } from "../ui";
 import { awayTime, cadence, isFailure, nextRun, sourceList, sourceName, statusText } from "./format";
 import {
   DiffTab,
@@ -182,7 +181,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
             <span className="st">{hereTime}</span>
             <span className="t2">
               <span className="ew-src">
-                <img className="ew-logo" src={logo} alt="" />
+                <OmherMark className="ew-logo" size={11} />
                 omher
               </span>
             </span>

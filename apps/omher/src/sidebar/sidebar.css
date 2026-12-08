@@ -135,10 +135,9 @@
   padding: 0 var(--side-x);
   flex: none;
 }
-.brand img {
+.brand .ui-omh-mark {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
 }
 /* The wordmark carries the OMH wordmark gradient (brand point, like the logo). */
 .brand b {

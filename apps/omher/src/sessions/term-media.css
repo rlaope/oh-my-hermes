@@ -82,8 +82,7 @@
   position: fixed;
   inset: 0;
   z-index: 70;
-  background: rgba(7, 9, 13, 0.78);
-  backdrop-filter: blur(6px);
+  background: rgba(7, 9, 13, 0.84);
   display: flex;
   align-items: center;
   justify-content: center;

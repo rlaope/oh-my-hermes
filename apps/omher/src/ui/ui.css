@@ -10,6 +10,48 @@
   border-radius: 50%;
   object-fit: cover;
 }
+/* Brand mark (OmherMark.tsx): white Hermes silhouette over the active palette's diagonal gradient tile.
+   Under Amethyst, draws the unboxed silhouette tinted with --g-mark via CSS mask-image. */
+.ui-omh-mark {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 25%;
+  background: var(--g-accent);
+  overflow: hidden;
+  line-height: 0;
+}
+.ui-omh-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 0;
+}
+:root[data-palette="amethyst"] .ui-omh-mark {
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+:root[data-palette="amethyst"] .ui-omh-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--g-mark, var(--g-accent));
+  -webkit-mask-image: var(--omh-glyph);
+  mask-image: var(--omh-glyph);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+:root[data-palette="amethyst"] .ui-omh-mark img {
+  opacity: 0;
+}
 .ui-ib {
   width: 26px;
   height: 26px;
