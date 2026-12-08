@@ -31,6 +31,7 @@ import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides
 import { AgentsPage } from "./agents/AgentsPage";
 import { ComputerPage } from "./computer/ComputerPage";
 import { MemoryPage } from "./memory/MemoryPage";
+import { UsagePage } from "./UsagePage";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { BotSections } from "./BotSections";
 import { BackupModel } from "./BackupModel";
@@ -48,6 +49,7 @@ export const slot = "settings";
 
 const APP_PAGES: { id: string; label: Key }[] = [
   { id: "general", label: "set.general" },
+  { id: "usage", label: "set.usage" },
   { id: "terminal", label: "set.terminal" },
   { id: "agents", label: "set.agents" },
   { id: "providers", label: "set.providers" },
@@ -256,6 +258,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
           <BotsPage />
         ) : current === "memory" ? (
           <MemoryPage />
+        ) : current === "usage" ? (
+          <UsagePage />
         ) : current === "terminal" ? (
           <TerminalPage />
         ) : current === "agents" ? (

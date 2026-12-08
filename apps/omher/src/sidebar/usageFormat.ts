@@ -66,6 +66,11 @@ export const noUsage = (id?: string) => (id === "claude" ? t("use.claudeNext") :
 
 /** A window's name as a limit: "5 hours" -> "5-hour limit", "Weekly" -> "Weekly limit" (Settings › Accounts says the same). */
 export function limitName(label: string): string {
+  const grouped = /^(.+?)\s*·\s*(.+)$/.exec(label);
+  if (grouped) {
+    const [, group, sub] = grouped;
+    return `${group} · ${limitName(sub!)}`;
+  }
   if (label === "Weekly") return t("acc.limitWeekly");
   // a model's own weekly window, as the bridge labels it ("Weekly (Opus)")
   const model = /^Weekly \((.+)\)$/.exec(label);
@@ -233,8 +238,11 @@ export function apiProviderRows(providers: readonly ApiUsageProvider[]): {
  *  "Shows after your next Claude turn in omher" before it has one, or "No record" when nothing on this computer can
  *  record it (a CLIProxyAPI login). Never a number the record did not give. */
 export function accountRow(a: UsageAccount, now: number): [string, string] {
-  const who = a.label || a.email || (a.source === "cpa" ? t("use.cpaLogin") : t("acc.thisComputer"));
-  if (a.state === "no_record") return [who, a.source === "cpa" ? t("use.noRecord") : noUsage("claude")];
+  const baseWho = a.label || a.email || (a.source === "cpa" ? t("use.cpaLogin") : a.source === "ocx" ? t("use.ocxAccount") : t("acc.thisComputer"));
+  const who = a.active ? `● ${baseWho}` : baseWho;
+  if (a.state === "reauth" || a.needs_reauth) return [who, t("use.reauth")];
+  if (a.state === "paused" || a.paused) return [who, t("use.paused")];
+  if (a.state === "no_record") return [who, a.source === "cpa" || a.source === "ocx" ? t("use.noRecord") : noUsage("claude")];
   if (a.state === "limited") return [who, typeof a.resets_at === "number" && a.resets_at > now ? t("acc.limitedUntil", { when: clock(a.resets_at, now) }) : t("acc.limited")];
   if (a.state === "connected") return [who, noUsage("claude")];
   if (typeof a.used_percent === "number" && a.state !== "stale") {
@@ -291,21 +299,58 @@ function meterPriority(m: UsageMeter): [number, number] {
   return [6, 0];
 }
 
+/** Filter hidden meters and apply optional custom user order across providers and API usage. */
+export function applyUsagePrefs(
+  providers: readonly UsageProvider[],
+  apiProviders: readonly ApiUsageProvider[],
+  prefs: { hidden: readonly string[]; order: readonly string[] },
+): { providers: UsageProvider[]; apiProviders: ApiUsageProvider[]; orderedMeters: UsageMeter[] } {
+  const hiddenSet = new Set(prefs.hidden);
+  const filteredProviders = providers.filter((p) => !hiddenSet.has(p.id));
+  const filteredApi = hiddenSet.has(API_METER_ID) ? [] : [...apiProviders];
+  const all: UsageMeter[] = filteredProviders.map((provider) => ({ kind: "provider", id: provider.id, provider }));
+  if (filteredApi.length > 0) all.push({ kind: "api", id: API_METER_ID, providers: filteredApi });
+  if (prefs.order.length === 0) {
+    return { providers: filteredProviders, apiProviders: filteredApi, orderedMeters: all };
+  }
+  const rank = new Map(prefs.order.map((id, i) => [id, i]));
+  const orderedMeters = [...all].sort((a, b) => {
+    const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+    const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+  const orderedProviders = orderedMeters
+    .filter((m): m is Extract<UsageMeter, { kind: "provider" }> => m.kind === "provider")
+    .map((m) => m.provider);
+  return { providers: orderedProviders, apiProviders: filteredApi, orderedMeters };
+}
+
 /** Split meters into inline marks and overflow items so `.foot-row` never overflows.
- *  When every meter fits (`<= slots`), original order is kept untouched.
- *  When overflow is needed, the highest-signal meters keep the inline slots (in their original relative order so marks
- *  never jump left/right) and the rest collapse into the `+N` popover sorted by signal/activity. */
+ *  When `customOrder` is provided (user reordered meters in Settings › Usage), respects the user's exact order
+ *  for both inline slots and `+N` overflow; otherwise (`Auto`) keeps highest-signal meters inline. */
 export function partitionUsageMeters(
   providers: readonly UsageProvider[],
   apiProviders: readonly ApiUsageProvider[],
   maxSlots: number = MAX_INLINE_SLOTS,
+  customOrder?: readonly string[],
 ): { inline: UsageMeter[]; overflow: UsageMeter[] } {
   const all: UsageMeter[] = providers.map((provider) => ({ kind: "provider", id: provider.id, provider }));
   if (apiProviders.length > 0) all.push({ kind: "api", id: API_METER_ID, providers: [...apiProviders] });
+  const hasCustom = Boolean(customOrder && customOrder.length > 0);
+  if (hasCustom) {
+    const rank = new Map(customOrder!.map((id, i) => [id, i]));
+    all.sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+  }
   const slots = Math.max(1, Math.min(MAX_INLINE_SLOTS, Number.isFinite(maxSlots) ? Math.floor(maxSlots) : MAX_INLINE_SLOTS));
   if (all.length <= slots) return { inline: all, overflow: [] };
 
   const inlineCap = Math.max(0, slots - 1);
+  if (hasCustom) {
+    return {
+      inline: all.slice(0, inlineCap),
+      overflow: all.slice(inlineCap),
+    };
+  }
   const ranked = all
     .map((m, i) => ({ m, i, prio: meterPriority(m) }))
     .sort((a, b) => a.prio[0] - b.prio[0] || b.prio[1] - a.prio[1] || a.i - b.i);

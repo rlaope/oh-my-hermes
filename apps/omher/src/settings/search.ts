@@ -41,7 +41,7 @@ export type RowDef = { title: Key; alias: Key; when?: When };
 const KEYBOARD = "keyboard";
 
 /** The labelled rows and headings of each page, in the order the page shows them. */
-export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "memory" | "terminal" | "agents" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
+export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "memory" | "terminal" | "agents" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
   accounts: [{ title: "acc.gh.title", alias: "acc.gh.titleAlias" }],
   bot: [
     { title: "bp.persona", alias: "bp.personaAlias" },
@@ -99,6 +99,10 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "memory" | "t
     { title: "remote.useHere", alias: "remote.useHereAlias", when: "remote" },
     { title: "peer.machines", alias: "peer.machinesAlias" },
     { title: "peer.add", alias: "peer.addAlias", when: "local" },
+  ],
+  usage: [
+    { title: "use.setMeters", alias: "use.setMetersAlias" },
+    { title: "use.setSources", alias: "use.setSourcesAlias" },
   ],
   memory: [
     { title: "mem.sectionStore", alias: "mem.sectionStoreAlias" },
@@ -166,6 +170,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "memory" | "t
 /** The App pages, in the Settings list's order (Accounts and the bots come before them). */
 const APP_PAGES = [
   { id: "general", title: "set.general", alias: "set.generalAlias" },
+  { id: "usage", title: "set.usage", alias: "set.usageAlias" },
   { id: "memory", title: "set.memory", alias: "set.memoryAlias" },
   { id: "terminal", title: "set.terminal", alias: "set.terminalAlias" },
   { id: "agents", title: "set.agents", alias: "set.agentsAlias" },

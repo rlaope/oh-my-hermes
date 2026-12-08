@@ -2516,11 +2516,15 @@ def read_api_usage(hermes_home: Path | None = None, *, now: float | None = None)
 
 def read_usage(user_home: Path | None = None, *, now: float | None = None, which=None,
                with_accounts: bool = True, hermes_home: Path | None = None,
-               with_api: bool = True) -> dict:
+               with_api: bool = True, sources: dict | None = None,
+               run_cli=None, allow_cli: bool | None = None) -> dict:
     """Subscription usage per CLI, from the CLIs' own local session files only (read-only, tail reads, no
-    network, no keys). Codex gives percentages in its session files. Claude Code's percentages come from omher's own
+    network, no keys), plus optional read-only status output from local `ocx account list --quota --json`
+    (never `--refresh`) and `agy usage --json` when present on PATH.
+    Codex gives percentages in its session files. Claude Code's percentages come from omher's own
     record of what it reported live (`_claude_record`), or a state and a reset time from a refused request.
-    Antigravity (`agy`) gives local 24h and 7d token/turn activity from its newest transcripts with no percentage.
+    Antigravity (`agy`) gives local 24h and 7d token/turn activity from its newest transcripts, enriched with
+    quota group percentages and reset times when `agy usage --json` is available.
     A CLI with no usage record shows as `connected` when it is on PATH, and not at all otherwise.
     With two or more Claude logins (Claude Code's own, omher accounts, a local CLIProxyAPI's auth file names),
     the Claude meter also lists them, each with only its own usage record (see `claude_accounts`).
@@ -2530,6 +2534,29 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
     user_home = Path(user_home) if explicit_home else Path.home()
     now = time.time() if now is None else now
     which = which or shutil.which
+    use_cli = True if run_cli is not None else ((not explicit_home) if allow_cli is None else bool(allow_cli))
+    src_prefs = sources if isinstance(sources, dict) else {}
+
+    ocx_by_provider: dict[str, dict] = {}
+    agy_cli: dict | None = None
+    if use_cli:
+        need_ocx = any(str(src_prefs.get(p) or "auto").strip().lower() != "local" for p in ("codex", "claude"))
+        need_agy = str(src_prefs.get("agy") or "auto").strip().lower() != "local"
+        has_ocx = need_ocx and bool(which("ocx"))
+        has_agy = need_agy and bool(which("agy"))
+        if has_ocx and has_agy and run_cli is None:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_ocx = pool.submit(_read_ocx_usage, which, now, run_cli=None)
+                f_agy = pool.submit(_read_agy_cli_quota, which, now, run_cli=None)
+                ocx_by_provider = f_ocx.result()
+                agy_cli = f_agy.result()
+        else:
+            if has_ocx:
+                ocx_by_provider = _read_ocx_usage(which, now, run_cli=run_cli)
+            if has_agy:
+                agy_cli = _read_agy_cli_quota(which, now, run_cli=run_cli)
+
     providers = []
     for pid, reader, cli in (("codex", _codex_usage, "codex"), ("claude", _claude_usage, "claude"),
                              ("grok", None, "grok"), ("gemini", None, "gemini"),
@@ -2541,8 +2568,34 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
                 found = {"id": pid, "windows": [], "state": "connected", "source_mtime": None}
             if found is not None and len(accounts) > 1:
                 found["accounts"] = accounts
+        local_available = found is not None or bool(which(cli))
         if found is None and which(cli):
             found = {"id": pid, "windows": [], "state": "connected", "source_mtime": None}
+
+        if pid in ("codex", "claude") and pid in ocx_by_provider:
+            ocx_entry = dict(ocx_by_provider[pid])
+            avail = ["local", "ocx"] if local_available else ["ocx"]
+            pref = str(src_prefs.get(pid) or "auto").strip().lower()
+            if pref == "local":
+                if found is not None:
+                    found = {**found, "source": "local", "available_sources": avail}
+            else:
+                ocx_entry["available_sources"] = avail
+                found = ocx_entry
+        elif pid == "agy" and agy_cli is not None:
+            pref = str(src_prefs.get("agy") or "auto").strip().lower()
+            if pref != "local":
+                merged = dict(agy_cli)
+                if found is not None and found.get("activity"):
+                    merged["activity"] = found["activity"]
+                    if merged.get("source_mtime") is None:
+                        merged["source_mtime"] = found.get("source_mtime")
+                if found is not None and found.get("activity"):
+                    merged["available_sources"] = ["cli", "local"]
+                found = merged
+            elif found is not None:
+                found = {**found, "source": "local", "available_sources": ["cli", "local"]}
+
         if found is not None:
             providers.append(found)
     if with_api:
@@ -2581,6 +2634,515 @@ def claude_accounts(user_home: Path, now: float, default_usage: dict | None) -> 
                 item["resets_at"] = top["resets_at"]
         out.append(item)
     return out
+
+
+_USAGE_CLI_ARGV: dict[str, tuple[str, ...]] = {
+    "agy": ("usage", "--json"),
+    "ocx": ("account", "list", "--quota", "--json"),
+}
+_CLI_USAGE_CACHE_TTL = 60.0
+_CLI_USAGE_FAIL_TTL = 15.0
+_CLI_USAGE_TIMEOUT = 10.0
+_CLI_USAGE_MAX_BYTES = 512 * 1024
+_CLI_USAGE_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, float, object]] = {}
+_CLI_USAGE_LOCK = threading.Lock()
+_CLI_USAGE_INFLIGHT: dict[tuple[str, tuple[str, ...]], threading.Lock] = {}
+_USAGE_TOKEN_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})",
+    re.IGNORECASE,
+)
+
+
+def _decode_first_json(text: str) -> object | None:
+    """Decode the first valid JSON object/array from CLI stdout, tolerating leading/trailing log lines (e.g. [WARN])."""
+    dec = json.JSONDecoder()
+    n = len(text)
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == "{" or c == "[":
+            try:
+                obj, _ = dec.raw_decode(text, i)
+                if isinstance(obj, (dict, list)):
+                    return obj
+            except ValueError:
+                pass
+        i += 1
+    return None
+
+
+def _run_usage_cli(kind: str, exe: str, now: float, *, run_cli=None) -> object | None:
+    """Invoke a fixed read-only local CLI status command (bounded timeout, 60s cache, no auth files touched)."""
+    args = _USAGE_CLI_ARGV.get(kind)
+    if args is None:
+        return None
+    if run_cli is not None:
+        try:
+            raw = run_cli(exe, list(args))
+        except Exception:
+            return None
+        if raw is None:
+            return None
+        if isinstance(raw, (dict, list)):
+            return raw
+        if isinstance(raw, str):
+            return _decode_first_json(raw[:_CLI_USAGE_MAX_BYTES])
+        return None
+
+    key = (exe, args)
+    with _CLI_USAGE_LOCK:
+        cached = _CLI_USAGE_CACHE.get(key)
+        if cached is not None and 0 <= now - cached[0] < cached[1]:
+            return cached[2]
+        flight_lock = _CLI_USAGE_INFLIGHT.setdefault(key, threading.Lock())
+
+    with flight_lock:
+        with _CLI_USAGE_LOCK:
+            cached = _CLI_USAGE_CACHE.get(key)
+            if cached is not None and 0 <= now - cached[0] < cached[1]:
+                return cached[2]
+        argv = [exe, *args]
+        env = {**os.environ, "NO_COLOR": "1"}
+        kwargs: dict = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "stdin": subprocess.DEVNULL,
+            "timeout": _CLI_USAGE_TIMEOUT,
+            "env": env,
+            "check": False,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = 0x08000000
+        try:
+            proc = subprocess.run(argv, **kwargs)
+        except (OSError, subprocess.SubprocessError):
+            with _CLI_USAGE_LOCK:
+                _CLI_USAGE_CACHE[key] = (now, _CLI_USAGE_FAIL_TTL, None)
+            return None
+        parsed: object | None = None
+        if proc.returncode == 0 and proc.stdout:
+            parsed = _decode_first_json(proc.stdout[:_CLI_USAGE_MAX_BYTES].strip())
+        ttl = _CLI_USAGE_CACHE_TTL if parsed is not None else _CLI_USAGE_FAIL_TTL
+        with _CLI_USAGE_LOCK:
+            _CLI_USAGE_CACHE[key] = (now, ttl, parsed)
+        return parsed
+
+
+def _parse_usage_ts(value) -> float | None:
+    """Parse an epoch-seconds, epoch-milliseconds, or ISO-8601 timestamp; returns None for epoch 0 / invalid."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or value <= 0:
+            return None
+        ts = float(value) / 1000.0 if value > 1e11 else float(value)
+        return ts if ts > 0 else None
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return None
+        try:
+            num = float(s)
+            return _parse_usage_ts(num)
+        except ValueError:
+            pass
+        ts = _parse_agy_ts(s)
+        return ts if ts is not None and ts > 0 else None
+    return None
+
+
+def _clamp_pct(value) -> float | None:
+    n = _num(value)
+    if n is None or not math.isfinite(n):
+        return None
+    return round(max(0.0, min(100.0, n)), 1)
+
+
+def _scrub_usage_text(raw, max_len: int = 120) -> str:
+    """Sanitize CLI-supplied text fields: strip ANSI/control chars and drop/mask token-like secrets."""
+    if not isinstance(raw, str):
+        return ""
+    s = _PAGE_CTRL.sub("", _ANY_ESC.sub("", raw))
+    s = " ".join(s.split()).strip()
+    if not s or _USAGE_TOKEN_RE.search(s):
+        return ""
+    masked = mask_secrets(s)
+    if masked != s:
+        return ""
+    return s[:max_len]
+
+
+def _clean_ocx_identity(raw) -> str:
+    return _scrub_usage_text(raw, 120)
+
+
+def _parse_agy_cli_quota(payload: object, now: float) -> dict | None:
+    """Parse `agy usage --json` (`command.data.groups[].buckets[]`) into omher's `UsageProvider` shape."""
+    if not isinstance(payload, dict):
+        return None
+    status = str(payload.get("status") or "").strip().upper()
+    if status and status not in ("SUCCESS", "OK"):
+        return None
+    cmd = payload.get("command")
+    data = cmd.get("data") if isinstance(cmd, dict) else payload.get("data")
+    if not isinstance(data, dict):
+        data = payload
+    groups = data.get("groups")
+    if not isinstance(groups, list) or not groups:
+        return None
+
+    named_groups = [g for g in groups if isinstance(g, dict) and isinstance(g.get("buckets"), list)]
+    if not named_groups:
+        return None
+    multi_group = len(named_groups) > 1
+    windows: list[dict] = []
+
+    for g in named_groups:
+        gname = _scrub_usage_text(g.get("name"), 48)
+        # Prefer 5h before weekly within each group for consistent display order.
+        raw_buckets = [b for b in g["buckets"] if isinstance(b, dict)]
+        raw_buckets.sort(key=lambda b: (0 if str(b.get("window") or "").lower() in ("5h", "five_hour", "5hours") else 1))
+        for b in raw_buckets:
+            used_pct: float | None = None
+            rem_frac = _num(b.get("remaining_fraction"))
+            if rem_frac is not None and math.isfinite(rem_frac):
+                used_pct = round(max(0.0, min(100.0, (1.0 - rem_frac) * 100.0)), 1)
+            else:
+                rem_pct = _num(b.get("remaining_percent") if "remaining_percent" in b else b.get("remainingPercent"))
+                if rem_pct is not None and math.isfinite(rem_pct):
+                    used_pct = round(max(0.0, min(100.0, 100.0 - rem_pct)), 1)
+                else:
+                    used_pct = _clamp_pct(b.get("used_percent") if "used_percent" in b else b.get("usedPercent"))
+            if used_pct is None:
+                continue
+            win_raw = str(b.get("window") or "").strip().lower()
+            if win_raw in ("5h", "5hr", "five_hour", "5hours"):
+                w_label = "5 hours"
+            elif win_raw in ("weekly", "7d", "week", "seven_day"):
+                w_label = "Weekly"
+            else:
+                w_label = _scrub_usage_text(b.get("name") or win_raw, 40) or "Quota"
+            label = f"{gname} · {w_label}" if (multi_group and gname) else w_label
+            reset_ts = _parse_usage_ts(b.get("reset_time") if "reset_time" in b else b.get("resetAt") or b.get("resets_at"))
+            entry: dict = {"label": label}
+            if reset_ts is not None:
+                entry["resets_at"] = reset_ts
+                if reset_ts <= now:
+                    entry["stale"] = True
+                else:
+                    entry["used_percent"] = used_pct
+            else:
+                entry["used_percent"] = used_pct
+            windows.append(entry)
+
+    if not windows:
+        return None
+    live_pcts = [w["used_percent"] for w in windows if not w.get("stale") and isinstance(w.get("used_percent"), (int, float))]
+    if any(p >= 100.0 for p in live_pcts):
+        state = "limited"
+    elif any(p >= 90.0 for p in live_pcts):
+        state = "near"
+    elif live_pcts:
+        state = "ok"
+    else:
+        state = "stale"
+    return {
+        "id": "agy",
+        "windows": windows,
+        "state": state,
+        "source": "cli",
+        "source_mtime": now,
+    }
+
+
+def _read_agy_cli_quota(which, now: float, *, run_cli=None) -> dict | None:
+    exe = which("agy")
+    if not exe:
+        return None
+    payload = _run_usage_cli("agy", exe, now, run_cli=run_cli)
+    return _parse_agy_cli_quota(payload, now)
+
+
+def _ocx_provider_id(raw) -> str | None:
+    s = str(raw or "").strip().lower()
+    if not s:
+        return None
+    if s in ("openai", "codex", "openai-codex", "chatgpt"):
+        return "codex"
+    if s in ("anthropic", "claude", "claude-code", "claude_code"):
+        return "claude"
+    return None
+
+
+def _ocx_extract_pct(obj: dict, used_keys: tuple[str, ...], rem_keys: tuple[str, ...] = ()) -> float | None:
+    for k in used_keys:
+        if k in obj and obj[k] is not None:
+            pct = _clamp_pct(obj[k])
+            if pct is not None:
+                return pct
+    for k in rem_keys:
+        if k in obj and obj[k] is not None:
+            rem = _clamp_pct(obj[k])
+            if rem is not None:
+                return round(max(0.0, min(100.0, 100.0 - rem)), 1)
+    return None
+
+
+def _ocx_extract_ts(obj: dict, keys: tuple[str, ...]) -> float | None:
+    for k in keys:
+        if k in obj and obj[k] is not None:
+            ts = _parse_usage_ts(obj[k])
+            if ts is not None:
+                return ts
+    return None
+
+
+def _parse_ocx_account(raw: dict, default_provider: str | None, now: float) -> tuple[str, dict, list[dict]] | None:
+    pid = _ocx_provider_id(raw.get("provider") or raw.get("service") or raw.get("vendor") or raw.get("type") or default_provider)
+    if pid is None:
+        return None
+
+    email = _clean_ocx_identity(raw.get("email") or raw.get("accountEmail"))
+    label = _clean_ocx_identity(raw.get("label") or raw.get("name") or raw.get("alias") or raw.get("accountName") or raw.get("id"))
+    if not label:
+        label = email
+    active = bool(raw.get("active") or raw.get("isActive") or raw.get("current"))
+    paused = bool(raw.get("paused") or raw.get("disabled"))
+    needs_reauth = bool(raw.get("needsReauth") or raw.get("needs_reauth") or raw.get("reauth"))
+    health = str(raw.get("health") or raw.get("status") or "").strip().lower()
+    if "reauth" in health or health in ("expired", "unauthenticated", "unauthorized"):
+        needs_reauth = True
+    if health == "paused":
+        paused = True
+    health_limited = any(tok in health for tok in ("limit", "cooldown", "exhaust", "429"))
+
+    quota = raw.get("quota") if isinstance(raw.get("quota"), dict) else raw
+    windows: list[dict] = []
+
+    p5 = _ocx_extract_pct(
+        quota,
+        ("fiveHourPercent", "five_hour_percent", "sessionPercent", "session_percent", "primaryPercent", "primary_percent", "window5hPercent"),
+        ("fiveHourRemainingPercent", "five_hour_remaining_percent"),
+    )
+    r5 = _ocx_extract_ts(
+        quota,
+        ("fiveHourResetAt", "five_hour_reset_at", "sessionResetAt", "session_reset_at", "primaryResetAt", "primary_reset_at", "window5hResetAt"),
+    )
+    if p5 is not None or r5 is not None:
+        w: dict = {"label": "5 hours"}
+        if r5 is not None:
+            w["resets_at"] = r5
+            if r5 <= now:
+                w["stale"] = True
+            elif p5 is not None:
+                w["used_percent"] = p5
+        elif p5 is not None:
+            w["used_percent"] = p5
+        windows.append(w)
+
+    pw = _ocx_extract_pct(
+        quota,
+        ("weeklyPercent", "weekly_percent", "sevenDayPercent", "seven_day_percent", "secondaryPercent", "secondary_percent"),
+        ("weeklyRemainingPercent", "weekly_remaining_percent"),
+    )
+    rw = _ocx_extract_ts(
+        quota,
+        ("weeklyResetAt", "weekly_reset_at", "sevenDayResetAt", "seven_day_reset_at", "secondaryResetAt", "secondary_reset_at"),
+    )
+    if pw is not None or rw is not None:
+        w = {"label": "Weekly"}
+        if rw is not None:
+            w["resets_at"] = rw
+            if rw <= now:
+                w["stale"] = True
+            elif pw is not None:
+                w["used_percent"] = pw
+        elif pw is not None:
+            w["used_percent"] = pw
+        windows.append(w)
+
+    # Defensive fallback if an ocx version nests windows as an array.
+    if not windows and isinstance(quota.get("windows"), list):
+        for wb in quota["windows"]:
+            if not isinstance(wb, dict):
+                continue
+            wp = _ocx_extract_pct(wb, ("usedPercent", "used_percent", "percent"), ("remainingPercent", "remaining_percent"))
+            wr = _ocx_extract_ts(wb, ("resetAt", "reset_at", "resets_at", "resetTime"))
+            wl_raw = _scrub_usage_text(wb.get("label") or wb.get("window") or wb.get("name"), 40)
+            wl = "5 hours" if wl_raw.lower() in ("5h", "5hr", "five_hour", "session") else ("Weekly" if wl_raw.lower() in ("weekly", "7d", "week") else (wl_raw or "Quota"))
+            if wp is None and wr is None:
+                continue
+            w = {"label": wl}
+            if wr is not None:
+                w["resets_at"] = wr
+                if wr <= now:
+                    w["stale"] = True
+                elif wp is not None:
+                    w["used_percent"] = wp
+            elif wp is not None:
+                w["used_percent"] = wp
+            windows.append(w)
+
+    # Top-level account rate-limit reset fallback (e.g., cooldownUntil / rateLimitResetAt).
+    acct_reset = _ocx_extract_ts(raw, ("rateLimitResetAt", "rate_limit_reset_at", "cooldownUntil", "cooldown_until", "resetAt", "resets_at"))
+    if health_limited and acct_reset is not None and not any(not w.get("stale") and "resets_at" in w for w in windows):
+        if acct_reset > now:
+            windows.append({"label": "5 hours", "used_percent": 100.0, "resets_at": acct_reset})
+
+    live = [w for w in windows if not w.get("stale")]
+    live_pcts = [w for w in live if isinstance(w.get("used_percent"), (int, float))]
+    max_pct = max((w["used_percent"] for w in live_pcts), default=None)
+
+    if needs_reauth:
+        state = "reauth"
+    elif paused:
+        state = "paused"
+    elif health_limited or (max_pct is not None and max_pct >= 100.0):
+        state = "limited"
+    elif max_pct is not None and max_pct >= 90.0:
+        state = "near"
+    elif max_pct is not None:
+        state = "ok"
+    elif windows:
+        state = "stale"
+    else:
+        state = "no_record"
+
+    acct_row: dict = {
+        "email": email,
+        "label": label,
+        "source": "ocx",
+        "in_cpa": False,
+        "state": state,
+        "active": active,
+        "paused": paused,
+        "needs_reauth": needs_reauth,
+    }
+    if state == "limited":
+        lim_resets = [w["resets_at"] for w in live if "resets_at" in w and isinstance(w.get("used_percent"), (int, float)) and w["used_percent"] >= 100.0]
+        if not lim_resets and health_limited:
+            lim_resets = [w["resets_at"] for w in live if "resets_at" in w]
+        if lim_resets:
+            acct_row["resets_at"] = max(lim_resets)
+        elif acct_reset is not None and acct_reset > now:
+            acct_row["resets_at"] = acct_reset
+        if max_pct is not None:
+            acct_row["used_percent"] = max_pct
+    elif live_pcts:
+        top = max(live_pcts, key=lambda w: w["used_percent"])
+        acct_row["used_percent"] = top["used_percent"]
+        if "resets_at" in top:
+            acct_row["resets_at"] = top["resets_at"]
+
+    return pid, acct_row, windows
+
+
+def _parse_ocx_usage(payload: object, now: float) -> dict[str, dict]:
+    """Parse `ocx account list --quota --json` output into per-provider (`codex`, `claude`) `UsageProvider` dicts."""
+    raw_items: list[tuple[str | None, dict]] = []
+    if isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, dict):
+                raw_items.append((None, item))
+    elif isinstance(payload, dict):
+        if isinstance(payload.get("accounts"), list):
+            for item in payload["accounts"]:
+                if isinstance(item, dict):
+                    raw_items.append((None, item))
+        elif isinstance(payload.get("items"), list):
+            for item in payload["items"]:
+                if isinstance(item, dict):
+                    raw_items.append((None, item))
+        elif isinstance(payload.get("data"), list):
+            for item in payload["data"]:
+                if isinstance(item, dict):
+                    raw_items.append((None, item))
+        elif isinstance(payload.get("providers"), dict):
+            for prov_key, entries in payload["providers"].items():
+                if isinstance(entries, list):
+                    for item in entries:
+                        if isinstance(item, dict):
+                            raw_items.append((str(prov_key), item))
+        else:
+            for prov_key, entries in payload.items():
+                if isinstance(entries, list):
+                    for item in entries:
+                        if isinstance(item, dict):
+                            raw_items.append((str(prov_key), item))
+
+    grouped: dict[str, list[tuple[dict, list[dict]]]] = {}
+    for default_prov, item in raw_items:
+        parsed = _parse_ocx_account(item, default_prov, now)
+        if parsed is None:
+            continue
+        pid, acct_row, windows = parsed
+        grouped.setdefault(pid, []).append((acct_row, windows))
+
+    out: dict[str, dict] = {}
+    for pid, pairs in grouped.items():
+        if not pairs:
+            continue
+        # Rank accounts for display: active first, then limited, then highest %, then label.
+        def _sort_key(pair: tuple[dict, list[dict]]) -> tuple:
+            a = pair[0]
+            st_rank = {"limited": 0, "near": 1, "ok": 2, "stale": 3, "reauth": 4, "paused": 5, "no_record": 6}.get(a["state"], 7)
+            return (0 if a.get("active") else 1, st_rank, -(a.get("used_percent") or -1.0), a.get("label") or a.get("email") or "")
+
+        pairs.sort(key=_sort_key)
+
+        # Pick representative summary account (active if it has live quota/limited; else worst non-paused/non-reauth).
+        active_pairs = [p for p in pairs if p[0].get("active")]
+        healthy_pool = [p for p in pairs if p[0]["state"] not in ("paused", "reauth")]
+
+        def _pressure_key(pair: tuple[dict, list[dict]]) -> tuple:
+            a = pair[0]
+            is_lim = 1 if a["state"] == "limited" else 0
+            pct = a.get("used_percent") if a["state"] not in ("stale", "no_record") else -1.0
+            has_win = 1 if pair[1] else 0
+            return (is_lim, pct if pct is not None else -1.0, has_win)
+
+        rep = None
+        if active_pairs and active_pairs[0][0]["state"] in ("limited", "near", "ok"):
+            rep = active_pairs[0]
+        elif healthy_pool:
+            rep = max(healthy_pool, key=_pressure_key)
+        else:
+            rep = pairs[0]
+
+        rep_acct, rep_windows = rep
+        # Surface limited state if the representative account is limited or any active account is limited.
+        if rep_acct["state"] == "limited" or any(a["state"] == "limited" and a.get("active") for a, _ in pairs):
+            prov_state = "limited"
+        elif rep_acct["state"] in ("near", "ok", "stale"):
+            prov_state = rep_acct["state"]
+        elif any(a["state"] == "limited" for a, _ in pairs):
+            # Another pool account is limited even while active has no record: surface worst limited account.
+            lim_pair = next(p for p in pairs if p[0]["state"] == "limited")
+            rep_windows = lim_pair[1]
+            prov_state = "limited"
+        else:
+            prov_state = "connected"
+
+        out[pid] = {
+            "id": pid,
+            "windows": rep_windows,
+            "state": prov_state,
+            "source": "ocx",
+            "source_mtime": now,
+            "accounts": [a for a, _ in pairs],
+        }
+    return out
+
+
+def _read_ocx_usage(which, now: float, *, run_cli=None) -> dict[str, dict]:
+    exe = which("ocx")
+    if not exe:
+        return {}
+    # Never pass --refresh automatically: read-only cached quota projection only.
+    payload = _run_usage_cli("ocx", exe, now, run_cli=run_cli)
+    return _parse_ocx_usage(payload, now)
 
 
 def _read_jobs(profile_dir: Path) -> list[dict]:
@@ -14768,7 +15330,19 @@ class Bridge:
         return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
 
     async def op_usage_read(self, p) -> dict:
-        return await asyncio.to_thread(read_usage, hermes_home=self.home)
+        raw_sources = p.get("sources") if isinstance(p, dict) else None
+        sources = None
+        if raw_sources is not None:
+            if not isinstance(raw_sources, dict) or len(raw_sources) > 16:
+                raise BridgeError("bad_request", "sources")
+            allowed_keys = {"codex", "claude", "grok", "gemini", "agy"}
+            allowed_vals = {"auto", "local", "ocx", "cli"}
+            sources = {
+                k: v.strip().lower()
+                for k, v in raw_sources.items()
+                if isinstance(k, str) and isinstance(v, str) and k in allowed_keys and v.strip().lower() in allowed_vals
+            }
+        return await asyncio.to_thread(read_usage, hermes_home=self.home, sources=sources)
 
     async def op_accounts_list(self, p) -> dict:
         return await asyncio.to_thread(read_accounts)

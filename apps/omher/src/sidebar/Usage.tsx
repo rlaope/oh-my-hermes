@@ -16,6 +16,7 @@ import {
   activityRows,
   apiProviderRows,
   apiSummary,
+  applyUsagePrefs,
   availableUsageSlots,
   meterDot,
   meterLabel,
@@ -29,6 +30,7 @@ import {
   windowRow,
   type UsageMeter,
 } from "./usageFormat";
+import { useUsagePrefs } from "./usagePrefs";
 
 const REFRESH_MS = 60_000;
 const R = 11.5;
@@ -82,7 +84,11 @@ export function Ring({ p }: { p: UsageProvider }) {
 
 function Card({ p, now, caret, onBack }: { p: UsageProvider; now: number; caret: number; onBack?: () => void }) {
   const plan = planText(p.plan);
-  const hasActivity = p.windows.length === 0 && Boolean(p.activity);
+  const sourceBadge = p.source === "ocx" ? "OpenCodex" : "";
+  const headSub = [plan, sourceBadge].filter(Boolean).join(" · ");
+  const hasActivityOnly = p.windows.length === 0 && Boolean(p.activity);
+  const hasExtraActivity = p.windows.length > 0 && Boolean(p.activity);
+  const showAccounts = Boolean(p.accounts && (p.accounts.length > 1 || (p.source === "ocx" && p.accounts.length > 0)));
   return (
     <div className="usage-card ui-pop ui-pop-top ui-pop-left" role="dialog" aria-label={t("use.card", { name: PROVIDER_NAME[p.id] ?? p.id })}
       style={{ "--caret": `${caret}px` } as CSSProperties} data-testid="usage-card">
@@ -95,17 +101,17 @@ function Card({ p, now, caret, onBack }: { p: UsageProvider; now: number; caret:
         <AgentIcon id={p.id} size={14} />
         <b>{PROVIDER_NAME[p.id] ?? p.id}</b>
         {/* nothing to show: the state takes the plan's place, so the card stays one line */}
-        {hasActivity ? (
+        {hasActivityOnly ? (
           <span className="uc-plan uc-model" title={p.activity?.model ?? undefined} data-testid="usage-model">
             {p.activity?.model || t("use.localActivity")}
           </span>
         ) : p.windows.length === 0 ? (
-          <span className="uc-plan" data-testid="usage-empty">{plan ? `${plan} · ${stateText(p)}` : stateText(p)}</span>
+          <span className="uc-plan" data-testid="usage-empty">{headSub ? `${headSub} · ${stateText(p)}` : stateText(p)}</span>
         ) : (
-          plan && <span className="uc-plan">{plan}</span>
+          headSub && <span className="uc-plan">{headSub}</span>
         )}
       </div>
-      {hasActivity && p.activity ? (
+      {hasActivityOnly && p.activity ? (
         activityRows(p.activity).map(([label, detail], i) => (
           <div className="uc-w uc-act" key={i} data-testid="usage-activity">
             <div className="uc-r1">
@@ -134,7 +140,18 @@ function Card({ p, now, caret, onBack }: { p: UsageProvider; now: number; caret:
           );
         })
       )}
-      {p.accounts && p.accounts.length > 1 && (
+      {hasExtraActivity && p.activity && (
+        <div className="uc-accts" data-testid="usage-activity-extra">
+          <div className="uc-ah">{p.activity.model || t("use.localActivity")}</div>
+          {activityRows(p.activity).map(([label, detail], i) => (
+            <div className="uc-a" key={i} data-testid="usage-activity">
+              <span className="uc-who">{label}</span>
+              <span className="uc-state">{detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {showAccounts && p.accounts && (
         <div className="uc-accts" data-testid="usage-accounts">
           <div className="uc-ah">{t("use.logins", { n: p.accounts.length })}</div>
           {p.accounts.map((a, i) => {
@@ -238,8 +255,10 @@ function MoreCard({ items, caret, onSelect }: { items: readonly UsageMeter[]; ca
 
 export function Usage() {
   const conn = useStore().conn;
-  const [providers, setProviders] = useState<UsageProvider[]>([]);
-  const [apiProviders, setApiProviders] = useState<ApiUsageProvider[]>([]);
+  const prefs = useUsagePrefs();
+  const sourcesKey = JSON.stringify(prefs.sources);
+  const [rawProviders, setRawProviders] = useState<UsageProvider[]>([]);
+  const [rawApiProviders, setRawApiProviders] = useState<ApiUsageProvider[]>([]);
   const [open, setOpen] = useState<OpenState | null>(null);
   const [maxSlots, setMaxSlots] = useState<number>(MAX_INLINE_SLOTS);
   const [measuredCaret, setMeasuredCaret] = useState(0);
@@ -247,20 +266,26 @@ export function Usage() {
   const ref = useRef<HTMLDivElement>(null);
   const marks = useRef(new Map<string, HTMLButtonElement>());
   const activeAnchorRef = useRef<string | undefined>(undefined);
+  const reqIdRef = useRef(0);
+  const { providers, apiProviders } = applyUsagePrefs(rawProviders, rawApiProviders, prefs);
   const hasAny = providers.length > 0 || apiProviders.length > 0;
 
   const load = useCallback(() => {
+    const id = ++reqIdRef.current;
+    const src = Object.keys(prefs.sources).length > 0 ? prefs.sources : undefined;
     getStore()
-      .actions.usage()
+      .actions.usage(src)
       .then(
         (r) => {
-          setProviders(r.providers ?? []);
-          setApiProviders(r.api_providers ?? []);
+          if (id !== reqIdRef.current) return;
+          setRawProviders(r.providers ?? []);
+          setRawApiProviders(r.api_providers ?? []);
           setNow(Date.now() / 1000);
         },
         () => undefined, // bridge not up yet: the next tick or reconnect tries again
       );
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourcesKey]);
 
   useEffect(() => {
     if (conn !== "open") return;
@@ -270,12 +295,13 @@ export function Usage() {
       if (ev.event === "accounts.update") load();
     });
     return () => {
+      reqIdRef.current += 1;
       clearInterval(h);
       off();
     };
   }, [conn, load]);
 
-  const { inline, overflow } = partitionUsageMeters(providers, apiProviders, maxSlots);
+  const { inline, overflow } = partitionUsageMeters(providers, apiProviders, maxSlots, prefs.order);
   const moreDot = overflowDot(overflow);
   const inlineIds = new Set(inline.map((m) => m.id));
   const overflowIds = new Set(overflow.map((m) => m.id));

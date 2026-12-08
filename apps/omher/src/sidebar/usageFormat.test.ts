@@ -8,6 +8,7 @@ import {
   activityRows,
   apiProviderRows,
   apiSummary,
+  applyUsagePrefs,
   availableUsageSlots,
   duration,
   formatTokens,
@@ -279,5 +280,35 @@ describe("multi-provider overflow budgeting and +N prioritization", () => {
       pct: null,
       level: null,
     });
+  });
+
+  it("formats grouped agy windows, ocx account pool states, and hides/reorders meters via prefs", () => {
+    expect(limitName("Gemini Models · 5 hours")).toBe("Gemini Models · 5-hour limit");
+    expect(limitName("Gemini Models · Weekly")).toBe("Gemini Models · Weekly limit");
+    expect(
+      accountRow(
+        { email: "alice@example.com", label: "alice@example.com", source: "ocx", in_cpa: false, state: "ok", active: true, used_percent: 42, resets_at: NOW + 3600 },
+        NOW,
+      ),
+    ).toEqual(["● alice@example.com", "42% used · Resets in 1h"]);
+    expect(
+      accountRow({ email: "bob@example.com", label: "bob", source: "ocx", in_cpa: false, state: "paused", paused: true }, NOW),
+    ).toEqual(["bob", "Paused"]);
+    expect(
+      accountRow({ email: "c@example.com", label: "c", source: "ocx", in_cpa: false, state: "reauth", needs_reauth: true }, NOW),
+    ).toEqual(["c", "Re-auth needed"]);
+
+    const gemini: UsageProvider = { id: "gemini", state: "connected", source_mtime: null, windows: [] };
+    const filtered = applyUsagePrefs([codex, claude, gemini, agy], api, {
+      hidden: ["gemini", API_METER_ID],
+      order: ["agy", "claude", "codex"],
+    });
+    expect(filtered.providers.map((p) => p.id)).toEqual(["agy", "claude", "codex"]);
+    expect(filtered.apiProviders).toEqual([]);
+
+    // Custom order includes API_METER_ID and is honored across inline + overflow partitioning.
+    const custom = partitionUsageMeters([codex, claude, gemini, agy], api, 3, [API_METER_ID, "agy", "codex", "claude", "gemini"]);
+    expect(custom.inline.map((m) => m.id)).toEqual([API_METER_ID, "agy"]);
+    expect(custom.overflow.map((m) => m.id)).toEqual(["codex", "claude", "gemini"]);
   });
 });
