@@ -1430,14 +1430,16 @@ wake pipe on real Windows pipes.
   `!` waits as a shell line: a steer Hermes refused, or a message a command
   built, goes to the model even when its text starts with `!`, and ↑ takes
   a queued `!` line back on its own, never joined to a prompt.
-- Esc twice (within 0.8 s) on an empty composer between turns, or `/rewind`,
-  lists this session's prompts, newest first; the one you take comes back
-  into the composer, and the info line says that sending it replaces that
-  prompt and everything after it. Send it (edited or not) and Hermes drops
-  that prompt and what followed (`prompt.submit` with
-  `truncate_before_row_id` and `confirm_truncate`), and the screen is redrawn
-  from the cut with your prompt under it; Esc instead cancels and empties the
-  composer. A rewind goes as a plain prompt, never through plan mode. A
+- Use `/rewind` to list this session's prompts, newest first. Esc twice
+  (within 0.8 s) on an empty composer between turns opens the same picker.
+  Highlight a prompt to preview its text and see where the history would be
+  cut. Press Enter to bring the prompt into the composer. The history stays
+  intact until you send it, and the info line shows which prompt you'll replace.
+  When you send it, with or without edits, Hermes drops the selected prompt and
+  everything after it (`prompt.submit` with `truncate_before_row_id` and
+  `confirm_truncate`). The screen redraws from the cut with your new prompt
+  below it. Press Esc instead to cancel and empty the composer.
+  A rewind goes as a plain prompt, never through plan mode. A
   slash command you send instead still runs: one that sends a prompt (a
   skill, `/plan`, `/steer <text>`) sends it in place of the picked prompt,
   the same way, and one that only prints (`/help`, `/usage`) leaves the
