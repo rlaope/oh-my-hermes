@@ -1179,6 +1179,7 @@ let cloudState = null;
 let mcpLiveState = null;
 let mockRooms = new Map();
 let mockRoomsCanEdit = true;
+let mockDelegation = null;
 function memoryReset() {
   memoryState = {
     approved_count: 14,
@@ -1203,6 +1204,7 @@ function v1AdoptionReset() {
   mcpLiveState = { supported: false, servers: {}, probes: {} };
   mockRooms = new Map();
   mockRoomsCanEdit = true;
+  mockDelegation = { supported: false, paused: false, max_spawn_depth: 2, max_concurrent_children: 3, active: [], roster: [] };
 }
 
 function reset() {
@@ -2315,6 +2317,29 @@ const OPS = {
     const unavail = list.filter((s) => s.status === "failed").map((s) => s.name);
     return { supported: true, status: "reloaded", message: null, unavailable: unavail, session_servers: active };
   },
+  "subagents.list": () => ({ subagents: [] }),
+  "subagents.roster": () => {
+    if (!mockDelegation?.supported) return { supported: false, sessions: [] };
+    return { supported: true, sessions: structuredClone(mockDelegation.roster ?? []) };
+  },
+  "delegation.status": () => {
+    if (!mockDelegation?.supported) {
+      return { supported: false, paused: false, max_spawn_depth: 0, max_concurrent_children: 0, active: [] };
+    }
+    return {
+      supported: true,
+      paused: !!mockDelegation.paused,
+      max_spawn_depth: mockDelegation.max_spawn_depth ?? 2,
+      max_concurrent_children: mockDelegation.max_concurrent_children ?? 3,
+      active: structuredClone(mockDelegation.active ?? []),
+    };
+  },
+  "delegation.pause": (p) => {
+    if (typeof p.paused !== "boolean") throw new OpError("bad_request", "paused must be a boolean");
+    if (!mockDelegation?.supported) return { supported: false, paused: false };
+    mockDelegation.paused = p.paused;
+    return { supported: true, paused: mockDelegation.paused };
+  },
   "cloud.machines": () => structuredClone(cloudState),
   "cloud.refresh": () => structuredClone(cloudState),
   "cloud.start": (p) => {
@@ -3402,6 +3427,17 @@ const OPS = {
     });
     if (typeof p.can_edit_members === "boolean") mockRoomsCanEdit = p.can_edit_members;
     return { room_id: rid };
+  },
+  "mock.delegation": (p) => {
+    mockDelegation = {
+      supported: p.supported !== false,
+      paused: !!p.paused,
+      max_spawn_depth: typeof p.max_spawn_depth === "number" ? p.max_spawn_depth : 2,
+      max_concurrent_children: typeof p.max_concurrent_children === "number" ? p.max_concurrent_children : 3,
+      active: Array.isArray(p.active) ? structuredClone(p.active) : [],
+      roster: Array.isArray(p.roster) ? structuredClone(p.roster) : [],
+    };
+    return {};
   },
   "mock.linear": (p) => {
     const b = needBot(p);

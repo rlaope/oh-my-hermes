@@ -3566,4 +3566,13 @@ export const zh: Record<Key, string> = {
   "apps.mcpStatus.configured": "已配置",
   "apps.mcpHint.readOnly": "只读",
   "apps.mcpHint.destructive": "破坏性",
+  "autostart.title": "登录时自动启动",
+  "autostart.titleAlias": "开机自启 自动启动 后台 托盘 launch autostart startup boot background tray login",
+  "autostart.hint": "登录此电脑时在后台托盘静默启动 omher。",
+  "sa.pauseSpawns": "暂停派生",
+  "sa.resumeSpawns": "恢复派生",
+  "sa.spawnsPaused": "已暂停派生新子代理（运行中的子代理不受影响）。",
+  "sa.spawnsResumed": "已恢复子代理派生。",
+  "sa.delegationLimits": "活跃子代理：{active} / {max}",
+  "sa.delegationPaused": "已暂停新派生 · 活跃：{active} / {max}",
 };

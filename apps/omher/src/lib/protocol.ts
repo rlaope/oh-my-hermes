@@ -930,6 +930,39 @@ export interface OpMap {
     params: { bot: string; subagent_id: string; session?: string };
     result: { found: boolean; subagent_id: string };
   };
+  /** Profile-wide live subagent/process roster via Hermes `subagent.roster` (rule 91). */
+  "subagents.roster": {
+    params: { bot: string };
+    result: {
+      supported: boolean;
+      sessions: { session_id: string; active_children: number; active_processes: number }[];
+    };
+  };
+  /** Profile-wide delegation tree, spawn limits, and pause switch via Hermes `delegation.*` (rule 91). */
+  "delegation.status": {
+    params: { bot: string };
+    result: {
+      supported: boolean;
+      paused: boolean;
+      max_spawn_depth: number;
+      max_concurrent_children: number;
+      active: {
+        subagent_id: string;
+        parent_id: string | null;
+        depth: number;
+        goal: string;
+        delegation_id: string | null;
+        model: string;
+        status: string;
+        tool_count: number;
+        started_at: number | null;
+      }[];
+    };
+  };
+  "delegation.pause": {
+    params: { bot: string; paused: boolean };
+    result: { supported: boolean; paused: boolean };
+  };
   "approval.respond": {
     params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string };
     result: Record<string, never>;

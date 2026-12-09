@@ -3570,4 +3570,13 @@ export const en = {
   "apps.mcpStatus.configured": "Configured",
   "apps.mcpHint.readOnly": "read-only",
   "apps.mcpHint.destructive": "destructive",
+  "autostart.title": "Start at login",
+  "autostart.titleAlias": "launch autostart startup boot background tray login",
+  "autostart.hint": "Launch omher quietly in the background when you sign in to this computer.",
+  "sa.pauseSpawns": "Pause spawns",
+  "sa.resumeSpawns": "Resume spawns",
+  "sa.spawnsPaused": "Paused new subagent spawns (running children continue).",
+  "sa.spawnsResumed": "Resumed subagent spawns.",
+  "sa.delegationLimits": "Active subagents: {active} / {max}",
+  "sa.delegationPaused": "New spawns paused · active: {active} / {max}",
 };

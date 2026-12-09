@@ -1831,6 +1831,28 @@
       },
       "result": "ComputerToggle"
     },
+    "delegation.pause": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "paused": {
+          "optional": false,
+          "type": "boolean"
+        }
+      },
+      "result": "{ supported: boolean; paused: boolean }"
+    },
+    "delegation.status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; paused: boolean; max_spawn_depth: number; max_concurrent_children: number; active: { subagent_id: string; parent_id: string | null; depth: number; goal: string; delegation_id: string | null; model: string; status: string; tool_count: number; started_at: number | null }[] }"
+    },
     "display.status": {
       "params": {
         "bot": {
@@ -2751,6 +2773,15 @@
         }
       },
       "result": "{ subagents: { subagent_id: string; goal: string; status: string; model: string; last_tool: string; tool_count: number; accepting_steer: boolean }[] }"
+    },
+    "subagents.roster": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; sessions: { session_id: string; active_children: number; active_processes: number }[] }"
     },
     "subagents.steer": {
       "params": {

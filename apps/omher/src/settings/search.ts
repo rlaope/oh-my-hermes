@@ -84,6 +84,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "set.sidebar", alias: "set.sidebarAlias" },
     { title: "tasks.barSetting", alias: "tasks.barSettingAlias" },
     { title: "set.system", alias: "set.systemAlias" },
+    { title: "autostart.title", alias: "autostart.titleAlias" },
     { title: "win.close", alias: "win.closeAlias" },
     { title: "awake.title", alias: "awake.titleAlias" },
     { title: "set.keyboard", alias: "set.keyboardAlias" },
