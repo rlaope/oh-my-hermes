@@ -30,6 +30,7 @@ import type {
   ChatOpenResult,
   ClarifyAnswers,
   ClarifyQuestion,
+  CronProofRead,
   HelloResult,
   FolderOpenResult,
   FolderResumeResult,
@@ -703,6 +704,12 @@ export interface Ui {
   automation: string | null;
   /** Automations: the bot the list is filtered to when the page opens (a bot page's "Open in Automations"). */
   automationsBot: string | null;
+  /** Automations: whether the Activity & proof drawer was requested open (e.g. from Inspect run / Inspect watch). */
+  automationsProofOpen: boolean;
+  /** Automations: whether the proof link is an approximate timestamp match (from WatchLine) vs exact job_id. */
+  automationsProofApprox: boolean;
+  /** Automations: approximate watch run unix timestamp (seconds) when opened from WatchLine. */
+  automationsProofTs: number | null;
   pluginsBot: string | null;
   /** Apps: the bot whose apps the page shows. */
   appsBot: string | null;
@@ -745,6 +752,8 @@ export interface AppState {
   routines: Record<string, Routine[]>;
   /** Every bot's automations (`automations.list`, read from each profile's cron/jobs.json); null until read. */
   automations: Automation[] | null;
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95); null until requested. */
+  automationsProof: CronProofRead | null;
   /** Hosted Multi-Bot Rooms from Hermes `groups.list` (non-disbanded). */
   rooms: OpMap["rooms.list"]["result"]["rooms"];
   /** Served sibling profiles the gateway can seat in a Multi-Bot Room (`groups.capabilities`). */
@@ -1005,6 +1014,7 @@ export function initialState(): AppState {
     elsewhere: {},
     routines: {},
     automations: null,
+    automationsProof: null,
     rooms: [],
     roomsSeatable: null,
     roomsCanEditMembers: false,
@@ -1038,6 +1048,9 @@ export function initialState(): AppState {
       roomsCreating: false,
       automation: null,
       automationsBot: null,
+      automationsProofOpen: false,
+      automationsProofApprox: false,
+      automationsProofTs: null,
       pluginsBot: null,
       appsBot: null,
       lang: readLang(),
@@ -1510,11 +1523,19 @@ export type Action =
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "routines"; bot: string; routines: Routine[] }
   | { type: "automations"; automations: Automation[] }
+  | { type: "automations.proof"; proof: CronProofRead }
   | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[]; canEditMembers?: boolean }
   | { type: "cloud.loading"; loading: boolean }
   | { type: "cloud.loaded"; cloud: CloudMachinesResult }
   | { type: "platforms"; platforms: PlatformsRead }
-  | { type: "ui.automations"; job?: string | null; bot?: string | null }
+  | {
+      type: "ui.automations";
+      job?: string | null;
+      bot?: string | null;
+      openProof?: boolean;
+      proofApprox?: boolean;
+      approxTs?: number | null;
+    }
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
@@ -2360,6 +2381,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, routines: { ...state.routines, [a.bot]: a.routines } };
     case "automations":
       return { ...state, automations: a.automations };
+    case "automations.proof":
+      return { ...state, automationsProof: a.proof };
     case "rooms.loaded": {
       const active = a.rooms.filter((r) => !r.disbanded);
       const keepRoom =
@@ -2388,7 +2411,16 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.automations":
       return {
         ...state,
-        ui: { ...state.ui, view: "automations", back: backOf(state.ui), automationsBot: a.bot ?? null, ...(a.job !== undefined ? { automation: a.job } : {}) },
+        ui: {
+          ...state.ui,
+          view: "automations",
+          back: backOf(state.ui),
+          automationsBot: a.bot ?? null,
+          automationsProofOpen: a.openProof ?? false,
+          automationsProofApprox: a.proofApprox ?? false,
+          automationsProofTs: a.approxTs ?? null,
+          ...(a.job !== undefined ? { automation: a.job } : {}),
+        },
       };
     case "ui.plugins":
       return { ...state, ui: { ...state.ui, view: "plugins", back: backOf(state.ui), ...(a.bot ? { pluginsBot: a.bot } : {}) } };
@@ -2993,10 +3025,16 @@ export interface Actions {
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
   loadAutomations(): Promise<void>;
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95). Fail-open when unavailable or remote-only. */
+  loadAutomationsProof(): Promise<CronProofRead | null>;
   /** Re-read every bot's messaging platforms (OMH's read-only reader; `fresh`: the bot page's Read again). */
   loadPlatforms(fresh?: boolean): Promise<void>;
   /** Open the Automations page, on one job (`<bot>:<id>`) when given, its list filtered to `bot` when given. */
-  openAutomations(job?: string | null, bot?: string | null): void;
+  openAutomations(
+    job?: string | null,
+    bot?: string | null,
+    opts?: { openProof?: boolean; proofApprox?: boolean; approxTs?: number | null },
+  ): void;
   /** Open the Plugins page, scoped to `bot` when given (else the last one, else the selected bot). */
   openPlugins(bot?: string | null): void;
   /** Open the Apps page, scoped to `bot` when given (else the last one, else the selected bot). */
@@ -3865,6 +3903,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an older bridge without the op, or a failed read: the page shows what it last had */
     }
   };
+  const loadAutomationsProof = async (): Promise<CronProofRead | null> => {
+    if (remoteOnly()) {
+      const res: CronProofRead = { omh: "unavailable", proof: null };
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
+    }
+    try {
+      const res = await bridge.request("automations.proof", {});
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
+    } catch {
+      const res: CronProofRead = { omh: "unavailable", proof: null };
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
+    }
+  };
   const modelsSeq: Record<string, number> = {};
   const loadModels = async (bot?: string) => {
     const b = botArg(bot);
@@ -4544,10 +4598,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
     loadElsewhere,    loadRoutines,
     loadAutomations,
+    loadAutomationsProof,
     loadPlatforms,
     loadModels,
-    openAutomations: (job, bot) => {
-      dispatch({ type: "ui.automations", job, bot });
+    openAutomations: (job, bot, opts) => {
+      dispatch({
+        type: "ui.automations",
+        job,
+        bot,
+        openProof: opts?.openProof,
+        proofApprox: opts?.proofApprox,
+        approxTs: opts?.approxTs,
+      });
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),

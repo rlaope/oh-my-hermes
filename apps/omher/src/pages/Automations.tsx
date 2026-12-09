@@ -13,7 +13,23 @@ import { Seg } from "../chat/model/Seg";
 import { AskBox, BotChip, errorLine, PageHead, Toggle, atWords, dateWords, nextWords, toSec } from "./kit";
 import { CronInboxSection } from "./CronInboxSection";
 import { scheduleWords } from "./schedule";
-import { isBrief, PLATFORM_NAME, reasonWords, scheduleOf, watchOf, watchSentence, whereOf, WATCH_EVERY, type WatchInfo } from "./watch";
+import {
+  consumerHealthLabel,
+  consumerHealthOf,
+  findProofJob,
+  isBrief,
+  nearestExec,
+  reasonWords,
+  scheduleOf,
+  WATCH_EVERY,
+  WATCH_SOURCE_META,
+  WATCH_SOURCES,
+  watchOf,
+  watchSentence,
+  whereOf,
+  type WatchInfo,
+  type WatchSource,
+} from "./watch";
 
 const OK = new Set(["ok", "success", "done", "completed", "delivered"]);
 type Status = "ok" | "failed" | "never" | "paused";
@@ -206,6 +222,7 @@ export function AutomationsPage() {
                 <Row
                   key={keyOf(a)}
                   a={a}
+                  proofJob={findProofJob(s.automationsProof, a.bot, a.id)}
                   on={sel ? keyOf(sel) === keyOf(a) : false}
                   busy={busy === keyOf(a)}
                   onOpen={() => s.openAutomations(keyOf(a))}
@@ -259,9 +276,24 @@ function StatusMark({ a, st = statusOf(a), text = statusText(a, st) }: { a: Auto
   );
 }
 
-function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; busy: boolean; onOpen: () => void; onToggle: (on: boolean) => void }) {
+function Row({
+  a,
+  proofJob,
+  on,
+  busy,
+  onOpen,
+  onToggle,
+}: {
+  a: Automation;
+  proofJob?: ReturnType<typeof findProofJob>;
+  on: boolean;
+  busy: boolean;
+  onOpen: () => void;
+  onToggle: (on: boolean) => void;
+}) {
   const next = toSec(a.next_run_at);
   const w = watchOf(a);
+  const health = consumerHealthOf(a, proofJob);
   return (
     <div
       role="listitem"
@@ -275,6 +307,9 @@ function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; bu
         <span className="au-name">
           {w && <span className="au-tag" data-testid="watch-tag">{t(isBrief(a) ? "brief.line" : "watch.line")}</span>}
           {a.name}
+          <span className="au-tag" data-testid="auto-health" data-health={health}>
+            {consumerHealthLabel(health)}
+          </span>
         </span>
         {w ? (
           <span className="au-desc au-watch-desc" data-testid="watch-desc">
@@ -314,14 +349,26 @@ function Detail({
   onEdit: () => void;
   onAct: (action: "pause" | "resume" | "remove") => void;
 }) {
+  const s = useStore();
   const [confirm, setConfirm] = useState(false);
-  useEffect(() => setConfirm(false), [a.id]);
+  const [proofOpen, setProofOpen] = useState(s.ui.automationsProofOpen);
+  useEffect(() => {
+    setConfirm(false);
+    setProofOpen(s.ui.automationsProofOpen);
+  }, [a.bot, a.id, s.ui.automationsProofOpen]);
+  useEffect(() => {
+    if (proofOpen) void s.loadAutomationsProof();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proofOpen, a.bot, a.id]);
   const botName = bots.find((b) => b.name === a.bot)?.display_name ?? a.bot;
   const created = toSec(a.created_at);
   const next = toSec(a.next_run_at);
   const last = toSec(a.last_run_at);
   const st = statusOf(a);
   const w = watchOf(a);
+  const proofJob = findProofJob(s.automationsProof, a.bot, a.id);
+  const health = consumerHealthOf(a, proofJob);
+  const near = proofJob && s.ui.automationsProofApprox && s.ui.automationsProofTs != null ? nearestExec(proofJob.executions, s.ui.automationsProofTs) : null;
   return (
     <aside className="au-detail" aria-label={a.name} data-testid="auto-detail">
       <div className="au-d-top">
@@ -333,6 +380,9 @@ function Detail({
       <div className="au-d-meta">
         <Avatar bot={a.bot} size={16} />
         {created ? t("auto.made", { bot: botName, date: dateWords(created) }) : botName}
+        <span className="au-tag" data-testid="detail-health" data-health={health}>
+          {consumerHealthLabel(health)}
+        </span>
       </div>
       <div className="au-k">{t("auto.when")}</div>
       <div className="au-v">
@@ -398,6 +448,102 @@ function Detail({
         </div>
       )}
       <p className="au-note" data-testid="auto-note">{t(w ? "watch.note" : "auto.note", { bot: botName, name: a.name })}</p>
+      <div className="au-proof" data-testid="proof-drawer" style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="pg-btn"
+          data-testid="proof-toggle"
+          aria-expanded={proofOpen}
+          onClick={() => setProofOpen((v) => !v)}
+        >
+          {t("proof.drawerTitle")}
+        </button>
+        {proofOpen && (
+          <div className="au-proof-body" data-testid="proof-body" style={{ marginTop: 8 }}>
+            {!s.automationsProof ? (
+              <p className="au-quiet" data-testid="proof-loading">
+                {t("proof.loading")}
+              </p>
+            ) : s.automationsProof.omh !== "ok" || !s.automationsProof.proof ? (
+              <p className="au-quiet" data-testid="proof-unavailable">
+                {t("proof.unavailable")}
+              </p>
+            ) : !proofJob ? (
+              <p className="au-quiet" data-testid="proof-no-exec">
+                {t("proof.noExec")}
+              </p>
+            ) : (
+              <>
+                {s.ui.automationsProofApprox ? (
+                  <p className="au-quiet" data-testid="proof-approx-note">
+                    {t("proof.approxNote")}
+                  </p>
+                ) : (
+                  <p className="au-quiet" data-testid="proof-exact-note">
+                    {t("proof.exactNote", { id: proofJob.id })}
+                  </p>
+                )}
+                {near && (
+                  <div className="au-v" data-testid="proof-nearest-run">
+                    {t("proof.nearestRun")}: {near.status}
+                    {near.delivery_outcome ? ` · ${near.delivery_outcome}` : ""}
+                  </div>
+                )}
+                <div className="au-v" data-testid="proof-states">
+                  {t("proof.execState")}: {proofJob.execution_state} · {t("proof.deliverState")}: {proofJob.delivery_state}
+                </div>
+                {proofJob.retry_pending && (
+                  <div className="au-v" data-testid="proof-retry">
+                    {t("proof.retryLine", {
+                      n: proofJob.retry_pending.attempt,
+                      at: proofJob.retry_pending.at || "—",
+                      cause: proofJob.retry_pending.cause || "—",
+                    })}
+                  </div>
+                )}
+                {proofJob.monitor_signal && (
+                  <div className="au-v" data-testid="proof-signal">
+                    {t("proof.signalLine", {
+                      kind: proofJob.monitor_signal.kind,
+                      reason: proofJob.monitor_signal.reason || "—",
+                    })}
+                  </div>
+                )}
+                <div className="au-k">{t("proof.recentRuns")}</div>
+                {proofJob.executions.length === 0 ? (
+                  <p className="au-quiet" data-testid="proof-no-exec">
+                    {t("proof.noExec")}
+                  </p>
+                ) : (
+                  <ul className="pn-list" data-testid="proof-runs">
+                    {proofJob.executions.slice(0, 5).map((ex, i) => (
+                      <li key={`${ex.started_at ?? ex.scheduled_instant ?? i}`} className="au-v">
+                        {ex.status}
+                        {ex.delivery_outcome ? ` · ${ex.delivery_outcome}` : ""}
+                        {ex.started_at ? ` · ${ex.started_at}` : ""}
+                        {ex.error ? ` · ${ex.error}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {proofJob.incidents.length > 0 && (
+                  <>
+                    <div className="au-k">{t("proof.incidents")}</div>
+                    <ul className="pn-list" data-testid="proof-incidents">
+                      {proofJob.incidents.slice(0, 5).map((inc, i) => (
+                        <li key={`${inc.first_seen_at ?? inc.id ?? i}`} className="au-v">
+                          {inc.failure_type} · {inc.state}
+                          {inc.error ? ` · ${inc.error}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </aside>
   );
 }
@@ -533,13 +679,15 @@ function WatchFacts({ w }: { w: WatchInfo }) {
 function NewWatchForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string; onDone: () => void }) {
   const s = useStore();
   const [botName, setBotName] = useState(initial ?? bots[0]?.name ?? "");
-  const [platform, setPlatform] = useState<"slack" | "discord">("slack");
+  const [source, setSource] = useState<WatchSource>("slack");
   const [channel, setChannel] = useState("");
   const [what, setWhat] = useState("");
   const [every, setEvery] = useState<number>(WATCH_EVERY[0]);
   const bot = bots.find((b) => b.name === botName);
+  const meta = WATCH_SOURCE_META[source];
+  const isChannel = source === "slack" || source === "discord";
   const ready = !!bot && channel.trim() && what.trim();
-  const sentence = ready ? watchSentence({ platform, channel, what, minutes: every }) : "";
+  const sentence = ready ? watchSentence({ source, target: channel, what, minutes: every }) : "";
   return (
     <form
       className="au-form"
@@ -559,25 +707,35 @@ function NewWatchForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string
       </label>
       <div className="au-f">
         <span>{t("watch.form.platform")}</span>
-        <Seg
-          small
-          label={t("watch.form.platform")}
-          value={platform}
-          onChange={(v) => setPlatform(v as "slack" | "discord")}
-          options={[
-            { value: "slack", label: PLATFORM_NAME.slack },
-            { value: "discord", label: PLATFORM_NAME.discord },
-          ]}
-          testId="watch-form-platform"
-        />
+        <div
+          className="pg-chips"
+          role="radiogroup"
+          aria-label={t("watch.form.platform")}
+          data-testid="watch-form-platform"
+          style={{ display: "flex", flexWrap: "wrap", gap: 6 }}
+        >
+          {WATCH_SOURCES.map((src) => (
+            <button
+              key={src}
+              type="button"
+              role="radio"
+              aria-checked={source === src}
+              className={`pg-chip${source === src ? " on" : ""}`}
+              data-source={src}
+              onClick={() => setSource(src)}
+            >
+              {t(WATCH_SOURCE_META[src].labelKey)}
+            </button>
+          ))}
+        </div>
       </div>
       <label className="au-f">
-        <span>{t("watch.form.channel")}</span>
-        <input value={channel} onChange={(e) => setChannel(e.target.value)} placeholder={t("watch.form.channelPh")} maxLength={120} data-testid="watch-form-channel" />
+        <span>{t(isChannel ? "watch.form.channel" : "watch.form.target")}</span>
+        <input value={channel} onChange={(e) => setChannel(e.target.value)} placeholder={t(meta.targetPhKey)} maxLength={120} data-testid="watch-form-channel" />
       </label>
       <label className="au-f">
         <span>{t("watch.form.what")}</span>
-        <input value={what} onChange={(e) => setWhat(e.target.value)} placeholder={t("watch.form.whatPh")} maxLength={400} data-testid="watch-form-what" />
+        <input value={what} onChange={(e) => setWhat(e.target.value)} placeholder={t(meta.whatPhKey)} maxLength={400} data-testid="watch-form-what" />
       </label>
       <div className="au-f">
         <span>{t("watch.form.every")}</span>

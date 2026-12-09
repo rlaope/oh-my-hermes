@@ -563,3 +563,18 @@ test("on a server a saved oh-my-hermes terminal is not started, by itself or by 
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
   expect(saved.sessions.find((x: { id: string }) => x.id === "s91")).toMatchObject({ agent: "omh", cwd: "/fixture/local/omh-work" });
 });
+
+test("on a server, Activity & proof drawer fails open without calling automations.proof", async ({ page }) => {
+  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
+  const proofCalls: unknown[] = [];
+  await page.route("**/*", (route) => route.continue());
+  await page.goto("/");
+  await page.getByTestId("nav-automations").click();
+  await expect(page.getByTestId("automations")).toBeVisible();
+  await page.getByTestId("auto-list").locator(".au-row").first().getByRole("button").first().click();
+  await expect(page.getByTestId("proof-toggle")).toHaveAttribute("aria-expanded", "false");
+  await page.getByTestId("proof-toggle").click();
+  await expect(page.getByTestId("proof-unavailable")).toBeVisible();
+  const c = (await calls(page)).filter((x) => (x as { op?: string })?.op === "automations.proof");
+  expect(c).toEqual(proofCalls);
+});
