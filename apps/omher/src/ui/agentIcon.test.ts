@@ -38,11 +38,11 @@ describe("agentIcon", () => {
   });
 
   it("monochrome marks draw in currentColor; colour marks keep their own fills", () => {
-    for (const id of ["grok", "grokbot", "openai", "codex", "cursor", "opencode", "cline", "copilot", "goose", "kilo", "roo", "windsurf"]) {
+    for (const id of ["grok", "grokbot", "openai", "codex", "cursor", "opencode", "cline", "copilot", "goose", "kilo", "roo", "windsurf", "gemini", "junie", "qwen", "trae", "antigravity"]) {
       const m = agentIcon(id);
       expect(m.kind === "svg" && m.mono, id).toBe(true);
     }
-    for (const id of ["claude", "gemini", "amp", "junie", "qwen", "trae", "pi", "omp", "antigravity"]) {
+    for (const id of ["claude", "gemini-app", "amp", "omp", "omh"]) {
       const m = agentIcon(id);
       expect(m.kind === "svg" && !m.mono && /fill="/.test(m.body), id).toBe(true);
     }

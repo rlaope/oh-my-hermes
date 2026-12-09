@@ -8,6 +8,6 @@ export { Popover } from "./Popover";
 export * from "./icons";
 export { SourceIcon, MARKED } from "./SourceIcon";
 export { ModelIcon, markFor } from "./ModelIcon";
-export { AgentIcon, agentIcon, fileMark, AGENT_IDS } from "./AgentIcon";
+export { AgentIcon, agentIcon, fileMark, initialsOf, LetterMark, MarkTile, AGENT_IDS } from "./AgentIcon";
 export { PrIcon, PR_PATHS } from "./PrIcon";
 export { OmherMark } from "./OmherMark";
