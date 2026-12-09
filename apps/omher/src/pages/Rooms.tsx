@@ -151,6 +151,7 @@ export function RoomsPage() {
   const [driverStatus, setDriverStatus] = useState<string>("idle");
   const [memberActivity, setMemberActivity] = useState<MemberActivity[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMemberMeta[]>([]);
+  const [roomRevision, setRoomRevision] = useState<number | null>(null);
   const [roomContext, setRoomContext] = useState<RoomContext>(DEFAULT_CONTEXT);
   const [routingModes, setRoutingModes] = useState<string[]>(["everyone", "auto", "lead"]);
   const [maxRounds, setMaxRounds] = useState<number | null>(null);
@@ -312,6 +313,7 @@ export function RoomsPage() {
         if (!opts?.keepErr) setErr(null);
         setDriverStatus(st.driver_status);
         setMemberActivity(st.member_activity ?? []);
+        if (typeof st.revision === "number") setRoomRevision(st.revision);
         if (st.room_members) setRoomMembers(st.room_members);
         if (st.context) setRoomContext(st.context);
         if (st.routing_modes && st.routing_modes.length > 0) setRoutingModes(st.routing_modes);
@@ -389,6 +391,7 @@ export function RoomsPage() {
     setEvents([]);
     setMemberActivity([]);
     setRoomMembers([]);
+    setRoomRevision(null);
     setRoomContext(DEFAULT_CONTEXT);
     setMaxRounds(null);
     setLastError(null);
@@ -590,6 +593,7 @@ export function RoomsPage() {
       if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") return true;
       if (ev.kind === "room.activity" && ev.status === "bounded") return true;
       if (ev.kind === "room.continued") return true;
+      if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") return true;
       return false;
     });
   }, [events]);
@@ -1028,12 +1032,43 @@ export function RoomsPage() {
                 {settingsOpen && hostName && (
                   <RoomSettingsPopover
                     roomName={selectedRoom.name}
-                    roomMembers={roomMembers}
+                    roomMembers={
+                      roomMembers.length > 0
+                        ? roomMembers
+                        : selectedRoom.members.map((m) => ({
+                            member_id: m,
+                            profile: m,
+                            handle: m,
+                            display_name: localBots.find((b) => b.name === m)?.display_name ?? m,
+                          }))
+                    }
                     localBots={localBots}
+                    eligibleBots={eligibleBots}
+                    canEditMembers={s.roomsCanEditMembers}
+                    driverBusy={driverAlive}
                     context={roomContext}
                     routingModes={routingModes}
                     triggerRef={settingsBtnRef}
                     onError={(e) => setErr(errorLine(e, hostLabel))}
+                    onUpdateMembers={async (nextMembers) => {
+                      const expectedRev = roomRevision ?? selectedRoom.revision ?? 0;
+                      try {
+                        const updated = await getStore().actions.roomsUpdateMembers(
+                          hostName,
+                          selectedRoom.room_id,
+                          expectedRev,
+                          nextMembers,
+                        );
+                        setRoomRevision(updated.revision);
+                        setRoomMembers(updated.room_members);
+                        await getStore().actions.loadRooms(hostName, { quiet: true });
+                        await loadRoomDetail({ keepErr: false });
+                      } catch (e) {
+                        await getStore().actions.loadRooms(hostName, { quiet: true });
+                        await loadRoomDetail({ keepErr: true });
+                        throw e;
+                      }
+                    }}
                     onRename={async (nextName) => {
                       await getStore().actions.roomsRename(hostName, selectedRoom.room_id, nextName);
                       await getStore().actions.loadRooms(hostName, { quiet: true });
@@ -1257,6 +1292,14 @@ export function RoomsPage() {
                       return (
                         <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
                           <span>{t("rooms.continued")}</span>
+                        </div>
+                      );
+                    }
+                    if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") {
+                      const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
+                      return (
+                        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+                          <span>{ev.text.trim() || (names ? t("rooms.membersUpdated", { names }) : t("rooms.membersUpdatedPlain"))}</span>
                         </div>
                       );
                     }

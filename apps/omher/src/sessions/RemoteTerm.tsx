@@ -15,6 +15,7 @@ import { SERVER } from "./rterm";
 import type { SessionRec } from "./agents";
 import { ChevronRight } from "../ui/icons";
 import { PlusIcon } from "../ui";
+import { CloudGlyph, type CloudMachineEntry } from "../peers/CloudMachines";
 
 export const LaptopGlyph = ({ size = 12 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -99,6 +100,7 @@ export function useRemoteDevices(): RemoteDevice[] {
 export function RemoteDeviceRail({
   device,
   devices,
+  cloudMachines = [],
   remoteOnlyMode,
   quickOpen,
   onPick,
@@ -106,6 +108,7 @@ export function RemoteDeviceRail({
 }: {
   device: string;
   devices: RemoteDevice[];
+  cloudMachines?: CloudMachineEntry[];
   remoteOnlyMode: boolean;
   quickOpen: boolean;
   onPick: (id: string) => void;
@@ -141,6 +144,28 @@ export function RemoteDeviceRail({
             {d.mode === "ssh" && <span className="ss-dev-tab-tag">{t("rterm.sshOnly")}</span>}
           </button>
         ))}
+        {cloudMachines.map((c) => {
+          const cid = `cloud:${c.machine.id}`;
+          const linked = !!c.machine.connection_id && !c.machine.disconnected;
+          const dot = c.machine.asleep ? "asleep" : linked ? "connected" : "ready";
+          return (
+            <button
+              key={cid}
+              type="button"
+              role="tab"
+              aria-selected={device === cid}
+              className={`ss-dev-tab${device === cid ? " on" : ""}${c.machine.asleep ? " dim" : ""}`}
+              title={[c.orgName, c.machine.name].filter(Boolean).join(" · ")}
+              onClick={() => onPick(cid)}
+              data-testid={`session-device-cloud-${c.machine.id}`}
+            >
+              <span className={`ss-dev-dot ${dot}`} aria-hidden="true" />
+              <CloudGlyph size={11} />
+              <span className="ss-dev-tab-nm">{c.machine.name}</span>
+              <span className="ss-dev-tab-tag">{t("cloud.badge")}</span>
+            </button>
+          );
+        })}
       </div>
       {!remoteOnlyMode && (
         <button

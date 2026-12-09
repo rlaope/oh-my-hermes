@@ -13,9 +13,13 @@ interface Props {
   roomName: string;
   roomMembers: RoomMemberMeta[];
   localBots: Bot[];
+  eligibleBots: Bot[];
+  canEditMembers: boolean;
+  driverBusy: boolean;
   context: RoomContext;
   routingModes: string[];
   onRename: (name: string) => Promise<void>;
+  onUpdateMembers?: (members: string[]) => Promise<void>;
   onSaveContext: (patch: {
     purpose: string;
     notes: string;
@@ -32,9 +36,13 @@ export function RoomSettingsPopover({
   roomName,
   roomMembers,
   localBots,
+  eligibleBots,
+  canEditMembers,
+  driverBusy,
   context,
   routingModes,
   onRename,
+  onUpdateMembers,
   onSaveContext,
   onDisband,
   onError,
@@ -42,6 +50,10 @@ export function RoomSettingsPopover({
   onClose,
 }: Props) {
   const [nameDraft, setNameDraft] = useState(roomName);
+  const initialMemberProfiles = roomMembers.map((m) => m.profile || m.member_id);
+  const initialMembersKey = initialMemberProfiles.join("\0");
+  const [membersDraft, setMembersDraft] = useState<string[]>(initialMemberProfiles);
+  const [membersDirty, setMembersDirty] = useState(false);
   const [routing, setRouting] = useState<RoutingMode>(
     context.routing === "auto" || context.routing === "lead" ? context.routing : "everyone",
   );
@@ -52,6 +64,64 @@ export function RoomSettingsPopover({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!membersDirty) {
+      setMembersDraft(initialMemberProfiles);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMembersKey, membersDirty]);
+
+  const memberBusy = driverBusy;
+  const candidateMembers = (() => {
+    const seen = new Set<string>();
+    const out: { profile: string; member_id: string; display_name: string }[] = [];
+    for (const rm of roomMembers) {
+      const p = rm.profile || rm.member_id;
+      const k = p.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ profile: p, member_id: rm.member_id || p, display_name: rm.display_name || p });
+    }
+    for (const b of eligibleBots) {
+      const k = b.name.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ profile: b.name, member_id: b.name, display_name: b.display_name });
+    }
+    return out;
+  })();
+
+  const candidateByProfile = new Map(candidateMembers.map((c) => [c.profile.toLowerCase(), c]));
+  const leadChoices = membersDraft.map((p) => {
+    const hit = candidateByProfile.get(p.toLowerCase());
+    return hit ?? { profile: p, member_id: p, display_name: p };
+  });
+
+  const toggleMember = (profile: string) => {
+    if (memberBusy) return;
+    const has = membersDraft.some((m) => m.toLowerCase() === profile.toLowerCase());
+    const next = has
+      ? membersDraft.filter((m) => m.toLowerCase() !== profile.toLowerCase())
+      : membersDraft.length >= 6
+        ? membersDraft
+        : [...membersDraft, profile];
+    if (next === membersDraft) return;
+    setMembersDirty(true);
+    setMembersDraft(next);
+    const nextLeadChoices = next.map((p) => candidateByProfile.get(p.toLowerCase())?.member_id ?? p);
+    if (leadId && !nextLeadChoices.some((id) => id.toLowerCase() === leadId.toLowerCase())) {
+      setLeadId(nextLeadChoices[0] ?? "");
+    }
+  };
+
+  const membersChanged = (() => {
+    if (!canEditMembers || !onUpdateMembers) return false;
+    if (membersDraft.length !== initialMemberProfiles.length) return true;
+    const prevSet = new Set(initialMemberProfiles.map((m) => m.toLowerCase()));
+    return membersDraft.some((m) => !prevSet.has(m.toLowerCase()));
+  })();
+  const membersBlocked = canEditMembers && membersChanged && (membersDraft.length < 2 || membersDraft.length > 6 || memberBusy);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -86,18 +156,24 @@ export function RoomSettingsPopover({
         : "rooms.routingHintEveryone";
 
   const saveAll = async () => {
-    if (saving) return;
+    if (saving || membersBlocked) return;
     setSaving(true);
     try {
+      if (membersChanged && onUpdateMembers) {
+        await onUpdateMembers(membersDraft);
+      }
       const cleanName = nameDraft.trim();
       if (cleanName && cleanName !== roomName) {
         await onRename(cleanName);
       }
+      const effectiveLead = leadChoices.some((c) => c.member_id === leadId)
+        ? leadId
+        : leadChoices[0]?.member_id ?? roomMembers[0]?.member_id ?? "";
       await onSaveContext({
         purpose: purpose.trim(),
         notes: notes.trim(),
         routing,
-        lead_member_id: routing === "lead" ? leadId || roomMembers[0]?.member_id || "" : "",
+        lead_member_id: routing === "lead" ? effectiveLead : "",
       });
       onClose();
     } catch (e) {
@@ -140,6 +216,41 @@ export function RoomSettingsPopover({
         />
       </div>
 
+      {canEditMembers && candidateMembers.length > 0 && (
+        <div className="rm-set-sec" data-testid="room-members-edit">
+          <span className="rm-set-lbl">
+            {t("rooms.membersEdit")} ({membersDraft.length}/6)
+          </span>
+          <div className="rm-set-lead-row">
+            {candidateMembers.map((cm) => {
+              const picked = membersDraft.some((m) => m.toLowerCase() === cm.profile.toLowerCase());
+              const atCap = !picked && membersDraft.length >= 6;
+              return (
+                <button
+                  key={cm.profile}
+                  type="button"
+                  aria-pressed={picked}
+                  disabled={memberBusy || atCap}
+                  className={`rm-bot-pill${picked ? " on" : ""}`}
+                  onClick={() => toggleMember(cm.profile)}
+                  data-testid={`room-member-toggle-${cm.profile}`}
+                >
+                  <Avatar bot={resolveRoomBot(cm.profile, localBots)} size={16} />
+                  <span>{cm.display_name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="rm-set-hint">
+            {memberBusy
+              ? t("rooms.membersBusyHint")
+              : membersDraft.length < 2
+                ? t("rooms.membersMinHint")
+                : t("rooms.membersEditHint")}
+          </div>
+        </div>
+      )}
+
       <div className="rm-set-sec">
         <span className="rm-set-lbl">{t("rooms.routing")}</span>
         <div className="rm-set-seg" role="radiogroup" aria-label={t("rooms.routing")}>
@@ -162,11 +273,11 @@ export function RoomSettingsPopover({
           ))}
         </div>
         <div className="rm-set-hint">{t(hintKey)}</div>
-        {routing === "lead" && roomMembers.length > 0 && (
+        {routing === "lead" && leadChoices.length > 0 && (
           <div className="rm-set-leads">
             <span className="rm-set-sub">{t("rooms.leadBot")}</span>
             <div className="rm-set-lead-row">
-              {roomMembers.map((rm) => (
+              {leadChoices.map((rm) => (
                 <button
                   key={rm.member_id}
                   type="button"
@@ -230,7 +341,7 @@ export function RoomSettingsPopover({
           <button
             type="button"
             className="pg-btn pri"
-            disabled={saving || !nameDraft.trim()}
+            disabled={saving || !nameDraft.trim() || membersBlocked}
             onClick={() => void saveAll()}
             data-testid="room-settings-save"
           >
