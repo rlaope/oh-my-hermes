@@ -3566,4 +3566,13 @@ export const ja: Record<Key, string> = {
   "apps.mcpStatus.configured": "設定済み",
   "apps.mcpHint.readOnly": "読み取り専用",
   "apps.mcpHint.destructive": "破壊的操作",
+  "autostart.title": "ログイン時に起動",
+  "autostart.titleAlias": "自動起動 スタートアップ バックグラウンド トレイ launch autostart startup boot background tray login",
+  "autostart.hint": "サインイン時に omher をバックグラウンド（トレイ）で静かに起動します。",
+  "sa.pauseSpawns": "生成を一時停止",
+  "sa.resumeSpawns": "生成を再開",
+  "sa.spawnsPaused": "新規サブエージェントの生成を一時停止しました（実行中は継続します）。",
+  "sa.spawnsResumed": "サブエージェントの生成を再開しました。",
+  "sa.delegationLimits": "稼働中のサブエージェント: {active} / {max}",
+  "sa.delegationPaused": "新規生成を一時停止中 · 稼働中: {active} / {max}",
 };

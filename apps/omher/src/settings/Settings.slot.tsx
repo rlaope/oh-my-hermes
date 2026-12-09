@@ -26,6 +26,7 @@ import { gateShell } from "../app/BridgeGate";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { cpuWarn, setCpuWarn } from "../lib/cpu";
+import { getAutostart, setAutostart } from "../lib/autostart";
 import { Toggle } from "../pages/kit";
 import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { AgentsPage } from "./agents/AgentsPage";
@@ -691,6 +692,66 @@ function AwakeToggle() {
   );
 }
 
+function AutostartToggle() {
+  const [on, setOn] = useState(false);
+  const [supported, setSupported] = useState(true);
+  const [busy, setBusy] = useState(true);
+  const [err, setErr] = useState("");
+  const liveRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  useEffect(() => {
+    liveRef.current = true;
+    const seq = ++reqSeqRef.current;
+    void getAutostart()
+      .then((st) => {
+        if (!liveRef.current || reqSeqRef.current !== seq) return;
+        setOn(st.enabled);
+        setSupported(st.supported);
+      })
+      .catch((e) => {
+        if (!liveRef.current || reqSeqRef.current !== seq) return;
+        setSupported(false);
+        setErr(String((e as { message?: string })?.message ?? e));
+      })
+      .finally(() => {
+        if (liveRef.current && reqSeqRef.current === seq) setBusy(false);
+      });
+    return () => {
+      liveRef.current = false;
+    };
+  }, []);
+  return (
+    <div className="st-v">
+      <Toggle
+        on={on}
+        disabled={!supported || busy}
+        label={t("autostart.title")}
+        onChange={(v) => {
+          if (busy || !supported) return;
+          const seq = ++reqSeqRef.current;
+          setBusy(true);
+          setErr("");
+          void setAutostart(v)
+            .then((st) => {
+              if (!liveRef.current || reqSeqRef.current !== seq) return;
+              setOn(st.enabled);
+              setSupported(st.supported);
+            })
+            .catch((e) => {
+              if (!liveRef.current || reqSeqRef.current !== seq) return;
+              setErr(String((e as { message?: string })?.message ?? e));
+            })
+            .finally(() => {
+              if (liveRef.current && reqSeqRef.current === seq) setBusy(false);
+            });
+        }}
+        testId="set-autostart"
+      />
+      {err && <span className="st-err" role="alert">{err}</span>}
+    </div>
+  );
+}
+
 function GeneralPage() {
   const s = useStore();
   const h = s.hello;
@@ -736,6 +797,9 @@ function GeneralPage() {
       </div>
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
+        <Row title={t("autostart.title")} hint={t("autostart.hint")}>
+          <AutostartToggle />
+        </Row>
         <Row title={t("win.close")} hint={t(isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
           <CloseSeg />
         </Row>

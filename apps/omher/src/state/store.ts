@@ -3194,6 +3194,9 @@ export interface Actions {
   subagentsTail(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.tail"]["result"]>;
   subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
   subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
+  subagentsRoster(bot: string): Promise<OpMap["subagents.roster"]["result"]>;
+  delegationStatus(bot: string): Promise<OpMap["delegation.status"]["result"]>;
+  delegationPause(bot: string, paused: boolean): Promise<OpMap["delegation.pause"]["result"]>;
   /** Track D: Hosted rooms, cron inbox, plugin audit, skills detail & bot desktop (rule 87). */
   inboxList(bot: string, limit?: number): Promise<OpMap["inbox.list"]["result"]>;
   inboxRead(bot: string, sessionId: string, read?: boolean): Promise<OpMap["inbox.read"]["result"]>;
@@ -5015,6 +5018,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       bridge.request("subagents.steer", session ? { bot, subagent_id: subagentId, text, session } : { bot, subagent_id: subagentId, text }),
     subagentsInterrupt: (bot, subagentId, session) =>
       bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
+    subagentsRoster: (bot) => bridge.request("subagents.roster", { bot }),
+    delegationStatus: (bot) => bridge.request("delegation.status", { bot }),
+    delegationPause: (bot, paused) => bridge.request("delegation.pause", { bot, paused }),
     inboxList: (bot, limit) => bridge.request("inbox.list", limit !== undefined ? { bot, limit } : { bot }),
     inboxRead: (bot, sessionId, read) => bridge.request("inbox.read", read !== undefined ? { bot, session_id: sessionId, read } : { bot, session_id: sessionId }),
     roomsList: (bot) => bridge.request("rooms.list", { bot }),

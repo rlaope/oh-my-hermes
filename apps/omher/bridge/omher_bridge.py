@@ -11733,6 +11733,7 @@ PEER_FORWARD = frozenset({
     "chat.compress", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
+    "subagents.roster", "delegation.status", "delegation.pause",
     "approval.respond", "clarify.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
     "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "her.open",
@@ -12737,6 +12738,8 @@ class Bridge:
             "rollback.restore": self.op_rollback_restore,
             "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
             "subagents.steer": self.op_subagents_steer, "subagents.interrupt": self.op_subagents_interrupt,
+            "subagents.roster": self.op_subagents_roster,
+            "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
@@ -14338,6 +14341,101 @@ class Bridge:
             "found": bool(res.get("found")),
             "subagent_id": str(res.get("subagent_id") or sid.strip()),
         }
+
+    async def op_subagents_roster(self, p) -> dict:
+        """Profile-wide live subagent/background-process roster via Hermes `subagent.roster` (rule 91)."""
+        bot = self._bot(p.get("bot"))
+        conn = await self._conn(bot["name"])
+        try:
+            res = await self._call_optional_rpc(conn, "subagent.roster", profile=bot["name"])
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return {"supported": False, "sessions": []}
+            raise
+        raw_sessions = res.get("sessions") if isinstance(res.get("sessions"), list) else []
+        sessions_out: list[dict[str, Any]] = []
+        for item in raw_sessions[:64]:
+            if not isinstance(item, dict):
+                continue
+            sid = _platform_text(str(item.get("session_id") or item.get("id") or ""), 128)
+            if not sid:
+                continue
+            children_n = item.get("active_children") if isinstance(item.get("active_children"), int) and not isinstance(item.get("active_children"), bool) else (
+                item.get("children") if isinstance(item.get("children"), int) and not isinstance(item.get("children"), bool) else 0
+            )
+            procs_n = item.get("active_processes") if isinstance(item.get("active_processes"), int) and not isinstance(item.get("active_processes"), bool) else (
+                item.get("processes") if isinstance(item.get("processes"), int) and not isinstance(item.get("processes"), bool) else 0
+            )
+            sessions_out.append({
+                "session_id": sid,
+                "active_children": max(0, children_n),
+                "active_processes": max(0, procs_n),
+            })
+        return {"supported": True, "sessions": sessions_out}
+
+    async def op_delegation_status(self, p) -> dict:
+        """Profile-wide live subagent tree & spawn pause flag via Hermes `delegation.status` (rule 91)."""
+        bot = self._bot(p.get("bot"))
+        conn = await self._conn(bot["name"])
+        try:
+            res = await self._call_optional_rpc(conn, "delegation.status", profile=bot["name"])
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return {"supported": False, "paused": False, "max_spawn_depth": 0, "max_concurrent_children": 0, "active": []}
+            raise
+        raw_active = res.get("active") if isinstance(res.get("active"), list) else []
+        active_out: list[dict[str, Any]] = []
+        for sa in raw_active[:64]:
+            if not isinstance(sa, dict):
+                continue
+            sid = _platform_text(str(sa.get("subagent_id") or ""), 128)
+            if not sid:
+                continue
+            tool_n = sa.get("tool_count") if isinstance(sa.get("tool_count"), int) and not isinstance(sa.get("tool_count"), bool) else 0
+            depth_n = sa.get("depth") if isinstance(sa.get("depth"), int) and not isinstance(sa.get("depth"), bool) else 0
+            raw_started = sa.get("started_at")
+            started = (
+                float(raw_started)
+                if isinstance(raw_started, (int, float))
+                and not isinstance(raw_started, bool)
+                and math.isfinite(float(raw_started))
+                else None
+            )
+            active_out.append({
+                "subagent_id": sid,
+                "parent_id": _platform_text(str(sa.get("parent_id") or ""), 128) or None,
+                "depth": max(0, depth_n),
+                "goal": _platform_text(mask_secrets(str(sa.get("goal") or "")), 240),
+                "delegation_id": _platform_text(str(sa.get("delegation_id") or ""), 128) or None,
+                "model": _platform_text(str(sa.get("model") or ""), 80),
+                "status": _platform_text(str(sa.get("status") or "running"), 32),
+                "tool_count": max(0, tool_n),
+                "started_at": float(started) if started is not None else None,
+            })
+        max_depth = res.get("max_spawn_depth") if isinstance(res.get("max_spawn_depth"), int) and not isinstance(res.get("max_spawn_depth"), bool) else 0
+        max_conc = res.get("max_concurrent_children") if isinstance(res.get("max_concurrent_children"), int) and not isinstance(res.get("max_concurrent_children"), bool) else 0
+        return {
+            "supported": True,
+            "paused": bool(res.get("paused")),
+            "max_spawn_depth": max(0, max_depth),
+            "max_concurrent_children": max(0, max_conc),
+            "active": active_out,
+        }
+
+    async def op_delegation_pause(self, p) -> dict:
+        """Pause or resume new subagent spawns via Hermes `delegation.pause` (rule 91)."""
+        paused = p.get("paused")
+        if not isinstance(paused, bool):
+            raise BridgeError("bad_request", "paused must be a boolean")
+        bot = self._bot(p.get("bot"))
+        conn = await self._conn(bot["name"])
+        try:
+            res = await self._call_optional_rpc(conn, "delegation.pause", profile=bot["name"], paused=paused)
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return {"supported": False, "paused": False}
+            raise
+        return {"supported": True, "paused": bool(res.get("paused", paused))}
 
     async def _goal_command(self, conn: Conn, main: str, chat: FolderChat | None, text: str,
                             aside: str = "") -> str | None:

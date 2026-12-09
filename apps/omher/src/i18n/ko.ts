@@ -3566,4 +3566,13 @@ export const ko: Record<Key, string> = {
   "apps.mcpStatus.configured": "설정됨",
   "apps.mcpHint.readOnly": "읽기 전용",
   "apps.mcpHint.destructive": "주의",
+  "autostart.title": "로그인 시 자동 시작",
+  "autostart.titleAlias": "시작 프로그램 자동 실행 부팅 백그라운드 트레이 launch autostart startup boot background tray login",
+  "autostart.hint": "컴퓨터에 로그인할 때 omher를 트레이 백그라운드로 조용히 시작해요.",
+  "sa.pauseSpawns": "생성 일시정지",
+  "sa.resumeSpawns": "생성 재개",
+  "sa.spawnsPaused": "새 서브에이전트 생성을 일시정지했어요 (실행 중인 작업은 계속돼요).",
+  "sa.spawnsResumed": "서브에이전트 생성을 다시 허용했어요.",
+  "sa.delegationLimits": "활성 서브에이전트: {active} / {max}",
+  "sa.delegationPaused": "새 생성 일시정지됨 · 활성: {active} / {max}",
 };

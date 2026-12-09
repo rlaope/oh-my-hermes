@@ -1455,14 +1455,16 @@ def _flat(text: str) -> str:
 
 class SubagentEvents(unittest.TestCase):
     def test_the_bridge_calls_no_subagent_or_delegation_control_method(self) -> None:
-        # Rule 86 allows only target-scoped subagent.{list,tail,steer,interrupt}; delegation.* and kill/pause/resume/cancel remain forbidden.
+        # Rules 86 & 91 allow only subagent.{list,tail,steer,interrupt,roster} and delegation.{status,pause};
+        # kill/resume/cancel remain forbidden.
         src = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
         calls = set(re.findall(r"_call(?:_optional_rpc)?\(\s*conn,\s*\"([a-z._]+)\"", src))
         self.assertTrue(calls, "no gateway call found: the pattern no longer matches the bridge")
-        allowed_subagent = {"subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt"}
-        self.assertEqual({c for c in calls if c.startswith("delegation.")}, set())
+        allowed_subagent = {"subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt", "subagent.roster"}
+        allowed_delegation = {"delegation.status", "delegation.pause"}
+        self.assertEqual({c for c in calls if c.startswith("delegation.")}, allowed_delegation)
         self.assertTrue({c for c in calls if c.startswith("subagent.")}.issubset(allowed_subagent))
-        self.assertNotRegex(src, r"\"(subagent|delegation)\.(kill|pause|resume|cancel)\"")
+        self.assertNotRegex(src, r"\"(subagent|delegation)\.(kill|resume|cancel)\"")
 
 
     def test_omo_subagents_are_read_from_their_task_records_only(self) -> None:
@@ -1705,7 +1707,9 @@ class DocPins(unittest.TestCase):
         # over groups.members.update, disabled while room discussion runs).
         # 90: rule 90 (Unified live MCP management: mcp.status/test/reload via Hermes 1.0.0+ RPCs with <1.0.0 fallback; never
         # exposes mcp.servers.set_api_key or accepts secrets in UI).
-        self.assertTrue(6 <= len(rules) <= 90, len(rules))
+        # 91: rule 91 (Launch at Login pure file-based autostart.rs with zero spawns + --background tray boot, plus
+        # subagents.roster, delegation.status, and delegation.pause canonical RPC ops).
+        self.assertTrue(6 <= len(rules) <= 91, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9116,3 +9120,23 @@ class HermesV1CloudRoomsMcpBoundary(unittest.TestCase):
         self.assertIn('"reload.mcp"', mcp_src)
         self.assertNotIn("mcp.servers.set_api_key", src)
         self.assertNotIn("set_api_key", mcp_src)
+
+
+class AutostartAndDelegationParityBoundary(unittest.TestCase):
+    """Rule 91: pure file-based autostart.rs (zero spawns, symlink refusal) + delegation/roster RPCs."""
+
+    def test_rule_91_documented_and_enforced(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("91. Launch at Login and Subagent/Delegation Parity", doc)
+
+        auto_rs = (ROOT / "apps" / "omher" / "src-tauri" / "src" / "autostart.rs").read_text(encoding="utf-8")
+        self.assertNotIn("Command::new(", auto_rs)
+        self.assertIn("symlink_metadata", auto_rs)
+        self.assertIn('pub const BACKGROUND_FLAG: &str = "--background";', auto_rs)
+
+        src = BRIDGE.read_text(encoding="utf-8")
+        del_src = src[src.index("async def op_subagents_roster("):src.index("async def _goal_command(")]
+        self.assertIn('"subagent.roster"', del_src)
+        self.assertIn('"delegation.status"', del_src)
+        self.assertIn('"delegation.pause"', del_src)
+        self.assertIn("isinstance(paused, bool)", del_src)
