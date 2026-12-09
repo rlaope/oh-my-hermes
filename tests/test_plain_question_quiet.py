@@ -30,6 +30,8 @@ PLAIN = (
     "クロージャとは何ですか？",
     "TCPとUDPの違いを簡単に説明して",
     "什么是闭包？",
+    "什么是闭包？！",
+    "「クロージャとは何ですか？」",
     "TCP和UDP有什么区别？",
     "¿Qué es un JWT?",
     "Qu'est-ce qu'une closure en JavaScript ?",
@@ -181,6 +183,8 @@ FOLLOWUP_WORK = (
     "Anonymize the dataset before we upload it to the provider",
     "Use ulw-work on what we agreed before",
     "Remember what I said earlier about our staging DB",
+    "What did you say earlier and can you file a Jira ticket for it?",
+    "아까 말한 내용으로 슬랙에 보내줘",
 )
 
 

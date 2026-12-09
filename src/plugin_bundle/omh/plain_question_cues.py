@@ -51,7 +51,7 @@ _KANA_RE = re.compile(r"[\u3040-\u30ff]")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _LATIN_WORD_RE = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*", re.UNICODE)
-_SENTENCE_BREAK_RE = re.compile(r"[.!?]\s+\S|[\u3002\uff01\uff1f]\s*\S")
+_SENTENCE_BREAK_RE = re.compile(r"[.!?]\s+\S|[\u3002\uff01\uff1f]\s*(?![\u3002\uff01\uff1f」』）】\"'”’\s])\S")
 # A URL, a file path (a slash between word characters, a dotted file name with
 # a known extension, a home or relative prefix, a Windows drive), a code fence
 # or backtick, or an issue / PR number.
@@ -241,11 +241,12 @@ _FOLLOWUP_WORK_ACTION_RE = re.compile(
     r"|recommend(?:ed|ing|s)?|repl(?:y|ied|ies|ying)|generat(?:e|ed|es|ing)|produc(?:e|ed|es|ing)"
     r"|mak(?:e|es|ing)|analy[sz](?:e|ed|es|ing)|flag(?:ged|ging|s)?|send(?:ing|s)?"
     r"|retr(?:y|ied|ies|ying)|translat(?:e|ed|es|ing)|design(?:ed|ing|s)?|add(?:ed|ing|s)?"
-    r"|remember(?:ed|ing|s)?|anonymiz(?:e|ed|es|ing)|upload(?:ed|ing|s)?|continu(?:e|ed|es|ing))\b"
+    r"|remember(?:ed|ing|s)?|anonymiz(?:e|ed|es|ing)|upload(?:ed|ing|s)?|continu(?:e|ed|es|ing)"
+    r"|email(?:ed|ing|s)?|mail(?:ed|ing|s)?|fil(?:e|ed|es|ing)|ticket(?:s)?|jira|slack)\b"
     r"|고쳐|고치|수정|편집|구현|실행|점검|확인해|머지|커밋|푸시|배포|테스트|리뷰|검토|분석|찾아봐|읽어봐|열어봐|삭제"
-    r"|요약|작성|답장|해결|정리|만들어|짜줘|써줘|계획"
-    r"|修正|直して|編集|実装|実行|確認して|マージ|デプロイ|テスト|レビュー|調べて|読んで|削除|作って|書いて|要約|ビルド|分析"
-    r"|修复|修復|修改|编辑|实现|运行|执行|检查|合并|部署|测试|审查|排查|查找|读取|删除|写|总结|總結|生成|解决|重构",
+    r"|요약|작성|답장|해결|정리|만들어|짜줘|써줘|계획|보내|슬랙|지라"
+    r"|修正|直して|編集|実装|実行|確認して|マージ|デプロイ|テスト|レビュー|調べて|読んで|削除|作って|書いて|要約|ビルド|分析|送って"
+    r"|修复|修復|修改|编辑|实现|运行|执行|检查|合并|部署|测试|审查|排查|查找|读取|删除|写|总结|總結|生成|解决|重构|发|發",
     re.IGNORECASE,
 )
 
