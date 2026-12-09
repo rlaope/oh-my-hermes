@@ -286,10 +286,16 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
 
 
 def cmd_hermes_cron_proof(args: argparse.Namespace) -> int:
-    """Multi-profile Hermes cron execution and delivery proof as JSON (read-only)."""
+    """Multi-profile Hermes cron execution and delivery proof as JSON (read-only), or text with --text."""
     from ..maintenance.cron_proof import cron_proof_payload
 
-    _print_json(cron_proof_payload(_paths(args).hermes_home))
+    payload = cron_proof_payload(_paths(args).hermes_home)
+    if getattr(args, "text", False):
+        from ..maintenance.watch_view import format_watches_text
+
+        print(format_watches_text(payload))
+        return 0
+    _print_json(payload)
     return 0
 
 
@@ -375,6 +381,12 @@ def _add_hermes_commands(sub) -> None:
     cron_proof = hermes_sub.add_parser(
         "cron-proof",
         help="Print multi-profile Hermes cron execution and delivery proof as JSON (read-only).",
+    )
+    cron_proof.add_argument(
+        "--text",
+        action="store_true",
+        default=False,
+        help="Print a human-readable 4-state summary instead of raw JSON.",
     )
     cron_proof.set_defaults(func=cmd_hermes_cron_proof)
 
