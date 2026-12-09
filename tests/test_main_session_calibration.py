@@ -1,4 +1,4 @@
-"""A Kimi main session gets its own execution block; children and other families do not."""
+"""Claude and Kimi main sessions get their own execution block; children and other cloud families do not."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from omh.plugin_bundle.omh.main_calibration import MAIN_SESSION_EXECUTION_CALIBR
 from test_delegation_protocol_section import _SectionCtx  # noqa: E402
 
 SECTION_ID = "omh.main-calibration"
+CLAUDE_MODELS = ("anthropic/claude-opus-5-5", "claude-sonnet-4-6", "anthropic/claude-haiku-4-5")
 KIMI_MODELS = ("moonshotai/kimi-k3.1-pro", "kimi-k3", "moonshotai/kimi-k3-ultrafast")
 
 
@@ -46,9 +47,24 @@ class MainSessionCalibrationTests(unittest.TestCase):
         self.assertTrue(child)
         self.assertNotEqual(child, MAIN_SESSION_EXECUTION_CALIBRATIONS["kimi"])
 
+    def test_claude_main_renders_block_once_and_child_keeps_child_block(self):
+        sections = {s["id"]: s for s in self.sections()}
+        expected = MAIN_SESSION_EXECUTION_CALIBRATIONS["claude"]
+        for model in CLAUDE_MODELS:
+            with self.subTest(model=model):
+                text = sections[SECTION_ID]["content"]({"platform": "cli", "model": model})
+                self.assertEqual(text, expected)
+                self.assertEqual(text.count("Claude execution calibration:"), 1)
+                self.assertLessEqual(len(text), sections[SECTION_ID]["max_chars"])
+        child_info = {"platform": "subagent", "model": "anthropic/claude-opus-5-5"}
+        self.assertEqual(sections[SECTION_ID]["content"](child_info), "")
+        child = sections["omh.child-calibration"]["content"](child_info)
+        self.assertTrue(child)
+        self.assertNotEqual(child, expected)
+
     def test_other_families_render_nothing(self):
         callback = self.section()["content"]
-        for model in ("anthropic/claude-opus-5-5", "openai/gpt-6.1-sol",
+        for model in ("openai/gpt-6.1-sol",
                       "deepseek/deepseek-v4.1-flash", "z-ai/glm-5", "qwen/qwen3.6-coder-plus", ""):
             with self.subTest(model=model):
                 self.assertEqual(callback({"platform": "cli", "model": model}), "")
@@ -60,9 +76,9 @@ class MainSessionCalibrationTests(unittest.TestCase):
                 self.assertEqual(callback(info), "")
 
     def test_block_text_avoids_authority_markers_and_stays_short(self):
-        self.assertEqual(set(MAIN_SESSION_EXECUTION_CALIBRATIONS), {"kimi"})
-        for text in MAIN_SESSION_EXECUTION_CALIBRATIONS.values():
-            self.assertTrue(text.startswith("Kimi execution calibration:"))
+        self.assertEqual(set(MAIN_SESSION_EXECUTION_CALIBRATIONS), {"claude", "kimi"})
+        for family, text in MAIN_SESSION_EXECUTION_CALIBRATIONS.items():
+            self.assertTrue(text.startswith(f"{family.capitalize()} execution calibration:"))
             self.assertLessEqual(len(text), 600)
             for word in ("MUST", "CRITICAL", "SYSTEM", "DIRECTIVE", "["):
                 self.assertNotIn(word, text)

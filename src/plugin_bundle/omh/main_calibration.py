@@ -10,6 +10,13 @@ from .delegation_protocol import CHILD_PLATFORM
 from .local_runtime import is_local_profile_active
 
 MAIN_SESSION_EXECUTION_CALIBRATIONS: Final[dict[str, str]] = {
+    "claude": (
+        "Claude execution calibration: answer simple questions and follow-ups already settled in "
+        "this conversation directly from context without re-reading unchanged files, re-running "
+        "equivalent searches, or loading skills. Re-check files or tools only when required facts "
+        "are missing, files may have changed, or the user asks for fresh verification. Once the "
+        "deciding fact is in view, stop searching and answer or act directly."
+    ),
     "kimi": (
         "Kimi execution calibration: Decide minor choices (names, defaults, equivalent "
         "approaches) yourself and note them; ask only before irreversible or "
@@ -89,7 +96,7 @@ def main_calibration_section(session_info: object) -> str:
     Hermes renders plugin sections once per session, so this costs nothing per
     turn. Children get their own block from ``child_calibration``; this one
     renders nothing for them. Cloud sessions render only entries in
-    ``MAIN_SESSION_EXECUTION_CALIBRATIONS`` (currently ``kimi``); local-runtime
+    ``MAIN_SESSION_EXECUTION_CALIBRATIONS`` (currently ``claude`` and ``kimi``); local-runtime
     sessions additionally receive a concise local-family block from
     ``LOCAL_MAIN_EXECUTION_CALIBRATIONS``.
     """

@@ -25,7 +25,7 @@ from .invocation_cues import invoked_instruction
 from .name_report_cues import about_the_skill
 from .data_share_cues import DATA_SHARE_REVIEW_PHRASES, data_share_phrases_said, data_share_request_admitted
 from .pi_family_names import RUNTIME_HOME
-from .plain_question_cues import definition_question, plain_question
+from .plain_question_cues import definition_question, plain_question, session_followup_question
 from .executor_cues import (
     CODING_DELIVERY_REQUEST_PHRASES as _CODING_DELIVERY_REQUEST_PHRASES,
     CODING_DELIVERY_REQUEST_TOKENS as _CODING_DELIVERY_REQUEST_TOKENS,
@@ -5736,7 +5736,8 @@ def _data_share_awareness_marked(text: str) -> bool:
 
 
 def awareness_route_hint(
-    message: str, *, max_hints: int = 2, context_removed: bool = False, profile_owner: str = ""
+    message: str, *, max_hints: int = 2, context_removed: bool = False, profile_owner: str = "",
+    allow_session_followup: bool = False,
 ) -> dict[str, object]:
     """Return bounded message-specific workflow hints without exposing raw text.
 
@@ -5760,7 +5761,9 @@ def awareness_route_hint(
     context_removed = context_removed or host_context_removed(message)
     # The predicate reads the raw message: person_request_text strips the
     # newline and the executable projection masks the URL or fence that mark work.
-    plain = bool(request) and plain_question(message)
+    plain = bool(request) and (
+        plain_question(message) or (allow_session_followup and session_followup_question(message))
+    )
     return _copy_awareness_route_hint_payload(
         _awareness_route_hint_cached(request, max(max_hints, 0), context_removed, plain, profile_owner)
     )
@@ -7309,9 +7312,9 @@ def awareness_primer_context() -> str:
             # 10 of the 14 held-out Korean requests main lost after the line
             # landed (deepseek-v4.1-flash-ultrafast, owner's measurement).
             (
-                "OMH skills are for work the user asks you to do, in any language: code, data, documents, "
-                "research, projects, team or business tasks; load the one that fits. "
-                "Personal life and small talk need none."
+                "OMH skills are for work the user asks for, in any language: code, data, docs, research, "
+                "projects, team or business tasks; load what fits. Small talk, simple questions, and "
+                "settled follow-ups need no skill or re-reading."
             ),
             # Collision rule, previously reachable only inside the omh-routing
             # skill body — a document the model must have already chosen to
