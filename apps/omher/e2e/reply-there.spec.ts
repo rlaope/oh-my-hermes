@@ -39,6 +39,8 @@ const ALLOWED = new Set([
   "automations.list",
   // multi-bot rooms metadata list (read-only)
   "rooms.list",
+  // Hermes Cloud machines auto-discovery snapshot via local loopback gateway (read-only, rule 88)
+  "cloud.machines",
   // every bot's messaging platforms, through OMH's read-only `omh hermes platforms` (BOUNDARY rule 43)
   "bots.platforms",
   "bots.list",

@@ -56,6 +56,7 @@ import type {
   SlashCommand,
   Automation,
   CatalogResult,
+  CloudMachinesResult,
   InspectResult,
   OpMap,
   PluginRow,
@@ -741,7 +742,12 @@ export interface AppState {
   rooms: OpMap["rooms.list"]["result"]["rooms"];
   /** Served sibling profiles the gateway can seat in a Multi-Bot Room (`groups.capabilities`). */
   roomsSeatable: string[] | null;
+  /** Whether the host gateway advertises `groups.members.update` (Hermes 1.0.0+, rule 89). */
+  roomsCanEditMembers: boolean;
   roomsLoaded: boolean;
+  /** Hermes Cloud accounts and machines from the local default gateway (`cloud.machines`, rule 88); null until read. */
+  cloud: CloudMachinesResult | null;
+  cloudLoading: boolean;
   /** Monotonic push counter + affected room ids from bridge `rooms.changed` (Hermes `groups.changed`). */
   roomsChangedSeq: number;
   roomsChangedIds: string[];
@@ -994,7 +1000,10 @@ export function initialState(): AppState {
     automations: null,
     rooms: [],
     roomsSeatable: null,
+    roomsCanEditMembers: false,
     roomsLoaded: false,
+    cloud: null,
+    cloudLoading: false,
     roomsChangedSeq: 0,
     roomsChangedIds: [],
     platforms: null,
@@ -1494,7 +1503,9 @@ export type Action =
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "routines"; bot: string; routines: Routine[] }
   | { type: "automations"; automations: Automation[] }
-  | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[] }
+  | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[]; canEditMembers?: boolean }
+  | { type: "cloud.loading"; loading: boolean }
+  | { type: "cloud.loaded"; cloud: CloudMachinesResult }
   | { type: "platforms"; platforms: PlatformsRead }
   | { type: "ui.automations"; job?: string | null; bot?: string | null }
   | { type: "ui.plugins"; bot?: string | null }
@@ -2352,6 +2363,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         ...state,
         rooms: active,
         roomsSeatable: Array.isArray(a.seatable) ? a.seatable : state.roomsSeatable,
+        roomsCanEditMembers: typeof a.canEditMembers === "boolean" ? a.canEditMembers : state.roomsCanEditMembers,
         roomsLoaded: true,
         ui: {
           ...state.ui,
@@ -2360,6 +2372,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         },
       };
     }
+    case "cloud.loading":
+      return { ...state, cloudLoading: a.loading };
+    case "cloud.loaded":
+      return { ...state, cloud: a.cloud, cloudLoading: false };
     case "platforms":
       return { ...state, platforms: a.platforms };
     case "ui.automations":
@@ -3008,6 +3024,14 @@ export interface Actions {
    *  of `hermes -p <bot> mcp install|login|remove <name>`. */
   appsList(bot: string): Promise<OpMap["apps.list"]["result"]>;
   appsRun(verb: "install" | "login" | "remove", bot: string, name: string): Promise<AppRun>;
+  /** Live MCP runtime status, tool probe, and gateway reload (Hermes 1.0.0+, rule 90). */
+  mcpStatus(bot: string): Promise<OpMap["mcp.status"]["result"]>;
+  mcpTest(bot: string, name: string, refresh?: boolean): Promise<OpMap["mcp.test"]["result"]>;
+  mcpReload(bot: string, confirm?: boolean): Promise<OpMap["mcp.reload"]["result"]>;
+  /** Hermes Cloud machines via the local default Hermes gateway (Hermes 1.0.0+, rule 88). */
+  loadCloud(opts?: { refresh?: boolean; accountId?: string; quiet?: boolean }): Promise<CloudMachinesResult | null>;
+  cloudStart(agentId: string, accountId?: string): Promise<OpMap["cloud.start"]["result"]>;
+  cloudConnect(agentId: string, accountId?: string): Promise<OpMap["cloud.connect"]["result"]>;
   /** Computer use (BOUNDARY rule 52): "This computer" through Hermes' own read-only status command, and each bot's
    *  switch from its gateway; a press runs one of Hermes' fixed computer-use commands. Only a bot name and on/off go out. */
   computerStatus(): Promise<ComputerStatus>;
@@ -3170,6 +3194,9 @@ export interface Actions {
   subagentsTail(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.tail"]["result"]>;
   subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
   subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
+  subagentsRoster(bot: string): Promise<OpMap["subagents.roster"]["result"]>;
+  delegationStatus(bot: string): Promise<OpMap["delegation.status"]["result"]>;
+  delegationPause(bot: string, paused: boolean): Promise<OpMap["delegation.pause"]["result"]>;
   /** Track D: Hosted rooms, cron inbox, plugin audit, skills detail & bot desktop (rule 87). */
   inboxList(bot: string, limit?: number): Promise<OpMap["inbox.list"]["result"]>;
   inboxRead(bot: string, sessionId: string, read?: boolean): Promise<OpMap["inbox.read"]["result"]>;
@@ -3192,6 +3219,12 @@ export interface Actions {
     patch: Omit<OpMap["rooms.context"]["params"], "bot" | "room_id">,
   ): Promise<OpMap["rooms.context"]["result"]>;
   roomsContinue(bot: string, roomId: string, discussionEventId: string): Promise<OpMap["rooms.continue"]["result"]>;
+  roomsUpdateMembers(
+    bot: string,
+    roomId: string,
+    expectedRevision: number,
+    members: string[],
+  ): Promise<OpMap["rooms.update_members"]["result"]>;
   roomsApprove(
     bot: string,
     roomId: string,
@@ -3314,6 +3347,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const now = opts.now ?? Date.now;
   let state = initialState();
   let roomsSeq = 0;
+  let cloudSeq = 0;
   const listeners = new Set<() => void>();
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
@@ -4296,6 +4330,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               : listed[0];
         void loadAutomations();
         void loadPlatforms();
+        void actions.loadCloud({ quiet: true });
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const loading = first ? selectBot(first) : Promise.resolve();
@@ -4484,7 +4519,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       try {
         const res = await bridge.request("rooms.list", { bot: host.name });
         if (seq !== roomsSeq) return;
-        dispatch({ type: "rooms.loaded", rooms: res.rooms, seatable: res.seatable });
+        dispatch({
+          type: "rooms.loaded",
+          rooms: res.rooms,
+          seatable: res.seatable,
+          canEditMembers: res.can_edit_members,
+        });
       } catch (e) {
         if (!opts?.quiet) throw e;
       }
@@ -4535,6 +4575,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         : verb === "login"
           ? bridge.request("apps.login", { bot, name })
           : bridge.request("apps.remove", { bot, name }),
+    mcpStatus: (bot) => bridge.request("mcp.status", { bot }),
+    mcpTest: (bot, name, refresh) => bridge.request("mcp.test", { bot, name, ...(refresh !== undefined ? { refresh } : {}) }),
+    mcpReload: (bot, confirm) => bridge.request("mcp.reload", { bot, ...(confirm !== undefined ? { confirm } : {}) }),
+    async loadCloud(opts) {
+      if (remoteOnly()) return null;
+      const seq = ++cloudSeq;
+      dispatch({ type: "cloud.loading", loading: true });
+      try {
+        const res = opts?.refresh
+          ? await bridge.request("cloud.refresh", opts.accountId ? { account_id: opts.accountId } : {})
+          : await bridge.request("cloud.machines", {});
+        if (seq !== cloudSeq) return null;
+        dispatch({ type: "cloud.loaded", cloud: res });
+        return res;
+      } catch (e) {
+        if (seq === cloudSeq) dispatch({ type: "cloud.loading", loading: false });
+        if (!opts?.quiet) throw e;
+        return null;
+      }
+    },
+    cloudStart: (agentId, accountId) =>
+      bridge.request("cloud.start", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
+    cloudConnect: (agentId, accountId) =>
+      bridge.request("cloud.connect", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
     computerStatus: () => bridge.request("computer.status", {}),
     computerBot: (bot) => bridge.request("computer.bot", { bot }),
     computerToggle: (bot, on) => bridge.request("computer.toggle", { bot, on }),
@@ -4954,6 +5018,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       bridge.request("subagents.steer", session ? { bot, subagent_id: subagentId, text, session } : { bot, subagent_id: subagentId, text }),
     subagentsInterrupt: (bot, subagentId, session) =>
       bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
+    subagentsRoster: (bot) => bridge.request("subagents.roster", { bot }),
+    delegationStatus: (bot) => bridge.request("delegation.status", { bot }),
+    delegationPause: (bot, paused) => bridge.request("delegation.pause", { bot, paused }),
     inboxList: (bot, limit) => bridge.request("inbox.list", limit !== undefined ? { bot, limit } : { bot }),
     inboxRead: (bot, sessionId, read) => bridge.request("inbox.read", read !== undefined ? { bot, session_id: sessionId, read } : { bot, session_id: sessionId }),
     roomsList: (bot) => bridge.request("rooms.list", { bot }),
@@ -4980,6 +5047,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     roomsContext: (bot, roomId, patch) => bridge.request("rooms.context", { bot, room_id: roomId, ...patch }),
     roomsContinue: (bot, roomId, discussionEventId) =>
       bridge.request("rooms.continue", { bot, room_id: roomId, discussion_event_id: discussionEventId }),
+    roomsUpdateMembers: (bot, roomId, expectedRevision, members) =>
+      bridge.request("rooms.update_members", {
+        bot,
+        room_id: roomId,
+        expected_revision: expectedRevision,
+        members,
+      }),
     roomsApprove: (bot, roomId, p) => bridge.request("rooms.approve", { bot, room_id: roomId, ...p }),
     roomsRetry: (bot, roomId, p) => bridge.request("rooms.retry", { bot, room_id: roomId, ...p }),
     roomsDiscard: (bot, roomId, p) => bridge.request("rooms.discard", { bot, room_id: roomId, ...p }),

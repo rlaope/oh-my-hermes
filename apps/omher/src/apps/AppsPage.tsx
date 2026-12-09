@@ -3,7 +3,7 @@
 // `hermes -p <bot> mcp install|login|remove <name>`; the sign-in itself is Hermes' own browser flow, and omher never
 // sees a key or a token. Skills only show their state: the bot sets one up when asked in chat.
 import { useEffect, useRef, useState } from "react";
-import type { AppRow, AppSkill, Bot } from "../lib/protocol";
+import type { AppRow, AppSkill, Bot, McpRuntimeServer, McpStatusResult, McpTestResult } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { SearchIcon } from "../ui";
@@ -11,6 +11,7 @@ import { BrandIcon } from "../ui/brandIcons";
 import { AskBox, BotChip, errorLine, PageHead } from "../pages/kit";
 import { CopyButton } from "../chat/parts/Copy";
 import { openShellAt } from "../tasks/TasksPage";
+import { matchesSearch, searchKey } from "../lib/textMatch";
 import { actionsOf, markOf, sections, titleOf, type Card } from "./tiers";
 import "../pages/pages.css";
 
@@ -45,6 +46,11 @@ export function AppsPage() {
   // each bot's latest load: an older one that answers later (A, B, A again while a run goes on) is dropped
   const loadSeq = useRef<Record<string, number>>({});
   const [data, setData] = useState<Data | null>(null);
+  const [liveMcp, setLiveMcp] = useState<{ bot: string; status: McpStatusResult } | null>(null);
+  const [reloadingMcp, setReloadingMcp] = useState<Record<string, boolean>>({});
+  const [mcpNote, setMcpNote] = useState<{ bot: string; ok: boolean; text: string } | null>(null);
+  const [probingMcp, setProbingMcp] = useState<Record<string, string>>({});
+  const [probeResults, setProbeResults] = useState<Record<string, McpTestResult>>({});
   const [err, setErr] = useState<{ bot: string; text: string } | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<Record<string, Busy>>({});
@@ -56,15 +62,80 @@ export function AppsPage() {
   const load = async (bot: string) => {
     const n = (loadSeq.current[bot] = (loadSeq.current[bot] ?? 0) + 1);
     const current = () => shownRef.current === bot && loadSeq.current[bot] === n;
+    const livePromise = s.mcpStatus(bot).catch(() => ({ supported: false, servers: [], checked_at: null }) as McpStatusResult);
     try {
-      const got = await s.appsList(bot);
+      const [got, mcp] = await Promise.all([s.appsList(bot), livePromise]);
       if (!current()) return;
       setData({ bot, ...got });
+      setLiveMcp({ bot, status: mcp });
       setErr(null);
     } catch (e) {
       if (!current()) return;
       setData({ bot, catalog: true, apps: [], skills: [] });
+      setLiveMcp({ bot, status: { supported: false, servers: [], checked_at: null } });
       setErr({ bot, text: errorLine(e, local.find((b) => b.name === bot)?.display_name ?? bot) });
+    }
+  };
+
+  const reloadMcp = async () => {
+    if (!scope || reloadingMcp[scope.name]) return;
+    const bot = scope.name;
+    setReloadingMcp((prev) => ({ ...prev, [bot]: true }));
+    setMcpNote(null);
+    try {
+      const out = await s.mcpReload(bot, true);
+      if (shownRef.current !== bot) return;
+      if (!out.supported) {
+        setMcpNote({ bot, ok: false, text: t("apps.mcpUnsupported") });
+      } else {
+        const unavail = out.unavailable.length;
+        setMcpNote({
+          bot,
+          ok: unavail === 0,
+          text:
+            out.message ||
+            (unavail > 0
+              ? t("apps.mcpReloadedWarn", { count: out.session_servers.length, names: out.unavailable.join(", ") })
+              : t("apps.mcpReloaded", { count: out.session_servers.length })),
+        });
+      }
+      await load(bot);
+    } catch (e) {
+      if (shownRef.current === bot) {
+        setMcpNote({ bot, ok: false, text: errorLine(e, scope.display_name) });
+      }
+    } finally {
+      setReloadingMcp(({ [bot]: _done, ...rest }) => rest);
+    }
+  };
+
+  const testMcp = async (serverName: string) => {
+    if (!scope || probingMcp[scope.name]) return;
+    const bot = scope.name;
+    const key = `${bot}:${serverName}`;
+    setProbingMcp((prev) => ({ ...prev, [bot]: serverName }));
+    try {
+      const out = await s.mcpTest(bot, serverName, true);
+      if (shownRef.current !== bot) return;
+      setProbeResults((prev) => ({ ...prev, [key]: out }));
+      const nextStatus = await s.mcpStatus(bot).catch(() => null);
+      if (nextStatus && shownRef.current === bot) setLiveMcp({ bot, status: nextStatus });
+    } catch (e) {
+      if (shownRef.current === bot) {
+        setProbeResults((prev) => ({
+          ...prev,
+          [key]: {
+            supported: true,
+            name: serverName,
+            ok: false,
+            tools: [],
+            error: errorLine(e, scope.display_name),
+            oauth_needed: false,
+          },
+        }));
+      }
+    } finally {
+      setProbingMcp(({ [bot]: _done, ...rest }) => rest);
     }
   };
 
@@ -102,9 +173,21 @@ export function AppsPage() {
   };
 
   const shownData = data && data.bot === scopeName ? data : null;
+  const shownLive = liveMcp && liveMcp.bot === scopeName && liveMcp.status.supported ? liveMcp.status : null;
+  const liveByName = new Map<string, McpRuntimeServer>(
+    (shownLive?.servers ?? []).map((srv) => [srv.name, srv]),
+  );
+  const catalogNames = new Set((shownData?.apps ?? []).map((a) => a.name));
+  const qKey = searchKey(query.trim());
+  const customLiveServers = (shownLive?.servers ?? []).filter(
+    (srv) => !catalogNames.has(srv.name) && (!qKey || matchesSearch(qKey, srv.name, titleOf(srv.name), srv.description, srv.plugin ?? "")),
+  );
   const groups = shownData ? sections(shownData.apps, shownData.skills, query) : [];
   const mine = scopeName ? (busy[scopeName] ?? null) : null;
+  const botReloading = scopeName ? !!reloadingMcp[scopeName] : false;
+  const botProbing = scopeName ? (probingMcp[scopeName] ?? null) : null;
   const shown = scopeName ? (results[scopeName] ?? null) : null;
+  const shownMcpNote = mcpNote && mcpNote.bot === scopeName ? mcpNote : null;
   const shownErr = err && err.bot === scopeName ? err.text : null;
   const cmd = shown && scope ? installCmd(scope.name, shown.name) : "";
 
@@ -114,14 +197,27 @@ export function AppsPage() {
         title={t("apps.title")}
         sub={t("apps.sub")}
         right={
-          <BotChip
-            bots={local}
-            bot={scope}
-            wide
-            label={scope ? t("apps.scope", { bot: scope.display_name }) : undefined}
-            onPick={(n) => s.openApps(n)}
-            testId="apps-scope"
-          />
+          <div className="ap-head-r">
+            {shownLive && scope && (
+              <button
+                type="button"
+                className="pg-btn"
+                disabled={botReloading}
+                onClick={() => void reloadMcp()}
+                data-testid="apps-mcp-reload"
+              >
+                {botReloading ? t("apps.mcpReloading") : t("apps.mcpReload")}
+              </button>
+            )}
+            <BotChip
+              bots={local}
+              bot={scope}
+              wide
+              label={scope ? t("apps.scope", { bot: scope.display_name }) : undefined}
+              onPick={(n) => s.openApps(n)}
+              testId="apps-scope"
+            />
+          </div>
         }
       />
       <div className="pg-body">
@@ -142,6 +238,11 @@ export function AppsPage() {
             <p className="pg-note" role="status" data-testid="apps-signing">
               {t("apps.signingIn", { name: titleOf(mine.name) })}
             </p>
+          )}
+          {shownMcpNote && (
+            <div className={shownMcpNote.ok ? "pg-note ap-said" : "pg-err ap-said"} role={shownMcpNote.ok ? "status" : "alert"} data-testid="apps-mcp-note">
+              <span>{shownMcpNote.text}</span>
+            </div>
           )}
           {shown && (
             <div className={shown.ok ? "pg-note ap-said" : "pg-err ap-said"} role={shown.ok ? "status" : "alert"} data-testid="apps-result">
@@ -168,20 +269,56 @@ export function AppsPage() {
             <div className="pg-empty">{t("apps.loading")}</div>
           ) : (
             <>
-              {!shownData.catalog && (
+              {!shownData.catalog && (shownLive?.servers.length ?? 0) === 0 && (
                 <div className="pg-empty" data-testid="apps-no-catalog">
                   <b>{t("apps.noCatalog")}</b>
                   <span>{t("apps.noCatalogHint")}</span>
                 </div>
               )}
-              {groups.length === 0 && query.trim() !== "" && <div className="pg-empty">{t("apps.noMatch")}</div>}
+              {customLiveServers.length > 0 && (
+                <section className="ap-sec" data-testid="apps-sec-live-mcp">
+                  <h3 className="ap-h">{t("apps.mcpLiveHeading")}</h3>
+                  <div className="pl-grid">
+                    {customLiveServers.map((srv) => {
+                      const pKey = `${scope.name}:${srv.name}`;
+                      return (
+                        <LiveMcpCard
+                          key={srv.name}
+                          server={srv}
+                          probing={botProbing === srv.name}
+                          probeDisabled={!!botProbing}
+                          probe={probeResults[pKey] ?? null}
+                          onTest={() => void testMcp(srv.name)}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+              {groups.length === 0 && customLiveServers.length === 0 && query.trim() !== "" && <div className="pg-empty">{t("apps.noMatch")}</div>}
               {groups.map((g) => (
                 <section key={g.tier} className="ap-sec" data-testid={`apps-sec-${g.tier}`}>
                   <h3 className="ap-h">{t(`apps.tier.${g.tier}` as Key)}</h3>
                   <div className="pl-grid">
-                    {g.cards.map((c) => (
-                      <AppCard key={`${c.kind}:${nameOf(c)}`} card={c} bot={scope} busy={mine} onRun={(verb, app) => void run(verb, app)} />
-                    ))}
+                    {g.cards.map((c) => {
+                      const cname = nameOf(c);
+                      const live = c.kind === "mcp" ? (liveByName.get(cname) ?? null) : null;
+                      const pKey = `${scope.name}:${cname}`;
+                      return (
+                        <AppCard
+                          key={`${c.kind}:${cname}`}
+                          card={c}
+                          bot={scope}
+                          busy={mine}
+                          live={live}
+                          probing={botProbing === cname}
+                          probeDisabled={!!botProbing}
+                          probe={probeResults[pKey] ?? null}
+                          onTest={live ? () => void testMcp(cname) : undefined}
+                          onRun={(verb, app) => void run(verb, app)}
+                        />
+                      );
+                    })}
                   </div>
                   {g.tier === "work" && g.cards.some((c) => c.kind === "skill") && (
                     <p className="pg-foot">{t("apps.skillNote", { bot: scope.display_name })}</p>
@@ -211,15 +348,117 @@ const SKILL_KEY: Record<string, Key> = {
   available: "apps.skill.available",
 };
 
+function liveStatusLabel(srv: McpRuntimeServer): { text: string; tone: "ok" | "warn" | "err" | "muted" } {
+  if (srv.needs_auth) return { text: t("apps.mcpStatus.needsAuth"), tone: "warn" };
+  if (srv.disabled || srv.status === "disabled") return { text: t("apps.mcpStatus.disabled"), tone: "muted" };
+  if (srv.connected || srv.status === "connected") {
+    return {
+      text: srv.tools > 0 ? t("apps.mcpStatus.connectedTools", { n: srv.tools }) : t("apps.mcpStatus.connected"),
+      tone: "ok",
+    };
+  }
+  if (srv.status === "connecting") return { text: t("apps.mcpStatus.connecting"), tone: "warn" };
+  if (srv.status === "failed") return { text: t("apps.mcpStatus.failed"), tone: "err" };
+  if (srv.status === "lazy") return { text: t("apps.mcpStatus.lazy"), tone: "muted" };
+  return { text: t("apps.mcpStatus.configured"), tone: "muted" };
+}
+
+function McpProbeList({ probe }: { probe: McpTestResult }) {
+  return (
+    <div className="ap-probe" data-testid={`mcp-probe-${probe.name}`}>
+      {!probe.ok && (
+        <div className="ap-probe-err" role="alert">
+          {probe.oauth_needed ? t("apps.mcpStatus.needsAuth") : probe.error || t("apps.mcpTestFailed")}
+        </div>
+      )}
+      {probe.tools.length > 0 ? (
+        <ul className="ap-probe-tools">
+          {probe.tools.map((tool) => (
+            <li key={tool.name} className="ap-probe-tool">
+              <div className="ap-probe-th">
+                <code>{tool.name}</code>
+                {tool.read_only && <span className="ap-ann ro">{t("apps.mcpHint.readOnly")}</span>}
+                {tool.destructive && <span className="ap-ann dest">{t("apps.mcpHint.destructive")}</span>}
+              </div>
+              {tool.description && <span className="ap-probe-td">{tool.description}</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        probe.ok && <div className="ap-probe-empty">{t("apps.mcpNoTools")}</div>
+      )}
+    </div>
+  );
+}
+
+function LiveMcpCard({
+  server,
+  probing,
+  probeDisabled,
+  probe,
+  onTest,
+}: {
+  server: McpRuntimeServer;
+  probing: boolean;
+  probeDisabled: boolean;
+  probe: McpTestResult | null;
+  onTest: () => void;
+}) {
+  const badge = liveStatusLabel(server);
+  const label = titleOf(server.name);
+  return (
+    <div className="pl-card" data-testid={`mcp-live-card-${server.name}`}>
+      <span className="pl-pic" aria-hidden="true">
+        <BrandIcon service={markOf(server.name)} size={18} />
+      </span>
+      <div className="pl-main">
+        <div className="pl-nm">
+          <span className="pl-nm-t">{label}</span>
+          <span className="pl-badge">{server.plugin ? `${t("apps.kind.mcp")} · ${server.plugin}` : t("apps.kind.mcp")}</span>
+        </div>
+        {server.description && <p className="pl-ds">{server.description}</p>}
+        <div className="pl-adds">
+          <span className={`ap-live ${badge.tone}`} data-testid={`mcp-live-status-${server.name}`}>
+            {badge.text}
+          </span>
+          {server.transport && <span className="ap-meta-chip">{server.transport}</span>}
+        </div>
+        {probe && <McpProbeList probe={probe} />}
+      </div>
+      <div className="pl-ctl">
+        <button
+          type="button"
+          className="pg-btn"
+          disabled={probeDisabled}
+          onClick={onTest}
+          data-testid={`mcp-test-${server.name}`}
+        >
+          {probing ? t("apps.mcpTesting") : t("apps.mcpTest")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AppCard({
   card,
   bot,
   busy,
+  live,
+  probing,
+  probeDisabled,
+  probe,
+  onTest,
   onRun,
 }: {
   card: Card;
   bot: Bot;
   busy: Busy | null;
+  live?: McpRuntimeServer | null;
+  probing?: boolean;
+  probeDisabled?: boolean;
+  probe?: McpTestResult | null;
+  onTest?: () => void;
   onRun: (verb: Verb, app: AppRow) => void;
 }) {
   // Remove always asks first; Sign in again too, since Hermes drops the current sign-in before the new one
@@ -263,10 +502,19 @@ export function AppCard({
           <span className={`ap-state ${state}${warn ? " need" : ""}`} title={stateWord} data-testid={`app-state-${name}`}>
             {stateWord}
           </span>
+          {live && (() => {
+            const badge = liveStatusLabel(live);
+            return (
+              <span className={`ap-live ${badge.tone}`} data-testid={`mcp-live-status-${name}`}>
+                {badge.text}
+              </span>
+            );
+          })()}
           {card.kind === "mcp" && card.app.asks.length > 0 && state === "available" && (
             <span className="need">{t("apps.asks", { env: card.app.asks.join(", ") })}</span>
           )}
         </div>
+        {probe && <McpProbeList probe={probe} />}
         {(terminal || device) && (
           <div className="ap-term ap-card-term" data-testid={`app-terminal-${name}`}>
             <span>{device ? t("apps.deviceOnly", { name: label }) : t("apps.terminalOnly", { env: card.kind === "mcp" ? card.app.asks.join(", ") : "" })}</span>
@@ -284,7 +532,7 @@ export function AppCard({
           </button>
         </div>
       )}
-      {card.kind === "mcp" && acts.length > 0 && (
+      {card.kind === "mcp" && (acts.length > 0 || (live && onTest)) && (
         <div className="pl-ctl">
           {confirm ? (
             <div className="ap-confirm" role="alertdialog" aria-label={confirmText(confirm)}>
@@ -306,19 +554,32 @@ export function AppCard({
               </button>
             </div>
           ) : (
-            acts.map((verb) => (
-              <button
-                key={verb}
-                type="button"
-                className={`pg-btn${verb === "remove" ? " danger" : verb === "install" || state === "needs_signin" ? " pri" : ""}`}
-                disabled={!!busy}
-                aria-label={`${pressLabel(verb)} · ${label}`}
-                onClick={() => (asks(verb) ? setConfirm(verb) : onRun(verb, card.app))}
-                data-testid={`app-${verb}-${name}`}
-              >
-                {pressLabel(verb)}
-              </button>
-            ))
+            <>
+              {live && onTest && (
+                <button
+                  type="button"
+                  className="pg-btn"
+                  disabled={!!busy || !!probeDisabled}
+                  onClick={onTest}
+                  data-testid={`mcp-test-${name}`}
+                >
+                  {probing ? t("apps.mcpTesting") : t("apps.mcpTest")}
+                </button>
+              )}
+              {acts.map((verb) => (
+                <button
+                  key={verb}
+                  type="button"
+                  className={`pg-btn${verb === "remove" ? " danger" : verb === "install" || state === "needs_signin" ? " pri" : ""}`}
+                  disabled={!!busy}
+                  aria-label={`${pressLabel(verb)} · ${label}`}
+                  onClick={() => (asks(verb) ? setConfirm(verb) : onRun(verb, card.app))}
+                  data-testid={`app-${verb}-${name}`}
+                >
+                  {pressLabel(verb)}
+                </button>
+              ))}
+            </>
           )}
         </div>
       )}

@@ -43,6 +43,20 @@ class PlainQuestionRouteHintTest(unittest.TestCase):
     def test_direct_invocation_keeps_its_hint(self) -> None:
         self.assertIn("ulw-plan", _workflows("/ulw-plan add a retry to the uploader"))
 
+    def test_multilingual_plain_and_session_followup_skip_token_only_hints(self) -> None:
+        for message in ("クロージャとは何ですか？", "什么是闭包？", "¿Qué es un JWT?", "Was ist der Unterschied zwischen TCP und UDP?"):
+            with self.subTest(message=message):
+                self.assertEqual(_workflows(message), [])
+        for message in (
+            "What did you say earlier about the deployment architecture?",
+            "아까 말한 배포 방식이 뭐였지?",
+            "さっき言ったこともう一度教えて",
+            "刚才说的那个再解释一下",
+        ):
+            with self.subTest(message=message):
+                payload = awareness_route_hint(message, allow_session_followup=True) or {}
+                self.assertEqual([str(h.get("workflow")) for h in payload.get("hints", []) if isinstance(h, dict)], [])
+
 
 if __name__ == "__main__":
     unittest.main()

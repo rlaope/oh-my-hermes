@@ -5,6 +5,7 @@ mod acp_chat;
 mod agent_chat;
 mod app_menu;
 mod appimage;
+mod autostart;
 mod bridge;
 mod claude_hooks;
 mod claude_usage;
@@ -1441,8 +1442,24 @@ fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, report: Option
         s.set_hides(hide && tray.is_some());
     }
     if let Some(t) = tray {
-        t.apply(hide, open.as_deref().unwrap_or(""), report.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
+        // Keep the tray visible whenever the main window is hidden (e.g. `--background` login boot with close=quit)
+        // so the user is never stranded with an unreachable hidden process.
+        let main_hidden = app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
+        t.apply(hide || main_hidden, open.as_deref().unwrap_or(""), report.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
     }
+}
+
+/// Settings › General "Start at login" (BOUNDARY rule 91): pure file-based autostart entry (`autostart.rs`).
+#[tauri::command]
+fn autostart_get() -> Result<autostart::AutostartState, String> {
+    let home = user_home().map_err(|e| e.to_string())?;
+    Ok(autostart::get_state(&home))
+}
+
+#[tauri::command]
+fn autostart_set(enabled: bool) -> Result<autostart::AutostartState, String> {
+    let home = user_home().map_err(|e| e.to_string())?;
+    autostart::set_state(&home, enabled)
 }
 
 /// The remote machines (`~/.omher/peers.json`, checked on read) and each link's state.
@@ -1692,6 +1709,8 @@ pub fn run() {
             remote_use,
             remote_leave,
             remote_status,
+            autostart_get,
+            autostart_set,
             open_external,
             install_engine,
             install_engine_command,
@@ -1876,10 +1895,21 @@ pub fn run() {
             app.manage(tray::TrayState::default());
             app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
-            if let Err(e) = tray::build(app.handle()) {
-                // no tray (a Linux desktop without one): the close quits, as before
-                app.state::<tray::TrayState>().set_hides(false);
-                eprintln!("omher: no tray icon: {e}");
+            let tray_ok = match tray::build(app.handle()) {
+                Ok(()) => true,
+                Err(e) => {
+                    // no tray (a Linux desktop without one): the close quits, as before
+                    app.state::<tray::TrayState>().set_hides(false);
+                    eprintln!("omher: no tray icon: {e}");
+                    false
+                }
+            };
+            // Launch at login (`--background`, rule 91): start quietly in the tray when a tray icon exists.
+            let launch_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+            if tray_ok && autostart::launched_in_background(&launch_args) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
             }
             // omher://terminal/<id> links: the one omher was opened with, and each one after
             app.manage(term_link::TermLinks::default());
