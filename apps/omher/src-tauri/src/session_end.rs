@@ -853,6 +853,7 @@ mod tests {
         ("sessions.rs", "spawn_cmd_with", Site::Gated),
         ("setup.rs", "run_install", Site::Gated),
         ("tasks.rs", "run_full", Site::Gated),
+        ("user_device.rs", "run_exec", Site::Gated),
     ];
 
     const GATE: &str = "session_end::may_start()";

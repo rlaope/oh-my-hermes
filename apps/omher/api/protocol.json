@@ -353,6 +353,166 @@
         }
       }
     },
+    "device.authorize": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "detail": {
+          "optional": true,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "session_key": {
+          "optional": true,
+          "type": "string"
+        },
+        "summary": {
+          "optional": false,
+          "type": "string"
+        },
+        "tool": {
+          "optional": false,
+          "type": "string"
+        },
+        "tool_call_id": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "device.cancel": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "exec_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "device.exec": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "command": {
+          "optional": false,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "exec_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "grant": {
+          "optional": false,
+          "type": "string"
+        },
+        "login": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "session_key": {
+          "optional": true,
+          "type": "string"
+        },
+        "stdin": {
+          "optional": true,
+          "type": "string"
+        },
+        "timeout_s": {
+          "optional": false,
+          "type": "number"
+        }
+      }
+    },
+    "device.expired": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "reason": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "device.release": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "grant": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "elsewhere.update": {
       "fields": {
         "bot": {
@@ -1852,6 +2012,40 @@
         }
       },
       "result": "{ supported: boolean; paused: boolean; max_spawn_depth: number; max_concurrent_children: number; active: { subagent_id: string; parent_id: string | null; depth: number; goal: string; delegation_id: string | null; model: string; status: string; tool_count: number; started_at: number | null }[] }"
+    },
+    "device.declare": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "device": {
+          "optional": false,
+          "type": "DeviceDeclaration | null"
+        }
+      },
+      "result": "DeviceDeclareResult"
+    },
+    "device.respond": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "error": {
+          "optional": true,
+          "type": "DeviceRpcError"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "result": {
+          "optional": true,
+          "type": "Record<string, unknown>"
+        }
+      },
+      "result": "DeviceRespondResult"
     },
     "display.status": {
       "params": {

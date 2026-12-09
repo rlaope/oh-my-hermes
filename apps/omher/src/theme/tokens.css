@@ -54,6 +54,7 @@
   --ok: #7fd6a4;
   /* --ok as small text (the sidebar's and NowLine's "✓ 4m 12s"): 4.5:1 or more on --side and --bg */
   --ok-text: var(--ok);
+  --warn-text: var(--w4);
   --danger: #f08a8a;
   --accent: #f07cc4;
   --link: #b9b0ff;
@@ -169,6 +170,7 @@
   --quiet: #756d7a;
   --ok: #1f8a52;
   --ok-text: #17743f;
+  --warn-text: #8B5808;
   --danger: #c0392b;
   --accent: #c4367f;
   --link: #5b4fd1;

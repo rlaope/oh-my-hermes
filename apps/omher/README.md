@@ -22,6 +22,16 @@ When Hermes sends a public progress update during a turn, the main chat and thre
 live note, not part of the final reply. Raw Hermes reasoning stays hidden. These notes are not reconstructed
 when the app reloads chat history. Hermes controls whether it sends them (`display.interim_assistant_messages`).
 
+### Hermes v1.0.0 capabilities
+
+When connected to Hermes Agent `v1.0.0` or newer (with automatic fallback on older versions), omher also surfaces:
+
+- **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘T` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
+- **Live Multi-Bot Rooms member editing**: add or remove bots in an existing room without losing history, guarded by revision fencing ([rule 89](../../docs/OMHER-BOUNDARY.md)).
+- **Unified live MCP management** (Apps page): live per-server runtime badges, non-catalog configured servers, safe tool-probe `Test`, and `Reload MCP` ([rule 90](../../docs/OMHER-BOUNDARY.md)).
+- **Launch at login & subagent delegation controls**: cross-platform background tray startup (Settings › General › System) and profile-wide active subagent roster with Pause/Resume spawns ([rule 91](../../docs/OMHER-BOUNDARY.md)).
+- **Your computer (remote agents)** (opt-in, default **Off**): lets connected remote or Hermes Cloud agents ask to run tools on this computer through omher's Rust execution authority with per-action consent cards, single-use/chat-scoped grants, stripped secret env vars, and an instant **Revoke all & Stop** kill-switch ([rule 92](../../docs/OMHER-BOUNDARY.md)).
+
 ## Install
 
 **One command.** It installs Hermes Agent and oh-my-hermes if they are missing, then omher

@@ -972,6 +972,21 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
+  /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
+  "device.declare": {
+    params: { bot?: string; device: DeviceDeclaration | null };
+    result: DeviceDeclareResult;
+  };
+  /** Rule 92: answer one pending server->client `device.*` ask from the local Rust authority / user. */
+  "device.respond": {
+    params: {
+      bot: string;
+      request_id: string;
+      result?: Record<string, unknown>;
+      error?: DeviceRpcError;
+    };
+    result: DeviceRespondResult;
+  };
   "folder.open": { params: { bot: string; cwd: string }; result: FolderOpenResult };
   "folder.close": { params: { bot: string; session: string }; result: Record<string, never> };
   /** Only a session the bridge made for that folder (its saved title `omher · <folder name>`); any other: not_found. */
@@ -1756,7 +1771,91 @@ export type BridgeEvent =
    *  that message as the agent read it, when it says. */
   | (EventBase & { event: "rewound"; text?: string })
   /** Hosted multi-bot room moved (forwarded from Hermes `groups.changed` watcher). */
-  | (EventBase & { event: "rooms.changed"; room_ids: string[]; broadcast_id?: string });
+  | (EventBase & { event: "rooms.changed"; room_ids: string[]; broadcast_id?: string })
+  /** Rule 92: Hermes v1.0.0 reverse `user_device` server->client asks and expiry. */
+  | (EventBase & {
+      event: "device.authorize";
+      request_id: string;
+      device_id: string;
+      session_key?: string;
+      tool: string;
+      summary: string;
+      detail?: string;
+      tool_call_id?: string;
+    })
+  | (EventBase & {
+      event: "device.exec";
+      request_id: string;
+      device_id: string;
+      session_key?: string;
+      exec_id: string;
+      grant: string;
+      command: string;
+      login: boolean;
+      timeout_s: number;
+      stdin?: string;
+      cwd?: string;
+    })
+  | (EventBase & {
+      event: "device.cancel";
+      request_id: string;
+      device_id: string;
+      exec_id: string;
+    })
+  | (EventBase & {
+      event: "device.release";
+      request_id: string;
+      device_id: string;
+      grant: string;
+    })
+  | (EventBase & {
+      event: "device.expired";
+      request_id: string;
+      reason: string;
+    });
+
+export type DeviceMode = "off" | "ask" | "always";
+export type DeviceGrantScope = "once" | "session";
+
+export interface DeviceRpcError {
+  code: number;
+  message: string;
+}
+
+export interface DeviceOffDescriptor {
+  device_id: string;
+  mode: "off";
+}
+
+export interface DeviceActiveDescriptor {
+  device_id: string;
+  mode: "ask" | "always";
+  os: "macos" | "linux" | "windows";
+  os_version: string;
+  arch: string;
+  hostname: string;
+  username: string;
+  home: string;
+  shell: string;
+  shell_available: boolean;
+  cwd: string;
+  temp_dir: string;
+  computer_use: boolean;
+  app_version: string;
+}
+
+export type DeviceDeclaration = DeviceOffDescriptor | DeviceActiveDescriptor;
+
+export interface DeviceDeclareResult {
+  ok: boolean;
+  declared: string[];
+  unsupported: string[];
+}
+
+export interface DeviceRespondResult {
+  ok: boolean;
+  stale?: boolean;
+}
 
 /** One file's change in the diff view. `lines` start with `+`, `-`, ` ` or `@@`; `more` lines were not sent. */
 export interface DiffFile {

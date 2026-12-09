@@ -151,7 +151,7 @@ const between = (text: string, from: string, to?: string) => {
 const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
   accounts: [read("settings/accounts/AccountsPage.tsx"), read("settings/accounts/GithubAccounts.tsx")],
   bot: [read("settings/BotSections.tsx"), between(slot, "function BotPage(", "function BotsPage(")],
-  general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx")],
+  general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx"), read("peers/UserDeviceSection.tsx")],
   usage: [read("settings/UsagePage.tsx")],
   memory: [read("settings/memory/MemoryPage.tsx")],
   terminal: [read("settings/terminal/TerminalPage.tsx")],
@@ -175,7 +175,10 @@ const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, stri
     "cu.hermesSaid": "an error line",
     "cu.unsupported": "a status line: this platform has no computer use",
   },
-  general: { "peer.noMachines": "an empty-list line, not a setting" },
+  general: {
+    "peer.noMachines": "an empty-list line, not a setting",
+    "ud.auditTitle": "shown only once remote local actions exist in this session",
+  },
 };
 
 type Found = { key: string; at: number; text: string };

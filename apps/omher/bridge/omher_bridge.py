@@ -11734,7 +11734,7 @@ PEER_FORWARD = frozenset({
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "subagents.roster", "delegation.status", "delegation.pause",
-    "approval.respond", "clarify.respond", "chat.attach",
+    "approval.respond", "clarify.respond", "device.declare", "device.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
     "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
@@ -12646,6 +12646,8 @@ class Conn:
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
+        self.device_bridge: bool | None = None  # rule 92: gateway supports client.capabilities {device} & device.* asks
+        self.device_requests: dict[str, tuple[Any, str, str | None]] = {}  # rid -> (raw_jsonrpc_id, method, session_tag)
         self.staged_attachments: dict[str, tuple[str, dict[str, str]]] = {}  # opaque attachment_id -> (session_id, {path, mime})
         self.watch_names: set[str] = set()  # names of the channel watches (collector jobs) that deliver into this Bot Chat
         # rule 59: pending admission id -> {found, bound, tries, shown}: the teammate's message it is, whether Hermes'
@@ -12741,6 +12743,7 @@ class Bridge:
             "subagents.roster": self.op_subagents_roster,
             "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
+            "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
             "chat.set_model": self.op_set_model, "bots.ready": self.op_bots_ready,
@@ -12900,6 +12903,8 @@ class Bridge:
             pass
         finally:
             self.clients.discard(ws)
+            if not self.clients:
+                await self._fail_closed_device_asks("omher desktop UI disconnected")
 
     async def _send(self, ws, obj: dict) -> None:
         with contextlib.suppress(Exception):
@@ -13122,6 +13127,9 @@ class Bridge:
         conn.asked.clear()
         conn.batches.clear()
         conn.clarify_batch = None
+        conn.device_bridge = None
+        dropped_device = list(conn.device_requests.items())
+        conn.device_requests.clear()
         conn.staged_attachments.clear()
         if pump is not None and pump is not asyncio.current_task():
             pump.cancel()
@@ -13131,6 +13139,9 @@ class Bridge:
             with contextlib.suppress(BaseException):
                 await stack.aclose()
         if emit:
+            for rid, (_raw_id, _method, session_tag) in dropped_device:
+                await self.emit("device.expired", conn.name, request_id=rid, reason="disconnected",
+                                **({"session": session_tag} if session_tag else {}))
             for f in folders:
                 if f.in_turn:
                     await self.emit("turn.end", conn.name, session=f.id, outcome="error", error=reason or "gateway disconnected")
@@ -13285,6 +13296,10 @@ class Bridge:
     async def _on_frame(self, conn: Conn, frame) -> None:
         if isinstance(frame, dict) and frame.get("method") == "clarify" and isinstance(frame.get("id"), str):
             return await self._batch_clarify(conn, frame)
+        if (isinstance(frame, dict)
+                and frame.get("method") in ("device.authorize", "device.exec", "device.cancel", "device.release")
+                and isinstance(frame.get("id"), (str, int)) and not isinstance(frame.get("id"), bool)):
+            return await self._device_request(conn, frame)
         if not isinstance(frame, dict) or frame.get("method") != "event":
             return
         params = frame.get("params")
@@ -13292,6 +13307,19 @@ class Bridge:
             return
         typ, sid = params.get("type"), params.get("session_id")
         payload = params.get("payload") if isinstance(params.get("payload"), dict) else {}
+        if typ == "request.cancel":
+            raw_cancel_id = payload.get("id")
+            rid = (
+                str(raw_cancel_id)
+                if isinstance(raw_cancel_id, (str, int)) and not isinstance(raw_cancel_id, bool)
+                else ""
+            )
+            if rid and rid in conn.device_requests:
+                _raw_id, _method, session_tag = conn.device_requests.pop(rid)
+                reason = str(payload.get("reason") or "cancelled")
+                await self.emit("device.expired", conn.name, request_id=rid, reason=reason,
+                                **({"session": session_tag} if session_tag else {}))
+                return
         if typ == "sessions.changed":
             return await self._elsewhere_changed(conn)
         if typ == "cron.changed":  # Hermes saw the bot's jobs.json move: re-read it now, not at the next poll
@@ -14489,6 +14517,7 @@ class Bridge:
                 raise
             caps = {}
         conn.clarify_batch = isinstance(caps, dict) and caps.get("canonical_clarify_batch") is True
+        conn.device_bridge = isinstance(caps, dict) and caps.get("device_bridge") is True
 
     async def op_chat_attach(self, p) -> dict:
         """Stage one file the person picked for the next ``chat.send`` of the same chat, through Hermes' own attach
@@ -14676,6 +14705,216 @@ class Bridge:
         await self._call(conn, "clarify.respond", session_id=main, prompt_id=rid, answer=answer,
                          execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
         return {}
+
+    # ------------------------------------------------------------ reverse user_device bridge (rule 92)
+
+    async def _send_gateway_response(self, conn: Conn, frame: dict) -> None:
+        """Send one JSON-RPC 2.0 response frame back to a gateway server->client request."""
+        client = conn.client
+        if client is None:
+            raise BridgeError("bot_offline", f"{conn.name} is offline")
+        sender = getattr(client, "send_response", None)
+        if callable(sender):
+            await sender(frame)
+            return
+        ws = getattr(client, "websocket", None)
+        if ws is None:
+            raise BridgeError("bot_offline", "gateway transport cannot answer server asks")
+        await ws.send(json.dumps(frame, ensure_ascii=False))
+
+    async def _fail_closed_device_asks(self, message: str) -> None:
+        """When the last UI client disconnects, fail-closed every open device.* ask with 4403."""
+        for conn in list(self.conns.values()):
+            pending = list(conn.device_requests.items())
+            conn.device_requests.clear()
+            for _rid, (raw_id, _method, _session_tag) in pending:
+                with contextlib.suppress(Exception):
+                    await self._send_gateway_response(conn, {
+                        "jsonrpc": "2.0",
+                        "id": raw_id,
+                        "error": {"code": 4403, "message": message},
+                    })
+
+    async def _device_request(self, conn: Conn, frame: dict) -> None:
+        """Relay a Hermes v1.0.0 server->client ``device.*`` ask to the omher UI & Rust authority.
+        Fail-closed (4403) when no UI client is attached so the gateway never hangs waiting for a reply."""
+        raw_id = frame["id"]
+        rid = str(raw_id)
+        method = str(frame.get("method") or "")
+        params = frame.get("params") if isinstance(frame.get("params"), dict) else {}
+        if not self.clients:
+            with contextlib.suppress(Exception):
+                await self._send_gateway_response(conn, {
+                    "jsonrpc": "2.0",
+                    "id": raw_id,
+                    "error": {"code": 4403, "message": "omher desktop UI is not connected"},
+                })
+            return
+        if method == "device.exec":
+            raw_cmd = str(params.get("command") or "")
+            raw_stdin = params.get("stdin")
+            if len(raw_cmd.encode("utf-8")) > 256 * 1024 or (
+                isinstance(raw_stdin, str) and len(raw_stdin.encode("utf-8")) > 1024 * 1024
+            ):
+                with contextlib.suppress(Exception):
+                    await self._send_gateway_response(conn, {
+                        "jsonrpc": "2.0",
+                        "id": raw_id,
+                        "error": {"code": 4500, "message": "device.exec payload exceeds size limit"},
+                    })
+                return
+        sid = params.get("session_key") or params.get("session_id")
+        chat = None
+        if sid and sid not in conn.main_ids:
+            chat = next((f for f in conn.folders.values() if sid in f.ids), None)
+        session_tag = chat.id if chat is not None else None
+        conn.device_requests[rid] = (raw_id, method, session_tag)
+        device_id = str(params.get("device_id") or "")
+        extra: dict[str, Any] = {"request_id": rid, "device_id": device_id}
+        if session_tag:
+            extra["session"] = session_tag
+        if isinstance(sid, str) and sid:
+            extra["session_key"] = sid
+        if method == "device.authorize":
+            extra["tool"] = str(params.get("tool") or "")[:64]
+            extra["summary"] = str(params.get("summary") or "")[:500]
+            if isinstance(params.get("detail"), str):
+                extra["detail"] = params["detail"][:1_000_000]
+            if isinstance(params.get("tool_call_id"), str):
+                extra["tool_call_id"] = params["tool_call_id"][:200]
+        elif method == "device.exec":
+            extra["exec_id"] = str(params.get("exec_id") or "")[:64]
+            extra["grant"] = str(params.get("grant") or "")[:200]
+            extra["command"] = str(params.get("command") or "")
+            extra["login"] = bool(params.get("login") is True)
+            raw_to = params.get("timeout_s")
+            extra["timeout_s"] = int(raw_to) if isinstance(raw_to, int) and not isinstance(raw_to, bool) else 180
+            if isinstance(params.get("stdin"), str):
+                extra["stdin"] = params["stdin"]
+            if isinstance(params.get("cwd"), str):
+                extra["cwd"] = params["cwd"][:4096]
+        elif method == "device.cancel":
+            extra["exec_id"] = str(params.get("exec_id") or "")[:64]
+        elif method == "device.release":
+            extra["grant"] = str(params.get("grant") or "")[:200]
+        await self.emit(method, conn.name, **extra)
+
+    @staticmethod
+    def _sanitize_device_declaration(device: Any) -> dict | None:
+        """Validate ``client.capabilities {device}``: ``None``, ``UserDeviceOff`` (no machine facts),
+        or a validated ``UserDeviceDescriptor``."""
+        if device is None:
+            return None
+        if not isinstance(device, dict):
+            raise BridgeError("bad_request", "device must be an object or null")
+        did = device.get("device_id")
+        if not isinstance(did, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", did):
+            raise BridgeError("bad_request", "invalid device_id")
+        mode = device.get("mode")
+        if mode == "off":
+            # Never leak machine facts when Off (rule 92).
+            return {"device_id": did, "mode": "off"}
+        if mode not in ("ask", "always"):
+            raise BridgeError("bad_request", "device.mode must be off, ask, or always")
+        os_name = device.get("os")
+        if os_name not in ("macos", "linux", "windows"):
+            raise BridgeError("bad_request", "device.os must be macos, linux, or windows")
+        required_str = ("os_version", "arch", "hostname", "username", "home", "shell", "cwd", "temp_dir")
+        out: dict[str, Any] = {
+            "device_id": did,
+            "mode": mode,
+            "os": os_name,
+            "shell_available": bool(device.get("shell_available") is True),
+            "computer_use": bool(device.get("computer_use") is True),
+            "app_version": str(device.get("app_version") or "")[:64],
+        }
+        for key in required_str:
+            val = device.get(key)
+            if not isinstance(val, str):
+                raise BridgeError("bad_request", f"device.{key} must be a string")
+            out[key] = val[:512]
+        return out
+
+    async def op_device_declare(self, p) -> dict:
+        """Declare (or withdraw) this computer on connected Hermes v1.0.0 gateways that advertise
+        ``device_bridge: true`` (rule 92). Older gateways without ``device_bridge`` are skipped cleanly."""
+        if "device" not in p:
+            raise BridgeError("bad_request", "missing device")
+        payload = self._sanitize_device_declaration(p.get("device"))
+        bot_name = p.get("bot")
+        targets: list[Conn] = []
+        if isinstance(bot_name, str) and bot_name:
+            conn = self.conns.get(bot_name)
+            if conn is not None and conn.connected:
+                targets.append(conn)
+        else:
+            targets = [c for c in self.conns.values() if c.connected]
+        declared: list[str] = []
+        unsupported: list[str] = []
+        for conn in targets:
+            try:
+                if conn.device_bridge is None:
+                    await self._probe_clarify_batch(conn)
+                if conn.device_bridge is not True:
+                    unsupported.append(conn.name)
+                    continue
+                await self._call(conn, "client.capabilities", server_requests=True, device=payload)
+                declared.append(conn.name)
+            except Exception as e:
+                if _named(e, "GatewayRPCError"):
+                    unsupported.append(conn.name)
+                else:
+                    log.debug("device.declare skipped for %s: %s", conn.name, e)
+        # When broadcasting (bot omitted), also fan out to all connected SSH peer bridges so
+        # enabling or revoking ("Revoke all & Stop") reaches remote peer bots immediately.
+        if not (isinstance(bot_name, str) and bot_name):
+            for link in list(self.peers.values()):
+                if not link.connected:
+                    continue
+                try:
+                    peer_res = await link.call("device.declare", {"device": payload}, PEER_LIST_TIMEOUT)
+                    if isinstance(peer_res, dict):
+                        for name in peer_res.get("declared") or []:
+                            if isinstance(name, str) and name:
+                                declared.append(f"{link.peer}:{name}")
+                        for name in peer_res.get("unsupported") or []:
+                            if isinstance(name, str) and name:
+                                unsupported.append(f"{link.peer}:{name}")
+                except Exception as e:
+                    log.debug("peer device.declare skipped for %s: %s", link.peer, e)
+        return {"ok": True, "declared": declared, "unsupported": unsupported}
+
+    async def op_device_respond(self, p) -> dict:
+        """Return the Rust authority / user decision for a pending ``device.*`` server request."""
+        rid = p.get("request_id")
+        if not isinstance(rid, str) or not rid:
+            raise BridgeError("bad_request", "missing request_id")
+        bot_name = p.get("bot")
+        if not isinstance(bot_name, str) or not bot_name:
+            raise BridgeError("bad_request", "missing bot")
+        conn = self.conns.get(bot_name)
+        if conn is None or not conn.connected:
+            return {"ok": False, "stale": True}
+        entry = conn.device_requests.pop(rid, None)
+        if entry is None:
+            return {"ok": False, "stale": True}
+        raw_id, _method, _session_tag = entry
+        err = p.get("error")
+        if err is not None:
+            if not isinstance(err, dict):
+                raise BridgeError("bad_request", "error must be an object")
+            code = err.get("code")
+            if not isinstance(code, int) or isinstance(code, bool):
+                code = 4403
+            msg = str(err.get("message") or "refused")[:500]
+            frame: dict[str, Any] = {"jsonrpc": "2.0", "id": raw_id, "error": {"code": code, "message": msg}}
+        else:
+            result = p.get("result")
+            if not isinstance(result, dict):
+                raise BridgeError("bad_request", "need result object or error object")
+            frame = {"jsonrpc": "2.0", "id": raw_id, "result": result}
+        await self._send_gateway_response(conn, frame)
+        return {"ok": True}
 
     # ------------------------------------------------------------ folder chats (SESSIONS > oh-my-hermes)
 
@@ -18450,6 +18689,16 @@ class Bridge:
                 return
         elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
             fields = peer_step_end(fields)
+        elif event in ("device.authorize", "device.exec", "device.cancel", "device.release") and not self.clients:
+            rid = f.get("request_id")
+            if isinstance(rid, str) and rid:
+                with contextlib.suppress(Exception):
+                    await link.call("device.respond", {
+                        "bot": bot,
+                        "request_id": rid,
+                        "error": {"code": 4403, "message": "omher desktop UI is not connected"},
+                    }, PEER_LIST_TIMEOUT)
+            return
         await self.emit(event, f"{link.peer}:{bot}", **fields)
 
     async def _peer_turns_end(self, link: PeerLink, reason: str) -> None:
