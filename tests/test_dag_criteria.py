@@ -123,11 +123,15 @@ MAIN_VERIFY_CONTEXT = (
 MAIN_API_CONTEXT_SHA = "5a7fb0437867817676a353739d84205c6e4b12f31f9c6b565532213bb13db639"
 # The two tool-result pins hold the reply as the model reads it: non-ASCII kept as written (#2884), so the `·` of the
 # status line is one character, not `\u00b7`; the ASCII re-encoding of these bytes gives the pins main captured.
-MAIN_RESULT_RUNNING_SHA = "c53744ae5ca1a204693922fbc67dc5eb8b44cc9eb6ae714ac10955ba4fd03d50"
-MAIN_RESULT_DONE_SHA = "23f7a0fbcc001ab6dc3968b0980e2ba0806fbf7aa85d0d136a3bdbff23237ec8"
-# Re-pinned after the record's lint gained `no_review_focus:api` (g62-dag); dropping that finding alone reproduces the
-# previous pin 73428d56e7eef59d8ab280603de5610873ab3e4018287c6f03d8bfb7da544deb.
-MAIN_RECORD_DONE_SHA = "cf1774f43efa50d84dcfb661f99144934c38615efc51ee23406d340b04376c57"
+# Re-pinned after lifecycle `stage` on node rows (#3309); dropping `stage` alone reproduces the previous pins
+# c53744ae5ca1a204693922fbc67dc5eb8b44cc9eb6ae714ac10955ba4fd03d50 and
+# 23f7a0fbcc001ab6dc3968b0980e2ba0806fbf7aa85d0d136a3bdbff23237ec8.
+MAIN_RESULT_RUNNING_SHA = "472fc0ff143a56eb0cc647f0f5c2526421e512519b5cf1fc1fdba700bc1a6cea"
+MAIN_RESULT_DONE_SHA = "3463f825a3c37c54d9a727291fa8df4567c71f69ad3b4f8e7d4973e6c58d8e4f"
+# Re-pinned after the record's lint gained `no_review_focus:api` (g62-dag) to cf1774f4..., and after lifecycle
+# `stage` on attempt records (#3309); dropping `stage` alone reproduces the previous pin
+# cf1774f43efa50d84dcfb661f99144934c38615efc51ee23406d340b04376c57.
+MAIN_RECORD_DONE_SHA = "b788cf011f5a84cffb95f0ede6c66c48dfefddee3d15b490703ec22b444a28ad"
 
 
 def _sha(text: str) -> str:
@@ -1073,11 +1077,12 @@ def _settled_digest(home, settled: dict) -> str:
 
 
 # Captured from origin/main b201a490a (the same scenarios, before the probe read whole answers). Re-pinned after the
-# `no_review_focus` lint and the shared-machine line (g62-dag); dropping those two alone reproduces the previous pins
-# ed430c1c1678785f79447f41f41c686e2dc654ef20e582b15b2c6c034469f5d9 and
-# 3ae6c09b4b1eaaf64ab8c9029f4f23b5357b769f00045df6b91e7d8dea35d41a.
-MAIN_NO_CRITERIA_FILE_SHA = "f5887e062eea59ae5b33aa1d890ce976608abc48d8e720987518696945400074"
-MAIN_CRITERIA_SHELL_SHA = "48acf3751b456d69f27a299415f02279057d66ef7db1bb9b63c2ecae343f83f6"
+# `no_review_focus` lint and the shared-machine line (g62-dag) to f5887e06... / 48acf375..., and after lifecycle
+# `stage` on attempts and node rows (#3309); dropping `stage` alone reproduces the previous pins
+# f5887e062eea59ae5b33aa1d890ce976608abc48d8e720987518696945400074 and
+# 48acf3751b456d69f27a299415f02279057d66ef7db1bb9b63c2ecae343f83f6.
+MAIN_NO_CRITERIA_FILE_SHA = "f351c2c2337a62c3c9097601cfacdfce46fedaf6292670e18488b9c07397fe43"
+MAIN_CRITERIA_SHELL_SHA = "42abc8cca0de4b4cfb5eeb714ee117a22f4f135f1f64756700913b31eb0d3c8a"
 
 
 class ExistenceProbeTests(unittest.TestCase):

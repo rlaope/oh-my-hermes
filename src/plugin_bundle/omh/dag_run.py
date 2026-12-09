@@ -278,6 +278,14 @@ MAX_CONTRACT_LINE_CHARS: Final = 200
 # The lines a child gets for its contract, right after its prompt (native task and external export alike).
 FORBIDDEN_PREFIX: Final = "Do not (your contract forbids it; if the task needs it, stop and say so): "
 STOP_PREFIX: Final = "Stop and report instead of continuing when: "
+# Named node lifecycle stages (#3309), mapped from derived state and stamped on attempts at dispatch/settle.
+LIFECYCLE_STAGES: Final = ("defined", "dispatched", "running", "terminal", "settled")
+# Tools that count as executing a check for a verify node when `tool_call_history` is reported (#3309).
+VERIFY_TOOLS: Final = frozenset({"terminal", "execute_code", "process", "omh_browser"})
+_HANDOFF_REF: Final = re.compile(r"\{\{handoff(?::([a-z0-9][a-z0-9-]{0,31}))?\}\}")
+_TYPED_HANDOFF_PATH: Final = re.compile(
+    r"(?:[~/][^\s`'\"),;<>]*|\.{1,2}/[^\s`'\"),;<>]*)?(?:runtime/dag/|\.omh/dag/)[^\s`'\"),;<>]+\.md"
+)
 # What a node is for, as the parent declares it (``build`` when it names none). A ``build`` node with a write scope is a
 # producer; baseline, verify and review nodes stay native whoever builds, and only a ``verify`` node verifies the goal.
 ROLES: Final = ("build", "baseline", "verify", "review")
@@ -458,6 +466,8 @@ def _record_shape_ok(raw: object) -> bool:
         if not isinstance(node.get("depends_on"), list) or not set(node["depends_on"]) <= known:
             return False
         if not isinstance(node.get("attempts"), list) or not all(isinstance(item, dict) for item in node["attempts"]):
+            return False
+        if any("stage" in item and item["stage"] not in LIFECYCLE_STAGES for item in node["attempts"]):
             return False
         if not isinstance(node.get("prompt"), str) or node.get("category") not in CATEGORIES:
             return False
@@ -720,6 +730,115 @@ def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
         return None
     value = child.get("exit")
     return dict(value) if isinstance(value, Mapping) and value else None
+
+
+def child_tools(child: Mapping[str, Any] | None) -> dict[str, int] | None:
+    """Metadata-only tool call counts from `subagent_stop`'s `tool_call_history`, or None when not reported."""
+    if not isinstance(child, Mapping):
+        return None
+    stop = child.get("stop")
+    if not isinstance(stop, Mapping):
+        return None
+    tools = stop.get("tools")
+    if not isinstance(tools, Mapping) or not tools:
+        return None
+    return {str(k): int(v) for k, v in tools.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0} or None
+
+
+def verify_ran(tools: Mapping[str, int]) -> bool:
+    """Whether a verify child's observed tool calls include an execution/check tool (#3309)."""
+    return any(name in VERIFY_TOOLS or name.startswith("browser_") for name in tools)
+
+
+def lifecycle_stage(state: str) -> str:
+    """Map a derived node state to one of the five named lifecycle stages (#3309)."""
+    if state in ("ready", "waiting", "held"):
+        return "defined"
+    if state == "handed_out":
+        return "dispatched"
+    if state == "running":
+        return "running"
+    if state in ("returned", STOPPED):
+        return "terminal"
+    return "settled"
+
+
+def attempt_stage(attempt: Mapping[str, Any], child: Mapping[str, Any] | None = None) -> str:
+    """The named lifecycle stage of one attempt record, including legacy attempts without a stored ``stage`` (#3309)."""
+    if attempt.get("outcome"):
+        return "settled"
+    if isinstance(child, Mapping) and not child.get("lost"):
+        if isinstance(child.get("stop"), Mapping):
+            return "terminal"
+        return "running"
+    stored = attempt.get("stage")
+    if isinstance(stored, str) and stored in LIFECYCLE_STAGES:
+        return stored
+    return "dispatched"
+
+
+def expand_handoffs(text: str, record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path) -> str:
+    """Expand ``{{handoff}}`` and ``{{handoff:<node_id>}}`` through `node_handoff` / `read_handoff_path` (#3309).
+
+    Unknown node ids are left untouched so `run_lint` can warn on them without guessing.
+    """
+    if "{{handoff" not in text:
+        return text
+    known = {str(item["id"]) for item in record["nodes"]}
+    self_id = str(node["id"])
+
+    def _replace(match: re.Match[str]) -> str:
+        ref = match.group(1)
+        if ref is None:
+            return node_handoff(record, omh_home, self_id)
+        if ref not in known:
+            return match.group(0)
+        return read_handoff_path(record, omh_home, ref)
+
+    return _HANDOFF_REF.sub(_replace, text)
+
+
+def _handoff_lint(record: Mapping[str, Any]) -> list[str]:
+    """Advisory warnings for hand-typed handoff paths that disagree with `node_handoff` and unknown placeholders."""
+    findings: list[str] = []
+    known = {str(item["id"]) for item in record["nodes"]}
+    key = ledger_key(str(record["session_id"]))
+    run = str(record["run"])
+    valid_suffixes = tuple(f"/{key}/{run}/{nid}.md" for nid in known)
+    carried_paths: set[str] = set()
+    for item in record["nodes"]:
+        last = (item.get("attempts") or [None])[-1]
+        if isinstance(last, Mapping) and last.get("outcome") == CARRIED and isinstance(last.get("carried_from"), Mapping):
+            handoff = last["carried_from"].get("handoff")
+            if isinstance(handoff, str) and handoff:
+                carried_paths.add(handoff.replace("\\", "/"))
+    root = record.get("handoff_root")
+    root_prefix = root.replace("\\", "/").rstrip("/") + "/" if isinstance(root, str) and root else ""
+    for node in record["nodes"]:
+        node_id = str(node["id"])
+        prompt = str(node["prompt"])
+        seen_refs: set[str] = set()
+        for match in _HANDOFF_REF.finditer(prompt):
+            ref = match.group(1)
+            if ref is not None and ref not in known and ref not in seen_refs:
+                seen_refs.add(ref)
+                findings.append(f"handoff_ref_unknown:{node_id}:{ref}")
+        seen_paths: set[str] = set()
+        candidates = [m.group(0) for m in _TYPED_HANDOFF_PATH.finditer(prompt)]
+        if root_prefix and root_prefix in prompt:
+            for m in re.finditer(re.escape(root_prefix) + r"[^\s`'\"),;<>]+\.md", prompt):
+                if m.group(0) not in candidates:
+                    candidates.append(m.group(0))
+        for raw_path in candidates:
+            cleaned = raw_path.rstrip(".,;:)")
+            normalized = cleaned.replace("\\", "/")
+            if normalized in seen_paths:
+                continue
+            seen_paths.add(normalized)
+            if normalized in carried_paths or normalized.endswith(valid_suffixes):
+                continue
+            findings.append(f"handoff_path_mismatch:{node_id}:{cleaned[:120]}")
+    return findings
 
 
 def _review_focus(value: object, node_id: str) -> str:
@@ -1167,7 +1286,7 @@ def fast_say(reasons: Sequence[str]) -> str:
 
 def run_lint(record: Mapping[str, Any], *, defining: bool = True) -> list[str]:
     """The run's lint as its record keeps it: `lint`, less what a fast run does not need (`FAST_QUIET_LINT`)."""
-    findings = lint(record["nodes"], defining=defining)
+    findings = [*lint(record["nodes"], defining=defining), *_handoff_lint(record)]
     if record.get("fast"):
         findings = [finding for finding in findings if finding not in FAST_QUIET_LINT]
     return findings
@@ -1510,6 +1629,8 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             info["state"] = "held" if info["held_by"] else "waiting"
         else:
             info["state"] = "ready"
+    for info in base.values():
+        info["stage"] = lifecycle_stage(info["state"])
     return base
 
 
@@ -2118,11 +2239,12 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
     if derived_state == "handed_out" and attempts:
         attempts[-1].setdefault("opened_at", attempts[-1].get("handed_out_at"))
         attempts[-1]["handed_out_at"] = now
+        attempts[-1]["stage"] = "dispatched"
         attempts[-1]["reoffered"] = int(attempts[-1].get("reoffered", 0)) + 1
         if lost:
             attempts[-1]["lost"] = int(attempts[-1].get("lost", 0)) + 1
         return attempts[-1]
-    attempt = {"n": len(attempts) + 1, "handed_out_at": now, "fallback": on_fallback(attempts),
+    attempt = {"n": len(attempts) + 1, "handed_out_at": now, "stage": "dispatched", "fallback": on_fallback(attempts),
                "settled_at": None, "outcome": "", "reason": "", "provider_error": False}
     handle = resume_handle_for(attempts)
     if handle:
@@ -2271,7 +2393,7 @@ def task_for(
     # some nodes get and others do not belongs to the node block, or siblings part at that line.
     head.append("Stay inside your SCOPE: other parts of this run work at the same time. If you cannot finish, "
                 "say plainly that you are blocked and why; do not report blocked work as done.")
-    lines = [str(node["prompt"]), ""]
+    lines = [expand_handoffs(str(node["prompt"]), record, node, omh_home), ""]
     if node.get("review_focus"):
         lines.extend([f"{REVIEW_FOCUS_PREFIX}{node['review_focus']}", ""])
     contract = contract_lines(node)
@@ -2782,6 +2904,15 @@ def settle(
             f"Hermes reported node {node_id}'s child answer does not satisfy the output schema it was given "
             "(schema_valid false). Settle it failed or blocked, not accepted.",
         )
+    tools = child_tools(child)
+    ran_verify = verify_ran(tools) if is_verification(nodes[node_id]) and tools is not None else None
+    if outcome == "accepted" and ran_verify is False:
+        raise DagRefusal(
+            "verify_never_ran",
+            f"Hermes reported node {node_id}'s verify child ran tools ({', '.join(sorted(tools or ()))}) without "
+            f"calling an execution tool ({', '.join(sorted(VERIFY_TOOLS))}), so VERIFY never ran. Settle it failed "
+            "or blocked, not accepted.",
+        )
     if reason and record.get("backend"):
         # A run on a Docker or SSH terminal checks the reason before its backend is asked, so a bad one sends nothing.
         _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.")
@@ -2847,10 +2978,14 @@ def settle(
             )
     attempt = nodes[node_id]["attempts"][-1]
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.") if reason else ""
-    attempt.update(settled_at=now, reason=note, provider_error=bool(provider_error))
+    attempt.update(settled_at=now, stage="settled", reason=note, provider_error=bool(provider_error))
     if ended is not None:
         # How the child ended, as Hermes reported it: the settled outcome is the parent's judgement beside it.
         attempt["child_exit"] = ended
+    if tools is not None:
+        attempt["child_tools"] = tools
+        if ran_verify is not None:
+            attempt["verify_ran"] = ran_verify
     if retrying:
         attempt["outcome"] = "retry"
         return "retry"
@@ -2945,7 +3080,7 @@ def _escalate(node: dict[str, Any], reason: object, now: float) -> str:
                          "blocked.")
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.")
     higher = ESCALATION_LADDER[category]
-    node["attempts"][-1].update(settled_at=now, outcome="escalated", reason=note, provider_error=False,
+    node["attempts"][-1].update(settled_at=now, stage="settled", outcome="escalated", reason=note, provider_error=False,
                                 escalated_from=category, escalated_to=higher)
     node.setdefault("defined_category", category)
     node.setdefault("escalations", []).append({"from": category, "to": higher, "at": now})
@@ -3211,7 +3346,7 @@ def node_rows(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
         attempts = node.get("attempts") or []
         row: dict[str, Any] = {
             "id": node_id, "label": node["label"], "category": node["category"], "state": info["state"],
-            "attempts": len(attempts), "depends_on": list(node["depends_on"]),
+            "stage": info["stage"], "attempts": len(attempts), "depends_on": list(node["depends_on"]),
         }
         if info["waits_on"]:
             row["waits_on"] = list(info["waits_on"])

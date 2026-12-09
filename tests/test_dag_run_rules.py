@@ -297,7 +297,8 @@ class ParkedNodeTests(unittest.TestCase):
                                                   "settled_at": 101 if outcome else None}]
                 derived = dag_run.derive(record, [], 200)
                 self.assertEqual(derived["a"], {"child": None, "attempts": 1, "waits_on": [],
-                                                "held_by": [], "state": expected})
+                                                "held_by": [], "state": expected,
+                                                "stage": dag_run.lifecycle_stage(expected)})
                 dependent = {"accepted": "ready", "failed": "held", "blocked": "held"}.get(outcome, "waiting")
                 self.assertEqual(derived["b"]["state"], dependent)
                 self.assertEqual(dag_run.cycles_left(record, "a"), dag_run.MAX_REPAIR_CYCLES)

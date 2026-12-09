@@ -368,12 +368,51 @@ def _valid_child(value: object) -> dict[str, Any] | None:
         entry["exit"] = ended
     stop = value.get("stop")
     if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
-        entry["stop"] = {
+        stop_entry: dict[str, Any] = {
             "status": _text(stop.get("status"), WORD_LIMIT),
             "observed_at": _number(stop.get("observed_at")),
             "duration_ms": _duration(stop.get("duration_ms")),
         }
+        tools = tools_of(stop.get("tools"))
+        if tools:
+            stop_entry["tools"] = tools
+        entry["stop"] = stop_entry
     return entry
+
+
+TOOL_HISTORY_LIMIT: Final = 64
+
+
+def tools_of(history: object) -> dict[str, int]:
+    """Tool-name counts from a `subagent_stop` `tool_call_history` (or a stored `tools` map).
+
+    Metadata only: keeps tool names and call counts, never arguments, outputs, or summaries (#3309).
+    Returns ``{}`` when absent, empty, or unreadable.
+    """
+    if isinstance(history, dict):
+        out: dict[str, int] = {}
+        for key, value in list(history.items())[:TOOL_HISTORY_LIMIT]:
+            name = _text(key, WORD_LIMIT)
+            if name and isinstance(value, int) and not isinstance(value, bool) and 0 < value < 10_000:
+                out[name] = value
+        return out
+    if not isinstance(history, list):
+        return {}
+    counts: dict[str, int] = {}
+    for item in history[:1024]:
+        if isinstance(item, str):
+            raw_name: object = item
+        elif isinstance(item, dict):
+            raw_name = item.get("tool_name") or item.get("tool") or item.get("name")
+        else:
+            continue
+        name = _text(raw_name, WORD_LIMIT)
+        if not name:
+            continue
+        if name not in counts and len(counts) >= TOOL_HISTORY_LIMIT:
+            continue
+        counts[name] = min(counts.get(name, 0) + 1, 9_999)
+    return counts
 
 
 def exit_of(entry: object) -> dict[str, Any]:
@@ -438,12 +477,19 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
         record[key] = [item for item in map(validate, items if isinstance(items, list) else [])
                        if item is not None][-limit:]
     stops = raw.get("unjoined_stops")
-    record["unjoined_stops"] = [
-        {"child_session_id": _text(item.get("child_session_id")), "status": _text(item.get("status"), WORD_LIMIT),
-         "observed_at": _number(item.get("observed_at"))}
-        for item in (stops if isinstance(stops, list) else [])
-        if isinstance(item, dict) and _text(item.get("child_session_id")) and _number(item.get("observed_at")) is not None
-    ][-LEDGER_STOP_LIMIT:]
+    unjoined: list[dict[str, Any]] = []
+    for item in (stops if isinstance(stops, list) else []):
+        if isinstance(item, dict) and _text(item.get("child_session_id")) and _number(item.get("observed_at")) is not None:
+            entry_stop: dict[str, Any] = {
+                "child_session_id": _text(item.get("child_session_id")),
+                "status": _text(item.get("status"), WORD_LIMIT),
+                "observed_at": _number(item.get("observed_at")),
+            }
+            tools = tools_of(item.get("tools"))
+            if tools:
+                entry_stop["tools"] = tools
+            unjoined.append(entry_stop)
+    record["unjoined_stops"] = unjoined[-LEDGER_STOP_LIMIT:]
     posted = raw.get("posted")
     if isinstance(posted, dict) and isinstance(posted.get("fingerprint"), str):
         closed, seen = posted.get("closed"), posted.get("seen")
@@ -777,11 +823,14 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
         return False
     omh_home, hermes_home = homes
     root = root_session(parent, hermes_home)
-    stop = {
+    stop: dict[str, Any] = {
         "status": _text(kwargs.get("child_status"), WORD_LIMIT),
         "observed_at": moment,
         "duration_ms": _duration(kwargs.get("duration_ms")),
     }
+    tools = tools_of(kwargs.get("tool_call_history"))
+    if tools:
+        stop["tools"] = tools
 
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
@@ -789,7 +838,10 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.
-        record["unjoined_stops"].append({"child_session_id": child, "status": stop["status"], "observed_at": moment})
+        unjoined: dict[str, Any] = {"child_session_id": child, "status": stop["status"], "observed_at": moment}
+        if tools:
+            unjoined["tools"] = tools
+        record["unjoined_stops"].append(unjoined)
         return True
 
     return _update(omh_home, root, close, now=moment)
@@ -818,7 +870,11 @@ def with_unjoined_stop(
     if not found:
         return child
     stop = max(found, key=lambda item: item["observed_at"])
-    return {**child, "stop": {"status": stop["status"], "observed_at": stop["observed_at"], "duration_ms": None}}
+    attached: dict[str, Any] = {"status": stop["status"], "observed_at": stop["observed_at"], "duration_ms": None}
+    tools = tools_of(stop.get("tools"))
+    if tools:
+        attached["tools"] = tools
+    return {**child, "stop": attached}
 
 
 def posted_fingerprint(omh_home: Path, session_id: str) -> str:
