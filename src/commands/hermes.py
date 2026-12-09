@@ -285,6 +285,14 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_hermes_cron_proof(args: argparse.Namespace) -> int:
+    """Multi-profile Hermes cron execution and delivery proof as JSON (read-only)."""
+    from ..maintenance.cron_proof import cron_proof_payload
+
+    _print_json(cron_proof_payload(_paths(args).hermes_home))
+    return 0
+
+
 def cmd_hermes_retained_context(args: argparse.Namespace) -> int:
     try:
         payload = build_hermes_retained_context(_paths(args))
@@ -363,6 +371,12 @@ def _add_hermes_commands(sub) -> None:
     )
     kanban.add_argument("--board", default="", help="Board slug; the current board when omitted.")
     kanban.set_defaults(func=cmd_hermes_kanban)
+
+    cron_proof = hermes_sub.add_parser(
+        "cron-proof",
+        help="Print multi-profile Hermes cron execution and delivery proof as JSON (read-only).",
+    )
+    cron_proof.set_defaults(func=cmd_hermes_cron_proof)
 
     retained_context = hermes_sub.add_parser(
         "retained-context",
