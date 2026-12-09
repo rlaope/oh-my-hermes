@@ -1711,8 +1711,16 @@ class DocPins(unittest.TestCase):
         # subagents.roster, delegation.status, and delegation.pause canonical RPC ops).
         # 92: rule 92 (Reverse Remote/Cloud Agent -> Local PC user_device bridge: Rust authority default off,
         # one session_end-gated Command::new, single-use grants, env allowlist, process-group kill-switch).
-        self.assertTrue(6 <= len(rules) <= 92, len(rules))
-        self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
+        # 94: rule 94 (the official ACP registry: one HTTPS GET to cdn.agentclientprotocol.com:443 for its index or an
+        # agent icon, no redirect, 1 MiB / 64 KiB caps, every agent checked, icons rebuilt from an SVG allow-list, a day's
+        # cache in ~/.omher/acp-registry served offline; nothing from it is run, adding goes through rule 11's card).
+        # Rule 93 is taken by an open PR (#3504); this branch skips it, so the cap allows 94 and the doc has no 93 yet.
+        self.assertTrue(6 <= len(rules) <= 94, len(rules))
+        nums = [int(n) for n in rules]
+        # 93 is reserved for the open PR #3504 (the Diff tab's ship row); once it is merged the list is 1..n again and
+        # this exception is dropped
+        reserved = [] if 93 in nums else [93]
+        self.assertEqual(nums, [n for n in range(1, len(nums) + 1 + len(reserved)) if n not in reserved])
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")
@@ -2521,6 +2529,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertEqual(
             sorted(imported),
             [
+                ("http.client", "acp_registry_request"),
                 ("http.client", "cloud_request"),
                 ("http.client", "discord_emoji_request"),
                 ("http.client", "voice_request"),
@@ -2531,6 +2540,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertEqual(
             sorted(conns),
             [
+                ("acp_registry_request", "http.client.HTTPSConnection"),
                 ("cloud_request", "http.client.HTTPConnection"),
                 ("discord_emoji_request", "http.client.HTTPSConnection"),
                 ("voice_request", "http.client.HTTPConnection"),
@@ -9167,3 +9177,111 @@ class UserDeviceBridgeBoundary(unittest.TestCase):
         self.assertIn("if not self.clients:", ud_py)
         self.assertIn('return {"device_id": did, "mode": "off"}', ud_py)
         self.assertIn("4403", ud_py)
+
+
+class AcpRegistryIsRule94(unittest.TestCase):
+    """Rule 94: the official ACP registry is read with one HTTPS GET to one pinned host and two fixed paths, checked,
+    cached in omher's own folder, its icons rebuilt from an SVG allow-list and drawn without inline markup; nothing
+    from it is run, and adding goes through rule 11's confirm card."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def const(self, name: str):
+        node = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == name)
+        return ast.literal_eval(node.args[0]) if isinstance(node, ast.Call) else ast.literal_eval(node)
+
+    def test_the_doc_states_rule_94(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for words in ("94. The official Agent Client Protocol registry", "`cdn.agentclientprotocol.com:443` only",
+                      "`/registry/v1/latest/registry.json` or `/registry/v1/latest/<id>.svg`", "no redirect",
+                      "at most 1 MiB for the index and 64 KiB for an icon", "`~/.omher/acp-registry/`",
+                      "Nothing from the registry is ever installed or run", "refused in remote-only mode (rule 47)"):
+            self.assertIn(words, text, words)
+
+    def test_one_host_two_paths_capped(self) -> None:
+        self.assertEqual(self.const("ACP_REGISTRY_HOST"), "cdn.agentclientprotocol.com")
+        self.assertEqual(self.const("ACP_REGISTRY_PORT"), 443)
+        self.assertEqual(self.const("ACP_REGISTRY_INDEX"), "/registry/v1/latest/registry.json")
+        self.assertEqual(self.const("ACP_REGISTRY_ICON"), r"/registry/v1/latest/([a-z0-9][a-z0-9._-]{0,63})\.svg")
+        self.assertEqual((self.const("ACP_REGISTRY_INDEX_MAX"), self.const("ACP_REGISTRY_ICON_MAX")), (1_048_576, 65_536))
+        self.assertIn("\nACP_REGISTRY_TTL = 24 * 3600\n", self.src)
+        body = ast.unparse(ast.Module(body=self.fns["acp_registry_request"].body[1:], type_ignores=[]))
+        self.assertIn("http.client.HTTPSConnection(ACP_REGISTRY_HOST, ACP_REGISTRY_PORT, timeout=timeout)", body)
+        self.assertIn("if path == ACP_REGISTRY_INDEX:", body)
+        self.assertIn("elif ACP_REGISTRY_ICON.fullmatch(path):", body)
+        self.assertIn("raise BridgeError('registry_refused'", body)
+        self.assertIn("conn.request('GET', path,", body)
+        self.assertIn("if status != 200:", body)
+        self.assertIn("watchdog = threading.Timer(timeout, _voice_cut, (held, expired))", body)
+        for banned in ("Cookie", "Authorization", "set_tunnel", "Location"):
+            self.assertNotIn(banned, body, banned)
+        # the path is checked before any connection is made
+        self.assertLess(body.index("registry_refused"), body.index("HTTPSConnection("))
+        # the request's only callers are the two cached readers, through the Bridge's injectable request
+        callers = sorted(n for n, f in self.fns.items() if n != "acp_registry_request"
+                         and any(isinstance(c, ast.Name) and c.id == "acp_registry_request" for c in ast.walk(f)))
+        self.assertEqual(callers, ["__init__", "read_acp_registry", "read_acp_registry_icon"])
+
+    def test_two_read_only_ops_cached_in_omhers_own_folder(self) -> None:
+        self.assertIn('"acp.registry": self.op_acp_registry, "acp.icon": self.op_acp_icon,', self.src)
+        reg = ast.unparse(self.fns["op_acp_registry"])
+        self.assertIn("read_acp_registry, self.omher_home", reg)
+        self.assertIn("refresh = p.get('refresh') is True", reg)
+        self.assertIn("read_acp_registry_icon, self.omher_home, p.get('agent')", ast.unparse(self.fns["op_acp_icon"]))
+        self.assertIn("Path(omher_home) / 'acp-registry'", ast.unparse(self.fns["_acp_registry_dir"]))
+        store = ast.unparse(self.fns["_acp_registry_store"])
+        self.assertIn("mode=448", store)  # 0o700
+        self.assertIn("_atomic_write_icon_file(d / name, data)", store)
+        # nothing read from the registry reaches a process: no subprocess, no exec in any of its functions
+        for name in ("acp_registry_request", "parse_acp_registry", "_acp_reg_distribution", "sanitize_registry_svg",
+                     "read_acp_registry", "read_acp_registry_icon", "op_acp_registry", "op_acp_icon"):
+            body = ast.unparse(self.fns[name])
+            for banned in ("subprocess", "Popen", "os.system", "exec(", "eval("):
+                self.assertNotIn(banned, body, f"{name}: {banned}")
+
+    def test_icons_rebuilt_from_an_allow_list(self) -> None:
+        tags = self.const("_SVG_TAGS")
+        for banned in ("script", "foreignObject", "image", "use", "style", "a", "animate", "set", "iframe"):
+            self.assertNotIn(banned, tags, banned)
+        attrs = self.const("_SVG_ATTRS")
+        for banned in ("href", "xlink:href", "style", "class", "onload", "onclick", "src"):
+            self.assertNotIn(banned, attrs, banned)
+        self.assertFalse([a for a in attrs if a.startswith("on")])
+        body = ast.unparse(self.fns["sanitize_registry_svg"])
+        self.assertIn("b'<!entity' in raw.lower()", body)
+        self.assertIn("if '<!doctype' in text.lower():", body)
+        self.assertIn("_SVG_LOCAL_URL", body)
+
+    def test_the_page_draws_icons_without_inline_markup_and_keeps_builtin_marks(self) -> None:
+        ui = (UI_SRC / "sessions" / "RegistryBrowser.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("dangerouslySetInnerHTML", ui)
+        self.assertNotIn("innerHTML", ui)
+        self.assertIn("data:image/svg+xml;charset=utf-8,${encodeURIComponent(icon.svg)}", ui)
+        self.assertIn('<HarnessMark id="generic" size={size} />', ui)
+        self.assertIn("row.builtin ? <AgentMark agent={row.builtin} size={16} /> : <RegistryIcon id={a.id} size={16} />", ui)
+        # copy only: the install line goes to the clipboard, never to a host call that starts anything
+        self.assertIn("navigator.clipboard?.writeText(install)", ui)
+        for banned in ("startTerminal", "customConfirm", "invoke("):
+            self.assertNotIn(banned, ui, banned)
+        page = (UI_SRC / "settings" / "agents" / "AgentsPage.tsx").read_text(encoding="utf-8")
+        self.assertIn("const f = formOf(r);", page)
+        self.assertIn("setForm(f);", page)
+        # both ops stay on this computer (rule 47)
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        self.assertIn('"acp.registry": { send: "never", key: HERE,', ops)
+        self.assertIn('"acp.icon": { send: "never", key: HERE,', ops)
+
+    def test_the_shell_only_looks_programs_up(self) -> None:
+        custom = (SHELL / "custom_agents.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        found = custom.split("pub fn found<", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("programs.iter().take(FOUND_MAX).map(|p| bare_ok(p) && dirs.iter().any(", found)
+        for banned in ("Command", "save(", "write", "spawn"):
+            self.assertNotIn(banned, found, banned)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        cmd = lib.split("async fn custom_agents_found(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("custom_agents::found_here(&programs)", cmd)
+        self.assertNotIn("confirm", cmd)

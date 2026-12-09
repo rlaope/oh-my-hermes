@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
+  step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
+  and whether omher already offers it, the person added it, or its program is installed; search matches name and
+  description. omher never installs or runs anything from the registry: a missing agent shows its install line to
+  copy, and an installed one fills the Add agent form, so it is added through the same confirm card with its exact
+  command. The bridge reads only `cdn.agentclientprotocol.com` (no redirect, 1 MiB / 64 KiB caps), checks every
+  agent, rebuilds icons from an SVG allow-list, and keeps a day's cache in `~/.omher/acp-registry/` that is served
+  offline. Built-in agents keep their own marks unchanged; only registry-only agents draw the registry icon, with
+  the generic mark as fallback. BOUNDARY rule 94.
+
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures
