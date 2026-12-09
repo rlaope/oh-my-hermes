@@ -3675,7 +3675,12 @@ class App(ModesMixin, AgentViewMixin):
         self._provider_ops_inflight.clear()
         self.model_deferred = None
         self.model_asked = ""
-        self.model_confirm_id = ""
+        if self.model_confirm_id:
+            confirm_id, self.model_confirm_id = self.model_confirm_id, ""
+            self.local_questions.pop(confirm_id, None)
+            self.waiting_requests = deque(request for request in self.waiting_requests if request.id != confirm_id)
+            if self.slot is not None and self.slot.request_id == confirm_id:
+                self._close_slot()
         self._model_switch_seq += 1
         self.colon = None
         self.colon_menu_index = 0
@@ -4694,6 +4699,10 @@ class App(ModesMixin, AgentViewMixin):
             )
         self._pause_calls_lost()  # a pause is said even when its interrupts will never be answered
         self._provider_ops_inflight.clear()
+        self.model_asked = ""
+        self.effort_asked = ""
+        self._model_switch_seq += 1
+        self._effort_switch_seq += 1
         if self.model_picker is not None and self.model_picker.busy_provider:
             self.model_picker.busy_provider = ""
             self.model_picker.busy_message = ""
@@ -5059,6 +5068,7 @@ class App(ModesMixin, AgentViewMixin):
         self.waiting_requests.clear()
         self.local_questions.clear()  # a model confirmation is about a switch the old gateway never made
         self.yolo_confirm_id = None
+        self.model_confirm_id = ""
         slot = self.slot
         if slot is not None:
             self._close_slot()
@@ -5982,7 +5992,7 @@ class App(ModesMixin, AgentViewMixin):
             return  # in the first moment of a question every key is ignored: nothing typed, cleared or sent
         if (isinstance(event, Key) and event.name == CHAR and event.alt and not event.ctrl
                 and event.char.lower() == "p" and not self.composer.pending and not self.composer.visual
-                and self.pager is None and self._front_picker() is None
+                and self.pager is None and self._front_picker() is None and self.colon is None
                 and self.list_selected is None and self.tree_selected is None
                 and (self.slot is None or (self.slot.method == "clarify" and not self.slot.picking))):
             self._sync_proofread()
@@ -6088,7 +6098,11 @@ class App(ModesMixin, AgentViewMixin):
         if event in (SEND_NOW_KEY, STEER_FALLBACK_KEY) and not self.composer.text and self._steer_keys_live() and (
             self._queue_head_sends_now()
         ) and self.viewing is None:  # main's queued head never goes from a subagent's session
-            if self.queued and self.queued[0].command is None and (reason := self._pending_setting_block()):
+            if (
+                self.queued
+                and (self.queued[0].command is None or self.queued[0].command.for_plan_mode)
+                and (reason := self._pending_setting_block())
+            ):
                 self.transcript.add_notice(reason, NOTICE_WARN)
                 return True
             self.composer._clear_visual()
@@ -6609,12 +6623,16 @@ class App(ModesMixin, AgentViewMixin):
             self.composer._drop_pending()
             self.escape_armed = None
             if not self.composer.text and self._steer_keys_live() and self._queue_head_steers() and self.viewing is None:
-                if self.queued and self.queued[0].command is None and (reason := self._pending_setting_block()):
+                if (
+                    self.queued
+                    and (self.queued[0].command is None or self.queued[0].command.for_plan_mode)
+                    and (reason := self._pending_setting_block())
+                ):
                     self.transcript.add_notice(reason, NOTICE_WARN)
                 else:
                     self._send_queued_now()
             elif (
-                self.slot is None and self.tell_draft is None and self.composer.text.strip()
+                self.slot is None and self.tell_draft is None and self.viewing is None and self.composer.text.strip()
                 and parse_slash(self.composer.text) is None and not self.composer.text.startswith(SHELL_PREFIX)
                 and (reason := self._pending_setting_block())
             ):
@@ -6979,6 +6997,9 @@ class App(ModesMixin, AgentViewMixin):
         if self.composer.pending:
             self.composer._drop_pending()  # it works over an armed Vim leader or a half-typed command, which it drops
         if event.char == "o":
+            if self.colon is not None:
+                self.colon = None
+                self.colon_menu_index = 0
             if (dock := self._chart_dock()) is not None:
                 self._show_pager(ChartPager(dock[0]))
             elif self.slot is None:
@@ -7344,12 +7365,18 @@ class App(ModesMixin, AgentViewMixin):
     ) -> None:
         """A `config.set model` answer: switched (for this session, or as Hermes' default too), switched at the next
         turn, or not until the person confirms."""
-        if (
-            sid != self.sid
-            or (gen is not None and gen != self._session_generation)
-            or (seq is not None and seq != self._model_switch_seq)
-        ):
-            return  # the person left that session, or a newer switch superseded this one
+        if sid != self.sid or (gen is not None and gen != self._session_generation):
+            return  # the person left that session
+        if seq is not None and seq != self._model_switch_seq:
+            # A newer switch superseded this one in the same session: leave current model/queue state alone,
+            # but still record a completed switch route in recent models so rapid back-to-back switches keep it.
+            if not result.get("confirm_required") and not result.get("deferred"):
+                model = as_text(result.get("value")).strip()
+                if model:
+                    self._remember_model(
+                        model, as_text(result.get("provider")).strip(), value, since, update_current=False,
+                    )
+            return
         self.model_asked = ""
         if result.get("confirm_required"):
             if confirmed:  # a turn or another switch landed between the ask and the yes
@@ -7363,6 +7390,7 @@ class App(ModesMixin, AgentViewMixin):
                 self._confirm_model(
                     result, "", model, current, lambda: self._switch_model(value, confirmed=True),
                     lambda: self.transcript.add_notice(MODEL_KEPT_NOTICE.format(current=current)),
+                    manage_queue=True,
                 )
             return
         if sid != self.sid:
@@ -7392,7 +7420,9 @@ class App(ModesMixin, AgentViewMixin):
         if not self._pending_setting_block():
             self._drain_unless_busy()
 
-    def _remember_model(self, model: str, provider: str, value: str, since: int = -1) -> None:
+    def _remember_model(
+        self, model: str, provider: str, value: str, since: int = -1, *, update_current: bool = True,
+    ) -> None:
         """A switch Hermes made to `model`, the model its answer named (an alias sent resolves to it), goes to the front
         of the OMH home's recent list (`model_picker.record_recent`), which bare /model shows first.
 
@@ -7406,7 +7436,7 @@ class App(ModesMixin, AgentViewMixin):
             heard = self.info_routes[max(since - self.info_routes_dropped, 0):]
             provider = next((said for named, said in reversed(heard) if named == model), "")
         provider = provider or (contract.model_switch_parts(value) or ("", ""))[1]
-        if provider:
+        if provider and update_current:
             self.model_provider = provider
         if home is not None and provider:
             record_recent(home, model, provider)
@@ -7414,6 +7444,7 @@ class App(ModesMixin, AgentViewMixin):
     def _confirm_model(
         self, result: Mapping[str, Any], intro: str, model: str, current: str,
         switch: Callable[[], None], keep: Callable[[], None],
+        *, manage_queue: bool = False,
     ) -> None:
         """Ask in the slot whether to switch to the guarded `model` Hermes named, in Hermes' words; keep is first."""
         message = as_text(result.get("confirm_message")).strip() or "Hermes guards this model."
@@ -7429,16 +7460,16 @@ class App(ModesMixin, AgentViewMixin):
             if (
                 self.sid != expected_sid
                 or self._session_generation != expected_gen
-                or self._model_switch_seq != expected_seq
+                or (manage_queue and self._model_switch_seq != expected_seq)
             ):
                 return
             if choice == switch_choice:
                 switch()
-                if not self._pending_setting_block():
+                if manage_queue and not self._pending_setting_block():
                     self._drain_unless_busy()
             else:
                 keep()
-                if self.queued and self.queue_command_calls is None:
+                if manage_queue and self.queued and self.queue_command_calls is None:
                     self.queue_held = True
                     self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
 
@@ -8501,6 +8532,7 @@ class App(ModesMixin, AgentViewMixin):
         if (
             not isinstance(event, Key) or event.name != ENTER or event.alt or event.shift
             or self.slot is not None or self.tell_draft is not None or self.colon is not None
+            or self.viewing is not None or self.composer.pending
             or not self._composer_open() or self._menu_rows()
         ):
             return False
@@ -10535,7 +10567,7 @@ class App(ModesMixin, AgentViewMixin):
             self.queued.clear()
             returned = 0
             for line in back:
-                if line.command is not None and line.command.from_colon:
+                if line.from_colon or (line.command is not None and line.command.from_colon):
                     continue
                 self._give_back(line.typed or line.text, line.images)
                 returned += 1

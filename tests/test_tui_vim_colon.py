@@ -1129,6 +1129,173 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         self.assertIsNone(app2.exit_code)
         self.assertEqual(client2.named("prompt.submit"), [{"session_id": SID, "text": "/quit", "queued": True}])
 
+    def test_superseded_model_switch_records_recent_without_overwriting_active_route(self) -> None:
+        app, client, _clock = self._make_armed_app()
+        app.model = "claude-sonnet-4"
+        app.model_provider = "anthropic"
+        app._switch_model("claude-opus-5-5@openrouter")
+        first = len(client.calls)
+        app._switch_model("claude-haiku-4@anthropic")
+        second = len(client.calls)
+        with mock.patch.object(app_module, "record_recent") as rec:
+            with mock.patch.object(app, "_omh_home", return_value=mock.sentinel.home):
+                app._on_response(
+                    Response(first, {"key": "model", "value": "claude-opus-5-5", "provider": "openrouter", "scope": "session"}, None)
+                )
+                # Superseded response recorded in recents, but active model/provider stay untouched.
+                self.assertEqual(rec.call_args_list, [mock.call(mock.sentinel.home, "claude-opus-5-5", "openrouter")])
+                self.assertEqual(app.model, "claude-sonnet-4")
+                self.assertEqual(app.model_provider, "anthropic")
+                self.assertEqual(app.model_asked, "claude-haiku-4@anthropic")
+                app._on_response(
+                    Response(second, {"key": "model", "value": "claude-haiku-4", "provider": "anthropic", "scope": "session"}, None)
+                )
+                self.assertEqual(app.model, "claude-haiku-4")
+                self.assertEqual(app.model_provider, "anthropic")
+                self.assertEqual(app.model_asked, "")
+
+    def test_enter_session_does_not_return_colon_origin_queued_prompt_to_composer(self) -> None:
+        app, _client, _clock = self._make_armed_app(busy=True)
+        app.queued.append(app_module.QueuedLine("expanded colon prompt", from_colon=True))
+        app._enter_session({"session_id": "next-sid", "stored_id": "next-stored"})
+        self.assertEqual(app.composer.text, "")
+        self.assertEqual(len(app.queued), 0)
+
+    def test_model_confirm_and_pending_setting_state_cleaned_on_session_and_gateway_reset(self) -> None:
+        # 1. _adopt_session closes matching model_confirm_id slot and pops local_questions/waiting_requests
+        app, _client, _clock = self._make_armed_app()
+        app._confirm_model(
+            {"confirm_message": "Guarded model"}, "", "opus-5-5", "sonnet-4",
+            lambda: None, lambda: None, manage_queue=True,
+        )
+        confirm_id = app.model_confirm_id
+        self.assertTrue(confirm_id)
+        self.assertIsNotNone(app.slot)
+        self.assertEqual(app.slot.request_id, confirm_id)
+        self.assertIn(confirm_id, app.local_questions)
+        app._adopt_session({"session_id": "next-sid"})
+        self.assertEqual(app.model_confirm_id, "")
+        self.assertNotIn(confirm_id, app.local_questions)
+        self.assertIsNone(app.slot)
+
+        # 2. _close_questions_unanswered clears model_confirm_id
+        app2, _client2, _clock2 = self._make_armed_app()
+        app2._confirm_model(
+            {"confirm_message": "Guarded model"}, "", "opus-5-5", "sonnet-4",
+            lambda: None, lambda: None, manage_queue=True,
+        )
+        self.assertTrue(app2.model_confirm_id)
+        app2._close_questions_unanswered()
+        self.assertEqual(app2.model_confirm_id, "")
+
+        # 3. _settle_lost_calls clears in-flight model_asked and effort_asked
+        app3, _client3, _clock3 = self._make_armed_app()
+        app3._switch_model("opus-5-5")
+        app3._set_effort("high")
+        self.assertEqual(app3.model_asked, "opus-5-5")
+        self.assertEqual(app3.effort_asked, "high")
+        app3._settle_lost_calls()
+        self.assertEqual(app3.model_asked, "")
+        self.assertEqual(app3.effort_asked, "")
+        self.assertEqual(app3._pending_setting_block(), "")
+
+    def test_colon_mode_blocks_alt_p_and_closes_on_ctrl_o_pager(self) -> None:
+        app, _client, _clock = self._make_armed_app()
+        _enter_normal(app, "draft text")
+        app._on_input(Key(CHAR, ":"))
+        self.assertIsNotNone(app.colon)
+
+        # Alt+P must not trigger proofread while colon mode is open
+        with mock.patch.object(app, "_start_proofread") as start_pr, mock.patch.object(app, "_open_proofread_issue") as open_pr:
+            app._on_input(Key(CHAR, "p", alt=True))
+        start_pr.assert_not_called()
+        open_pr.assert_not_called()
+        self.assertIsNotNone(app.colon)
+
+        # Ctrl+O opens details view and closes colon so it does not linger underneath
+        app.transcript.add_user("hello")
+        app._on_input(Key(CHAR, "o", ctrl=True))
+        self.assertIsNone(app.colon)
+        self.assertIsNotNone(app.pager)
+
+    def test_default_model_drift_confirmation_does_not_hold_or_drain_user_queue(self) -> None:
+        # Keep on default-model drift must NOT set queue_held or emit QUEUE_HELD_SETTING_NOTICE
+        app, _client, _clock = self._make_armed_app()
+        app.queued.append(app_module.QueuedLine("queued prompt"))
+        app._on_default_switched(
+            SID,
+            ("opus-5-5", "anthropic"),
+            {"model": "opus-5-5", "route": " (anthropic)", "current": "sonnet-4"},
+            "opus-5-5@anthropic",
+            confirmed=False,
+            result={"confirm_required": True, "confirm_message": "Guarded default"},
+        )
+        self.assertIsNotNone(app.slot)
+        app.slot.armed_at = -1.0
+        app._on_input(Key(ENTER))  # Keep is choice 0
+        self.assertFalse(app.queue_held)
+        self.assertNotIn(app_module.QUEUE_HELD_SETTING_NOTICE, transcript_notices(app))
+
+        # Switch on default-model drift must NOT prematurely drain app.queued while confirmed switch is in flight
+        app2, client2, _clock2 = self._make_armed_app()
+        app2.queued.append(app_module.QueuedLine("queued prompt"))
+        app2._on_default_switched(
+            SID,
+            ("opus-5-5", "anthropic"),
+            {"model": "opus-5-5", "route": " (anthropic)", "current": "sonnet-4"},
+            "opus-5-5@anthropic",
+            confirmed=False,
+            result={"confirm_required": True, "confirm_message": "Guarded default"},
+        )
+        app2.slot.armed_at = -1.0
+        app2._on_input(Key(DOWN))
+        app2._on_input(Key(ENTER))  # Switch is choice 1
+        self.assertEqual(client2.named("prompt.submit"), [])
+        self.assertEqual(len(app2.queued), 1)
+
+    def test_pending_setting_blocks_plan_mode_queue_cutin_and_respects_vim_prefix_and_subagent_view(self) -> None:
+        # 1. Queued prompt (plain or plan-mode) cannot cut in via Ctrl+Enter or Space Enter while setting switch is pending
+        app, client, _clock = self._make_armed_app(busy=True)
+        app.queued.append(app_module.QueuedLine("do thing"))
+        app.model_asked = "opus-5-5"
+        app._on_input(Key(ENTER, ctrl=True))
+        self.assertEqual(len(app.queued), 1)
+        self.assertEqual(client.named("session.steer"), [])
+        self.assertIn("Waiting for model switch to opus-5-5 to finish before sending.", transcript_notices(app))
+
+        app.transcript.blocks.clear()
+        _enter_normal(app)
+        app._on_input(Key(CHAR, " "))
+        app._on_input(Key(ENTER))
+        self.assertEqual(len(app.queued), 1)
+        self.assertEqual(client.named("session.steer"), [])
+        self.assertIn("Waiting for model switch to opus-5-5 to finish before sending.", transcript_notices(app))
+
+        # A plan-mode queued prompt also never cuts in via Ctrl+Enter or Space Enter
+        app.queued.clear()
+        plan_cmd = SlashInvocation("plan", "plan task", None, for_plan_mode=True)
+        app.queued.append(app_module.QueuedLine("plan task", command=plan_cmd))
+        app._on_input(Key(ENTER, ctrl=True))
+        self.assertEqual(len(app.queued), 1)
+        self.assertEqual(client.named("session.steer"), [])
+
+        # 2. Pending Vim `g` prefix + Enter is consumed by Vim grammar, not blocked with a pending-setting notice
+        app2, _client2, _clock2 = self._make_armed_app()
+        _enter_normal(app2, "draft line")
+        app2.model_asked = "opus-5-5"
+        app2._on_input(Key(CHAR, "g"))
+        self.assertEqual(app2.composer._prefix, "g")
+        app2._on_input(Key(ENTER))
+        self.assertEqual(app2.composer._prefix, "")
+        self.assertFalse(any("Waiting for model switch" in n for n in transcript_notices(app2)))
+
+        # 3. _block_pending_submit returns False while viewing a subagent
+        app3, _client3, _clock3 = self._make_armed_app()
+        type_text(app3, "subagent draft")
+        app3.model_asked = "opus-5-5"
+        app3.viewing = mock.MagicMock()
+        self.assertFalse(app3._block_pending_submit(Key(ENTER)))
+
 
 if __name__ == "__main__":
     unittest.main()
