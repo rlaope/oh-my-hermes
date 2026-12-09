@@ -3035,6 +3035,11 @@ export interface Actions {
   loadCloud(opts?: { refresh?: boolean; accountId?: string; quiet?: boolean }): Promise<CloudMachinesResult | null>;
   cloudStart(agentId: string, accountId?: string): Promise<OpMap["cloud.start"]["result"]>;
   cloudConnect(agentId: string, accountId?: string): Promise<OpMap["cloud.connect"]["result"]>;
+  /** The official ACP registry (BOUNDARY rule 94), read by this computer's bridge: its day-old cache or one pinned
+   *  HTTPS read. Refused in remote-only mode. */
+  acpRegistry(refresh?: boolean): Promise<OpMap["acp.registry"]["result"]>;
+  /** One registry agent's sanitized icon (rule 94); `svg` "" when there is none. */
+  acpIcon(id: string): Promise<OpMap["acp.icon"]["result"]>;
   /** Computer use (BOUNDARY rule 52): "This computer" through Hermes' own read-only status command, and each bot's
    *  switch from its gateway; a press runs one of Hermes' fixed computer-use commands. Only a bot name and on/off go out. */
   computerStatus(): Promise<ComputerStatus>;
@@ -4629,6 +4634,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       bridge.request("cloud.start", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
     cloudConnect: (agentId, accountId) =>
       bridge.request("cloud.connect", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
+    acpRegistry: (refresh) => bridge.request("acp.registry", refresh ? { refresh: true } : {}),
+    acpIcon: (id) => bridge.request("acp.icon", { agent: id }),
     computerStatus: () => bridge.request("computer.status", {}),
     computerBot: (bot) => bridge.request("computer.bot", { bot }),
     computerToggle: (bot, on) => bridge.request("computer.toggle", { bot, on }),

@@ -488,6 +488,45 @@ export interface CloudAccount {
   machines: CloudMachine[];
 }
 
+/** One way an official ACP registry agent is distributed, as the bridge checked it (BOUNDARY rule 94). */
+export interface AcpRegistryDistribution {
+  npx?: { package: string; args: string[] };
+  uvx?: { package: string; args: string[] };
+  /** per platform (`darwin-aarch64`, `linux-x86_64`, `windows-x86_64`…): the program's file name, its arguments and
+   *  the archive's https link ("" when it had none) */
+  binary?: Record<string, { program: string; args: string[]; archive: string }>;
+}
+
+/** One agent of the official ACP registry, checked and projected to display fields by the bridge (rule 94). */
+export interface AcpRegistryAgent {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  license: string;
+  website: string;
+  repository: string;
+  distribution: AcpRegistryDistribution;
+}
+
+/** The registry as the bridge read it: from its day-old cache or the network; `stale` when the network failed and
+ *  an older copy is shown (`error` names why). */
+export interface AcpRegistryResult {
+  agents: AcpRegistryAgent[];
+  fetched_at: number;
+  source: "network" | "cache";
+  stale: boolean;
+  error: string;
+}
+
+/** One registry agent's icon, rebuilt from an SVG allow-list; `svg` "" when there is none. `mono`: single-colour,
+ *  drawn in the text colour. */
+export interface AcpRegistryIcon {
+  id: string;
+  svg: string;
+  mono: boolean;
+}
+
 export interface CloudMachinesResult {
   supported: boolean;
   line: string;
@@ -1274,6 +1313,11 @@ export interface OpMap {
   "cloud.refresh": { params: { account_id?: string }; result: CloudMachinesResult };
   "cloud.start": { params: { agent_id: string; account_id?: string }; result: CloudStartResult };
   "cloud.connect": { params: { agent_id: string; account_id?: string }; result: CloudConnectResult };
+  /** The official ACP registry (BOUNDARY rule 94): one pinned HTTPS read, cached a day, served offline. Nothing in it
+   *  is ever run. */
+  "acp.registry": { params: { refresh?: boolean }; result: AcpRegistryResult };
+  /** One registry agent's icon from the same pinned host, sanitized and cached. */
+  "acp.icon": { params: { agent: string }; result: AcpRegistryIcon };
   /** A bot's backup models (BOUNDARY rule 71), read from its config.yaml: provider and model of each, nothing else. */
   "fallback.get": { params: { bot: string }; result: BackupChain };
   /** `hermes -p <bot> config set fallback_providers <list>` with the whole new list (empty clears it), then read back.

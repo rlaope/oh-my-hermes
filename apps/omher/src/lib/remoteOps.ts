@@ -138,6 +138,9 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "cloud.refresh": { send: "never", key: HERE, why: "refreshes this computer's local Hermes Cloud listing via loopback gateway" },
   "cloud.start": { send: "never", key: HERE, why: "wakes a Cloud machine through this computer's local Hermes gateway" },
   "cloud.connect": { send: "never", key: HERE, why: "connects a Cloud machine through this computer's local Hermes gateway" },
+  // rule 94: the ACP registry is read by this computer's bridge and offered for this computer's agents
+  "acp.registry": { send: "never", key: HERE, why: "the agents it lists are added on this computer" },
+  "acp.icon": { send: "never", key: HERE, why: "an icon for this computer's registry browser" },
   // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },

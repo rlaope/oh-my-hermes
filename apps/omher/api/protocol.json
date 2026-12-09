@@ -1338,6 +1338,24 @@
       },
       "result": "Record<string, never>"
     },
+    "acp.icon": {
+      "params": {
+        "agent": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "AcpRegistryIcon"
+    },
+    "acp.registry": {
+      "params": {
+        "refresh": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "AcpRegistryResult"
+    },
     "approval.respond": {
       "params": {
         "bot": {

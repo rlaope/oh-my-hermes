@@ -163,6 +163,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
   agents: [
     { title: "ag.offered", alias: "ag.offeredAlias" },
     { title: "ag.yours", alias: "ag.yoursAlias" },
+    { title: "ag.reg.title", alias: "ag.reg.titleAlias" },
   ],
   providers: [],
   computer: [
