@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from unittest.mock import patch
 from pathlib import Path
 import subprocess
@@ -580,6 +581,13 @@ class CompatibilityWorkflowContractTests(unittest.TestCase):
         self.assertIn("--runtime-only", self.text)
         for old in (".venv/bin/python", "pip install -e ."):
             self.assertNotIn(old, self.text)
+
+    def test_stable_host_targets_hermes_v1_0_0_or_newer(self) -> None:
+        m = re.search(r"(?m)^\s*HERMES_STABLE_TAG:\s*v(\d+)\.(\d+)\.(\d+)\s*$", self.text)
+        self.assertIsNotNone(m, "HERMES_STABLE_TAG must pin a semver tag")
+        assert m is not None
+        ver = tuple(int(part) for part in m.groups())
+        self.assertGreaterEqual(ver, (1, 0, 0), f"expected Hermes >= v1.0.0, got v{'.'.join(m.groups())}")
 
 
 if __name__ == "__main__":

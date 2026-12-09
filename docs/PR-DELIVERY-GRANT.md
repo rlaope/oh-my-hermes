@@ -159,16 +159,39 @@ Why a bare branch name counts as "not named": `remote.<name>.push` can remap
 hook cannot see which branch is checked out, so a push must say
 `HEAD:refs/heads/<prefix><topic>`.
 
-What Hermes itself flags (measured against the installed Hermes'
-`tools/approval_detection.py`): a force push. It flags no plain `git push`,
-including one to the default branch, and no `gh` verb, including `gh pr
-merge`. Outside OMH's gate, nothing else stops those in an unattended run.
+What pre-`v1.0.0` Hermes itself flagged (measured against pre-`1.0`
+`tools/approval_detection.py`): only a force push. It flagged no plain
+`git push`, including one to the default branch, and no `gh` verb, including
+`gh pr merge`. Starting with Hermes Agent `v1.0.0`, Hermes moved detection to
+`approval/detection/` and added a built-in unattended remote-VCS guard
+(`approval/detection/remote_vcs.py`); see the layering section below.
 
 A raise inside OMH's hook fails closed: Hermes turns a `pre_tool_call`
 exception into a block (`hermes_cli/plugins_dispatch.py`). A runtime-binding
 fault before the gate runs (an unreadable profile config) returns an allow
 for every gate, this one included; that window is the pre-existing one
 `tool_hooks.py` states.
+
+## Layering with Hermes Agent v1.0.0 unattended guards
+
+Hermes Agent `v1.0.0` ships a built-in remote-VCS guard
+(`approval/detection/remote_vcs.py`) for unattended `deny`-mode turns (cron,
+unattended platforms, Kanban/delegation wake turns, and Kanban workers) that
+blocks `gh pr merge`, `gh release create/delete/edit`, `gh api` writes and
+GraphQL mutations, and `git push` to `main`/`master` or with
+`--all`/`--mirror`/`--branches`, while leaving feature-branch pushes open.
+
+OMH's PR delivery gate layers cleanly above that host floor without conflict:
+
+| Layer | Owner | What it enforces in unattended runs |
+| --- | --- | --- |
+| **Layer 1 (host floor)** | Hermes Agent `v1.0.0` (`approval/detection/remote_vcs.py`) | Blocks merges, releases, GitHub API writes/mutations, and default-branch / `--all` / `--mirror` / `--branches` pushes. |
+| **Layer 2 (profile delivery policy)** | OMH (`pr_delivery_gate.py`) | Also blocks every Hermes Layer 1 class unconditionally (protecting both pre-`v1.0.0` and `v1.0.0+` hosts), and additionally requires an explicit per-profile grant before pushing any branch, constrains pushes to `origin` `HEAD:refs/heads/<prefix>...`, limits PR creation/comments to own recorded PRs, and logs masked refusal receipts (`blocked-<digest>.jsonl`). |
+
+Because both layers agree on every never-allowed action, upgrading a host to
+Hermes `v1.0.0` does not widen a granted profile or break an existing grant's
+allowed workflow (`git push origin HEAD:refs/heads/<prefix><topic>`,
+`gh pr create --head <prefix><topic>`, and `gh pr comment <own PR URL>`).
 
 ## What this gate is, and is not
 

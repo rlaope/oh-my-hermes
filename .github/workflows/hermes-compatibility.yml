@@ -25,9 +25,9 @@ concurrency:
 
 env:
   HERMES_REPOSITORY: https://github.com/NousResearch/hermes-agent.git
-  HERMES_STABLE_TAG: v0.22.5
+  HERMES_STABLE_TAG: v1.0.0
   HERMES_MAIN_REF: main
-  OMH_STABLE_TAG: v4.0.2
+  OMH_STABLE_TAG: v5.0.4
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
