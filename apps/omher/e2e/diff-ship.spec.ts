@@ -1,0 +1,123 @@
+// The Diff tab's ship row (BOUNDARY rule 93): Commit, Push and Open PR, each only on its own press, against the mock
+// bridge. Each step's result line is what the bridge said; a failure shows git's own words; a protected branch offers
+// no Push.
+import { expect, test, type Page } from "@playwright/test";
+
+const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<any>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "s1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "s1", op, ...params }));
+  });
+  ws.close();
+  return reply.result;
+}
+
+const WRITES = ["panel.commit", "panel.push", "panel.open_pr"];
+const writes = async () => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => WRITES.includes(c.op));
+
+async function openDiff(page: Page, path: string) {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("places").click();
+  await page.getByTestId("panel-tab-diff").click();
+  await expect(page.getByTestId("panel-diff-patch")).toBeVisible();
+  await page.getByTestId("panel-diff-pick").selectOption(path);
+}
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+});
+
+test("commit, push and open a PR, each on its own press, with the result line of each", async ({ page }) => {
+  await openDiff(page, "/w/gateway-keepalive");
+  const ship = page.getByTestId("diff-ship");
+  await expect(page.getByTestId("diff-ship-branch")).toHaveText("fix/keepalive");
+  await expect(page.getByTestId("diff-ship-files")).toHaveText("3 of 3 files");
+  // only Commit makes sense before anything is committed; nothing was written by opening the tab
+  await expect(page.getByTestId("diff-ship-commit")).toBeEnabled();
+  await expect(page.getByTestId("diff-ship-push")).toBeDisabled();
+  await expect(page.getByTestId("diff-ship-pr")).toBeDisabled();
+  expect(await writes()).toEqual([]);
+
+  const msg = 'Lower idle_timeout to 55 — "재시도" fix\n\nUpstream closes at 60s.';
+  await page.getByTestId("diff-ship-message").fill(msg);
+  await page.getByTestId("diff-ship-commit").click();
+  await expect(page.getByTestId("diff-ship-result")).toContainText("Committed c0ffee1 Lower idle_timeout to 55");
+  let w = await writes();
+  expect(w.map((c) => c.op)).toEqual(["panel.commit"]);
+  expect(w[0].params).toMatchObject({ bot: "kami", path: "/w/gateway-keepalive", message: msg });
+  expect(w[0].params.files).toBeUndefined(); // all files: the bridge runs `git add -A -- .`
+
+  await expect(page.getByTestId("diff-ship-push")).toBeEnabled();
+  await expect(page.getByTestId("diff-ship-ab")).toHaveText("not pushed");
+  await page.getByTestId("diff-ship-push").click();
+  await expect(page.getByTestId("diff-ship-result")).toContainText("Pushed fix/keepalive to origin");
+  await expect(page.getByTestId("diff-ship-pr")).toBeEnabled();
+  await expect(page.getByTestId("diff-ship-push")).toBeDisabled();
+
+  await page.getByTestId("diff-ship-pr").click();
+  await expect(page.getByTestId("diff-ship-url")).toHaveText("https://github.com/acme/gateway/pull/42");
+  w = await writes();
+  expect(w.map((c) => c.op)).toEqual(["panel.commit", "panel.push", "panel.open_pr"]);
+  expect(w[2].params).toMatchObject({ title: 'Lower idle_timeout to 55 — "재시도" fix', body: "Upstream closes at 60s." });
+  await expect(ship).toBeVisible();
+});
+
+test("unticked files go as a list; git's own error text is shown verbatim", async ({ page }) => {
+  await openDiff(page, "/w/gateway-keepalive");
+  await page.getByTestId("diff-ship-files").click();
+  await page.getByTestId("diff-ship-list").getByText("notes/재시도.md").click();
+  await expect(page.getByTestId("diff-ship-files")).toHaveText("2 of 3 files");
+  await mock("mock.shipFail", { step: "commit" });
+  await page.getByTestId("diff-ship-message").fill("x");
+  await page.getByTestId("diff-ship-commit").click();
+  await expect(page.getByTestId("diff-ship-result")).toHaveText("lint failed: gateway/upstream.py:41 line too long");
+  await expect(page.getByTestId("diff-ship-result")).toHaveClass(/sh-bad/);
+  const w = await writes();
+  expect(w[0].params.files).toEqual(["gateway/upstream.py", "tests/test_upstream.py"]);
+});
+
+test("a main branch offers no Push and says why", async ({ page }) => {
+  await openDiff(page, "/w/gateway");
+  await expect(page.getByTestId("diff-ship-branch")).toHaveText("main");
+  await expect(page.getByTestId("diff-ship-push")).toBeDisabled();
+  await expect(page.getByTestId("diff-ship-block")).toHaveText("omher never pushes main. Start a feature branch first.");
+  expect(await writes()).toEqual([]);
+});
+
+test("an SSH peer bot gets no ship row in the Diff tab", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  const card = page.getByTestId("peer-card");
+  await expect(card).toBeVisible();
+  await card.getByTestId("peer-host").fill("demo@host.example");
+  await card.getByTestId("peer-label").fill("Mac mini");
+  await card.getByTestId("peer-check").click();
+  await expect(card.getByTestId("peer-found")).toBeVisible();
+  await card.getByTestId("peer-connect").click();
+  await expect(page.getByTestId("bot-mac-mini:mini")).toBeVisible();
+  await page.getByTestId("bot-mac-mini:mini").click();
+  await page.getByRole("button", { name: /^Panel/ }).click();
+  await page.getByTestId("panel-tab-diff").click();
+  await expect(page.getByTestId("panel-diff-patch")).toBeVisible();
+  await expect(page.getByTestId("diff-ship")).toHaveCount(0);
+  const shipCalls = ((await mock("mock.calls")).calls as { op: string }[]).filter((c) =>
+    ["panel.ship_state", "panel.commit", "panel.push", "panel.open_pr"].includes(c.op),
+  );
+  expect(shipCalls).toEqual([]);
+  await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
+});

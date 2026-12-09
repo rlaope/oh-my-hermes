@@ -45,6 +45,10 @@ import type {
   UsageProvider,
   UsageResult,
   WorktreeDiff,
+  ShipCommit,
+  ShipPr,
+  ShipPush,
+  ShipState,
   MediaFile,
   SubagentState,
   AskSubagent,
@@ -3123,6 +3127,11 @@ export interface Actions {
   panelTerminal(bot: string): Promise<{ runs: TerminalRun[] }>;
   panelWorktrees(bot: string): Promise<{ worktrees: Worktree[] }>;
   panelDiff(bot: string, path: string): Promise<WorktreeDiff>;
+  /** The Diff tab's ship row (rule 93): each write runs on its own press, in one of the bot's own worktrees. */
+  shipState(bot: string, path: string): Promise<ShipState>;
+  shipCommit(bot: string, path: string, message: string, files?: string[]): Promise<ShipCommit>;
+  shipPush(bot: string, path: string): Promise<ShipPush>;
+  shipPr(bot: string, path: string, title: string, body?: string): Promise<ShipPr>;
   /** A file the bot sent (`MEDIA:` line); never cached in the store. */
   readMedia(bot: string, path: string, info?: boolean): Promise<MediaFile>;
   /** Runs tab reads (read-only: nothing here retries or cancels a run). */
@@ -4814,6 +4823,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     panelTerminal: (bot) => bridge.request("panel.terminal", { bot }),
     panelWorktrees: (bot) => bridge.request("panel.worktrees", { bot }),
     panelDiff: (bot, path) => bridge.request("panel.diff", { bot, path }),
+    shipState: (bot, path) => bridge.request("panel.ship_state", { bot, path }),
+    shipCommit: (bot, path, message, files) => bridge.request("panel.commit", files ? { bot, path, message, files } : { bot, path, message }),
+    shipPush: (bot, path) => bridge.request("panel.push", { bot, path }),
+    shipPr: (bot, path, title, body) => bridge.request("panel.open_pr", { bot, path, title, body: body ?? "" }),
     // a thread's bubbles name their chat key (`fold:<bot>:<thread>`): the file is the bot's, asked as the bot
     readMedia: (key, path, info) => {
       const bot = chatTarget(key, botNames(state)).bot;

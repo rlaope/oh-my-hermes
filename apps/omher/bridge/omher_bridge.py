@@ -1089,6 +1089,297 @@ def _term_folder(v) -> str:
     return v
 
 
+# ---------------------------------------------------------------- Diff tab ship row (rule 93: omher's only git writes)
+# Commit, push and open a pull request from one worktree the bot worked in, each on its own press in the Diff tab. The
+# readers above (_git, GIT_READS, read_diff, read_worktrees, read_folder_git) stay read-only: every write goes through
+# _git_ship, whose argv shapes are SHIP_GIT, with no shell. The page sends a bot, a worktree path (checked against a fresh
+# scan of the bot's own worktrees), a message, title and body (all on stdin or as one argument) and file names git itself
+# lists as changed there; never an argv. Writes run under the repository's own config and hooks (a commit is the
+# person's), never with --no-verify, --force or --force-with-lease, never to main, master or the remote's default
+# branch, never from a detached HEAD. Idea from T3 Code's review-then-ship flow; code written fresh.
+SHIP_GIT = {("add",), ("commit",), ("push",), ("remote", "get-url")}
+SHIP_PROTECTED = frozenset({"main", "master"})
+SHIP_MESSAGE_MAX = 5000            # characters of a commit message
+SHIP_TITLE_MAX = 256               # characters of a pull request title
+SHIP_BODY_MAX = 8000               # characters of a pull request body
+SHIP_FILES_MAX = UNTRACKED_MAX     # file names one commit may name
+SHIP_OUT = 2000                    # characters of git's or gh's own output sent back (head and tail)
+SHIP_TIMEOUT = 60.0                # add, commit (the repository's hooks run) and gh
+SHIP_PUSH_TIMEOUT = 120.0
+SHIP_REFUSALS = {
+    "detached": "HEAD is detached: omher pushes only a branch.",
+    "protected": "omher never pushes {branch}: start a feature branch first.",
+    "default": "omher never pushes the remote's default branch ({branch}).",
+    "no_remote": "this worktree has no remote named {remote}.",
+    "branch": "omher cannot push a branch with this name.",
+}
+_SHIP_REMOTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_SHIP_BRANCH = re.compile(r"[^\s~^:?*\[\\\x00-\x1f\x7f]{1,200}")
+_SHIP_GITHUB = re.compile(r"(?:https://(?:[^@/\s]+@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:)"
+                          r"([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
+_SHIP_PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[0-9]{1,10}(?![0-9])")
+_SHIP_CRED = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]+@")  # user:token@ in a remote address git or gh may echo
+_SHIP_LOCK = threading.Lock()                  # one write at a time; a second press while one runs is refused
+
+
+def _git_ship(args: list[str], cwd: str | Path, *, stdin_text: str = "", timeout: float = SHIP_TIMEOUT) -> tuple[int, str]:
+    """Run one rule 93 git command (SHIP_GIT only) in `cwd`: (exit code, git's own output, cut, any user:token@ in an
+    address taken out). Without the inherited redirection _git drops (_GIT_REDIRECT), with literal pathspecs, no
+    terminal prompt, and `stdin_text` (a commit message) on stdin; the repository's own config and hooks apply."""
+    if not args:
+        raise ValueError("not a rule 93 git command: []")
+    head = tuple(args[:2]) if args[:1] == ["remote"] else (args[0],)
+    opts = args[:args.index("--")] if "--" in args else args  # what follows `--` is file names, never options
+    if head not in SHIP_GIT or any(a in ("--force", "--force-with-lease", "--no-verify", "-f", "-n", "-d") or
+                                   a.startswith(("--force", "--no-verify", "--mirror", "--delete", "--all", "--tags"))
+                                   for a in opts):
+        raise ValueError(f"not a rule 93 git command: {args[:2]}")
+    if head == ("push",) and any(a.startswith(("+", ":")) for a in args[1:]):
+        raise ValueError(f"not a rule 93 git command: {args[:2]}")
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+    env = {k: v for k, v in os.environ.items() if not _GIT_REDIRECT.fullmatch(k.upper())}
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_LITERAL_PATHSPECS": "1"})
+    try:
+        r = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=str(cwd), input=stdin_text,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           env=env, **kw)
+    except subprocess.TimeoutExpired:
+        return 124, f"git {args[0]} was stopped after {int(timeout)} seconds"
+    except (OSError, subprocess.SubprocessError) as e:
+        return 127, f"git could not start: {e}"
+    out = "\n".join(s for s in (r.stdout.strip(), r.stderr.strip()) if s)
+    return r.returncode, _head_tail(_SHIP_CRED.sub(r"\1", out), SHIP_OUT)
+
+
+def _ship_tree(profile_dir: Path, path, fresh: bool) -> dict:
+    """The worktree `path` names, when the bot's own scan lists it (a fresh scan before a write); refused otherwise."""
+    if not isinstance(path, str) or not path or len(path) > 4096 or "\0" in path or "\n" in path:
+        raise BridgeError("bad_request", "missing path")
+    trees = read_worktrees(profile_dir) if fresh else cached_worktrees(profile_dir)
+    w = next((t for t in trees if _norm(t["path"]) == _norm(path)), None)
+    if not w:
+        raise BridgeError("not_found", "not a worktree this bot worked in")
+    return w
+
+
+def _ship_remote(upstream: str | None) -> str:
+    """The remote a push goes to: the branch's upstream's, else `origin`."""
+    name = (upstream or "").split("/", 1)[0] if upstream and "/" in upstream else ""
+    return name if _SHIP_REMOTE.fullmatch(name) else "origin"
+
+
+def _ship_default(cwd: str, remote: str) -> str | None:
+    """The remote's default branch as of the last fetch (`refs/remotes/<remote>/HEAD`), else its `main` or `master`
+    when one exists there; None when none is known. Reads only (rev-parse through _git)."""
+    got = (_git(["rev-parse", "--abbrev-ref", f"refs/remotes/{remote}/HEAD"], cwd) or "").strip()
+    if got.startswith(remote + "/") and got != f"{remote}/HEAD":
+        cand = got[len(remote) + 1:]
+        if not cand.startswith("-") and _SHIP_BRANCH.fullmatch(cand) and ".." not in cand:
+            return cand
+    for name in ("main", "master"):
+        if _git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{name}"], cwd):
+            return name
+    return None
+
+
+def ship_refusal(branch: str | None, default: str | None) -> str | None:
+    """Why this branch may not be pushed (a SHIP_REFUSALS key), or None."""
+    if not branch:
+        return "detached"
+    if branch in SHIP_PROTECTED:
+        return "protected"
+    if default and branch == default:
+        return "default"
+    if branch.startswith("-") or not _SHIP_BRANCH.fullmatch(branch) or ".." in branch:
+        return "branch"
+    return None
+
+
+def _ship_remote_url(cwd: str, remote: str) -> tuple[int, str]:
+    """`git remote get-url <remote>`: SHIP_GIT's one read (GIT_READS has no `remote`), kept apart from the readers."""
+    return _git_ship(["remote", "get-url", remote], cwd, timeout=GIT_TIMEOUT)
+
+
+def _ship_github(url: str) -> str | None:
+    """`owner/repo` of a github.com remote address (https or ssh), None for any other host. The address itself (which
+    may carry a token) is never sent back or kept."""
+    m = _SHIP_GITHUB.fullmatch(url.strip())
+    return f"{m.group(1)}/{m.group(2)}" if m and m.group(2) not in (".", "..") else None
+
+
+def _ship_where(w: dict) -> dict:
+    """Branch, upstream, ahead/behind and changed count (rule 62's one read), the push remote, the default branch and
+    the github.com repository, if any."""
+    st = read_folder_git(w["path"])
+    if st is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    remote = _ship_remote(st["upstream"])
+    code, url = _ship_remote_url(w["path"], remote)
+    default = _ship_default(w["path"], remote) if code == 0 else None
+    block = ship_refusal(st["branch"], default) if code == 0 else "no_remote"
+    return {**st, "remote": remote if code == 0 else None, "default": default,
+            "github": _ship_github(url) if code == 0 else None, "block": block}
+
+
+def ship_state(profile_dir: Path, path) -> dict:
+    """`panel.ship_state`: what the Diff tab's ship row shows. Runs no write."""
+    w = _ship_tree(profile_dir, path, fresh=False)
+    s = _ship_where(w)
+    return {k: s[k] for k in ("branch", "commit", "upstream", "ahead", "behind", "changed", "remote", "default",
+                              "github", "block")}
+
+
+def _ship_text(v, cap: int, what: str, *, empty_ok: bool = False, single_line: bool = False) -> str:
+    if not isinstance(v, str) or "\0" in v:
+        raise BridgeError("bad_request", f"{what} must be text")
+    if single_line and any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise BridgeError("bad_request", f"{what} must be one line of plain text")
+    v = v.replace("\r\n", "\n").strip()
+    if (not v and not empty_ok) or len(v) > cap:
+        raise BridgeError("bad_request", f"{what} must be 1 to {cap} characters")
+    return v
+
+
+def _ship_changed(status: str) -> dict[str, tuple[list[str], bool]]:
+    """Changed paths from `git status --porcelain -z`: (rename source to commit with it, whether worktree needs
+    `git add -A` — False when already staged with a clean worktree such as `R ` or `D `)."""
+    out, parts, i = {}, status.split("\0"), 0
+    while i < len(parts):
+        e = parts[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        src = []
+        if e[0] in "RC" and i < len(parts):
+            src = [parts[i]] if e[0] == "R" else []
+            i += 1
+        out[e[3:]] = (src, e[1] != " ")
+    return out
+
+
+def ship_commit(profile_dir: Path, path, message, files) -> dict:
+    """`panel.commit`: `git add -A -- .` (or `-- <files>`, each one git lists as changed there), then `git commit
+    --cleanup=whitespace -F -` with the message on stdin (`--only -- <files>` when files are named). Hooks run."""
+    msg = _ship_text(message, SHIP_MESSAGE_MAX, "message")
+    w = _ship_tree(profile_dir, path, fresh=True)
+    add_spec, spec = ["."], ["."]
+    if files is not None:
+        if not isinstance(files, list) or not files or len(files) > SHIP_FILES_MAX:
+            raise BridgeError("bad_request", f"files must name 1 to {SHIP_FILES_MAX} changed files")
+        changed = _ship_changed(_git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"]) or "")
+        add_spec, spec = [], []
+        for f in files:
+            if not isinstance(f, str) or f not in changed:
+                raise BridgeError("bad_request", "not a changed file in this worktree")
+            src, needs_add = changed[f]
+            if needs_add:
+                add_spec.append(f)
+            spec += [f, *src]
+    if not _SHIP_LOCK.acquire(blocking=False):
+        raise BridgeError("busy", "another commit or push is running")
+    try:
+        if add_spec:
+            code, out = _git_ship(["add", "-A", "--", *add_spec], w["path"])
+            if code != 0:
+                raise BridgeError("git_failed", out or f"git add exited {code}")
+        argv = ["commit", "--cleanup=whitespace", "-F", "-", *([] if files is None else ["--only", "--", *spec])]
+        code, out = _git_ship(argv, w["path"], stdin_text=msg + "\n")
+        if code != 0:
+            raise BridgeError("git_failed", out or f"git commit exited {code}")
+    finally:
+        _SHIP_LOCK.release()
+    sha = (_git(["rev-parse", "--short", "HEAD"], w["path"]) or "").strip()
+    return {"sha": sha, "subject": msg.split("\n", 1)[0][:200], "output": out}
+
+
+def ship_push(profile_dir: Path, path) -> dict:
+    """`panel.push`: `git push -u <remote> refs/heads/<branch>:refs/heads/<branch>` of the worktree's own branch, to
+    its upstream's remote or `origin`; refused for a detached HEAD, main, master or the remote's default branch."""
+    w = _ship_tree(profile_dir, path, fresh=True)
+    s = _ship_where(w)
+    if s["block"]:
+        raise BridgeError("refused", SHIP_REFUSALS[s["block"]].format(branch=s["branch"], remote=s["remote"] or
+                                                                      _ship_remote(s["upstream"])))
+    branch, remote = s["branch"], s["remote"]
+    if not _SHIP_LOCK.acquire(blocking=False):
+        raise BridgeError("busy", "another commit or push is running")
+    try:
+        code, out = _git_ship(["push", "-u", remote, f"refs/heads/{branch}:refs/heads/{branch}"], w["path"],
+                              timeout=SHIP_PUSH_TIMEOUT)
+    finally:
+        _SHIP_LOCK.release()
+    if code != 0:
+        raise BridgeError("git_failed", out or f"git push exited {code}")
+    return {"branch": branch, "remote": remote, "output": out}
+
+
+def _ship_gh(gh: str, argv: list[str], cwd: str, stdin_text: str, timeout: float) -> tuple[int, str, str]:
+    """Run one rule 93 `gh` argv (auth status, pr create) under gh's own login: no token passed or read, no prompt."""
+    if argv[:2] not in (["auth", "status"], ["pr", "create"]):
+        raise ValueError(f"not a rule 93 gh command: {argv[:2]}")
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+    env = {k: v for k, v in os.environ.items() if not _GIT_REDIRECT.fullmatch(k.upper())}
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"})
+    try:
+        r = subprocess.run([gh, *argv], cwd=cwd, input=stdin_text, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, env=env, **kw)
+    except subprocess.TimeoutExpired:
+        return 124, "", f"gh {argv[0]} was stopped after {int(timeout)} seconds"
+    except (OSError, subprocess.SubprocessError):
+        return 127, "", "gh did not answer"
+    out = _head_tail(_SHIP_CRED.sub(r"\1", r.stdout.strip()), SHIP_OUT)
+    err = _head_tail(_SHIP_CRED.sub(r"\1", r.stderr.strip()), SHIP_OUT)
+    return r.returncode, out, err
+
+
+def ship_pr(profile_dir: Path, path, title, body, *, gh_path=None) -> dict:
+    """`panel.open_pr`: for a pushed branch on a github.com remote, `gh pr create` when gh is there and `gh auth status
+    --hostname github.com` passes (title as one argument, body on stdin), else the compare page's address for the page
+    to open in the browser. {url, via: "gh" | "browser"}."""
+    from urllib.parse import quote
+    title = _ship_text(title, SHIP_TITLE_MAX, "title", single_line=True)
+    body = _ship_text(body if body is not None else "", SHIP_BODY_MAX, "body", empty_ok=True)
+    w = _ship_tree(profile_dir, path, fresh=True)
+    s = _ship_where(w)
+    if s["block"]:
+        raise BridgeError("refused", SHIP_REFUSALS[s["block"]].format(branch=s["branch"], remote=s["remote"] or
+                                                                      _ship_remote(s["upstream"])))
+    if not s["github"]:
+        raise BridgeError("refused", "a pull request opens only for a github.com remote")
+    if not s["default"]:
+        raise BridgeError("refused", f"the default branch of {s['remote']} is not known (git remote set-head "
+                                     f"{s['remote']} --auto sets it)")
+    repo, branch, base = s["github"], s["branch"], s["default"]
+    if base.startswith("-") or not _SHIP_BRANCH.fullmatch(base) or ".." in base:
+        raise BridgeError("refused", f"the default branch of {s['remote']} is not a valid branch name")
+    compare = f"https://github.com/{repo}/compare/{quote(base, safe='/')}...{quote(branch, safe='/')}?expand=1"
+    if not _SHIP_LOCK.acquire(blocking=False):
+        raise BridgeError("busy", "another commit or push is running")
+    try:
+        gh = (gh_path or _gh_path)()
+        if not gh or _ship_gh(gh, ["auth", "status", "--hostname", "github.com"], w["path"], "", 10.0)[0] != 0:
+            return {"url": compare, "via": "browser"}
+        code, stdout, stderr = _ship_gh(
+            gh,
+            ["pr", "create", f"--repo={repo}", f"--head={branch}", f"--base={base}", f"--title={title}", "--body-file=-"],
+            w["path"],
+            body,
+            SHIP_TIMEOUT,
+        )
+    finally:
+        _SHIP_LOCK.release()
+    pr_re = re.compile(rf"https://github\.com/{re.escape(repo)}/pull/[0-9]{{1,10}}(?![0-9])", re.IGNORECASE)
+    urls = pr_re.findall(stdout) or pr_re.findall(stderr)
+    out = "\n".join(part for part in (stdout, stderr) if part)
+    if code != 0 or not urls:
+        raise BridgeError("gh_failed", out or f"gh pr create exited {code}")
+    return {"url": urls[-1], "via": "gh"}
+
+
 # ---------------------------------------------------------------- media the bot sent (read-only)
 
 MEDIA_MAX = 25 * 1024 * 1024   # larger files come back as `too_big` and are never read
@@ -12763,6 +13054,8 @@ class Bridge:
             "panel.terminal": self.op_panel_terminal, "panel.worktrees": self.op_panel_worktrees,
             "panel.diff": self.op_panel_diff, "media.read": self.op_media_read,
             "term.git_stamps": self.op_term_git_stamps, "term.git_status": self.op_term_git_status,
+            "panel.ship_state": self.op_panel_ship_state, "panel.commit": self.op_panel_commit,
+            "panel.push": self.op_panel_push, "panel.open_pr": self.op_panel_open_pr,
             "chat.attach": self.op_chat_attach, "runs.list": self.op_runs_list, "runs.get": self.op_runs_get,
             "runs.cli": self.op_runs_cli, "runs.prs": self.op_runs_prs, "runs.node_session": self.op_runs_node_session, "cli.title": self.op_cli_title,
             "usage.read": self.op_usage_read,
@@ -16316,6 +16609,28 @@ class Bridge:
         """Rule 62: one TERMINALS folder's git state (term_git_read: null when it has none to show, `later` when the
         bridge's own floor or pool held it back)."""
         return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
+
+    async def op_panel_ship_state(self, p) -> dict:
+        """Rule 93: the Diff tab ship row's facts for one of the bot's worktrees (branch, ahead/behind, push remote,
+        default branch, github.com repository, why a push is refused). Runs no write."""
+        bot = self._bot(p.get("bot"))
+        return await asyncio.to_thread(ship_state, bot["path"], p.get("path"))
+
+    async def op_panel_commit(self, p) -> dict:
+        """Rule 93: `git add -A` then `git commit -F -` (message on stdin) in one of the bot's worktrees."""
+        bot = self._bot(p.get("bot"))
+        return await asyncio.to_thread(ship_commit, bot["path"], p.get("path"), p.get("message"), p.get("files"))
+
+    async def op_panel_push(self, p) -> dict:
+        """Rule 93: `git push -u <remote> <branch>` of the worktree's own branch; never main, master, the default
+        branch or a detached HEAD, never forced."""
+        bot = self._bot(p.get("bot"))
+        return await asyncio.to_thread(ship_push, bot["path"], p.get("path"))
+
+    async def op_panel_open_pr(self, p) -> dict:
+        """Rule 93: `gh pr create` through gh's own login, or the github.com compare page for the browser."""
+        bot = self._bot(p.get("bot"))
+        return await asyncio.to_thread(ship_pr, bot["path"], p.get("path"), p.get("title"), p.get("body"))
 
     async def op_usage_read(self, p) -> dict:
         raw_sources = p.get("sources") if isinstance(p, dict) else None

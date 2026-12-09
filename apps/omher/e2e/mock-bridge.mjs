@@ -361,6 +361,24 @@ const PANEL_TREES = {
 // worktrees removed on disk since the list was read: still listed, but panel.diff fails for them with the code
 // mock.treeGone names (`not_found` once the bridge's scan no longer lists it, `unavailable` inside that scan's 10 s)
 const goneTrees = new Map();
+// rule 93's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
+const shipped = new Map();
+let shipFail = null; // mock.shipFail: the next write of that step fails with git's own words
+const SHIP_REMOTE = { "/w/gateway-keepalive": "acme/gateway", "/w/gateway": "acme/gateway" };
+function shipTree(p) {
+  const w = (PANEL_TREES[needBot(p).name] ?? []).find((t) => t.path === p.path);
+  if (!w) throw new OpError("not_found", "not a worktree this bot worked in");
+  return w;
+}
+function shipState(w) {
+  const s = shipped.get(w.path) ?? {};
+  const block = !w.branch ? "detached" : ["main", "master"].includes(w.branch) ? "protected" : null;
+  return {
+    branch: w.branch || null, commit: (s.sha ?? w.head).slice(0, 7), upstream: s.sent ? `origin/${w.branch}` : null,
+    ahead: s.sent ? 0 : null, behind: s.sent ? 0 : null, changed: s.committed ? 0 : w.dirty ?? 0,
+    remote: "origin", default: "main", github: SHIP_REMOTE[w.path] ?? null, block,
+  };
+}
 const PANEL_DIFF = {
   "/w/gateway-keepalive": {
     scope: "uncommitted",
@@ -388,6 +406,7 @@ const PANEL_DIFF = {
     ].join("\n"),
   },
   "/w/gateway": { scope: "last commit", files: [{ path: "README.md", add: 1, del: 0 }], patch: "a91b0c2 docs: note the 60s upstream limit\n\ndiff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # gateway\n+Upstream closes idle connections after 60s." },
+  "/home/demo/build": { scope: "uncommitted", files: [{ path: "Makefile", add: 1, del: 0 }], patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo ok" },
 };
 
 // Runs tab: what the real bridge's dag_to_run returns for three real (redacted) dag runs plus a live variant
@@ -1215,6 +1234,8 @@ function reset() {
   memoryReset();
   v1AdoptionReset();
   goneTrees.clear();
+  shipped.clear();
+  shipFail = null;
   usageFixture = "default";
   gitFolders = {};
   skillsLater = { add: [], after: 0 };
@@ -2685,7 +2706,41 @@ const OPS = {
     const w = (PANEL_TREES[b.name] ?? []).find((t) => t.path === p.path);
     if (!w || goneTrees.get(w.path) === "not_found") throw new OpError("not_found", "not a worktree this bot worked in");
     if (goneTrees.has(w.path)) throw new OpError("unavailable", "git could not read this worktree");
-    return { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
+    const d = { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
+    // after a ship-row commit the tree is clean: the diff is the last commit (tracked files only)
+    if (shipped.get(w.path)?.committed) return { ...d, scope: "last commit", files: d.files.filter((f) => !f.untracked) };
+    return d;
+  },
+  "panel.ship_state": (p) => shipState(shipTree(p)),
+  "panel.commit": (p) => {
+    const w = shipTree(p);
+    const message = needStr(p, "message").trim();
+    if (shipFail === "commit") {
+      shipFail = null;
+      throw new OpError("git_failed", "lint failed: gateway/upstream.py:41 line too long");
+    }
+    if (shipped.get(w.path)?.committed || PANEL_DIFF[w.path]?.scope !== "uncommitted") throw new OpError("git_failed", "nothing to commit, working tree clean");
+    const sha = "c0ffee1";
+    shipped.set(w.path, { committed: true, sha, message, files: p.files ?? null });
+    return { sha, subject: message.split("\n")[0], output: `[${w.branch} ${sha}] ${message.split("\n")[0]}` };
+  },
+  "panel.push": (p) => {
+    const w = shipTree(p);
+    if (shipState(w).block === "protected") throw new OpError("refused", `omher never pushes ${w.branch}: start a feature branch first.`);
+    if (shipFail === "push") {
+      shipFail = null;
+      throw new OpError("git_failed", ` ! [rejected]        ${w.branch} -> ${w.branch} (fetch first)\nerror: failed to push some refs`);
+    }
+    shipped.set(w.path, { ...shipped.get(w.path), sent: true });
+    return { branch: w.branch, remote: "origin", output: `branch '${w.branch}' set up to track 'origin/${w.branch}'.` };
+  },
+  "panel.open_pr": (p) => {
+    const w = shipTree(p);
+    const title = needStr(p, "title");
+    const st = shipState(w);
+    if (!st.github) throw new OpError("refused", "a pull request opens only for a github.com remote");
+    shipped.set(w.path, { ...shipped.get(w.path), pr: { title, body: p.body ?? "" } });
+    return { url: `https://github.com/${st.github}/pull/42`, via: "gh" };
   },
   "media.read": (p) => {
     const b = needBot(p);
@@ -3176,6 +3231,11 @@ const OPS = {
     pluginLoadNext = p.load ?? null;
     return {};
   },
+  "mock.shipFail": (p) => {
+    shipFail = p.step ?? null;
+    return {};
+  },
+  "mock.shipped": () => ({ shipped: Object.fromEntries(shipped) }),
   "mock.treeGone": (p) => {
     goneTrees.set(needStr(p, "path"), p.code === "unavailable" ? "unavailable" : "not_found");
     return {};
