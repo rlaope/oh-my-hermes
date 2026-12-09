@@ -493,6 +493,19 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "explicit `omh menubar status --observe-local-processes` (also invoked by the opted-in "
         "native helper); reads local process status, spawns no agent."
     ),
+    "src/surfaces/mobile_status.py": (
+        "explicit `omh mobile status`, which the omh-mobile phone app runs over SSH: fixed read-only "
+        "host probes only (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, "
+        "`tmux list-sessions -F <format>`), no shell, stdin closed, a two-second timeout each; spawns no "
+        "agent and makes no network call. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
+    ),
+    "src/commands/mobile.py": (
+        "explicit `omh mobile session`, which the omh-mobile phone app runs over SSH on a terminal: one "
+        "foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] ; set-option -t omh-mobile "
+        "status off` (that session's status line only), or without tmux "
+        "that same OMH TUI launch alone, the same launch as typing `omh` there. Never reached from a "
+        "prepared-handoff path. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
+    ),
     "src/quality/evidence_records.py": (
         "compatibility `current_git_tree_hash()` retains one bounded local `git rev-parse --short "
         "HEAD^{tree}` read for legacy callers; live goal and quality-evidence freshness now enter "

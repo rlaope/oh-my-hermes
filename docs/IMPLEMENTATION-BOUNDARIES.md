@@ -322,6 +322,7 @@ check-then-use window remains under the per-user temp root.
   selects `context.engine: omh_local` in Hermes `config.yaml`
   (`OMH_LOCAL_CONTEXT_ENGINE=off` skips registration).
 - **omher** (apps/omher/, the Tauri desktop app for macOS, Windows and Linux) is not part of core omh and nothing in src/ imports it. "omher" names the app only; "OMH" and "oh-my-hermes" name the harness. It shows Hermes bots, one main chat each, and the bot's other sessions read-only; it sends only to a bot's main chat and to folder chats its bridge opened itself, reaches only the person's own loopback gateway through a local bridge, and makes no model or API call itself. Its SESSIONS start only allow-listed local agent CLIs, when the person asks. Every widening is a numbered rule in [docs/OMHER-BOUNDARY.md](OMHER-BOUNDARY.md), pinned by `tests/test_omher_boundary.py`; read it before touching the app.
+- **omh-mobile** (`apps/omh-mobile/`, the phone app for iOS and Android) is not part of core omh and nothing in `src/` imports it. It reaches the person's own computer over SSH with its own key and runs two commands there, described in [docs/OMH-MOBILE.md](OMH-MOBILE.md). `omh mobile status` reads local state only: the standard library, `/proc` and `/sys`, the HUD and menu bar status producers, and fixed read-only probes (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, `tmux list-sessions -F <format>`) with no shell, stdin closed and a two-second timeout each (`src/surfaces/mobile_status.py`, in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST`). `omh mobile session` runs one foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] \; set-option -t omh-mobile status off` on the SSH terminal (the status line off in that session only), or without tmux (always on Windows) that same OMH TUI launch alone, the launch typing `omh` there makes (`src/commands/mobile.py`, in the same allow list). Neither makes a network call, and neither is reached from a prepared-handoff path.
 
 ## Short form
 
@@ -411,6 +412,10 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   folder chats it opened, and makes no model or API call; nothing in `src/`
   imports it. `docs/OMHER-BOUNDARY.md` states it and
   `tests/test_omher_boundary.py` pins it.
+- omh-mobile, the phone app under `apps/omh-mobile/`: not core. Over the
+  person's own SSH it runs `omh mobile status` (local reads and fixed
+  read-only host probes) and `omh mobile session` (one foreground tmux
+  session running the OMH TUI); `docs/OMH-MOBILE.md` states both.
 
 ## Maintenance procedure files
 

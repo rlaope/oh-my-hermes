@@ -1,0 +1,77 @@
+package dev.ohmyhermes.omhmobile
+
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.FileObserver
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
+
+class MainActivity : TauriActivity() {
+  /** The screen a widget tap asked for, until the page takes it (src/App.tsx). */
+  private val launchTarget = AtomicReference<String?>(null)
+  private var webView: WebView? = null
+  private var snapshotWatch: FileObserver? = null
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    // The page is always dark (omher's amethyst set): light status and navigation bar icons.
+    enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+    super.onCreate(savedInstanceState)
+    // Edge to edge, the window no longer shrinks for the soft keyboard, and the WebView does not report every system bar
+    // as a safe area. Keep the page clear of all of them: pad the content by the bars and the cutout (the keyboard at
+    // the bottom when it is up) and hand the page no insets; the padding shows the window background, the page colour.
+    ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { v, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom))
+      WindowInsetsCompat.CONSUMED
+    }
+    if (savedInstanceState == null) takeLaunch(intent)
+    // Each snapshot the app writes (atomically: a temporary name renamed into place) re-draws the widget.
+    @Suppress("DEPRECATION")
+    snapshotWatch = object : FileObserver(applicationInfo.dataDir, CLOSE_WRITE or MOVED_TO) {
+      override fun onEvent(event: Int, path: String?) {
+        if (path == OmhWidget.SNAPSHOT_FILE) OmhWidget.refresh(applicationContext)
+      }
+    }.also { it.startWatching() }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (takeLaunch(intent)) webView?.evaluateJavascript("window.dispatchEvent(new Event('omh-launch'))", null)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
+    webView.addJavascriptInterface(LaunchBridge(), "omhAndroid")
+  }
+
+  override fun onDestroy() {
+    snapshotWatch?.stopWatching()
+    snapshotWatch = null
+    super.onDestroy()
+  }
+
+  /** This activity is exported (the launcher starts it), so a target counts only with the widget's token. */
+  private fun takeLaunch(intent: Intent?): Boolean {
+    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+    val target = intent.getStringExtra(OmhWidget.EXTRA_OPEN)
+    val token = intent.getStringExtra(OmhWidget.EXTRA_TOKEN)
+    intent.removeExtra(OmhWidget.EXTRA_OPEN)
+    intent.removeExtra(OmhWidget.EXTRA_TOKEN)
+    if (target == null || token == null) return false
+    if (!MessageDigest.isEqual(token.toByteArray(), OmhWidget.launchToken(this).toByteArray())) return false
+    launchTarget.set(target)
+    return true
+  }
+
+  inner class LaunchBridge {
+    @JavascriptInterface
+    fun takeLaunchTarget(): String? = launchTarget.getAndSet(null)
+  }
+}

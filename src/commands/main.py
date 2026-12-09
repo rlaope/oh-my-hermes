@@ -72,6 +72,7 @@ from .fast_dispatch import (
     run_command,
 )
 from .context import _add_context_commands, cmd_context_brief
+from .mobile import _add_mobile_commands
 from .model_chains import _add_model_chains_commands
 from .conformance import _add_conformance_commands, cmd_conformance_check
 from .demo import _add_demo_commands, cmd_demo_orchestration
@@ -318,6 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_loop_commands(sub)
     _add_memory_commands(sub)
     _add_menubar_commands(sub)
+    _add_mobile_commands(sub)
     _add_mcp_commands(sub)
     _add_plugin_commands(sub)
     _add_ops_commands(sub)

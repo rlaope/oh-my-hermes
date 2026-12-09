@@ -1,0 +1,167 @@
+# omh-mobile
+
+The phone app for oh-my-hermes: a Tauri 2 app (React UI, Rust SSH client) for iOS and Android. It links to one
+computer over SSH, shows that computer's state and OMH's state, and opens the one mobile OMH session on that
+computer in a terminal on the phone. The product contract is [`docs/OMH-MOBILE.md`](../../docs/OMH-MOBILE.md).
+
+Like omher, it is an app, not part of the `omh` Python package. It makes no model or API call. On the computer it
+runs only two commands, through the login shell:
+
+- `$SHELL -lc 'omh mobile status --json'`: one `omh_mobile_status/v1` payload, every 10 s while the Home screen is
+  in front (paused while the app is hidden)
+- `$SHELL -lc 'omh mobile session'`: in a PTY, the one tmux session `omh-mobile` running `omh`
+
+Colours, type and corners follow omher's design contract ([`apps/omher/DESIGN.md`](../omher/DESIGN.md)), its
+"amethyst" dark set; the terminal uses omher's amethyst dark terminal theme and the same xterm.js versions.
+
+## Develop
+
+Requirements: Node 22+, pnpm, Rust (stable).
+
+```sh
+cd apps/omh-mobile
+pnpm install
+pnpm dev            # the page alone in a browser at http://localhost:5217, against the browser mock
+pnpm tauri dev      # the app as a desktop window sized like a phone (390×844)
+pnpm typecheck      # tsc --noEmit
+pnpm test           # vitest: splash maths, status formatting, extra keys
+pnpm build          # tsc + vite build into dist/
+
+cd src-tauri
+cargo test          # unit tests and the throwaway-sshd integration test
+cargo clippy --all-targets
+```
+
+`cargo test` includes `tests/sshd.rs`, which starts its own `/usr/sbin/sshd -D -e -f <tmp>/sshd_config` on a free
+port of 127.0.0.1, as the current user, with its own host key and `authorized_keys` in a temporary folder (never
+`~/.ssh`, never the system sshd). Through it the test probes and pins the host key, checks that a different pin and
+an unknown client key are refused, runs `echo ok` and a status payload, checks that commands timed out close their
+channels (more timeouts than the server's `MaxSessions`, then a command still runs), and opens PTYs (types, reads
+back, resizes, exits; an exit status survives writes sent after the program ended). When sshd cannot start on the machine, the test prints `SKIPPED ... sshd could not start
+here: <why>` and passes without the rest. With `OMH_MOBILE_REQUIRE_SSHD=1` that skip is a failure instead; CI
+(`.github/workflows/omh-mobile.yml`, on macOS, where `/usr/sbin/sshd` exists) sets it.
+
+### The browser mock
+
+Outside Tauri the page talks to `src/mock.ts` instead of Rust, so the screens can be looked at in a browser.
+`?mock=` picks the state: `home` (default), `nulls` (every unobservable field null, no battery), `error`
+(unreachable), `setup` (nothing linked yet), `mismatch` (the host key changed). In the terminal, `?land=<ms>` sets
+when the mock's first screen arrives (default 2600) and `?art=torus|ripples` picks the splash art. The mock is
+never on the Tauri path.
+
+## Linking a computer
+
+1. Open the app. The setup screen shows this install's public key: ed25519, made on the first run and kept in the
+   app's data folder (`id_ed25519`, mode 0600; `id_ed25519.pub` beside it). The app never asks for or stores a
+   password.
+2. On the computer, add that line to `~/.ssh/authorized_keys` ("Copy key" copies it).
+3. Enter the computer's name, host, port (22 by default) and user, then "Save and check the computer".
+4. The app connects without signing in and shows the computer's host key fingerprint (`SHA256:…`). Compare it with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the computer and pin it ("Pin and continue").
+5. Every later connection must show the pinned key. A different key stops the connection and says so on the Home
+   screen; the setup screen then shows both fingerprints, and only "Trust the new key" there replaces the pin.
+   Pins are kept per host and port. Another host or port is another computer and starts from the fingerprint check;
+   pointing the link back at a pinned host and port holds it to that pin again. Changing the name or user keeps it.
+
+Outside the home network, bring your own route to the computer (Tailscale or similar). The app opens no port and
+runs no relay.
+
+## Files in the app's data folder
+
+Tauri's app data folder for the identifier `dev.ohmyhermes.omhmobile` (on the macOS desktop build,
+`~/Library/Application Support/dev.ohmyhermes.omhmobile/`). The folder is 0700, every file is written whole to a
+temporary name and renamed into place.
+
+| File | Mode | What |
+| --- | --- | --- |
+| `id_ed25519` | 0600 | the app's private key, OpenSSH format |
+| `id_ed25519.pub` | 0644 | its public line |
+| `config.json` | 0600 | `{"link": {label, host, port, user}, "pins": {"host:port": {host, port, key, fingerprint}}}` (a single `pinned` from earlier builds is read into `pins`) |
+| `widget-snapshot.json` | 0600 | the last good status, for home-screen widgets (below) |
+
+### `widget-snapshot.json`
+
+Written through the `widget_snapshot_save` command after every good status poll. A widget reads this file; it cannot
+hold an SSH connection open.
+
+```json
+{
+  "schema_version": "omh_mobile_widget_snapshot/v1",
+  "saved_at": "2026-12-09T03:00:00Z",
+  "link": { "label": "studio", "host": "studio.local" },
+  "status": { "schema_version": "omh_mobile_status/v1", "...": "the payload as `omh mobile status --json` printed it" }
+}
+```
+
+- `saved_at` is when the app saved it (UTC); `status.generated_at` is when the computer made it.
+- `status` is the payload exactly as printed: every field, the ones the app does not read too, and every `null` (a
+  widget draws "—" for it, never 0).
+- `link` carries the label and host only, not the user.
+
+## Rust commands
+
+`config_get`, `config_set(link)`, `public_key`, `connect_probe` (fingerprint and `new` / `pinned` / `mismatch`),
+`pin_host_key(fingerprint)` (only the key the last probe showed for this host and port), `status` (the payload as
+printed: the first JSON object with its schema_version in the output, so a login banner, a pretty-printed payload or
+a logout line around it do not matter),
+`widget_snapshot_save(status)`, `session_open(cols, rows, onData, onExit)` → id, `session_write(id, data)`,
+`session_resize(id, cols, rows)`, `session_close(id)`. Every error reaches the page as `{kind, message}`.
+
+There is one terminal session: `session_open` closes the phone's previous channel first. Closing or going back
+detaches; the tmux session keeps running on the computer, and the next open attaches to it. The SSH connection is
+kept open between status polls and the terminal, and opened again once when a command finds it dropped or hung.
+When two opens overlap, the one asked for last becomes the session. Keystrokes go out one write at a time, in order;
+the ones typed before the session is open wait for it.
+
+The page runs under a strict Content Security Policy (`tauri.conf.json`: scripts from the app only, inline styles
+for xterm.js, IPC only). `devCsp` is off because Vite's dev server injects an inline script for React refresh.
+
+## The launch splash
+
+While the session's first screen is on its way, a canvas over the terminal spins an ASCII torus or ripples (picked at
+random) in the app's colours. When the first non-blank screen arrives, every lit cell flies to a glyph of that screen
+(900 ms) and the splash is gone, leaving the real terminal under it. Typing ends it at once (a blank screen fades out
+in 160 ms), and so do 30 s with nothing on screen. With reduced motion set, there is no splash. It is a port of
+Omalauncher's `AsciiArt.kt` and `LaunchSplash.kt` (MIT, Simon Schubert and contributors); see
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+## Android
+
+`src-tauri/gen/android` is the Android project `tauri android init` (Tauri CLI 2.13) generated, committed with
+Tauri's own `.gitignore` files; the Rust library, `tauri.properties` and the build outputs are not committed.
+Requirements: JDK 17, the Android SDK and NDK (`ANDROID_HOME`, `NDK_HOME`), and the Rust Android targets.
+
+```sh
+pnpm tauri android build --debug --target aarch64 --apk   # app/build/outputs/apk/universal/debug/
+```
+
+What the generated project adds, all under `app/src/main`:
+
+- `MainActivity.kt`: dark system bars, and the page kept clear of the status bar, navigation bar and soft keyboard
+  (edge to edge, Android no longer shrinks the window for the keyboard). It reads the widget's launch request and
+  hands it to the page as `window.omhAndroid.takeLaunchTarget()` (`"terminal"` once, then null), with an
+  `omh-launch` window event when the app was already open; `src/App.tsx` opens the terminal on it. The activity is
+  exported for the launcher, so a request counts only with the per-install token the widget's tap carries (kept in
+  the app's private preferences); any other app's `OPEN` extra is ignored. It also watches the data folder and
+  re-draws the widget each time the app saves `widget-snapshot.json`.
+- `OmhWidget.kt`, `res/layout/omh_widget.xml`, `res/xml/omh_widget_info.xml`: the home-screen widget (4×2). It reads
+  `widget-snapshot.json` from the app's data folder, which on Android is the app's `dataDir`
+  (`/data/user/0/dev.ohmyhermes.omhmobile/`), and shows the computer's label, the snapshot's age (counting live;
+  amber after 15 minutes, red after 6 hours), meters for CPU load against cores, memory and disk, battery when the
+  payload has one, todo progress, the omh-mobile session (running or not, attached clients), and omh's version
+  with plugin state, live or idle, and open calls. A `null` is "—", never 0. The smallest size is 4×2
+  (`minResizeHeight` 110dp); on a 2-row size that comes out short it drops the session line, then the omh line.
+  Android asks it to update every 30 minutes (`updatePeriodMillis`, the shortest allowed); the app re-draws it
+  whenever it saves a snapshot, and each draw sets one inexact, non-waking alarm for the next age at which the
+  wording or colour changes (2 minutes, 15 minutes, 6 hours after the save). A tap opens the app on the terminal, or
+  on its first screen when there is no snapshot yet.
+- `AndroidManifest.xml`, `res/xml/data_extraction_rules.xml`, `res/xml/backup_rules.xml`: no backup and no device
+  transfer (`allowBackup` false, every domain excluded), because the data folder holds the SSH private key.
+- The launcher icons, made from `src-tauri/icons/icon.png` with `tauri icon`.
+
+## Not built yet
+
+- The iOS project and its WidgetKit widget: `tauri ios init` needs Xcode on the build Mac. An iOS widget extension
+  cannot read the app's own container, so the snapshot will need to move to a shared App Group container then.
+- A light theme: the app draws omher's amethyst dark set only.
+- The app icons are omher's, copied.

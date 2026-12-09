@@ -67,6 +67,9 @@ KEYS = (("/dag-ulw", "run a goal as a graph of subagents"), ("/resume", "reopen 
         ("/theme", "switch the launch look"), ("?", "every shortcut"))
 SHORT_KEYS = (("/dag-ulw", "graph"), ("/resume", "resume"), ("/theme", "look"), ("?", "keys"))
 LOADING = "loading…"
+# Below this many columns (a phone's terminal), the tiles look stacks its "session" and "start here" boxes at full
+# width instead of side by side, where each box would be too narrow to show its rows without cutting them.
+TILES_STACK_BELOW = 60
 LAST_KNOWN = "last-known"  # the skills drawn are the last launch's, until this session's arrive
 # The card warns when Hermes lists fewer OMH skills than this share of the ones installed. What hid OMH's skills
 # took them all at once: on 27 Oct 2026 Hermes refused 145 of 147 as ambiguous (a stale generation pack beside the
@@ -386,7 +389,8 @@ def boxed(title: Line, right: Line, body: Sequence[Line], width: int, p: Paint, 
     inner = width - 2 - 2 * pad
     title = truncate_line(title, max(width - 6, 1))
     right = right if right and line_width(title) + line_width(right) + 8 <= width else ()
-    fill = width - 2 - 3 - line_width(title) - (line_width(right) + 3 if right else 1)
+    # The top edge is `width` wide like the rows under it: "╭─ " title " " fill, then " " right " ─╮" or "╮".
+    fill = width - 5 - line_width(title) - (line_width(right) + 3 if right else 0)
     top: Line = (Span("╭─ ", edge), *title, Span(" " + "─" * max(fill, 0), edge),
                  *((Span(" ", edge), *right, Span(" ─╮", edge)) if right else (Span("╮", edge),)))
     rows = [(Span("│" + " " * pad, edge), *_pad(line, inner), Span(" " * pad + "│", edge)) for line in body]
@@ -444,12 +448,18 @@ def _skills_body(s: Skills | None, width: int, per_group: int, drop: int, p: Pai
 
 def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
     def build(per_group: int, drop: int) -> list[Line]:
-        half = (width - 1) // 2
+        stacked = width < TILES_STACK_BELOW
+        half = width if stacked else (width - 1) // 2
         session = [model_spans(f, p)[:3], model_spans(f, p)[4:]]
         if f.last_id and drop < 6:
             session += [(Span("last ", p.theme.muted), Span(truncate(f.last_title, max(half - 11, 1)), p.theme.text)),
                         (Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted))]
         start = key_rows(p) if drop < 7 else []
+        if stacked:
+            top = boxed((Span("session", p.look.label),), (), session, width, p)
+            if start:
+                top += boxed((Span("start here", p.look.label),), (), start, width, p)
+            return [*top, *_tiles_skills(s, p, width, per_group, drop)]
         tall = max(len(session), len(start))
         session += [()] * (tall - len(session))
         start += [()] * (tall - len(start))
@@ -457,16 +467,21 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
         top = ([(*l, Span(" "), *r) for l, r in zip(left, boxed((Span("start here", p.look.label),), (), start,
                                                                  width - half - 1, p), strict=True)]
                if start else left)
-        hidden = _omitted_groups(s, drop) if drop >= 7 else 0
-        more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
-        title = (Span("skills", p.look.label),
-                 Span(f" {s.omh + s.hermes} installed" if s is not None else f" {LOADING}", p.theme.muted),
-                 *known(s, p),
-                 *more)
-        right = find_hint(p) if s is not None else ()
-        body = _skills_body(s, width - 6, per_group, drop, p, include_omitted=drop < 7) or [()]
-        return [*top, *boxed(title, right, body, width, p)]
+        return [*top, *_tiles_skills(s, p, width, per_group, drop)]
     return build
+
+
+def _tiles_skills(s: Skills | None, p: Paint, width: int, per_group: int, drop: int) -> list[Line]:
+    """The tiles look's full-width skills box, under its "session" and "start here" boxes."""
+    hidden = _omitted_groups(s, drop) if drop >= 7 else 0
+    more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
+    title = (Span("skills", p.look.label),
+             Span(f" {s.omh + s.hermes} installed" if s is not None else f" {LOADING}", p.theme.muted),
+             *known(s, p),
+             *more)
+    right = find_hint(p) if s is not None else ()
+    body = _skills_body(s, width - 6, per_group, drop, p, include_omitted=drop < 7) or [()]
+    return boxed(title, right, body, width, p)
 
 
 def _stack(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:

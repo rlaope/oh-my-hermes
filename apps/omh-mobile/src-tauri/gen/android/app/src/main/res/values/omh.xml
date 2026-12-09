@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The native colours (window and widget), as src/styles.css defines them: one flat surface, no gradients. Brand,
+     accent and edge are the omh TUI's own launch colours (src/tui/theme.py, LAUNCH_PALETTES["spectrum"]). -->
+<resources>
+    <color name="omh_page">#FF08070D</color>
+    <color name="omh_line">#FF27222E</color>
+    <color name="omh_line_strong">#FF3B3350</color>
+    <color name="omh_brand">#FFF778BA</color>
+    <color name="omh_accent">#FFB79CFF</color>
+    <color name="omh_edge">#FF6E5A9E</color>
+    <color name="omh_ink">#FFF5F2F8</color>
+    <color name="omh_body">#FFDDD7E9</color>
+    <color name="omh_muted">#FFA39BB3</color>
+    <color name="omh_quiet">#FF8E81A6</color>
+    <color name="omh_warn">#FFEAAF55</color>
+    <color name="omh_bad">#FFEE868E</color>
+    <color name="omh_cell">#FFA39BB3</color>
+    <color name="omh_cell_off">#FF241F2D</color>
+    <string name="omh_widget_description">This computer and its omh, from the app\'s last status</string>
+    <string name="omh_widget_empty">Open omh to link a computer.</string>
+    <string name="omh_widget_label">omh</string>
+
+    <!-- one metric row: rows stack under the header at one fixed gap (the grid's 6dp top padding plus this margin) -->
+    <style name="OmhWidgetRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <!-- a status line in the foot (session, omh): one line, the body ink, spans colour its words -->
+    <style name="OmhWidgetLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/omh_body</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="OmhWidgetLabel">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/omh_muted</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="OmhWidgetCells">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">10dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:scaleType">fitXY</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="OmhWidgetValue">
+        <item name="android:layout_width">58dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:gravity">end</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/omh_ink</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

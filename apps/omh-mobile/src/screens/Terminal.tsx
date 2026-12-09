@@ -1,0 +1,276 @@
+import { useEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import type { Backend } from "../backend";
+import { ART_KINDS } from "../splash/art";
+import { LaunchSplash } from "../splash/LaunchSplash";
+import { captureLanding, screenHasContent } from "../terminal/landing";
+import { arrowSeq, withCtrl } from "../terminal/keys";
+import { WriteQueue } from "../terminal/writeQueue";
+import { MONO, SPLASH_COLORS, TERM_THEME } from "../terminal/theme";
+import { asLinkError, type LinkError } from "../types";
+import { ErrorNotice, Icon, needsSetup } from "../ui";
+
+interface Props {
+  be: Backend;
+  label: string;
+  onBack: () => void;
+  onSetup: () => void;
+  onReopen: () => void;
+}
+
+type Ended = { code: number | null };
+
+const enc = new TextEncoder();
+
+function endedTitle(code: number | null): string {
+  if (code === null) return "The connection closed";
+  if (code === 127) return "omh is not on the computer";
+  return "The session ended";
+}
+
+function endedText(code: number | null): string {
+  if (code === null) return "With tmux on the computer, the session keeps running there; opening it again attaches to it.";
+  if (code === 127) return "omh was not found on the computer's login PATH.";
+  if (code === 0) return "The session ended. Opening again attaches to omh-mobile if it is still running.";
+  return `omh exited (code ${code}). The next open starts a new session.`;
+}
+
+const KEYS: { label: string; aria: string; seq?: string; arrow?: "A" | "B" | "C" | "D"; ctrl?: true }[] = [
+  { label: "esc", aria: "Escape", seq: "\x1b" },
+  { label: "tab", aria: "Tab", seq: "\t" },
+  { label: "ctrl", aria: "Control (applies to the next key)", ctrl: true },
+  { label: "↑", aria: "Up", arrow: "A" },
+  { label: "↓", aria: "Down", arrow: "B" },
+  { label: "←", aria: "Left", arrow: "D" },
+  { label: "→", aria: "Right", arrow: "C" },
+  { label: "|", aria: "Pipe", seq: "|" },
+  { label: "~", aria: "Tilde", seq: "~" },
+  { label: "/", aria: "Slash", seq: "/" },
+];
+
+export function TerminalScreen({ be, label, onBack, onSetup, onReopen }: Props) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const sendRef = useRef<(s: string) => void>(() => undefined);
+  const [ctrl, setCtrl] = useState(false);
+  const ctrlRef = useRef(false);
+  const [splash, setSplash] = useState(true);
+  const [error, setError] = useState<LinkError | null>(null);
+  const [ended, setEnded] = useState<Ended | null>(null);
+
+  const setCtrlOn = (on: boolean) => {
+    ctrlRef.current = on;
+    setCtrl(on);
+  };
+
+  useEffect(() => {
+    const wrap = wrapRef.current!;
+    const host = hostRef.current!;
+    const canvas = canvasRef.current!;
+    const term = new Terminal({
+      fontFamily: MONO,
+      fontSize: 13,
+      lineHeight: 1,
+      theme: TERM_THEME,
+      cursorBlink: true,
+      scrollback: 5000,
+      allowProposedApi: false,
+    });
+    termRef.current = term;
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    fit.fit();
+
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const artParam = new URLSearchParams(location.search).get("art");
+    const sp = reduced
+      ? null
+      : new LaunchSplash(canvas, {
+          name: `omh @ ${label}`,
+          colors: SPLASH_COLORS,
+          fontFamily: MONO,
+          kind: ART_KINDS.find((k) => k.name === artParam),
+          onGone: () => setSplash(false),
+        });
+    if (!sp) setSplash(false);
+
+    let id: number | null = null;
+    let disposed = false;
+    let landed = false;
+    let checkPending = false;
+    const land = () => {
+      if (landed) return;
+      landed = true;
+      sp?.land(captureLanding(term, wrap));
+    };
+    // the first non-blank screen, looked for once per frame after writes (Omalauncher's firstContent())
+    const scheduleCheck = () => {
+      if (landed || checkPending) return;
+      checkPending = true;
+      requestAnimationFrame(() => {
+        checkPending = false;
+        if (!disposed && screenHasContent(term)) land();
+      });
+    };
+    // keystrokes in order, the ones typed before the session id arrives included
+    const queue = new WriteQueue((sid, b) => be.sessionWrite(sid, b));
+    const send = (s: string) => {
+      land();
+      queue.push(enc.encode(s));
+    };
+    const sendBytes = (b: Uint8Array) => {
+      land();
+      queue.push(b);
+    };
+    sendRef.current = send;
+    term.onData((d) => {
+      if (ctrlRef.current) {
+        setCtrlOn(false);
+        const c = withCtrl(d);
+        if (c) return send(c);
+      }
+      send(d);
+    });
+    term.onBinary((d) => sendBytes(Uint8Array.from(d, (c) => c.charCodeAt(0) & 255)));
+    term.onResize(({ cols, rows }) => {
+      if (id !== null) void be.sessionResize(id, cols, rows).catch(() => undefined);
+    });
+    const ro = new ResizeObserver(() => {
+      try {
+        fit.fit();
+      } catch {
+        /* a hidden or zero-size box: the next resize fits */
+      }
+    });
+    ro.observe(wrap);
+
+    const opened = { cols: term.cols, rows: term.rows };
+    be.sessionOpen(
+      opened.cols,
+      opened.rows,
+      (bytes) => {
+        if (!disposed) term.write(bytes, scheduleCheck);
+      },
+      (code) => {
+        if (disposed) return;
+        land();
+        setEnded({ code });
+      },
+    ).then(
+      (sid) => {
+        if (disposed) {
+          void be.sessionClose(sid);
+          return;
+        }
+        id = sid;
+        // a resize while the session was opening (the soft keyboard coming up, say) had no session to go to
+        if (term.cols !== opened.cols || term.rows !== opened.rows) void be.sessionResize(sid, term.cols, term.rows).catch(() => undefined);
+        queue.setId(sid);
+        if (!sp) term.focus();
+      },
+      (e) => {
+        if (disposed) return;
+        sp?.dispose();
+        setSplash(false);
+        setError(asLinkError(e));
+      },
+    );
+    term.focus();
+
+    return () => {
+      disposed = true;
+      queue.close();
+      ro.disconnect();
+      sp?.dispose();
+      if (id !== null) void be.sessionClose(id);
+      term.dispose();
+      termRef.current = null;
+    };
+  }, [be, label]);
+
+  const press = (k: (typeof KEYS)[number]) => {
+    const term = termRef.current;
+    if (k.ctrl) return setCtrlOn(!ctrlRef.current);
+    let seq = k.seq ?? "";
+    if (k.arrow) {
+      seq = arrowSeq(k.arrow, !!term?.modes.applicationCursorKeysMode, ctrlRef.current);
+    } else if (ctrlRef.current) {
+      seq = withCtrl(seq) ?? seq;
+    }
+    if (ctrlRef.current) setCtrlOn(false);
+    sendRef.current(seq);
+  };
+
+  return (
+    <div className="term-screen">
+      <header className="term-bar">
+        <button className="icon-btn" aria-label="Back to Home (the session keeps running)" onClick={onBack}>
+          {Icon.back}
+        </button>
+        <div className="label">
+          <b>omh</b> @ {label}
+        </div>
+      </header>
+      <div className="term-wrap" ref={wrapRef} onClick={() => termRef.current?.focus()}>
+        <div className="term-host" ref={hostRef} />
+        <canvas className="splash" ref={canvasRef} style={{ display: splash ? "block" : "none" }} aria-hidden />
+        {error && (
+          <div className="term-over">
+            <ErrorNotice error={error}>
+              <div className="btn-row">
+                {needsSetup(error) ? (
+                  <button className="btn small" onClick={onSetup}>
+                    Check on the setup screen
+                  </button>
+                ) : (
+                  <button className="btn small" onClick={onReopen}>
+                    Try again
+                  </button>
+                )}
+                <button className="btn small" onClick={onBack}>
+                  Home
+                </button>
+              </div>
+            </ErrorNotice>
+          </div>
+        )}
+        {ended && !error && (
+          <div className="term-over">
+            <div className="notice">
+              <div className="title">{endedTitle(ended.code)}</div>
+              <p className="hint">{endedText(ended.code)}</p>
+              <div className="btn-row">
+                <button className="btn small" onClick={onReopen}>
+                  Open again
+                </button>
+                <button className="btn small" onClick={onBack}>
+                  Home
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      <nav className="keys" aria-label="Extra keys">
+        {KEYS.map((k) => (
+          <button
+            key={k.label}
+            aria-label={k.aria}
+            aria-pressed={k.ctrl ? ctrl : undefined}
+            className={k.ctrl && ctrl ? "on" : undefined}
+            // keep the terminal's focus (and the soft keyboard) while a key is pressed
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => press(k)}
+          >
+            {k.label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}

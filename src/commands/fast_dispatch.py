@@ -57,6 +57,7 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "mcp": ("mcp", "_add_mcp_commands"),
     "memory": ("memory", "_add_memory_commands"),
     "menubar": ("menubar", "_add_menubar_commands"),
+    "mobile": ("mobile", "_add_mobile_commands"),
     "model": ("model_chains", "_add_model_chains_commands"),
     "model-chains": ("model_chains", "_add_model_chains_commands"),
     "ops": ("ops", "_add_ops_commands"),
@@ -178,6 +179,9 @@ def _command_module(module: str):
         return loaded
     if module == "menubar":
         from . import menubar as loaded
+        return loaded
+    if module == "mobile":
+        from . import mobile as loaded
         return loaded
     if module == "model_chains":
         from . import model_chains as loaded

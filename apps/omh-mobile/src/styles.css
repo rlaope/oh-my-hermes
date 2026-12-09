@@ -1,0 +1,646 @@
+/* omh-mobile. Terminal-native: the app lives in the same world as the omh TUI it opens and the ASCII splash that
+   morphs into it. The brand colours are the TUI's own launch look (src/tui/theme.py, LAUNCH_PALETTES["spectrum"] and
+   the default skin src/omh/skins/omh.yaml): rose for the wordmark, soft violet for section labels and the one action
+   that matters on a screen, muted violet for frames and rules, cyan for a page heading. The surface and ink ladder are
+   omher's "amethyst" dark set (apps/omher/DESIGN.md): one flat background, no gradients. Amber and red appear only
+   when a value needs a look or is a problem. Mono for the wordmark, labels, data and buttons; the platform sans only
+   for sentences. Sections are ruled lines, not boxed cards. */
+:root {
+  --bg: #08070d;
+  --raise: #13111a;
+  --raise2: #1d1928;
+  --line-soft: #1b1724;
+  --line: #27222e;
+  --line-strong: #3b3350;
+  --ink: #f5f2f8;
+  --body: #ddd7e9;
+  --muted: #a39bb3;
+  --quiet: #8e81a6;
+  --brand: #f778ba;
+  --accent: #b79cff;
+  --on-accent: #08070d;
+  --edge: #6e5a9e;
+  --heading: #7fdbff;
+  --ok: #6fd1a0;
+  --warn: #eaaf55;
+  --bad: #ee868e;
+  --bad-wash: #1a0d12;
+  --cell: #a39bb3;
+  --cell-off: #241f2d;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, "Roboto Mono", monospace;
+  --r: 4px;
+  --gutter: 20px;
+  --ease-snappy: cubic-bezier(0.05, 0.9, 0.1, 1);
+  --vvh: 100dvh;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--body);
+  font: 400 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overflow: hidden;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+.screen {
+  height: var(--vvh);
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  background: var(--bg);
+}
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px var(--gutter) 32px;
+}
+.scroll > section + section,
+.scroll > .notice + section {
+  margin-top: 28px;
+}
+
+/* ---- top bar ---------------------------------------------------------------------------------------------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 4px 6px 4px var(--gutter);
+}
+.wordmark {
+  flex: 1;
+  font: 700 17px/1 var(--mono);
+  letter-spacing: -0.01em;
+  color: var(--brand);
+}
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--muted);
+}
+.icon-btn.back {
+  margin-left: calc(12px - var(--gutter) - 2px);
+}
+.icon-btn:active {
+  background: var(--raise);
+  color: var(--ink);
+}
+.icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
+.text-btn {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px/1 var(--mono);
+}
+.text-btn:active {
+  background: var(--raise);
+  color: var(--ink);
+}
+
+/* ---- hero (the computer) ---------------------------------------------------------------------------------- */
+.hero {
+  padding: 12px 0 4px;
+}
+.host-name {
+  font: 600 30px/1.15 var(--mono);
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.host-meta {
+  margin-top: 6px;
+  font: 13px/1.4 var(--mono);
+  color: var(--muted);
+}
+.fresh {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin-top: 4px;
+  font: 12px/1.6 var(--mono);
+  color: var(--quiet);
+}
+.fresh .addr {
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.fresh .addr + span::before {
+  content: "·";
+  margin-right: 10px;
+}
+.fresh .bad {
+  color: var(--bad);
+}
+.spin {
+  display: inline-block;
+  width: 1ch;
+  color: var(--accent);
+}
+
+/* ---- section rule: "system ────────── meta" --------------------------------------------------------------- */
+.rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  font: 600 12px/1 var(--mono);
+  color: var(--accent);
+}
+.rule > i {
+  flex: 1;
+  height: 1px;
+  background: var(--edge);
+}
+.rule b {
+  margin-right: -2px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.rule .meta {
+  color: var(--muted);
+}
+
+/* ---- metric rows: name | meter | value, detail under the meter -------------------------------------------- */
+.metric {
+  display: grid;
+  grid-template-columns: 4.5ch 1fr 5.5ch;
+  align-items: center;
+  column-gap: 12px;
+  font: 13px/1.4 var(--mono);
+}
+.metric + .metric {
+  margin-top: 14px;
+}
+.metric .name {
+  color: var(--muted);
+}
+.metric .val {
+  color: var(--ink);
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.metric .val.none {
+  color: var(--quiet);
+  font-weight: 400;
+}
+.metric .detail {
+  grid-column: 2 / 4;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.metric .state {
+  color: var(--body);
+}
+.metric.warn .val,
+.metric.warn .state {
+  color: var(--warn);
+}
+.metric.bad .val,
+.metric.bad .state {
+  color: var(--bad);
+}
+
+.cells {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+}
+.cells > i {
+  flex: 1;
+  min-width: 2px;
+  background: var(--cell-off);
+  transition: background-color 0.3s var(--ease-snappy);
+}
+.cells > i.on {
+  background: var(--cell);
+}
+.cells.warn > i.on {
+  background: var(--warn);
+}
+.cells.bad > i.on {
+  background: var(--bad);
+}
+/* unknown is not zero: a dotted floor instead of empty cells */
+.cells.unknown > i {
+  background: transparent;
+  border-bottom: 1px dotted var(--line-strong);
+}
+
+/* ---- omh section -------------------------------------------------------------------------------------------- */
+.hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-bottom: 18px;
+  padding-left: 12px;
+  border-left: 1px solid var(--edge);
+  font: 12px/1.6 var(--mono);
+  color: var(--body);
+}
+.hud > span {
+  white-space: nowrap;
+}
+.hud b {
+  font-weight: 400;
+  color: var(--quiet);
+}
+.hud.empty {
+  color: var(--quiet);
+}
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  font: 13px/1.6 var(--mono);
+  color: var(--body);
+}
+.rule + .flags {
+  margin-top: 0;
+}
+.flags > span + span::before {
+  content: "·";
+  margin: 0 10px;
+  color: var(--quiet);
+}
+.flags .warn {
+  color: var(--warn);
+}
+.flags .bad {
+  color: var(--bad);
+}
+.note {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.note.warn {
+  color: var(--warn);
+}
+
+/* ---- buttons ----------------------------------------------------------------------------------------------- */
+.dock {
+  padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink);
+  font: 500 14px/1 var(--mono);
+}
+.btn:active {
+  background: var(--raise2);
+}
+.btn.primary {
+  min-height: 52px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.btn.primary:active {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.btn.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.btn.danger:active {
+  background: var(--bad-wash);
+}
+.btn:disabled,
+.btn.primary:disabled {
+  border-color: var(--line);
+  background: var(--raise);
+  color: var(--quiet);
+  cursor: default;
+}
+.btn.small {
+  width: auto;
+  font-size: 13px;
+  padding: 0 14px;
+}
+.btn svg {
+  width: 16px;
+  height: 16px;
+}
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.notice .btn.primary {
+  width: 100%;
+}
+
+/* ---- notices: a ruled block, its left rule in the state's colour -------------------------------------------- */
+.notice {
+  margin: 20px 0 0;
+  padding: 14px 16px 16px;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 var(--r) var(--r) 0;
+  background: var(--raise);
+}
+.hero + .notice {
+  margin-top: 20px;
+}
+.notice.bad {
+  border-left-color: var(--bad);
+  background: var(--bad-wash);
+}
+.notice.ok {
+  border-left-color: var(--ok);
+}
+.notice .title {
+  font: 600 15px/1.35 var(--font);
+  color: var(--ink);
+}
+.notice.bad .title {
+  color: var(--bad);
+}
+.notice.ok .title {
+  color: var(--ok);
+}
+.notice .detail {
+  margin-top: 6px;
+  font: 14px/1.5 var(--font);
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.notice .hint {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ---- setup ------------------------------------------------------------------------------------------------- */
+.page-title {
+  margin-top: 4px;
+  font: 700 19px/1.35 var(--mono);
+  letter-spacing: -0.01em;
+  color: var(--heading);
+}
+.lede {
+  margin: 8px 0 28px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.field {
+  display: block;
+  margin-bottom: 14px;
+}
+.field > span {
+  display: block;
+  margin-bottom: 6px;
+  font: 12px/1.2 var(--mono);
+  color: var(--muted);
+}
+.field input {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px var(--mono); /* 16px keeps iOS from zooming the page on focus */
+}
+.field input::placeholder {
+  color: var(--quiet);
+}
+.field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.fields-2 {
+  display: grid;
+  grid-template-columns: 1fr 92px;
+  gap: 10px;
+}
+.mono-box {
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--edge);
+  font: 12.5px/1.6 var(--mono);
+  color: var(--body);
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.fp {
+  font: 13px/1.5 var(--mono);
+  color: var(--ink);
+  word-break: break-all;
+}
+.fp.old {
+  color: var(--muted);
+}
+.fp.new {
+  color: var(--bad);
+}
+.fp-label {
+  margin-top: 12px;
+  margin-bottom: 2px;
+  font: 12px/1.2 var(--mono);
+  color: var(--quiet);
+}
+.notice .title + .fp {
+  margin-top: 10px;
+}
+.step {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.step code {
+  font: 12.5px var(--mono);
+  color: var(--body);
+}
+.cmd {
+  margin-top: 10px;
+  font: 12.5px/1.55 var(--mono);
+  color: var(--body);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.cmd::before {
+  content: "$ ";
+  color: var(--quiet);
+}
+
+/* ---- terminal: same background and type as Home, so the splash's morph lands without a seam ------------------ */
+.term-screen {
+  height: var(--vvh);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.term-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 48px;
+  padding: 0 8px 0 2px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.term-bar .label {
+  flex: 1;
+  min-width: 0;
+  font: 13px/1 var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-bar .label b {
+  color: var(--brand);
+  font-weight: 700;
+}
+.term-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.term-host {
+  position: absolute;
+  inset: 0;
+  padding: 6px 4px 0 8px;
+}
+.term-host .xterm {
+  height: 100%;
+}
+/* xterm.css paints the viewport black below the last whole row */
+.term-host .xterm .xterm-viewport {
+  background-color: var(--bg) !important;
+}
+.splash {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 2;
+}
+.term-over {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px var(--gutter);
+  background: var(--bg);
+}
+.term-over .notice {
+  width: 100%;
+  margin: 0;
+}
+.keys {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  gap: 4px;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.keys::-webkit-scrollbar {
+  display: none;
+}
+.keys button {
+  flex: 1 1 auto;
+  min-width: 30px;
+  height: 44px;
+  padding: 0 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--body);
+  font: 500 13px var(--mono);
+  touch-action: manipulation;
+}
+.keys button:active {
+  background: var(--raise2);
+  color: var(--ink);
+}
+.keys button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

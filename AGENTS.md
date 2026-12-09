@@ -172,6 +172,10 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     `tests/test_omher_boundary.py`; read it before touching app behavior, and
     read [`apps/omher/DESIGN.md`](apps/omher/DESIGN.md) before touching desktop
     UI tokens, themes, brand marks, or surfaces.
+  - **omh-mobile** (`apps/omh-mobile/`): not core; over the person's own SSH
+    it runs `omh mobile status` (local reads, fixed read-only host probes)
+    and `omh mobile session` (one foreground tmux session running the OMH
+    TUI), as [docs/OMH-MOBILE.md](docs/OMH-MOBILE.md) states.
 - No Hermes core patching.
 - Runtime artifacts are local, deterministic, schema-versioned, and
   metadata-only by default.
