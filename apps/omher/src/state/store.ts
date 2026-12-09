@@ -57,6 +57,8 @@ import type {
   Automation,
   CatalogResult,
   CloudMachinesResult,
+  DeviceDeclaration,
+  DeviceRpcError,
   InspectResult,
   OpMap,
   PluginRow,
@@ -79,6 +81,7 @@ import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { doneOf, sleptFor, type LastDone } from "./workStatus";
+import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
 
@@ -3197,6 +3200,15 @@ export interface Actions {
   subagentsRoster(bot: string): Promise<OpMap["subagents.roster"]["result"]>;
   delegationStatus(bot: string): Promise<OpMap["delegation.status"]["result"]>;
   delegationPause(bot: string, paused: boolean): Promise<OpMap["delegation.pause"]["result"]>;
+  /** Rule 92: declare or withdraw this computer on Hermes v1.0.0 gateways. */
+  declareDevice(device: DeviceDeclaration | null, bot?: string): Promise<OpMap["device.declare"]["result"]>;
+  /** Rule 92: answer one pending server->client `device.*` ask. */
+  respondDevice(params: {
+    bot: string;
+    request_id: string;
+    result?: Record<string, unknown>;
+    error?: DeviceRpcError;
+  }): Promise<OpMap["device.respond"]["result"]>;
   /** Track D: Hosted rooms, cron inbox, plugin audit, skills detail & bot desktop (rule 87). */
   inboxList(bot: string, limit?: number): Promise<OpMap["inbox.list"]["result"]>;
   inboxRead(bot: string, sessionId: string, read?: boolean): Promise<OpMap["inbox.read"]["result"]>;
@@ -4272,7 +4284,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last: now() / 1000, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
           }
         }
+        if (
+          ev.event === "device.authorize" ||
+          ev.event === "device.exec" ||
+          ev.event === "device.cancel" ||
+          ev.event === "device.release" ||
+          ev.event === "device.expired"
+        ) {
+          void handleDeviceBridgeEvent(ev, (params) => bridge.request("device.respond", params));
+          return;
+        }
         // a bot that came online after cold boot / offline failure whose threads were never loaded yet: list them now
+        if (ev.event === "bot.status" && !ev.session) {
+          if (ev.status === "online") {
+            void syncUserDeviceDeclaration((device, b) => bridge.request("device.declare", b ? { bot: b, device } : { device }), ev.bot);
+          } else if (ev.status === "offline") {
+            clearPendingDeviceAuthorizesForBot(ev.bot);
+          }
+        }
         if (
           ev.event === "bot.status" &&
           !ev.session &&
@@ -4305,6 +4334,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        void syncUserDeviceDeclaration((device, b) => bridge.request("device.declare", b ? { bot: b, device } : { device }));
         // Drop any saved held-queue entries belonging to bots that no longer exist.
         const knownBots = bots.map((b) => b.name);
         let prunedQueues = false;
@@ -5021,6 +5051,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     subagentsRoster: (bot) => bridge.request("subagents.roster", { bot }),
     delegationStatus: (bot) => bridge.request("delegation.status", { bot }),
     delegationPause: (bot, paused) => bridge.request("delegation.pause", { bot, paused }),
+    declareDevice: (device, bot) => bridge.request("device.declare", bot ? { bot, device } : { device }),
+    respondDevice: (params) => bridge.request("device.respond", params),
     inboxList: (bot, limit) => bridge.request("inbox.list", limit !== undefined ? { bot, limit } : { bot }),
     inboxRead: (bot, sessionId, read) => bridge.request("inbox.read", read !== undefined ? { bot, session_id: sessionId, read } : { bot, session_id: sessionId }),
     roomsList: (bot) => bridge.request("rooms.list", { bot }),

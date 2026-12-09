@@ -1709,7 +1709,9 @@ class DocPins(unittest.TestCase):
         # exposes mcp.servers.set_api_key or accepts secrets in UI).
         # 91: rule 91 (Launch at Login pure file-based autostart.rs with zero spawns + --background tray boot, plus
         # subagents.roster, delegation.status, and delegation.pause canonical RPC ops).
-        self.assertTrue(6 <= len(rules) <= 91, len(rules))
+        # 92: rule 92 (Reverse Remote/Cloud Agent -> Local PC user_device bridge: Rust authority default off,
+        # one session_end-gated Command::new, single-use grants, env allowlist, process-group kill-switch).
+        self.assertTrue(6 <= len(rules) <= 92, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -1938,7 +1940,7 @@ class TheOneInstaller(unittest.TestCase):
         # daemon.rs starts omher's own binary as `omher daemon --socket <path>` only when opt-in `~/.omher/agent-cli.json`
         # is enabled (rule 80).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2993,8 +2995,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
         # conversation's check and copy `ssh` (rule 70); daemon.rs starts omher's own binary as `omher daemon`
-        # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80); user_device.rs runs opt-in reverse
+        # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
 
 
 
@@ -3379,7 +3382,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
@@ -9140,3 +9143,27 @@ class AutostartAndDelegationParityBoundary(unittest.TestCase):
         self.assertIn('"delegation.status"', del_src)
         self.assertIn('"delegation.pause"', del_src)
         self.assertIn("isinstance(paused, bool)", del_src)
+
+
+class UserDeviceBridgeBoundary(unittest.TestCase):
+    """Rule 92: reverse remote/Cloud agent -> local PC user_device authority and bridge relay."""
+
+    def test_rule_92_documented_and_enforced(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("92. Reverse Remote/Cloud Agent → Local PC `user_device` Bridge", doc)
+
+        ud_rs = (ROOT / "apps" / "omher" / "src-tauri" / "src" / "user_device.rs").read_text(encoding="utf-8")
+        prod_rs = ud_rs[: ud_rs.index("#[cfg(test)]")]
+        self.assertEqual(prod_rs.count("Command::new("), 1)
+        self.assertIn("crate::session_end::may_start()", prod_rs)
+        self.assertIn("symlink_metadata", prod_rs)
+        self.assertIn("cmd.env_clear()", prod_rs)
+        self.assertIn("Self::Off", prod_rs)
+        self.assertIn("libc::setsid()", prod_rs)
+
+        src = BRIDGE.read_text(encoding="utf-8")
+        ud_py = src[src.index("async def _send_gateway_response("):src.index("async def op_folder_open(")]
+        self.assertIn('"device_bridge"', src)
+        self.assertIn("if not self.clients:", ud_py)
+        self.assertIn('return {"device_id": did, "mode": "off"}', ud_py)
+        self.assertIn("4403", ud_py)
