@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { busyFor } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
 import { AttachCard } from "./AttachCard";
+import { CloudMachines } from "./CloudMachines";
 import { linkText, SshIcon } from "./SshMarker";
 import { removePeer, retryPeer, usePeers } from "./links";
 import type { LinkEvent, PeerStatus } from "./host";
@@ -63,6 +64,7 @@ export function RemoteMachines() {
   const remote = useServerMode().mode === "remote";
   return (
     <div className="peer-set" data-testid="remote-machines">
+      <CloudMachines />
       <div className="st-gh">{t("peer.machines")}</div>
       <div className="st-grp">
         {peers.length === 0 && (

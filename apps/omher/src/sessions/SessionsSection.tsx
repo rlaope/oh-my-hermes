@@ -56,6 +56,7 @@ import { AddMachineGlyph, askEndRemote, LaptopGlyph, MachineGlyph, RemoteDeviceR
 import { askMoveConv, canMoveNow, MoveConvAsk } from "./MoveConv";
 import { isRemote, readRemoteFolders, REMOTE_AGENT_IDS, validRemoteCwd, type RemoteProbe } from "./rterm";
 import { AttachCard, type AttachSeed } from "../peers/AttachCard";
+import { CloudGlyph, selectCloudMachines } from "../peers/CloudMachines";
 import { usePeers } from "../peers/links";
 import { matchesSearch } from "../lib/textMatch";
 
@@ -232,10 +233,15 @@ function NewSessionMenu({
   // on a server (rule 47) no Hermes chat starts in a folder of this computer: its bots cannot read it
   const remote = useServerMode().mode === "remote";
   const remoteTermsOn = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).remoteTerms;
+  const storeCloud = useStore().cloud;
+  const cloudMachines = useMemo(() => (remote ? [] : selectCloudMachines(storeCloud)), [remote, storeCloud]);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudMsg, setCloudMsg] = useState("");
   const devices = useRemoteDevices();
   const [device, setDevice] = useState<string>(() => (initialDevice && remoteTermsOn ? initialDevice : "local"));
   const [quickOpen, setQuickOpen] = useState(false);
-  const currentDevice = device === "local" ? null : devices.find((d) => d.on === device) ?? null;
+  const currentCloud = device.startsWith("cloud:") ? cloudMachines.find((c) => `cloud:${c.machine.id}` === device) ?? null : null;
+  const currentDevice = device === "local" || currentCloud ? null : devices.find((d) => d.on === device) ?? null;
   const isRemoteMode = !!currentDevice;
   const [remoteCwd, setRemoteCwd] = useState<string>(() =>
     initialDevice && initialDevice !== "local" && initialFolder ? normalizeRemoteCwd(initialFolder) : "~",
@@ -342,7 +348,7 @@ function NewSessionMenu({
     });
   };
   const cycleDevice = (dir: 1 | -1) => {
-    const ids = ["local", ...devices.map((d) => d.on)];
+    const ids = ["local", ...devices.map((d) => d.on), ...cloudMachines.map((c) => `cloud:${c.machine.id}`)];
     if (ids.length <= 1) {
       if (!remote) setQuickOpen((v) => !v);
       return;
@@ -592,9 +598,13 @@ function NewSessionMenu({
           <RemoteDeviceRail
             device={device}
             devices={devices}
+            cloudMachines={cloudMachines}
             remoteOnlyMode={remote}
             quickOpen={quickOpen}
-            onPick={selectDevice}
+            onPick={(id) => {
+              setCloudMsg("");
+              selectDevice(id);
+            }}
             onToggleQuick={() => setQuickOpen((v) => !v)}
           />
         ) : (
@@ -613,7 +623,7 @@ function NewSessionMenu({
           />
         )}
 
-        <div className="ss-launch-bar">
+        {!currentCloud && <div className="ss-launch-bar">
           {isRemoteMode ? (
             <button
               type="button"
@@ -669,7 +679,7 @@ function NewSessionMenu({
               data-testid="session-filter"
             />
           </div>
-        </div>
+        </div>}
 
         {folders && isRemoteMode && (
           <div className="ss-folders ss-rfolder ss-launch-folders" data-testid="session-folders">
@@ -750,10 +760,87 @@ function NewSessionMenu({
           </div>
         )}
 
-        {!isRemoteMode && agents === null && <div className="ss-empty">{t("ss.lookingAgents")}</div>}
+        {!isRemoteMode && !currentCloud && agents === null && <div className="ss-empty">{t("ss.lookingAgents")}</div>}
 
         <div ref={list} role="menu" aria-label={t("term.new")} className={`ss-scroll ss-launch-list${more ? " more" : ""}`} data-testid="session-menu-list">
-          {!hasAnyMatch ? (
+          {currentCloud ? (
+            <div className="ss-cloud-card" data-testid={`session-cloud-panel-${currentCloud.machine.id}`}>
+              <div className="ss-cloud-head">
+                <span className="ss-cloud-title">
+                  <CloudGlyph size={14} />
+                  <b>{currentCloud.machine.name}</b>
+                  <span className="ss-dev-tab-tag">{t("cloud.badge")}</span>
+                </span>
+                <span className="ss-cloud-meta">
+                  {currentCloud.machine.asleep
+                    ? t("cloud.asleep")
+                    : currentCloud.machine.connection_id && !currentCloud.machine.disconnected
+                      ? t("cloud.connected")
+                      : t("cloud.running")}
+                  {currentCloud.orgName ? ` · ${currentCloud.orgName}` : ""}
+                </span>
+              </div>
+              {cloudMsg && <p className="ss-cloud-msg">{cloudMsg}</p>}
+              <div className="ss-cloud-acts">
+                {currentCloud.machine.asleep ? (
+                  <button
+                    type="button"
+                    className="pg-btn pri"
+                    disabled={cloudBusy}
+                    onClick={async () => {
+                      setCloudBusy(true);
+                      setCloudMsg("");
+                      try {
+                        const r = await getStore().actions.cloudStart(currentCloud.machine.id, currentCloud.accountId || undefined);
+                        setCloudMsg(r.message || t("cloud.waking", { name: currentCloud.machine.name }));
+                        await getStore().actions.loadCloud({ quiet: true });
+                      } catch (e) {
+                        setCloudMsg(String((e as { message?: string })?.message ?? e));
+                      } finally {
+                        setCloudBusy(false);
+                      }
+                    }}
+                    data-testid={`session-cloud-wake-${currentCloud.machine.id}`}
+                  >
+                    {cloudBusy ? t("cloud.wakingBtn") : t("cloud.wake")}
+                  </button>
+                ) : !(currentCloud.machine.connection_id && !currentCloud.machine.disconnected) && currentCloud.canConnect ? (
+                  <button
+                    type="button"
+                    className="pg-btn pri"
+                    disabled={cloudBusy}
+                    onClick={async () => {
+                      setCloudBusy(true);
+                      setCloudMsg("");
+                      try {
+                        const r = await getStore().actions.cloudConnect(currentCloud.machine.id, currentCloud.accountId || undefined);
+                        setCloudMsg(r.message || t("cloud.connectedNote", { name: currentCloud.machine.name }));
+                        await getStore().actions.loadCloud({ quiet: true });
+                      } catch (e) {
+                        setCloudMsg(String((e as { message?: string })?.message ?? e));
+                      } finally {
+                        setCloudBusy(false);
+                      }
+                    }}
+                    data-testid={`session-cloud-connect-${currentCloud.machine.id}`}
+                  >
+                    {cloudBusy ? t("cloud.connectingBtn") : t("cloud.connect")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="pg-btn"
+                  onClick={() => {
+                    close("pick");
+                    getStore().actions.openSettings("general");
+                  }}
+                  data-testid="session-cloud-manage"
+                >
+                  {t("cloud.manage")}
+                </button>
+              </div>
+            </div>
+          ) : !hasAnyMatch ? (
             <div className="ss-empty">{t("rterm.filterEmpty")}</div>
           ) : isRemoteMode ? (
             <>
@@ -1144,8 +1231,9 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const added = addedFolders(folders);
   const localTerms = terms.filter((r) => !isRemote(r));
   const remoteTerms = terms.filter((r) => isRemote(r));
-  // 3-tier Device → Folder → Session tree activates whenever any remote computer is registered or has sessions
-  const multiDevice = remoteDevices.length > 0 || remoteTerms.length > 0;
+  const cloudDevices = selectCloudMachines(s.cloud).filter((c) => !needle || matchesSearch(needle, c.machine.name, c.orgName));
+  // 3-tier Device → Folder → Session tree activates whenever any remote or Cloud computer is registered or has sessions
+  const multiDevice = remoteDevices.length > 0 || remoteTerms.length > 0 || cloudDevices.length > 0;
   if (terms.length === 0 && added.length === 0 && !multiDevice) return <SessionStart />;
   // with no search typed every split is one card at the top of its folder (or remote folder, from its first
   // pane's session), above that group's lone terminals, and its sessions are not rows in their groups again
@@ -1324,7 +1412,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const localRunning = localTerms.filter((r) => r.status === "running" || r.status === "starting").length;
   return (
     <nav ref={navRef} className="bot-list ss-list" aria-label={t("nav.terminals")} data-testid="session-list">
-      {needle && groups.length === 0 && remoteGroups.length === 0 && (
+      {needle && groups.length === 0 && remoteGroups.length === 0 && cloudDevices.length === 0 && (
         <div className="bot-empty" data-testid="session-none-match">
           {t("side.noSession", { q: query })}
         </div>
@@ -1428,6 +1516,50 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
                       )}
                     </div>
                   )}
+                </div>
+              </Fragment>
+            );
+          })}
+          {cloudDevices.map((c) => {
+            const m = c.machine;
+            const linked = !!m.connection_id && !m.disconnected;
+            const dot = m.missing ? "failed" : m.asleep ? "asleep" : linked ? "connected" : "ready";
+            return (
+              <Fragment key={`cloud:${m.id}`}>
+                <div className="tg-dev-sep" role="separator" />
+                <div
+                  className={`tg tg-dev tg-cloud${m.asleep ? " asleep" : ""}`}
+                  role="group"
+                  aria-label={`${t("cloud.badge")} · ${m.name}`}
+                  data-testid="term-cloud-group"
+                  data-cloud-id={m.id}
+                >
+                  <div className="tg-dev-h tg-cloud-h">
+                    <button
+                      type="button"
+                      className="tg-dev-open"
+                      onClick={() => getStore().actions.openSettings("general")}
+                      title={[c.orgName, m.name].filter(Boolean).join(" · ")}
+                      data-testid={`term-cloud-open-${m.id}`}
+                    >
+                      <span className={`tg-dev-dot ${dot}`} aria-hidden="true" />
+                      <span className="tg-ic">
+                        <CloudGlyph size={12} />
+                      </span>
+                      <span className="tg-dev-n">{m.name}</span>
+                      <span className="tg-cloud-tag">{t("cloud.badge")}</span>
+                    </button>
+                    {m.asleep && !m.missing && (
+                      <button
+                        type="button"
+                        className="tg-cloud-act"
+                        onClick={() => void getStore().actions.cloudStart(m.id, c.accountId || undefined).then(() => getStore().actions.loadCloud({ quiet: true })).catch(() => {})}
+                        data-testid={`term-cloud-wake-${m.id}`}
+                      >
+                        {t("cloud.wake")}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </Fragment>
             );

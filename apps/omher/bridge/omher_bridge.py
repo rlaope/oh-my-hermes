@@ -6315,6 +6315,247 @@ def speak_audio(answer: dict) -> tuple[str, str, str]:
     return m.group(1), m.group(2), _voice_provider(answer.get("provider"))
 
 
+# ------------------------------------------------------------ Hermes Cloud machines (BOUNDARY rule 88)
+# Talks strictly to this computer's default Hermes gateway loopback HTTP listener (`/api/cloud/machines`,
+# `/api/cloud/machines/refresh`, `/api/cloud/agents/<id>/start`, `/api/cloud/agents/<id>/connect`) using a
+# single-use `native-http` ticket minted from its control socket. Never reads Nous tokens, never contacts
+# Nous Cloud directly, and NEVER calls `/api/cloud/agents/<id>/token`.
+
+CLOUD_AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+CLOUD_ACCOUNT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+CLOUD_ANSWER_MAX = 512 * 1024
+CLOUD_TIMEOUT = 25.0
+CLOUD_DETAIL_MAX = 240
+MCP_SERVER_NAME = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+MCP_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+class CloudError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def cloud_supported() -> str:
+    """Empty when this Hermes ships its cloud web router (`/api/cloud/machines`) and native-http ticket minting."""
+    import importlib.util
+    try:
+        from hermes_cli.gateway_runtime_attach import mint_ticket
+        from hermes_cli import gateway_runtime
+        cloud_spec = importlib.util.find_spec("hermes_cli.web_routers.cloud")
+    except (ImportError, ValueError):
+        return "Hermes Cloud machines require Hermes 1.0.0 or newer."
+    if "purpose" not in inspect.signature(mint_ticket).parameters or not hasattr(gateway_runtime, "discover_gateway_endpoint"):
+        return "Hermes Cloud machines require Hermes 1.0.0 or newer."
+    if cloud_spec is None:
+        return "Hermes Cloud machines require Hermes 1.0.0 or newer."
+    return ""
+
+
+def cloud_ticket_for(home: Path) -> tuple[str, str]:
+    """(api_origin, ticket) for one Cloud request against the local default Hermes gateway."""
+    why = cloud_supported()
+    if why:
+        raise CloudError("cloud_unsupported", why)
+    from hermes_cli import gateway_runtime
+    from hermes_cli.gateway_runtime_attach import mint_ticket
+    owner_home = gateway_runtime.gateway_profile_home(home)
+    found = gateway_runtime.discover_gateway_endpoint(owner_home)
+    endpoint = getattr(found, "endpoint", None)
+    if getattr(found, "state", None) != "ready" or endpoint is None:
+        raise CloudError("cloud_not_ready", "The local Hermes gateway is not running yet.")
+    try:
+        ticket = mint_ticket(owner_home, endpoint, purpose="native-http")
+    except (RuntimeError, ValueError, OSError) as e:
+        reason = _platform_text(getattr(e, "reason", ""), 80) or type(e).__name__
+        raise CloudError("cloud_refused", f"Hermes did not give omher a ticket for this request ({reason}).")
+    if not isinstance(ticket, str) or not ticket:
+        raise CloudError("cloud_refused", "Hermes did not give omher a ticket for this request.")
+    return str(endpoint.api_origin), ticket
+
+
+def _cloud_safe_url(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    s = value.strip()
+    if not s or len(s) > 512:
+        return ""
+    try:
+        parsed = urlsplit(s)
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+        return ""
+    return s
+
+
+def _cloud_path_allowed(method: str, path: str) -> bool:
+    """Only the four non-credential Cloud endpoints (and validated query args) on the local Hermes gateway are allowed."""
+    if not isinstance(path, str) or "/token" in path.lower():
+        return False
+    base, sep, query = path.partition("?")
+    if method == "GET" and base == "/api/cloud/machines":
+        return not sep and not query
+    if method == "POST" and base == "/api/cloud/machines/refresh":
+        return not sep and not query
+    if method == "POST" and base.startswith("/api/cloud/agents/"):
+        rest = base[len("/api/cloud/agents/"):]
+        valid_agent = False
+        if rest.endswith("/start"):
+            valid_agent = bool(CLOUD_AGENT_ID.fullmatch(rest[:-len("/start")]))
+        elif rest.endswith("/connect"):
+            valid_agent = bool(CLOUD_AGENT_ID.fullmatch(rest[:-len("/connect")]))
+        if not valid_agent:
+            return False
+        if not sep:
+            return True
+        if not query.startswith("account="):
+            return False
+        return bool(CLOUD_ACCOUNT_ID.fullmatch(query[len("account="):]))
+    return False
+
+
+def cloud_request(origin: str, method: str, path: str, ticket: str, body: bytes | None = None) -> tuple[int, dict]:
+    """One loopback HTTP call to the local Hermes gateway's `/api/cloud/*` router (rule 88)."""
+    import http.client
+    if not _cloud_path_allowed(method, path):
+        raise CloudError("bad_request", "omher only reads Cloud machines and wakes or connects them.")
+    if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
+        raise CloudError("cloud_refused", "Hermes' ticket is not one omher can send.")
+    try:
+        host, port = voice_target(origin)
+    except VoiceError as e:
+        raise CloudError("cloud_refused", e.message) from None
+    conn = http.client.HTTPConnection(host, port, timeout=CLOUD_TIMEOUT)
+    expired = threading.Event()
+    held: list = []
+    watchdog = threading.Timer(CLOUD_TIMEOUT, _voice_cut, (held, expired))
+    watchdog.daemon = True
+    watchdog.start()
+    late = CloudError("cloud_timeout", f"Hermes did not answer in {int(CLOUD_TIMEOUT)} seconds.")
+    try:
+        conn.connect()
+        held.append(conn.sock)
+        if expired.is_set():
+            raise late
+        headers = {"Accept": "application/json", "X-Hermes-Gateway-Ticket": ticket}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+        status, raw = resp.status, bytearray()
+        while len(raw) <= CLOUD_ANSWER_MAX and not expired.is_set():
+            chunk = resp.read(min(65536, CLOUD_ANSWER_MAX + 1 - len(raw)))
+            if not chunk:
+                break
+            raw += chunk
+    except (TimeoutError, OSError) as e:
+        if expired.is_set() or isinstance(e, TimeoutError) or "timed out" in str(e):
+            raise late
+        raise CloudError("cloud_not_ready", "omher could not reach the local Hermes gateway.")
+    except http.client.HTTPException:
+        raise late if expired.is_set() else CloudError("cloud_failed", "Hermes' Cloud answer could not be read.")
+    except ValueError:
+        raise CloudError("cloud_failed", "omher could not build the Cloud request to Hermes.")
+    finally:
+        watchdog.cancel()
+        conn.close()
+    if expired.is_set():
+        raise late
+    if len(raw) > CLOUD_ANSWER_MAX:
+        raise CloudError("cloud_too_large", "Hermes' Cloud answer is larger than omher reads.")
+    if 300 <= status < 400:
+        raise CloudError("cloud_failed", "Hermes answered with a redirect, which omher does not follow.")
+    try:
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if status in (404, 405):
+        raise CloudError("cloud_unsupported", "This Hermes gateway does not expose Cloud machine routes.")
+    if status in (401, 403):
+        raise CloudError("cloud_refused", "Hermes refused omher's Cloud request.")
+    if status >= 400:
+        detail = data.get("detail")
+        if isinstance(detail, dict):
+            msg = _platform_text(mask_secrets(str(detail.get("message") or detail.get("code") or "")), CLOUD_DETAIL_MAX)
+        elif isinstance(detail, str):
+            msg = _platform_text(mask_secrets(detail), CLOUD_DETAIL_MAX)
+        else:
+            msg = ""
+        raise CloudError("cloud_failed", msg or f"Hermes answered HTTP {status}.")
+    return status, data
+
+
+def _project_cloud_snapshot(raw: dict) -> dict:
+    """Keep only non-credential public account and machine metadata from `/api/cloud/machines`."""
+    accounts_out: list[dict[str, Any]] = []
+    raw_accounts = raw.get("accounts") if isinstance(raw.get("accounts"), list) else []
+    for entry in raw_accounts[:16]:
+        if not isinstance(entry, dict):
+            continue
+        acc = entry.get("account") if isinstance(entry.get("account"), dict) else {}
+        org = acc.get("org") if isinstance(acc.get("org"), dict) else {}
+        acc_id = _platform_text(str(acc.get("id") or ""), 128)
+        machines_out: list[dict[str, Any]] = []
+        raw_machines = entry.get("machines") if isinstance(entry.get("machines"), list) else []
+        for m in raw_machines[:128]:
+            if not isinstance(m, dict):
+                continue
+            mid = _platform_text(str(m.get("id") or ""), 128)
+            if not mid:
+                continue
+            mname = _platform_text(str(m.get("name") or mid), 120)
+            status = _platform_text(str(m.get("status") or "UNKNOWN"), 40)
+            health = _platform_text(str(m.get("health") or "UNKNOWN"), 40)
+            gw_state = _platform_text(str(m.get("dashboardGatewayState") or m.get("gateway_state") or ""), 40)
+            asleep = bool(m.get("asleep")) if isinstance(m.get("asleep"), bool) else (
+                m.get("isSleeping") is True or status.upper() != "RUNNING"
+            )
+            conn_id = m.get("connectionId")
+            machines_out.append({
+                "id": mid,
+                "name": mname,
+                "status": status,
+                "health": health,
+                "dashboard_url": _cloud_safe_url(m.get("dashboardUrl")),
+                "gateway_state": gw_state,
+                "asleep": asleep,
+                "missing": bool(m.get("missing")),
+                "self": bool(m.get("self")),
+                "disconnected": bool(m.get("disconnected")),
+                "connection_id": _platform_text(str(conn_id), 128) if isinstance(conn_id, str) and conn_id.strip() else None,
+                "account_id": _platform_text(str(m.get("accountId") or acc_id), 128),
+            })
+        err_text = entry.get("error")
+        err_code = entry.get("errorCode")
+        listed_at = entry.get("listedAt")
+        accounts_out.append({
+            "id": acc_id,
+            "email": _platform_text(str(acc.get("email") or ""), 120),
+            "name": _platform_text(str(acc.get("name") or acc.get("displayName") or ""), 120),
+            "org_id": _platform_text(str(org.get("id") or ""), 128),
+            "org_name": _platform_text(str(org.get("name") or ""), 120),
+            "state": _platform_text(str(entry.get("state") or "idle"), 32),
+            "error": _platform_text(mask_secrets(str(err_text)), CLOUD_DETAIL_MAX) if isinstance(err_text, str) and err_text.strip() else None,
+            "error_code": _platform_text(str(err_code), 64) if isinstance(err_code, str) and err_code.strip() else None,
+            "listed_at": int(listed_at) if isinstance(listed_at, int) and not isinstance(listed_at, bool) else None,
+            "can_create": bool(acc.get("canCreate")),
+            "can_connect": bool(acc.get("canConnect", True)),
+            "machines": machines_out,
+        })
+    self_info = raw.get("self") if isinstance(raw.get("self"), dict) else {}
+    self_mid = self_info.get("machineId")
+    return {
+        "supported": True,
+        "line": "",
+        "portal_base_url": _cloud_safe_url(raw.get("portalBaseUrl")),
+        "self_machine_id": _platform_text(str(self_mid), 128) if isinstance(self_mid, str) and self_mid.strip() else None,
+        "accounts": accounts_out,
+    }
+
+
 def _strip_fences(text: str) -> str:
     """The text without its fenced code blocks (``` or ~~~): code is not read aloud, and Hermes' own cleaner, which
     drops a whole block, would not see a block cut in two by the split."""
@@ -11501,7 +11742,9 @@ PEER_FORWARD = frozenset({
     "automations.resume", "automations.remove", "inbox.list", "inbox.read",
     "rooms.list", "rooms.create", "rooms.state", "rooms.log", "rooms.send", "rooms.stop",
     "rooms.rename", "rooms.disband", "rooms.context", "rooms.continue",
+    "rooms.update_members",
     "rooms.approve", "rooms.retry", "rooms.discard", "rooms.attachUpload", "rooms.attachDownload",
+    "mcp.status", "mcp.test", "mcp.reload",
     "display.status", "display.thumbnail",
     "plugins.list", "plugins.catalog", "plugins.inspect", "plugins.audit", "skills.detail",
     "plugins.install", "plugins.toggle", "plugins.update", "plugins.remove", "plugins.reload",
@@ -12530,6 +12773,7 @@ class Bridge:
             "rooms.send": self.op_rooms_send, "rooms.stop": self.op_rooms_stop,
             "rooms.rename": self.op_rooms_rename, "rooms.disband": self.op_rooms_disband,
             "rooms.context": self.op_rooms_context, "rooms.continue": self.op_rooms_continue,
+            "rooms.update_members": self.op_rooms_update_members,
             "rooms.approve": self.op_rooms_approve, "rooms.retry": self.op_rooms_retry,
             "rooms.discard": self.op_rooms_discard,
             "rooms.attachUpload": self.op_rooms_attach_upload,
@@ -12542,11 +12786,14 @@ class Bridge:
             "plugins.remove": self.op_plugins_remove, "plugins.reload": self.op_plugins_reload,
             "apps.list": self.op_apps_list, "apps.install": self.op_apps_install, "apps.login": self.op_apps_login,
             "apps.remove": self.op_apps_remove,
+            "mcp.status": self.op_mcp_status, "mcp.test": self.op_mcp_test, "mcp.reload": self.op_mcp_reload,
             "computer.status": self.op_computer_status, "computer.bot": self.op_computer_bot,
             "computer.toggle": self.op_computer_toggle, "computer.install": self.op_computer_install,
             "computer.grant": self.op_computer_grant,
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
             "voice.speak": self.op_voice_speak,
+            "cloud.machines": self.op_cloud_machines, "cloud.refresh": self.op_cloud_refresh,
+            "cloud.start": self.op_cloud_start, "cloud.connect": self.op_cloud_connect,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
             "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
             "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
@@ -16110,18 +16357,20 @@ class Bridge:
         return await self._call_optional_rpc(conn, method, **kwargs)
 
     async def op_rooms_list(self, p) -> dict:
-        """List hosted multi-bot group rooms via Hermes `groups.list` (rule 87)."""
+        """List hosted multi-bot group rooms via Hermes `groups.list` (rule 87, rule 89)."""
         conn = await self._conn(p.get("bot"))
 
-        async def _caps() -> list[str]:
+        async def _caps() -> tuple[list[str], bool]:
             with contextlib.suppress(Exception):
                 caps = await self._call_group_rpc(conn, "groups.capabilities")
                 raw_seat = caps.get("seatable_profiles")
-                if isinstance(raw_seat, list):
-                    return [str(s) for s in raw_seat if isinstance(s, str) and s.strip()]
-            return []
+                seatable_list = [str(s) for s in raw_seat if isinstance(s, str) and s.strip()] if isinstance(raw_seat, list) else []
+                raw_methods = caps.get("methods")
+                can_edit = isinstance(raw_methods, list) and "groups.members.update" in raw_methods
+                return seatable_list, can_edit
+            return [], False
 
-        res, seatable = await asyncio.gather(self._call_group_rpc(conn, "groups.list"), _caps())
+        res, (seatable, can_edit_members) = await asyncio.gather(self._call_group_rpc(conn, "groups.list"), _caps())
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
         rooms = []
         for r in raw:
@@ -16130,13 +16379,17 @@ class Bridge:
             rid = str(r.get("room_id") or r.get("id") or "")
             if not rid:
                 continue
-            rooms.append({
+            entry: dict[str, Any] = {
                 "room_id": rid,
                 "name": str(r.get("name") or rid),
                 "members": self._room_member_names(r.get("members")),
                 "disbanded": bool(r.get("disbanded") or r.get("disbanded_at")),
-            })
-        return {"rooms": rooms, "seatable": seatable}
+            }
+            rev = r.get("revision")
+            if isinstance(rev, int) and not isinstance(rev, bool):
+                entry["revision"] = rev
+            rooms.append(entry)
+        return {"rooms": rooms, "seatable": seatable, "can_edit_members": can_edit_members}
 
     @staticmethod
     def _room_member_handle(profile: str, display_name: str | None, used: set[str]) -> str:
@@ -16294,9 +16547,13 @@ class Bridge:
         max_continues = raw_ds.get("max_continues") if isinstance(raw_ds.get("max_continues"), int) and not isinstance(raw_ds.get("max_continues"), bool) else None
         last_error = str(raw_ds.get("last_error") or "").strip()[:300] or None
 
+        rev = room.get("revision") if isinstance(room.get("revision"), int) and not isinstance(room.get("revision"), bool) else (
+            res.get("revision") if isinstance(res.get("revision"), int) and not isinstance(res.get("revision"), bool) else None
+        )
         return {
             "room_id": str(room.get("room_id") or rid.strip()),
             "name": str(room.get("name") or rid.strip()),
+            "revision": rev,
             "members": self._room_member_names(raw_members),
             "room_members": room_members,
             "context": context,
@@ -16309,6 +16566,105 @@ class Bridge:
             "pending_actions_count": len(pending_actions),
             "pending_actions": pending_actions,
             "change_events": bool(res.get("change_events", False)),
+        }
+
+    async def op_rooms_update_members(self, p) -> dict:
+        """Edit an idle hosted room's member roster atomically without losing history via `groups.members.update` (rule 89)."""
+        rid = p.get("room_id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise BridgeError("bad_request", "room_id is required")
+        expected_revision = p.get("expected_revision")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+            raise BridgeError("bad_request", "expected_revision must be a non-negative integer")
+        members = p.get("members")
+        if not isinstance(members, list):
+            raise BridgeError("bad_request", "members must be a list of 2 to 6 bots")
+        seen: set[str] = set()
+        clean_members: list[str] = []
+        for m in members:
+            if isinstance(m, str):
+                trimmed = m.strip()
+                key = trimmed.casefold()
+                if trimmed and key not in seen:
+                    seen.add(key)
+                    clean_members.append(trimmed)
+        if not (2 <= len(clean_members) <= 6):
+            raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
+        conn = await self._conn(p.get("bot"))
+        existing_by_key: dict[str, dict[str, str]] = {}
+        with contextlib.suppress(Exception):
+            cur = await self._call_group_rpc(conn, "groups.state", room_id=rid.strip())
+            cur_room = cur.get("room") if isinstance(cur.get("room"), dict) else {}
+            cur_raw = cur_room.get("members") if isinstance(cur_room.get("members"), list) else []
+            for item in cur_raw:
+                if not isinstance(item, dict):
+                    continue
+                prof = str(item.get("profile") or item.get("member_id") or "").strip()
+                mid = str(item.get("member_id") or prof).strip()
+                handle = str(item.get("handle") or "").strip()
+                dname = str(item.get("display_name") or "").strip()
+                if prof:
+                    rec = {"member_id": mid, "profile": prof, "handle": handle, "display_name": dname}
+                    existing_by_key[prof.casefold()] = rec
+                    if mid:
+                        existing_by_key[mid.casefold()] = rec
+        discovered = await asyncio.to_thread(discover_bots, self.home) if self.home else []
+        bot_labels = {b["name"]: b["display_name"] for b in discovered}
+        used_handles: set[str] = {"all", "everyone"}
+        for m in clean_members:
+            ex = existing_by_key.get(m.casefold())
+            if ex and ex.get("handle"):
+                used_handles.add(ex["handle"].lower())
+        member_objects = []
+        for m in clean_members:
+            ex = existing_by_key.get(m.casefold())
+            if ex and ex.get("handle"):
+                obj: dict[str, str] = {
+                    "member_id": ex["member_id"],
+                    "profile": ex["profile"],
+                    "handle": ex["handle"],
+                }
+                label = ex.get("display_name") or bot_labels.get(ex["profile"])
+                if label:
+                    obj["display_name"] = label
+                member_objects.append(obj)
+            else:
+                obj = {
+                    "member_id": m,
+                    "profile": m,
+                    "handle": self._room_member_handle(m, bot_labels.get(m), used_handles),
+                }
+                if bot_labels.get(m):
+                    obj["display_name"] = bot_labels[m]
+                member_objects.append(obj)
+        res = await self._call_group_rpc(
+            conn,
+            "groups.members.update",
+            room_id=rid.strip(),
+            event_id=f"omher-members-{uuid.uuid4().hex}",
+            expected_revision=expected_revision,
+            members=member_objects,
+        )
+        room = res.get("room") if isinstance(res.get("room"), dict) else {}
+        raw_out = room.get("members") if isinstance(room.get("members"), list) else member_objects
+        room_members_out = []
+        for item in raw_out:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("member_id") or item.get("profile") or "").strip()
+            if not mid:
+                continue
+            prof = str(item.get("profile") or mid).strip()
+            handle = str(item.get("handle") or prof).strip()
+            dname = str(item.get("display_name") or handle or prof).strip()
+            room_members_out.append({"member_id": mid, "profile": prof, "handle": handle, "display_name": dname})
+        rev = room.get("revision") if isinstance(room.get("revision"), int) and not isinstance(room.get("revision"), bool) else expected_revision + 1
+        return {
+            "room_id": str(room.get("room_id") or rid.strip()),
+            "name": str(room.get("name") or rid.strip()),
+            "revision": rev,
+            "members": self._room_member_names(raw_out) or clean_members,
+            "room_members": room_members_out,
         }
 
     async def op_rooms_log(self, p) -> dict:
@@ -16960,6 +17316,147 @@ class Bridge:
     async def op_apps_remove(self, p) -> dict:
         return await self._apps_run(p, "remove")
 
+    # ------------------------------------------------------------ live MCP management (BOUNDARY rule 90)
+    # Read/test/reload via Hermes 1.0.0+ `mcp.servers.status`, `mcp.servers.list`, `mcp.servers.test`, and
+    # `reload.mcp`. Explicitly NEVER exposes credential-write RPCs or any secret value (rule 41).
+
+    async def op_mcp_status(self, p) -> dict:
+        """Live MCP runtime status + redacted server metadata via Hermes `mcp.servers.status` (rule 90)."""
+        bot = self._bot(p.get("bot"))
+        conn = await self._conn(bot["name"])
+        try:
+            st = await self._call_optional_rpc(conn, "mcp.servers.status", profile=bot["name"])
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return {"supported": False, "servers": [], "checked_at": None}
+            raise
+        meta_by_name: dict[str, dict[str, Any]] = {}
+        with contextlib.suppress(Exception):
+            listed = await self._call_optional_rpc(conn, "mcp.servers.list", profile=bot["name"])
+            for row in listed.get("servers") if isinstance(listed.get("servers"), list) else []:
+                if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip():
+                    meta_by_name[row["name"].strip()] = row
+        servers_out: list[dict[str, Any]] = []
+        raw_servers = st.get("servers") if isinstance(st.get("servers"), list) else []
+        for row in raw_servers[:128]:
+            if not isinstance(row, dict):
+                continue
+            sname = _platform_text(str(row.get("name") or ""), 128)
+            if not sname:
+                continue
+            meta = meta_by_name.get(sname) or {}
+            raw_env = meta.get("env") if isinstance(meta.get("env"), list) else []
+            env_keys: list[str] = []
+            for k in raw_env[:32]:
+                if not isinstance(k, str):
+                    continue
+                key_name = k.split("=", 1)[0].strip()
+                if MCP_ENV_KEY.fullmatch(key_name):
+                    env_keys.append(key_name)
+            plugin_val = row.get("plugin") if isinstance(row.get("plugin"), str) else meta.get("plugin")
+            desc_val = meta.get("description") if isinstance(meta.get("description"), str) else ""
+            auth_val = meta.get("auth") if isinstance(meta.get("auth"), str) else None
+            oauth_present = meta.get("oauth_tokens_present") if isinstance(meta.get("oauth_tokens_present"), bool) else None
+            tools_n = row.get("tools") if isinstance(row.get("tools"), int) and not isinstance(row.get("tools"), bool) else 0
+            servers_out.append({
+                "name": sname,
+                "transport": _platform_text(str(row.get("transport") or meta.get("transport") or ""), 32),
+                "tools": max(0, tools_n),
+                "connected": bool(row.get("connected")),
+                "disabled": bool(row.get("disabled")),
+                "needs_auth": bool(row.get("needs_auth")),
+                "status": _platform_text(str(row.get("status") or "configured"), 32),
+                "source": _platform_text(str(row.get("source") or meta.get("source") or "config"), 32),
+                "plugin": _platform_text(str(plugin_val), 80) if isinstance(plugin_val, str) and plugin_val.strip() else None,
+                "description": _platform_text(mask_secrets(desc_val), 240) if desc_val else "",
+                "auth": _platform_text(auth_val, 32) if auth_val else None,
+                "oauth_tokens_present": oauth_present,
+                "env_keys": env_keys,
+            })
+        checked = st.get("checked_at")
+        return {
+            "supported": True,
+            "servers": servers_out,
+            "checked_at": int(checked) if isinstance(checked, int) and not isinstance(checked, bool) else None,
+        }
+
+    async def op_mcp_test(self, p) -> dict:
+        """Probe/inspect one configured MCP server's live tools via Hermes `mcp.servers.test` (rule 90)."""
+        bot = self._bot(p.get("bot"))
+        name = p.get("name")
+        if not isinstance(name, str) or not MCP_SERVER_NAME.fullmatch(name.strip()):
+            raise BridgeError("bad_request", "valid MCP server name is required")
+        clean_name = name.strip()
+        conn = await self._conn(bot["name"])
+        try:
+            res = await self._call_optional_rpc(
+                conn,
+                "mcp.servers.test",
+                profile=bot["name"],
+                name=clean_name,
+                refresh=bool(p.get("refresh")),
+            )
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return {"supported": False, "name": clean_name, "ok": False, "tools": [], "oauth_needed": False}
+            raise
+        raw_tools = res.get("tools") if isinstance(res.get("tools"), list) else []
+        tools_out: list[dict[str, Any]] = []
+        for item in raw_tools[:128]:
+            if not isinstance(item, dict):
+                continue
+            tname = _platform_text(str(item.get("name") or ""), 128)
+            if not tname:
+                continue
+            tdesc = _platform_text(mask_secrets(str(item.get("description") or "")), 240)
+            ann = item.get("annotations") if isinstance(item.get("annotations"), dict) else {}
+            t_entry: dict[str, Any] = {"name": tname, "description": tdesc}
+            if isinstance(ann.get("readOnlyHint"), bool):
+                t_entry["read_only"] = ann["readOnlyHint"]
+            if isinstance(ann.get("destructiveHint"), bool):
+                t_entry["destructive"] = ann["destructiveHint"]
+            if isinstance(ann.get("idempotentHint"), bool):
+                t_entry["idempotent"] = ann["idempotentHint"]
+            if isinstance(ann.get("openWorldHint"), bool):
+                t_entry["open_world"] = ann["openWorldHint"]
+            tools_out.append(t_entry)
+        err = res.get("error")
+        prompts = res.get("prompts")
+        resources = res.get("resources")
+        oauth_present = res.get("oauth_tokens_present")
+        return {
+            "supported": True,
+            "name": clean_name,
+            "ok": bool(res.get("ok")),
+            "tools": tools_out,
+            "error": _platform_text(mask_secrets(str(err)), 300) if isinstance(err, str) and err.strip() else None,
+            "prompts": int(prompts) if isinstance(prompts, int) and not isinstance(prompts, bool) else None,
+            "resources": int(resources) if isinstance(resources, int) and not isinstance(resources, bool) else None,
+            "oauth_needed": bool(res.get("oauth_needed")),
+            "oauth_tokens_present": oauth_present if isinstance(oauth_present, bool) else None,
+        }
+
+    async def op_mcp_reload(self, p) -> dict:
+        """Reload MCP servers for a bot via Hermes `reload.mcp` (rule 90)."""
+        bot = self._bot(p.get("bot"))
+        conn = await self._conn(bot["name"])
+        try:
+            res = await self._call_optional_rpc(conn, "reload.mcp", confirm=bool(p.get("confirm", True)))
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return {"supported": False, "status": "unsupported", "unavailable": [], "session_servers": []}
+            raise
+        raw_unavail = res.get("unavailable") if isinstance(res.get("unavailable"), list) else []
+        raw_servers = res.get("session_servers") if isinstance(res.get("session_servers"), list) else []
+        msg = res.get("message")
+        return {
+            "supported": True,
+            "status": _platform_text(str(res.get("status") or "reloaded"), 40),
+            "message": _platform_text(mask_secrets(str(msg)), 240) if isinstance(msg, str) and msg.strip() else None,
+            "unavailable": [_platform_text(str(x), 128) for x in raw_unavail[:64] if isinstance(x, str) and x.strip()],
+            "session_servers": [_platform_text(str(x), 128) for x in raw_servers[:64] if isinstance(x, str) and x.strip()],
+        }
+
     async def _apps_run(self, p, verb: str) -> dict:
         bot = self._bot(p.get("bot"))
         name, app = bot["name"], p.get("name")
@@ -17397,6 +17894,103 @@ class Bridge:
                 return {**head, "empty": True}
             raise
         return {**head, "empty": False, "mime": mime, "data_base64": audio, "provider": provider}
+
+    # ------------------------------------------------------------ Hermes Cloud machines (BOUNDARY rule 88)
+
+    def _cloud_ticket(self) -> tuple[str, str]:
+        return cloud_ticket_for(self.home)
+
+    async def _cloud_exchange(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        def run() -> tuple[int, dict]:
+            origin, ticket = self._cloud_ticket()
+            raw_body = json.dumps(body).encode("utf-8") if body is not None else None
+            return cloud_request(origin, method, path, ticket, raw_body)
+        try:
+            return await asyncio.to_thread(run)
+        except CloudError as e:
+            raise BridgeError(e.code, e.message) from None
+
+    async def op_cloud_machines(self, _p) -> dict:
+        """Read cached Hermes Cloud accounts and machines from the local default gateway (rule 88)."""
+        why = await asyncio.to_thread(cloud_supported)
+        if why:
+            return {"supported": False, "line": why, "portal_base_url": "", "self_machine_id": None, "accounts": []}
+        try:
+            _, data = await self._cloud_exchange("GET", "/api/cloud/machines")
+        except BridgeError as e:
+            if e.code in ("cloud_unsupported", "cloud_not_ready"):
+                return {"supported": e.code != "cloud_unsupported", "line": e.message, "portal_base_url": "", "self_machine_id": None, "accounts": []}
+            raise
+        return _project_cloud_snapshot(data)
+
+    async def op_cloud_refresh(self, p) -> dict:
+        """Force a single-flight refresh of Hermes Cloud machines on the local default gateway (rule 88)."""
+        why = await asyncio.to_thread(cloud_supported)
+        if why:
+            return {"supported": False, "line": why, "portal_base_url": "", "self_machine_id": None, "accounts": []}
+        account_id = p.get("account_id")
+        body: dict[str, str] | None = None
+        if isinstance(account_id, str) and account_id.strip():
+            aid = account_id.strip()
+            if not CLOUD_ACCOUNT_ID.fullmatch(aid):
+                raise BridgeError("bad_request", "invalid cloud account_id")
+            body = {"accountId": aid}
+        try:
+            _, data = await self._cloud_exchange("POST", "/api/cloud/machines/refresh", body)
+        except BridgeError as e:
+            if e.code in ("cloud_unsupported", "cloud_not_ready"):
+                return {"supported": e.code != "cloud_unsupported", "line": e.message, "portal_base_url": "", "self_machine_id": None, "accounts": []}
+            raise
+        return _project_cloud_snapshot(data)
+
+    async def op_cloud_start(self, p) -> dict:
+        """Wake a sleeping Hermes Cloud machine via the local default gateway (rule 88)."""
+        agent_id = p.get("agent_id")
+        if not isinstance(agent_id, str) or not CLOUD_AGENT_ID.fullmatch(agent_id.strip()):
+            raise BridgeError("bad_request", "valid cloud agent_id is required")
+        aid = agent_id.strip()
+        path = f"/api/cloud/agents/{aid}/start"
+        account_id = p.get("account_id")
+        if isinstance(account_id, str) and account_id.strip():
+            acc = account_id.strip()
+            if not CLOUD_ACCOUNT_ID.fullmatch(acc):
+                raise BridgeError("bad_request", "invalid cloud account_id")
+            path = f"{path}?account={acc}"
+        _, data = await self._cloud_exchange("POST", path)
+        status = _platform_text(str(data.get("status") or "STARTING"), 40)
+        msg = data.get("message")
+        return {
+            "ok": True,
+            "agent_id": aid,
+            "status": status,
+            "asleep": bool(data.get("asleep", False)),
+            "message": _platform_text(mask_secrets(str(msg)), CLOUD_DETAIL_MAX) if isinstance(msg, str) and msg.strip() else "",
+        }
+
+    async def op_cloud_connect(self, p) -> dict:
+        """Connect/sync a running Hermes Cloud machine on the local default gateway (rule 88)."""
+        agent_id = p.get("agent_id")
+        if not isinstance(agent_id, str) or not CLOUD_AGENT_ID.fullmatch(agent_id.strip()):
+            raise BridgeError("bad_request", "valid cloud agent_id is required")
+        aid = agent_id.strip()
+        path = f"/api/cloud/agents/{aid}/connect"
+        account_id = p.get("account_id")
+        if isinstance(account_id, str) and account_id.strip():
+            acc = account_id.strip()
+            if not CLOUD_ACCOUNT_ID.fullmatch(acc):
+                raise BridgeError("bad_request", "invalid cloud account_id")
+            path = f"{path}?account={acc}"
+        _, data = await self._cloud_exchange("POST", path)
+        conn_id = data.get("connectionId") or data.get("connection_id")
+        msg = data.get("message")
+        return {
+            "ok": True,
+            "agent_id": aid,
+            "status": _platform_text(str(data.get("status") or "RUNNING"), 40),
+            "connection_id": _platform_text(str(conn_id), 128) if isinstance(conn_id, str) and conn_id.strip() else None,
+            "dashboard_url": _cloud_safe_url(data.get("dashboardUrl") or data.get("dashboard_url")),
+            "message": _platform_text(mask_secrets(str(msg)), CLOUD_DETAIL_MAX) if isinstance(msg, str) and msg.strip() else "",
+        }
 
     def poll_routines(self) -> list[tuple[str, dict]]:
         """Compare each profile's cron/jobs.json to the last look; returns (bot, job) for each new run. A changed

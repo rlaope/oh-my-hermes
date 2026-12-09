@@ -1699,7 +1699,13 @@ class DocPins(unittest.TestCase):
         # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
         # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
         # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
-        self.assertTrue(6 <= len(rules) <= 87, len(rules))
+        # 88: rule 88 (Hermes Cloud auto-discovery: 4 local-only cloud.* ops over loopback default gateway with single-use
+        # native-http ticket, strict path allowlist refusing /token, whitelisted public projection, refused in remote-only mode).
+        # 89: rule 89 (Multi-Bot Rooms live member editing: rooms.update_members with expected_revision + 2..6 distinct members
+        # over groups.members.update, disabled while room discussion runs).
+        # 90: rule 90 (Unified live MCP management: mcp.status/test/reload via Hermes 1.0.0+ RPCs with <1.0.0 fallback; never
+        # exposes mcp.servers.set_api_key or accepts secrets in UI).
+        self.assertTrue(6 <= len(rules) <= 90, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2506,10 +2512,24 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             for name in names:
                 if name in banned or name.split(".")[0] in banned:
                     imported.append((name, owner.get(id(node), "<module>")))
-        self.assertEqual(sorted(imported), [("http.client", "discord_emoji_request"), ("http.client", "voice_request")])
+        self.assertEqual(
+            sorted(imported),
+            [
+                ("http.client", "cloud_request"),
+                ("http.client", "discord_emoji_request"),
+                ("http.client", "voice_request"),
+            ],
+        )
         conns = [(owner.get(id(c), "<module>"), ast.unparse(c.func)) for c in ast.walk(self.tree) if isinstance(c, ast.Call)
                  and ast.unparse(c.func).split(".")[-1] in ("HTTPConnection", "HTTPSConnection", "urlopen", "build_opener", "Request")]
-        self.assertEqual(sorted(conns), [("discord_emoji_request", "http.client.HTTPSConnection"), ("voice_request", "http.client.HTTPConnection")])
+        self.assertEqual(
+            sorted(conns),
+            [
+                ("cloud_request", "http.client.HTTPConnection"),
+                ("discord_emoji_request", "http.client.HTTPSConnection"),
+                ("voice_request", "http.client.HTTPConnection"),
+            ],
+        )
         for word in ("ProxyHandler", "set_tunnel", "urlopen", "HTTPRedirectHandler", "voice-config",
                      "transcribe-stream", "speak-stream", "voice-live"):
             self.assertNotIn(word, self.source, word)
@@ -6321,8 +6341,9 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         self.assertIn("out.append({'name': name, 'description': _clip(desc, 200), 'auth': kind, 'asks': asks, 'terminal': terminal})",
                       catalog)
         self.assertIn("if child.is_symlink() or manifest.is_symlink()", catalog)
-        # Hermes' gateway MCP calls are never used: no reload, no server writes, no OAuth session from omher
-        for rpc in ('"reload.mcp"', "'reload.mcp'", "mcp.servers", '"mcp.catalog"', "reload_mcp("):
+        # Hermes' gateway MCP write/credential calls are never used: no server writes or API key setting from omher
+        # (read-only status/test and explicit reload are governed separately by rule 90)
+        for rpc in ("mcp.servers.set_api_key", "mcp.servers.add", "mcp.servers.remove", '"mcp.catalog"', "reload_mcp("):
             self.assertNotIn(rpc, self.src, rpc)
         run = self._body("_apps_run")
         for word in ("restart", "reload", "_call(", "_conn("):
@@ -9031,7 +9052,7 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn('await out(\n                "btw.answer",', src)
         self.assertIn('await self._mutate_session(conn, main, chat, "branch", payload)', src)
         self.assertIn('await self._mutate_session(conn, main, chat, "compress", {})', src)
-        self.assertNotIn("mcp.reload", src)
+        self.assertNotIn("mcp.servers.set_api_key", src)
 
         audit_src = src[src.index("async def op_plugins_audit("):src.index("async def op_skills_detail(")]
         self.assertIn("_ensure_omh_importable()", audit_src)
@@ -9058,3 +9079,40 @@ class UsageCliQuotaBoundary(unittest.TestCase):
         self.assertNotIn("'--refresh'", cli_src)
         for banned in ("auth.json", "write_text", "write_bytes", "unlink", "http.client"):
             self.assertNotIn(banned, cli_src, banned)
+
+
+class HermesV1CloudRoomsMcpBoundary(unittest.TestCase):
+    """Rules 88, 89, and 90: Hermes v1.0.0 Cloud auto-discovery, Rooms member editing, and live MCP management."""
+
+    def test_rules_88_89_90_documented_and_enforced(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("88. Hermes Cloud Machine Auto-Discovery", doc)
+        self.assertIn("89. Multi-Bot Rooms Live Member Editing", doc)
+        self.assertIn("90. Unified Live MCP Management", doc)
+
+        src = BRIDGE.read_text(encoding="utf-8")
+        # Rule 88: Cloud loopback allowlist forbids /token and validates loopback via voice_target.
+        cloud_src = src[src.index("def cloud_supported("):src.index("def _strip_fences(")]
+        self.assertIn('"/token" in path.lower()', cloud_src)
+        self.assertIn("voice_target(origin)", cloud_src)
+        self.assertIn("X-Hermes-Gateway-Ticket", cloud_src)
+        self.assertNotIn("auth.json", cloud_src)
+
+        # Rule 88: remoteOps.ts refuses all four cloud.* ops in remote-only mode.
+        remote_ops = (ROOT / "apps" / "omher" / "src" / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        for op in ("cloud.machines", "cloud.refresh", "cloud.start", "cloud.connect"):
+            self.assertRegex(remote_ops, rf'"{re.escape(op)}":\s*\{{\s*send:\s*"never"')
+
+        # Rule 89: rooms.update_members enforces expected_revision and 2..6 members via groups.members.update.
+        rm_src = src[src.index("async def op_rooms_update_members("):src.index("async def op_rooms_log(")]
+        self.assertIn("expected_revision", rm_src)
+        self.assertIn("2 <= len(clean_members) <= 6", rm_src)
+        self.assertIn('"groups.members.update"', rm_src)
+
+        # Rule 90: live MCP management never exposes mcp.servers.set_api_key.
+        mcp_src = src[src.index("async def op_mcp_status("):src.index("async def _apps_run(")]
+        self.assertIn('"mcp.servers.status"', mcp_src)
+        self.assertIn('"mcp.servers.test"', mcp_src)
+        self.assertIn('"reload.mcp"', mcp_src)
+        self.assertNotIn("mcp.servers.set_api_key", src)
+        self.assertNotIn("set_api_key", mcp_src)

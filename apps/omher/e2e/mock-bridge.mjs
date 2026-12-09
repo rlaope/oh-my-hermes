@@ -1175,6 +1175,10 @@ function kanbanCheck(p, needTask = true) {
 }
 
 let memoryState = {};
+let cloudState = null;
+let mcpLiveState = null;
+let mockRooms = new Map();
+let mockRoomsCanEdit = true;
 function memoryReset() {
   memoryState = {
     approved_count: 14,
@@ -1188,9 +1192,23 @@ function memoryReset() {
   };
 }
 
+function v1AdoptionReset() {
+  cloudState = {
+    supported: true,
+    line: "",
+    portal_base_url: "https://cloud.nousresearch.com",
+    self_machine_id: null,
+    accounts: [],
+  };
+  mcpLiveState = { supported: false, servers: {}, probes: {} };
+  mockRooms = new Map();
+  mockRoomsCanEdit = true;
+}
+
 function reset() {
   kanbanReset();
   memoryReset();
+  v1AdoptionReset();
   goneTrees.clear();
   usageFixture = "default";
   gitFolders = {};
@@ -2264,6 +2282,214 @@ const OPS = {
   "apps.install": (p) => appRun(p, "install"),
   "apps.login": (p) => appRun(p, "login"),
   "apps.remove": (p) => appRun(p, "remove"),
+  "mcp.status": (p) => {
+    const b = needBotAny(p);
+    if (!mcpLiveState?.supported) return { supported: false, servers: [], checked_at: null };
+    const list = mcpLiveState.servers[b.name] ?? mcpLiveState.servers["*"] ?? [];
+    return { supported: true, servers: structuredClone(list), checked_at: Math.floor(Date.now() / 1000) };
+  },
+  "mcp.test": (p) => {
+    const b = needBotAny(p);
+    const name = String(p.name ?? "").trim();
+    if (!name) throw new OpError("bad_request", "valid MCP server name is required");
+    if (!mcpLiveState?.supported) return { supported: false, name, ok: false, tools: [], oauth_needed: false };
+    const hit = mcpLiveState.probes[`${b.name}:${name}`] ?? mcpLiveState.probes[name];
+    if (hit) return structuredClone({ supported: true, name, ...hit });
+    return {
+      supported: true,
+      name,
+      ok: true,
+      tools: [{ name: `${name}_ping`, description: "Check connectivity", read_only: true }],
+      error: null,
+      prompts: 0,
+      resources: 0,
+      oauth_needed: false,
+      oauth_tokens_present: true,
+    };
+  },
+  "mcp.reload": (p) => {
+    const b = needBotAny(p);
+    if (!mcpLiveState?.supported) return { supported: false, status: "unsupported", unavailable: [], session_servers: [] };
+    const list = mcpLiveState.servers[b.name] ?? mcpLiveState.servers["*"] ?? [];
+    const active = list.filter((s) => !s.disabled && s.status !== "failed").map((s) => s.name);
+    const unavail = list.filter((s) => s.status === "failed").map((s) => s.name);
+    return { supported: true, status: "reloaded", message: null, unavailable: unavail, session_servers: active };
+  },
+  "cloud.machines": () => structuredClone(cloudState),
+  "cloud.refresh": () => structuredClone(cloudState),
+  "cloud.start": (p) => {
+    const aid = String(p.agent_id ?? "").trim();
+    if (!aid) throw new OpError("bad_request", "valid cloud agent_id is required");
+    for (const acc of cloudState.accounts ?? []) {
+      for (const m of acc.machines ?? []) {
+        if (m.id === aid) {
+          m.asleep = false;
+          m.status = "RUNNING";
+          return { ok: true, agent_id: aid, status: "RUNNING", asleep: false, message: `Started ${m.name}.` };
+        }
+      }
+    }
+    return { ok: true, agent_id: aid, status: "STARTING", asleep: false, message: "" };
+  },
+  "cloud.connect": (p) => {
+    const aid = String(p.agent_id ?? "").trim();
+    if (!aid) throw new OpError("bad_request", "valid cloud agent_id is required");
+    for (const acc of cloudState.accounts ?? []) {
+      for (const m of acc.machines ?? []) {
+        if (m.id === aid) {
+          m.connection_id = m.connection_id || `conn-${aid}`;
+          m.disconnected = false;
+          return {
+            ok: true,
+            agent_id: aid,
+            status: "RUNNING",
+            connection_id: m.connection_id,
+            dashboard_url: m.dashboard_url || "",
+            message: `Connected ${m.name}.`,
+          };
+        }
+      }
+    }
+    return { ok: true, agent_id: aid, status: "RUNNING", connection_id: `conn-${aid}`, dashboard_url: "", message: "" };
+  },
+  "rooms.list": () => {
+    const list = [...mockRooms.values()].map((r) => ({
+      room_id: r.room_id,
+      name: r.name,
+      members: r.members.map((m) => m.profile),
+      disbanded: !!r.disbanded,
+      revision: r.revision,
+    }));
+    return {
+      rooms: list,
+      seatable: Object.values(bots).filter((b) => !b.host).map((b) => b.name),
+      can_edit_members: mockRoomsCanEdit,
+    };
+  },
+  "rooms.create": (p) => {
+    const name = String(p.name ?? "").trim();
+    const members = Array.isArray(p.members) ? p.members.map((m) => String(m).trim()).filter(Boolean) : [];
+    if (!name || members.length < 2) throw new OpError("bad_request", "need room name and 2..6 members");
+    const rid = `room-${++idSeq}`;
+    const meta = members.map((m) => ({
+      member_id: m,
+      profile: m,
+      handle: m.toLowerCase(),
+      display_name: bots[m]?.display_name ?? m,
+    }));
+    const room = {
+      room_id: rid,
+      name,
+      revision: 1,
+      disbanded: false,
+      driver_status: "idle",
+      members: meta,
+      context: { purpose: "", notes: "", routing: "everyone", lead_member_id: "" },
+      events: [],
+    };
+    mockRooms.set(rid, room);
+    return { room_id: rid, name, members };
+  },
+  "rooms.state": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    return {
+      room_id: r.room_id,
+      name: r.name,
+      revision: r.revision,
+      members: r.members.map((m) => m.profile),
+      room_members: structuredClone(r.members),
+      context: structuredClone(r.context),
+      routing_modes: ["everyone", "auto", "lead"],
+      driver_status: r.driver_status,
+      member_activity: [],
+      max_rounds: 6,
+      max_continues: 3,
+      last_error: null,
+      pending_actions_count: 0,
+      pending_actions: [],
+      change_events: false,
+    };
+  },
+  "rooms.log": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const since = Number(p.since_seq ?? 0);
+    const evs = r.events.filter((e) => e.seq > since);
+    const latest = r.events.reduce((m, e) => Math.max(m, e.seq), 0);
+    return { events: structuredClone(evs), cursor: latest, latest_seq: latest, has_more: false };
+  },
+  "rooms.send": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const seq = r.events.length + 1;
+    r.events.push({
+      seq,
+      event_id: `ev-${seq}`,
+      sender: "user",
+      profile: "user",
+      kind: "message.user",
+      text: String(p.text ?? ""),
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    return { accepted: true, driver_started: false };
+  },
+  "rooms.rename": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    r.name = String(p.name ?? r.name).trim() || r.name;
+    return { room_id: r.room_id, name: r.name };
+  },
+  "rooms.context": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    r.context = {
+      purpose: String(p.purpose ?? r.context.purpose),
+      notes: String(p.notes ?? r.context.notes),
+      routing: String(p.routing ?? r.context.routing),
+      lead_member_id: String(p.lead_member_id ?? r.context.lead_member_id),
+    };
+    return structuredClone(r.context);
+  },
+  "rooms.disband": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (r) r.disbanded = true;
+    return { disbanded: true };
+  },
+  "rooms.update_members": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    if (r.driver_status !== "idle") throw new OpError("room_busy", "room has an active discussion");
+    if (typeof p.expected_revision === "number" && p.expected_revision !== r.revision) {
+      throw new OpError("revision_conflict", "room revision changed");
+    }
+    const members = Array.isArray(p.members) ? p.members.map((m) => String(m).trim()).filter(Boolean) : [];
+    if (members.length < 2 || members.length > 6) throw new OpError("bad_request", "a room requires 2 to 6 members");
+    r.members = members.map((m) => ({
+      member_id: m,
+      profile: m,
+      handle: m.toLowerCase(),
+      display_name: bots[m]?.display_name ?? m,
+    }));
+    r.revision += 1;
+    const seq = r.events.length + 1;
+    r.events.push({
+      seq,
+      event_id: `ev-${seq}`,
+      sender: "system",
+      kind: "members.updated",
+      text: "",
+      member_ids: members,
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    return {
+      room_id: r.room_id,
+      name: r.name,
+      revision: r.revision,
+      members,
+      room_members: structuredClone(r.members),
+    };
+  },
   "computer.status": () => {
     if (computerBusy > 0) {
       computerBusy -= 1;
@@ -3137,6 +3363,45 @@ const OPS = {
   "mock.appsNext": (p) => {
     appsNext[String(p.verb)] = { line: String(p.line) };
     return {};
+  },
+  "mock.cloud": (p) => {
+    cloudState = {
+      supported: p.supported !== false,
+      line: typeof p.line === "string" ? p.line : "",
+      portal_base_url: typeof p.portal_base_url === "string" ? p.portal_base_url : "https://cloud.nousresearch.com",
+      self_machine_id: typeof p.self_machine_id === "string" ? p.self_machine_id : null,
+      accounts: Array.isArray(p.accounts) ? structuredClone(p.accounts) : [],
+    };
+    return {};
+  },
+  "mock.mcp": (p) => {
+    mcpLiveState = {
+      supported: p.supported !== false,
+      servers: p.servers && typeof p.servers === "object" ? structuredClone(p.servers) : {},
+      probes: p.probes && typeof p.probes === "object" ? structuredClone(p.probes) : {},
+    };
+    return {};
+  },
+  "mock.roomSeed": (p) => {
+    const rid = String(p.room_id ?? `room-${++idSeq}`);
+    const members = (Array.isArray(p.members) ? p.members : ["kami", "friren"]).map((m) => ({
+      member_id: String(m),
+      profile: String(m),
+      handle: String(m).toLowerCase(),
+      display_name: bots[String(m)]?.display_name ?? String(m),
+    }));
+    mockRooms.set(rid, {
+      room_id: rid,
+      name: String(p.name ?? "Design Room"),
+      revision: typeof p.revision === "number" ? p.revision : 1,
+      disbanded: false,
+      driver_status: typeof p.driver_status === "string" ? p.driver_status : "idle",
+      members,
+      context: { purpose: "", notes: "", routing: "everyone", lead_member_id: "" },
+      events: Array.isArray(p.events) ? structuredClone(p.events) : [],
+    });
+    if (typeof p.can_edit_members === "boolean") mockRoomsCanEdit = p.can_edit_members;
+    return { room_id: rid };
   },
   "mock.linear": (p) => {
     const b = needBot(p);
