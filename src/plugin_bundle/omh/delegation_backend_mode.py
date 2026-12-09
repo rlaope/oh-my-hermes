@@ -36,6 +36,7 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import urlparse
 
 from .delegation_routing import _config_path, _read_config_snapshot, read_delegation_settings
+from .local_runtime import is_known_cloud_proxy_provider_id
 from .route_endpoint_guard import BOM
 
 DEFAULT_BACKEND = "default"
@@ -346,13 +347,18 @@ def _local_host(base_url: str) -> bool:
 def is_local_option(option: Mapping[str, str]) -> bool:
     """Whether a model_map option runs on this machine or its private network.
 
-    Its ``base_url`` decides when it names one; with none, only a provider
-    Hermes itself serves locally counts. A cloud provider never does.
+    Known cloud-proxy providers (e.g. CLIProxyAPI on loopback) never count as
+    local. Otherwise its ``base_url`` decides when it names one; with none,
+    only a provider Hermes itself serves locally counts. A cloud provider never
+    does.
     """
+    provider = str(option.get("provider", "") or "").strip()
+    if is_known_cloud_proxy_provider_id(provider):
+        return False
     base_url = str(option.get("base_url", "") or "").strip()
     if base_url:
         return _local_host(base_url)
-    return str(option.get("provider", "") or "").strip().casefold() in _LOCAL_PROVIDERS
+    return provider.casefold() in _LOCAL_PROVIDERS
 
 
 def category_options(

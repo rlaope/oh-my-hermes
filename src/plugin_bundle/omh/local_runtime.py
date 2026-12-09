@@ -38,6 +38,19 @@ _ON_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
 _OFF_VALUES: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 _AUTO_VALUES: Final[frozenset[str]] = frozenset({"", "auto"})
 
+# Known local proxies that forward requests to cloud providers (e.g. CLIProxyAPI).
+# Matched by exact normalized provider id (accepting a single `custom:` prefix)
+# so loopback proxy endpoints are not misclassified as local inference servers.
+CLOUD_PROXY_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {
+        "cliproxyapi",
+        "cli-proxy-api",
+        "claude-proxy",
+        "cliproxy",
+        "cliproxyapi-direct",
+    }
+)
+
 # Local inference provider ids. Deliberately excludes `ollama-cloud` (a cloud gateway).
 LOCAL_PROVIDERS: Final[frozenset[str]] = frozenset(
     {
@@ -161,6 +174,19 @@ def is_local_provider_id(provider: object) -> bool:
     return bool(key) and key in LOCAL_PROVIDERS
 
 
+def is_known_cloud_proxy_provider_id(provider: object) -> bool:
+    """True when ``provider`` names a known loopback cloud relay (e.g. CLIProxyAPI).
+
+    Normalizes case/whitespace and accepts at most one leading ``custom:`` prefix.
+    """
+    key = str(provider or "").strip().casefold()
+    if not key:
+        return False
+    if key.startswith("custom:"):
+        key = key[len("custom:"):].strip()
+    return key in CLOUD_PROXY_PROVIDERS
+
+
 def is_local_model_id(model: object) -> bool:
     """True when ``model`` carries an explicit local spelling (Ollama tag, GGUF/MLX/quant suffix, or local projection)."""
     raw = str(model or "").strip()
@@ -274,6 +300,7 @@ def read_local_runtime_posture(
         if not effective_base_url and effective_provider:
             effective_base_url = _safe_scalar(config_text, ("providers", effective_provider, "base_url"))
 
+    known_cloud_proxy = is_known_cloud_proxy_provider_id(effective_provider)
     explicit_non_local_provider = bool(
         effective_provider
         and effective_provider.casefold() not in {"auto", "custom"}
@@ -281,20 +308,21 @@ def read_local_runtime_posture(
     )
 
     reasons: list[str] = []
-    if effective_base_url:
-        if is_local_base_url(effective_base_url):
-            reasons.append(f"base_url:{effective_base_url}")
-    elif is_local_provider_id(effective_provider):
-        reasons.append(f"provider:{effective_provider.casefold()}")
-
-    if is_local_model_id(effective_model):
-        # An explicit cloud base_url OR an explicit cloud provider (e.g. `ollama-cloud`,
-        # `openrouter`, `anthropic`) with no local base_url overrides a local model spelling.
+    if not known_cloud_proxy:
         if effective_base_url:
             if is_local_base_url(effective_base_url):
+                reasons.append(f"base_url:{effective_base_url}")
+        elif is_local_provider_id(effective_provider):
+            reasons.append(f"provider:{effective_provider.casefold()}")
+
+        if is_local_model_id(effective_model):
+            # An explicit cloud base_url OR an explicit cloud provider (e.g. `ollama-cloud`,
+            # `openrouter`, `anthropic`) with no local base_url overrides a local model spelling.
+            if effective_base_url:
+                if is_local_base_url(effective_base_url):
+                    reasons.append(f"model:{effective_model}")
+            elif not explicit_non_local_provider:
                 reasons.append(f"model:{effective_model}")
-        elif not explicit_non_local_provider:
-            reasons.append(f"model:{effective_model}")
 
     detected_local = bool(reasons)
     if mode == "on":
