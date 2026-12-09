@@ -134,6 +134,22 @@ BACKFILL_POSTURES = (UNSET_POSTURE, "no_backfill", "backfill_bounded_window")
 # is the threshold, which is why an explicit posture also demands a count.
 FAILURE_PAUSE_POSTURES = (UNSET_POSTURE, "pause_after_consecutive_failures")
 
+# Opt-in named failure-policy presets. Bare `build_recurring_intent()` still
+# leaves every posture at `UNSET_POSTURE`; presets are only applied when the
+# caller explicitly selects one.
+POLICY_PRESETS: dict[str, dict[str, Any]] = {
+    "quiet_swe_watch": {
+        "overlap_posture": "skip_when_running",
+        "missed_run_posture": "run_once_when_late",
+        "retry_posture": "no_retry",
+        "retry_max_attempts": 0,
+        "backfill_posture": "no_backfill",
+        "backfill_max_windows": 0,
+        "failure_pause_posture": "pause_after_consecutive_failures",
+        "failure_pause_threshold": 3,
+    },
+}
+
 RETRY_ATTEMPT_LIMIT = 10
 BACKFILL_WINDOW_LIMIT = 10
 FAILURE_PAUSE_THRESHOLD_LIMIT = 20
@@ -195,7 +211,9 @@ FAILURE_POLICY_CLAIM_BOUNDARY = (
     "decide_recurring_occurrence projects onto one situation an approved runtime surface reported. OMH runs no "
     "scheduler: it never starts, skips, queues, retries, or backfills an occurrence, and a decision payload is "
     "not evidence that the runtime did what the policy says. The only thing OMH changes by itself is this local "
-    "record, when recorded failures reach the declared threshold and it pauses itself."
+    "record, when recorded failures reach the declared threshold and it pauses itself. Hermes cron does not "
+    "auto-pause host jobs: only this local OMH record pauses itself when recorded failures reach the declared "
+    "threshold."
 )
 
 
@@ -282,6 +300,7 @@ REVISION_DIGEST_FIELDS = (
     # The remaining four failure-policy decisions and their bounds. They are in
     # the digest so that changing a policy produces a revision the already
     # recorded occurrences do not cover.
+    "failure_policy.policy_preset",
     "failure_policy.missed_run.posture",
     "failure_policy.retry.posture",
     "failure_policy.retry.max_attempts",
@@ -315,6 +334,7 @@ def build_recurring_intent(
     backfill_max_windows: int = 0,
     failure_pause_posture: str = UNSET_POSTURE,
     failure_pause_threshold: int = 0,
+    policy_preset: str | None = None,
     source: str = "",
     intent_id: str | None = None,
     created_at: str | None = None,
@@ -332,16 +352,54 @@ def build_recurring_intent(
         raise ValueError("recurring intent request is required")
     if owner_kind not in OWNER_KINDS:
         raise ValueError(f"unsupported recurring intent owner_kind: {owner_kind}")
-    if overlap_posture not in OVERLAP_POSTURES:
-        raise ValueError(f"unsupported recurring intent overlap_posture: {overlap_posture}")
+    preset_values: dict[str, Any] = {}
+    if policy_preset is not None:
+        if policy_preset not in POLICY_PRESETS:
+            raise ValueError(f"unsupported recurring intent policy_preset: {policy_preset}")
+        preset_values = POLICY_PRESETS[policy_preset]
+    resolved_overlap = (
+        preset_values["overlap_posture"] if preset_values and overlap_posture == UNSET_POSTURE else overlap_posture
+    )
+    resolved_missed_run = (
+        preset_values["missed_run_posture"]
+        if preset_values and missed_run_posture == UNSET_POSTURE
+        else missed_run_posture
+    )
+    resolved_retry = preset_values["retry_posture"] if preset_values and retry_posture == UNSET_POSTURE else retry_posture
+    resolved_retry_attempts = (
+        preset_values["retry_max_attempts"]
+        if preset_values and retry_posture == UNSET_POSTURE and retry_max_attempts == 0
+        else retry_max_attempts
+    )
+    resolved_backfill = (
+        preset_values["backfill_posture"] if preset_values and backfill_posture == UNSET_POSTURE else backfill_posture
+    )
+    resolved_backfill_windows = (
+        preset_values["backfill_max_windows"]
+        if preset_values and backfill_posture == UNSET_POSTURE and backfill_max_windows == 0
+        else backfill_max_windows
+    )
+    resolved_failure_pause = (
+        preset_values["failure_pause_posture"]
+        if preset_values and failure_pause_posture == UNSET_POSTURE
+        else failure_pause_posture
+    )
+    resolved_failure_pause_threshold = (
+        preset_values["failure_pause_threshold"]
+        if preset_values and failure_pause_posture == UNSET_POSTURE and failure_pause_threshold == 0
+        else failure_pause_threshold
+    )
+    if resolved_overlap not in OVERLAP_POSTURES:
+        raise ValueError(f"unsupported recurring intent overlap_posture: {resolved_overlap}")
     failure_policy = _failure_policy(
-        missed_run_posture=missed_run_posture,
-        retry_posture=retry_posture,
-        retry_max_attempts=retry_max_attempts,
-        backfill_posture=backfill_posture,
-        backfill_max_windows=backfill_max_windows,
-        failure_pause_posture=failure_pause_posture,
-        failure_pause_threshold=failure_pause_threshold,
+        missed_run_posture=resolved_missed_run,
+        retry_posture=resolved_retry,
+        retry_max_attempts=resolved_retry_attempts,
+        backfill_posture=resolved_backfill,
+        backfill_max_windows=resolved_backfill_windows,
+        failure_pause_posture=resolved_failure_pause,
+        failure_pause_threshold=resolved_failure_pause_threshold,
+        policy_preset=policy_preset or "",
     )
     created = created_at or utc_now()
     hints = {"schedule": schedule.strip(), "delivery": delivery.strip(), "silence": silence.strip()}
@@ -369,7 +427,7 @@ def build_recurring_intent(
         "silence_policy": derived["silence_policy"],
         "scope": _scope(clean_request, scope=scope),
         "owner_profile": _owner_profile(owner=owner, owner_kind=owner_kind),
-        "overlap_posture": _overlap_posture(overlap_posture),
+        "overlap_posture": _overlap_posture(resolved_overlap),
         "failure_policy": failure_policy,
         "required_approval": {
             "required": True,
@@ -442,6 +500,7 @@ def revise_recurring_intent(
     backfill_max_windows: int | None = None,
     failure_pause_posture: str | None = None,
     failure_pause_threshold: int | None = None,
+    policy_preset: str | None = None,
 ) -> dict[str, Any]:
     """Return a revised copy with a new revision id, paused again if it was active.
 
@@ -455,6 +514,8 @@ def revise_recurring_intent(
     """
     if owner_kind is not None and owner_kind not in OWNER_KINDS:
         raise ValueError(f"unsupported recurring intent owner_kind: {owner_kind}")
+    if policy_preset is not None and policy_preset not in POLICY_PRESETS:
+        raise ValueError(f"unsupported recurring intent policy_preset: {policy_preset}")
     if overlap_posture is not None and overlap_posture not in OVERLAP_POSTURES:
         raise ValueError(f"unsupported recurring intent overlap_posture: {overlap_posture}")
     revised = revised_at or utc_now()
@@ -484,20 +545,77 @@ def revise_recurring_intent(
             owner=str(profile["owner"]) if owner is None else owner,
             owner_kind=str(profile["owner_kind"]) if owner_kind is None else owner_kind,
         )
-    if overlap_posture is not None:
-        updated["overlap_posture"] = _overlap_posture(overlap_posture)
+    preset_values = POLICY_PRESETS[policy_preset] if policy_preset is not None else None
+    effective_overlap = (
+        overlap_posture
+        if overlap_posture is not None
+        else (preset_values["overlap_posture"] if preset_values is not None else None)
+    )
+    if effective_overlap is not None:
+        updated["overlap_posture"] = _overlap_posture(effective_overlap)
     current_policy = updated["failure_policy"]
-    updated["failure_policy"] = _failure_policy(
-        missed_run_posture=_kept(missed_run_posture, current_policy["missed_run"]["posture"]),
-        retry_posture=_kept(retry_posture, current_policy["retry"]["posture"]),
-        retry_max_attempts=_kept(retry_max_attempts, current_policy["retry"]["max_attempts"]),
-        backfill_posture=_kept(backfill_posture, current_policy["backfill"]["posture"]),
-        backfill_max_windows=_kept(backfill_max_windows, current_policy["backfill"]["max_windows"]),
-        failure_pause_posture=_kept(failure_pause_posture, current_policy["failure_pause"]["posture"]),
-        failure_pause_threshold=_kept(
+    if preset_values is not None:
+        next_missed_run = (
+            missed_run_posture if missed_run_posture is not None else preset_values["missed_run_posture"]
+        )
+        next_retry = retry_posture if retry_posture is not None else preset_values["retry_posture"]
+        next_retry_attempts = (
+            retry_max_attempts
+            if retry_max_attempts is not None
+            else (preset_values["retry_max_attempts"] if retry_posture is None else 0)
+        )
+        next_backfill = backfill_posture if backfill_posture is not None else preset_values["backfill_posture"]
+        next_backfill_windows = (
+            backfill_max_windows
+            if backfill_max_windows is not None
+            else (preset_values["backfill_max_windows"] if backfill_posture is None else 0)
+        )
+        next_failure_pause = (
+            failure_pause_posture if failure_pause_posture is not None else preset_values["failure_pause_posture"]
+        )
+        next_failure_pause_threshold = (
+            failure_pause_threshold
+            if failure_pause_threshold is not None
+            else (preset_values["failure_pause_threshold"] if failure_pause_posture is None else 0)
+        )
+        next_preset = policy_preset or ""
+    else:
+        next_missed_run = _kept(missed_run_posture, current_policy["missed_run"]["posture"])
+        next_retry = _kept(retry_posture, current_policy["retry"]["posture"])
+        next_retry_attempts = _kept(retry_max_attempts, current_policy["retry"]["max_attempts"])
+        next_backfill = _kept(backfill_posture, current_policy["backfill"]["posture"])
+        next_backfill_windows = _kept(backfill_max_windows, current_policy["backfill"]["max_windows"])
+        next_failure_pause = _kept(failure_pause_posture, current_policy["failure_pause"]["posture"])
+        next_failure_pause_threshold = _kept(
             failure_pause_threshold,
             current_policy["failure_pause"]["consecutive_failure_threshold"],
-        ),
+        )
+        existing_preset = str(current_policy.get("policy_preset", ""))
+        next_preset = (
+            existing_preset
+            if existing_preset in POLICY_PRESETS
+            and _matches_policy_preset(
+                POLICY_PRESETS[existing_preset],
+                overlap_posture=str(updated["overlap_posture"]["posture"]),
+                missed_run_posture=str(next_missed_run),
+                retry_posture=str(next_retry),
+                retry_max_attempts=int(next_retry_attempts),
+                backfill_posture=str(next_backfill),
+                backfill_max_windows=int(next_backfill_windows),
+                failure_pause_posture=str(next_failure_pause),
+                failure_pause_threshold=int(next_failure_pause_threshold),
+            )
+            else ""
+        )
+    updated["failure_policy"] = _failure_policy(
+        missed_run_posture=next_missed_run,
+        retry_posture=next_retry,
+        retry_max_attempts=next_retry_attempts,
+        backfill_posture=next_backfill,
+        backfill_max_windows=next_backfill_windows,
+        failure_pause_posture=next_failure_pause,
+        failure_pause_threshold=next_failure_pause_threshold,
+        policy_preset=next_preset,
     )
     updated["updated_at"] = revised
     _refresh_derived_blocks(updated, revised_at=revised)
@@ -931,6 +1049,9 @@ def validate_recurring_intent(record: dict[str, Any]) -> list[str]:
         return errors
     if record["owner_profile"].get("owner_kind") not in OWNER_KINDS:
         errors.append(f"unsupported owner_profile.owner_kind: {record['owner_profile'].get('owner_kind', '')}")
+    preset = str(record["failure_policy"].get("policy_preset", ""))
+    if preset and preset not in POLICY_PRESETS:
+        errors.append(f"unsupported failure_policy.policy_preset: {preset}")
     for decision in FAILURE_POLICY_DECISIONS:
         posture = _digest_value(record, decision.path)
         if posture not in decision.choices:
@@ -1089,6 +1210,11 @@ def render_recurring_intent_text(record: dict[str, Any]) -> str:
         f"  scope: {record['scope']['summary']}",
         f"  owner: {owner} ({record['owner_profile']['owner_kind']})",
         f"  overlap posture: {record['overlap_posture']['posture']}",
+        *(
+            [f"  policy preset: {record['failure_policy'].get('policy_preset', '')}"]
+            if record["failure_policy"].get("policy_preset")
+            else []
+        ),
         f"  missed-run posture: {policy['missed_run']}",
         f"  retry posture: {policy['retry']} (max attempts {policy['retry_max_attempts']})",
         f"  backfill posture: {policy['backfill']} (max windows {policy['backfill_max_windows']})",
@@ -1177,6 +1303,30 @@ def _overlap_posture(posture: str) -> dict[str, object]:
     }
 
 
+def _matches_policy_preset(
+    preset: dict[str, Any],
+    *,
+    overlap_posture: str,
+    missed_run_posture: str,
+    retry_posture: str,
+    retry_max_attempts: int,
+    backfill_posture: str,
+    backfill_max_windows: int,
+    failure_pause_posture: str,
+    failure_pause_threshold: int,
+) -> bool:
+    return (
+        overlap_posture == preset["overlap_posture"]
+        and missed_run_posture == preset["missed_run_posture"]
+        and retry_posture == preset["retry_posture"]
+        and retry_max_attempts == preset["retry_max_attempts"]
+        and backfill_posture == preset["backfill_posture"]
+        and backfill_max_windows == preset["backfill_max_windows"]
+        and failure_pause_posture == preset["failure_pause_posture"]
+        and failure_pause_threshold == preset["failure_pause_threshold"]
+    )
+
+
 def _failure_policy(
     *,
     missed_run_posture: str,
@@ -1186,6 +1336,7 @@ def _failure_policy(
     backfill_max_windows: int,
     failure_pause_posture: str,
     failure_pause_threshold: int,
+    policy_preset: str = "",
 ) -> dict[str, object]:
     """The four failure-policy decisions that live outside `overlap_posture`.
 
@@ -1224,6 +1375,7 @@ def _failure_policy(
     )
     return {
         "status": "prepared",
+        "policy_preset": policy_preset,
         "missed_run": _policy_decision_block(missed_run_posture),
         "retry": {**_policy_decision_block(retry_posture), "max_attempts": attempts},
         "backfill": {**_policy_decision_block(backfill_posture), "max_windows": windows},

@@ -22,10 +22,13 @@ from omh.paths import OmhPaths
 from omh.workflows.recurring_intents import (
     BACKFILL_POSTURES,
     FAILURE_PAUSE_POSTURES,
+    FAILURE_POLICY_CLAIM_BOUNDARY,
     FAILURE_POLICY_DECISIONS,
     MISSED_RUN_POSTURES,
     OVERLAP_POSTURES,
+    POLICY_PRESETS,
     RETRY_POSTURES,
+    REVISION_DIGEST_FIELDS,
     UNSET_POSTURE,
     activate_recurring_intent,
     applied_recurring_failure_policy,
@@ -846,6 +849,106 @@ class FailurePolicyVocabularyTests(unittest.TestCase):
         for item in FAILURE_POLICY_DECISIONS:
             with self.subTest(decision=item.decision):
                 self.assertIn(f"explicit_{item.decision}_decision", _lifecycle_requirements())
+
+
+class PolicyPresetTests(unittest.TestCase):
+    def test_bare_build_preserves_unset_posture_defaults(self) -> None:
+        record = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
+        self.assertEqual(record["failure_policy"]["policy_preset"], "")
+        self.assertEqual(record["overlap_posture"]["posture"], UNSET_POSTURE)
+        self.assertEqual(
+            [item.decision for item in unset_failure_policy_decisions(record)],
+            ["overlap", "missed_run", "retry", "backfill", "failure_pause"],
+        )
+
+    def test_quiet_swe_watch_preset_fills_all_five_postures_and_is_digest_bound(self) -> None:
+        self.assertIn("quiet_swe_watch", POLICY_PRESETS)
+        self.assertIn("failure_policy.policy_preset", REVISION_DIGEST_FIELDS)
+        self.assertIn("Hermes cron does not auto-pause host jobs", FAILURE_POLICY_CLAIM_BOUNDARY)
+
+        record = build_recurring_intent(
+            REQUEST,
+            policy_preset="quiet_swe_watch",
+            created_at="2026-06-16T00:00:00Z",
+        )
+        self.assertEqual(validate_recurring_intent(record), [])
+        self.assertEqual(record["failure_policy"]["policy_preset"], "quiet_swe_watch")
+        self.assertEqual(record["overlap_posture"]["posture"], "skip_when_running")
+        self.assertEqual(record["failure_policy"]["missed_run"]["posture"], "run_once_when_late")
+        self.assertEqual(record["failure_policy"]["retry"]["posture"], "no_retry")
+        self.assertEqual(record["failure_policy"]["backfill"]["posture"], "no_backfill")
+        self.assertEqual(record["failure_policy"]["failure_pause"]["posture"], "pause_after_consecutive_failures")
+        self.assertEqual(record["failure_policy"]["failure_pause"]["consecutive_failure_threshold"], 3)
+        self.assertEqual(unset_failure_policy_decisions(record), [])
+
+        with self.assertRaises(ValueError):
+            activate_recurring_intent(
+                record,
+                observer="hermes-runtime",
+                approval_ref="",
+                activation_surface="hermes-automation",
+            )
+        activated = _activate(record)
+        self.assertEqual(activated["lifecycle"]["state"], "activated")
+
+    def test_unknown_policy_preset_raises_value_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unsupported recurring intent policy_preset"):
+            build_recurring_intent(REQUEST, policy_preset="unknown_preset", created_at="2026-06-16T00:00:00Z")
+
+        bare = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
+        with self.assertRaisesRegex(ValueError, "unsupported recurring intent policy_preset"):
+            revise_recurring_intent(bare, policy_preset="unknown_preset", revised_at="2026-06-16T01:00:00Z")
+
+    def test_revise_with_preset_changes_revision_and_clears_preset_if_diverged(self) -> None:
+        bare = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
+        with_preset = revise_recurring_intent(
+            bare,
+            policy_preset="quiet_swe_watch",
+            revised_at="2026-06-16T01:00:00Z",
+        )
+        self.assertNotEqual(with_preset["revision"]["revision_id"], bare["revision"]["revision_id"])
+        self.assertEqual(with_preset["failure_policy"]["policy_preset"], "quiet_swe_watch")
+        self.assertEqual(unset_failure_policy_decisions(with_preset), [])
+
+        diverged = revise_recurring_intent(
+            with_preset,
+            failure_pause_threshold=5,
+            revised_at="2026-06-16T02:00:00Z",
+        )
+        self.assertEqual(diverged["failure_policy"]["policy_preset"], "")
+        self.assertEqual(diverged["failure_policy"]["failure_pause"]["consecutive_failure_threshold"], 5)
+
+    def test_cli_policy_preset_create_revise_and_reject_invalid(self) -> None:
+        with TemporaryDirectory() as tmp:
+            base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
+            status, stdout, stderr = run_cli(
+                base + ["recurring-intent", REQUEST, "--policy-preset", "quiet_swe_watch"]
+            )
+            self.assertEqual(status, 0, stderr)
+            created = json.loads(stdout)["intent"]
+            self.assertEqual(created["failure_policy"]["policy_preset"], "quiet_swe_watch")
+            self.assertEqual(created["overlap_posture"]["posture"], "skip_when_running")
+
+            status, stdout, stderr = run_cli(
+                base + ["recurring-intent-revise", created["intent_id"], "--failure-pause-threshold", "4"]
+            )
+            self.assertEqual(status, 0, stderr)
+            revised = json.loads(stdout)["intent"]
+            self.assertEqual(revised["failure_policy"]["policy_preset"], "")
+            self.assertEqual(revised["failure_policy"]["failure_pause"]["consecutive_failure_threshold"], 4)
+
+            status, stdout, stderr = run_cli(
+                base + ["recurring-intent-revise", created["intent_id"], "--policy-preset", "quiet_swe_watch"]
+            )
+            self.assertEqual(status, 0, stderr)
+            reapplied = json.loads(stdout)["intent"]
+            self.assertEqual(reapplied["failure_policy"]["policy_preset"], "quiet_swe_watch")
+
+            status, _stdout, stderr = run_cli(
+                base + ["recurring-intent", REQUEST, "--policy-preset", "bogus"]
+            )
+            self.assertNotEqual(status, 0)
+            self.assertIn("unsupported recurring intent policy_preset", stderr)
 
 
 def _lifecycle_requirements() -> list[str]:
