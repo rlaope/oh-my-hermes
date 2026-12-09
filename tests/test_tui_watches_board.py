@@ -253,6 +253,67 @@ class WatchesUnitTests(unittest.TestCase):
             footer_text = "\n".join(lines_text(board.footer("1-10/10", DEFAULT_THEME)))
             self.assertIn("read-only", footer_text)
 
+    def test_watch_detail_slash_search_preserves_keys_and_read_only_footer(self) -> None:
+        refreshes = 0
+
+        def on_refresh() -> None:
+            nonlocal refreshes
+            refreshes += 1
+
+        board = BotBoard(
+            "bots",
+            refresh=on_refresh,
+            clock=lambda: NOW,
+            view=BoardView(tab="watches", watch_key=("default", "job-action")),
+        )
+        board.take(_sample_snapshot(board.view))
+        board.frame(100, 12, DEFAULT_THEME)
+
+        # Typing `/` enters search; `q`, `h`, `r`, `1`, `2` stay in search query instead of navigating/refreshing
+        self.assertTrue(board.handle_key(Key(CHAR, "/"), 12))
+        self.assertTrue(board.search_active)
+        for ch in "qh1r":
+            self.assertTrue(board.handle_key(Key(CHAR, ch), 12))
+        self.assertEqual(board.view.watch_key, ("default", "job-action"))
+        self.assertEqual(refreshes, 0)
+        self.assertEqual(board._search_query, "qh1r")
+
+        # Cancel, then search for real detail text (`token_rejected` / `Recent runs`) and verify read-only stays intact
+        self.assertTrue(board.handle_key(Key(ESCAPE), 12))
+        self.assertFalse(board.search_active)
+        self.assertEqual(board.view.watch_key, ("default", "job-action"))
+
+        self.assertTrue(board.handle_key(Key(CHAR, "/"), 12))
+        for ch in "token":
+            self.assertTrue(board.handle_key(Key(CHAR, ch), 12))
+        self.assertTrue(board.handle_key(Key(ENTER), 12))
+        self.assertFalse(board.search_active)
+        self.assertEqual(board._search_query, "token")
+        rendered = board.frame(100, 12, DEFAULT_THEME)
+        self.assertIn("/token", rendered)
+        self.assertIn("read-only", rendered)
+
+        # First Esc clears committed search before second Esc backs out to Watches list
+        self.assertTrue(board.handle_key(Key(ESCAPE), 12))
+        self.assertEqual(board._search_query, "")
+        self.assertEqual(board.view.watch_key, ("default", "job-action"))
+        self.assertTrue(board.handle_key(Key(ESCAPE), 12))
+        self.assertIsNone(board.view.watch_key)
+
+    def test_list_level_ctrl_d_u_f_b_navigation(self) -> None:
+        board = BotBoard("bots", clock=lambda: NOW, view=BoardView(tab="watches"))
+        board.take(_sample_snapshot(board.view))
+        board.frame(100, 6, DEFAULT_THEME)
+        self.assertEqual(board.watch_index, 0)
+        board.handle_key(Key(CHAR, "d", ctrl=True), 6)
+        self.assertGreater(board.watch_index, 0)
+        board.handle_key(Key(CHAR, "u", ctrl=True), 6)
+        self.assertEqual(board.watch_index, 0)
+        board.handle_key(Key(CHAR, "f", ctrl=True), 6)
+        self.assertGreater(board.watch_index, 0)
+        board.handle_key(Key(CHAR, "b", ctrl=True), 6)
+        self.assertEqual(board.watch_index, 0)
+
     def test_template_picker_lists_10_sources_and_stages_prompt(self) -> None:
         board = BotBoard("bots", clock=lambda: NOW, view=BoardView(tab="watches"))
         board.take(_sample_snapshot(board.view))
@@ -278,6 +339,19 @@ class WatchesUnitTests(unittest.TestCase):
             board.pending_draft,
             "Watch Slack #ops and tell me first when a post is about: outages. Check every 15 min.",
         )
+
+    def test_template_picker_enter_opens_selected_source_form(self) -> None:
+        board = BotBoard("bots", clock=lambda: NOW, view=BoardView(tab="watches"))
+        board.take(_sample_snapshot(board.view))
+        board.handle_key(Key(CHAR, "n"), 24)
+        # Move down twice (Slack -> Discord -> GitHub) and open form via Enter
+        board.handle_key(Key(CHAR, "j"), 24)
+        board.handle_key(Key(CHAR, "j"), 24)
+        self.assertTrue(board.handle_key(Key(ENTER), 24))
+        board.frame(100, 30, DEFAULT_THEME)
+        form_screen = "\n".join(lines_text(board.lines))
+        self.assertIn("GitHub", form_screen)
+        self.assertIn("Target", form_screen)
 
 
 class WatchesAppTests(FixtureRoot):

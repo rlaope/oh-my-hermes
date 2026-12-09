@@ -12,9 +12,10 @@ cleared the screen, each frame one synchronized update as the live region's.
 the transcript's blocks only as a page reaches them, so a long session opens
 at the cost of one page.
 
-Keys: j / Down one line down, k / Up one line up, Space / PageDown a page
-down, b / PageUp a page up, g / Home the top, G / End the bottom, q / Esc
-leave.
+Keys: j / Down one line down, k / Up one line up, Ctrl+D / Ctrl+U half a page
+down / up, Space / Ctrl+F / PageDown a page down, b / Ctrl+B / PageUp a page up,
+g / gg / Home the top, G / End the bottom, / line search + n / N (when enabled;
+Esc clears search before closing), q / Esc leave.
 
 The mouse is the pager's while it is open (`handle_mouse`): the alternate
 screen has no scrollback of its own to take away, so the app asks for reports
@@ -46,7 +47,7 @@ import unicodedata
 
 from .keys import list_nav_step
 from .keys import (
-    BUTTON_LEFT, CHAR, END, ESCAPE, HOME, PAGE_DOWN, PAGE_UP, WHEEL_DOWN, WHEEL_UP, Key, Mouse, Paste,
+    BACKSPACE, BUTTON_LEFT, CHAR, END, ENTER, ESCAPE, HOME, PAGE_DOWN, PAGE_UP, WHEEL_DOWN, WHEEL_UP, Key, Mouse, Paste,
 )
 from .screen import HIDE_CURSOR, SYNC_BEGIN, SYNC_END, paint_line, without_controls
 from .style import CSI, WRAP_SPACE, WRAP_VERBATIM, Line, Span, wrap_of
@@ -56,6 +57,7 @@ from .width import cluster_width, clusters, clusters_as_written
 ALT_SCREEN_ON = f"{CSI}?1049h"
 ALT_SCREEN_OFF = f"{CSI}?1049l"
 FOOTER_KEYS = "j/k line · space/b page · g/G ends · drag copies · q leaves"
+SEARCH_FOOTER_KEYS = "j/k line · space/b page · g/G ends · / search · drag copies · q leaves"
 WHEEL_LINES = 3  # what one wheel notch scrolls, as a terminal that turns the wheel into arrows sends it
 # A press this soon after a plain click released on the same cell is a double click (a word) or a triple (a row).
 CLICK_SECONDS = 0.5
@@ -76,6 +78,7 @@ def _move_to(row: int) -> str:
 @dataclass
 class Pager:
     FOOTER_ROWS: ClassVar[int] = 1  # the rows `footer` paints under the page
+    SEARCHABLE: ClassVar[bool] = True  # flat pagers opt in to `/` line search; lazy/custom pagers set False
 
     title: str
     lines: Sequence[Line]
@@ -91,6 +94,14 @@ class Pager:
     _shown: list[Line] = field(default_factory=list, init=False, repr=False, compare=False)  # the last frame's page
     # What the mouse selected on the page, by the page's screen rows.
     _selection: Selection = field(default_factory=lambda: Selection(), init=False, repr=False, compare=False)
+    _search_active: bool = field(default=False, init=False, repr=False, compare=False)
+    _search_query: str = field(default="", init=False, repr=False, compare=False)
+    _search_matches: list[int] = field(default_factory=list, init=False, repr=False, compare=False)
+    _search_index: int = field(default=-1, init=False, repr=False, compare=False)
+
+    @property
+    def search_active(self) -> bool:
+        return self._search_active
 
     def invalidate(self) -> None:
         """Forget what is on the screen: the next frame paints every row."""
@@ -105,25 +116,123 @@ class Pager:
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         """Move by one key; False when the person left the pager."""
+        if self.SEARCHABLE and self._search_active:
+            return self._handle_search_key(event, rows)
         if not isinstance(event, Key):
             return True
         page = self.body_rows(rows)
+        half = max(page // 2, 1)
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
-        if event.name == ESCAPE or char == "q":
+        ctrl_char = event.char if event.name == CHAR and event.ctrl and not event.alt else ""
+        if event.name == ESCAPE:
+            if self.SEARCHABLE and self._search_query:
+                self._clear_search()
+                return True
+            return False
+        if char == "q":
             return False
         if list_nav_step(event) == 1 or char == "j":
             self._scroll(1, rows)
         elif list_nav_step(event) == -1 or char == "k":
             self._scroll(-1, rows)
-        elif event.name == PAGE_DOWN or char == " ":
+        elif ctrl_char == "d":
+            self._scroll(half, rows)
+        elif ctrl_char == "u":
+            self._scroll(-half, rows)
+        elif event.name == PAGE_DOWN or char == " " or ctrl_char == "f":
             self._scroll(page, rows)
-        elif event.name == PAGE_UP or char == "b":
+        elif event.name == PAGE_UP or char == "b" or ctrl_char == "b":
             self._scroll(-page, rows)
         elif event.name == HOME or char == "g":
             self._scroll_to_end(False, rows)
         elif event.name == END or char == "G":
             self._scroll_to_end(True, rows)
+        elif self.SEARCHABLE and char == "/":
+            self._start_search()
+        elif self.SEARCHABLE and char == "n" and self._search_query:
+            self._step_match(1, rows)
+        elif self.SEARCHABLE and char == "N" and self._search_query:
+            self._step_match(-1, rows)
         return True
+
+    def _start_search(self) -> None:
+        self._search_active = True
+        self._search_query = ""
+        self._search_matches = []
+        self._search_index = -1
+
+    def _clear_search(self) -> None:
+        self._search_active = False
+        self._search_query = ""
+        self._search_matches = []
+        self._search_index = -1
+
+    def _find_matches(self, query: str) -> list[int]:
+        if not query:
+            return []
+        needle = query.casefold()
+        return [
+            idx
+            for idx, line in enumerate(self.lines)
+            if needle in "".join(span.text for span in line).casefold()
+        ]
+
+    def _update_search_matches(self, rows: int, *, jump: bool) -> None:
+        self._search_matches = self._find_matches(self._search_query)
+        if not self._search_matches:
+            self._search_index = -1
+            return
+        idx = next((i for i, line_idx in enumerate(self._search_matches) if line_idx >= self.top), 0)
+        self._search_index = idx
+        if jump:
+            self._jump_to_match(rows)
+
+    def _jump_to_match(self, rows: int) -> None:
+        if 0 <= self._search_index < len(self._search_matches):
+            self.top = min(max(self._search_matches[self._search_index], 0), self._last_top(rows))
+
+    def _step_match(self, delta: int, rows: int) -> None:
+        self._search_matches = self._find_matches(self._search_query)
+        if not self._search_matches:
+            self._search_index = -1
+            return
+        if self._search_index < 0 or self._search_index >= len(self._search_matches):
+            self._search_index = 0 if delta > 0 else len(self._search_matches) - 1
+        else:
+            self._search_index = (self._search_index + delta) % len(self._search_matches)
+        self._jump_to_match(rows)
+
+    def _handle_search_key(self, event: Key | Paste, rows: int) -> bool:
+        if isinstance(event, Paste):
+            text = event.text.replace("\n", " ").replace("\r", "")
+            if text:
+                self._search_query += text
+                self._update_search_matches(rows, jump=True)
+            return True
+        if not isinstance(event, Key):
+            return True
+        if event.name == ESCAPE:
+            self._clear_search()
+            return True
+        if event.name == ENTER:
+            self._search_active = False
+            self._update_search_matches(rows, jump=True)
+            return True
+        if event.name == BACKSPACE:
+            self._search_query = self._search_query[:-1]
+            self._update_search_matches(rows, jump=bool(self._search_query))
+            return True
+        if event.name == CHAR and not event.ctrl and not event.alt and event.char:
+            self._search_query += event.char
+            self._update_search_matches(rows, jump=True)
+        return True
+
+    def _search_footer(self, theme: Theme) -> Line:
+        if self._search_active:
+            info = f"{len(self._search_matches)} matches" if self._search_query else "type to search"
+            return (Span(f" /{self._search_query}█ · {info} · Enter jump · Esc clear ", theme.status),)
+        pos = f"{self._search_index + 1}/{len(self._search_matches)}" if self._search_matches else "0/0"
+        return (Span(f" /{self._search_query} ({pos}) · n/N next/prev · Esc clear ", theme.status),)
 
     def handle_mouse(self, event: Mouse, rows: int, now: float) -> str:
         """Act on one report; the text to copy when a drag ends or a double or triple click picks a word or a row,
@@ -187,6 +296,8 @@ class Pager:
         footer = self.footer(position, theme)
         if self.note and footer:
             footer = [*footer[:-1], self.note]
+        elif self.SEARCHABLE and (self._search_active or self._search_query) and footer:
+            footer = self._apply_search_footer(footer, theme)
         for at, line in enumerate(footer):
             if rows - len(footer) + at >= 0:  # a screen shorter than the footer keeps its last rows, over the page
                 self._paint(rows - len(footer) + at, line, cols, parts)
@@ -194,9 +305,13 @@ class Pager:
         self.last_viewport = (self.top, self.top + visible_body, cols) if cols > 0 and visible_body > 0 else None
         return SYNC_BEGIN + HIDE_CURSOR + "".join(parts) + SYNC_END if parts else ""
 
+    def _apply_search_footer(self, footer: list[Line], theme: Theme) -> list[Line]:
+        return [*footer[:-1], self._search_footer(theme)]
+
     def footer(self, position: str, theme: Theme) -> list[Line]:
         """The `FOOTER_ROWS` rows under the page: the title, where the page is, and the keys."""
-        return [(Span(f" {self.title} · {position} · {FOOTER_KEYS} ", theme.status),)]
+        keys = SEARCH_FOOTER_KEYS if self.SEARCHABLE else FOOTER_KEYS
+        return [(Span(f" {self.title} · {position} · {keys} ", theme.status),)]
 
     def _paint(self, row: int, line: Line, cols: int, parts: list[str]) -> None:
         """Add screen row `row`'s bytes to `parts`, unless the last frame left this very line there."""
@@ -465,6 +580,8 @@ class HistoryPager(Pager):
     `HISTORY_BLOCKS_KEPT` blocks' rows are kept, for one width and theme, the
     last block's always once drawn (with a cap of one, it and one other).
     """
+
+    SEARCHABLE: ClassVar[bool] = False
 
     lines: Sequence[Line] = ()
     count: int = 0

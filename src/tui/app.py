@@ -6732,6 +6732,7 @@ class App(ModesMixin, AgentViewMixin):
         items.append(("r", "history"))
         items.append(("m", "model"))
         items.append(("b", "bots"))
+        items.append(("w", "watches"))
         if not self._busy() and bool(self.sid):
             items.append(("u", "rewind"))
         if self._has_copyable_reply():
@@ -6869,7 +6870,10 @@ class App(ModesMixin, AgentViewMixin):
         return True
 
     def _board_key(self, event: Key | Paste) -> bool:
-        """Ctrl+S opens the bot board; `/bots` does the same. Raw mode turns IXON off, so the key reaches the TUI."""
+        """Ctrl+S / Space b opens the bot board; Space w opens its Watches tab. Raw mode turns IXON off."""
+        if self._leader_matches(event, "w"):
+            self._watches("")
+            return True
         if not self._leader_matches(event, "b") and (not isinstance(event, Key) or event != Key(CHAR, "s", ctrl=True)):
             return False
         self._bots("")

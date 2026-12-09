@@ -103,7 +103,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                        "Ctrl+R edit, a motion or edit count scales or repeats, and Esc "
                        "does what it does without vim mode, except that during a turn it takes two to interrupt on an "
                        "empty composer, and two clear a draft as between turns. "
-                       "In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space d opens diff, "
+                       "In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space w opens watches, Space d opens diff, "
                        "Space u opens rewind, Space y copies the last reply to the system clipboard, Space p folds the "
                        "plan, Space r or Space / searches history, Space m opens the model picker, Space Tab cycles the input mode, and Space t steps "
                        "reasoning effort. Space Enter submits or steers typed text, or sends the oldest eligible queued "
@@ -161,12 +161,18 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
     ("← / →, q or Esc", "In an agent's log, show the agent before or after, or go back; the pager's keys scroll it"),
     ("Tab / n, Shift+Tab / p, Space / Enter, d", "In /dag, highlight the next or the previous box, fold or unfold "
                                                  "the highlighted one, or show or hide Node details; ↑ / ↓, "
-                                                 "PageUp / PageDown and g / G scroll, q or Esc leaves"),
-    ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board, move, open a profile's sessions or a session's last "
-                                            "messages, go back (on the profiles, close the board), or read it again "
-                                            "now; it reads again every 5 s by itself"),
+                                                 "PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, "
+                                                 "h opens Runs, q or Esc leaves"),
+    ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, "
+                                            "n opens new-watch templates), move, open a profile's sessions or a "
+                                            "session's last messages or watch details (l / h also drill in/out), "
+                                            "go back (on the top list, close the board), or read it again now; it "
+                                            "reads again every 5 s by itself"),
     ("j / k, Space / b, g / G, q or Esc", "In a pager (/history, /logs, an agent's log, this list), "
-                                          "move a line, a page, or to either end, or leave"),
+                                          "move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), "
+                                          "or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, "
+                                          "bot-board detail) also support / line search and n / N (Esc clears search "
+                                          "before closing)"),
     ("Drag, double click, triple click, wheel", "In a pager (/dag and the bot board too), select text and copy it "
                                                 "when you let go (without the rails), copy a word, copy a row, or "
                                                 "scroll three lines; the footer says what the copy did"),
@@ -197,7 +203,7 @@ VIM_SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("u, Ctrl+R", "Undo or redo edit (INSERT/change session is one undo step)"),
     )),
     ("Space leader (NORMAL)", (
-        ("Space s, b, d, r / /", "Open sessions, bot board, git diff, or search history"),
+        ("Space s, b, w, d, r / /", "Open sessions, bots, watches, git diff, or search history"),
         ("Space u, y", "Open /rewind picker, or copy last reply to system clipboard"),
         ("Space m, Tab", "Open /model picker, or cycle input mode (normal/accept all/plan)"),
         ("Space t, p", "Step reasoning effort, or fold/expand open plan"),
@@ -241,7 +247,7 @@ OVERVIEW_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("Ctrl+C, Ctrl+D", "Clear draft or interrupt (twice exits); Ctrl+D exits when empty"),
     )),
     ("Pagers & prompts", (
-        ("j/k, Space/b, g/G, f, q", "Line, page, ends, toggle overview/full, leave pager"),
+        ("j/k, Space/b, g/G, f, q", "Line, page (Ctrl+D/U/F/B), ends (g/gg), / search, overview/full, leave"),
         ("1-9, Space, d/n", "Pick choice, multi-select, deny approval (Vim: Space leader)"),
     )),
 )
@@ -317,6 +323,8 @@ class KeysPager(Pager):
         return shortcut_lines(cols, self._theme) if self.full else shortcut_overview_lines(cols, self._theme)
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if self.search_active:
+            return super().handle_key(event, rows)
         plain = isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt
         if plain and event.char in ("f", "v"):
             if event.char == "v":

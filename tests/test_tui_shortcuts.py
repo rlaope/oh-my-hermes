@@ -1972,6 +1972,33 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         self.assertIn(": command", rendered)
         self.assertIn("NORMAL command line", rendered)
 
+    def test_shortcuts_col1_width_and_groups_include_watches_and_pager_search(self) -> None:
+        from omh.tui.shortcuts import OVERVIEW_GROUPS, SHORTCUTS, VIM_SHORTCUT_GROUPS
+        from omh.tui.width import cell_width
+
+        for keys, _does in SHORTCUTS:
+            self.assertLessEqual(cell_width(keys), 44, keys)
+        vim_text = "\n".join(f"{k} {d}" for _cat, rows in VIM_SHORTCUT_GROUPS for k, d in rows)
+        self.assertIn("Space s, b, w, d, r / /", vim_text)
+        self.assertIn("watches", vim_text)
+        overview_text = "\n".join(f"{k} {d}" for _cat, rows in OVERVIEW_GROUPS for k, d in rows)
+        self.assertIn("Ctrl+D/U/F/B", overview_text)
+        self.assertIn("/ search", overview_text)
+
+    def test_keys_pager_slash_search_accepts_f_and_v_while_typing(self) -> None:
+        from omh.tui.shortcuts import KeysPager
+
+        pager = KeysPager(80, DEFAULT_THEME, full=True)
+        self.assertTrue(pager.handle_key(Key(CHAR, "/"), 24))
+        self.assertTrue(pager.search_active)
+        self.assertTrue(pager.handle_key(Key(CHAR, "f"), 24))
+        self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
+        self.assertTrue(pager.full)
+        self.assertFalse(pager.vim)
+        self.assertEqual(pager._search_query, "fv")
+        self.assertTrue(pager.handle_key(Key(ESCAPE), 24))
+        self.assertFalse(pager.search_active)
+
 
 if __name__ == "__main__":
     unittest.main()

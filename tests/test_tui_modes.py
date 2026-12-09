@@ -1331,7 +1331,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_every_command_on_the_allow_list_runs_at_once_during_a_turn(self) -> None:
         self.assertEqual(RUNS_DURING_TURN, frozenset({
             "stop", "steer", "queue", "btw", "bg", "help", "keys", "whats-new", "redraw", "history", "todos",
-            "details", "logs", "dag", "diff", "bots", "copy", "theme", "wallpaper", "image", "paste", "gateway", "quit",
+            "details", "logs", "dag", "diff", "bots", "watches", "copy", "theme", "wallpaper", "image", "paste", "gateway", "quit",
             "yolo", "effort", "timestamps", "usage", "status",
         }))
         # The TUI's aliases and the commands that only say where they run or that they mean nothing here run too.

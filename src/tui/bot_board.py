@@ -144,7 +144,7 @@ BOARD_TITLE = "Hermes bots"
 WATCHES_TITLE = "Hermes watches"
 BOARD_KEYS = "↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh  q close"
 WATCHES_KEYS = "↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh  q close"
-MESSAGE_KEYS = "↑↓ scroll  g/G ends  ←/h back  r refresh  q close"
+MESSAGE_KEYS = "↑↓ scroll  g/G ends  / search  ←/h back  r refresh  q close"
 TEMPLATE_SOURCE_KEYS = "↑↓/1-0 pick source  Enter/l next  ←/h/Esc cancel"
 TEMPLATE_FORM_KEYS = "Tab/↑↓ field  ←/→ interval  Enter stage prompt  Esc back"
 BOARD_REFRESH_SECONDS = 5.0
@@ -2460,6 +2460,7 @@ class BotBoard(Pager):
     _template_every_idx: int = field(default=0, init=False, repr=False, compare=False)
 
     def open_new_watch(self) -> None:
+        self._clear_search()
         self._filter_active = False
         self._template_mode = "source"
         self._template_source_idx = 0
@@ -2524,7 +2525,7 @@ class BotBoard(Pager):
             if list_nav_step(event) == -1 or char == "k":
                 self._template_source_idx = (self._template_source_idx - 1) % len(WATCH_SOURCES)
                 return True
-            if char in "1234567890":
+            if char and char in "1234567890":
                 idx = 9 if char == "0" else int(char) - 1
                 if 0 <= idx < len(WATCH_SOURCES):
                     self._template_source_idx = idx
@@ -2605,6 +2606,8 @@ class BotBoard(Pager):
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         """One key; False when the person closed the board."""
+        if self.search_active:
+            return super().handle_key(event, rows)
         if not isinstance(event, Key):
             return True
         if self._template_mode:
@@ -2612,8 +2615,11 @@ class BotBoard(Pager):
         if self._filter_active:
             return self._handle_filter_key(event)
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        ctrl_char = event.char if event.name == CHAR and event.ctrl and not event.alt else ""
 
-        # Esc clears an active list filter before _back().
+        # Esc clears an active detail search or list filter before _back().
+        if event.name == ESCAPE and (self.view.session or self.view.watch_key is not None) and self._search_query:
+            return super().handle_key(event, rows)
         if event.name == ESCAPE and self._at_list_level() and self._active_filter():
             self._set_active_filter("")
             self.top = 0
@@ -2642,9 +2648,13 @@ class BotBoard(Pager):
             self._move(1)
         elif list_nav_step(event) == -1 or char == "k":
             self._move(-1)
-        elif event.name == PAGE_DOWN:
+        elif ctrl_char == "d":
+            self._move(max(self.body_rows(rows) // 2, 1))
+        elif ctrl_char == "u":
+            self._move(-max(self.body_rows(rows) // 2, 1))
+        elif event.name == PAGE_DOWN or ctrl_char == "f":
             self._move(self.body_rows(rows))
-        elif event.name == PAGE_UP:
+        elif event.name == PAGE_UP or ctrl_char == "b":
             self._move(-self.body_rows(rows))
         elif event.name == HOME or char == "g":
             self._move(-self._count())
@@ -2719,6 +2729,7 @@ class BotBoard(Pager):
         return True
 
     def _go(self, view: BoardView) -> None:
+        self._clear_search()
         self.view = view
         self.top = 0
         self._follow = True
@@ -2826,6 +2837,12 @@ class BotBoard(Pager):
             return
         session = current.sessions[0] if current.sessions else self.opened  # the row as read now, else as opened
         self.lines, self._span = message_lines(current, session, now, cols, theme), (0, 0)
+
+    def _apply_search_footer(self, footer: list[Line], theme: Theme) -> list[Line]:
+        """Keep the bottom read-only status row intact while showing detail search on the keys row."""
+        if len(footer) > 1:
+            return [self._search_footer(theme), *footer[1:]]
+        return super()._apply_search_footer(footer, theme)
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
         """The keys, then the title, where the page is, and how old the reading is."""
