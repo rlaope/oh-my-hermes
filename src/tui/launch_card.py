@@ -64,8 +64,8 @@ GUTTER = 9  # a family's label column
 COLUMN = 26  # the narrowest column a name gets; a longer name spans two
 # What the card offers to type, in this order; the first is OMH's own lane.
 KEYS = (("/dag-ulw", "run a goal as a graph of subagents"), ("/resume", "reopen a stored session"),
-        ("/theme", "switch the launch look"), ("?", "every shortcut"))
-SHORT_KEYS = (("/dag-ulw", "graph"), ("/resume", "resume"), ("/theme", "look"), ("?", "keys"))
+        ("/theme", "switch the launch look"), ("/bots", "bots & watches"), ("?", "every shortcut"))
+SHORT_KEYS = (("/dag-ulw", "graph"), ("/resume", "resume"), ("/theme", "look"), ("/bots", "bots"), ("?", "keys"))
 LOADING = "loading…"
 LAST_KNOWN = "last-known"  # the skills drawn are the last launch's, until this session's arrive
 # The card warns when Hermes lists fewer OMH skills than this share of the ones installed. What hid OMH's skills
@@ -352,11 +352,12 @@ def _build_keys_line(items: tuple[tuple[str, str], ...], p: Paint, width: int, g
 
 def keys_line(p: Paint, width: int, gap: str = "   ") -> Line:
     """The keys, as many whole ones as fit `width`; falls back to short labels so essential actions stay visible."""
-    for items, sep in ((KEYS, gap), (SHORT_KEYS, "  "), (tuple((key, "") for key, _ in KEYS), " · ")):
+    key_only = tuple((key, "") for key, _ in KEYS)
+    for items, sep in ((KEYS, gap), (SHORT_KEYS, "  "), (key_only, " · "), (key_only, " ")):
         line, whole = _build_keys_line(items, p, width, sep)
         if whole:
             return line
-    return _build_keys_line(SHORT_KEYS, p, width, "  ")[0]
+    return _build_keys_line(key_only, p, width, " ")[0]
 
 
 def key_rows(p: Paint) -> list[Line]:

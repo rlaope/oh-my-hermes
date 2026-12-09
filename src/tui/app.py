@@ -308,6 +308,7 @@ from .rewind_picker import RewindPicker, rewind_rows
 from .onboarding import ONBOARDING_NAMES, onboarding_prompt
 from .shortcuts import KeysPager
 from .silent_lead import read_silent_lead
+from .watch_pulse import WatchPulsePoller, watch_chip, watch_pulse_home
 from .launch_card import Facts as LaunchFacts
 from .live_sessions import DROPPED as SESSION_DROPPED
 from .live_sessions import end_state_for_exit, record_end, record_live
@@ -2536,6 +2537,7 @@ class App(ModesMixin, AgentViewMixin):
         pick_model_chains: Callable[..., str] = run_model_chain_picker,
         make_client: Callable[..., GatewayClient] | None = None,
         git: GitWatcher | None = None,
+        watch_pulse: WatchPulsePoller | None = None,
         fetch_latest: Callable[[], str] = fetch_latest,
         contain_faults: bool = False,
         read_clipboard_text: Callable[[], str | None] | None = None,
@@ -2548,6 +2550,7 @@ class App(ModesMixin, AgentViewMixin):
         self.faults = FaultLog()  # shown by /logs after the gateway's stderr
         self.faults.wake = self._wake_loop  # a background thread's exception is said at once (`_take_thread_fault`)
         self.git = git  # the session directory's branch for the row under the info line; None draws no branch
+        self.watch_pulse = watch_pulse  # alert-only cron watch chip off the main thread; None draws no chip
         self.client = client
         # What spawns a gateway again after a crash (`_respawn_gateway`); None: a crash ends the TUI.
         self.make_client = make_client
@@ -3844,6 +3847,8 @@ class App(ModesMixin, AgentViewMixin):
             self.poller.start(self._wake_loop)  # a new HUD snapshot wakes the loop as gateway news does
             if self.git is not None:
                 self.git.start(self._wake_loop)  # so does a branch or a file count that moved
+            if self.watch_pulse is not None:
+                self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
                 if typed:
@@ -3895,6 +3900,7 @@ class App(ModesMixin, AgentViewMixin):
         self._ask_tail_when_due()
         self._poll_view_when_due()
         self._take_hud()
+        self._take_watch_pulse()
         self._take_board()
         self._take_dag_history()
         self._take_dag_resume()
@@ -4059,6 +4065,8 @@ class App(ModesMixin, AgentViewMixin):
                 self.poller.stop()
                 if self.git is not None:
                     self.git.stop()
+                if self.watch_pulse is not None:
+                    self.watch_pulse.stop()
                 if self.board_reader is not None:
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
@@ -12032,6 +12040,10 @@ class App(ModesMixin, AgentViewMixin):
         self._show_pager(BotBoard("bots", show=reader.show, refresh=reader.refresh, clock=self.wall_clock))
         reader.start(self._wake_loop)
 
+    def _take_watch_pulse(self) -> None:
+        if self.watch_pulse is not None and self.watch_pulse.take():
+            self.dirty = True
+
     def _take_board(self) -> None:
         reader = self.board_reader
         snapshot = reader.take() if reader is not None else None
@@ -13539,6 +13551,11 @@ class App(ModesMixin, AgentViewMixin):
             badge=badge,
             branch=branch_forms(self.git.state, self.theme) if self.git is not None and badge else (),
             background=background,
+            watch=(
+                watch_chip(self.watch_pulse.state.needs_action, self.theme)
+                if self.watch_pulse is not None and badge
+                else ()
+            ),
             right_spare=int(bool(self.session_title)),  # the title goes before the row does (`_compose_info_right`)
             right_full=right_full,
             editing=editing,
@@ -14617,6 +14634,11 @@ def _run(
                     # (`gateway_attach`).
                     git=make_git(cwd) if (cwd := environ.get("HERMES_TUI_CWD") or environ.get("HERMES_CWD")
                                           or environ.get("TERMINAL_CWD")) else None,
+                    watch_pulse=(
+                        WatchPulsePoller(bots_home)
+                        if (bots_home := watch_pulse_home(environ)) is not None
+                        else None
+                    ),
                     fetch_latest=fetch_latest,
                     contain_faults=contain_faults,
                 )
