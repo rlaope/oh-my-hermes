@@ -1146,7 +1146,7 @@ export interface OpMap {
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
-  /** The Diff tab's ship row (BOUNDARY rule 88), each write on its own press: where the worktree stands (no write),
+  /** The Diff tab's ship row (BOUNDARY rule 92), each write on its own press: where the worktree stands (no write),
    *  `git add` + `git commit -F -` (message on stdin), `git push -u <remote> <branch>` (never main, master, the
    *  remote's default branch or a detached HEAD, never forced), and a pull request through `gh pr create` or the
    *  github.com compare page. `path` is one of the bot's own worktrees; `files` are names the diff listed. */

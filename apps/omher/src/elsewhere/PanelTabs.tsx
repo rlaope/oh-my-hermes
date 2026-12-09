@@ -705,7 +705,7 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
             })}
           </div>
           {d.truncated && <div className="pn-empty">{t("pn.truncated")}</div>}
-          {/* rule 88's ship row: a bot of this computer, or the server's in remote-only mode; a peer bot over SSH gets none */}
+          {/* rule 92's ship row: a bot of this computer, or the server's in remote-only mode; a peer bot over SSH gets none */}
           {!bot.host && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}
           <div className="pn-foot">{t("pn.foot", { bot: bot.display_name })}</div>
         </>

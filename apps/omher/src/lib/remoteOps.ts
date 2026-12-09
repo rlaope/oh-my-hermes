@@ -148,7 +148,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "panel.terminal": ok("bot name only"),
   "panel.worktrees": ok("bot name only"),
   "panel.diff": ok("path is a worktree the server listed in panel.worktrees"),
-  // rule 88: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
+  // rule 92: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
   // reads it; the message, title and body are the person's typing
   "panel.ship_state": ok("path is a worktree the server listed in panel.worktrees"),
   "panel.commit": ok("path is a worktree the server listed; the message is the person's typing"),

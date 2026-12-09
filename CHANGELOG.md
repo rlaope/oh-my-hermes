@@ -6,7 +6,7 @@ All notable changes will be documented here.
 
 - **omher's Diff tab can commit, push and open a pull request from a worktree, each on its own press.**
   A ship row under the diff shows the branch and ahead/behind, a message prefilled from the thread title, and a file
-  checklist. BOUNDARY rule 88 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
+  checklist. BOUNDARY rule 92 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
 

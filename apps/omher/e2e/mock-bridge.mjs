@@ -361,7 +361,7 @@ const PANEL_TREES = {
 // worktrees removed on disk since the list was read: still listed, but panel.diff fails for them with the code
 // mock.treeGone names (`not_found` once the bridge's scan no longer lists it, `unavailable` inside that scan's 10 s)
 const goneTrees = new Map();
-// rule 88's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
+// rule 92's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
 const shipped = new Map();
 let shipFail = null; // mock.shipFail: the next write of that step fails with git's own words
 const SHIP_REMOTE = { "/w/gateway-keepalive": "acme/gateway", "/w/gateway": "acme/gateway" };

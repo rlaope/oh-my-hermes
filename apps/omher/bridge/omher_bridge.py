@@ -1089,7 +1089,7 @@ def _term_folder(v) -> str:
     return v
 
 
-# ---------------------------------------------------------------- Diff tab ship row (rule 88: omher's only git writes)
+# ---------------------------------------------------------------- Diff tab ship row (rule 92: omher's only git writes)
 # Commit, push and open a pull request from one worktree the bot worked in, each on its own press in the Diff tab. The
 # readers above (_git, GIT_READS, read_diff, read_worktrees, read_folder_git) stay read-only: every write goes through
 # _git_ship, whose argv shapes are SHIP_GIT, with no shell. The page sends a bot, a worktree path (checked against a fresh
@@ -1123,7 +1123,7 @@ _SHIP_LOCK = threading.Lock()                  # one write at a time; a second p
 
 
 def _git_ship(args: list[str], cwd: str | Path, *, stdin_text: str = "", timeout: float = SHIP_TIMEOUT) -> tuple[int, str]:
-    """Run one rule 88 git command (SHIP_GIT only) in `cwd`: (exit code, git's own output, cut, any user:token@ in an
+    """Run one rule 92 git command (SHIP_GIT only) in `cwd`: (exit code, git's own output, cut, any user:token@ in an
     address taken out). Without the inherited redirection _git drops (_GIT_REDIRECT), with literal pathspecs, no
     terminal prompt, and `stdin_text` (a commit message) on stdin; the repository's own config and hooks apply."""
     head = tuple(args[:2]) if args[:1] == ["remote"] else (args[0],)
@@ -1131,7 +1131,7 @@ def _git_ship(args: list[str], cwd: str | Path, *, stdin_text: str = "", timeout
     if head not in SHIP_GIT or any(a in ("--force", "--force-with-lease", "--no-verify", "-f", "-n") or
                                    a.startswith(("--force", "--no-verify", "--mirror", "--delete", "--all", "--tags"))
                                    for a in opts):
-        raise ValueError(f"not a rule 88 git command: {args[:2]}")
+        raise ValueError(f"not a rule 92 git command: {args[:2]}")
     kw = {}
     if os.name == "nt":
         kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
@@ -1303,9 +1303,9 @@ def ship_push(profile_dir: Path, path) -> dict:
 
 
 def _ship_gh(gh: str, argv: list[str], cwd: str, stdin_text: str, timeout: float) -> tuple[int, str]:
-    """Run one rule 88 `gh` argv (auth status, pr create) under gh's own login: no token passed or read, no prompt."""
+    """Run one rule 92 `gh` argv (auth status, pr create) under gh's own login: no token passed or read, no prompt."""
     if argv[:2] not in (["auth", "status"], ["pr", "create"]):
-        raise ValueError(f"not a rule 88 gh command: {argv[:2]}")
+        raise ValueError(f"not a rule 92 gh command: {argv[:2]}")
     kw = {}
     if os.name == "nt":
         kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
@@ -15997,24 +15997,24 @@ class Bridge:
         return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
 
     async def op_panel_ship_state(self, p) -> dict:
-        """Rule 88: the Diff tab ship row's facts for one of the bot's worktrees (branch, ahead/behind, push remote,
+        """Rule 92: the Diff tab ship row's facts for one of the bot's worktrees (branch, ahead/behind, push remote,
         default branch, github.com repository, why a push is refused). Runs no write."""
         bot = self._bot(p.get("bot"))
         return await asyncio.to_thread(ship_state, bot["path"], p.get("path"))
 
     async def op_panel_commit(self, p) -> dict:
-        """Rule 88: `git add -A` then `git commit -F -` (message on stdin) in one of the bot's worktrees."""
+        """Rule 92: `git add -A` then `git commit -F -` (message on stdin) in one of the bot's worktrees."""
         bot = self._bot(p.get("bot"))
         return await asyncio.to_thread(ship_commit, bot["path"], p.get("path"), p.get("message"), p.get("files"))
 
     async def op_panel_push(self, p) -> dict:
-        """Rule 88: `git push -u <remote> <branch>` of the worktree's own branch; never main, master, the default
+        """Rule 92: `git push -u <remote> <branch>` of the worktree's own branch; never main, master, the default
         branch or a detached HEAD, never forced."""
         bot = self._bot(p.get("bot"))
         return await asyncio.to_thread(ship_push, bot["path"], p.get("path"))
 
     async def op_panel_open_pr(self, p) -> dict:
-        """Rule 88: `gh pr create` through gh's own login, or the github.com compare page for the browser."""
+        """Rule 92: `gh pr create` through gh's own login, or the github.com compare page for the browser."""
         bot = self._bot(p.get("bot"))
         return await asyncio.to_thread(ship_pr, bot["path"], p.get("path"), p.get("title"), p.get("body"))
 

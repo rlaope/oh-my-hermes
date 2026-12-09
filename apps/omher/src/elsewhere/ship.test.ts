@@ -14,7 +14,7 @@ const diff = (o: Partial<WorktreeDiff> = {}): WorktreeDiff => ({
 const thread = (title: string, cwd: string, last: number): ThreadRow =>
   ({ thread: title, title, cwd, started_at: last, last, running: false, needs: false, message_count: 1 });
 
-describe("ship row state (rule 88)", () => {
+describe("ship row state (rule 92)", () => {
   it("takes every uncommitted file, none from a last-commit view", () => {
     expect(shipFiles(diff())).toEqual(["a.py", "notes/재시도.md"]);
     expect(shipFiles(diff({ scope: "last commit" }))).toEqual([]);

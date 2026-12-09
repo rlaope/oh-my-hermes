@@ -1,4 +1,4 @@
-// The Diff tab's ship row (BOUNDARY rule 88): Commit, Push and Open PR, each only on its own press, against the mock
+// The Diff tab's ship row (BOUNDARY rule 92): Commit, Push and Open PR, each only on its own press, against the mock
 // bridge. Each step's result line is what the bridge said; a failure shows git's own words; a protected branch offers
 // no Push.
 import { expect, test, type Page } from "@playwright/test";

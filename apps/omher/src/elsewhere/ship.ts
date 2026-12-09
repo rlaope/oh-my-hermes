@@ -1,4 +1,4 @@
-// The Diff tab's ship row (BOUNDARY rule 88): which of Commit, Push and Open PR make sense now, what the message field
+// The Diff tab's ship row (BOUNDARY rule 92): which of Commit, Push and Open PR make sense now, what the message field
 // starts with, and the one result line each press leaves. Pure, so vitest covers it without the page; the writes
 // themselves are the bridge's (`panel.commit`, `panel.push`, `panel.open_pr`), each on its own press.
 import type { ShipState, WorktreeDiff } from "../lib/protocol";
