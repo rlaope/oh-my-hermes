@@ -9,15 +9,6 @@ All notable changes will be documented here.
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
-
-- **omher harness marks read on dark and light, at one weight, without plates.** DSH's mark follows the text colour;
-  Hermes Agent, Gemini CLI, Kimi, Qwen Code, Junie, TRAE, Antigravity and pi use their plate-less Lobe Icons /
-  pi.dev marks (MIT) instead of tiles, slabs or fills that vanished on one theme; oh-my-hermes gets a small Kami face
-  mark (eyes only, the logo gradient) and keeps its illustration as `character`. A per-file optical scale evens out
-  how much of its box each mark paints without moving any row. The Cmd+T launcher and Settings › Agents set marks on
-  a small muted tile; an unknown agent shows its initials instead of a grey square. A vitest pins every mark file:
-  transparent PNG corners and no plate, no full-viewBox SVG shape, and currentColor or 3:1 contrast on both theme
-  backgrounds read from `tokens.css`.
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures
