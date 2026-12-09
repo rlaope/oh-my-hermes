@@ -1,4 +1,4 @@
-// The Diff tab's ship row (BOUNDARY rule 92): a message field, the files a commit takes, and Commit, Push and Open PR,
+// The Diff tab's ship row (BOUNDARY rule 93): a message field, the files a commit takes, and Commit, Push and Open PR,
 // each enabled only when its step makes sense and each run only on its own press. The result line shows what git or
 // gh said (the sha, the pushed branch, the pull request's address) or their error text verbatim. Every write is the
 // bridge's (store actions shipCommit, shipPush, shipPr); the page sends a worktree the bot listed, never an argv.

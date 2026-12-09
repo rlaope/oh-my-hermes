@@ -761,6 +761,9 @@ let steerMode = new Map();
 let steers = [];
 // chat.command: every mid-turn /usage or /status the mock ran (mock.commands)
 let commands = [];
+// Rule 92: reverse user_device declarations and responses recorded for E2E verification.
+let deviceDeclarations = [];
+let deviceResponses = [];
 // #3123: a turn Hermes lost when its gateway was killed (`mock.lostTurn`), chat key (the bot, or its thread's
 // folderTurnKey) -> [{ id, text }], and the messages Hermes keeps queued behind it, chat key -> [{ id, text, ts }].
 // Nothing runs until `chat.discard`.
@@ -1299,6 +1302,8 @@ function reset() {
   steerMode = new Map();
   steers = [];
   commands = [];
+  deviceDeclarations = [];
+  deviceResponses = [];
   lostTurns = new Map();
   lostQueue = new Map();
   noSkills = new Set();
@@ -2128,6 +2133,20 @@ const OPS = {
       resumeClarify(b.name, `${given} of ${wait.qids.length} answers`);
     } else resumeClarify(b.name, p.answer ?? Object.values(answers).find((v) => v !== null) ?? "");
     return {};
+  },
+  "device.declare": (p) => {
+    deviceDeclarations.push({ bot: p.bot ?? null, device: p.device ?? null });
+    const declared = p.bot ? [p.bot] : bots.map((b) => b.name);
+    return { ok: true, declared, unsupported: [] };
+  },
+  "device.respond": (p) => {
+    deviceResponses.push({
+      bot: p.bot,
+      request_id: p.request_id,
+      ...(p.result !== undefined ? { result: p.result } : {}),
+      ...(p.error !== undefined ? { error: p.error } : {}),
+    });
+    return { ok: true };
   },
   "elsewhere.list": (p) => ({ sessions: awayFor(needBot(p).name) }),
   "bots.rename": (p) => {
@@ -3551,6 +3570,17 @@ const OPS = {
     unmove();
     reset();
     return {};
+  },
+  "mock.deviceLog": () => ({
+    declarations: deviceDeclarations,
+    responses: deviceResponses,
+  }),
+  "mock.deviceRequest": (p) => {
+    const bot = needBot(p).name;
+    const method = needStr(p, "method");
+    const fields = { ...(p.fields ?? {}) };
+    ev(bot, method, fields);
+    return { ok: true };
   },
   "mock.move": (p) => {
     unmove();

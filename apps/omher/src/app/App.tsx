@@ -29,6 +29,7 @@ import { useMruTracker } from "./mru";
 import { GotoPicker } from "./GotoPicker";
 import { startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
+import { DeviceAuthorizeHost } from "../chat/cards/DeviceAuthorizeCard";
 import { useServerMode } from "./remote";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
@@ -243,6 +244,7 @@ export function App() {
         <TermMenu />
         <TermMediaHost />
         <ForwardAsk />
+        <DeviceAuthorizeHost />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
       </main>

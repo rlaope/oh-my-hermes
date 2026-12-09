@@ -609,7 +609,7 @@ RULES = (
     "The bot first shows its plan for the template and changes nothing until the person says yes in that chat, then"
     " applies it with its own tools and approvals, every schedule paused; omher writes no persona, creates no job and"
     " connects no app for it. A bot on another computer is never made this way.",
-    "outside rule 92's ship row omher never commits, checks out, pushes or edits a repository.",
+    "outside rule 93's ship row omher never commits, checks out, pushes or edits a repository.",
     "and OmO's subagent records (`~/.omo/agent/projects/*/senpi-task/tasks/st_*.json`, never the subagents' own"
     " transcripts under `children/`).",
     "so for a session's own folder omher also reads `<that folder>/.omo/senpi-task/tasks/st_*.json`, the same records"
@@ -719,7 +719,7 @@ RULES = (
     "For the Plans graph the bridge asks the person's own GitHub CLI for the state and check result of a pull request a"
     " plan node names",
     "with one fixed read: `gh pr view <number> -R <owner>/<repo> --json state,isDraft,mergedAt,url,statusCheckRollup,headRefOid`.",
-    "This is the bridge's only `gh` read; rule 40 uses the same read for threads, and rule 92's `gh auth status` and"
+    "This is the bridge's only `gh` read; rule 40 uses the same read for threads, and rule 93's `gh auth status` and"
     " `gh pr create` are its only other `gh` argv.",
     "it never asks for a title, a body or an author, and never reads a check's name.",
     "at most 4 calls run at once and at most 30 start in any minute, for plans and threads together, of which threads"
@@ -1710,10 +1710,12 @@ class DocPins(unittest.TestCase):
         # exposes mcp.servers.set_api_key or accepts secrets in UI).
         # 91: rule 91 (Launch at Login pure file-based autostart.rs with zero spawns + --background tray boot, plus
         # subagents.roster, delegation.status, and delegation.pause canonical RPC ops).
-        # 92: rule 92 (the Diff tab's ship row: omher's only git writes, through _git_ship with fixed argv, in a worktree
+        # 92: rule 92 (Reverse Remote/Cloud Agent -> Local PC user_device bridge: Rust authority default off,
+        # one session_end-gated Command::new, single-use grants, env allowlist, process-group kill-switch).
+        # 93: rule 93 (the Diff tab's ship row: omher's only git writes, through _git_ship with fixed argv, in a worktree
         # of the bot's own scan, message on stdin, never forced or hook-skipping, never main/master/default or a detached
         # HEAD; a pull request through gh's own login or the github.com compare page).
-        self.assertTrue(6 <= len(rules) <= 92, len(rules))
+        self.assertTrue(6 <= len(rules) <= 93, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -1942,7 +1944,7 @@ class TheOneInstaller(unittest.TestCase):
         # daemon.rs starts omher's own binary as `omher daemon --socket <path>` only when opt-in `~/.omher/agent-cli.json`
         # is enabled (rule 80).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2606,7 +2608,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # _hermes_run: rule 24's one `hermes -p <bot> cron create` for the briefing (rule 41's run_hermes_mcp is a
         # Popen, pinned in AppsThroughTheBotsOwnHermes, as is rule 43's run_omh_read in MessagingPlatformsThroughOmh;
         # _windows_kill_tree: rule 49's fixed taskkill, pinned in StopRunEndsTheTreeOnWindows)
-        # _git_ship and _ship_gh: rule 92's ship row, pinned in DiffShipRowIsRule92
+        # _git_ship and _ship_gh: rule 93's ship row, pinned in DiffShipRowIsRule93
         self.assertEqual(sorted(name for name, _ in calls), ["_git", "_git_ship", "_hermes_run", "_run_usage_cli", "_ship_gh", "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
         fn = fns["gh_pr_view"]
         body = ast.unparse(ast.Module(body=fn.body[1:], type_ignores=[]))  # the code, without its docstring
@@ -2641,7 +2643,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         edit, review or otherwise write: no such argv word appears outside comments and tests."""
         verbs = ("merge", "close", "reopen", "comment", "edit", "ready", "create", "delete", "lock", "unlock",
                  "transfer", "approve", "--method", "-X", "--input", "--body", "--add-label")
-        # rule 92's one `gh pr create` lives only in ship_pr and its runner _ship_gh (DiffShipRowIsRule92)
+        # rule 93's one `gh pr create` lives only in ship_pr and its runner _ship_gh (DiffShipRowIsRule93)
         rest = self.source
         for own in ("ship_pr", "_ship_gh"):
             fn = next(f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef) and f.name == own)
@@ -2680,11 +2682,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertEqual(offenders, [])
         runs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and ast.unparse(c.func).startswith("subprocess.")]
         self.assertEqual(sorted(ast.unparse(c.args[0]) for c in runs),
-                         ["['git', '-c', 'core.quotepath=off', *args]",  # rule 92's _git_ship (DiffShipRowIsRule92)
+                         ["['git', '-c', 'core.quotepath=off', *args]",  # rule 93's _git_ship (DiffShipRowIsRule93)
                           "['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
-                          "[gh, *argv]",  # rule 92's _ship_gh: `auth status` or `pr create` only
+                          "[gh, *argv]",  # rule 93's _ship_gh: `auth status` or `pr create` only
                           "argv", "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 17's _run_usage_cli (UsageCliQuotaBoundary), rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
@@ -3005,8 +3007,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
         # conversation's check and copy `ssh` (rule 70); daemon.rs starts omher's own binary as `omher daemon`
-        # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80); user_device.rs runs opt-in reverse
+        # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
 
 
 
@@ -3391,7 +3394,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
@@ -5484,7 +5487,7 @@ class CredentialPoolThroughHermesOwnAuth(unittest.TestCase):
         # the only list naming `auth` is pool_list_argv's
         lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
                  and any(isinstance(c, ast.Constant) and c.value == "auth" for c in lst.elts)}
-        # and rule 92's `gh auth status --hostname github.com` (ship_pr, checked again in its runner _ship_gh)
+        # and rule 93's `gh auth status --hostname github.com` (ship_pr, checked again in its runner _ship_gh)
         self.assertEqual(lists, {"pool_list_argv", "ship_pr", "_ship_gh"})
         self.assertEqual(self._callers("pool_list_argv"), ["run_hermes_pool_list"])
         self.assertEqual(self._body("run_hermes_pool_list"), "return _run_hermes_argv(pool_list_argv(hermes, bot), home, timeout)")
@@ -7852,7 +7855,7 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
         self.assertIn("if not _TERM_GIT_POOL.acquire(blocking=False):\n        return {'state': None, 'later': True}", held)
         self.assertIn("return await asyncio.to_thread(term_git_read, _term_folder(p.get('folder')))", self.body("op_term_git_status"))
         callers = sorted({f for f, fn in self.fns.items() for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "read_folder_git"})
-        # and rule 92's ship row, which reads the same facts for one of the bot's own worktrees
+        # and rule 93's ship row, which reads the same facts for one of the bot's own worktrees
         self.assertEqual(callers, ["_ship_where", "term_git_read"])
         # rule 10's path: optional locks off both ways, and the capped runner is reached only from _git
         git = self.body("_git")
@@ -8913,13 +8916,13 @@ class DiffCommentsNeverSubmit(unittest.TestCase):
             self.assertNotIn(word, src, word)
 
 
-class DiffShipRowIsRule92(unittest.TestCase):
-    """Rule 92: the Diff tab's ship row is omher's only git write. Every write goes through _git_ship (fixed argv shapes,
+class DiffShipRowIsRule93(unittest.TestCase):
+    """Rule 93: the Diff tab's ship row is omher's only git write. Every write goes through _git_ship (fixed argv shapes,
     no shell, the inherited redirection dropped), in a worktree of the bot's own scan; the readers of rule 10 and 62
     stay free of any write; `gh pr create` runs only through _ship_gh under gh's own login, else the compare page."""
 
     RULE_88 = (
-        "92. The Diff tab (rule 10's `panel.diff` of one worktree) has a ship row:",
+        "93. The Diff tab (rule 10's `panel.diff` of one worktree) has a ship row:",
         "each enabled only when its step makes sense and each run only on its own press.",
         "These are omher's only git writes, run through `_git_ship` alone with no shell and one of its fixed argv shapes"
         " (`SHIP_GIT`): `git add -A -- .`",
@@ -9277,3 +9280,27 @@ class AutostartAndDelegationParityBoundary(unittest.TestCase):
         self.assertIn('"delegation.status"', del_src)
         self.assertIn('"delegation.pause"', del_src)
         self.assertIn("isinstance(paused, bool)", del_src)
+
+
+class UserDeviceBridgeBoundary(unittest.TestCase):
+    """Rule 92: reverse remote/Cloud agent -> local PC user_device authority and bridge relay."""
+
+    def test_rule_92_documented_and_enforced(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("92. Reverse Remote/Cloud Agent → Local PC `user_device` Bridge", doc)
+
+        ud_rs = (ROOT / "apps" / "omher" / "src-tauri" / "src" / "user_device.rs").read_text(encoding="utf-8")
+        prod_rs = ud_rs[: ud_rs.index("#[cfg(test)]")]
+        self.assertEqual(prod_rs.count("Command::new("), 1)
+        self.assertIn("crate::session_end::may_start()", prod_rs)
+        self.assertIn("symlink_metadata", prod_rs)
+        self.assertIn("cmd.env_clear()", prod_rs)
+        self.assertIn("Self::Off", prod_rs)
+        self.assertIn("libc::setsid()", prod_rs)
+
+        src = BRIDGE.read_text(encoding="utf-8")
+        ud_py = src[src.index("async def _send_gateway_response("):src.index("async def op_folder_open(")]
+        self.assertIn('"device_bridge"', src)
+        self.assertIn("if not self.clients:", ud_py)
+        self.assertIn('return {"device_id": did, "mode": "off"}', ud_py)
+        self.assertIn("4403", ud_py)

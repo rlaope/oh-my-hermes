@@ -55,6 +55,7 @@ mod term_share;
 mod this_host;
 mod tray;
 mod updates;
+mod user_device;
 mod voice;
 mod window_state;
 
@@ -1830,7 +1831,14 @@ pub fn run() {
             layout::layout_read,
             layout::layout_write,
             layout::layout_reset,
-            layout::layout_write_guide
+            layout::layout_write_guide,
+            user_device::user_device_state,
+            user_device::user_device_set_mode,
+            user_device::user_device_mint_grant,
+            user_device::user_device_exec,
+            user_device::user_device_cancel,
+            user_device::user_device_release,
+            user_device::user_device_revoke_all
         ])
         .setup(|app| {
             // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
@@ -1879,6 +1887,8 @@ pub fn run() {
                 }
             }
             app.manage(Arc::new(tasks::Tasks::default()));
+            // Reverse remote/Cloud agent -> local PC execution authority (rule 92, default off)
+            app.manage(Arc::new(user_device::UserDevice::new(home.clone(), env!("CARGO_PKG_VERSION"))));
             let bridge_for_preview = Arc::clone(&bridge);
             let remote_for_preview = Arc::clone(&remote);
             app.manage(Arc::new(preview::PreviewProxies::with_forbidden_check(move |port| {
@@ -1991,6 +2001,9 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     }
     if let Some(proxies) = handle.try_state::<Arc<preview::PreviewProxies>>() {
         proxies.stop_all();
+    }
+    if let Some(dev) = handle.try_state::<Arc<user_device::UserDevice>>() {
+        dev.quit();
     }
     if let Some(watcher) = handle.try_state::<layout::LayoutWatcher>() {
         watcher.quit();

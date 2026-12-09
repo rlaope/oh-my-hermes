@@ -66,6 +66,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),
   "clarify.respond": ok("the person's answers"),
+  "device.declare": ok("declares or withdraws this computer via local Tauri authority (rule 92, default off)"),
+  "device.respond": ok("answers a pending device.* ask from the remote backend via local Tauri authority (rule 92)"),
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },
   "folder.close": { send: "never", key: FOLDER, why: "closes a folder chat, which only a folder.open from here makes" },
   "folder.resume": { send: "never", key: FOLDER, why: "cwd is a folder of this computer, stored a session made for it" },
@@ -161,7 +163,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "panel.terminal": ok("bot name only"),
   "panel.worktrees": ok("bot name only"),
   "panel.diff": ok("path is a worktree the server listed in panel.worktrees"),
-  // rule 92: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
+  // rule 93: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
   // reads it; the message, title and body are the person's typing
   "panel.ship_state": ok("path is a worktree the server listed in panel.worktrees"),
   "panel.commit": ok("path is a worktree the server listed; the message is the person's typing"),

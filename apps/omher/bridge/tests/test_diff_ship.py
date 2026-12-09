@@ -1,4 +1,4 @@
-"""Rule 92: the Diff tab's ship row (commit, push, open a pull request) against real repositories: a bare `origin`, a
+"""Rule 93: the Diff tab's ship row (commit, push, open a pull request) against real repositories: a bare `origin`, a
 clone, feature branches. The worktree list is the bot's own scan (patched to the clone); anything else is refused."""
 from __future__ import annotations
 
