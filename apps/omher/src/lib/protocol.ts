@@ -1373,6 +1373,14 @@ export interface OpMap {
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
+  /** The Diff tab's ship row (BOUNDARY rule 93), each write on its own press: where the worktree stands (no write),
+   *  `git add` + `git commit -F -` (message on stdin), `git push -u <remote> <branch>` (never main, master, the
+   *  remote's default branch or a detached HEAD, never forced), and a pull request through `gh pr create` or the
+   *  github.com compare page. `path` is one of the bot's own worktrees; `files` are names the diff listed. */
+  "panel.ship_state": { params: { bot: string; path: string }; result: ShipState };
+  "panel.commit": { params: { bot: string; path: string; message: string; files?: string[] }; result: ShipCommit };
+  "panel.push": { params: { bot: string; path: string }; result: ShipPush };
+  "panel.open_pr": { params: { bot: string; path: string; title: string; body?: string }; result: ShipPr };
   /** TERMINALS folder headers' git state (BOUNDARY rule 62), on this computer only: a stamp of what git last wrote in
    *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show;
    *  `later`: the bridge's own floor or pool held it back). */
@@ -1611,6 +1619,47 @@ export interface WorktreeDiff {
   files: { path: string; add: number; del: number; untracked?: boolean }[];
   patch: string;
   truncated: boolean;
+}
+
+/** Why a push is refused: a detached HEAD, main or master, the remote's default branch, no such remote, a bad name. */
+export type ShipBlock = "detached" | "protected" | "default" | "no_remote" | "branch";
+
+/** `panel.ship_state`: one worktree's branch and where a push would go. */
+export interface ShipState {
+  /** null when HEAD is detached. */
+  branch: string | null;
+  commit: string | null;
+  upstream: string | null;
+  /** Against the upstream as of the last fetch; null with no upstream. */
+  ahead: number | null;
+  behind: number | null;
+  changed: number;
+  /** The remote a push goes to (the upstream's, else origin); null when it does not exist. */
+  remote: string | null;
+  /** The remote's default branch as git knows it; null when unknown. */
+  default: string | null;
+  /** `owner/repo` when the remote is on github.com, else null (no pull request button). */
+  github: string | null;
+  block: ShipBlock | null;
+}
+
+export interface ShipCommit {
+  sha: string;
+  subject: string;
+  /** git's own output, cut. */
+  output: string;
+}
+
+export interface ShipPush {
+  branch: string;
+  remote: string;
+  output: string;
+}
+
+export interface ShipPr {
+  url: string;
+  /** "gh": created by `gh pr create`; "browser": the compare page to open. */
+  via: "gh" | "browser";
 }
 
 export type Op = keyof OpMap;

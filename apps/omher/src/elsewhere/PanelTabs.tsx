@@ -18,6 +18,7 @@ import { getTermShare } from "../sessions/termShare";
 import { parseDiff } from "./diffHunks";
 import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffStamp, removeComment, syncComments, useCommentsVersion } from "./diffComments";
 import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
+import { DiffShip } from "./DiffShip";
 import "./panel.css";
 
 export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
@@ -704,6 +705,8 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
             })}
           </div>
           {d.truncated && <div className="pn-empty">{t("pn.truncated")}</div>}
+          {/* rule 93's ship row: a bot of this computer, or the server's in remote-only mode; a peer bot over SSH gets none */}
+          {!bot.host && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}
           <div className="pn-foot">{t("pn.foot", { bot: bot.display_name })}</div>
         </>
       )}

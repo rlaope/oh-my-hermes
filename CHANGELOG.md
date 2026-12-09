@@ -14,6 +14,11 @@ All notable changes will be documented here.
   offline. Built-in agents keep their own marks unchanged; only registry-only agents draw the registry icon, with
   the generic mark as fallback. BOUNDARY rule 94.
 
+- **omher's Diff tab can commit, push and open a pull request from a worktree, each on its own press.**
+  A ship row under the diff shows the branch and ahead/behind, a message prefilled from the thread title, and a file
+  checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
+  a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
+  detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures

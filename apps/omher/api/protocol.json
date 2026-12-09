@@ -2278,6 +2278,27 @@
       },
       "result": "ModelOptions"
     },
+    "panel.commit": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "files": {
+          "optional": true,
+          "type": "string[]"
+        },
+        "message": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipCommit"
+    },
     "panel.diff": {
       "params": {
         "bot": {
@@ -2290,6 +2311,53 @@
         }
       },
       "result": "WorktreeDiff"
+    },
+    "panel.open_pr": {
+      "params": {
+        "body": {
+          "optional": true,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        },
+        "title": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipPr"
+    },
+    "panel.push": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipPush"
+    },
+    "panel.ship_state": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipState"
     },
     "panel.terminal": {
       "params": {

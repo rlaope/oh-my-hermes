@@ -609,7 +609,7 @@ RULES = (
     "The bot first shows its plan for the template and changes nothing until the person says yes in that chat, then"
     " applies it with its own tools and approvals, every schedule paused; omher writes no persona, creates no job and"
     " connects no app for it. A bot on another computer is never made this way.",
-    "omher never commits, checks out, pushes or edits a repository.",
+    "outside rule 93's ship row omher never commits, checks out, pushes or edits a repository.",
     "and OmO's subagent records (`~/.omo/agent/projects/*/senpi-task/tasks/st_*.json`, never the subagents' own"
     " transcripts under `children/`).",
     "so for a session's own folder omher also reads `<that folder>/.omo/senpi-task/tasks/st_*.json`, the same records"
@@ -719,7 +719,8 @@ RULES = (
     "For the Plans graph the bridge asks the person's own GitHub CLI for the state and check result of a pull request a"
     " plan node names",
     "with one fixed read: `gh pr view <number> -R <owner>/<repo> --json state,isDraft,mergedAt,url,statusCheckRollup,headRefOid`.",
-    "This is the bridge's only `gh` argv; rule 40 uses the same read for threads.",
+    "This is the bridge's only `gh` read; rule 40 uses the same read for threads, and rule 93's `gh auth status` and"
+    " `gh pr create` are its only other `gh` argv.",
     "it never asks for a title, a body or an author, and never reads a check's name.",
     "at most 4 calls run at once and at most 30 start in any minute, for plans and threads together, of which threads"
     " take at most 20",
@@ -1711,16 +1712,14 @@ class DocPins(unittest.TestCase):
         # subagents.roster, delegation.status, and delegation.pause canonical RPC ops).
         # 92: rule 92 (Reverse Remote/Cloud Agent -> Local PC user_device bridge: Rust authority default off,
         # one session_end-gated Command::new, single-use grants, env allowlist, process-group kill-switch).
+        # 93: rule 93 (the Diff tab's ship row: omher's only git writes, through _git_ship with fixed argv, in a worktree
+        # of the bot's own scan, message on stdin, never forced or hook-skipping, never main/master/default or a detached
+        # HEAD; a pull request through gh's own login or the github.com compare page).
         # 94: rule 94 (the official ACP registry: one HTTPS GET to cdn.agentclientprotocol.com:443 for its index or an
         # agent icon, no redirect, 1 MiB / 64 KiB caps, every agent checked, icons rebuilt from an SVG allow-list, a day's
         # cache in ~/.omher/acp-registry served offline; nothing from it is run, adding goes through rule 11's card).
-        # Rule 93 is taken by an open PR (#3504); this branch skips it, so the cap allows 94 and the doc has no 93 yet.
         self.assertTrue(6 <= len(rules) <= 94, len(rules))
-        nums = [int(n) for n in rules]
-        # 93 is reserved for the open PR #3504 (the Diff tab's ship row); once it is merged the list is 1..n again and
-        # this exception is dropped
-        reserved = [] if 93 in nums else [93]
-        self.assertEqual(nums, [n for n in range(1, len(nums) + 1 + len(reserved)) if n not in reserved])
+        self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")
@@ -2614,7 +2613,8 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # _hermes_run: rule 24's one `hermes -p <bot> cron create` for the briefing (rule 41's run_hermes_mcp is a
         # Popen, pinned in AppsThroughTheBotsOwnHermes, as is rule 43's run_omh_read in MessagingPlatformsThroughOmh;
         # _windows_kill_tree: rule 49's fixed taskkill, pinned in StopRunEndsTheTreeOnWindows)
-        self.assertEqual(sorted(name for name, _ in calls), ["_git", "_hermes_run", "_run_usage_cli", "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
+        # _git_ship and _ship_gh: rule 93's ship row, pinned in DiffShipRowIsRule93
+        self.assertEqual(sorted(name for name, _ in calls), ["_git", "_git_ship", "_hermes_run", "_run_usage_cli", "_ship_gh", "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
         fn = fns["gh_pr_view"]
         body = ast.unparse(ast.Module(body=fn.body[1:], type_ignores=[]))  # the code, without its docstring
         self.assertIn("timeout=timeout", body)
@@ -2648,7 +2648,12 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         edit, review or otherwise write: no such argv word appears outside comments and tests."""
         verbs = ("merge", "close", "reopen", "comment", "edit", "ready", "create", "delete", "lock", "unlock",
                  "transfer", "approve", "--method", "-X", "--input", "--body", "--add-label")
-        bridge = [ln for ln in self.source.splitlines() if not ln.lstrip().startswith("#")]
+        # rule 93's one `gh pr create` lives only in ship_pr and its runner _ship_gh (DiffShipRowIsRule93)
+        rest = self.source
+        for own in ("ship_pr", "_ship_gh"):
+            fn = next(f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef) and f.name == own)
+            rest = rest.replace(ast.get_source_segment(self.source, fn) or "", "")
+        bridge = [ln for ln in rest.splitlines() if not ln.lstrip().startswith("#")]
         gh_lines = [ln for ln in bridge if "gh" in ln and "[" in ln]
         for ln in gh_lines:
             for v in verbs:
@@ -2682,9 +2687,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertEqual(offenders, [])
         runs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and ast.unparse(c.func).startswith("subprocess.")]
         self.assertEqual(sorted(ast.unparse(c.args[0]) for c in runs),
-                         ["['git', *pre, *args]",
+                         ["['git', '-c', 'core.quotepath=off', *args]",  # rule 93's _git_ship (DiffShipRowIsRule93)
+                          "['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
+                          "[gh, *argv]",  # rule 93's _ship_gh: `auth status` or `pr create` only
                           "argv", "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 17's _run_usage_cli (UsageCliQuotaBoundary), rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
@@ -5485,7 +5492,8 @@ class CredentialPoolThroughHermesOwnAuth(unittest.TestCase):
         # the only list naming `auth` is pool_list_argv's
         lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
                  and any(isinstance(c, ast.Constant) and c.value == "auth" for c in lst.elts)}
-        self.assertEqual(lists, {"pool_list_argv"})
+        # and rule 93's `gh auth status --hostname github.com` (ship_pr, checked again in its runner _ship_gh)
+        self.assertEqual(lists, {"pool_list_argv", "ship_pr", "_ship_gh"})
         self.assertEqual(self._callers("pool_list_argv"), ["run_hermes_pool_list"])
         self.assertEqual(self._body("run_hermes_pool_list"), "return _run_hermes_argv(pool_list_argv(hermes, bot), home, timeout)")
         self.assertEqual(self._callers("run_hermes_pool_list"), ["op_accounts_pool"])
@@ -7852,7 +7860,8 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
         self.assertIn("if not _TERM_GIT_POOL.acquire(blocking=False):\n        return {'state': None, 'later': True}", held)
         self.assertIn("return await asyncio.to_thread(term_git_read, _term_folder(p.get('folder')))", self.body("op_term_git_status"))
         callers = sorted({f for f, fn in self.fns.items() for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "read_folder_git"})
-        self.assertEqual(callers, ["term_git_read"])
+        # and rule 93's ship row, which reads the same facts for one of the bot's own worktrees
+        self.assertEqual(callers, ["_ship_where", "term_git_read"])
         # rule 10's path: optional locks off both ways, and the capped runner is reached only from _git
         git = self.body("_git")
         self.assertIn("'GIT_OPTIONAL_LOCKS': '0'", git)
@@ -8910,6 +8919,132 @@ class DiffCommentsNeverSubmit(unittest.TestCase):
         self.assertIn("export const LINE_TEXT_CHARS = 160;", src)
         for word in ("localStorage", "sessionStorage", "invoke(", "bridge.request", "writeFile"):
             self.assertNotIn(word, src, word)
+
+
+class DiffShipRowIsRule93(unittest.TestCase):
+    """Rule 93: the Diff tab's ship row is omher's only git write. Every write goes through _git_ship (fixed argv shapes,
+    no shell, the inherited redirection dropped), in a worktree of the bot's own scan; the readers of rule 10 and 62
+    stay free of any write; `gh pr create` runs only through _ship_gh under gh's own login, else the compare page."""
+
+    RULE_93 = (
+        "93. The Diff tab (rule 10's `panel.diff` of one worktree) has a ship row:",
+        "each enabled only when its step makes sense and each run only on its own press.",
+        "These are omher's only git writes, run through `_git_ship` alone with no shell and one of its fixed argv shapes"
+        " (`SHIP_GIT`): `git add -A -- .`",
+        "`git commit --cleanup=whitespace -F -` with the message on stdin",
+        "`git push -u <remote> refs/heads/<branch>:refs/heads/<branch>`",
+        "the path must be a worktree in a fresh scan of that bot's own worktrees (rule 10's folders), and anything else is"
+        " refused.",
+        "omher never passes `--force`, `--force-with-lease`, `--no-verify`, `--mirror`, `--delete`, `--all` or `--tags`,",
+        "never pushes a detached HEAD, `main`, `master` or the remote's default branch",
+        "omher reads, prints and stores no token, and takes any `user:token@` out of what git or `gh` says.",
+        "`gh pr create --repo=<owner>/<repo> --head=<branch> --base=<default> --title=<title> --body-file=-` with the body"
+        " on stdin under gh's own login;",
+        "`https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`",
+        "Another host gets no Open PR.",
+    )
+    READERS = ("_git", "_git_capped", "_hardened", "read_diff", "read_worktrees", "cached_worktrees", "read_folder_git",
+               "term_git_read", "parse_status_v2", "folder_git_stamp", "_status_entries", "ship_state", "_ship_where",
+               "_ship_default", "op_panel_diff", "op_panel_worktrees", "op_term_git_status", "op_panel_ship_state")
+    # a git write is a call whose argv starts with the verb (`(['commit', ...`); `cur['add']` in read_diff is a count key
+    WRITE_TOKENS = ("(['commit'", "(['push'", "(['add'", "(['checkout'", "(['reset'", "(['merge'", "_git_ship(", "ship_commit",
+                    "ship_push", "_ship_gh", "write_text", "write_bytes", "unlink", "rename", "replace(", "os.remove")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def callers(self, name: str) -> list[str]:
+        return sorted(n for n, f in self.fns.items() if n != name
+                      and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+    def const(self, name: str):
+        return ast.literal_eval(next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                                     and getattr(n.targets[0], "id", "") == name))
+
+    def test_the_rule_is_stated(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_93:
+            self.assertIn(_flat(sentence), text)
+
+    def test_reads_stay_read_only(self) -> None:
+        self.assertEqual(self.const("GIT_READS"), {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",),
+                                                   ("version",), ("config",)})
+        for name in self.READERS:
+            code = self.body(name)
+            for word in self.WRITE_TOKENS:
+                self.assertNotIn(word, code, f"{name}: {word}")
+
+    def test_git_ship_is_the_one_writer_with_fixed_shapes(self) -> None:
+        self.assertEqual(self.const("SHIP_GIT"), {("add",), ("commit",), ("push",), ("remote", "get-url")})
+        self.assertIn('SHIP_PROTECTED = frozenset({"main", "master"})', self.src)
+        ship = self.body("_git_ship")
+        self.assertIn("if head not in SHIP_GIT or any(", ship)
+        for flag in ("'--force'", "'--force-with-lease'", "'--no-verify'", "'-f'", "'-n'", "'--mirror'", "'--delete'",
+                     "'--all'", "'--tags'"):
+            self.assertIn(flag, ship, flag)
+        self.assertIn("if not _GIT_REDIRECT.fullmatch(k.upper())", ship)
+        self.assertIn("'GIT_TERMINAL_PROMPT': '0'", ship)
+        self.assertIn("subprocess.run(['git', '-c', 'core.quotepath=off', *args], cwd=str(cwd), input=stdin_text,", ship)
+        self.assertNotIn("shell=True", ship)
+        self.assertEqual(self.callers("_git_ship"), ["_ship_remote_url", "ship_commit", "ship_push"])
+        self.assertEqual(self.body("_ship_remote_url"), "return _git_ship(['remote', 'get-url', remote], cwd, timeout=GIT_TIMEOUT)")
+        commit = self.body("ship_commit")
+        self.assertIn("_git_ship(['add', '-A', '--', *add_spec], w['path'])", commit)
+        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', '--', *spec])]", commit)
+        self.assertIn("_git_ship(argv, w['path'], stdin_text=msg + '\\n')", commit)
+        self.assertIn("if not isinstance(f, str) or f not in changed:", commit)
+        push = self.body("ship_push")
+        self.assertIn("if s['block']:", push)
+        self.assertIn("_git_ship(['push', '-u', remote, f'refs/heads/{branch}:refs/heads/{branch}'], w['path'],", push)
+
+    def test_the_worktree_is_the_bots_own_from_a_fresh_scan(self) -> None:
+        tree = self.body("_ship_tree")
+        self.assertIn("trees = read_worktrees(profile_dir) if fresh else cached_worktrees(profile_dir)", tree)
+        self.assertIn("raise BridgeError('not_found', 'not a worktree this bot worked in')", tree)
+        for name in ("ship_commit", "ship_push", "ship_pr"):
+            self.assertIn("w = _ship_tree(profile_dir, path, fresh=True)", self.body(name), name)
+        refuse = self.body("ship_refusal")
+        for want in ("if not branch:\n    return 'detached'", "if branch in SHIP_PROTECTED:\n    return 'protected'",
+                     "if default and branch == default:\n    return 'default'"):
+            self.assertIn(want, refuse)
+        for op in ("op_panel_ship_state", "op_panel_commit", "op_panel_push", "op_panel_open_pr"):
+            self.assertIn("bot = self._bot(p.get('bot'))", self.body(op), op)
+
+    def test_gh_runs_two_fixed_verbs_under_its_own_login(self) -> None:
+        gh = self.body("_ship_gh")
+        self.assertIn("if argv[:2] not in (['auth', 'status'], ['pr', 'create']):", gh)
+        self.assertIn("if not _GIT_REDIRECT.fullmatch(k.upper())", gh)
+        self.assertIn("'GIT_TERMINAL_PROMPT': '0'", gh)
+        self.assertIn("'GH_PROMPT_DISABLED': '1'", gh)
+        for word in ("token", "GH_TOKEN", "GITHUB_TOKEN", "shell=True"):
+            self.assertNotIn(word, gh, word)
+        pr = self.body("ship_pr")
+        self.assertIn("_SHIP_LOCK.acquire(blocking=False)", pr)
+        self.assertIn("_ship_gh(gh, ['auth', 'status', '--hostname', 'github.com'], w['path'], '', 10.0)", pr)
+        self.assertIn("['pr', 'create', f'--repo={repo}', f'--head={branch}', f'--base={base}', f'--title={title}',"
+                      " '--body-file=-']", pr)
+        self.assertIn("if not s['github']:", pr)
+        self.assertIn('compare = f"https://github.com/{repo}/compare/', pr)
+        self.assertEqual(self.callers("_ship_gh"), ["ship_pr"])
+
+    def test_the_page_sends_no_argv_and_a_peer_bot_gets_no_row(self) -> None:
+        ui = ROOT / "apps" / "omher" / "src"
+        text = (ui / "elsewhere" / "DiffShip.tsx").read_text(encoding="utf-8")
+        ship = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))  # code, not comments
+        self.assertEqual(sorted(set(re.findall(r"act\(\)\.(\w+)\(", ship))), ["shipCommit", "shipPr", "shipPush"])
+        for bad in ("invoke(", "bridge.request", "argv", "--force"):
+            self.assertNotIn(bad, ship, bad)
+        tab = (ui / "elsewhere" / "PanelTabs.tsx").read_text(encoding="utf-8")
+        self.assertIn("{!bot.host && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}", tab)
+        for op in ("panel.ship_state", "panel.commit", "panel.push", "panel.open_pr"):
+            self.assertNotIn(f'"{op}"', self.src.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0], op)
 
 
 class OhMyHerCompanionChat(unittest.TestCase):
