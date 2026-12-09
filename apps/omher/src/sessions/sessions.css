@@ -401,13 +401,13 @@ body.side-resizing * {
 .ag-img {
   border-radius: 4px;
 }
-/* a mark drawn from its file (OMH, pi, omp, DSH, Hermes): the box only, the drawing follows the text colour */
-.ag-file {
-  display: inline-grid;
-  place-items: center;
+.ag-img[data-mark="omh"],
+.ag-img[data-mark="omp"] {
+  border-radius: 0;
 }
-.ag-file > * {
-  display: block;
+.ag-pi {
+  color: var(--ink);
+  padding: 1px;
 }
 
 /* rows */
