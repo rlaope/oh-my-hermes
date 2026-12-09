@@ -148,6 +148,12 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "panel.terminal": ok("bot name only"),
   "panel.worktrees": ok("bot name only"),
   "panel.diff": ok("path is a worktree the server listed in panel.worktrees"),
+  // rule 88: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
+  // reads it; the message, title and body are the person's typing
+  "panel.ship_state": ok("path is a worktree the server listed in panel.worktrees"),
+  "panel.commit": ok("path is a worktree the server listed; the message is the person's typing"),
+  "panel.push": ok("path is a worktree the server listed in panel.worktrees"),
+  "panel.open_pr": ok("path is a worktree the server listed; title and body are the person's typing"),
   "media.read": ok("path is a file the bot named in its own answer, on the server"),
   "chat.attach": { send: "never", key: FILES, why: "data_base64 is a file of this computer" },
   "runs.list": ok("bot name only"),

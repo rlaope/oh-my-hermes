@@ -560,3 +560,25 @@
 .pn-input { flex: 1; min-width: 0; font: inherit; font-size: 11.5px; padding: 4px 8px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .pn-pre { margin: 0; padding: 8px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); font: 11px/1.4 var(--mono); color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .pn-note { font-size: 11.5px; color: var(--muted); padding: 4px 8px; border-radius: var(--r-sm); background: var(--raise2); }
+
+/* Diff tab ship row (rule 88): small type, 4-6px radii, gray states, no gradient or glow */
+.sh-row { margin: 10px 0 0; padding: 8px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--raise); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.sh-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sh-br { font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sh-ab { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sh-files { margin-left: auto; font: inherit; font-size: 11px; color: var(--muted); background: none; border: 0; padding: 2px 4px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.sh-files:hover, .sh-files[aria-expanded="true"] { background: var(--raise2); color: var(--ink); }
+.sh-list { display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
+.sh-file { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink); min-width: 0; }
+.sh-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-msg { font: inherit; font-size: 12px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 5px 7px; resize: vertical; min-height: 38px; }
+.sh-msg:focus { outline: none; border-color: var(--quiet); }
+.sh-btns { display: flex; gap: 6px; }
+.sh-b { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.sh-b:hover:not(:disabled) { background: var(--raise2); }
+.sh-b:disabled { color: var(--quiet); cursor: default; }
+.sh-note { font-size: 11px; color: var(--muted); }
+.sh-said { padding: 6px 8px; border-radius: 4px; background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.sh-said pre { margin: 0; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
+.sh-bad { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.sh-url { display: block; margin-top: 4px; padding: 0; font-size: 11px; color: var(--accent); background: none; border: 0; text-align: left; cursor: pointer; word-break: break-all; }
