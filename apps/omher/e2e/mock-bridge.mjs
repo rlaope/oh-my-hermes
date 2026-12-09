@@ -131,6 +131,12 @@ const BOT_SEED = [
 // Link chips (e2e/fixtures/links.json): a real answer listing six Slack threads as bare URLs, one answer with a
 // link of every service, and a user message with two links.
 const LINKS = JSON.parse(readFileSync(new URL("./fixtures/links.json", import.meta.url), "utf-8"));
+// The official ACP registry (rule 94) as the real bridge projects it (bridge/tests/fixtures/acp_registry.json through
+// parse_acp_registry) and its sanitized icons. mock.registry {mode: "ok"|"stale"|"fail", noIcon?: [ids]} shapes the
+// next acp.registry / acp.icon answers; mock.reset puts it back to "ok".
+const ACP_REGISTRY = JSON.parse(readFileSync(new URL("./fixtures/acp-registry.json", import.meta.url), "utf-8"));
+const ACP_ICONS = JSON.parse(readFileSync(new URL("./fixtures/acp-registry-icons.json", import.meta.url), "utf-8"));
+let registryMock = { mode: "ok", noIcon: [] };
 // links.places: the channel names the bridge reads from the bot's own Slack / Discord sessions. One of the
 // six channels is left out on purpose, so its chip shows the fallback.
 const LINK_PLACES = {
@@ -2380,6 +2386,17 @@ const OPS = {
     mockDelegation.paused = p.paused;
     return { supported: true, paused: mockDelegation.paused };
   },
+  "acp.registry": () => {
+    if (registryMock.mode === "fail") throw new OpError("registry_unreachable", "omher could not reach the ACP registry.");
+    const stale = registryMock.mode === "stale";
+    return { agents: structuredClone(ACP_REGISTRY), fetched_at: 1796000000, source: stale ? "cache" : "network", stale, error: stale ? "registry_unreachable" : "" };
+  },
+  "acp.icon": (p) => {
+    const id = String(p.agent ?? "");
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) throw new OpError("bad_request", "An ACP registry agent id is lowercase letters, digits and . _ -.");
+    const icon = !registryMock.noIcon.includes(id) && ACP_ICONS[id];
+    return icon ? { id, ...icon } : { id, svg: "", mono: false };
+  },
   "cloud.machines": () => structuredClone(cloudState),
   "cloud.refresh": () => structuredClone(cloudState),
   "cloud.start": (p) => {
@@ -3570,6 +3587,11 @@ const OPS = {
   "mock.reset": () => {
     unmove();
     reset();
+    registryMock = { mode: "ok", noIcon: [] };
+    return {};
+  },
+  "mock.registry": (p) => {
+    registryMock = { mode: ["ok", "stale", "fail"].includes(p.mode) ? p.mode : "ok", noIcon: Array.isArray(p.noIcon) ? p.noIcon.map(String) : [] };
     return {};
   },
   "mock.deviceLog": () => ({

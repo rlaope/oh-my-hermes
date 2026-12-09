@@ -385,6 +385,13 @@ async fn custom_agent_bot_preview(label: String, program: String, args: Vec<Stri
         .map_err(|e| e.to_string())?
 }
 
+/// Settings › Agents' ACP registry browser (BOUNDARY rule 94): whether each bare program name is on the search path
+/// now. Reads file metadata only; runs nothing, writes nothing.
+#[tauri::command]
+async fn custom_agents_found(programs: Vec<String>) -> Result<Vec<bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || custom_agents::found_here(&programs)).await.map_err(|e| e.to_string())
+}
+
 /// The remove confirm: agent `id` leaves omher's own file (a broken entry too).
 #[tauri::command]
 async fn custom_agent_remove(id: String) -> Result<(), String> {
@@ -1726,6 +1733,7 @@ pub fn run() {
             custom_agent_preview,
             custom_agent_bot_preview,
             custom_agent_confirm,
+            custom_agents_found,
             custom_agent_remove,
             session_start,
             shell_start,

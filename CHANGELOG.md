@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
+  step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
+  and whether omher already offers it, the person added it, or its program is installed; search matches name and
+  description. omher never installs or runs anything from the registry: a missing agent shows its install line to
+  copy, and an installed one fills the Add agent form, so it is added through the same confirm card with its exact
+  command. The bridge reads only `cdn.agentclientprotocol.com` (no redirect, 1 MiB / 64 KiB caps), checks every
+  agent, rebuilds icons from an SVG allow-list, and keeps a day's cache in `~/.omher/acp-registry/` that is served
+  offline. Built-in agents keep their own marks unchanged; only registry-only agents draw the registry icon, with
+  the generic mark as fallback. BOUNDARY rule 94.
+
 - **omher's Diff tab can commit, push and open a pull request from a worktree, each on its own press.**
   A ship row under the diff shows the branch and ahead/behind, a message prefilled from the thread title, and a file
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,

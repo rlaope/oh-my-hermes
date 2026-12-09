@@ -7263,6 +7263,367 @@ def discord_emoji_request(method: str, path: str, token: str, payload: dict | No
     return status, data
 
 
+# ---------------------------------------------------------------- ACP registry (BOUNDARY rule 94)
+# Settings › Agents and the + menu browse the official Agent Client Protocol registry. The bridge reads it with one
+# HTTPS GET to one pinned host: the index (`ACP_REGISTRY_INDEX`) or one agent's icon (`/registry/v1/latest/<id>.svg`),
+# a status other than 200 refused (http.client follows no redirect and reads no proxy), 1 MiB / 64 KiB at most, one
+# deadline for the whole exchange. Every agent is checked and projected to display fields; an icon is rebuilt from an
+# allow-list of SVG elements and attributes. Both are kept in omher's own folder (`~/.omher/acp-registry/`) and served
+# from there for a day, and while the network is away. Nothing from the registry is ever run: an install line is only
+# shown to copy, and adding an agent goes through Settings › Agents' own confirm card (rule 11).
+
+ACP_REGISTRY_HOST = "cdn.agentclientprotocol.com"
+ACP_REGISTRY_PORT = 443
+ACP_REGISTRY_INDEX = "/registry/v1/latest/registry.json"
+ACP_REGISTRY_ICON = re.compile(r"/registry/v1/latest/([a-z0-9][a-z0-9._-]{0,63})\.svg")
+ACP_REGISTRY_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+ACP_REGISTRY_TIMEOUT = 15.0
+ACP_REGISTRY_INDEX_MAX = 1_048_576
+ACP_REGISTRY_ICON_MAX = 65_536
+ACP_REGISTRY_TTL = 24 * 3600
+ACP_REGISTRY_AGENTS_MAX = 500
+_ACP_REG_ARG = re.compile(r"[A-Za-z0-9._=/:-]{1,64}")
+_ACP_REG_NPM = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?:@[A-Za-z0-9._+-]+)?")
+_ACP_REG_PYPI = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:(?:==|>=|<=|~=|@)[A-Za-z0-9._+-]+)?")
+_ACP_REG_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,39}")
+_ACP_REG_CMD = re.compile(r"[A-Za-z0-9._/+-]{1,200}")
+_ACP_REG_PLATFORMS = ("darwin-aarch64", "darwin-x86_64", "linux-aarch64", "linux-x86_64", "windows-aarch64", "windows-x86_64")
+
+
+def acp_registry_request(path: str, *, timeout: float = ACP_REGISTRY_TIMEOUT) -> bytes:
+    """One HTTPS GET strictly to the ACP registry host (`ACP_REGISTRY_HOST`), for its index or one agent's icon.
+    No other path, no redirect, no proxy, no cookie; the answer is read up to its cap. Runs in a worker thread."""
+    import http.client
+    if path == ACP_REGISTRY_INDEX:
+        limit = ACP_REGISTRY_INDEX_MAX
+    elif ACP_REGISTRY_ICON.fullmatch(path):
+        limit = ACP_REGISTRY_ICON_MAX
+    else:
+        raise BridgeError("registry_refused", "omher reads only the ACP registry's index and its agent icons.")
+    conn = http.client.HTTPSConnection(ACP_REGISTRY_HOST, ACP_REGISTRY_PORT, timeout=timeout)
+    expired = threading.Event()
+    held: list = []
+    watchdog = threading.Timer(timeout, _voice_cut, (held, expired))
+    watchdog.daemon = True
+    watchdog.start()
+    late = BridgeError("registry_timeout", "The ACP registry did not answer in time.")
+    try:
+        conn.connect()
+        held.append(conn.sock)
+        if expired.is_set():
+            raise late
+        conn.request("GET", path, headers={"Accept": "application/json, image/svg+xml", "User-Agent": f"omher/{VERSION}"})
+        resp = conn.getresponse()
+        status, raw = resp.status, bytearray()
+        while len(raw) <= limit and not expired.is_set():
+            chunk = resp.read(min(65536, limit + 1 - len(raw)))
+            if not chunk:
+                break
+            raw += chunk
+    except (TimeoutError, OSError) as e:
+        if expired.is_set() or isinstance(e, TimeoutError) or "timed out" in str(e):
+            raise late
+        raise BridgeError("registry_unreachable", "omher could not reach the ACP registry.")
+    except http.client.HTTPException:
+        raise late if expired.is_set() else BridgeError("registry_failed", "The ACP registry's answer could not be read.")
+    finally:
+        watchdog.cancel()
+        conn.close()
+    if expired.is_set():
+        raise late
+    if status != 200:
+        raise BridgeError("registry_failed", f"The ACP registry answered {int(status)}.")
+    if len(raw) > limit:
+        raise BridgeError("registry_too_big", "The ACP registry's answer was larger than omher reads.")
+    return bytes(raw)
+
+
+def _acp_reg_text(v: object, cap: int) -> str | None:
+    """A trimmed single-line string of at most `cap` characters, else None."""
+    if not isinstance(v, str):
+        return None
+    s = " ".join(v.split())
+    return s if s and len(s) <= cap and s.isprintable() else None
+
+
+def _acp_reg_url(v: object) -> str:
+    """An https URL of at most 300 characters with no space or quote, else ""."""
+    if isinstance(v, str) and len(v) <= 300 and v.startswith("https://") and v.isprintable() \
+            and not any(c in v for c in " \"'<>\\`"):
+        return v
+    return ""
+
+
+def _acp_reg_args(v: object) -> list[str] | None:
+    """A distribution's arguments: up to eight of `[A-Za-z0-9._=/:-]`; none given is []; anything else None."""
+    if v is None:
+        return []
+    if isinstance(v, list) and len(v) <= 8 and all(isinstance(a, str) and _ACP_REG_ARG.fullmatch(a) for a in v):
+        return list(v)
+    return None
+
+
+def _acp_reg_distribution(v: object) -> dict:
+    """The ways an agent is distributed, each checked; a malformed way is left out."""
+    out: dict = {}
+    if not isinstance(v, dict):
+        return out
+    for kind, pattern in (("npx", _ACP_REG_NPM), ("uvx", _ACP_REG_PYPI)):
+        d = v.get(kind)
+        if isinstance(d, dict):
+            pkg, args = d.get("package"), _acp_reg_args(d.get("args"))
+            if isinstance(pkg, str) and len(pkg) <= 214 and pattern.fullmatch(pkg) and args is not None:
+                out[kind] = {"package": pkg, "args": args}
+    b = v.get("binary")
+    if isinstance(b, dict):
+        bins: dict = {}
+        for plat in _ACP_REG_PLATFORMS:
+            d = b.get(plat)
+            if not isinstance(d, dict):
+                continue
+            cmd, args, archive = d.get("cmd"), _acp_reg_args(d.get("args")), _acp_reg_url(d.get("archive"))
+            if not (isinstance(cmd, str) and _ACP_REG_CMD.fullmatch(cmd)) or ".." in cmd.split("/") or args is None:
+                continue
+            program = cmd.rsplit("/", 1)[-1]
+            program = program[:-4] if program.lower().endswith(".exe") else program
+            if not program or not any(c.isalnum() for c in program) or len(program) > 64:
+                continue
+            bins[plat] = {"program": program, "args": args, "archive": archive}
+        if bins:
+            out["binary"] = bins
+    return out
+
+
+def parse_acp_registry(raw: bytes) -> list[dict]:
+    """The registry index as omher shows it: each agent checked (id `^[a-z0-9][a-z0-9._-]*$` up to 64, a name, a
+    version, capped strings, https links, checked distributions) and projected to those fields. An agent that fails
+    is left out; an index that is not the registry's shape is refused."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise BridgeError("registry_bad", "The ACP registry's index is not JSON.")
+    agents = data.get("agents") if isinstance(data, dict) else None
+    if not isinstance(agents, list):
+        raise BridgeError("registry_bad", "The ACP registry's index has no agent list.")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for a in agents[: ACP_REGISTRY_AGENTS_MAX * 2]:
+        if not isinstance(a, dict):
+            continue
+        aid, name, version = a.get("id"), _acp_reg_text(a.get("name"), 80), a.get("version")
+        if not (isinstance(aid, str) and ACP_REGISTRY_ID.fullmatch(aid)) or aid in seen or not name:
+            continue
+        if not (isinstance(version, str) and _ACP_REG_VERSION.fullmatch(version)):
+            continue
+        desc = _acp_reg_text(a.get("description"), 4000) or ""
+        if len(desc) > 300:
+            desc = desc[:299].rstrip() + "…"
+        seen.add(aid)
+        out.append({
+            "id": aid,
+            "name": name,
+            "version": version,
+            "description": desc,
+            "license": _acp_reg_text(a.get("license"), 60) or "",
+            "website": _acp_reg_url(a.get("website")),
+            "repository": _acp_reg_url(a.get("repository")),
+            "distribution": _acp_reg_distribution(a.get("distribution")),
+        })
+        if len(out) >= ACP_REGISTRY_AGENTS_MAX:
+            break
+    return out
+
+
+_SVG_NS = "http://www.w3.org/2000/svg"
+_SVG_TAGS = frozenset({
+    "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "defs", "linearGradient",
+    "radialGradient", "stop", "clipPath", "mask", "text", "tspan",
+})
+_SVG_ATTRS = frozenset({
+    "viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "fx", "fy", "d",
+    "points", "fill", "fill-rule", "fill-opacity", "clip-rule", "clip-path", "mask", "stroke", "stroke-width",
+    "stroke-linecap", "stroke-linejoin", "stroke-opacity", "stroke-miterlimit", "stroke-dasharray", "opacity",
+    "transform", "offset", "stop-color", "stop-opacity", "gradientUnits", "gradientTransform", "spreadMethod", "id",
+    "maskUnits", "clipPathUnits", "preserveAspectRatio", "font-size", "font-family", "font-weight", "font-style",
+    "text-anchor", "letter-spacing",
+})
+_SVG_VALUE = re.compile(r"[A-Za-z0-9#.,%()_ \t\r\n+\-/']{0,8192}")
+_SVG_URL = re.compile(r"url\(")
+_SVG_LOCAL_URL = re.compile(r"url\(#[A-Za-z0-9_-]{1,64}\)")
+_SVG_PAINT = ("fill", "stroke", "stop-color")
+_SVG_BLACK = frozenset({"black", "#000", "#000000", "currentcolor"})
+_SVG_DOCTYPE = re.compile(r"<!DOCTYPE\s+svg\b[^\[\]<>]*>", re.I)
+
+
+def sanitize_registry_svg(raw: bytes) -> dict | None:
+    """An agent icon rebuilt from an allow-list: SVG elements that draw (no script, foreignObject, image, use, style,
+    animation or link), their geometry and paint attributes (no event handler, href, style or class), values of plain
+    characters whose only `url(...)` is a local `url(#id)`, no DOCTYPE or entity. A single-colour black icon is
+    recoloured to `currentColor` and marked `mono`. None when nothing usable is left."""
+    import xml.etree.ElementTree as ET
+    from xml.sax.saxutils import escape, quoteattr
+    if len(raw) > ACP_REGISTRY_ICON_MAX or b"<!entity" in raw.lower():
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    # a plain `<!DOCTYPE svg PUBLIC ...>` (no internal subset, so no entity) is dropped; any other DOCTYPE is refused
+    text = _SVG_DOCTYPE.sub("", text, count=1)
+    if "<!doctype" in text.lower():
+        return None
+    try:
+        root = ET.fromstring(text)
+    except (UnicodeDecodeError, ET.ParseError, ValueError):
+        return None
+
+    def local(tag: object) -> str | None:
+        if not isinstance(tag, str):
+            return None  # a comment or processing instruction
+        if tag.startswith("{"):
+            ns, _, name = tag[1:].partition("}")
+            return name if ns == _SVG_NS else None
+        return tag
+
+    if local(root.tag) != "svg":
+        return None
+    paints: list[str] = []
+    budget = [2000]
+
+    def attrs_of(el) -> list[tuple[str, str]]:
+        kept = []
+        for k, v in el.attrib.items():
+            if k.startswith("{") or k not in _SVG_ATTRS or not _SVG_VALUE.fullmatch(v):
+                continue
+            if _SVG_URL.search(v) and len(_SVG_URL.findall(v)) != len(_SVG_LOCAL_URL.findall(v)):
+                continue
+            if k in _SVG_PAINT and not _SVG_URL.search(v):
+                paints.append(v.strip().lower())
+            kept.append((k, v))
+        return kept
+
+    def build(el, depth: int = 0) -> list:
+        name = local(el.tag)
+        budget[0] -= 1
+        if depth > 64:
+            budget[0] = -1  # nested deeper than any icon is: refuse the whole file
+        if name not in _SVG_TAGS or budget[0] < 0:
+            return []
+        node = [name, attrs_of(el), [], ""]
+        if name in ("text", "tspan") and el.text and el.text.strip():
+            node[3] = el.text.strip()[:200]
+        for child in el:
+            node[2].extend(build(child, depth + 1))
+        return [node]
+
+    tree = build(root)
+    if not tree or budget[0] < 0 or not tree[0][2]:
+        return None
+    mono = all(p in _SVG_BLACK or p in ("none", "transparent") for p in paints)
+
+    def render(node) -> str:
+        name, attrs, kids, text = node
+        parts = [name] + (["xmlns=\"http://www.w3.org/2000/svg\""] if name == "svg" else [])
+        for k, v in attrs:
+            if mono and k in _SVG_PAINT and v.strip().lower() in _SVG_BLACK:
+                v = "currentColor"
+            parts.append(f"{k}={quoteattr(v)}")
+        inner = escape(text) + "".join(render(c) for c in kids)
+        return f"<{' '.join(parts)}>{inner}</{name}>"
+
+    return {"svg": render(tree[0]), "mono": mono}
+
+
+def _acp_registry_dir(omher_home: Path) -> Path:
+    """`~/.omher/acp-registry`, refusing a symlink or a non-folder on the way."""
+    d = Path(omher_home) / "acp-registry"
+    for p in (Path(omher_home), d, d / "icons"):
+        try:
+            info = os.lstat(p)
+        except FileNotFoundError:
+            continue
+        if _is_link_info(info) or not stat.S_ISDIR(info.st_mode):
+            raise BridgeError("unsafe_path", "omher's ACP registry folder is not a plain folder.")
+    return d
+
+
+def _acp_registry_cached(path: Path, cap: int) -> tuple[bytes, float] | None:
+    """A cache file's bytes and age stamp (its mtime), or None: missing, a link, not a file, or over `cap`."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if _is_link_info(info) or not stat.S_ISREG(info.st_mode) or info.st_size > cap:
+        return None
+    try:
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as f:
+            data = f.read(cap + 1)
+    except OSError:
+        return None
+    return (data, info.st_mtime) if len(data) <= cap else None
+
+
+def _acp_registry_store(d: Path, name: str, data: bytes) -> bool:
+    """Keep `data` as `d/name` (0700 folders, an atomic write through no link); False when it could not be kept."""
+    try:
+        (d / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _acp_registry_dir(d.parent)
+        _atomic_write_icon_file(d / name, data)
+        return True
+    except (OSError, BridgeError):
+        return False
+
+
+def read_acp_registry(omher_home: Path, *, refresh: bool = False, request_fn=None, now: float | None = None) -> dict:
+    """The registry's agents: from the day-old cache when it is fresh (and `refresh` is not asked), else from the
+    network, kept when it parses; when the network fails, the cache of any age with `stale` and the reason."""
+    now = time.time() if now is None else now
+    d = _acp_registry_dir(omher_home)
+    cached = _acp_registry_cached(d / "registry.json", ACP_REGISTRY_INDEX_MAX)
+    if cached and not refresh and 0 <= now - cached[1] < ACP_REGISTRY_TTL:
+        with contextlib.suppress(BridgeError):
+            return {"agents": parse_acp_registry(cached[0]), "fetched_at": cached[1], "source": "cache", "stale": False, "error": ""}
+    try:
+        raw = (request_fn or acp_registry_request)(ACP_REGISTRY_INDEX)
+        agents = parse_acp_registry(raw)
+    except BridgeError as e:
+        if cached is None:
+            raise
+        try:
+            agents = parse_acp_registry(cached[0])
+        except BridgeError:
+            raise e from None
+        return {"agents": agents, "fetched_at": cached[1], "source": "cache", "stale": True, "error": e.code}
+    kept = _acp_registry_store(d, "registry.json", raw)
+    return {"agents": agents, "fetched_at": now, "source": "network", "stale": False, "error": "" if kept else "cache_unwritable"}
+
+
+def read_acp_registry_icon(omher_home: Path, agent_id: object, *, request_fn=None, now: float | None = None) -> dict:
+    """One agent's icon, sanitized (`sanitize_registry_svg`): the cached copy when fresh, else fetched and kept; the
+    cached copy of any age when the network fails. `svg` is "" when there is no usable icon (the UI draws the
+    generic mark)."""
+    if not isinstance(agent_id, str) or not ACP_REGISTRY_ID.fullmatch(agent_id):
+        raise BridgeError("bad_request", "An ACP registry agent id is lowercase letters, digits and . _ -.")
+    now = time.time() if now is None else now
+    d = _acp_registry_dir(omher_home)
+    name = f"icons/{agent_id}.svg"
+    cached = _acp_registry_cached(d / name, ACP_REGISTRY_ICON_MAX)
+    old = sanitize_registry_svg(cached[0]) if cached else None
+    if old and 0 <= now - cached[1] < ACP_REGISTRY_TTL:
+        return {"id": agent_id, **old}
+    try:
+        icon = sanitize_registry_svg((request_fn or acp_registry_request)(f"/registry/v1/latest/{agent_id}.svg"))
+    except BridgeError:
+        icon = None
+        if old:
+            return {"id": agent_id, **old}
+    if not icon:
+        return {"id": agent_id, "svg": "", "mono": False}
+    _acp_registry_store(d, name, icon["svg"].encode("utf-8"))
+    return {"id": agent_id, **icon}
+
+
 def _extract_discord_emoji_id(data: object, name: str) -> str | None:
     items = data.get("items") if isinstance(data, dict) else data
     if not isinstance(items, list):
@@ -12992,6 +13353,7 @@ class Bridge:
         # rule 54: (api_origin, one-use native-http ticket) for one voice request to the bot's own gateway
         self.voice_ticket = voice_ticket or voice_ticket_for
         self._discord_emoji_request = discord_emoji_request
+        self._acp_registry_request = acp_registry_request
         self._memory_icon_assets = memory_icon_assets
         self._discord_emoji_sync_attempted: set[str] = set()
         self.eager = eager
@@ -13093,6 +13455,7 @@ class Bridge:
             "voice.speak": self.op_voice_speak,
             "cloud.machines": self.op_cloud_machines, "cloud.refresh": self.op_cloud_refresh,
             "cloud.start": self.op_cloud_start, "cloud.connect": self.op_cloud_connect,
+            "acp.registry": self.op_acp_registry, "acp.icon": self.op_acp_icon,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
             "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
             "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
@@ -18561,6 +18924,18 @@ class Bridge:
             return await asyncio.to_thread(run)
         except CloudError as e:
             raise BridgeError(e.code, e.message) from None
+
+    async def op_acp_registry(self, p) -> dict:
+        """The official ACP registry's agents (rule 94): the day-old cache, else one pinned HTTPS read; display fields
+        only. Nothing in it is ever run."""
+        refresh = p.get("refresh") is True
+        return await asyncio.to_thread(read_acp_registry, self.omher_home, refresh=refresh,
+                                       request_fn=self._acp_registry_request)
+
+    async def op_acp_icon(self, p) -> dict:
+        """One registry agent's icon, sanitized to drawing-only SVG (rule 94); `svg` "" when there is none."""
+        return await asyncio.to_thread(read_acp_registry_icon, self.omher_home, p.get("agent"),
+                                       request_fn=self._acp_registry_request)
 
     async def op_cloud_machines(self, _p) -> dict:
         """Read cached Hermes Cloud accounts and machines from the local default gateway (rule 88)."""
