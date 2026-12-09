@@ -177,6 +177,65 @@ class WatchRows(unittest.TestCase):
                 self.jobs(job(script=script))
                 self.assertIsNone(self.watch())
 
+    def test_monitor_script_and_all_five_watch_families(self) -> None:
+        for family in ("channel_watch", "pr_watch", "api_watch", "google_watch", "vault_watch"):
+            for source_key in ("monitor_script", "script"):
+                with self.subTest(family=family, source=source_key):
+                    name = "og-outage" if family == "channel_watch" else f"{family.split('_')[0]}-demo"
+                    j = job(
+                        id="w2",
+                        name=name,
+                        script=f"{family}_{name}.py" if source_key == "script" else None,
+                        monitor_script=f"{family}_{name}.py" if source_key == "monitor_script" else None,
+                        prompt="You judge new items for one condition:\nPR #42 merged.\n",
+                    )
+                    self.jobs(j)
+                    row = {a["id"]: a for a in ob.read_automations(self.p)}["w2"]
+                    self.assertEqual(row["monitor_script"], j["monitor_script"])
+                    w = row["watch"]
+                    self.assertIsNotNone(w)
+                    self.assertEqual(w["family"], family)
+                    self.assertEqual(w["source"], source_key)
+                    self.assertEqual(w["kind"], "watch")
+                    self.assertEqual(w["state"], "ok")
+                    self.assertIsNone(w["reason"])
+
+    def test_tick2_silent_green_monitor_last_output_overrides_ok_status(self) -> None:
+        for line, expected_reason in (
+            ("status=ok\nerror reason=rate_limited detail=429\n", "rate_limited"),
+            ("next=stop_watch reason=auth_expired\n", "auth_expired"),
+        ):
+            with self.subTest(reason=expected_reason):
+                d = self.p / "cron" / "output" / "w3"
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "monitor_last_output.txt").write_text(line, encoding="utf-8")
+                self.jobs(job(
+                    id="w3",
+                    name="pr-watch",
+                    script=None,
+                    monitor_script="pr_watch_my-repo.py",
+                    last_status="ok",
+                ))
+                row = {a["id"]: a for a in ob.read_automations(self.p)}["w3"]
+                w = row["watch"]
+                self.assertEqual(w["state"], "not_readable")
+                self.assertEqual(w["reason"], {"code": expected_reason, "channel": None})
+
+    def test_monitor_last_output_symlink_and_bad_job_id_ignored(self) -> None:
+        outside = Path(self._tmp.name + "-mon-out")
+        outside.mkdir()
+        try:
+            (outside / "secret.txt").write_text("error reason=leaked_secret\n", encoding="utf-8")
+            d = self.p / "cron" / "output" / "w4"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "monitor_last_output.txt").symlink_to(outside / "secret.txt")
+            self.assertIsNone(ob._watch_monitor_output(self.p, "w4"))
+            self.assertIsNone(ob._watch_monitor_output(self.p, "../w4"))
+        finally:
+            for f in outside.iterdir():
+                f.unlink()
+            outside.rmdir()
+
 
 if __name__ == "__main__":
     unittest.main()

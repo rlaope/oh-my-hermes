@@ -1718,7 +1718,9 @@ class DocPins(unittest.TestCase):
         # 94: rule 94 (the official ACP registry: one HTTPS GET to cdn.agentclientprotocol.com:443 for its index or an
         # agent icon, no redirect, 1 MiB / 64 KiB caps, every agent checked, icons rebuilt from an SVG allow-list, a day's
         # cache in ~/.omher/acp-registry served offline; nothing from it is run, adding goes through rule 11's card).
-        self.assertTrue(6 <= len(rules) <= 94, len(rules))
+        # 95: rule 95 (omher reads Hermes' multi-profile cron proof only through OMH's own read-only `omh hermes
+        # cron-proof` via rule 43's OMH_READS["cron_proof"], zero page args, never PEER_FORWARD).
+        self.assertTrue(6 <= len(rules) <= 95, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -3765,18 +3767,19 @@ class AutomationsAndPlugins(unittest.TestCase):
         self.assertIn("inspected_sha=sha", ast.unparse(self._fn("op_plugins_install")))
 
     def test_watch_files_are_only_read_bounded_and_not_through_links(self) -> None:
-        """Rule 24: a channel watch's config and run records are read, bounded, never written or followed."""
+        """Rule 24: a watch's config, run records and monitor output are read, bounded, never written or followed."""
         self.assertEqual(ast.literal_eval(self._const("WATCH_RUNS")), 20)
-        for name in ("_watch_config", "_watch_runs", "read_watch", "_script_error", "_alerted"):
+        for name in ("_watch_config", "_watch_runs", "_watch_monitor_output", "read_watch", "_script_error", "_alerted"):
             body = ast.unparse(self._fn(name))
             for write in ("write_text", "write_bytes", "unlink", "rename", "replace(", "os.remove", "dump(", "mkdir",
                           "'w'", "'wb'", "'a'", "_call(", "cron.manage"):
                 self.assertNotIn(write, body, f"{name}: {write}")
-        for name in ("_watch_config", "_watch_runs"):
+        for name in ("_watch_config", "_watch_runs", "_watch_monitor_output"):
             body = ast.unparse(self._fn(name))
             self.assertIn("is_symlink()", body, name)
             self.assertRegex(body, r"\.read\(WATCH_(CONFIG|RUN)_MAX\)", name)
         self.assertIn("JOB_ID.fullmatch(job_id)", ast.unparse(self._fn("_watch_runs")))
+        self.assertIn("JOB_ID.fullmatch(job_id)", ast.unparse(self._fn("_watch_monitor_output")))
 
     def test_jobs_json_is_only_read(self) -> None:
         readers = {f.name for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -6564,7 +6567,8 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         # the whole list of `omh` argvs the bridge may run; a new entry needs a rule of its own
         self.assertEqual(ast.literal_eval(table), {"platforms": ("hermes", "platforms"),
                                                    "bot_templates": ("profile", "bot-templates", "--json"),  # rule 44
-                                                   "kanban_board": ("hermes", "kanban")})  # rule 77
+                                                   "kanban_board": ("hermes", "kanban"),  # rule 77
+                                                   "cron_proof": ("hermes", "cron-proof")})  # rule 95
         argv = ast.unparse(self.fns["omh_read_argv"].body[-1])
         self.assertEqual(argv, "return [omh, '--hermes-home', str(home), *OMH_READS[read]]")
         run = ast.unparse(self.fns["run_omh_read"])
@@ -6584,16 +6588,18 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         self.assertIn("PLATFORMS_TTL = 30.0", self.source)
         self.assertIn("PLATFORMS_TTL_MISS = 120.0", self.source)
         # only run_omh_read builds an `omh` argv; PlatformStates runs it (its default runner) for `platforms`, rule
-        # 44's op_bots_templates for `bot_templates` and rule 77's op_bots_kanban_board for `kanban_board`, nothing else
+        # 44's op_bots_templates for `bot_templates`, rule 77's op_bots_kanban_board for `kanban_board`, and rule 95's
+        # op_automations_proof for `cron_proof`, nothing else
         builders = [n for n, f in self.fns.items() if n != "omh_read_argv"
                     and any(isinstance(c, ast.Name) and c.id == "omh_read_argv" for c in ast.walk(f))]
         self.assertEqual(builders, ["run_omh_read"])
         states = next(c for c in ast.walk(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PlatformStates")
         refs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Name) and c.id == "run_omh_read"]
-        self.assertEqual(len(refs), 3)
+        self.assertEqual(len(refs), 4)
         self.assertIn(refs[0], list(ast.walk(states)))
         self.assertIn(refs[1], list(ast.walk(self.fns["op_bots_templates"])))
         self.assertIn(refs[2], list(ast.walk(self.fns["op_bots_kanban_board"])))
+        self.assertIn(refs[3], list(ast.walk(self.fns["op_automations_proof"])))
         self.assertIn("asyncio.to_thread(run_omh_read, omh, self.home, 'bot_templates')",
                       ast.unparse(self.fns["op_bots_templates"]))
         self.assertIn("self._run(omh, self.home, 'platforms')", ast.unparse(states))
@@ -6928,6 +6934,95 @@ class KanbanBoardThroughOmh(unittest.TestCase):
         for text in (reader_src, producer):
             for bad in ("subprocess", "os.system", "INSERT ", "UPDATE ", "DELETE ", "write_text", '"hermes", "kanban"'):
                 self.assertFalse(bad in text, bad)
+
+
+class CronProofThroughOmh(unittest.TestCase):
+    """Rule 95: `automations.proof` runs OMH's own read-only `omh --hermes-home <root> hermes cron-proof` through
+    rule 43's runner, one more fixed `OMH_READS` entry, takes nothing from the page, keeps only checked, clipped
+    fields, and is never forwarded to a peer. The OMH producer behind it opens Hermes' databases read-only without
+    `immutable=1` and carries no `.env` values, tokens, or raw prompts."""
+
+    RULE_95 = (
+        "95. omher reads Hermes' multi-profile cron proof only through OMH's own read-only reader:"
+        " `omh --hermes-home <Hermes root> hermes cron-proof` (`automations.proof`).",
+        "For it this rule allows rule 43's `OMH_READS` table one more entry, `cron_proof`, run only through"
+        " `run_omh_read` under rule 43's limits",
+        "it runs no Hermes command, signals no process, writes nothing and sends nothing anywhere, and omher itself"
+        " opens no Hermes database or `gateway.log`.",
+        "never `.env` values, tokens, or raw prompts.",
+        "A bot on another computer (rule 31) is not read by this computer's `omh`, and `automations.proof` is never"
+        " forwarded to another computer's bridge; in remote-only mode (rule 47) it goes to the server's bridge,"
+        " which reads its own profiles.",
+    )
+
+    def setUp(self) -> None:
+        self.source = BRIDGE.read_text(encoding="utf-8")
+        self.tree = ast.parse(self.source)
+        self.fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _const(self, name: str):
+        return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
+
+    def test_the_doc_states_rule_95(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_95:
+            self.assertIn(_flat(sentence), text)
+
+    def test_one_more_fixed_entry_run_only_by_its_op(self) -> None:
+        table = ast.literal_eval(self._const("OMH_READS"))
+        self.assertEqual(table["cron_proof"], ("hermes", "cron-proof"))
+        body = ast.unparse(self.fns["op_automations_proof"])
+        self.assertIn("omh = omh_path()", body)
+        self.assertIn("cron_proof_rows(await asyncio.to_thread(run_omh_read, omh, self.home, 'cron_proof'))", body)
+        self.assertNotIn("p.get", body)  # nothing from the page
+        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign)
+                   and ast.unparse(n.targets[0]) == "self.ops")
+        assert isinstance(ops, ast.Dict)
+        handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)
+                    if isinstance(k, ast.Constant) and isinstance(v, ast.Attribute)}
+        self.assertEqual(handlers["automations.proof"], "op_automations_proof")
+        callers = [n for n, f in self.fns.items() if n != "cron_proof_rows"
+                   and any(isinstance(c, ast.Name) and c.id == "cron_proof_rows" for c in ast.walk(f))]
+        self.assertEqual(callers, ["op_automations_proof"])
+        forward = self._const("PEER_FORWARD")
+        self.assertNotIn("automations.proof", {c.value for c in ast.walk(forward) if isinstance(c, ast.Constant)})
+        from _local_package import load_local_package
+
+        load_local_package()
+        from omh.commands.main import build_parser  # type: ignore[import-not-found]
+
+        args = build_parser().parse_args(["--hermes-home", "/tmp/h", *table["cron_proof"]])
+        self.assertEqual(args.func.__name__, "cmd_hermes_cron_proof")
+
+    def test_the_bridge_opens_no_db_or_gateway_log(self) -> None:
+        for fn_name in ("cron_proof_rows", "_cron_proof_job", "_cron_proof_profile"):
+            src = ast.unparse(self.fns[fn_name])
+            for bad in ("state.db", "deliveries.db", "gateway.log", "sqlite3.connect"):
+                self.assertNotIn(bad, src, f"{fn_name}: {bad}")
+        kept = ast.unparse(self.fns["_cron_proof_job"])
+        for gone in ("'prompt'", "'env'", "'token'"):
+            self.assertNotIn(gone, kept, gone)
+
+    def test_the_producer_opens_hermes_databases_read_only(self) -> None:
+        producer = (ROOT / "src" / "maintenance" / "cron_proof.py").read_text(encoding="utf-8")
+        tree = ast.parse(producer)
+        imports = {
+            alias.name.split(".")[0]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            node.module.split(".")[0]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module
+        }
+        self.assertNotIn("subprocess", imports)
+        self.assertNotIn("sqlite3.connect(", producer)
+        self.assertIn("immutable=False", producer)
+        self.assertNotIn("immutable=True", producer)
+        for bad in ("os.system", "INSERT ", "UPDATE ", "DELETE ", "write_text"):
+            self.assertFalse(bad in producer, bad)
 
 
 class StopRunEndsTheTreeOnWindows(unittest.TestCase):

@@ -1690,9 +1690,9 @@ PLATFORMS_TTL = 30.0
 PLATFORMS_TTL_MISS = 120.0
 # The read-only `omh` JSON commands the bridge may run, each a fixed argv after `omh --hermes-home <Hermes root>`.
 # This table is the whole list: an entry needs a boundary rule of its own (`platforms`: rule 43; `bot_templates`:
-# rule 44; `kanban_board`: rule 77).
+# rule 44; `kanban_board`: rule 77; `cron_proof`: rule 95).
 OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json"),
-             "kanban_board": ("hermes", "kanban")}
+             "kanban_board": ("hermes", "kanban"), "cron_proof": ("hermes", "cron-proof")}
 OMH_READ_TIMEOUT = 20.0  # a read still running then is stopped (`_stop_run`)
 OMH_READ_OUTPUT_MAX = 1 << 20  # what it prints, at most; a longer answer is refused, not cut
 PLATFORMS_SCHEMA = "omh_bot_platforms/v1"
@@ -3681,6 +3681,7 @@ def read_automations(profile_dir: Path, jobs: list[dict] | None = None) -> list[
                     "paused": not base["enabled"] or str(j.get("state") or "") == "paused" or bool(j.get("paused_at")),
                     "prompt": str(j.get("prompt") or "")[:AUTOMATION_PROMPT_MAX],
                     "script": _clip(Path(str(j["script"])).name, 120) if j.get("script") else None,
+                    "monitor_script": _clip(Path(str(j["monitor_script"])).name, 120) if j.get("monitor_script") else None,
                     "deliver": str(j.get("deliver") or "local"),
                     "origin": _origin_place(j.get("origin")),
                     "created_at": j.get("created_at"),
@@ -3701,8 +3702,11 @@ def read_automations(profile_dir: Path, jobs: list[dict] | None = None) -> list[
 # When only some channels are unreadable it exits 0 and the same line sits in the `## Script Output` block next to the
 # readable channels' posts. Post lines start with `- `, so a post can never start a line the bridge reads.
 
-WATCH_SCRIPT = re.compile(r"channel_watch_([a-z0-9][a-z0-9_-]{0,63})\.py")
+WATCH_FAMILIES = ("channel_watch", "pr_watch", "api_watch", "google_watch", "vault_watch")
+WATCH_SCRIPT = re.compile(r"(channel_watch|pr_watch|api_watch|google_watch|vault_watch)_([a-z0-9][a-z0-9_-]{0,63})\.py")
 WATCH_UNREADABLE = re.compile(r"(?m)^channel-watch: (?:unreadable|error) reason=([a-z_]{1,40})(?: [^\n]*?channel=(\S{1,80}))?")
+MONITOR_OUTPUT_ERROR = re.compile(r"(?m)^error reason=([a-z_]{1,40})(?:\s|$)")
+MONITOR_OUTPUT_STOP_WATCH = re.compile(r"(?m)^next=stop_watch reason=([a-z_]{1,40})(?:\s|$)")
 SCRIPT_HEADING = re.compile(r"(?m)^## Script (Error|Output)[ \t]*$")
 RESPONSE_HEADING = re.compile(r"(?m)^## Response[ \t]*$")
 WATCH_CONDITION = re.compile(r"for one condition:\s*(.+?)\.?\s*(?:\n\s*\n|$)", re.S)
@@ -3786,16 +3790,45 @@ def _alerted(run: str) -> bool:
     return bool(answer) and first not in ("[SILENT]", "SILENT", "NO_REPLY", "NO REPLY")
 
 
+def _watch_monitor_output(profile_dir: Path, job_id: str) -> str | None:
+    """Read bounded `cron/output/<job_id>/monitor_last_output.txt` for tick-2+ silent-green error/stop_watch reasons."""
+    if not JOB_ID.fullmatch(job_id):
+        return None
+    d = profile_dir / "cron" / "output" / job_id
+    if d.is_symlink():
+        return None
+    p = d / "monitor_last_output.txt"
+    if not p.is_file() or p.is_symlink():
+        return None
+    try:
+        with p.open("rb") as f:
+            text = CRLF.sub("\n", f.read(WATCH_RUN_MAX).decode("utf-8", "replace"))
+    except OSError:
+        return None
+    m = MONITOR_OUTPUT_ERROR.search(text) or MONITOR_OUTPUT_STOP_WATCH.search(text)
+    return m.group(1) if m else None
+
+
 def read_watch(profile_dir: Path, job: dict, row: dict) -> dict | None:
-    """What the Automations page shows for a channel watch, or None for any other job."""
-    m = WATCH_SCRIPT.fullmatch(Path(str(job.get("script") or "")).name)
+    """What the Automations page shows for a watch (channel_watch, pr_watch, api_watch, google_watch, vault_watch),
+    or None for any other job."""
+    m = None
+    source = None
+    for key in ("monitor_script", "script"):
+        val = job.get(key)
+        if val:
+            m = WATCH_SCRIPT.fullmatch(Path(str(val)).name)
+            if m:
+                source = key
+                break
     if not m:
         return None
-    watch = m.group(1)
-    cfg = _watch_config(profile_dir, watch)
-    platform = str(cfg.get("platform") or "").lower()
+    family, watch = m.group(1), m.group(2)
+    is_channel = family == "channel_watch"
+    cfg = _watch_config(profile_dir, watch) if is_channel else {}
+    platform = str(cfg.get("platform") or "").lower() if is_channel else ""
     channels, names = [], {}
-    raw = cfg.get("channels")
+    raw = cfg.get("channels") if is_channel else None
     for c in raw if isinstance(raw, list) else []:
         label = c.get("name") or c.get("id") if isinstance(c, dict) else c
         if isinstance(label, (str, int)) and str(label).strip():
@@ -3808,15 +3841,19 @@ def read_watch(profile_dir: Path, job: dict, row: dict) -> dict | None:
     paused = not row["enabled"] or str(job.get("state") or "") == "paused" or bool(job.get("paused_at"))
     failed = str(row.get("last_status") or "").lower() in FAILED_RUN
     err = _script_error(runs[0][1]) if runs else None
+    mon_reason = _watch_monitor_output(profile_dir, str(job["id"]))
     reason = None
-    if not cfg:
+    if is_channel and not cfg:
         reason = {"code": "config", "channel": None}
     elif err:
         reason = {"code": err[0], "channel": names.get(err[1], err[1]) if err[1] else None}
+    elif mon_reason:
+        reason = {"code": mon_reason, "channel": None}
     elif failed:
         reason = {"code": "failed", "channel": None}
     last_alert = next((ts for ts, run in runs if _alerted(run)), None)
-    return {"name": watch, "kind": "brief" if cfg.get("mode") == "brief" else "watch",
+    return {"name": watch, "kind": "brief" if is_channel and cfg.get("mode") == "brief" else "watch",
+            "family": family, "source": source,
             "platform": platform if platform in ("slack", "discord") else None, "channels": channels[:10],
             "what": what, "interval": row["schedule"], "last_check": row["last_run_at"], "last_alert": last_alert,
             "state": "paused" if paused else ("not_readable" if reason else "ok"), "reason": reason}
@@ -5514,6 +5551,165 @@ def kanban_board_rows(out: str | None) -> dict | None:
         else "unknown",
         "selection_capped": data.get("selection_capped") is True,
         "tasks": tasks,
+    }
+
+
+# One more OMH_READS entry under rule 43's runner: `omh --hermes-home <root> hermes cron-proof` (`omh_cron_proof/v1`),
+# read-only multi-profile cron proof. omher keeps only the checked, clipped fields below, never logs or stores them,
+# and opens no Hermes database or gateway log itself.
+CRON_PROOF_SCHEMA = "omh_cron_proof/v1"
+CRON_PROOF_STATES = frozenset({"ok", "no_ledger", "needs_hermes", "unreadable", "refused"})
+CRON_PROOF_HEALTH_STATES = frozenset({
+    "healthy_quiet", "retrying_transient", "needs_action", "paused", "never_ran", "unreadable",
+})
+CRON_PROOF_TOKEN = re.compile(r"[a-z0-9_]{1,40}")
+CRON_PROOF_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+CRON_PROOF_PROFILES_MAX = 64
+CRON_PROOF_JOBS_MAX = 200
+CRON_PROOF_ITEMS_MAX = 20
+CRON_PROOF_COUNT_KEYS = (
+    "profiles", "jobs", "healthy_quiet", "retrying_transient", "needs_action",
+    "paused", "never_ran", "unreadable", "open_incidents", "pending_deliveries",
+)
+
+
+def _cron_proof_exec(e) -> dict | None:
+    if not isinstance(e, dict):
+        return None
+    out: dict = {
+        "id": _platform_text(e.get("id"), 64),
+        "status": _platform_text(e.get("status"), 32).lower() or "unknown",
+    }
+    for k in ("source", "claimed_at", "started_at", "finished_at", "delivery_outcome", "scheduled_instant", "progress_at"):
+        if isinstance(e.get(k), str):
+            out[k] = _platform_text(e[k], 64)
+    if "handoff_pending" in e:
+        out["handoff_pending"] = bool(e["handoff_pending"])
+    if isinstance(e.get("error"), str):
+        out["error"] = _platform_text(e["error"], 300)
+    return out
+
+
+def _cron_proof_incident(inc) -> dict | None:
+    if not isinstance(inc, dict):
+        return None
+    out: dict = {
+        "id": _platform_text(inc.get("id"), 64),
+        "state": _platform_text(inc.get("state"), 32).lower() or "unknown",
+        "failure_type": _platform_text(inc.get("failure_type"), 32).lower() or "unknown",
+    }
+    for k in ("error_sig", "first_seen_at", "last_seen_at", "acked_at", "alerted_at", "closed_at"):
+        if isinstance(inc.get(k), str):
+            out[k] = _platform_text(inc[k], 64)
+    if isinstance(inc.get("error"), str):
+        out["error"] = _platform_text(inc["error"], 300)
+    return out
+
+
+def _cron_proof_job(j) -> dict | None:
+    if not isinstance(j, dict):
+        return None
+    jid = j.get("id")
+    if not isinstance(jid, str) or not CRON_PROOF_JOB_ID.fullmatch(jid):
+        return None
+    rp = j.get("retry_pending")
+    retry_pending = None
+    if isinstance(rp, dict):
+        retry_pending = {
+            "attempt": _kanban_int(rp.get("attempt")) or 0,
+            "at": _platform_text(rp.get("at"), 64),
+            "cause": _platform_text(rp.get("cause"), 40).lower(),
+        }
+    ms = j.get("monitor_signal")
+    monitor_signal = None
+    if isinstance(ms, dict):
+        kind = ms.get("kind")
+        reason = ms.get("reason")
+        monitor_signal = {
+            "kind": kind if kind in ("error", "stop_watch", "refused", "unreadable") else "unreadable",
+            "reason": reason if isinstance(reason, str) and CRON_PROOF_TOKEN.fullmatch(reason) else "",
+            "silent_green": ms.get("silent_green") is True,
+        }
+    hs = j.get("health_state")
+    raw_execs = j.get("executions")
+    execs = raw_execs if isinstance(raw_execs, list) else []
+    raw_incs = j.get("incidents")
+    incs = raw_incs if isinstance(raw_incs, list) else []
+    return {
+        "id": jid,
+        "name": _platform_text(j.get("name") or jid, 120),
+        "enabled": j.get("enabled") is True,
+        "schedule": _platform_text(j.get("schedule"), 80),
+        "deliver": _platform_text(j.get("deliver"), 120),
+        "monitor_script": _platform_text(j.get("monitor_script"), 120),
+        "health_state": hs if hs in CRON_PROOF_HEALTH_STATES else "unreadable",
+        "execution_state": _platform_text(j.get("execution_state"), 40) or "no_recorded_execution",
+        "delivery_state": _platform_text(j.get("delivery_state"), 40) or "none",
+        "last_status": _platform_text(j.get("last_status"), 32).lower(),
+        "last_run_at": _platform_text(j.get("last_run_at"), 64),
+        "next_run_at": _platform_text(j.get("next_run_at"), 64),
+        "failure_streak": _kanban_int(j.get("failure_streak")) or 0,
+        "last_error": _platform_text(j.get("last_error"), 300),
+        "last_delivery_error": _platform_text(j.get("last_delivery_error"), 300),
+        "paused_at": _platform_text(j.get("paused_at"), 64),
+        "paused_reason": _platform_text(j.get("paused_reason"), 300),
+        "retry_pending": retry_pending,
+        "monitor_signal": monitor_signal,
+        "executions": [row for e in execs[:CRON_PROOF_ITEMS_MAX] if (row := _cron_proof_exec(e))],
+        "incidents": [row for inc in incs[:CRON_PROOF_ITEMS_MAX] if (row := _cron_proof_incident(inc))],
+    }
+
+
+def _cron_proof_profile(p) -> dict | None:
+    if not isinstance(p, dict):
+        return None
+    name = p.get("profile")
+    if not isinstance(name, str) or not PROFILE_ID.fullmatch(name):
+        return None
+    raw_q = p.get("deliveries_queue")
+    q = raw_q if isinstance(raw_q, dict) else {}
+    raw_jobs = p.get("jobs")
+    jobs = raw_jobs if isinstance(raw_jobs, list) else []
+    state = p.get("state")
+    return {
+        "profile": name,
+        "state": state if state in CRON_PROOF_STATES else "unreadable",
+        "error": _platform_text(p.get("error"), 300),
+        "deliveries_present": p.get("deliveries_present") is True,
+        "deliveries_queue": {k: _kanban_int(q.get(k)) or 0 for k in ("pending", "delivering", "failed", "unknown")},
+        "jobs": [row for j in jobs[:CRON_PROOF_JOBS_MAX] if (row := _cron_proof_job(j))],
+    }
+
+
+def cron_proof_rows(out: str | None) -> dict | None:
+    """`omh hermes cron-proof`'s answer, kept field by field, or None when it is not that answer."""
+    if not out or len(out) > OMH_READ_OUTPUT_MAX:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("schema_version") != CRON_PROOF_SCHEMA \
+            or data.get("state") not in CRON_PROOF_STATES or not isinstance(data.get("profiles"), list):
+        return None
+    raw_pb = data.get("proof_boundary")
+    pb = raw_pb if isinstance(raw_pb, dict) else {}
+    raw_counts = data.get("counts")
+    counts = raw_counts if isinstance(raw_counts, dict) else {}
+    profiles = data["profiles"]
+    return {
+        "schema_version": CRON_PROOF_SCHEMA,
+        "state": data["state"],
+        "generated_at": _platform_text(data.get("generated_at"), 64),
+        "truncated": data.get("truncated") is True,
+        "proof_boundary": {
+            "read_only": pb.get("read_only") is True,
+            "local_ledger_only": pb.get("local_ledger_only") is True,
+            "missing_row_meaning": _platform_text(pb.get("missing_row_meaning"), 80),
+            "execution_separate_from_delivery": pb.get("execution_separate_from_delivery") is True,
+        },
+        "counts": {k: _kanban_int(counts.get(k)) or 0 for k in CRON_PROOF_COUNT_KEYS},
+        "profiles": [row for p in profiles[:CRON_PROOF_PROFILES_MAX] if (row := _cron_proof_profile(p))],
     }
 
 
@@ -13425,7 +13621,8 @@ class Bridge:
             "accounts.remove": self.op_accounts_remove, "accounts.set_active": self.op_accounts_set_active,
             "accounts.label": self.op_accounts_label, "accounts.discard": self.op_accounts_discard,
             "accounts.pool": self.op_accounts_pool,
-            "automations.list": self.op_automations_list, "automations.add": self.op_automations_add,
+            "automations.list": self.op_automations_list, "automations.proof": self.op_automations_proof,
+            "automations.add": self.op_automations_add,
             "automations.pause": self.op_automations_pause, "automations.resume": self.op_automations_resume,
             "automations.remove": self.op_automations_remove,
             "inbox.list": self.op_inbox_list, "inbox.read": self.op_inbox_read,
@@ -14498,8 +14695,9 @@ class Bridge:
         return {"name": name, "ts": float(row.get("timestamp") or time.time())} if name in conn.watch_names else None
 
     def _watch_names(self, bot: str) -> set[str]:
-        """Names of the channel watches (jobs whose script is the collector) that deliver into `bot`'s Bot Chat; only
-        their answers are tagged `watch`. Other bot-chat automations are attached the same way but stay untagged."""
+        """Names of the watches (channel_watch, pr_watch, api_watch, google_watch, vault_watch; via `script` or
+        `monitor_script`) that deliver into `bot`'s Bot Chat; only their answers are tagged `watch`. Other bot-chat
+        automations are attached the same way but stay untagged."""
         return {job for pairs in self._bot_chat_jobs.values() for target, job, is_watch in pairs
                 if is_watch and target == bot}
 
@@ -16766,6 +16964,16 @@ class Bridge:
             return {"omh": "missing", "board": None}
         board = kanban_board_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "kanban_board"))
         return {"omh": "ok", "board": board} if board is not None else {"omh": "unavailable", "board": None}
+
+    async def op_automations_proof(self, p) -> dict:
+        """Read-only multi-profile Hermes cron proof through rule 43's runner (`cron_proof` read, rule 95).
+        Takes nothing from the page. `missing` when no `omh` is on this computer, `unavailable` when it gave
+        no proof answer (an older `omh`, an error, a timeout); the proof's own state is under `proof`."""
+        omh = omh_path()
+        if not omh:
+            return {"omh": "missing", "proof": None}
+        proof = cron_proof_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "cron_proof"))
+        return {"omh": "ok", "proof": proof} if proof is not None else {"omh": "unavailable", "proof": None}
 
     async def op_bots_routes(self, p) -> dict:
         """Where to reply (rule 75): the Slack and Discord routes of the host gateway that send to this bot; read-only,

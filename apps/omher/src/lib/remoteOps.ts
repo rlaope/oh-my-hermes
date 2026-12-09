@@ -76,6 +76,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "routines.list": ok("bot name only"),
   "tasks.linear": ok("bot name only"),
   "automations.list": ok("no fields"),
+  "automations.proof": ok("no fields"),
   "automations.add": ok("a name, schedule and prompt the person typed"),
   "automations.pause": ok("a job id the server listed"),
   "automations.resume": ok("a job id the server listed"),
