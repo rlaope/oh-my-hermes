@@ -4,7 +4,7 @@
 // bridge's (store actions shipCommit, shipPush, shipPr); the page sends a worktree the bot listed, never an argv.
 // Remote-only mode (rule 47) keeps the row: the worktree is the server's, as panel.diff reads it there. A bot over SSH
 // (bot.host) gets none: these ops are not forwarded over a peer link.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bot, ShipState, WorktreeDiff } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { openExternal } from "../lib/openExternal";
@@ -32,12 +32,26 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
   const [busy, setBusy] = useState<ShipStep | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [list, setList] = useState(false);
+  const activeKey = `${bot.name}\0${path}`;
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => setPicked(new Set(files)), [files]);
   useEffect(() => {
+    setSt(null);
+    setStErr(null);
     setMsg(null);
     setSaid(null);
-  }, [path]);
+    setList(false);
+  }, [bot.name, path]);
   useEffect(() => {
     let live = true;
     getStore()
@@ -51,27 +65,39 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
     };
   }, [bot.name, path, diff, n]);
 
-  const message = msg ?? defaultMessage(threads, path, st?.branch ?? diff.branch ?? null);
+  const fallback = defaultMessage(threads, path, st?.branch ?? diff.branch ?? null);
+  const message = msg !== null && (files.length > 0 || prTitle(msg).length > 0) ? msg : fallback;
   const view = shipView(st, files, picked, message, busy !== null);
   const all = files.length > 0 && files.every((f) => picked.has(f));
 
   const run = async (step: ShipStep, work: () => Promise<Said>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const key = activeKeyRef.current;
     setBusy(step);
     setSaid(null);
     try {
-      setSaid(await work());
+      const res = await work();
+      if (mountedRef.current && activeKeyRef.current === key) setSaid(res);
     } catch (e) {
-      setSaid({ step, ok: false, text: String((e as { message?: string })?.message ?? e) });
+      if (mountedRef.current && activeKeyRef.current === key) {
+        setSaid({ step, ok: false, text: String((e as { message?: string })?.message ?? e) });
+      }
     } finally {
-      setBusy(null);
-      setN((x) => x + 1);
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(null);
+        if (activeKeyRef.current === key) setN((x) => x + 1);
+      }
     }
   };
   const act = () => getStore().actions;
   const commit = () =>
     run("commit", async () => {
-      const r = await act().shipCommit(bot.name, path, message, all ? undefined : files.filter((f) => picked.has(f)));
-      onChanged();
+      const key = activeKeyRef.current;
+      const sendFiles = all && !diff.truncated ? undefined : files.filter((f) => picked.has(f));
+      const r = await act().shipCommit(bot.name, path, message, sendFiles);
+      if (mountedRef.current && activeKeyRef.current === key) onChanged();
       return { step: "commit", ok: true, text: t("ship.committed", { sha: r.sha, subject: r.subject }) };
     });
   const push = () =>
@@ -89,6 +115,7 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
   if (stErr) return <div className="sh-row sh-bad" data-testid="diff-ship">{stErr}</div>;
   if (!st) return null;
   const ab = aheadBehind(st);
+  const remoteName = st.remote ?? (st.upstream?.includes("/") ? st.upstream.split("/")[0] || "origin" : "origin");
   return (
     <div className="sh-row" data-testid="diff-ship">
       <div className="sh-head">
@@ -148,7 +175,7 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
           className="sh-b"
           disabled={!view.push}
           onClick={() => void push()}
-          title={view.pushBlock ? t(BLOCK[view.pushBlock], { branch: st.branch ?? "", remote: st.remote ?? "origin" }) : undefined}
+          title={view.pushBlock ? t(BLOCK[view.pushBlock], { branch: st.branch ?? "", remote: remoteName }) : undefined}
           data-testid="diff-ship-push"
         >
           {busy === "push" ? t("ship.pushing") : st.remote ? t("ship.pushTo", { remote: st.remote }) : t("ship.push")}
@@ -161,7 +188,7 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
       </div>
       {view.pushBlock && files.length === 0 && (
         <div className="sh-note" data-testid="diff-ship-block">
-          {t(BLOCK[view.pushBlock], { branch: st.branch ?? "", remote: st.remote ?? "origin" })}
+          {t(BLOCK[view.pushBlock], { branch: st.branch ?? "", remote: remoteName })}
         </div>
       )}
       {said && (

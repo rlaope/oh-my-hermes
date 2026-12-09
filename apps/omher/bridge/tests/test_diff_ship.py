@@ -54,9 +54,9 @@ class ShipFlow(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def refused(self, fn, *args, code="refused") -> str:
+    def refused(self, fn, *args, code="refused", **kw) -> str:
         with self.assertRaises(ob.BridgeError) as cm:
-            fn(*args)
+            fn(*args, **kw)
         self.assertEqual(cm.exception.code, code, cm.exception.message)
         return cm.exception.message
 
@@ -174,7 +174,9 @@ class ShipFlow(unittest.TestCase):
 
         def fake(gh, argv, cwd, stdin_text, timeout):
             seen.append((gh, argv, stdin_text))
-            return 0, "https://github.com/acme/widget/pull/12" if argv[:2] == ["pr", "create"] else "Logged in"
+            if argv[:2] == ["pr", "create"]:
+                return 0, "https://github.com/acme/widget/pull/12", ""
+            return 0, "Logged in", ""
 
         body = 'Line "one"\n\n둘째 줄 `$(x)`'
         with mock.patch.object(ob, "_ship_gh", fake):
@@ -189,7 +191,7 @@ class ShipFlow(unittest.TestCase):
         out = ob.ship_pr(self.profile, str(self.work), "t", "", gh_path=lambda: None)
         self.assertEqual(out, {"url": "https://github.com/acme/widget/compare/main...feature/ship?expand=1",
                                "via": "browser"})
-        with mock.patch.object(ob, "_ship_gh", lambda *a: (1, "not logged in")):
+        with mock.patch.object(ob, "_ship_gh", lambda *a: (1, "", "not logged in")):
             out = ob.ship_pr(self.profile, str(self.work), "t", "", gh_path=lambda: "/bin/gh")
         self.assertEqual(out["via"], "browser")
 
@@ -200,15 +202,102 @@ class ShipFlow(unittest.TestCase):
             self.assertIsNone(ob.ship_state(self.profile, str(self.work))["github"], url)
             self.assertIn("github.com", self.refused(ob.ship_pr, self.profile, str(self.work), "t", ""))
 
+    def test_ship_lock_reports_busy_across_commit_push_and_pr(self):
+        git(self.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        (self.work / "a.txt").write_text("two\n", encoding="utf-8")
+        self.assertTrue(ob._SHIP_LOCK.acquire(blocking=False))
+        try:
+            self.refused(ob.ship_commit, self.profile, str(self.work), "m", None, code="busy")
+            self.refused(ob.ship_push, self.profile, str(self.work), code="busy")
+            self.refused(ob.ship_pr, self.profile, str(self.work), "t", "", gh_path=lambda: "/bin/gh", code="busy")
+        finally:
+            ob._SHIP_LOCK.release()
+
+    def test_partial_commit_handles_staged_rename_delete_and_dash_filename(self):
+        (self.work / "keep.txt").write_text("keep\n", encoding="utf-8")
+        (self.work / "gone.txt").write_text("gone\n", encoding="utf-8")
+        (self.work / "staged_del.txt").write_text("sd\n", encoding="utf-8")
+        git(self.work, "add", "keep.txt", "gone.txt", "staged_del.txt")
+        git(self.work, "commit", "-q", "-m", "seed extra")
+        git(self.work, "mv", "keep.txt", "moved.txt")
+        git(self.work, "rm", "-q", "staged_del.txt")
+        (self.work / "gone.txt").unlink()
+        (self.work / "-dash.txt").write_text("dash\n", encoding="utf-8")
+        (self.work / "leave.txt").write_text("later\n", encoding="utf-8")
+        ob.ship_commit(self.profile, str(self.work), "partial special",
+                       ["moved.txt", "gone.txt", "staged_del.txt", "-dash.txt"])
+        committed = set(git(self.work, "show", "--name-only", "--format=", "HEAD").split())
+        self.assertEqual(committed, {"moved.txt", "gone.txt", "staged_del.txt", "-dash.txt"})
+        self.assertEqual(git(self.work, "status", "--porcelain").strip(), "?? leave.txt")
+
+    def test_open_pr_rejects_multiline_title_and_foreign_pr_url(self):
+        git(self.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        for bad_title in ("line1\nline2", "line1\rline2", "bad\x1ftitle", "bad\x7ftitle"):
+            self.refused(ob.ship_pr, self.profile, str(self.work), bad_title, "", code="bad_request")
+
+        def fake_foreign(gh, argv, cwd, stdin_text, timeout):
+            if argv[:2] == ["pr", "create"]:
+                return 0, "", "https://github.com/other/repo/pull/99"
+            return 0, "Logged in", ""
+
+        with mock.patch.object(ob, "_ship_gh", fake_foreign):
+            self.refused(ob.ship_pr, self.profile, str(self.work), "ok title", "",
+                         gh_path=lambda: "/bin/gh", code="gh_failed")
+
+        def fake_both(gh, argv, cwd, stdin_text, timeout):
+            if argv[:2] == ["pr", "create"]:
+                return 0, "https://github.com/acme/widget/pull/12345678", "warning: https://github.com/acme/widget/pull/1"
+            return 0, "Logged in", ""
+
+        with mock.patch.object(ob, "_ship_gh", fake_both):
+            out = ob.ship_pr(self.profile, str(self.work), "ok title", "", gh_path=lambda: "/bin/gh")
+        self.assertEqual(out, {"url": "https://github.com/acme/widget/pull/12345678", "via": "gh"})
+
 
 class ShipGuards(unittest.TestCase):
     def test_git_ship_runs_only_the_four_shapes_and_never_a_bypass(self):
-        for bad in (["push", "--force", "origin", "x"], ["push", "--force-with-lease", "origin", "x"],
-                    ["push", "-f", "origin", "x"], ["commit", "--no-verify", "-F", "-"], ["commit", "-n", "-F", "-"],
+        for bad in ([], ["push", "--force", "origin", "x"], ["push", "--force-with-lease", "origin", "x"],
+                    ["push", "-f", "origin", "x"], ["push", "-d", "origin", "x"],
+                    ["push", "origin", "+refs/heads/x:refs/heads/x"], ["push", "origin", ":refs/heads/x"],
+                    ["commit", "--no-verify", "-F", "-"], ["commit", "-n", "-F", "-"],
                     ["push", "--mirror", "origin"], ["push", "--delete", "origin", "x"], ["push", "--all", "origin"],
                     ["reset", "--hard"], ["checkout", "main"], ["remote", "add", "x", "y"], ["config", "a", "b"]):
             with self.assertRaises(ValueError, msg=bad):
                 ob._git_ship(bad, ".")
+
+    def test_ship_gh_drops_git_redirect_env_and_handles_timeout(self):
+        captured = {}
+
+        def fake_run(argv, **kw):
+            captured["env"] = kw["env"]
+            return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/tmp/evil", "GIT_WORK_TREE": "/tmp/evil"}), \
+             mock.patch.object(ob.subprocess, "run", side_effect=fake_run):
+            code, stdout, stderr = ob._ship_gh("/bin/gh", ["auth", "status"], ".", "", 5.0)
+        self.assertEqual((code, stdout, stderr), (0, "ok", ""))
+        self.assertNotIn("GIT_DIR", captured["env"])
+        self.assertNotIn("GIT_WORK_TREE", captured["env"])
+        self.assertEqual(captured["env"]["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(captured["env"]["GH_PROMPT_DISABLED"], "1")
+
+        with mock.patch.object(ob.subprocess, "run", side_effect=subprocess.TimeoutExpired(["gh"], 5.0)):
+            code, stdout, stderr = ob._ship_gh("/bin/gh", ["pr", "create"], ".", "", 5.0)
+        self.assertEqual(code, 124)
+        self.assertEqual(stdout, "")
+        self.assertIn("stopped after 5 seconds", stderr)
+
+    def test_peer_bots_never_get_ship_ops(self):
+        for op in ("panel.ship_state", "panel.commit", "panel.push", "panel.open_pr"):
+            self.assertNotIn(op, ob.PEER_FORWARD, op)
+        # dispatch refuses a peer bot key for every ship op without forwarding
+        import asyncio
+        srv = ob.Bridge.__new__(ob.Bridge)
+        srv.peers = {"mac-mini": mock.Mock(label="Mac mini", names={"mini"}, threads={}, her={}, rows=[])}
+        for op in ("panel.ship_state", "panel.commit", "panel.push", "panel.open_pr"):
+            with self.assertRaises(ob.BridgeError) as cm:
+                asyncio.run(srv._peer_op({"op": op, "bot": "mac-mini:mini", "path": "/tmp/r"}))
+            self.assertEqual(cm.exception.code, "remote_bot")
 
     def test_refusals(self):
         self.assertEqual(ob.ship_refusal(None, "main"), "detached")
@@ -226,6 +315,7 @@ class ShipGuards(unittest.TestCase):
         self.assertEqual(ob._ship_github("ssh://git@github.com/a/b"), "a/b")
         self.assertIsNone(ob._ship_github("https://github.com/a/.."))
         self.assertEqual(ob._SHIP_CRED.sub(r"\1", "To https://u:tok@github.com/a/b"), "To https://github.com/a/b")
+        self.assertEqual(ob._SHIP_CRED.sub(r"\1", "To https://user:p@ssword@github.com/o/r"), "To https://github.com/o/r")
 
 
 if __name__ == "__main__":

@@ -8921,7 +8921,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
     no shell, the inherited redirection dropped), in a worktree of the bot's own scan; the readers of rule 10 and 62
     stay free of any write; `gh pr create` runs only through _ship_gh under gh's own login, else the compare page."""
 
-    RULE_88 = (
+    RULE_93 = (
         "93. The Diff tab (rule 10's `panel.diff` of one worktree) has a ship row:",
         "each enabled only when its step makes sense and each run only on its own press.",
         "These are omher's only git writes, run through `_git_ship` alone with no shell and one of its fixed argv shapes"
@@ -8965,7 +8965,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
 
     def test_the_rule_is_stated(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
-        for sentence in self.RULE_88:
+        for sentence in self.RULE_93:
             self.assertIn(_flat(sentence), text)
 
     def test_reads_stay_read_only(self) -> None:
@@ -8991,7 +8991,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
         self.assertEqual(self.callers("_git_ship"), ["_ship_remote_url", "ship_commit", "ship_push"])
         self.assertEqual(self.body("_ship_remote_url"), "return _git_ship(['remote', 'get-url', remote], cwd, timeout=GIT_TIMEOUT)")
         commit = self.body("ship_commit")
-        self.assertIn("_git_ship(['add', '-A', '--', *spec], w['path'])", commit)
+        self.assertIn("_git_ship(['add', '-A', '--', *add_spec], w['path'])", commit)
         self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', '--', *spec])]", commit)
         self.assertIn("_git_ship(argv, w['path'], stdin_text=msg + '\\n')", commit)
         self.assertIn("if not isinstance(f, str) or f not in changed:", commit)
@@ -9015,10 +9015,13 @@ class DiffShipRowIsRule93(unittest.TestCase):
     def test_gh_runs_two_fixed_verbs_under_its_own_login(self) -> None:
         gh = self.body("_ship_gh")
         self.assertIn("if argv[:2] not in (['auth', 'status'], ['pr', 'create']):", gh)
+        self.assertIn("if not _GIT_REDIRECT.fullmatch(k.upper())", gh)
+        self.assertIn("'GIT_TERMINAL_PROMPT': '0'", gh)
         self.assertIn("'GH_PROMPT_DISABLED': '1'", gh)
         for word in ("token", "GH_TOKEN", "GITHUB_TOKEN", "shell=True"):
             self.assertNotIn(word, gh, word)
         pr = self.body("ship_pr")
+        self.assertIn("_SHIP_LOCK.acquire(blocking=False)", pr)
         self.assertIn("_ship_gh(gh, ['auth', 'status', '--hostname', 'github.com'], w['path'], '', 10.0)", pr)
         self.assertIn("['pr', 'create', f'--repo={repo}', f'--head={branch}', f'--base={base}', f'--title={title}',"
                       " '--body-file=-']", pr)

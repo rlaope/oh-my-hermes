@@ -14,7 +14,7 @@ const diff = (o: Partial<WorktreeDiff> = {}): WorktreeDiff => ({
 const thread = (title: string, cwd: string, last: number): ThreadRow =>
   ({ thread: title, title, cwd, started_at: last, last, running: false, needs: false, message_count: 1 });
 
-describe("ship row state (rule 92)", () => {
+describe("ship row state (rule 93)", () => {
   it("takes every uncommitted file, none from a last-commit view", () => {
     expect(shipFiles(diff())).toEqual(["a.py", "notes/재시도.md"]);
     expect(shipFiles(diff({ scope: "last commit" }))).toEqual([]);
@@ -30,12 +30,15 @@ describe("ship row state (rule 92)", () => {
     expect(shipView(st(), files, all, "x".repeat(5001), false).commit).toBe(false);
   });
 
-  it("Push for a new or ahead branch; Open PR once pushed and in step, only on github.com", () => {
+  it("Push for a new or ahead branch; Open PR once pushed and in step, only on github.com with a title", () => {
     expect(shipView(st(), [], new Set(), "", false)).toMatchObject({ push: true, pr: false });
+    expect(shipView(st({ changed: 1 }), [], new Set(), "", false)).toMatchObject({ push: false, pr: false });
     expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 2, behind: 0 }), [], new Set(), "", false)).toMatchObject({ push: true, pr: false });
-    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0 }), [], new Set(), "", false)).toMatchObject({ push: false, pr: true });
-    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0, github: null }), [], new Set(), "", false).pr).toBe(false);
-    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0, default: null }), [], new Set(), "", false).pr).toBe(false);
+    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0 }), [], new Set(), "Fix keepalive", false)).toMatchObject({ push: false, pr: true });
+    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0 }), [], new Set(), "", false).pr).toBe(false);
+    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0 }), [], new Set(), "\nbody only", false).pr).toBe(false);
+    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0, github: null }), [], new Set(), "Fix keepalive", false).pr).toBe(false);
+    expect(shipView(st({ upstream: "origin/fix/keepalive", ahead: 0, behind: 0, default: null }), [], new Set(), "Fix keepalive", false).pr).toBe(false);
   });
 
   it("a refused branch offers neither Push nor Open PR and says why", () => {
@@ -56,6 +59,8 @@ describe("ship row state (rule 92)", () => {
     expect(defaultMessage([], "/w/gw", "fix/keepalive-retry_now")).toBe("Keepalive retry now");
     expect(defaultMessage(undefined, "C:\\w\\gw", null)).toBe("");
     expect(defaultMessage([thread("win", "C:\\w\\gw\\x", 1)], "C:\\w\\gw", null)).toBe("Win");
+    expect(defaultMessage([thread("win slash", "c:/w/gw/sub", 2)], "C:\\w\\gw\\", null)).toBe("Win slash");
+    expect(defaultMessage([thread("win back", "C:\\w\\gw\\sub", 3)], "c:/w/gw", null)).toBe("Win back");
     expect(defaultMessage([thread("look-alike", "/w/gw-2", 9)], "/w/gw", "b")).toBe("B");
   });
 

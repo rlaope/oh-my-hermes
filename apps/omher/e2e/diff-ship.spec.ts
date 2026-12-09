@@ -94,3 +94,30 @@ test("a main branch offers no Push and says why", async ({ page }) => {
   await expect(page.getByTestId("diff-ship-block")).toHaveText("omher never pushes main. Start a feature branch first.");
   expect(await writes()).toEqual([]);
 });
+
+test("an SSH peer bot gets no ship row in the Diff tab", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  const card = page.getByTestId("peer-card");
+  await expect(card).toBeVisible();
+  await card.getByTestId("peer-host").fill("demo@host.example");
+  await card.getByTestId("peer-label").fill("Mac mini");
+  await card.getByTestId("peer-check").click();
+  await expect(card.getByTestId("peer-found")).toBeVisible();
+  await card.getByTestId("peer-connect").click();
+  await expect(page.getByTestId("bot-mac-mini:mini")).toBeVisible();
+  await page.getByTestId("bot-mac-mini:mini").click();
+  await page.getByRole("button", { name: /^Panel/ }).click();
+  await page.getByTestId("panel-tab-diff").click();
+  await expect(page.getByTestId("panel-diff-patch")).toBeVisible();
+  await expect(page.getByTestId("diff-ship")).toHaveCount(0);
+  const shipCalls = ((await mock("mock.calls")).calls as { op: string }[]).filter((c) =>
+    ["panel.ship_state", "panel.commit", "panel.push", "panel.open_pr"].includes(c.op),
+  );
+  expect(shipCalls).toEqual([]);
+  await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
+});

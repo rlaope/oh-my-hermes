@@ -1962,7 +1962,7 @@ class ReadOnlyRule(BridgeCase):
         # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
         # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller); run_hermes_kanban:
         # rule 74's `hermes -p <bot> kanban list|show|comment|unblock` (test_kanban_items pins kanban_argv);
-        # _git_ship and _ship_gh: rule 92's ship row, the only git writes and `gh auth status` / `gh pr create`
+        # _git_ship and _ship_gh: rule 93's ship row, the only git writes and `gh auth status` / `gh pr create`
         # (test_diff_ship runs them against real repositories)
         self.assertEqual(uses, ["_git", "_git_capped", "_git_ship", "_ship_gh", "run_omh_read", "_run_usage_cli", "_hermes_run", "gh_pr_view",
                                 "run_hermes_restart", "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban"])

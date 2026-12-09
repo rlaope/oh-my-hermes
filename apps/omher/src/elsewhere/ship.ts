@@ -31,21 +31,33 @@ export function shipView(st: ShipState | null, files: string[], picked: Set<stri
   if (!st || busy) return off;
   const chosen = files.filter((f) => picked.has(f)).length;
   const commit = chosen > 0 && message.trim().length > 0 && message.trim().length <= MESSAGE_MAX;
-  const clean = files.length === 0;
+  const clean = files.length === 0 && st.changed === 0;
   const unpushed = st.upstream === null || (st.ahead ?? 0) > 0;
   const push = !st.block && clean && unpushed && st.commit !== null;
-  const pr = !st.block && !!st.github && !!st.default && st.upstream !== null && (st.ahead ?? 0) === 0 && (st.behind ?? 0) === 0;
+  const pr =
+    !st.block &&
+    !!st.github &&
+    !!st.default &&
+    st.upstream !== null &&
+    (st.ahead ?? 0) === 0 &&
+    (st.behind ?? 0) === 0 &&
+    prTitle(message).length > 0;
   return { commit, push, pr, pushBlock: st.block };
 }
 
 /** The message field's first text: the title of the bot's newest thread working in this worktree, else the branch
  *  made readable (`fix/keepalive-retry` -> "Fix keepalive retry"). One line, capped. */
 export function defaultMessage(threads: ThreadRow[] | undefined, worktree: string, branch: string | null): string {
+  const norm = (p: string) =>
+    p
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")
+      .replace(/^([A-Z]):(?=\/|$)/, (_, d: string) => `${d.toLowerCase()}:`);
   const inside = (cwd: string) => {
-    if (!cwd) return false;
-    const a = cwd.replace(/[\\/]+$/, "");
-    const b = worktree.replace(/[\\/]+$/, "");
-    return a === b || a.startsWith(b + "/") || a.startsWith(b + "\\");
+    if (!cwd || !worktree) return false;
+    const a = norm(cwd);
+    const b = norm(worktree);
+    return a === b || a.startsWith(b + "/");
   };
   const mine = (threads ?? []).filter((t) => t.title.trim() && inside(t.cwd));
   mine.sort((x, y) => (y.last ?? y.started_at) - (x.last ?? x.started_at));

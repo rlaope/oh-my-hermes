@@ -361,7 +361,7 @@ const PANEL_TREES = {
 // worktrees removed on disk since the list was read: still listed, but panel.diff fails for them with the code
 // mock.treeGone names (`not_found` once the bridge's scan no longer lists it, `unavailable` inside that scan's 10 s)
 const goneTrees = new Map();
-// rule 92's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
+// rule 93's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
 const shipped = new Map();
 let shipFail = null; // mock.shipFail: the next write of that step fails with git's own words
 const SHIP_REMOTE = { "/w/gateway-keepalive": "acme/gateway", "/w/gateway": "acme/gateway" };
@@ -406,6 +406,7 @@ const PANEL_DIFF = {
     ].join("\n"),
   },
   "/w/gateway": { scope: "last commit", files: [{ path: "README.md", add: 1, del: 0 }], patch: "a91b0c2 docs: note the 60s upstream limit\n\ndiff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # gateway\n+Upstream closes idle connections after 60s." },
+  "/home/demo/build": { scope: "uncommitted", files: [{ path: "Makefile", add: 1, del: 0 }], patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo ok" },
 };
 
 // Runs tab: what the real bridge's dag_to_run returns for three real (redacted) dag runs plus a live variant

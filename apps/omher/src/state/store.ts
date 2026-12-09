@@ -3127,7 +3127,7 @@ export interface Actions {
   panelTerminal(bot: string): Promise<{ runs: TerminalRun[] }>;
   panelWorktrees(bot: string): Promise<{ worktrees: Worktree[] }>;
   panelDiff(bot: string, path: string): Promise<WorktreeDiff>;
-  /** The Diff tab's ship row (rule 92): each write runs on its own press, in one of the bot's own worktrees. */
+  /** The Diff tab's ship row (rule 93): each write runs on its own press, in one of the bot's own worktrees. */
   shipState(bot: string, path: string): Promise<ShipState>;
   shipCommit(bot: string, path: string, message: string, files?: string[]): Promise<ShipCommit>;
   shipPush(bot: string, path: string): Promise<ShipPush>;
