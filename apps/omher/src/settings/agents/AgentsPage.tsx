@@ -114,7 +114,7 @@ export function AgentsPage() {
           <div key={a.id} className="st-row ag-row" data-testid={`agents-row-${a.id}`}>
             <div className="st-k st-kt">
               <b className="st-kt">
-                <AgentMark agent={a.id} size={16} />
+                <AgentMark agent={a.id} size={20} tile />
                 {a.label}
               </b>
             </div>
@@ -136,7 +136,7 @@ export function AgentsPage() {
           <div key={a.id} className="st-row ag-row" data-testid={`agents-mine-${a.id}`}>
             <div className="st-k">
               <b className="st-kt">
-                <AgentMark agent={a.id} size={16} />
+                <AgentMark agent={a.id} size={20} tile />
                 {a.label}
               </b>
               <span className="ag-cmd" title={a.command}>

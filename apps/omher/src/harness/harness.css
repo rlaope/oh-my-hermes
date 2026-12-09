@@ -1,6 +1,5 @@
 .hn-mk { display: inline-flex; align-items: center; justify-content: center; flex: none; vertical-align: middle; }
 .hn-mk img, .hn-mk svg { display: block; }
-.hn-generic { color: var(--muted, #888); }
 .hn-face { position: relative; display: inline-flex; flex: none; }
 .hn-face > .hn-mk img { border-radius: 6px; }
 .hn-model {

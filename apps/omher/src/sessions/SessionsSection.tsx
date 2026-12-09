@@ -16,7 +16,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { getStore, useStore } from "../state/store";
-import { CloseIcon, LiveRing, PlusIcon, SearchIcon, TypingDots } from "../ui";
+import { CloseIcon, LiveRing, MarkTile, PlusIcon, SearchIcon, TypingDots } from "../ui";
 import { busyFor, shortTime } from "../app/time";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
@@ -435,7 +435,7 @@ function NewSessionMenu({
         data-testid={`session-agent-${a.id}`}
       >
         <span className="ss-ic">
-          <AgentMark agent={a.id} />
+          <AgentMark agent={a.id} size={20} tile />
         </span>
         <span className="ss-n ss-n-as" title={account ? `${label} ${account}` : label}>
           {missing ? (
@@ -482,7 +482,7 @@ function NewSessionMenu({
         data-remote-missing={confirmedMissing ? "true" : undefined}
       >
         <span className="ss-ic">
-          <AgentMark agent={id} />
+          <AgentMark agent={id} size={20} tile />
         </span>
         <span className="ss-n">{label}</span>
         {confirmedMissing && <span className="ss-rtag warn">{t("rterm.missingShell")}</span>}
@@ -848,7 +848,9 @@ function NewSessionMenu({
                 <div className="ss-shell-row" key="shell">
                   <button type="button" role="menuitem" className="ss-item" title={t("rterm.tip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
                     <span className="ss-ic">
-                      <TermRowMark agent={null} size={16} />
+                      <MarkTile size={20}>
+                        <TermRowMark agent={null} size={14} />
+                      </MarkTile>
                     </span>
                     <span className="ss-n">{t("term.shell")}</span>
                     {remoteProbe?.has_tmux && <span className="ss-rtag">{t("rterm.tmux")}</span>}
@@ -880,7 +882,9 @@ function NewSessionMenu({
                 <div className="ss-shell-row" key="shell">
                   <button type="button" role="menuitem" className="ss-item" title={t("term.shellTip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
                     <span className="ss-ic">
-                      <TermRowMark agent={null} size={16} />
+                      <MarkTile size={20}>
+                        <TermRowMark agent={null} size={14} />
+                      </MarkTile>
                     </span>
                     <span className="ss-n ss-n-as">
                       <span className="ss-l">{t("term.shell")}</span>
