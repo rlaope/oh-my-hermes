@@ -184,7 +184,8 @@ class CacheAndOffline(unittest.TestCase):
         self.assertEqual(self.calls, [ob.ACP_REGISTRY_INDEX])
         kept = self.home / "acp-registry" / "registry.json"
         self.assertEqual(kept.read_bytes(), FIXTURE)
-        self.assertEqual(oct((self.home / "acp-registry").stat().st_mode & 0o777), "0o700")
+        if os.name != "nt":  # Windows has no POSIX mode bits; the cache dir is per-user there already
+            self.assertEqual(oct((self.home / "acp-registry").stat().st_mode & 0o777), "0o700")
 
     def test_a_fresh_cache_answers_without_the_network(self):
         ob.read_acp_registry(self.home, request_fn=self.net())

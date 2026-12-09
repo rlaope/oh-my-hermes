@@ -51,14 +51,14 @@
       "repository": "https://github.com/augmentcode/auggie",
       "website": "https://www.augmentcode.com/",
       "authors": [
-        "Augment Code <support@augmentcode.com>"
+        "Augment Code <demo@example.com>"
       ],
       "license": "proprietary",
       "license_url": "https://github.com/augmentcode/auggie/blob/main/LICENSE.md",
       "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/auggie.svg",
       "distribution": {
         "npx": {
-          "package": "@augmentcode/auggie@0.37.0",
+          "package": "@augmentcode/demo@example.com",
           "args": [
             "--acp"
           ],
@@ -115,7 +115,7 @@
           }
         },
         "npx": {
-          "package": "@agentclientprotocol/claude-agent-acp@0.115.1"
+          "package": "@agentclientprotocol/demo@example.com"
         }
       },
       "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/claude-acp.svg"
@@ -135,7 +135,7 @@
       "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/cline.svg",
       "distribution": {
         "npx": {
-          "package": "cline@3.0.76",
+          "package": "demo@example.com",
           "args": [
             "--acp"
           ]
@@ -157,7 +157,7 @@
       "license_url": "https://github.com/agentclientprotocol/codex-acp/blob/main/LICENSE",
       "distribution": {
         "npx": {
-          "package": "@agentclientprotocol/codex-acp@2.13.0"
+          "package": "@agentclientprotocol/demo@example.com"
         }
       },
       "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/codex-acp.svg"
@@ -234,7 +234,7 @@
       "license_url": "https://factory.ai/legal/terms",
       "distribution": {
         "npx": {
-          "package": "droid@1.29.0",
+          "package": "demo@example.com",
           "args": [
             "exec",
             "--output-format",
@@ -256,7 +256,7 @@
       "repository": "https://github.com/evalstate/fast-agent",
       "website": "https://fast-agent.ai",
       "authors": [
-        "enquiries@fast-agent.ai"
+        "demo@example.com"
       ],
       "license": "Apache 2.0",
       "license_url": "https://github.com/evalstate/fast-agent/blob/main/LICENSE",
@@ -287,7 +287,7 @@
       "license_url": "https://github.com/google-gemini/gemini-cli/blob/main/LICENSE",
       "distribution": {
         "npx": {
-          "package": "@google/gemini-cli@0.72.1",
+          "package": "@google/demo@example.com",
           "args": [
             "--acp"
           ]
@@ -309,7 +309,7 @@
       "license_url": "https://github.com/github/copilot-cli/blob/main/LICENSE.md",
       "distribution": {
         "npx": {
-          "package": "@github/copilot@1.0.123",
+          "package": "@github/demo@example.com",
           "args": [
             "--acp"
           ]
@@ -464,7 +464,7 @@
           }
         },
         "npx": {
-          "package": "@kilocode/cli@7.8.32",
+          "package": "@kilocode/demo@example.com",
           "args": [
             "acp"
           ]
@@ -485,7 +485,7 @@
       "license_url": "https://github.com/MoonshotAI/kimi-code/blob/main/LICENSE",
       "distribution": {
         "npx": {
-          "package": "@moonshot-ai/kimi-code@2.9.1",
+          "package": "@moonshot-ai/demo@example.com",
           "args": [
             "acp"
           ]
@@ -589,7 +589,7 @@
       "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/qoder.svg",
       "distribution": {
         "npx": {
-          "package": "@qoder-ai/qodercli@1.1.108",
+          "package": "@qoder-ai/demo@example.com",
           "args": [
             "--acp"
           ]
@@ -610,7 +610,7 @@
       "license_url": "https://github.com/QwenLM/qwen-code/blob/main/LICENSE",
       "distribution": {
         "npx": {
-          "package": "@qwen-code/qwen-code@0.29.7",
+          "package": "@qwen-code/demo@example.com",
           "args": [
             "--acp",
             "--experimental-skills"
