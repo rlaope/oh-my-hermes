@@ -210,6 +210,8 @@ class SlashInvocation:
     for_plan_mode: bool = False
     rewind: object | None = field(default=None, compare=False)
     images: tuple[object, ...] = field(default=(), compare=False)  # the app's images a prompt it sends goes with
+    from_colon: bool = field(default=False, compare=False)
+    approved_draft: tuple[str, int, object] | None = field(default=None, compare=False)
 
     @property
     def text(self) -> str:

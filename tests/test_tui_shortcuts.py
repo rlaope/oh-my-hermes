@@ -1216,12 +1216,99 @@ class LeaderShortcutTests(unittest.TestCase):
             diff.assert_called_once_with("")
         self.assertFalse(app.composer.leader)
 
-    def test_leader_m_cycles_mode(self) -> None:
-        leader, leader_client = self.normal_app()
+    def test_leader_m_opens_model_picker_preserving_draft(self) -> None:
+        app, client = make_app()
+        app.composer.set_vim(True)
+        type_text(app, "line one")
+        app._on_input(Key(ENTER, shift=True))
+        app._on_input(Paste("a\nb\nc\nd\ne"))  # paste chip (>3 lines)
+        app.composer.insert_image("Image #1", object())
+        type_text(app, " tail")
+        app._on_input(Key(ESCAPE))
+        app._on_input(Key(CHAR, "x"))  # create undo history entry
+        app._on_input(Key(CHAR, "u"))
+        before_text = app.composer.text
+        before_caret = app.composer.caret
+        before_pastes = dict(app.composer.pastes)
+        before_images = dict(app.composer.images)
+        before_undo = list(app.composer._undo)
+        before_redo = list(app.composer._redo)
+
+        self.arm(app)
+        app._on_input(Key(CHAR, "m"))
+
+        self.assertEqual(client.named("model.options"), [{"session_id": app.sid, "include_unconfigured": True}])
+        self.assertIsNotNone(app.model_picker)
+        assert app.model_picker is not None
+        self.assertTrue(app.model_picker.loading)
+        self.assertFalse(app.composer.leader)
+        self.assertTrue(app.composer.normal)
+        self.assertEqual(app.composer.text, before_text)
+        self.assertEqual(app.composer.caret, before_caret)
+        self.assertEqual(app.composer.pastes, before_pastes)
+        self.assertEqual(app.composer.images, before_images)
+        self.assertEqual(app.composer._undo, before_undo)
+        self.assertEqual(app.composer._redo, before_redo)
+
+        app._on_input(Key(ESCAPE))
+        self.assertIsNone(app.model_picker)
+        self.assertEqual(app.composer.text, before_text)
+        self.assertEqual(app.composer.caret, before_caret)
+
+    def test_leader_m_respects_focus_guards(self) -> None:
+        from omh.tui.proofread import Review, Snapshot
+
+        # 1. Approval/clarify slot
+        app, client = self.normal_app()
+        self.arm(app)
+        app._on_server_request(ServerRequest("srq-1", "approval", {"command": "echo hi"}))
+        app.slot_opened_at = app.clock() - 10.0
+        app._on_input(Key(CHAR, "m"))
+        self.assertIsNone(app.model_picker)
+        self.assertEqual(client.named("model.options"), [])
+
+        # 2. Front picker
+        for kind in ("launch_picker", "picker", "search", "rewind_picker", "model_picker"):
+            with self.subTest(kind=kind):
+                app, client = self.normal_app()
+                self.arm(app)
+                self.picker_fixture(app, kind)
+                self.assertTrue(app._leader_key(Key(CHAR, "m")))
+                self.assertEqual(client.named("model.options"), [])
+
+        # 3. list_selected, tree_selected, proofread_review
+        for guard in ("list_selected", "tree_selected", "proofread_review"):
+            with self.subTest(guard=guard):
+                app, client = self.normal_app()
+                self.arm(app)
+                if guard == "list_selected":
+                    app.list_selected = 0
+                elif guard == "tree_selected":
+                    app.tree_selected = "agent-1"
+                else:
+                    app.proofread_review = Review(Snapshot.capture(app.composer, app._proofread_owner()), [])
+                self.assertTrue(app._leader_key(Key(CHAR, "m")))
+                self.assertIsNone(app.model_picker)
+                self.assertEqual(client.named("model.options"), [])
+
+    def test_leader_tab_cycles_mode_preserving_draft(self) -> None:
+        leader, leader_client = make_app()
+        leader.composer.set_vim(True)
+        type_text(leader, "line one")
+        leader._on_input(Key(ENTER, shift=True))
+        leader._on_input(Paste("a\nb\nc\nd\ne"))
+        leader.composer.insert_image("Image #1", object())
+        leader._on_input(Key(ESCAPE))
+        before = (
+            leader.composer.text,
+            leader.composer.caret,
+            dict(leader.composer.pastes),
+            dict(leader.composer.images),
+            list(leader.composer._undo),
+        )
         control, control_client = self.normal_app()
         self.arm(leader)
-        leader._on_input(Key(CHAR, "m"))
-        from omh.tui.keys import TAB
+        leader._on_input(Key(TAB))
         control._on_input(Key(TAB, shift=True))
         self.assertEqual(leader_client.calls, control_client.calls)
         self.assertEqual(leader_client.calls, [])
@@ -1229,6 +1316,46 @@ class LeaderShortcutTests(unittest.TestCase):
         self.assertTrue(control.plan_mode)
         self.assertFalse(leader.approvals_off)
         self.assertFalse(leader.composer.leader)
+        self.assertEqual(
+            (
+                leader.composer.text,
+                leader.composer.caret,
+                dict(leader.composer.pastes),
+                dict(leader.composer.images),
+                list(leader.composer._undo),
+            ),
+            before,
+        )
+
+    def test_leader_modified_tab_does_not_cycle_mode(self) -> None:
+        for modifier in ("shift", "reported_shift", "ctrl", "alt"):
+            with self.subTest(modifier=modifier):
+                app, client = self.normal_app()
+                before = (app.composer.text, app.composer.caret, app.plan_mode)
+                self.arm(app)
+                app._on_input(Key(TAB, **{modifier: True}))
+                self.assertFalse(app.composer.leader)
+                self.assertFalse(app.composer.pending)
+                self.assertEqual((app.composer.text, app.composer.caret, app.plan_mode), before)
+                self.assertEqual(client.calls, [])
+
+    def test_plain_shift_tab_unchanged_in_insert_and_normal(self) -> None:
+        app, client = make_app()
+        app.composer.set_vim(True)
+        type_text(app, "draft")
+        self.assertFalse(app.composer.normal)
+        app._on_input(Key(TAB, shift=True))
+        self.assertTrue(app.plan_mode)
+        self.assertFalse(app.composer.normal)
+
+        app._on_input(Key(ESCAPE))
+        self.assertTrue(app.composer.normal)
+        self.assertFalse(app.composer.leader)
+        app._on_input(Key(TAB, shift=True))
+        self.assertFalse(app.plan_mode)
+        self.assertTrue(app.composer.normal)
+        self.assertEqual(app.composer.text, "draft")
+        self.assertEqual(client.calls, [])
 
     def test_leader_t_steps_effort(self) -> None:
         from omh.tui.modes import EFFORT_CYCLE
@@ -1305,11 +1432,11 @@ class LeaderShortcutTests(unittest.TestCase):
     def assert_fresh_mode_chord(self, app: App, client: RecordingClient) -> None:
         before_calls = len(client.named("config.set"))
         before_plan = app.plan_mode
-        app._on_input(Key(CHAR, "m"))
+        app._on_input(Key(TAB))
         self.assertEqual(app.plan_mode, before_plan)
         self.assertEqual(len(client.named("config.set")), before_calls)
         self.arm(app)
-        app._on_input(Key(CHAR, "m"))
+        app._on_input(Key(TAB))
         self.assertEqual(app.plan_mode, not before_plan)
         self.assertEqual(client.named("config.set")[before_calls:], [])
 
@@ -1414,11 +1541,11 @@ class LeaderShortcutTests(unittest.TestCase):
                     app, client = self.waiting_picker()
                     app.turn_pending = busy
                     self.arm(app)
-                    app._on_input(Key(CHAR, "m"))
+                    app._on_input(Key(TAB))
                     self.assertTrue(app.plan_mode)
                     self.assertEqual(client.named("config.set"), [])
                     self.arm(app)
-                    app._on_input(Key(CHAR, "m"))
+                    app._on_input(Key(TAB))
                     self.assertFalse(app.plan_mode)
                     self.assertEqual(client.named("config.set"), [])
                     self.assertTrue(app.picker.waiting)
@@ -1466,7 +1593,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertIsNone(app.picker)
                 self.assertTrue(app.composer.leader)
                 self.assertEqual(app.composer.text, "draft")
-                app._on_input(Key(CHAR, "m"))
+                app._on_input(Key(TAB))
                 self.assertTrue(app.plan_mode)
                 self.assertEqual(client.named("config.set"), [])
                 self.arm(app)
@@ -1838,6 +1965,12 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         tree_info = "".join(span.text for span in tapp._info_line(120))
         self.assertIn("↑↓", tree_info)
 
+    def test_keys_vim_lists_colon_command_line(self) -> None:
+        from omh.tui.shortcuts import vim_shortcut_lines
+
+        rendered = "\n".join("".join(span.text for span in line) for line in vim_shortcut_lines(100, DEFAULT_THEME))
+        self.assertIn(": command", rendered)
+        self.assertIn("NORMAL command line", rendered)
 
 
 if __name__ == "__main__":

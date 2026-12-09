@@ -334,6 +334,7 @@ class SteerBlock:
     done: bool = True
     images: tuple[str, ...] = ()  # a cut-in's image captions, drawn under it as under any prompt
     previews: tuple[Preview | None, ...] = ()
+    from_colon: bool = False
 
 
 @dataclass
@@ -1955,6 +1956,7 @@ class Transcript:
 
     def add_steer(
         self, text: str, agent: str = "", images: tuple[str, ...] = (), previews: tuple[Preview | None, ...] = (),
+        *, from_colon: bool = False,
     ) -> SteerBlock:
         """A steer the person just sent, held until Hermes answers and the transcript reaches a block boundary.
 
@@ -1966,7 +1968,7 @@ class Transcript:
         `steer_answered`. `agent` names the subagent a steer from the agent
         list is for.
         """
-        block = SteerBlock(text, agent=agent, images=images, previews=previews)
+        block = SteerBlock(text, agent=agent, images=images, previews=previews, from_colon=from_colon)
         self._steered = self._steered or not agent
         self._held.append(block)
         self._write_held()

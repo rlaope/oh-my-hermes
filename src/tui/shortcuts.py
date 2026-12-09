@@ -105,11 +105,13 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                        "empty composer, and two clear a draft as between turns. "
                        "In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space d opens diff, "
                        "Space u opens rewind, Space y copies the last reply to the system clipboard, Space p folds the "
-                       "plan, Space r or Space / searches history, Space m cycles the input mode, and Space t steps "
+                       "plan, Space r or Space / searches history, Space m opens the model picker, Space Tab cycles the input mode, and Space t steps "
                        "reasoning effort. Space Enter submits or steers typed text, or sends the oldest eligible queued "
                        "prompt now on an empty composer; Space c interrupts a running turn, else clears the draft into "
                        "session history. Esc or an unmapped key cancels the leader; Ctrl+C, Ctrl+O, Ctrl+L and Ctrl+Z "
                        "cancel it and do what they always do. "
+                       "In NORMAL, : opens the command line to run any registered / command without losing the draft "
+                       "(Esc or Ctrl+C cancels; commands that would replace the draft or leave the session ask first). "
                        "A picker taking input also cancels pending leader and Vim commands; a session picker waiting "
                        "while you type leaves typing, leader shortcuts and Enter with the composer until ↑, ↓, Esc or "
                        "Ctrl+C or Ctrl+N / Ctrl+P takes the picker; Ctrl+J / Ctrl+K still edit a typed draft. "
@@ -197,12 +199,14 @@ VIM_SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Space leader (NORMAL)", (
         ("Space s, b, d, r / /", "Open sessions, bot board, git diff, or search history"),
         ("Space u, y", "Open /rewind picker, or copy last reply to system clipboard"),
-        ("Space m, t, p", "Cycle input mode (normal/accept all/plan), effort, or fold/expand plan"),
+        ("Space m, Tab", "Open /model picker, or cycle input mode (normal/accept all/plan)"),
+        ("Space t, p", "Step reasoning effort, or fold/expand open plan"),
         ("Space Enter", "Send or steer typed text, or send oldest eligible queued prompt"),
         ("Space c", "Interrupt running turn, or clear draft into history"),
         ("Space Esc", "Cancel Space leader (Ctrl+C/O/L/Z also cancel and run)"),
     )),
     ("Send, focus & cancel", (
+        (": command", "Open NORMAL command line to run any / command without losing the draft (Esc/Ctrl+C cancels)"),
         ("Enter", "Send or steer in any mode; Space is not a leader in VISUAL"),
         ("Esc Esc", "Between turns clears draft or opens /rewind; 2x Esc interrupts"),
         ("Pickers & menus", "Waiting session picker keeps Vim keys until ↑/↓/Ctrl+N/P/Esc"),

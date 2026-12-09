@@ -102,6 +102,9 @@ YOLO_ON_NOTICE = (
     "/yolo or Shift+Tab turns them back on."
 )
 YOLO_OFF_NOTICE = "Approvals back on for this session: Hermes asks before it runs a tool."
+QUEUE_HELD_SETTING_NOTICE = (
+    "Queued prompt(s) held because the setting change was not applied. Send again to continue."
+)
 YOLO_ALREADY_NOTICE = "Approvals are already {state} for this session."
 YOLO_USAGE_NOTICE = "/yolo takes on, off or nothing (it then switches): /yolo {arg} changes nothing."
 YOLO_WAIT_NOTICE = "Hermes has not answered the last approvals switch yet; run /yolo again once it has."
@@ -515,6 +518,12 @@ class ModesMixin:
         if not yolo:
             self.yolo_by_tui = False  # nothing has approvals off now, the TUI's own switch included
 
+    def _pending_setting_block(self) -> str:
+        return ""
+
+    def _drain_unless_busy(self) -> None:
+        return None
+
     def _mode_key(self, event: Key | Paste) -> bool:
         """Shift+Tab cycles the input mode; with a completion menu open it stays the no-op it was.
 
@@ -766,35 +775,57 @@ class ModesMixin:
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             return
         sid = self.sid
+        gen = self._session_generation
+        self._effort_switch_seq += 1
+        seq = self._effort_switch_seq
         self.effort_asked = level
         echo = self.transcript.command
         self._request(
             "config.set",
             {"key": "reasoning", "session_id": sid, "value": level},
-            lambda result: self._on_effort_answer(sid, level, result.get("value"), said=said),
+            lambda result: self._on_effort_answer(sid, level, result.get("value"), said=said, gen=gen, seq=seq),
             lambda error: self._on_effort_answer(
-                sid, level, None, f"{error.get('code')}: {as_text(error.get('message')) or 'refused'}"
+                sid, level, None, f"{error.get('code')}: {as_text(error.get('message')) or 'refused'}",
+                gen=gen, seq=seq,
             ),
-            on_expiry=lambda seconds: self._on_effort_unanswered(sid, level, echo, seconds),
+            on_expiry=lambda seconds: self._on_effort_unanswered(sid, level, echo, seconds, gen=gen, seq=seq),
         )
 
-    def _on_effort_unanswered(self, sid: str, level: str, echo: object, seconds: float) -> None:
+    def _on_effort_unanswered(
+        self, sid: str, level: str, echo: object, seconds: float, *, gen: int | None = None, seq: int | None = None,
+    ) -> None:
         """An effort call Hermes did not answer: the level stops showing as asked for (the line shows the one Hermes
         last confirmed), and the notice is any unanswered call's."""
-        if sid == self.sid and self.effort_asked == level:
+        is_current = (
+            sid == self.sid
+            and (gen is None or gen == self._session_generation)
+            and (seq is None or seq == self._effort_switch_seq)
+        )
+        if is_current:
             self.effort_asked = ""
         self._say_unanswered(echo, "config.set", seconds)
+        if is_current and self.queued:
+            self.queue_held = True
+            self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
 
-    def _on_effort_answer(self, sid: str, level: str, value: object, refusal: str = "", said: bool = False) -> bool:
+    def _on_effort_answer(
+        self, sid: str, level: str, value: object, refusal: str = "", said: bool = False,
+        *, gen: int | None = None, seq: int | None = None,
+    ) -> bool:
         """Hermes answered an effort call: its `value` is the level it set, or `refusal` says why it set none."""
-        if sid != self.sid:
+        if sid != self.sid or (gen is not None and gen != self._session_generation):
             return True  # that session was left meanwhile
-        if self.effort_asked == level:
-            self.effort_asked = ""
+        is_current = seq is None or seq == self._effort_switch_seq
+        if not is_current:
+            return True  # a newer effort request superseded this one
+        self.effort_asked = ""
         if not refusal and value != level:
             refusal = f"it answered {json.dumps(value)}"
         if refusal:
             self.transcript.add_notice(EFFORT_REFUSED_NOTICE.format(level, refusal), NOTICE_WARN)
+            if self.queued:
+                self.queue_held = True
+                self.transcript.add_notice(QUEUE_HELD_SETTING_NOTICE, NOTICE_WARN)
         else:
             self.effort, self.effort_said = level, True
             if said:  # Hermes' session.info for the change comes before its answer, so the route's word is known
@@ -802,6 +833,8 @@ class ModesMixin:
                 self.transcript.add_notice(
                     EFFORT_SENDS_NOTICE.format(level, sent) if sent != level else EFFORT_SET_NOTICE.format(level)
                 )
+            if not self._pending_setting_block():
+                self._drain_unless_busy()
         return True
 
     def _turn_off_yolo_set_here(self, sid: str) -> None:

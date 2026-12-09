@@ -743,6 +743,125 @@ class TerminalPtyTests(unittest.TestCase):
         with Terminal(self.slave, self.slave):
             self.close(self.master)
 
+    def test_vim_leader_model_mode_and_shift_tab_over_pty(self) -> None:
+        from test_tui_modes import make_app, type_text
+
+        with Terminal(self.slave, self.slave) as term:
+            self.master_output()
+            app, client = make_app()
+            app.composer.set_vim(True)
+            type_text(app, "keep draft")
+            decoder = KeyDecoder()
+
+            def send_bytes(payload: bytes) -> None:
+                os.write(self.master, payload)
+                raw = self.read_exactly(term, len(payload))
+                for event in decoder.feed(raw):
+                    app._on_input(event)
+
+            # Plain Shift+Tab in INSERT cycles mode
+            send_bytes(b"\x1b[Z")
+            self.assertTrue(app.plan_mode)
+            self.assertFalse(app.composer.normal)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Enter NORMAL; plain Shift+Tab still cycles mode
+            os.write(self.master, b"\x1b")
+            self.read_exactly(term, 1)
+            for event in decoder.feed(b"\x1b") or decoder.flush():
+                app._on_input(event)
+            self.assertTrue(app.composer.normal)
+            send_bytes(b"\x1b[Z")
+            self.assertFalse(app.plan_mode)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Space Tab in NORMAL cycles mode preserving draft
+            send_bytes(b" \t")
+            self.assertTrue(app.plan_mode)
+            self.assertFalse(app.composer.leader)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Space Shift+Tab in NORMAL does NOT cycle mode
+            send_bytes(b" \x1b[Z")
+            self.assertTrue(app.plan_mode)
+            self.assertFalse(app.composer.leader)
+            self.assertEqual(app.composer.text, "keep draft")
+
+            # Space m in NORMAL opens /model picker preserving draft
+            send_bytes(b" m")
+            self.assertEqual(client.named("model.options"), [{"session_id": app.sid, "include_unconfigured": True}])
+            self.assertIsNotNone(app.model_picker)
+            self.assertFalse(app.composer.leader)
+            self.assertEqual(app.composer.text, "keep draft")
+
+    def test_vim_colon_command_line_over_pty(self) -> None:
+        from test_tui_modes import make_app, type_text
+        from omh.tui.transcript import NoticeBlock
+
+        with Terminal(self.slave, self.slave) as term:
+            self.master_output()
+            app, client = make_app()
+            app.composer.set_vim(True)
+            type_text(app, "keep draft")
+            decoder = KeyDecoder()
+
+            def send_bytes(payload: bytes) -> None:
+                os.write(self.master, payload)
+                raw = self.read_exactly(term, len(payload))
+                for event in decoder.feed(raw):
+                    app._on_input(event)
+                if payload.endswith((b"\x1b", b"\r")):
+                    for event in decoder.flush():
+                        app._on_input(event)
+
+            # Enter NORMAL
+            send_bytes(b"\x1b")
+            self.assertTrue(app.composer.normal)
+
+            # :help\r at 80x24
+            app.size = (80, 24)
+            blocks_before = len(app.transcript.blocks)
+            send_bytes(b":help")
+            send_bytes(b"\r")
+            self.assertIsNone(app.colon)
+            self.assertGreater(len(app.transcript.blocks), blocks_before)
+            self.assertEqual(app.composer.text, "keep draft")
+            self.assertEqual(client.calls, [])
+            app._render()
+
+            # :model\x1b cancels without opening picker or mutating draft
+            send_bytes(b":model\x1b")
+            self.assertIsNone(app.colon)
+            self.assertIsNone(app.model_picker)
+            self.assertEqual(app.composer.text, "keep draft")
+            self.assertEqual(client.calls, [])
+            app._render()
+
+            # ://help\r is rejected locally without touching gateway or draft
+            notices_before = sum(1 for item in app.transcript.blocks if isinstance(item, NoticeBlock))
+            send_bytes(b"://help")
+            send_bytes(b"\r")
+            self.assertIsNone(app.colon)
+            self.assertEqual(app.composer.text, "keep draft")
+            self.assertEqual(client.calls, [])
+            notices = [item.text for item in app.transcript.blocks if isinstance(item, NoticeBlock)]
+            self.assertEqual(len(notices), notices_before + 1)
+            self.assertIn("//help", notices[-1])
+
+            # 120x36 render with active colon over PTY
+            wide_app, _wide_client = make_app(cols=120, rows=36)
+            wide_app.composer.set_vim(True)
+            os.write(self.master, b"\x1b")
+            raw = self.read_exactly(term, 1)
+            for event in decoder.feed(raw) or decoder.flush():
+                wide_app._on_input(event)
+            os.write(self.master, b":help")
+            raw = self.read_exactly(term, 5)
+            for event in decoder.feed(raw):
+                wide_app._on_input(event)
+            self.assertIsNotNone(wide_app.colon)
+            wide_app._render()
+
 
 if __name__ == "__main__":
     unittest.main()
