@@ -1019,5 +1019,44 @@ class StatedContractTests(unittest.TestCase):
         self.assertIn("`omh` runs no forge command; INVARIANT 3 is unchanged.", agents)
 
 
+class HermesV1UnattendedGuardParityTests(_Home):
+    """Every remote write blocked by Hermes v1.0.0's `approval/detection/remote_vcs.py` is also
+    refused unconditionally by OMH's `pr_delivery_gate` in unattended runs, whether or not the
+    profile's PR delivery grant is on."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        session_attendance.note_session_platform(SESSION, "cron")
+
+    def test_hermes_v1_remote_vcs_blocks_are_always_refused_in_unattended_runs(self):
+        forbidden_commands = (
+            "gh pr merge 42 --squash",
+            "gh release create v1.0.0 --generate-notes",
+            "gh release delete v1.0.0 --yes",
+            "gh release edit v1.0.0 --draft=false",
+            "gh api -X POST repos/o/r/issues -f title=hi",
+            "gh api -X PUT repos/o/r/pulls/1/merge",
+            "gh api --method PATCH repos/o/r/pulls/1 -f state=closed",
+            "gh api -X DELETE repos/o/r/git/refs/heads/bot/x",
+            "gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+            "gh api repos/o/r/issues --field title=hi",
+            "git push origin main",
+            "git push origin HEAD:refs/heads/main",
+            "git push origin HEAD:master",
+            "git push --all origin",
+            "git push --mirror origin",
+            "git push --branches origin",
+        )
+        for grant_state in ("off", "on"):
+            if grant_state == "on":
+                self.grant_on()
+            for cmd in forbidden_commands:
+                with self.subTest(grant=grant_state, cmd=cmd):
+                    verdict = self.terminal(cmd)
+                    self.assertIsNotNone(verdict, f"expected block for {cmd!r} with grant={grant_state}")
+                    self.assertEqual(verdict.get("action"), "block")
+                    self.assertIn("[OMH PR delivery]", verdict.get("message", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
