@@ -38,6 +38,7 @@ Only words are read, on a message already capped in length. Stdlib only.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _MAX_WORDS = 20
 _MAX_HANGUL_CHARS = 40
@@ -50,7 +51,7 @@ _KANA_RE = re.compile(r"[\u3040-\u30ff]")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _LATIN_WORD_RE = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*", re.UNICODE)
-_SENTENCE_BREAK_RE = re.compile(r"[.!?\u3002\uff01\uff1f]\s+\S")
+_SENTENCE_BREAK_RE = re.compile(r"[.!?]\s+\S|[\u3002\uff01\uff1f]\s*\S")
 # A URL, a file path (a slash between word characters, a dotted file name with
 # a known extension, a home or relative prefix, a Windows drive), a code fence
 # or backtick, or an issue / PR number.
@@ -141,71 +142,110 @@ _HANGUL_CONCRETE_RE = re.compile(
 )
 
 _JAPANESE_QUESTION_CUES = (
-    "とは", "って何", "ってなに", "なんですか", "何ですか", "違い", "説明して", "教えて",
-    "意味", "どう違う", "どういう意味", "わかりやすく",
+    "とは", "って何", "ってなに", "なんですか", "何ですか", "違い", "どう違う", "どういう意味", "意味",
 )
 _JAPANESE_WORK_CUES = (
     "ファイル", "コード", "リポジトリ", "レポ", "ログ", "エラー", "プロジェクト", "添付",
-    "サーバー", "ビルド", "デプロイ", "論文", "修正", "直して", "作って", "レビュー",
-    "マージ", "テスト", "実装", "更新", "削除", "確認して", "調べて", "分析して", "計画",
+    "サーバー", "ビルド", "デプロイ", "論文", "修正", "直して", "作って", "書いて", "作成",
+    "レビュー", "マージ", "テスト", "実装", "更新", "削除", "確認して", "調べて", "分析",
+    "計画", "要約", "返信", "クレーム", "契約", "リスク", "障害", "タイムアウト", "原因",
+    "報告", "ドキュメント", "資料", "仕様", "本番", "顧客", "提案", "比較",
     "この", "その", "あの", "私の", "うちの", "現在", "今",
 )
 
 _CHINESE_QUESTION_CUES = (
-    "是什么", "什么是", "什么意思", "区别", "差异", "解释", "介绍一下", "怎么理解", "有什么用",
-    "为什么", "如何理解", "通俗",
+    "是什么", "什么是", "什么意思", "区别", "差异", "怎么理解", "如何理解", "有什么用",
 )
 _CHINESE_WORK_CUES = (
-    "文件", "代码", "仓库", "日志", "报错", "错误", "项目", "附件", "服务器", "构建",
-    "部署", "论文", "修复", "修改", "重构", "审查", "合并", "测试", "实现", "更新",
-    "删除", "检查", "排查", "分析", "计划", "这个", "那个", "我的", "我们的", "当前", "现在",
+    "文件", "档案", "檔案", "代码", "程式碼", "仓库", "日志", "报错", "错误", "錯誤", "项目",
+    "附件", "服务器", "构建", "部署", "论文", "修复", "修復", "修改", "重构", "审查", "合并",
+    "测试", "实现", "更新", "删除", "检查", "排查", "分析", "计划", "故障", "线上", "复盘",
+    "报告", "報告", "总结", "總結", "合同", "合約", "风险", "風險", "接口", "超时", "帮我",
+    "写", "生成", "解决", "原因", "文档", "資料", "并", "並", "顺便", "順便",
+    "这个", "那个", "我的", "我们的", "当前", "现在",
 )
 
 # European Latin-script concept questions (Spanish, French, German, Portuguese, Italian).
-_LATIN_MULTI_OPENERS = (
-    "qué es", "que es", "cuál es", "cual es", "explica", "explícame", "diferencia entre",
-    "qu'est-ce", "explique", "différence entre", "quelle est", "c'est quoi",
-    "was ist", "erkläre", "erklär", "unterschied zwischen", "wie funktioniert",
-    "o que é", "qual é", "diferença entre", "explique",
-    "cos'è", "che cos'è", "spiega", "differenza tra",
+# Anchored at the start of the sentence with a word boundary so English fallthrough cannot match
+# prefixes (e.g. "Explicating...") or mid-sentence quotes ("translate was ist passiert").
+_LATIN_MULTI_OPENER_RE = re.compile(
+    r"^(?:qué es|que es|cuál es|cual es|explica|explícame|diferencia entre"
+    r"|qu'est-ce|explique|différence entre|quelle est|c'est quoi"
+    r"|was ist|erkläre|erklär|unterschied zwischen|wie funktioniert"
+    r"|o que é|qual é|diferença entre"
+    r"|cos'è|che cos'è|spiega|differenza tra)\b",
+    re.IGNORECASE,
 )
 _LATIN_MULTI_WORK_WORDS = frozenset(
     {
         # Spanish
-        "mi", "mis", "nuestro", "nuestra", "este", "esta", "archivo", "código", "codigo",
-        "repositorio", "error", "arregla", "corrige", "revisa", "implementa", "despliega",
-        "adjunto", "documento", "artículo", "articulo", "servidor", "proyecto",
+        "yo", "mi", "mis", "nos", "nosotros", "nuestro", "nuestra", "este", "esta", "estos", "estas",
+        "ese", "esa", "archivo", "código", "codigo", "repositorio", "error", "fallo", "fallido",
+        "incidente", "despliegue", "migración", "migracion", "estado", "actual", "producción", "produccion",
+        "arregla", "arreglar", "corrige", "corregir", "redacta", "redactar", "revisa", "revisar",
+        "implementa", "implementar", "despliega", "desplegar", "analiza", "analizar", "resume", "resumir",
+        "adjunto", "documento", "contrato", "artículo", "articulo", "servidor", "proyecto", "postmortem",
         # French
-        "mon", "ma", "mes", "notre", "ce", "cette", "fichier", "dépôt", "depot", "erreur",
-        "corrige", "répare", "repare", "implémente", "implemente", "déploie", "deploie",
-        "pièce", "serveur", "projet",
+        "je", "mon", "ma", "mes", "nous", "notre", "nos", "ce", "cet", "cette", "ces",
+        "fichier", "dépôt", "depot", "erreur", "panne", "incident", "déploiement", "deploiement",
+        "statut", "actuel", "production", "corrige", "corriger", "répare", "repare", "réparer",
+        "rédige", "redige", "rédiger", "implémente", "implemente", "déploie", "deploie", "déployer",
+        "analyse", "analyser", "résume", "résumer", "pièce", "contrat", "serveur", "projet", "post-mortem",
         # German
-        "mein", "meine", "unser", "unsere", "diese", "dieser", "dieses", "datei", "fehler",
-        "behebe", "fixe", "prüfe", "pruefe", "implementiere", "baue", "stelle", "projekt",
-        "anhang", "papier",
+        "ich", "mein", "meine", "meiner", "meinem", "meinen", "wir", "uns", "unser", "unsere",
+        "diese", "dieser", "dieses", "diesen", "diesem", "datei", "fehler", "vorfall", "ausfall",
+        "anwendung", "aktuell", "bereitstellung", "behebe", "beheben", "fixe", "prüfe", "pruefe", "prüfen",
+        "schreibe", "schreiben", "implementiere", "implementieren", "baue", "bauen", "analysiere",
+        "zusammenfassen", "projekt", "vertrag", "anhang", "papier",
         # Portuguese / Italian
-        "meu", "minha", "nosso", "nossa", "arquivo", "erro", "corrija", "corrigir", "revisar",
-        "mio", "mia", "nostro", "questo", "questa", "correggi", "controlla", "progetto",
+        "eu", "meu", "minha", "nós", "nosso", "nossa", "esse", "essa", "arquivo", "corrija", "corrigir",
+        "escreva", "escrever", "revisar", "io", "mio", "mia", "noi", "nostro", "questo", "questa",
+        "correggi", "correggere", "scrivi", "scrivere", "controlla", "progetto",
     }
 )
 
-# Explicit in-session recall cues for follow-up questions across languages (gated on `not is_first_turn`).
+# Explicit in-session recall-question shapes across languages (gated on `not is_first_turn`).
+# Deliberately never matches bare temporal words ("before", "earlier", "again", "antes", "prima",
+# "nochmal", "もう一度", "아까", "방금") that appear in ordinary work requests.
 _FOLLOWUP_RECALL_RE = re.compile(
-    r"\b(?:earlier|before|again|remind me|what did you (?:say|mean|mention)|"
-    r"you (?:just )?(?:said|mentioned|explained)|from (?:above|before|earlier)|"
-    r"repeat that|say that again|what was that)\b"
-    r"|아까|방금|위에서|앞서|다시\s*(?:말해|설명|알려)|뭐였지|뭐라고\s*했"
-    r"|さっき|先ほど|もう一度|さきほど|前の説明"
-    r"|刚才|之前说|之前提|再说一遍|再解释一下|上面说"
-    r"|\b(?:antes|más arriba|recuérdame|plus tôt|rappelle-moi|vorhin|nochmal|noch einmal|antes disso|prima)\b",
+    r"\b(?:what did you (?:just )?(?:say|mean|mention|explain)"
+    r"|(?:can|could) you remind me what"
+    r"|remind me what (?:you|we) (?:said|mentioned|decided|discussed|agreed)"
+    r"|what was (?:that|the \S+) (?:you (?:said|mentioned)|again)"
+    r"|repeat (?:that|what you (?:just )?(?:said|explained))"
+    r"|say that again)\b"
+    r"|(?:아까|방금|위에서|앞서)\s*(?:말한|설명한|알려준|얘기한|언급한|답한|했던)"
+    r"|(?:아까|방금|위에서)\s*(?:그거|그게|그\s*\S+)\s*(?:뭐였|왜|다시)"
+    r"|(?:뭐였지|뭐라고\s*했)"
+    r"|(?:さっき|先ほど|さきほど|前に|上で)(?:言った|説明した|話した|答えた|述べた)"
+    r"|(?:刚才|刚刚|之前|上面)(?:说|讲|提|解释|回答)(?:的|过|了)"
+    r"|\b(?:qué|que) dijiste (?:antes|más arriba)\b"
+    r"|\brecuérdame (?:qué|que) dijiste\b"
+    r"|\bqu'as-tu dit (?:plus tôt|avant)\b"
+    r"|\brappelle-moi ce que tu as dit\b"
+    r"|\bwas hast du (?:vorhin|eben|gerade)(?:\s+\S+){0,3} (?:gesagt|erklärt)\b"
+    r"|\bo que você disse antes\b"
+    r"|\bcosa hai detto prima\b",
     re.IGNORECASE,
 )
 _FOLLOWUP_WORK_ACTION_RE = re.compile(
-    r"\b(?:fix|patch|edit|write|rewrite|build|run|execute|deploy|merge|commit|push|review|audit|"
-    r"debug|refactor|migrate|update|delete|remove|create|implement|verify|check|inspect|search|grep|read|open|test)\b"
-    r"|고쳐|고치|수정|편집|구현|실행|점검|확인해|머지|커밋|푸시|배포|테스트|리뷰|검토|분석해|찾아봐|읽어봐|열어봐|삭제"
-    r"|修正|直して|編集|実装|実行|確認して|マージ|デプロイ|テスト|レビュー|調べて|読んで|削除"
-    r"|修复|修改|编辑|实现|运行|执行|检查|合并|部署|测试|审查|排查|查找|读取|删除",
+    r"\b(?:fix(?:ed|es|ing)?|patch(?:ed|es|ing)?|edit(?:ed|ing|s)?|writ(?:e|es|ing)|rewrit(?:e|es|ing)"
+    r"|build(?:ing|s)?|run(?:ning|s)?|execut(?:e|ed|es|ing)|deploy(?:ed|ing|s)?|merg(?:e|ed|es|ing)"
+    r"|commit(?:ted|ting|s)?|push(?:ed|es|ing)?|review(?:ed|ing|s)?|audit(?:ed|ing|s)?"
+    r"|debug(?:ged|ging|s)?|refactor(?:ed|ing|s)?|migrat(?:e|ed|es|ing|ion)|updat(?:e|ed|es|ing)"
+    r"|delet(?:e|ed|es|ing)|remov(?:e|ed|es|ing)|creat(?:e|ed|es|ing)|implement(?:ed|ing|s)?"
+    r"|verif(?:y|ied|ies|ying)|check(?:ed|ing|s)?|inspect(?:ed|ing|s)?|search(?:ed|es|ing)?"
+    r"|grep(?:ped|ping|s)?|read(?:ing|s)?|open(?:ed|ing|s)?|test(?:ed|ing|s)?"
+    r"|draft(?:ed|ing|s)?|summariz(?:e|ed|es|ing)|summaris(?:e|ed|es|ing)|compar(?:e|ed|es|ing)"
+    r"|plan(?:ned|ning|s)?|prepar(?:e|ed|es|ing)|triag(?:e|ed|es|ing)|propos(?:e|ed|es|ing)"
+    r"|recommend(?:ed|ing|s)?|repl(?:y|ied|ies|ying)|generat(?:e|ed|es|ing)|produc(?:e|ed|es|ing)"
+    r"|mak(?:e|es|ing)|analy[sz](?:e|ed|es|ing)|flag(?:ged|ging|s)?|send(?:ing|s)?"
+    r"|retr(?:y|ied|ies|ying)|translat(?:e|ed|es|ing)|design(?:ed|ing|s)?|add(?:ed|ing|s)?"
+    r"|remember(?:ed|ing|s)?|anonymiz(?:e|ed|es|ing)|upload(?:ed|ing|s)?|continu(?:e|ed|es|ing))\b"
+    r"|고쳐|고치|수정|편집|구현|실행|점검|확인해|머지|커밋|푸시|배포|테스트|리뷰|검토|분석|찾아봐|읽어봐|열어봐|삭제"
+    r"|요약|작성|답장|해결|정리|만들어|짜줘|써줘|계획"
+    r"|修正|直して|編集|実装|実行|確認して|マージ|デプロイ|テスト|レビュー|調べて|読んで|削除|作って|書いて|要約|ビルド|分析"
+    r"|修复|修復|修改|编辑|实现|运行|执行|检查|合并|部署|测试|审查|排查|查找|读取|删除|写|总结|總結|生成|解决|重构",
     re.IGNORECASE,
 )
 
@@ -258,7 +298,7 @@ def plain_question(message: str) -> bool:
     """True for a one-sentence knowledge question with no work object."""
     if not message or "\n" in message or "\r" in message:
         return False
-    text = message.strip()
+    text = unicodedata.normalize("NFC", message).strip()
     if not text or len(text) > 200:
         return False
     if _WORK_SHAPE_RE.search(text) or _SENTENCE_BREAK_RE.search(text):
@@ -284,18 +324,26 @@ def session_followup_question(message: str) -> bool:
     """True for a short, work-free follow-up asking about what was already discussed earlier in this session.
 
     Callers gate this on ``not is_first_turn`` so turn-1 prompts are never treated as in-session recall.
-    Fails closed on URLs, file paths, code fences, multi-sentence prompts, or any edit/check/action verb.
+    Fails closed on URLs, file paths, code fences, multi-sentence prompts, agent vocabulary, or any
+    work/edit/check/action verb or multilingual work cue.
     """
     if not message or "\n" in message or "\r" in message:
         return False
-    text = message.strip()
+    text = unicodedata.normalize("NFC", message).strip()
     if not text or len(text) > _MAX_FOLLOWUP_CHARS:
         return False
     if _WORK_SHAPE_RE.search(text) or _SENTENCE_BREAK_RE.search(text):
         return False
     if text.startswith("/"):
         return False
+    lowered = text.lower().replace("\u2019", "'")
+    words = set(_WORD_RE.findall(lowered))
+    if words & _AGENT_VOCABULARY:
+        return False
     if _FOLLOWUP_WORK_ACTION_RE.search(text):
+        return False
+    latin_words = set(_LATIN_WORD_RE.findall(lowered))
+    if latin_words & (_LATIN_MULTI_WORK_WORDS - {"ce", "este", "esta", "ese", "esa", "diese", "dieser", "dieses", "questo", "questa", "esse", "essa"}):
         return False
     return bool(_FOLLOWUP_RECALL_RE.search(text))
 
@@ -333,7 +381,7 @@ def definition_question(message: str) -> bool:
     """
     if not plain_question(message):
         return False
-    text = message.strip().lower().replace("\u2019", "'")
+    text = unicodedata.normalize("NFC", message).strip().lower().replace("\u2019", "'")
     words = _WORD_RE.findall(text)
     if set(words) & (_NON_DEFINITION_WORDS | _DEICTICS | _WORK_OWNERS):
         return False
@@ -363,6 +411,9 @@ def _plain_japanese(text: str) -> bool:
         return False
     if any(cue in text for cue in _JAPANESE_WORK_CUES):
         return False
+    ascii_words = set(_WORD_RE.findall(text.lower()))
+    if ascii_words & (_WORK_VERBS | _WORK_NOUNS | _NON_DEFINITION_WORDS):
+        return False
     return any(cue in text for cue in _JAPANESE_QUESTION_CUES)
 
 
@@ -371,18 +422,23 @@ def _plain_chinese(text: str) -> bool:
         return False
     if any(cue in text for cue in _CHINESE_WORK_CUES):
         return False
+    ascii_words = set(_WORD_RE.findall(text.lower()))
+    if ascii_words & (_WORK_VERBS | _WORK_NOUNS | _NON_DEFINITION_WORDS):
+        return False
     return any(cue in text for cue in _CHINESE_QUESTION_CUES)
 
 
 def _plain_latin_multilingual(lowered: str) -> bool:
     stripped = lowered.lstrip("¿¡ ").strip()
+    if not _LATIN_MULTI_OPENER_RE.match(stripped):
+        return False
     words = _LATIN_WORD_RE.findall(stripped)
     if not words or len(words) > _MAX_WORDS:
         return False
     word_set = set(words)
-    if word_set & (_WORK_OWNERS | _WORK_VERBS | _WORK_NOUNS | _LATIN_MULTI_WORK_WORDS | _NON_DEFINITION_WORDS):
+    if word_set & (_WORK_OWNERS | _DEICTICS | _WORK_VERBS | _WORK_NOUNS | _LATIN_MULTI_WORK_WORDS | _NON_DEFINITION_WORDS):
         return False
-    return any(stripped.startswith(opener) or f" {opener} " in f" {stripped} " for opener in _LATIN_MULTI_OPENERS)
+    return True
 
 
 def _plain_english(lowered: str, all_words: list[str]) -> bool:

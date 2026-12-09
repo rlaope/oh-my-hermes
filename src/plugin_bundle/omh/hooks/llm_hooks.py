@@ -1008,6 +1008,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 route_hint_payload, installed_skills, delegated=delegated, disabled=disabled_skills
             )
             route_hint_context = awareness_route_hint_context_from_payload(rendered_route_hint)
+            if not route_hint_context:
+                message_matches_awareness = False
         if capability_verdict:
             # The best match is off; a next hint would hand the work to
             # another workflow after all.

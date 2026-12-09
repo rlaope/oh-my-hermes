@@ -79,11 +79,7 @@ from .awareness import awareness_primer_context, awareness_primer_markdown
 # that took a steer only changed its next command, silently, and the person
 # could not tell it was read. The compact rail measured 1667 and the markdown
 # 4160 (re-derived from the producers, standing headroom kept as above).
-# 1677 -> 1700 (2026-12-09): the primer's scope line names simple questions and
-# settled follow-ups beside small talk (and avoids re-reading) within the tight
-# <4,000-char child section budget. Measured 1690 (re-derived from the producer,
-# standing +10 headroom kept as above). Paid once per session in `omh.awareness`.
-AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT = 1700
+AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT = 1677
 AWARENESS_PRIMER_MARKDOWN_CHAR_LIMIT = 4170
 AWARENESS_WORKFLOW_CONTEXT_CHAR_LIMIT = 1500
 ROLE_CONTEXT_CHAR_LIMIT = 2600
@@ -174,11 +170,10 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # 140 characters ending in ?, the recommended choice first): 407 -> 460
 # (+53), on the same console first turn. Its re-ask variant grows 255 -> 287
 # (+32), still under `all_surfaces`. Re-derived from the producer.
-# 6030 -> 6050 (2026-12-09): `skill_candidate_line` narrows the trigger from
-# "load it before you answer" to carrying out work and explicitly tells models
-# to skip skills for simple questions or settled in-session follow-ups (+20).
+# 6030 -> 6001 (2026-12-09): `skill_candidate_line` tightened wording (-29) to
+# scope loading to work the user asked to do and skip simple/settled follow-ups.
 # Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6050
+PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6001
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -218,10 +213,9 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6050
 # limit above does not move. Re-derived from the producer.
 # 7646 -> 7699 (2026-11-30): the same ask-shape rule in the console choices
 # line (+53). Re-derived from the producer.
-# 7699 -> 7742 (2026-12-09): the primer's tightened scope clause (+23) and
-# `skill_candidate_line`'s narrowed wording (+20) on `all_surfaces_without_section`.
-# Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7742
+# 7699 -> 7674 (2026-12-09): tightened `skill_candidate_line` (-29) plus primer
+# scope clause (+4) on `all_surfaces_without_section`. Re-derived from producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7674
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,

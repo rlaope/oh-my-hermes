@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tempfile import TemporaryDirectory
+import unicodedata
 import unittest
 
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
@@ -126,6 +127,23 @@ WORK = (
     "Explica este error en mi archivo y corrige el código",
     "Explique l'erreur dans mon fichier et corrige le code",
     "Erkläre diesen Fehler in meiner Datei und behebe ihn",
+    # Reviewer regression counterexamples (English fallthrough, CJK multi-sentence, ES/FR/DE/JP/ZH work)
+    "Explicating the outage root cause for leadership",
+    "Please translate was ist passiert into English",
+    "Explica el incidente y redacta un postmortem",
+    "Explica cómo arreglar el despliegue fallido",
+    "¿Cuál es el estado actual de la migración?",
+    "Explique l'incident et rédige un post-mortem",
+    "Explique comment corriger la panne en production",
+    "Erkläre den Vorfall und schreibe ein Postmortem",
+    "Erkläre diesen Ausfall in meiner Anwendung",
+    "什么是闭包？顺便帮我总结一下合同风险",
+    "顧客クレームを要約して返信案を教えて",
+    "PDFを要約してわかりやすく教えて",
+    "契約書のリスクを教えて",
+    "为什么接口超时了？",
+    "解释一下线上故障并写一份复盘报告",
+    "帮我总结一下合同风险并解释",
 )
 
 FOLLOWUP_PLAIN = (
@@ -149,6 +167,20 @@ FOLLOWUP_WORK = (
     "把刚才提到的那个代码修复一下",
     "/ulw-plan repeat what we did earlier",
     "What did you say earlier?\nAnd also update README.md",
+    # Reviewer turn-2 work regression counterexamples
+    "Prepare a competitive pricing analysis before tomorrow's board meeting",
+    "Translate the landing page copy before release",
+    "Before we release, triage the customer feedback",
+    "Compare our pricing with Figma before the board meeting",
+    "Draft a postmortem for the outage we discussed earlier",
+    "Summarize the legal contract we talked about earlier and flag risks",
+    "Continue debugging the crash from earlier",
+    "Draft a reply based on what you said earlier",
+    "Send that email again to the client",
+    "아까 말한 계약서 요약해서 답장 써줘",
+    "Anonymize the dataset before we upload it to the provider",
+    "Use ulw-work on what we agreed before",
+    "Remember what I said earlier about our staging DB",
 )
 
 
@@ -185,7 +217,7 @@ class PlainQuestionTest(unittest.TestCase):
     def test_pre_llm_call_suppresses_shortlist_for_followup_only_after_first_turn(self) -> None:
         reset_candidate_line_state()
         self.addCleanup(reset_candidate_line_state)
-        message = "Remind me what you mentioned earlier about our database migration"
+        message = "Can you remind me what you mentioned about database schema versioning?"
         with TemporaryDirectory() as tmp:
             common = {
                 "omh_home": f"{tmp}/omh",
@@ -196,6 +228,32 @@ class PlainQuestionTest(unittest.TestCase):
             turn2 = llm_hooks.pre_llm_call(user_message=message, session_id="s-f2", is_first_turn=False, **common) or {}
             self.assertIn("Skills that may fit this request:", str(turn1.get("context", "")))
             self.assertNotIn("Skills that may fit this request:", str(turn2.get("context", "")))
+
+    def test_nfd_unicode_matches_nfc_for_plain_and_work_guard(self) -> None:
+        for plain_msg in ("¿Qué es un JWT?", "O que é uma closure em JavaScript?"):
+            self.assertTrue(plain_question(unicodedata.normalize("NFD", plain_msg)))
+        for work_msg in ("Explica el código", "Explique le dépôt", "Explique et répare"):
+            self.assertFalse(plain_question(unicodedata.normalize("NFD", work_msg)))
+
+    def test_turn2_followup_does_not_leak_fallback_primer_or_phrase_hint(self) -> None:
+        reset_candidate_line_state()
+        self.addCleanup(reset_candidate_line_state)
+        with TemporaryDirectory() as tmp:
+            common = {
+                "omh_home": f"{tmp}/omh",
+                "hermes_home": f"{tmp}/hermes",
+                "tool_names": ["skill_view", "read_file"],
+                "is_first_turn": False,
+            }
+            for msg in (
+                "What did you say earlier about the threat model?",
+                "What did you say earlier about arxiv?",
+            ):
+                res = llm_hooks.pre_llm_call(user_message=msg, session_id="s-leak", **common) or {}
+                ctx = str(res.get("context", ""))
+                self.assertNotIn("[OMH Awareness]", ctx)
+                self.assertNotIn("[OMH Route Hint]", ctx)
+                self.assertNotIn("Skills that may fit this request:", ctx)
 
 
 if __name__ == "__main__":

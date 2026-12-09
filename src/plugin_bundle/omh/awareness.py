@@ -5761,11 +5761,10 @@ def awareness_route_hint(
     context_removed = context_removed or host_context_removed(message)
     # The predicate reads the raw message: person_request_text strips the
     # newline and the executable projection masks the URL or fence that mark work.
-    plain = bool(request) and (
-        plain_question(message) or (allow_session_followup and session_followup_question(message))
-    )
+    plain = bool(request) and plain_question(message)
+    followup = bool(request) and allow_session_followup and session_followup_question(message)
     return _copy_awareness_route_hint_payload(
-        _awareness_route_hint_cached(request, max(max_hints, 0), context_removed, plain, profile_owner)
+        _awareness_route_hint_cached(request, max(max_hints, 0), context_removed, plain, profile_owner, followup)
     )
 
 
@@ -5855,7 +5854,7 @@ def _route_hint_with_action_labels(hint: dict[str, object]) -> dict[str, object]
 @lru_cache(maxsize=512)
 def _awareness_route_hint_cached(
     message: str, max_hints: int, context_removed: bool = False, plain_knowledge_question: bool = False,
-    profile_owner: str = "",
+    profile_owner: str = "", session_followup: bool = False,
 ) -> dict[str, object]:
     degraded: list[tuple[str, str]] = []
     matching_message = executable_routing_text(message)
@@ -5989,9 +5988,10 @@ def _awareness_route_hint_cached(
                 phrase_matches = ["guard:long_document_page_count"]
             if not phrase_matches and not token_matches:
                 continue
-            if plain_knowledge_question and (not phrase_matches or definition_question(message)):
-                # A definition names a concept, not a task, even when it quotes a whole cue phrase.
-                # Other plain shapes retain phrase hints for live lookups and status requests.
+            if session_followup or (plain_knowledge_question and (not phrase_matches or definition_question(message))):
+                # A definition or settled in-session recall follow-up names a concept or earlier reply,
+                # not a new task, even when it quotes a cue phrase. Other plain shapes retain phrase hints
+                # for live lookups and status requests.
                 continue
             workflow = str(rule["workflow"])
             next_action = str(rule["next_action"])
@@ -7312,7 +7312,7 @@ def awareness_primer_context() -> str:
             # 10 of the 14 held-out Korean requests main lost after the line
             # landed (deepseek-v4.1-flash-ultrafast, owner's measurement).
             (
-                "OMH skills are for work the user asks for, in any language: code, data, docs, research, "
+                "OMH skills are for work in any language: code, data, docs, research, "
                 "projects, team or business tasks; load what fits. Small talk, simple questions, and "
                 "settled follow-ups need no skill or re-reading."
             ),

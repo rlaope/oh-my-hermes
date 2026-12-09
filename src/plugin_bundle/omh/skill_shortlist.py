@@ -606,9 +606,9 @@ def skill_candidate_line(candidates: tuple[tuple[str, str], ...]) -> str:
     # external dirs too; the bare name is the form that cannot be wrong.
     return (
         f"Skills that may fit this request: {options}. "
-        "If the user is asking to carry out that work, load the matching one with skill_view using "
-        f'the exact name here, for example skill_view(name="{candidates[0][0]}"), '
-        "with no category prefix; skip skills for simple questions or follow-ups already settled in this session."
+        "If one matches work the user asked to do, load it with skill_view using "
+        f'the exact name here, e.g. skill_view(name="{candidates[0][0]}"), '
+        "with no category prefix; skip skills for simple questions or settled follow-ups."
     )
 
 
