@@ -8,7 +8,7 @@
     ],
     "login": "gemini",
     "install": "npm install -g @google/gemini-cli",
-    "mark": "geminicli.svg",
+    "mark": "geminicli-color.svg",
     "continues": true
   },
   {
@@ -20,7 +20,7 @@
     ],
     "login": "qwen",
     "install": "npm install -g @qwen-code/qwen-code@latest",
-    "mark": "qwen.svg",
+    "mark": "qwen-color.svg",
     "continues": true
   },
   {
@@ -32,7 +32,7 @@
     ],
     "login": "kimi login",
     "install": "npm install -g @moonshot-ai/kimi-code",
-    "mark": "kimi-color.svg",
+    "mark": "kimi-code.png",
     "continues": true
   },
   {
@@ -68,7 +68,7 @@
     ],
     "login": "agy acp --login",
     "install": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-    "mark": "antigravity.svg",
+    "mark": "antigravity-color.svg",
     "continues": true
   }
 ]

@@ -59,12 +59,12 @@ const fn generic(
 /// (Antigravity's from antigravity.google/docs/cli: a native binary with no npm package, so its line is the official
 /// installer, which puts `agy` in `~/.local/bin`, `%LOCALAPPDATA%\agy\bin` on Windows).
 pub const ACP_LIST: [AcpEntry; 6] = [
-    generic("gemini", "Gemini CLI", &["--acp"], "gemini", "npm install -g @google/gemini-cli", "geminicli.svg", true),
-    generic("qwen", "Qwen Code", &["--acp"], "qwen", "npm install -g @qwen-code/qwen-code@latest", "qwen.svg", true),
-    generic("kimi", "Kimi Code", &["acp"], "kimi login", "npm install -g @moonshot-ai/kimi-code", "kimi-color.svg", true),
+    generic("gemini", "Gemini CLI", &["--acp"], "gemini", "npm install -g @google/gemini-cli", "geminicli-color.svg", true),
+    generic("qwen", "Qwen Code", &["--acp"], "qwen", "npm install -g @qwen-code/qwen-code@latest", "qwen-color.svg", true),
+    generic("kimi", "Kimi Code", &["acp"], "kimi login", "npm install -g @moonshot-ai/kimi-code", "kimi-code.png", true),
     generic("copilot", "Copilot CLI", &["--acp"], "copilot login", "npm install -g @github/copilot", "githubcopilot.svg", true),
     generic("cline", "Cline", &["--acp"], "cline auth", "npm install -g cline", "cline.svg", true),
-    generic("agy", "Antigravity", &["acp"], "agy acp --login", "curl -fsSL https://antigravity.google/cli/install.sh | bash", "antigravity.svg", true),
+    generic("agy", "Antigravity", &["acp"], "agy acp --login", "curl -fsSL https://antigravity.google/cli/install.sh | bash", "antigravity-color.svg", true),
 ];
 
 /// The row of generic ACP agent `id`, or `None` for anything else (a built-in, a removed agent, any other text).

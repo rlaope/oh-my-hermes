@@ -333,33 +333,3 @@ button.ui-pill:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* agent marks: the initials badge of an unknown agent, and the tile a mark sits on where an agent is chosen. Both a
-   faint wash of the text colour, so one rule reads on dark, light and every floating fill. */
-.mk-letter,
-.mk-tile {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  box-sizing: border-box;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
-}
-.mk-letter {
-  color: var(--muted);
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  font-family: var(--font);
-  user-select: none;
-}
-.mk-tile {
-  border-radius: 6px;
-}
-.mk-tile > * {
-  display: block;
-}
-.mk-tile .mk-letter {
-  background: none;
-  box-shadow: none;
-}
