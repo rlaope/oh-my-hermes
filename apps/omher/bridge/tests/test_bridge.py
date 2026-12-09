@@ -1933,8 +1933,12 @@ class ReadOnlyRule(BridgeCase):
         # appear as provider ids only: neither client library is ever imported or called.
         self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
         self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
-        # the two HTTP uses are rule 54's `voice_request` and rule 85's `discord_emoji_request` (tests/test_omher_boundary.py pins both)
-        self.assertEqual(re.findall(r"^\s*import http\.client$", src, re.M), ["    import http.client", "    import http.client"])
+        # the three HTTP uses are rule 54's `voice_request`, rule 85's `discord_emoji_request`, and rule 88's `cloud_request`
+        # (tests/test_omher_boundary.py pins all three)
+        self.assertEqual(
+            re.findall(r"^\s*import http\.client$", src, re.M),
+            ["    import http.client", "    import http.client", "    import http.client"],
+        )
 
     def test_the_only_programs_it_runs_are_read_only_git_one_gh_read_and_hermes_restart(self):
         """BOUNDARY rules 10, 21 and 29: `git` reads in _git, `gh pr view` in gh_pr_view (RunsPr pins its argv), and

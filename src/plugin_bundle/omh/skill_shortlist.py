@@ -43,7 +43,7 @@ import unicodedata
 
 from .hermes_session_commands import NATIVE_LOOP_CADENCE_HINT_KEY
 from .pi_family_names import SCORING_ONLY_LEXICAL_TERMS
-from .plain_question_cues import plain_question
+from .plain_question_cues import plain_question, session_followup_question
 from .reference_regions import executable_routing_text
 
 SIDECAR_PATH = Path(__file__).resolve().parent / "tools" / "skill_shortlist.json"
@@ -529,6 +529,7 @@ def skill_candidates_for_turn(
     *,
     route_hint_payload: dict[str, object] | None = None,
     installed: frozenset[str] | None = None,
+    allow_session_followup: bool = False,
 ) -> tuple[tuple[str, str], ...]:
     """The candidates this turn's line names, or none.
 
@@ -549,7 +550,7 @@ def skill_candidates_for_turn(
         isinstance(hint, dict) and hint.get("id") == _DIRECT_INVOCATION_HINT_ID for hint in hints
     ):
         return ()
-    if plain_question(message):
+    if plain_question(message) or (allow_session_followup and session_followup_question(message)):
         return ()
     text = executable_routing_text(message)
     candidates = () if _conversational(text) else skill_candidates(text, installed=installed)
@@ -605,9 +606,9 @@ def skill_candidate_line(candidates: tuple[tuple[str, str], ...]) -> str:
     # external dirs too; the bare name is the form that cannot be wrong.
     return (
         f"Skills that may fit this request: {options}. "
-        "If one matches what the user described, load it before you answer with skill_view and "
-        f'the name exactly as written here, for example skill_view(name="{candidates[0][0]}"), '
-        "with no category prefix; none of them may fit, and then no skill is needed."
+        "If one matches work the user asked to do, load it with skill_view using "
+        f'the exact name here, e.g. skill_view(name="{candidates[0][0]}"), '
+        "with no category prefix; skip skills for simple questions or settled follow-ups."
     )
 
 

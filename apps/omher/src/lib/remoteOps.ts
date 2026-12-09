@@ -61,6 +61,9 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "subagents.tail": ok("bot, session id and subagent id the server listed"),
   "subagents.steer": ok("bot, session id, subagent id and steer text the person typed"),
   "subagents.interrupt": ok("bot, session id and subagent id the server listed"),
+  "subagents.roster": ok("bot name only"),
+  "delegation.status": ok("bot name only"),
+  "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),
   "clarify.respond": ok("the person's answers"),
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },
@@ -87,6 +90,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "rooms.disband": ok("bot name and room id the server listed"),
   "rooms.context": ok("room id, routing mode, and text notes the person typed"),
   "rooms.continue": ok("room id and discussion event id the server listed"),
+  "rooms.update_members": ok("room id, revision, and bot member names"),
   "rooms.approve": ok("room id, task id, and approval choice"),
   "rooms.retry": ok("room id and task id the server listed"),
   "rooms.discard": ok("room id and task id the server listed"),
@@ -113,6 +117,10 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "apps.install": ok("a catalog name the server listed"),
   "apps.login": ok("a catalog name the server listed"),
   "apps.remove": ok("a catalog name the server listed"),
+  // rule 90: live MCP runtime status, tool probe, and gateway reload (never accepts or writes secrets)
+  "mcp.status": ok("bot name only"),
+  "mcp.test": ok("bot name and MCP server name the server listed"),
+  "mcp.reload": ok("bot name only"),
   // rule 52: computer use acts on the screen of the computer Hermes runs on, the server's, so none of it is set up from here
   "computer.status": { send: "never", key: SCREEN, why: "reads the server's screen driver and permissions" },
   "computer.bot": { send: "never", key: SCREEN, why: "a bot's computer use would act on the server's screen" },
@@ -123,6 +131,11 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "voice.info": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
   "voice.transcribe": { send: "never", key: VOICE, why: "data_base64 is a recording made on this computer" },
   "voice.speak": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
+  // rule 88: Hermes Cloud machines come from this computer's local default Hermes gateway over loopback
+  "cloud.machines": { send: "never", key: HERE, why: "reads this computer's local Hermes Cloud login via loopback gateway" },
+  "cloud.refresh": { send: "never", key: HERE, why: "refreshes this computer's local Hermes Cloud listing via loopback gateway" },
+  "cloud.start": { send: "never", key: HERE, why: "wakes a Cloud machine through this computer's local Hermes gateway" },
+  "cloud.connect": { send: "never", key: HERE, why: "connects a Cloud machine through this computer's local Hermes gateway" },
   // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },

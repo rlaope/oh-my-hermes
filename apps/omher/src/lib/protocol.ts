@@ -402,6 +402,116 @@ export interface AppSkill {
   description: string;
   state: "installed" | "disabled" | "available";
 }
+
+/** One live MCP server runtime row returned by Hermes 1.0.0+ `mcp.servers.status` (BOUNDARY rule 90). */
+export type McpRuntimeStatus = "connected" | "disabled" | "connecting" | "failed" | "lazy" | "configured";
+export interface McpRuntimeServer {
+  name: string;
+  transport: string;
+  tools: number;
+  connected: boolean;
+  disabled: boolean;
+  needs_auth: boolean;
+  status: McpRuntimeStatus | string;
+  source: string;
+  plugin: string | null;
+  description: string;
+  auth: string | null;
+  oauth_tokens_present: boolean | null;
+  /** Env variable names referenced by the server config (never secret values). */
+  env_keys: string[];
+}
+
+export interface McpStatusResult {
+  supported: boolean;
+  servers: McpRuntimeServer[];
+  checked_at: number | null;
+}
+
+export interface McpProbeTool {
+  name: string;
+  description: string;
+  read_only?: boolean;
+  destructive?: boolean;
+  idempotent?: boolean;
+  open_world?: boolean;
+}
+
+export interface McpTestResult {
+  supported: boolean;
+  name: string;
+  ok: boolean;
+  tools: McpProbeTool[];
+  error?: string | null;
+  prompts?: number | null;
+  resources?: number | null;
+  oauth_needed: boolean;
+  oauth_tokens_present?: boolean | null;
+}
+
+export interface McpReloadResult {
+  supported: boolean;
+  status: string;
+  message?: string | null;
+  unavailable: string[];
+  session_servers: string[];
+}
+
+/** One Hermes Cloud machine reported by the local default Hermes gateway (`/api/cloud/machines`, BOUNDARY rule 88). */
+export interface CloudMachine {
+  id: string;
+  name: string;
+  status: string;
+  health: string;
+  dashboard_url: string;
+  gateway_state: string;
+  asleep: boolean;
+  missing: boolean;
+  self: boolean;
+  disconnected: boolean;
+  connection_id: string | null;
+  account_id: string;
+}
+
+export interface CloudAccount {
+  id: string;
+  email: string;
+  name: string;
+  org_id: string;
+  org_name: string;
+  state: string;
+  error: string | null;
+  error_code: string | null;
+  listed_at: number | null;
+  can_create: boolean;
+  can_connect: boolean;
+  machines: CloudMachine[];
+}
+
+export interface CloudMachinesResult {
+  supported: boolean;
+  line: string;
+  portal_base_url: string;
+  self_machine_id: string | null;
+  accounts: CloudAccount[];
+}
+
+export interface CloudStartResult {
+  ok: boolean;
+  agent_id: string;
+  status: string;
+  asleep: boolean;
+  message: string;
+}
+
+export interface CloudConnectResult {
+  ok: boolean;
+  agent_id: string;
+  status: string;
+  connection_id: string | null;
+  dashboard_url: string;
+  message: string;
+}
 /** What one `hermes -p <bot> mcp install|login|remove <name>` came to, read back from the bot's files; a run that did
  *  not work carries Hermes' own words (`line`). */
 /** One Hermes multiplex route that sends a shared app's chats to a bot (Hermes' gateway/profile_routing.py): its place
@@ -820,6 +930,39 @@ export interface OpMap {
     params: { bot: string; subagent_id: string; session?: string };
     result: { found: boolean; subagent_id: string };
   };
+  /** Profile-wide live subagent/process roster via Hermes `subagent.roster` (rule 91). */
+  "subagents.roster": {
+    params: { bot: string };
+    result: {
+      supported: boolean;
+      sessions: { session_id: string; active_children: number; active_processes: number }[];
+    };
+  };
+  /** Profile-wide delegation tree, spawn limits, and pause switch via Hermes `delegation.*` (rule 91). */
+  "delegation.status": {
+    params: { bot: string };
+    result: {
+      supported: boolean;
+      paused: boolean;
+      max_spawn_depth: number;
+      max_concurrent_children: number;
+      active: {
+        subagent_id: string;
+        parent_id: string | null;
+        depth: number;
+        goal: string;
+        delegation_id: string | null;
+        model: string;
+        status: string;
+        tool_count: number;
+        started_at: number | null;
+      }[];
+    };
+  };
+  "delegation.pause": {
+    params: { bot: string; paused: boolean };
+    result: { supported: boolean; paused: boolean };
+  };
   "approval.respond": {
     params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string };
     result: Record<string, never>;
@@ -867,10 +1010,14 @@ export interface OpMap {
     };
   };
   "inbox.read": { params: { bot: string; session_id: string; read?: boolean }; result: { ok: boolean } };
-  /** Hosted multi-bot rooms via Hermes `groups.*` (rule 87). */
+  /** Hosted multi-bot rooms via Hermes `groups.*` (rule 87, rule 89). */
   "rooms.list": {
     params: { bot: string };
-    result: { rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] };
+    result: {
+      rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number }[];
+      seatable?: string[];
+      can_edit_members?: boolean;
+    };
   };
   "rooms.create": {
     params: { bot: string; name: string; members: string[] };
@@ -881,6 +1028,7 @@ export interface OpMap {
     result: {
       room_id: string;
       name: string;
+      revision?: number | null;
       members: string[];
       room_members?: { member_id: string; profile: string; handle: string; display_name: string }[];
       context?: { purpose: string; notes: string; routing: string; lead_member_id: string };
@@ -983,6 +1131,17 @@ export interface OpMap {
     params: { bot: string; room_id: string; discussion_event_id: string };
     result: { continued: boolean };
   };
+  /** Atomically edit an idle hosted room's members without losing history via `groups.members.update` (rule 89). */
+  "rooms.update_members": {
+    params: { bot: string; room_id: string; expected_revision: number; members: string[] };
+    result: {
+      room_id: string;
+      name: string;
+      revision: number;
+      members: string[];
+      room_members: { member_id: string; profile: string; handle: string; display_name: string }[];
+    };
+  };
   "rooms.approve": {
     params: {
       bot: string;
@@ -1066,6 +1225,10 @@ export interface OpMap {
   "apps.install": { params: { bot: string; name: string }; result: AppRun };
   "apps.login": { params: { bot: string; name: string }; result: AppRun };
   "apps.remove": { params: { bot: string; name: string }; result: AppRun };
+  /** Live MCP server runtime status, tool probe, and gateway reload via Hermes 1.0.0+ RPCs (rule 90). */
+  "mcp.status": { params: { bot: string }; result: McpStatusResult };
+  "mcp.test": { params: { bot: string; name: string; refresh?: boolean }; result: McpTestResult };
+  "mcp.reload": { params: { bot: string; confirm?: boolean }; result: McpReloadResult };
   /** Computer use (BOUNDARY rule 52): the driver and OS permissions, read through Hermes' own
    *  `hermes -p default computer-use permissions status --json`. */
   "computer.status": { params: Record<string, never>; result: ComputerStatus };
@@ -1091,6 +1254,11 @@ export interface OpMap {
   /** Part `part` of an answer's text, read by the bot's own Hermes (`POST /api/audio/speak`); the bridge splits the
    *  text, so the page sends the same text with each part number. */
   "voice.speak": { params: { bot: string; text: string; part: number }; result: VoiceSpeech };
+  /** Hermes Cloud machines via the local default Hermes gateway loopback API (BOUNDARY rule 88). */
+  "cloud.machines": { params: Record<string, never>; result: CloudMachinesResult };
+  "cloud.refresh": { params: { account_id?: string }; result: CloudMachinesResult };
+  "cloud.start": { params: { agent_id: string; account_id?: string }; result: CloudStartResult };
+  "cloud.connect": { params: { agent_id: string; account_id?: string }; result: CloudConnectResult };
   /** A bot's backup models (BOUNDARY rule 71), read from its config.yaml: provider and model of each, nothing else. */
   "fallback.get": { params: { bot: string }; result: BackupChain };
   /** `hermes -p <bot> config set fallback_providers <list>` with the whole new list (empty clears it), then read back.

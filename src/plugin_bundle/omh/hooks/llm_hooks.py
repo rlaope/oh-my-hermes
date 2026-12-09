@@ -63,6 +63,7 @@ from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
+from ..plain_question_cues import plain_question, session_followup_question
 from ..omh_identities import (
     extract_identity_marker,
     identity_catalog_context,
@@ -1002,11 +1003,17 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             route_hint_payload = awareness_route_hint(
                 request_message, context_removed=host_context_removed(user_message),
                 profile_owner=setup_profile_owner(omh_home),
+                allow_session_followup=not is_first_turn,
             )
             rendered_route_hint = _rendered_route_hint(
                 route_hint_payload, installed_skills, delegated=delegated, disabled=disabled_skills
             )
             route_hint_context = awareness_route_hint_context_from_payload(rendered_route_hint)
+            if not route_hint_context and (
+                plain_question(request_message)
+                or (not is_first_turn and session_followup_question(request_message))
+            ):
+                message_matches_awareness = False
         if capability_verdict:
             # The best match is off; a next hint would hand the work to
             # another workflow after all.
@@ -1121,7 +1128,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # first model call looking for it through `tool_search` and found
         # nothing, on every task of a 33-task run.
         candidates = skill_candidates_for_turn(
-            request_message, route_hint_payload=route_hint_payload, installed=installed_skills
+            request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
+            allow_session_followup=not is_first_turn,
         )
         if claim_candidate_line(session_id, candidates):
             context_parts.append(skill_candidate_line(candidates))
