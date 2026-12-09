@@ -6380,6 +6380,12 @@ class App(ModesMixin, AgentViewMixin):
             return True
         if self._leader_matches(event, "m"):
             self._mode_key(Key(TAB, shift=True))
+        elif self._leader_matches(event, "u"):
+            self._rewind("")
+        elif self._leader_matches(event, "y"):
+            self._copy("")
+        elif self._leader_matches(event, "d"):
+            self._diff("")
         elif self._leader_matches(event, "t"):
             self._effort_key(Key(CHAR, "t", ctrl=True))
         elif self._leader_matches(event, "c"):
@@ -6426,6 +6432,12 @@ class App(ModesMixin, AgentViewMixin):
             return "normal mode"
         return "accept (no approvals)"
 
+    def _has_copyable_reply(self) -> bool:
+        """Whether `/copy` (`Space y`) currently has a completed/visible assistant reply to copy."""
+        last = next((block for block in reversed(self.transcript.blocks) if isinstance(block, AssistantBlock)
+                     and (block.done or not may_become_interrupt_sentinel(block.text))), None)
+        return last is not None and bool(last.text.strip())
+
     def _leader_followers(self) -> tuple[tuple[str, str], ...]:
         """Applicable Space leader followers in fixed order, matching actual dispatch predicates."""
         items: list[tuple[str, str]] = []
@@ -6436,6 +6448,12 @@ class App(ModesMixin, AgentViewMixin):
         if not menu_open:
             items.append(("m", self._leader_mode_label()))
         items.append(("b", "bots"))
+        if not self._busy() and bool(self.sid):
+            items.append(("u", "rewind"))
+        if self._has_copyable_reply():
+            items.append(("y", "copy"))
+        if bool(self.session_cwd):
+            items.append(("d", "diff"))
         payload = self.hud.payload if self.hud is not None else None
         if not menu_open and plan_state(payload) == "open" and self.panel_shown and not self.plan_room_collapsed:
             items.append(("p", "expand plan" if self.plan_folded else "fold plan"))

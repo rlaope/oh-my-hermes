@@ -1172,6 +1172,50 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertFalse(app.composer.leader)
                 self.assertEqual(client.calls, [])
 
+    def test_leader_u_opens_rewind_and_preserves_draft(self) -> None:
+        app, client = self.normal_app()
+        self.arm(app)
+        app._on_input(Key(CHAR, "u"))
+        self.assertEqual(client.named("session.history"), [{"session_id": app.sid}])
+        self.assertFalse(app.composer.leader)
+        self.assertEqual(app.composer.text, "draft")
+
+    def test_leader_u_while_busy_shows_rewind_busy_notice(self) -> None:
+        from omh.tui.app import REWIND_BUSY_NOTICE
+        from test_tui_modes import notices
+
+        app, client = self.normal_app()
+        app.turn_pending = True
+        self.arm(app)
+        app._on_input(Key(CHAR, "u"))
+        self.assertEqual(client.calls, [])
+        self.assertFalse(app.composer.leader)
+        self.assertEqual(notices(app)[-1], REWIND_BUSY_NOTICE)
+
+    def test_leader_y_copies_last_reply_without_touching_local_register(self) -> None:
+        from omh.tui.transcript import AssistantBlock
+
+        app, client = self.normal_app()
+        app._on_input(Key(CHAR, "y"))
+        app._on_input(Key(CHAR, "y"))
+        reg_before = app.composer._register
+        app.transcript.blocks.append(AssistantBlock("last assistant reply", done=True))
+        with patch.object(app, "_copy") as copy:
+            self.arm(app)
+            app._on_input(Key(CHAR, "y"))
+            copy.assert_called_once_with("")
+        self.assertFalse(app.composer.leader)
+        self.assertEqual(app.composer._register, reg_before)
+        self.assertEqual(client.calls, [])
+
+    def test_leader_d_opens_diff(self) -> None:
+        app, _ = self.normal_app()
+        with patch.object(app, "_diff") as diff:
+            self.arm(app)
+            app._on_input(Key(CHAR, "d"))
+            diff.assert_called_once_with("")
+        self.assertFalse(app.composer.leader)
+
     def test_leader_m_cycles_mode(self) -> None:
         leader, leader_client = self.normal_app()
         control, control_client = self.normal_app()
@@ -1521,9 +1565,9 @@ class LeaderShortcutTests(unittest.TestCase):
     def test_unmapped_and_modified_followers_do_not_leak(self) -> None:
         from omh.tui.keys import TAB
 
-        events = [Key(CHAR, c) for c in "?ixud q"] + [Key(ESCAPE), Key(DOWN), Key(TAB, shift=True)]
+        events = [Key(CHAR, c) for c in "?ixv q"] + [Key(ESCAPE), Key(DOWN), Key(TAB, shift=True)]
         events += [
-            Key(CHAR, c, **{mod: True}) for c in "sbpr/mtxovl" for mod in ("ctrl", "alt", "shift", "reported_shift")
+            Key(CHAR, c, **{mod: True}) for c in "sbpr/mtxovluyd" for mod in ("ctrl", "alt", "shift", "reported_shift")
             if not (mod == "ctrl" and c in "ol")  # display keys keep working (test_display_keys_work_over_an_armed_leader)
         ]
         for event in events:
