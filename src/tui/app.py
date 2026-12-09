@@ -10378,6 +10378,7 @@ class App(ModesMixin, AgentViewMixin):
             "diff": self._diff,
             "dag": self._dag,
             "bots": self._bots,
+            "watches": self._watches,
             "copy": self._copy,
             "theme": self._theme,
             "wallpaper": self._wallpaper_command,
@@ -12040,6 +12041,43 @@ class App(ModesMixin, AgentViewMixin):
         self._show_pager(BotBoard("bots", show=reader.show, refresh=reader.refresh, clock=self.wall_clock))
         reader.start(self._wake_loop)
 
+    def _watches(self, arg: str) -> None:
+        """This machine's Hermes cron watches and health, read-only, in the pager (`BotBoard`)."""
+        from .bot_board import BoardReader, BoardView, BotBoard  # on demand, like `_bots`
+
+        if self.board_reader is None:
+            self.board_reader = (self.make_board_reader or BoardReader)(self.environ, clock=self.wall_clock)
+        reader = self.board_reader
+        board = BotBoard(
+            "bots",
+            show=reader.show,
+            refresh=reader.refresh,
+            clock=self.wall_clock,
+            view=BoardView(tab="watches"),
+        )
+        if arg.strip().lower() == "new":
+            board.open_new_watch()
+        self._show_pager(board)
+        reader.start(self._wake_loop)
+        reader.show(board.view)
+
+    def _stage_watch_draft(self, prompt: str) -> None:
+        """Stage a new-watch prompt into the composer in INSERT mode, guarding any live draft."""
+        def apply(draft: Composer, _approved: object = None) -> None:
+            draft.replace(0, len(draft.text), prompt)
+            if draft.vim:
+                draft.set_vim(True)
+            self.dirty = True
+
+        if self._live_draft_nonempty():
+            self._confirm_draft_effect(
+                "Replace the current draft with the new watch prompt?",
+                "Replace draft",
+                apply,
+            )
+            return
+        apply(self._draft())
+
     def _take_watch_pulse(self) -> None:
         if self.watch_pulse is not None and self.watch_pulse.take():
             self.dirty = True
@@ -12608,6 +12646,7 @@ class App(ModesMixin, AgentViewMixin):
         return False
 
     def _leave_pager(self) -> None:
+        pending_draft = getattr(self.pager, "pending_draft", None)
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
         self.log_agent = ""
@@ -12617,6 +12656,8 @@ class App(ModesMixin, AgentViewMixin):
         self.terminal.write(ALT_SCREEN_OFF + self._caret_visibility())
         self._write_owed_transmits()
         self.composer._drop_pending()
+        if isinstance(pending_draft, str) and pending_draft:
+            self._stage_watch_draft(pending_draft)
         if self.redraw_after_pager:
             self.redraw_after_pager = False
             self._full_redraw()
