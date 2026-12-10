@@ -371,7 +371,9 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         exec_mock.assert_not_called()
 
     def test_callable_integration_api_plugs_into_kanban_view(self) -> None:
-        env = {"HERMES_KANBAN_HOME": str(self.root)}
+        # Real diagnostics have their own native integration test. Keep this
+        # cancellation seam independent of any installed Hermes CLI.
+        env = {"HERMES_KANBAN_HOME": str(self.root), "PATH": ""}
         integration = create_ticket_integration(env, root=self.root)
         client = KanbanClient(env)
         wake = Event()
