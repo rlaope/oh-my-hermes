@@ -4641,6 +4641,10 @@ def _ask_provider_entitlements(args: argparse.Namespace, paths: OmhPaths, langua
     excluded = sorted(provider_id for provider_id, _kind, _source in candidates if provider_id not in providers)
     if excluded:
         document["excluded_providers"] = excluded
+    # The Google route the operator picked (`omh model-chains provider
+    # gemini-route`) is not asked here; a rerun keeps it.
+    if existing and "gemini_route" in existing:
+        document["gemini_route"] = existing["gemini_route"]
     # The same writer `omh model-chains provider set` uses: one producer for
     # this document, validated through the reader's own rules, so the
     # interview and the scriptable path cannot drift.
@@ -4755,6 +4759,13 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
     # `--hermes-home` or `--scope project` home -- not whatever HERMES_HOME or
     # ~/.hermes the calling shell points at.
     hermes_env = {**os.environ, "HERMES_HOME": str(paths.hermes_home)}
+    # The operator's Google route (`gemini_route`, providers.json) decides
+    # which route a Gemini plan model resolves to when Hermes serves it on
+    # both the plan and a key; unset keeps the plan, like dispatch does.
+    from ..plugin_bundle.omh.hermes_delegation import load_provider_entitlements
+
+    recorded_entitlements, _status = load_provider_entitlements(paths.omh_home)
+    gemini_route = str((recorded_entitlements or {}).get("gemini_route", ""))
     return ModelSetupFlowDependencies(
         discover_local_models=discover_local_models,
         inspect_hermes_model_config=lambda: inspect_hermes_model_config(env=hermes_env),
@@ -4762,7 +4773,9 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
         apply_hermes_model_config=lambda preview, **kwargs: apply_hermes_model_config(
             preview, env=hermes_env, **kwargs
         ),
-        resolve_model_recommendation=resolve_model_recommendation,
+        resolve_model_recommendation=lambda **kwargs: resolve_model_recommendation(
+            gemini_route=gemini_route, **kwargs
+        ),
         ask_yes_no=_ask_yes_no,
         ask=_ask,
         use_color=_use_color,

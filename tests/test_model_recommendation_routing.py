@@ -56,6 +56,25 @@ _CATEGORY_ACTIVE = {
 
 
 class HermesRecommendationRoutingTests(unittest.TestCase):
+    def test_a_plan_model_on_both_google_routes_follows_the_gemini_route(self) -> None:
+        # The plan is first in each plan model's families, so unset it
+        # resolves to the plan; the recorded `api_key` choice moves the key
+        # ahead, like dispatch does (GEMINI_ROUTE_DEFAULT).
+        from omh.coding.model_recommendations import resolve_model_recommendation
+
+        active = [
+            _active("gemini-4-neon", "gemini", "gemini"),
+            _active("gemini-4-neon", "google-ai-ultra", "gemini"),
+        ]
+        picked = {}
+        for route in ("", "plan", "api_key"):
+            result = resolve_model_recommendation(
+                owner="hermes", active_models=active, category="deep", gemini_route=route,
+            )
+            self.assertEqual(result["selected"]["model_alias"], "gemini-4-neon")
+            picked[route] = result["selected"]["provider"]
+        self.assertEqual(picked, {"": "google-ai-ultra", "plan": "google-ai-ultra", "api_key": "gemini"})
+
     def test_every_closed_category_has_an_editable_nonempty_editorial_chain(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
         from omh.coding.model_routing import MODEL_CATEGORIES

@@ -14,6 +14,11 @@ from pathlib import Path
 import re
 from typing import Final, Iterable, Mapping
 
+from ..plugin_bundle.omh.hermes_delegation import (
+    GEMINI_API_KEY_PROVIDER_KINDS,
+    GEMINI_PLAN_PROVIDER_KINDS,
+    GEMINI_ROUTE_API_KEY,
+)
 from .model_contracts import dated_snapshot_base
 from .model_routing import MODEL_CATEGORIES, MODEL_ROLES
 
@@ -230,14 +235,17 @@ _GROK_47 = _candidate(
 # and `swarm` name no plan model: the plan has no Google Search grounding,
 # and a swarm's parallel workers would hit the per-minute limit and the
 # pooled 429 together.
-# Families list the Gemini API key route first (Paid Services terms, its own
-# rate limits), then the plan, then OpenRouter; `google-ai-ultra` is its own
-# family because the plan does not serve Gemini 4 Argon, so a plan sign-in
-# must not count Argon as served. The plan runs under the Gemini API Unpaid
+# Families list the plan first, then the Gemini API key route (Paid Services
+# terms, its own rate limits), then OpenRouter: when a machine links both
+# Google routes the plan serves these models unless the operator picks the
+# API key (`gemini_route` in providers.json, `omh model-chains provider
+# gemini-route`; see GEMINI_ROUTE_DEFAULT in hermes_delegation.py).
+# `google-ai-ultra` is its own family because the plan does not serve Gemini
+# 4 Argon, so a plan sign-in must not count Argon as served. The plan runs under the Gemini API Unpaid
 # Services terms (training use, human review, no zero data retention); the
 # contracts carry that reading for the data-handling gate. Editorial and
 # unmeasured.
-_GOOGLE_PLAN_FAMILIES: tuple[str, ...] = ("google", "gemini", "google-ai-ultra", "openrouter")
+_GOOGLE_PLAN_FAMILIES: tuple[str, ...] = ("google-ai-ultra", "google", "gemini", "openrouter")
 # Gemini 4 Carbon: the plan's strongest reasoning model, at `high`, its top
 # rung (no `xhigh`).
 _GEMINI_CARBON = _candidate(
@@ -728,8 +736,13 @@ def resolve_model_recommendation(
     explicit_model: str = "",
     overrides: Mapping[str, object] | None = None,
     catalog: Mapping[str, object] = SHIPPED_MODEL_RECOMMENDATIONS,
+    gemini_route: str = "",
 ) -> dict[str, object]:
     """Resolve one selector to confirmed-active models and project by owner.
+
+    ``gemini_route`` is the operator's recorded Google route (`plan` or
+    `api_key`, providers.json `gemini_route`); empty keeps the default, the
+    plan, which is first in each plan model's families.
 
     Explicit models are fail-closed: an unavailable explicit request returns
     ``choice_required`` and never falls through to an editorial candidate.
@@ -750,7 +763,7 @@ def resolve_model_recommendation(
     eligible_chain: list[dict[str, object]] = []
     inactive_candidates: list[str] = []
     for candidate in chain:
-        active = _active_for_candidate(candidate, normalized_active)
+        active = _active_for_candidate(candidate, normalized_active, gemini_route)
         if active is None:
             inactive_candidates.append(str(candidate["model_alias"]))
             continue
@@ -789,7 +802,7 @@ def resolve_model_recommendation(
 
     if not eligible_chain:
         for candidate in _last_resort_chain(merged):
-            active = _active_for_candidate(candidate, normalized_active)
+            active = _active_for_candidate(candidate, normalized_active, gemini_route)
             if active is None:
                 alias = str(candidate["model_alias"])
                 if alias not in inactive_candidates:
@@ -1029,12 +1042,21 @@ def _active_spellings(active: Mapping[str, str]) -> set[str]:
 def _active_for_candidate(
     candidate: Mapping[str, object],
     active_models: list[dict[str, str]],
+    gemini_route: str = "",
 ) -> dict[str, str] | None:
     alias = str(candidate["model_alias"])
     matches = [active for active in active_models if alias in _active_spellings(active)]
     if not matches:
         return None
     preferred = [str(item) for item in candidate.get("preferred_provider_families", [])]
+    if gemini_route == GEMINI_ROUTE_API_KEY:
+        # The operator picked the API key over the plan: the key families move
+        # ahead of the plan family, everything else keeps its place.
+        plan = [item for item in preferred if item in GEMINI_PLAN_PROVIDER_KINDS]
+        if plan:
+            keys = [item for item in preferred if item in GEMINI_API_KEY_PROVIDER_KINDS]
+            rest = [item for item in preferred if item not in plan and item not in keys]
+            preferred = keys + plan + rest
     ranks = {provider: index for index, provider in enumerate(preferred)}
     return min(
         matches,

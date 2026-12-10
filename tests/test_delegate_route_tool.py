@@ -1176,3 +1176,60 @@ class DelegateRouteSchemaExampleTest(unittest.TestCase):
         model_id, effort = HERMES_MIXTURE_CATEGORY_CHAINS["ultrabrain"][0][:2]
         description = OMH_DELEGATE_ROUTE_SCHEMA["parameters"]["properties"]["category"]["description"]
         self.assertIn(f"ultrabrain -> {model_id} {effort}", description)
+
+
+class GeminiRouteFallbackTest(unittest.TestCase):
+    """The fallback walk settles a Google plan/key tie by the same rule as set.
+
+    Before: the fallback path wrote the Gemini entry with no provider when
+    both the Google AI Ultra plan and a Gemini API key were linked, so the
+    child inherited the session's provider and failed.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name)
+        self.omh_home = self.home / ".omh"
+        (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
+        (self.home / "auth.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "providers": {"anthropic": {"access_token": "t"}},
+                    "credential_pool": {
+                        "google-ai-ultra": [{"access_token": "x", "source": "manual:loopback_pkce"}]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.home / ".env").write_text("GEMINI_API_KEY=abc\n", encoding="utf-8")
+
+    def _call(self, **args):
+        return json.loads(
+            omh_delegate_route_handler(
+                {"hermes_home": str(self.home), "omh_home": str(self.omh_home), **args},
+                session_id="host-session",
+            )
+        )
+
+    def test_the_fallback_tie_pins_the_plan_with_the_notice(self):
+        self.assertEqual(self._call(action="set", category="deep")["applied"]["provider"], "google-ai-ultra")
+        result = self._call(action="fallback", category="deep")
+        self.assertEqual(result["status"], "fell_back", result)
+        self.assertEqual(result["applied"]["alias"], "gemini-4-carbon")
+        self.assertEqual(result["applied"]["provider"], "google-ai-ultra")
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "google-ai-ultra")
+        self.assertIn("Both Google routes are linked", result["gemini_route_notice"])
+        self.assertEqual(read_delegation_route(self.home).get("provider"), "google-ai-ultra")
+
+    def test_the_fallback_tie_follows_the_picked_key(self):
+        from omh.commands.provider_entitlements import record_gemini_route
+
+        record_gemini_route(self.omh_home, "api_key")
+        self.assertEqual(self._call(action="set", category="deep")["applied"]["provider"], "gemini")
+        result = self._call(action="fallback", category="deep")
+        self.assertEqual(result["applied"]["alias"], "gemini-4-carbon")
+        self.assertEqual(result["applied"]["provider"], "gemini")
+        self.assertNotIn("gemini_route_notice", result)

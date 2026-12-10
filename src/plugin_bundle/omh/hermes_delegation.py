@@ -507,6 +507,69 @@ MULTI_VENDOR_PROVIDER_KINDS: frozenset[str] = frozenset(
 )
 SUBSCRIPTION_CLI_PROFILES: tuple[str, ...] = ("claude-code",)
 
+# Which Google route serves the Gemini models when a machine links both the
+# Google AI Ultra plan (`google-ai-ultra`) and a Gemini API key (`gemini` /
+# `google`). They are two billing paths for the same models (one pooled plan
+# allowance under the Unpaid Services terms, or per-token Paid Services), so
+# the operator picks: `gemini_route` in providers.json, written by
+# `omh model-chains provider gemini-route plan|api-key`. Unset, the plan
+# serves them (owner decision, 2026-12-10: the subscription goes first) and
+# every surface that settles the tie says so (`GEMINI_ROUTE_NOTICE`). One
+# model can still name its own route in routing/model-providers.json, which
+# wins over this setting.
+GEMINI_ROUTE_PLAN = "plan"
+GEMINI_ROUTE_API_KEY = "api_key"
+GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY)
+GEMINI_ROUTE_DEFAULT = GEMINI_ROUTE_PLAN
+GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({"google-ai-ultra"})
+GEMINI_API_KEY_PROVIDER_KINDS: frozenset[str] = frozenset({"google", "gemini"})
+GEMINI_ROUTE_NOTICE = (
+    "Both Google routes are linked (the Google AI Ultra plan and a Gemini API key); "
+    "the plan serves the Gemini models. Pick one with "
+    "`omh model-chains provider gemini-route plan` or `... gemini-route api-key`, "
+    "or route one model in ~/.omh/routing/model-providers.json."
+)
+
+
+def gemini_route_choice(entitlements: Mapping[str, Any] | None) -> tuple[str, bool]:
+    """``(route, chosen)``: the recorded Gemini route, else the default and False."""
+    value = (entitlements or {}).get("gemini_route")
+    if value in GEMINI_ROUTE_CHOICES:
+        return str(value), True
+    return GEMINI_ROUTE_DEFAULT, False
+
+
+def gemini_routes_linked(entitlements: Mapping[str, Any] | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(plan_ids, api_key_ids)``: the counted providers on each Google route."""
+    providers = (entitlements or {}).get("providers", {})
+    if not isinstance(providers, Mapping):
+        return (), ()
+    plan = tuple(str(pid) for pid, kind in providers.items() if kind in GEMINI_PLAN_PROVIDER_KINDS)
+    key = tuple(str(pid) for pid, kind in providers.items() if kind in GEMINI_API_KEY_PROVIDER_KINDS)
+    return plan, key
+
+
+def settle_gemini_route(
+    pinnable: tuple[str, ...], entitlements: Mapping[str, Any] | None
+) -> tuple[tuple[str, ...], str]:
+    """Narrow a pin tie between the two Google routes to the chosen one.
+
+    Returns ``(pinnable, notice)``. Applies only when every tied provider is
+    on one of the two Google routes and both routes are present; anything
+    else comes back unchanged with no notice. The notice is set only when
+    the operator has not chosen, so a surface can tell them the plan is in
+    use and how to pick.
+    """
+    providers = (entitlements or {}).get("providers", {})
+    if not isinstance(providers, Mapping):
+        return pinnable, ""
+    plan = tuple(item for item in pinnable if providers.get(item) in GEMINI_PLAN_PROVIDER_KINDS)
+    key = tuple(item for item in pinnable if providers.get(item) in GEMINI_API_KEY_PROVIDER_KINDS)
+    if not plan or not key or len(plan) + len(key) != len(pinnable):
+        return pinnable, ""
+    route, chosen = gemini_route_choice(entitlements)
+    return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
+
 # Mirrors each shipped candidate's `preferred_provider_families` (parity
 # gate: tests/test_provider_entitlements.py). An alias absent here is served
 # by every provider — the honest default for an id the catalog has never
@@ -628,9 +691,12 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # Google AI Ultra plan (`google-ai-ultra`, Hermes' official Google plugin
     # 1.0.2) serves exactly these four plus `gemini-flash-lite-latest`. Argon
     # above is not on the plan, so its row does not name the plan family.
-    "gemini-4-carbon": ("google", "gemini", "google-ai-ultra", "openrouter"),
-    "gemini-4-hydrogen": ("google", "gemini", "google-ai-ultra", "openrouter"),
-    "gemini-4-neon": ("google", "gemini", "google-ai-ultra", "openrouter"),
+    # The plan is listed first because it is the default Gemini route when a
+    # machine links both (`GEMINI_ROUTE_DEFAULT`); `gemini_route` in
+    # providers.json picks the API key instead.
+    "gemini-4-carbon": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    "gemini-4-hydrogen": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    "gemini-4-neon": ("google-ai-ultra", "google", "gemini", "openrouter"),
     # Retired on 2026-10-28 under the same rule (superseded by gemini-4-argon).
     "gemini-3.1-pro": ("google", "gemini", "openrouter"),
     # Catalog sync, 2026-10-28: the Gemini API pricing page lists each id and
@@ -640,7 +706,7 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # plan model (above) in shipped chains since 2026-12-10.
     "gemini-3.8-flash": ("google", "gemini", "openrouter"),
     "gemini-3.6-flash": ("google", "gemini", "openrouter"),
-    "gemini-3.5-flash-lite": ("google", "gemini", "google-ai-ultra", "openrouter"),
+    "gemini-3.5-flash-lite": ("google-ai-ultra", "google", "gemini", "openrouter"),
     # Recognition-only, retired 2026-11-10 behind claude-fable-5-2.
     "claude-fable-5-1": ("ccapi", "anthropic", "openrouter"),
     # Retired on 2026-10-13 under the same rule: Claude Haiku 4.5 behind
@@ -841,7 +907,9 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
         return None, "invalid: document must be a JSON object"
     if raw.get("schema_version") != PROVIDER_ENTITLEMENTS_SCHEMA_VERSION:
         return None, f"invalid: schema_version must be {PROVIDER_ENTITLEMENTS_SCHEMA_VERSION}"
-    unknown = sorted(set(raw) - {"schema_version", "providers", "subscription_clis", "excluded_providers"})
+    unknown = sorted(
+        set(raw) - {"schema_version", "providers", "subscription_clis", "excluded_providers", "gemini_route"}
+    )
     if unknown:
         return None, f"invalid: unsupported fields {unknown}"
     providers = raw.get("providers", {})
@@ -884,11 +952,18 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
             return None, f"invalid: provider {provider_id!r} is both recorded and excluded"
         if provider_id not in normalized_excluded:
             normalized_excluded.append(provider_id)
-    return {
+    document: dict[str, Any] = {
         "providers": normalized_providers,
         "subscription_clis": normalized_clis,
         "excluded_providers": normalized_excluded,
-    }, "applied"
+    }
+    # Optional, written only when the operator picked a Google route (see
+    # GEMINI_ROUTE_CHOICES), so every earlier document keeps its shape.
+    if "gemini_route" in raw:
+        if raw["gemini_route"] not in GEMINI_ROUTE_CHOICES:
+            return None, "invalid: gemini_route must be one of " + ", ".join(GEMINI_ROUTE_CHOICES)
+        document["gemini_route"] = raw["gemini_route"]
+    return document, "applied"
 
 
 PROVIDER_ENTITLEMENT_SOURCE_RECORDED = "recorded"
@@ -958,6 +1033,8 @@ def effective_provider_entitlements(
         return None, status, ()
     ordered = tuple(sorted(rows.values(), key=lambda row: (_PROVIDER_SOURCE_RANK.get(row["source"], 9), row["id"])))
     entitlements: dict[str, Any] = {"providers": {row["id"]: row["kind"] for row in ordered}, "subscription_clis": clis}
+    if recorded is not None and "gemini_route" in recorded:
+        entitlements["gemini_route"] = recorded["gemini_route"]
     route_only = sorted(route_only_provider_ids(hermes_home) - excluded)
     if route_only:
         entitlements["route_only_providers"] = route_only

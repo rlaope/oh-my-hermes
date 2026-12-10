@@ -817,5 +817,117 @@ class SurfaceTests(unittest.TestCase):
         self.assertIn("(reordered by this machine's providers)", text)
 
 
+
+_PLAN_POOL = {"google-ai-ultra": [{"access_token": TOKEN, "source": "manual:loopback_pkce"}]}
+_REFRESH = "refresh-token-that-must-never-leave-the-store"
+
+
+def _plan_store(path: Path, grant_end: int) -> None:
+    _write(
+        path,
+        json.dumps(
+            {
+                "schema_version": 1,
+                "active_sub": "1",
+                "accounts": {
+                    "1": {
+                        "sub": "1",
+                        "email": "someone@example.com",
+                        "refresh_token": _REFRESH,
+                        "refresh_token_expires_at": grant_end,
+                    }
+                },
+            }
+        ),
+    )
+
+
+class GoogleAiUltraTests(unittest.TestCase):
+    def test_the_plugins_legacy_aliases_are_the_plan_not_a_gateway(self) -> None:
+        for alias in ("google-account", "solstice", "solstice-oauth"):
+            with self.subTest(alias=alias), TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+                home = Path(tmp)
+                _write(home / "config.yaml", f"model:\n  provider: {alias}\n")
+                rows = detection.detect_linked_providers(home)
+                self.assertEqual(rows, [{"id": alias, "kind": "google-ai-ultra", "source": "config", "evidence": "config.yaml"}])
+
+    def test_the_grant_end_is_read_without_the_secrets(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertIsNone(detection.google_ai_ultra_grant_expiry(home))
+            _plan_store(home / "credentials" / "google_accounts.json", 1_900_000_000)
+            self.assertEqual(detection.google_ai_ultra_grant_expiry(home), 1_900_000_000)
+            _write(home / "credentials" / "google_accounts.json", "{not json")
+            self.assertIsNone(detection.google_ai_ultra_grant_expiry(home))
+
+    def test_show_names_the_renewal_and_an_ended_grant(self) -> None:
+        import time as _time
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
+            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertEqual(status, 0)
+            self.assertIn("the sign-in lasts 7 days and does not renew on its own", text)
+            store = root / "hermes" / "credentials" / "google_accounts.json"
+            _plan_store(store, int(_time.time()) + 3 * 86400)
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("This sign-in ends", text)
+            _plan_store(store, int(_time.time()) - 60)
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("the 7-day sign-in ended", text)
+            _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])
+            grant = json.loads(out)["google_ai_ultra_grant"]
+            self.assertTrue(grant["expired"])
+            for leaked in (TOKEN, _REFRESH, "someone@example.com"):
+                self.assertNotIn(leaked, text)
+                self.assertNotIn(leaked, out)
+
+    def test_the_gemini_route_is_chosen_from_the_cli_and_shown(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
+            _write(root / "hermes" / ".env", "GEMINI_API_KEY=abc\n")
+            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("Both Google routes are linked", text)
+            _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])
+            route = json.loads(out)["gemini_route"]
+            self.assertEqual((route["route"], route["chosen"]), ("plan", False))
+            self.assertEqual((route["plan_providers"], route["api_key_providers"]), (["google-ai-ultra"], ["gemini"]))
+
+            status, text, _stderr = run_cli([*homes, "model-chains", "provider", "gemini-route", "api-key"], output_json=False)
+            self.assertEqual(status, 0)
+            self.assertIn("the Gemini API key serves the Gemini models", text)
+            document = json.loads((root / "omh" / "routing" / "providers.json").read_text(encoding="utf-8"))
+            self.assertEqual(document["gemini_route"], "api_key")
+            status, text, _stderr = run_cli([*homes, "model-chains", "provider", "gemini-route", "api-key"], output_json=False)
+            self.assertIn("nothing written", text)
+            # Recording a provider kind keeps the route choice.
+            run_cli([*homes, "model-chains", "provider", "set", "og", "gateway"], output_json=False)
+            document = json.loads((root / "omh" / "routing" / "providers.json").read_text(encoding="utf-8"))
+            self.assertEqual(document["gemini_route"], "api_key")
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertNotIn("Both Google routes are linked", text)
+            self.assertIn("Gemini route: the Gemini API key", text)
+
+            run_cli([*homes, "model-chains", "provider", "gemini-route", "clear"], output_json=False)
+            document = json.loads((root / "omh" / "routing" / "providers.json").read_text(encoding="utf-8"))
+            self.assertNotIn("gemini_route", document)
+
+    def test_a_route_value_outside_the_choices_is_refused(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import parse_provider_entitlements
+
+        base = {"schema_version": "provider_entitlements/v1", "providers": {}, "subscription_clis": []}
+        parsed, status = parse_provider_entitlements({**base, "gemini_route": "api_key"})
+        self.assertEqual((status, parsed["gemini_route"]), ("applied", "api_key"))
+        parsed, status = parse_provider_entitlements({**base, "gemini_route": "key"})
+        self.assertIsNone(parsed)
+        self.assertTrue(status.startswith("invalid: gemini_route"))
+        parsed, _status = parse_provider_entitlements(base)
+        self.assertNotIn("gemini_route", parsed)
+
+
 if __name__ == "__main__":
     unittest.main()
