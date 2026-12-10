@@ -104,6 +104,15 @@ def add_top_level_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Bare launch only: open a new session even when this terminal dropped one that would reopen by itself.",
     )
+    parser.add_argument(
+        "-w",
+        "--worktree",
+        dest="tui_worktree",
+        action="store_const",
+        const=True,
+        default=None,
+        help="Bare launch only: open the terminal in an isolated git worktree.",
+    )
 
 
 _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -112,6 +121,7 @@ _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
     ("tui_profile", "--profile"),
     ("tui_onboard", "--onboard"),
     ("tui_new", "--new"),
+    ("tui_worktree", "--worktree"),
 )
 
 
@@ -163,6 +173,12 @@ def run_bare_launch(args: argparse.Namespace) -> int:
         or getattr(args, "tui_onboard", None)
     ):
         print("omh: --new opens a new session and cannot be combined with --resume, --continue or --onboard.",
+              file=sys.stderr)
+        return 2
+    if getattr(args, "tui_worktree", None) and (
+        getattr(args, "tui_resume", None) is not None or getattr(args, "tui_continue", None) is not None
+    ):
+        print("omh: --worktree opens a new worktree session and cannot be combined with --resume or --continue.",
               file=sys.stderr)
         return 2
     launched = _launch_hermes_tui(args)
@@ -360,6 +376,8 @@ def _hermes_passthrough_argv(args: argparse.Namespace, *, tui: bool = False) -> 
         argv += ["--profile", profile]
     if tui:
         argv.append("--tui")
+    if getattr(args, "tui_worktree", None):
+        argv.append("--worktree")
     resume = getattr(args, "tui_resume", None)
     if resume:
         argv += ["--resume", resume]
@@ -500,12 +518,13 @@ def _launch_hermes_tui(args: argparse.Namespace) -> int | None:
 def _auto_resume_applies(args: argparse.Namespace, paths) -> bool:
     """Whether this launch may reopen the session this terminal dropped (path A).
 
-    Only a bare launch that names no session of its own (no `--resume`, `--continue`, `--onboard` or `--new`),
-    with `auto_resume.mode` on and `OMH_AUTO_RESUME` not `0`. Both terminal ends are already settled by the caller.
+    Only a bare launch that names no session of its own (no `--resume`, `--continue`, `--onboard`, `--new` or
+    `--worktree`), with `auto_resume.mode` on and `OMH_AUTO_RESUME` not `0`. Both terminal ends are already settled by
+    the caller.
     """
     if any(getattr(args, name, None) is not None for name in ("tui_resume", "tui_continue")):
         return False
-    if getattr(args, "tui_onboard", None) or getattr(args, "tui_new", None):
+    if getattr(args, "tui_onboard", None) or getattr(args, "tui_new", None) or getattr(args, "tui_worktree", None):
         return False
     from ..maintenance.auto_resume_state import auto_resume_enabled
 
@@ -617,6 +636,8 @@ def _claim_dropped_session(args: argparse.Namespace, paths, environ=None, *, str
     naming the session (its title, else its folder) and the way to a new one. `strict_keys` (the unattended shell
     hook) refuses the folder fallback for a session another terminal's key holds.
     """
+    if getattr(args, "tui_worktree", None):
+        return ""
     from ..maintenance.hermes_resume import _session_card_row
     from ..tui.live_sessions import claim_resumable, pending, resumable
 
@@ -786,7 +807,8 @@ def _installer_generation() -> Path | None:
 def _relaunch_argv(args: argparse.Namespace, closed: tuple[str, str, tuple[str, ...]]) -> list[str]:
     """The bare launch that reopens the session the TUI left for an update: this launch's homes, scope and profile,
     then `--resume <id>`; no `--resume` when nothing was said in it (Hermes keeps no such session to reopen) or the
-    TUI recorded none, so a new session opens as at the first launch. `--continue` is not carried: the id is."""
+    TUI recorded none, so a new session opens as at the first launch. `--continue` and `--worktree` are not carried:
+    `--resume <id>` already points to the session and its recorded worktree cwd."""
     argv: list[str] = []
     for value, flag in ((args.omh_home, "--omh-home"), (args.hermes_home, "--hermes-home"),
                         (getattr(args, "scope", None), "--scope"), (getattr(args, "tui_profile", None), "--profile")):
@@ -965,6 +987,7 @@ def _run_terminal(
                 bots_home=Path(paths.hermes_home) if hermes_home is not None else None,
                 onboard=getattr(args, "tui_onboard", None) or "",
                 onboard_language=_onboard_language(),
+                worktree=bool(getattr(args, "tui_worktree", None)),
             )
             child = subprocess.Popen([hermes, *_hermes_passthrough_argv(args, tui=True)], env=environment)
             returncode = int(child.wait())

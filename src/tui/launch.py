@@ -107,6 +107,10 @@ UPDATED_ENV = "OMH_TUI_UPDATED"
 RUNTIME_ENV = "OMH_TUI_RUNTIME"
 RUNTIME_OWN_VALUE = "own"
 BOTS_HOME_ENV = "OMH_TUI_BOTS_HOME"
+# Set to "1" when bare `omh -w` / `--worktree` opens the TUI: a normal close exits 0 instead of `CLOSED_EXIT`
+# so Hermes' launcher runs `session_worktree.finish(..., ask=True)` and offers keep / archive / discard on a
+# dirty or unpushed worktree.
+WORKTREE_LAUNCH_ENV = "OMH_TUI_WORKTREE_LAUNCH"
 # Its value and the marker's content when the TUI left in plan mode, which only the TUI knows (a prompt goes as `/plan`).
 UPDATED_PLAN = "plan"
 UPDATED_PLAIN = "1"
@@ -131,6 +135,7 @@ TUI_LAUNCH_ENV_NAMES = (
     UPDATED_ENV,
     RUNTIME_ENV,
     BOTS_HOME_ENV,
+    WORKTREE_LAUNCH_ENV,
 )
 # Signals that end `omh` while the TUI runs: closing the terminal window sends SIGHUP on POSIX; on Windows the
 # C runtime turns Ctrl+Break and a closed console window into SIGBREAK. A name the platform lacks is skipped.
@@ -209,6 +214,7 @@ def omh_tui_environment(
     environ: Mapping[str, str], *, python: str, site: str, omh_home: Path, fallback_sentinel: Path,
     session_file: Path, pick_session: bool = False, relaunch_file: Path | None = None,
     bots_home: Path | None = None, onboard: str = "", onboard_language: str = "en",
+    worktree: bool = False,
 ) -> dict[str, str]:
     """The environment `hermes --tui` runs with when it should start the OMH TUI.
 
@@ -248,6 +254,9 @@ def omh_tui_environment(
     if onboard:
         env[ONBOARD_ENV] = onboard
         env[ONBOARD_LANG_ENV] = onboard_language
+    env.pop(WORKTREE_LAUNCH_ENV, None)
+    if worktree:
+        env[WORKTREE_LAUNCH_ENV] = "1"
     return env
 
 

@@ -211,7 +211,7 @@ from .keys import (
 from .generation_watch import GenerationWatch, watch_for
 from .launch import (
     CLOSED_EXIT, ONBOARD_ENV, ONBOARD_LANG_ENV, PICK_SESSION_ENV, RELAUNCH_EXIT, RELAUNCH_FILE_ENV, RUNTIME_ENV, RUNTIME_OWN_VALUE,
-    SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN, request_fallback, request_relaunch,
+    SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN, WORKTREE_LAUNCH_ENV, request_fallback, request_relaunch,
 )
 from .agent_view import (
     AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin, pause_dag_run, resume_dag_run,
@@ -12151,7 +12151,7 @@ class App(ModesMixin, AgentViewMixin):
 
         if self._live_draft_nonempty():
             self._confirm_draft_effect(
-                "Replace the current draft with the new watch prompt?",
+                "Replace the current draft with the watch prompt?",
                 "Replace draft",
                 apply,
             )
@@ -14920,7 +14920,7 @@ def _run(
                 spawned_client.close(grace=CLOSE_GRACE_SECONDS, terminate_grace=TERMINATE_GRACE_SECONDS)
     if app.farewell:
         _say(stderr, app.farewell)
-    return CLOSED_EXIT if code == 0 and environ.get(SESSION_FILE_ENV) else code
+    return CLOSED_EXIT if code == 0 and environ.get(SESSION_FILE_ENV) and not environ.get(WORKTREE_LAUNCH_ENV) else code
 
 
 def main(

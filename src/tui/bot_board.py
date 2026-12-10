@@ -144,6 +144,7 @@ BOARD_TITLE = "Hermes bots"
 WATCHES_TITLE = "Hermes watches"
 BOARD_KEYS = "↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh  q close"
 WATCHES_KEYS = "↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh  q close"
+WATCH_REMEDIATION_KEYS = "e stage worktree fix draft"
 MESSAGE_KEYS = "↑↓ scroll  g/G ends  / search  ←/h back  r refresh  q close"
 TEMPLATE_SOURCE_KEYS = "↑↓/1-0 pick source  Enter/l next  ←/h/Esc cancel"
 TEMPLATE_FORM_KEYS = "Tab/↑↓ field  ←/→ interval  Enter stage prompt  Esc back"
@@ -2658,6 +2659,8 @@ class BotBoard(Pager):
             self._filter_active = True
         elif char == "n" and self.view.tab == "watches" and self.view.watch_key is None:
             self.open_new_watch()
+        elif char == "e" and self.view.watch_key is not None:
+            return self._stage_watch_remediation()
         elif event.name in (ENTER, RIGHT) or char == "l":
             self._open()
         elif self.view.session or self.view.watch_key is not None:
@@ -2679,6 +2682,26 @@ class BotBoard(Pager):
         elif event.name == END or char == "G":
             self._move(self._count())
         return True
+
+    def _stage_watch_remediation(self) -> bool:
+        if self.snapshot is None or self.view.watch_key is None:
+            return True
+        job = _find_watch_job(self.snapshot.watches_view, self.view.watch_key)
+        if job is None or job.get("health_state") != "needs_action":
+            return True
+        from ..workflows.watch_remediation import WatchRemediationError, parse_watch_target
+
+        try:
+            profile, job_id = parse_watch_target(":".join(self.view.watch_key))
+        except WatchRemediationError:
+            return True
+        self.pending_draft = (
+            f"Prepare a worktree fix for the Hermes watch `{profile}:{job_id}`. "
+            f"Read its local evidence with `omh watches remediate {profile}:{job_id}` without `--create-ticket`. "
+            "Verify the repository and propose a fix and a test. Ask before opening a worktree, "
+            "creating a triage ticket, or changing the watch."
+        )
+        return False
 
     def _at_list_level(self) -> bool:
         if self.view.tab == "watches":
@@ -2872,6 +2895,10 @@ class BotBoard(Pager):
             keys = f"Filter: {self._active_filter()}_  (Enter keep · Esc clear)"
         elif self.view.tab == "watches":
             keys = MESSAGE_KEYS if self.view.watch_key is not None else WATCHES_KEYS
+            if self.view.watch_key is not None and self.snapshot is not None:
+                job = _find_watch_job(self.snapshot.watches_view, self.view.watch_key)
+                if job is not None and job.get("health_state") == "needs_action":
+                    keys = f"{WATCH_REMEDIATION_KEYS}  {keys}"
         elif self.view.session:
             keys = MESSAGE_KEYS
         else:
