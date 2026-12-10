@@ -845,6 +845,19 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             saved = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["categories"]["quick"][0]["model"], "qwen4:35b-a3b")
 
+            # Text mode prints the applied line and then the current chain table.
+            text_code, text_out, text_err = run_cli(
+                [
+                    "--omh-home", str(root / "omh"),
+                    "--hermes-home", str(root / "hermes"),
+                    "model-chains", "preset", "local-only",
+                    "--local-model", "qwen4:35b-a3b",
+                ]
+            )
+            self.assertEqual(text_code, 0, text_err)
+            self.assertIn("Applied 'local-only' preset", text_out)
+            self.assertIn("Current model chains", text_out)
+
             # Non-generative model refused.
             bad_code, _bad_out, _bad_err = run_cli(
                 [

@@ -1241,10 +1241,10 @@ def cmd_model_chains_preset(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
     else:
         print(f"Applied '{preset}' preset across {len(categories)} categories in {path}.")
+        _print_state(_state(paths.omh_home, paths.hermes_home))
     warning = _old_plugin_warning(paths.omh_home, paths.hermes_home, _language(args))
     if warning:
         print(warning, file=sys.stderr)
-        _print_state(_state(paths.omh_home, paths.hermes_home))
     return 0
 
 
