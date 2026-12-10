@@ -24,7 +24,8 @@ from .theme import Theme
 INTERVAL_SECONDS = 60.0
 MAX_BACKOFF_SECONDS = 300.0
 MIN_GAP_SECONDS = 2.0
-_CRON_FILES = ("jobs.json", "executions.db", "executions.db-wal")
+# Every ledger `cron_proof_payload` reads: a delivery that turns `failed` only writes `deliveries.db`.
+_CRON_FILES = ("jobs.json", "executions.db", "executions.db-wal", "deliveries.db", "deliveries.db-wal")
 _DEFAULT_PROFILE = "default"
 _DELETED_PROFILES = ".deleted"
 _PROFILE_CAP = 64

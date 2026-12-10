@@ -2598,6 +2598,21 @@ class BotBoard(Pager):
             self._follow = True
         return True
 
+    def _paste(self, text: str) -> None:
+        """A bracketed paste types into the template field or the list filter that owns the keys, as one line."""
+        line = "".join(char for char in " ".join(text.splitlines()) if char.isprintable())
+        if not line:
+            return
+        if self._template_mode == "form":
+            if self._template_field_idx == 0:
+                self._template_target += line
+            elif self._template_field_idx == 1:
+                self._template_what += line
+        elif self._filter_active and not self._template_mode:
+            self._set_active_filter(self._active_filter() + line)
+            self.top = 0
+            self._follow = True
+
     def _switch_tab(self, tab: Literal["bots", "watches"]) -> None:
         if self.view.tab == tab and not self.view.profile and not self.view.session and self.view.watch_key is None:
             return
@@ -2608,6 +2623,9 @@ class BotBoard(Pager):
         """One key; False when the person closed the board."""
         if self.search_active:
             return super().handle_key(event, rows)
+        if isinstance(event, Paste):
+            self._paste(event.text)
+            return True
         if not isinstance(event, Key):
             return True
         if self._template_mode:

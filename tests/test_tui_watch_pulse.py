@@ -127,6 +127,48 @@ class WatchPulseTests(unittest.TestCase):
             self.assertEqual(state4, WatchPulseState(needs_action=0, fingerprint=()))
             self.assertEqual(calls, 2)
 
+    def test_a_delivery_that_fails_later_raises_the_chip_without_another_file_moving(self) -> None:
+        # Hermes records a failed delivery only in `cron/deliveries.db`; jobs.json and executions.db stay as they were.
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cron = Path(tmp) / ".hermes" / "cron"
+            cron.mkdir(parents=True)
+            (cron / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "j1", "name": "j1", "schedule": "every 5m", "enabled": True,
+                "last_run_at": "2026-12-09T08:00:00Z", "last_status": "ok",
+            }]}), encoding="utf-8")
+            executions = sqlite3.connect(str(cron / "executions.db"))
+            executions.execute(
+                "CREATE TABLE executions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, status TEXT NOT NULL, "
+                "claimed_at TEXT NOT NULL, finished_at TEXT, error TEXT, delivery_outcome TEXT)"
+            )
+            executions.execute("INSERT INTO executions (id, job_id, status, claimed_at, finished_at) "
+                               "VALUES ('e1', 'j1', 'ok', '2026-12-09T08:00:00Z', '2026-12-09T08:00:05Z')")
+            executions.commit()
+            executions.close()
+            deliveries_path = cron / "deliveries.db"
+            deliveries = sqlite3.connect(str(deliveries_path))
+            deliveries.execute(
+                "CREATE TABLE deliveries (execution_id TEXT PRIMARY KEY, status TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, finished_at TEXT, error TEXT)"
+            )
+            deliveries.execute("INSERT INTO deliveries VALUES ('e1', 'pending', '2026-12-09T08:00:06Z', NULL, NULL)")
+            deliveries.commit()
+            deliveries.close()
+            before = read_watch_pulse(cron.parent)
+            self.assertEqual(before.needs_action, 0)
+
+            deliveries = sqlite3.connect(str(deliveries_path))
+            deliveries.execute("UPDATE deliveries SET status = 'failed', error = 'not_in_channel'")
+            deliveries.commit()
+            deliveries.close()
+            stamp = deliveries_path.stat().st_mtime_ns + 2_000_000_000  # a coarse-mtime filesystem still sees a move
+            os.utime(deliveries_path, ns=(stamp, stamp))
+
+            after = read_watch_pulse(cron.parent, previous=before)
+            self.assertEqual(after.needs_action, 1)
+
     def test_poller_wakes_on_alert_change_and_stops_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

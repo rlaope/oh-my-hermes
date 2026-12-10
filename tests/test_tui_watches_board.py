@@ -27,7 +27,7 @@ from omh.tui.bot_board import (
     watch_detail_lines,
     watches_lines,
 )
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, RIGHT, TAB, Key
+from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, RIGHT, TAB, Key, Paste
 from omh.tui.theme import DEFAULT_THEME
 from test_tui_bot_board import FakeReader, FixtureRoot, NOW, commands, lines_text, send
 from test_tui_modes import make_app
@@ -338,6 +338,26 @@ class WatchesUnitTests(unittest.TestCase):
         self.assertEqual(
             board.pending_draft,
             "Watch Slack #ops and tell me first when a post is about: outages. Check every 15 min.",
+        )
+
+    def test_a_paste_types_into_the_template_field_and_the_list_filter(self) -> None:
+        board = BotBoard("bots", clock=lambda: NOW, view=BoardView(tab="watches"))
+        board.take(_sample_snapshot(board.view))
+        board.handle_key(Key(CHAR, "/"), 24)
+        board.handle_key(Key(CHAR, "a"), 24)
+        board.handle_key(Paste("lpha\nbeta"), 24)
+        self.assertEqual(board._active_filter(), "alpha beta")
+        board.handle_key(Key(ESCAPE), 24)
+        board.handle_key(Key(CHAR, "n"), 24)
+        board.handle_key(Key(CHAR, "1"), 24)  # Slack: the target field owns the keys
+        board.handle_key(Paste("https://x.slack.com/archives/C1"), 24)
+        board.handle_key(Key(TAB), 24)
+        board.handle_key(Paste("outages"), 24)
+        self.assertFalse(board.handle_key(Key(ENTER), 24))
+        self.assertEqual(
+            board.pending_draft,
+            "Watch Slack https://x.slack.com/archives/C1 and tell me first when a post is about: outages. "
+            "Check every 5 min.",
         )
 
     def test_template_picker_enter_opens_selected_source_form(self) -> None:

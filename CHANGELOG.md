@@ -14,6 +14,15 @@ All notable changes will be documented here.
   offline. Built-in agents keep their own marks unchanged; only registry-only agents draw the registry icon, with
   the generic mark as fallback. BOUNDARY rule 94.
 
+- **OMH TUI: Bots & Watches in one read-only board, an alert-only watch chip, and Vim pager keys.** `/bots` now
+  shows on the launch card at every size; `/watches` (also `Space w` in Vim NORMAL, or the `2`/`Tab` tab on the
+  board) groups this machine's Hermes cron watches into Needs your action / Retrying / Healthy & quiet / Paused,
+  with an Activity & proof view per watch and a 10-source template picker that stages a prompt into the composer
+  (it asks before replacing a draft and never schedules anything). The info line shows `! N watches · Ctrl+S` only
+  while a watch needs action, read off the screen's thread and only when a cron ledger changed, including a
+  delivery that fails later. Pagers add Ctrl+D/U/F/B, `gg`, and `/` search with `n`/`N`; pasting into the board's
+  filter and template fields works. (#3509 by @DanRioDev)
+
 - **omher's Diff tab can commit, push and open a pull request from a worktree, each on its own press.**
   A ship row under the diff shows the branch and ahead/behind, a message prefilled from the thread title, and a file
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
