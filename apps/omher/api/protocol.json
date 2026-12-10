@@ -1467,6 +1467,10 @@
       },
       "result": "{ job: string }"
     },
+    "automations.proof": {
+      "params": {},
+      "result": "CronProofRead"
+    },
     "automations.remove": {
       "params": {
         "bot": {

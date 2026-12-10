@@ -1640,20 +1640,25 @@ def _agents_lines(
     extra_seconds: float,
     theme: Theme,
     motion: bool = True,
+    *,
+    inset: Line = (),
+    decorate: Callable[[Mapping[str, Any], Line], Line] | None = None,
 ) -> list[Line]:
-    lines = [_agents_header(payload, columns, theme, agents)]
+    lines = [_line(*inset, *_agents_header(payload, columns, theme, agents))]
     kept = _kept_rows(agents, layout.rows_shown)
     shown = [agents.rows[index] for index in kept]
     grid = _grid(shown)
     frame = _frame(now) if motion else 0
     for index in kept:
         row = agents.rows[index]
-        lines.append(_activity_row(row, index < agents.main_count, grid, columns, frame, extra_seconds, theme))
+        cells = _activity_row(row, index < agents.main_count, grid, columns, frame, extra_seconds, theme)
+        line = _line(*inset, *cells)
+        lines.append(decorate(row, line) if decorate is not None else line)
     hidden = _hidden_rows(agents, layout.rows_shown)
     if shown and hidden:
         cut = [row for index, row in enumerate(agents.rows) if index not in kept]
         done = not agents.hidden and all(row.get("state") == "done" for row in cut)
-        lines.append(_line(Span(f"  +{hidden} {'done' if done else 'more'}", theme.muted)))
+        lines.append(_line(*inset, Span(f"  +{hidden} {'done' if done else 'more'}", theme.muted)))
     return lines
 
 
@@ -1846,6 +1851,8 @@ def panel_lines(
     color_depth: str = TRUECOLOR,
     plan_folded: bool = False,
     fold_key: str = "",
+    on_activity_rows: Callable[[Sequence[Mapping[str, Any]]], None] | None = None,
+    decorate_activity: Callable[[Mapping[str, Any], Line], Line] | None = None,
 ) -> list[Line]:
     """The panel rows for one HUD payload: never more than `max_rows`, none wider than `width` cells.
 
@@ -1886,8 +1893,10 @@ def panel_lines(
     lines: list[Line] = []
     if agents is not None and layout.agents_on:
         inset = (Span(" " * agents_inset),) if agents_inset > 0 else ()
-        rows = _agents_lines(payload, agents, layout, max(20, columns - agents_inset), now, extra, theme, motion)
-        lines += [_line(*inset, *row) for row in rows]
+        if on_activity_rows is not None:
+            on_activity_rows([agents.rows[i] for i in _kept_rows(agents, layout.rows_shown)])
+        lines += _agents_lines(payload, agents, layout, max(20, columns - agents_inset), now, extra, theme, motion,
+                               inset=inset, decorate=decorate_activity)
     if dag is not None and layout.dag_on and layout.dag_budget > 0:
         lines += _dag_lines(dag, layout.dag_budget, columns, theme, color_depth)
     if plan is not None and layout.plan_on:

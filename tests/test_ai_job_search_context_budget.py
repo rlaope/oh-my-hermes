@@ -630,7 +630,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # The Google route choice (plan or Gemini API key, `omh model-chains provider gemini-route`) then
         # joins model-setup's provider next action; only model-setup moves, and the pin before it was
         # 703bced0b87a22eb47478193e7a38588b4d905517fa082d4d68114edda4e927d. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b')
+        # Merged with main: automation-blueprint then names the opt-in quiet_swe_watch preset, the
+        # watch-graduation card and read-only `omh hermes cron-proof`; only automation-blueprint moves. This
+        # branch's pin was 12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b, and main's was
+        # 9613736f21df657fe1d9e91f2d8f4fbc4eee14c3d69c703c69b7479f022df7f2. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), '2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

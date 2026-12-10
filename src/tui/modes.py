@@ -254,6 +254,7 @@ def info_line(
     badge: Sequence[Line] = (),
     branch: Sequence[Line] = (),
     background: Sequence[Line] = (),
+    watch: Line = (),
     right_spare: int = 0,
     right_full: frozenset[Line] | int = 0,
     editing: str = "",
@@ -348,61 +349,72 @@ def info_line(
     said = [form for form in notice if form] if badges[0] else []
     noticed = (*badges[0], Span(" " * BADGE_GAP), *said[0]) if said else ()
     versioned = (*badges[0], Span(" " * BADGE_GAP), *said[-1]) if len(said) > 1 else badges[0]
-    tries = [(noticed, branches[0], rows[0], sides[0])] if noticed else []
-    tries += [(versioned, branches[0], rows[0], side) for side in sides[: spare + 1]]
-    tries += [(versioned, branches[0], form, sides[spare]) for form in [*rows[1:], ()]]
-    tries += [(versioned, branches[0], (), side) for side in sides[spare + 1 :]]
+    watch_forms = (watch, ()) if watch else ((),)
+    tries: list[tuple[Line, Line, Line, Line, Line]] = []
+    if noticed:
+        tries.append((noticed, branches[0], rows[0], watch_forms[0], sides[0]))
+        if watch:
+            tries.append((noticed, branches[0], rows[0], (), sides[0]))
+    for side in sides[: spare + 1]:
+        for shown_watch in watch_forms:
+            tries.append((versioned, branches[0], rows[0], shown_watch, side))
+    for form in [*rows[1:], ()]:
+        for shown_watch in watch_forms:
+            tries.append((versioned, branches[0], form, shown_watch, sides[spare]))
+    for side in sides[spare + 1 :]:
+        for shown_watch in watch_forms:
+            tries.append((versioned, branches[0], (), shown_watch, side))
     unversioned = badges[1] if len(badges) > 1 else badges[0]  # the version goes before the branch name is cut
     if mode in (MODE_ACCEPT, MODE_ACCEPT_PLAN) and not any(forms) and len(sides) > 1 and width >= 58:
         # With approvals off at >= 60 cols, keep the text warning and telemetry (model, ctx%, effort) by
         # dropping the cycle hint, badge, and branch before dropping telemetry.
         warn_width = line_width(label_of(1))
         compact_tries = [
-            *((unversioned, branches[-1], (), side) for side in sides[:-1]),
-            *((form, branches[-1], (), side) for form in [*badges[2:], ()] for side in sides[:-1]),
-            *(((), (), (), side) for side in sides[:-1]),
+            *((unversioned, branches[-1], (), (), side) for side in sides[:-1]),
+            *((form, branches[-1], (), (), side) for form in [*badges[2:], ()] for side in sides[:-1]),
+            *(((), (), (), (), side) for side in sides[:-1]),
         ]
         full_sides = right_full if isinstance(right_full, (set, frozenset)) else (sides[:right_full] if right_full > 0 else ())
         chosen = None
         if full_sides:
             chosen = next(
-                (tried for tried in tries if tried[3] in full_sides and fits(line_width(lead(*tried[:3])) + whole, tried[3])),
+                (tried for tried in tries if tried[4] in full_sides and fits(line_width(lead(*tried[:4])) + whole, tried[4])),
                 None,
             )
             if chosen is None:
                 chosen = next(
-                    (tried for tried in compact_tries if tried[3] in full_sides and fits(line_width(lead(*tried[:3])) + warn_width, tried[3])),
+                    (tried for tried in compact_tries if tried[4] in full_sides and fits(line_width(lead(*tried[:4])) + warn_width, tried[4])),
                     None,
                 )
         if chosen is None:
             chosen = next(
-                (tried for tried in tries if fits(line_width(lead(*tried[:3])) + whole, tried[3])),
+                (tried for tried in tries if fits(line_width(lead(*tried[:4])) + whole, tried[4])),
                 None,
             )
         if chosen is None:
             chosen = next(
-                (tried for tried in compact_tries if fits(line_width(lead(*tried[:3])) + warn_width, tried[3])),
+                (tried for tried in compact_tries if fits(line_width(lead(*tried[:4])) + warn_width, tried[4])),
                 None,
             )
         if chosen is None:
             fallback_tries = [
-                *((unversioned, form, (), ()) for form in branches),
-                *((form, branches[-1], (), ()) for form in [*badges[2:], ()]),
-                ((), (), (), ()),
+                *((unversioned, form, (), (), ()) for form in branches),
+                *((form, branches[-1], (), (), ()) for form in [*badges[2:], ()]),
+                ((), (), (), (), ()),
             ]
             chosen = next(
-                (tried for tried in fallback_tries if fits(line_width(lead(*tried[:3])) + warn_width, tried[3])),
+                (tried for tried in fallback_tries if fits(line_width(lead(*tried[:4])) + warn_width, tried[4])),
                 fallback_tries[-1],
             )
-        shown_badge, shown_branch, shown_row, shown_right = chosen
+        shown_badge, shown_branch, shown_row, shown_watch, shown_right = chosen
     else:
-        tries += [(unversioned, form, (), ()) for form in branches]
-        tries += [(form, branches[-1], (), ()) for form in [*badges[2:], ()]]
-        tries += [((), (), (), ())]
-        shown_badge, shown_branch, shown_row, shown_right = next(
-            (tried for tried in tries if fits(line_width(lead(*tried[:3])) + whole, tried[3])), tries[-1]
+        tries += [(unversioned, form, (), (), ()) for form in branches]
+        tries += [(form, branches[-1], (), (), ()) for form in [*badges[2:], ()]]
+        tries += [((), (), (), (), ())]
+        shown_badge, shown_branch, shown_row, shown_watch, shown_right = next(
+            (tried for tried in tries if fits(line_width(lead(*tried[:4])) + whole, tried[4])), tries[-1]
         )
-    front = lead(shown_badge, shown_branch, shown_row)
+    front = lead(shown_badge, shown_branch, shown_row, shown_watch)
     room = width - (line_width(shown_right) + INFO_GAP if shown_right else 0) - line_width(front)
     label = label_of(0)
     hint = ""
