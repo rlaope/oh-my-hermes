@@ -50,6 +50,14 @@ All notable changes will be documented here.
     `gemini_route` field ("invalid: unsupported fields" or an unknown kind) and ignores the whole document. Before
     rolling back, run `omh model-chains provider gemini-route clear` and
     `omh model-chains provider clear google-ai-ultra` (or delete the file and rerun `omh setup`).
+
+- **A Herdr app (herdr-core) pane gets back its own dropped OMH session, not the newest one from its folder.** The
+  terminal key a dropped session is matched by had no herdr-core name, so in the Herdr app it fell back to an outer
+  terminal's id the core inherited (the same in every pane) or to none, and auto-resume chose by folder: after a core
+  restart or a reboot, two OMH panes in one project could reopen each other's sessions. `HC_TERMINAL_ID`, the
+  address herdr-core keeps for a lost terminal's new shell, now keys the session, after `HERDR_PANE_ID` and ahead of
+  the outer terminals' ids.
+
 - **omher: one `~` in a bot's answer is plain text again; only `~~two~~` strike through (#3514).** Two ranges in one
   paragraph ("약 85~95 % ... 5~15 %") struck everything between them and hid both tildes, because remark-gfm reads a
   single tilde as strikethrough by default. The answer view now reads tildes as GitHub does (`singleTilde: false`);

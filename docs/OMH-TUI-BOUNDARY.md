@@ -885,7 +885,7 @@ Every TUI that takes a stored session records it in
 `omh_tui_live_sessions/v1`, written 0600, at most 64 entries): the session id,
 the Hermes home it runs in, the folder, the terminal it runs in as `NAME=value`
 of the first terminal variable set (`OMHER_TERMINAL_LINK`, `CMUX_SURFACE_ID`,
-`HERDR_PANE_ID`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `KITTY_WINDOW_ID`,
+`HERDR_PANE_ID`, `HC_TERMINAL_ID`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `KITTY_WINDOW_ID`,
 `WEZTERM_PANE`, `WT_SESSION`, `OTTY_PANE_ID`, `TMUX_PANE`; only read, no
 terminal's own files are written), the pid and boot of each TUI that holds it
 open, and how the session ended. Nothing said in a session is recorded, and nothing leaves
