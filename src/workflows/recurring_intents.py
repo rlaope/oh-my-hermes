@@ -979,6 +979,11 @@ def recurring_intent_revision_id(record: dict[str, Any]) -> str:
     revision and any meaningful change produces a different one.
     """
     material = {field: _digest_value(record, field) for field in REVISION_DIGEST_FIELDS}
+    # Records stored before presets existed carry no `policy_preset`; a bare
+    # (empty) preset stays out of the material so their revision ids, and the
+    # occurrences linked to them, still validate.
+    if not material.get("failure_policy.policy_preset"):
+        material.pop("failure_policy.policy_preset", None)
     canonical = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return f"rev-{sha256_text(canonical)[:16]}"
 

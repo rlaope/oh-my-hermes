@@ -827,6 +827,7 @@ def _lane_row(
         "scope": scope,
         "state": state,
         "task_id": _short_task_id(task["id"]),
+        "full_task_id": task["id"],
         "role": _first_skill(task["skills"]) or "worker",
         "action": _text(task["title"], limit=_ACTION_LIMIT),
         "alias": "",

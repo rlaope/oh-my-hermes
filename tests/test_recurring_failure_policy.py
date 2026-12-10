@@ -891,6 +891,17 @@ class PolicyPresetTests(unittest.TestCase):
         activated = _activate(record)
         self.assertEqual(activated["lifecycle"]["state"], "activated")
 
+    def test_intent_stored_before_presets_still_validates(self) -> None:
+        # A record written by the previous release has no `policy_preset` key; its stored
+        # revision id (and every occurrence linked to it) must keep validating.
+        stored = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
+        del stored["failure_policy"]["policy_preset"]
+        self.assertEqual(validate_recurring_intent(stored), [])
+        bare = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
+        self.assertEqual(stored["revision"]["revision_id"], bare["revision"]["revision_id"])
+        preset = build_recurring_intent(REQUEST, policy_preset="quiet_swe_watch", created_at="2026-06-16T00:00:00Z")
+        self.assertNotEqual(preset["revision"]["revision_id"], bare["revision"]["revision_id"])
+
     def test_unknown_policy_preset_raises_value_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "unsupported recurring intent policy_preset"):
             build_recurring_intent(REQUEST, policy_preset="unknown_preset", created_at="2026-06-16T00:00:00Z")

@@ -26,6 +26,7 @@ mod git_branch;
 mod hermes_auth;
 mod keep;
 mod layout;
+mod note_click;
 mod osc7501;
 mod past_chats;
 mod peers;
@@ -1911,6 +1912,8 @@ pub fn run() {
             app.manage(layout::LayoutWatcher::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
+            // a click on one of omher's notifications brings the window up and tells the page which note (note_click.rs)
+            note_click::watch(app.handle());
             app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
             let tray_ok = match tray::build(app.handle()) {
