@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
+  The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
+  Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
+  note itself shows and focuses the main window (on Windows with a brief always-on-top raise for the foreground lock)
+  and tells the page the note's number; the page opens only what it registered under that number, and nothing in a
+  notification is opened or run. A click no system reports (a toast from the Action Center) still opens the note on
+  the next focus, as before.
+
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
   and whether omher already offers it, the person added it, or its program is installed; search matches name and

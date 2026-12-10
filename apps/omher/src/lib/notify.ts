@@ -9,7 +9,7 @@ import { t } from "../i18n";
 export interface Note {
   title: string;
   body: string;
-  /** Which bot to open when the notification is clicked (browser build only). */
+  /** Which bot the notification is about. */
   bot: string;
   /** Collapse repeats of the same kind for the same bot. */
   tag: string;
@@ -217,7 +217,42 @@ async function permitted(): Promise<boolean> {
   return granted ?? false;
 }
 
-/** The bot to open when omher next gets focus after a desktop notification (the desktop plugin reports no click). */
+/** How many desktop notes keep their click: an older one's click still brings omher up but opens nothing. */
+export const CLICKS_KEPT = 50;
+
+/** The desktop notes' clicks, by the number each note was shown with (its plugin `id`, an i32). The numbers start at a
+ *  random point so a note left on screen by an earlier page (a reload) does not match a new note's click. Pure. */
+export function createNoteClicks(cap = CLICKS_KEPT, start = Math.floor(Math.random() * 0x40000000)) {
+  const open = new Map<number, () => void>();
+  let next = start;
+  return {
+    /** A number for a new note, keeping `fn` as its click when there is one. */
+    add(fn?: () => void): number {
+      const id = next;
+      next = next >= 0x7fffffff ? 1 : next + 1;
+      if (!fn) return id;
+      open.set(id, fn);
+      while (open.size > cap) open.delete(open.keys().next().value as number);
+      return id;
+    },
+    /** The click of note `id`, once; `undefined` for a number no kept note has. */
+    take(id: unknown): (() => void) | undefined {
+      if (typeof id !== "number") return undefined;
+      const fn = open.get(id);
+      open.delete(id);
+      return fn;
+    },
+    size: () => open.size,
+  };
+}
+
+const noteClicks = createNoteClicks();
+
+/** How long a focus waits for the click that brought omher up, so the clicked note wins over the focus fallback. */
+export const FOCUS_OPEN_WAIT_MS = 300;
+
+/** The bot to open when omher next gets focus after a desktop notification, for a click no system reports (a
+ *  Windows toast clicked in the Action Center, a notification server without actions). */
 let openOnFocus: (() => void) | null = null;
 let focusHooked = false;
 function armFocusOpen(open: () => void): void {
@@ -225,20 +260,43 @@ function armFocusOpen(open: () => void): void {
   if (focusHooked || typeof window === "undefined") return;
   focusHooked = true;
   window.addEventListener("focus", () => {
-    const fn = openOnFocus;
-    openOnFocus = null;
-    fn?.();
+    setTimeout(() => {
+      const fn = openOnFocus;
+      openOnFocus = null;
+      fn?.();
+    }, FOCUS_OPEN_WAIT_MS);
   });
 }
 
-/** Show `note`. `onClick` opens that bot's chat: on a click (browser build), or with `focusOpen` when the desktop app
- *  next gets focus after it was shown in the background. Never throws. */
+/** A click the shell reports (`note_click.rs`): bring up is done there; this opens what note `id` was about. The
+ *  click was reported, so the focus it brings opens no guessed note, even when `id` is no longer kept. */
+function onNoteClick(id: unknown): void {
+  openOnFocus = null;
+  noteClicks.take(id)?.();
+}
+
+let clicksHooked = false;
+async function hookClicks(): Promise<void> {
+  if (clicksHooked) return;
+  clicksHooked = true;
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen("note-click", (e) => onNoteClick(e.payload));
+  } catch {
+    clicksHooked = false;
+  }
+}
+
+/** Show `note`. `onClick` opens that bot's chat on a click: the browser's `onclick`, or in the desktop app the shell's
+ *  `note-click` with the number the note was shown with. With `focusOpen` it also opens when the desktop app next gets
+ *  focus after the note was shown in the background, for a click the system does not report. Never throws. */
 export async function showNote(note: Note, onClick?: () => void, focusOpen = false): Promise<void> {
   if (!(await permitted())) return;
   try {
     if (isTauri()) {
       const n = await import("@tauri-apps/plugin-notification");
-      n.sendNotification({ title: note.title, body: note.body });
+      if (onClick) await hookClicks();
+      n.sendNotification({ id: noteClicks.add(onClick), title: note.title, body: note.body });
       if (focusOpen && onClick && !windowWatched()) armFocusOpen(onClick);
       return;
     }
