@@ -54,6 +54,10 @@ HEALTH_STATES: Final = (
 _JOB_ID_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _MONITOR_ERROR_RE: Final = re.compile(r"^error reason=([a-z_]{1,40})(?:\s|$)")
 _MONITOR_STOP_WATCH_RE: Final = re.compile(r"^next=stop_watch reason=([a-z_]{1,40})(?:\s|$)")
+# The reasons pr_watch.py stops a watch on its own (`stop_watch` for a merged or closed PR, or the deadline): the
+# watch ended, it did not fail. `state_unreadable` (and any other reason) stays a silent failure. Same set as the
+# omher bridge's WATCH_ENDED.
+_WATCH_ENDED_REASONS: Final = frozenset({"merged", "closed", "deadline"})
 
 _EXECUTION_COLS: Final = (
     "id",
@@ -332,7 +336,8 @@ def _read_monitor_signal(output_dir: Path, job_id: str) -> dict[str, Any] | None
             return {"kind": "error", "reason": err_match.group(1), "silent_green": True}
         stop_match = _MONITOR_STOP_WATCH_RE.match(line)
         if stop_match:
-            return {"kind": "stop_watch", "reason": stop_match.group(1), "silent_green": True}
+            reason = stop_match.group(1)
+            return {"kind": "stop_watch", "reason": reason, "silent_green": reason not in _WATCH_ENDED_REASONS}
     return None
 
 
@@ -477,7 +482,7 @@ def _build_job_record(
     }
 
 
-def _inspect_profile(profile_name: str, profile_home: Path) -> dict[str, Any]:
+def _inspect_profile(profile_name: str, profile_home: Path, *, home_may_be_link: bool = False) -> dict[str, Any]:
     empty_queue = {"pending": 0, "delivering": 0, "failed": 0, "unknown": 0}
     base: dict[str, Any] = {
         "profile": profile_name,
@@ -489,7 +494,9 @@ def _inspect_profile(profile_name: str, profile_home: Path) -> dict[str, Any]:
         "jobs": [],
     }
 
-    if _has_symlink(profile_home):
+    # The Hermes root itself is the user's chosen home (a dotfiles `~/.hermes`
+    # link is common); only a link under `profiles/` escapes the tree.
+    if not home_may_be_link and _has_symlink(profile_home):
         base["state"] = "refused"
         base["error"] = "profile_dir_symlink"
         return base
@@ -613,64 +620,75 @@ def _serialized_size(payload: dict[str, Any]) -> int:
     return len(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
 
+def _item_size(item: Any) -> int:
+    # One list element plus its separating comma in the compact encoding.
+    return len(json.dumps(item, sort_keys=True, separators=(",", ":")).encode("utf-8")) + 1
+
+
 def _fit(payload: dict[str, Any]) -> dict[str, Any]:
-    """Enforce serialized payload < OUTPUT_MAX (1 MiB) by trimming oldest executions first."""
+    """Enforce serialized payload < OUTPUT_MAX (1 MiB) by trimming oldest executions first.
+
+    The whole payload is serialized once per pass, not once per trimmed row:
+    each pass drops rows by their own encoded size until the measured excess
+    is covered, then re-measures. A fleet of hundreds of jobs therefore fits in
+    a few passes instead of thousands of full re-encodings.
+    """
     payload["counts"] = _aggregate_counts(payload["profiles"])
-    while _serialized_size(payload) >= OUTPUT_MAX:
-        # 1. Trim oldest execution from the job with the most executions.
+    while (size := _serialized_size(payload)) >= OUTPUT_MAX:
+        excess = size - OUTPUT_MAX + 1
+        if _trim_bytes(payload, excess):
+            payload["truncated"] = True
+            payload["counts"] = _aggregate_counts(payload["profiles"])
+            continue
+        break
+    payload["counts"] = _aggregate_counts(payload["profiles"])
+    return payload
+
+
+def _trim_bytes(payload: dict[str, Any], excess: int) -> bool:
+    """Drop rows in the original priority order until about `excess` bytes are gone."""
+    removed = 0
+    trimmed = False
+    while removed < excess:
+        size = _trim_one(payload)
+        if size is None:
+            break
+        removed += size
+        trimmed = True
+    return trimmed
+
+
+def _trim_one(payload: dict[str, Any]) -> int | None:
+    """Drop one row (oldest execution, then oldest incident, then a job); return its encoded size."""
+    for key in ("executions", "incidents"):
         best_job: dict[str, Any] | None = None
         best_len = 0
         for prof in payload["profiles"]:
             for job in prof["jobs"]:
-                elen = len(job["executions"])
-                if elen > best_len:
-                    best_len = elen
+                if len(job[key]) > best_len:
+                    best_len = len(job[key])
                     best_job = job
-        if best_job is not None and best_len > 0:
-            best_job["executions"].pop()
-            payload["truncated"] = True
-            continue
-
-        # 2. Trim oldest incident from the job with the most incidents.
-        best_inc_job: dict[str, Any] | None = None
-        best_inc_len = 0
-        for prof in payload["profiles"]:
-            for job in prof["jobs"]:
-                ilen = len(job["incidents"])
-                if ilen > best_inc_len:
-                    best_inc_len = ilen
-                    best_inc_job = job
-        if best_inc_job is not None and best_inc_len > 0:
-            best_inc_job["incidents"].pop()
-            payload["truncated"] = True
-            continue
-
-        # 3. Last resort: trim jobs from the profile with the most jobs.
-        best_prof: dict[str, Any] | None = None
-        best_jlen = 0
-        for prof in payload["profiles"]:
-            jlen = len(prof["jobs"])
-            if jlen > best_jlen:
-                best_jlen = jlen
-                best_prof = prof
-        if best_prof is not None and best_jlen > 0:
-            best_prof["jobs"].pop()
-            payload["truncated"] = True
-            payload["counts"] = _aggregate_counts(payload["profiles"])
-            continue
-
-        break
-
-    payload["counts"] = _aggregate_counts(payload["profiles"])
-    return payload
+        if best_job is not None:
+            return _item_size(best_job[key].pop())
+    best_prof: dict[str, Any] | None = None
+    best_jlen = 0
+    for prof in payload["profiles"]:
+        if len(prof["jobs"]) > best_jlen:
+            best_jlen = len(prof["jobs"])
+            best_prof = prof
+    if best_prof is not None:
+        return _item_size(best_prof["jobs"].pop())
+    return None
 
 
 def cron_proof_payload(hermes_home: Path, *, now: float | None = None) -> dict[str, Any]:
     """Read-only multi-profile Hermes cron proof payload (`omh_cron_proof/v1`)."""
     root = hermes_root(hermes_home)
     now_ts = time.time() if now is None else now
-    homes = [(DEFAULT_PROFILE, root), *hermes_profile_dirs(root)]
-    profiles = [_inspect_profile(name, home) for name, home in homes]
+    profiles = [
+        _inspect_profile(DEFAULT_PROFILE, root, home_may_be_link=True),
+        *(_inspect_profile(name, home) for name, home in hermes_profile_dirs(root)),
+    ]
     payload: dict[str, Any] = {
         "schema_version": CRON_PROOF_SCHEMA,
         "hermes_root": str(root),

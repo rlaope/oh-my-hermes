@@ -980,6 +980,13 @@ wake pipe on real Windows pipes.
   once the session's output has reached the bottom of the screen, or after
   Ctrl+L. Until then it leaves the mouse to the terminal, and the keys still
   open the list and the logs.
+- When the activity strip shows `↓ Kanban`, press Down or Ctrl+N on an
+  empty composer to select a `[bot]` row right where it is. Use `a` to open
+  actions beneath that row, or `Enter` to read the ticket. Neither leaves chat.
+  `Esc` backs out one step at a time and leaves the chat draft intact.
+  Type `/kanban` for the current board or `/kanban needs` for tickets waiting
+  on a person, both below the composer. In those views, `Tab` or `n` switches
+  between Board and Needs You, and `r` refreshes. Approve and archive in Hermes.
 - A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, an
   agent's log, the bot board, `/keys`) takes the mouse for itself, since that
   screen has no scrollback for the terminal to scroll: the wheel scrolls the
@@ -1530,7 +1537,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Ctrl+S | Opens the bot board, as `/bots` does: this machine's Hermes profiles, their gateways and sessions, read-only |
 | Ctrl+P | Folds the plan above the composer to its header and the item it is on, or expands it again, while a turn runs or between turns; the header says which on its right; on an open menu, Ctrl+P and Ctrl+N move the menu instead |
 | ↑ | On an empty composer with prompts queued, takes them back into the composer to edit; a queued shell line comes back on its own |
-| ↓ / Ctrl+N | On an empty composer while the agent view under the info line shows subagents, gives its rows the keys as the agent list; in a DAG run, to its folding tree |
+| ↓ / Ctrl+N | On an empty composer while the agent view under the info line shows subagents, gives its rows the keys as the agent list; in a DAG run, to its folding tree; while it shows `↓ Kanban`, focuses the existing ticket rows |
 | ← / → | Move by a character; with Ctrl or Alt, by a word (Alt+B and Alt+F too) |
 | Home / End, Ctrl+A / Ctrl+E | Go to the start or the end of the line |
 | Backspace / Delete | Delete a character, or a paste chip or an `[Image #N]` token whole; deleting a token removes its image |
@@ -1561,6 +1568,8 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
 | Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
 | ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
+| ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
+| Tab / n, r | In `/kanban` or `/kanban needs`, switch between Board and Needs You, or refresh |
 | j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, bot-board detail) also support / line search and n / N (Esc clears search before closing) |
 | Drag, double click, triple click, wheel | In a pager (`/dag` and the bot board too), select text and copy it when you let go (without the rails), copy a word, copy a row, or scroll three lines; the footer says what the copy did |
 
@@ -1912,7 +1921,7 @@ next turn while one runs, so the running turn ends on the model it started with;
 (`/clear`), `/resume`, a skill and every other Hermes command wait, as they do in Claude Code. Also at once:
 `/stop` and `/steer`, which are for the running turn, `/queue`, `/btw` and `/bg`, which Hermes runs beside it, the
 commands about this terminal (`/help`, `/keys`, `/whats-new`, `/redraw`, `/history`, `/todos`, `/details`,
-`/logs`, `/dag`, `/bots`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
+`/logs`, `/dag`, `/bots`, `/kanban`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
 first and lets running turns finish, `/quit`, `/yolo`, `/effort <level>` and `/reasoning <level>`, the typed forms
 of Shift+Tab and Ctrl+T, which set the session and leave the turn as it is, and the ones that only say where they
 run. Bare `/reasoning`, or with anything but a level, is Hermes' own and waits. Interrupting is Esc or

@@ -61,7 +61,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                "move the menu instead"),
     ("↑", "On an empty composer with prompts queued, takes them back into the composer to edit; a queued shell line comes back on its own"),
     ("↓ / Ctrl+N", "On an empty composer while the agent view under the info line shows subagents, gives its rows the keys "
-          "as the agent list; in a DAG run, to its folding tree"),
+          "as the agent list; in a DAG run, to its folding tree; while it shows ↓ Kanban, focuses the existing ticket rows"),
     ("← / →", "Move by a character; with Ctrl or Alt, by a word (Alt+B and Alt+F too)"),
     ("Home / End, Ctrl+A / Ctrl+E", "Go to the start or the end of the line"),
     ("Backspace / Delete", "Delete a character, or a paste chip or an [Image #N] token whole; deleting a token "
@@ -168,6 +168,9 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                             "session's last messages or watch details (l / h also drill in/out), "
                                             "go back (on the top list, close the board), or read it again now; it "
                                             "reads again every 5 s by itself"),
+    ("↑ / ↓, a, Enter, Esc / q", "On focused Kanban rows, select a ticket, open actions beneath it, read details, "
+                                 "or go back without changing the chat draft"),
+    ("Tab / n, r", "In /kanban or /kanban needs, switch between Board and Needs You, or refresh"),
     ("j / k, Space / b, g / G, q or Esc", "In a pager (/history, /logs, an agent's log, this list), "
                                           "move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), "
                                           "or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, "

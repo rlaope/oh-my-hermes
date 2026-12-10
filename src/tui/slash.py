@@ -124,6 +124,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only (also Ctrl+S)",
                  echo_bare=False),
     SlashCommand("watches", LOCAL, "Inspect cron watches and health, read-only (/watches [new])", echo_bare=False),
+    SlashCommand("kanban", LOCAL, "Browse Kanban tickets and Needs You (/kanban needs)", echo_bare=False),
     SlashCommand("gateway", LOCAL, "Restart Hermes' gateway and reattach to this session (/gateway restart)"),
     SlashCommand("copy", LOCAL, "Copy the last reply to the clipboard"),
     SlashCommand("image", LOCAL, "Attach an image file to the next message (/image <path>)"),
@@ -273,6 +274,7 @@ RUNS_DURING_TURN = frozenset({
     "dag",  # pages through the delegation graph the HUD already read
     "bots",  # the read-only bot board
     "watches",  # the read-only watches tab of the bot board
+    "kanban",  # the Kanban strip under the composer; a ticket write goes to Hermes' board, never into the turn
     "copy",  # copies the last reply to the clipboard
     "theme",  # this terminal's look
     "wallpaper",  # this terminal's background and scene
