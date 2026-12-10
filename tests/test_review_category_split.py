@@ -22,7 +22,12 @@ import test_dag_tool as dag_tests  # helpers only
 from _cli_harness import run_cli
 from _delegation_state import PARENT
 
-from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
+from omh.coding.model_recommendations import (
+    MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
+    SHIPPED_MODEL_RECOMMENDATIONS,
+    load_recommendation_overrides,
+)
+from omh.coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
 from omh.coding.model_routing import (
     BUILTIN_CATEGORY_MODELS,
     CATEGORY_ROLE_SOURCES,
@@ -32,12 +37,15 @@ from omh.coding.model_routing import (
     resolve_model_route,
 )
 from omh.commands.model_chains import migrate_review_split, review_split_line
+from omh.commands.model_setup_overrides import load_category_overrides
 from omh.commands.update_change_note import _model_chain_changes
 from omh.mcp.bridge import _build_dag_plan_payload
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import dag_run
 from omh.plugin_bundle.omh.hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
+    delegation_route_provenance_path,
+    load_delegation_route_provenance,
     MIXTURE_CATEGORY_ALIASES,
     canonical_mixture_category,
     load_mixture_chain_overrides,
@@ -45,6 +53,7 @@ from omh.plugin_bundle.omh.hermes_delegation import (
     parse_mixture_chain_overrides,
 )
 from omh.plugin_bundle.omh.tools import dag_tool
+from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler
 
 SCHEMA = "mixture_chain_overrides/v1"
 # The owner's override on the machine this split was written on, before the update.
@@ -208,6 +217,76 @@ class AliasTests(unittest.TestCase):
             with self.subTest(options=options), patch.object(dag_tool, "delegation_backend",
                                                              return_value={"options": options}):
                 self.assertEqual(dag_tool.served_lint(finding, Path("/omh"), Path("/hermes")), finding if kept else [])
+
+
+class RecommendationOverrideAliasTests(unittest.TestCase):
+    SOL, OPUS = (dict(entry) for entry in SHIPPED_MODEL_RECOMMENDATIONS["categories"]["review-deep"])
+
+    def _document(self, categories: dict[str, object]) -> dict[str, object]:
+        return {"schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION, "categories": categories}
+
+    def test_a_recommendations_file_naming_review_reads_as_review_deep(self) -> None:
+        loaded = load_recommendation_overrides(self._document({"review": [self.OPUS]}))
+        self.assertEqual(list(loaded["categories"]), ["review-deep"])
+        self.assertEqual(loaded["categories"]["review-deep"][0]["model_alias"], "claude-opus-5-5")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recommendations.json"
+            path.write_text(json.dumps(self._document({"review": [self.SOL]})), encoding="utf-8")
+            status, stdout, stderr = run_cli(
+                ["coding", "model-route", "--executor", "codex", "--recommendations", str(path), "--category", "review"])
+        self.assertEqual((status, stderr), (0, ""), stdout)
+
+    def test_a_canonical_key_wins_over_review_and_unknown_keys_still_fail(self) -> None:
+        loaded = load_recommendation_overrides(self._document({
+            "review": [self.SOL], "review-deep": [self.OPUS]}))
+        self.assertEqual(loaded["categories"]["review-deep"][0]["model_alias"], "claude-opus-5-5")
+        with self.assertRaises(ValueError):
+            load_recommendation_overrides(self._document({"reviews": [self.SOL]}))
+
+    def test_a_runtime_category_config_naming_review_imports_as_review_deep(self) -> None:
+        for extra, expected in (({}, "gpt-6.2-sol"),
+                                ({"review-deep": {"model": "anthropic/claude-opus-5-5"}}, "claude-opus-5-5")):
+            with self.subTest(extra=sorted(extra)), TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                config = home / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]
+                config.parent.mkdir(parents=True)
+                config.write_text(json.dumps({"categories": {"review": {"model": "openai/gpt-6.2-sol"}, **extra}}),
+                                  encoding="utf-8")
+                overrides, _source = load_category_overrides(home)
+                self.assertIsNotNone(overrides)
+                self.assertEqual(list(overrides["categories"]), ["review-deep"])
+                self.assertEqual(overrides["categories"]["review-deep"][0]["model_alias"], expected)
+
+
+class DelegateRouteAliasTests(_NoAmbientProviders):
+    """`omh_delegate_route` takes `review` as review-deep, also from a route recorded before the split."""
+
+    def _call(self, root: Path, **args: object) -> dict:
+        return json.loads(omh_delegate_route_handler(
+            {"hermes_home": str(root / ".hermes"), "omh_home": str(root / ".omh"), **args}, session_id="s1"))
+
+    def test_set_and_fallback_on_review_route_review_deep(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _homes(root)
+            routed = self._call(root, action="set", category="review")
+            self.assertEqual((routed["status"], routed["category"]), ("routed", "review-deep"))
+            self.assertEqual(routed["applied"]["model"], "gpt-6.2-sol")
+            fallen = self._call(root, action="fallback", category="review")
+            self.assertEqual(fallen["category"], "review-deep")
+            self.assertEqual(fallen["applied"]["model"], "claude-opus-5-5")
+
+    def test_a_fallback_from_provenance_recorded_as_review_continues_review_deep(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _homes(root)
+            self._call(root, action="set", category="review-deep")
+            path = delegation_route_provenance_path(root / ".omh")
+            path.write_text(path.read_text(encoding="utf-8").replace('"review-deep"', '"review"'), encoding="utf-8")
+            self.assertEqual(load_delegation_route_provenance(root / ".omh")[-1]["category"], "review")
+            fallen = self._call(root, action="fallback")
+            self.assertEqual(fallen["category"], "review-deep")
+            self.assertEqual(fallen["applied"]["model"], "claude-opus-5-5")
 
 
 class ReviewLanesFanOutTests(unittest.TestCase):

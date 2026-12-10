@@ -15,7 +15,7 @@ import re
 from typing import Final, Iterable, Mapping
 
 from .model_contracts import dated_snapshot_base
-from .model_routing import MODEL_CATEGORIES, MODEL_ROLES
+from .model_routing import MODEL_CATEGORIES, MODEL_ROLES, canonical_model_category
 
 
 MODEL_RECOMMENDATION_CATALOG_SCHEMA_VERSION: Final[str] = "model_recommendation_catalog/v2"
@@ -666,7 +666,7 @@ def load_recommendation_overrides(
     normalized: dict[str, object] = {
         "schema_version": schema_version,
         "categories": _normalize_section(
-            raw.get("categories", {}), allowed=MODEL_CATEGORIES, section="categories"
+            _canonical_category_keys(raw.get("categories", {})), allowed=MODEL_CATEGORIES, section="categories"
         ),
         "role_suggestions": _normalize_section(
             raw.get("role_suggestions", {}),
@@ -851,6 +851,20 @@ def resolve_model_recommendation(
         available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
         inactive_candidates=inactive_candidates,
     )
+
+
+def _canonical_category_keys(value: object) -> object:
+    """Category keys under a retired name (`review`, split on 2026-12-10) read as their successor.
+
+    A key already spelled the canonical way wins over its alias; anything else is left for the section check.
+    """
+    if not isinstance(value, Mapping):
+        return value
+    renamed = {name: canonical_model_category(name) or name for name in value}
+    result = {name: chain for name, chain in value.items() if renamed[name] == name}
+    for name, chain in value.items():
+        result.setdefault(renamed[name], chain)
+    return result
 
 
 def _normalize_section(

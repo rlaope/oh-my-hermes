@@ -31,6 +31,7 @@ from ..delegation_routing import (
 from .. import delegation_fallback_chain as _fallback_chain
 from ..hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
+    MIXTURE_CATEGORY_ALIASES,
     PROVIDER_ENTITLEMENT_SOURCE_RECORDED,
     append_delegation_route_provenance,
     chain_alias_for,
@@ -80,6 +81,12 @@ _BACKEND_EVIDENCE_BOUNDARY = (
     "nothing. A selected option applies only when the delegate_task task carries it, "
     "and the backend decides; the child's own result `route` is what ran."
 )
+
+
+def _canonical_category(raw: object) -> str:
+    """The declared category with a retired name (`review`, split on 2026-12-10) read as its successor."""
+    text = str(raw or "").strip()
+    return MIXTURE_CATEGORY_ALIASES.get(text, text)
 
 
 def _backend_route(
@@ -959,7 +966,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         }
         return json.dumps(attach_public_observation(result, observation), ensure_ascii=False, sort_keys=True)
     if action in ("set", "fallback") and mode["backend"] != DEFAULT_BACKEND:
-        category = str(args.get("category", "") or "").strip()
+        category = _canonical_category(args.get("category"))
         model = str(args.get("model", "") or "").strip()
         effort = str(args.get("reasoning_effort", "") or "").strip()
         after_option = str(args.get("option", "") or "").strip() if action == "fallback" else ""
@@ -1113,6 +1120,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         (
             position, position_source, position_category, position_identity, position_identity_digest, walked,
         ) = _fallback_position(route, hermes_home, omh_home, session_id)
+        # Provenance written before the review split names `review`; it is review-deep now.
+        position_category = MIXTURE_CATEGORY_ALIASES.get(position_category, position_category)
         current_model = str(position.get("model", ""))
         current_provider = str(position.get("provider", ""))
         # The live route holds whatever was dispatched, which is the provider's
@@ -1151,7 +1160,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
                 "from": current_model,
             }
             return json.dumps(attach_public_observation(payload, observation), ensure_ascii=False, sort_keys=True)
-        category = str(args.get("category", "") or "").strip()
+        category = _canonical_category(args.get("category"))
         if category and category not in chains:
             payload = {
                 "status": "error",
@@ -1425,7 +1434,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     if provider_route_status.startswith("invalid:"):
         payload = {"status": "error", "error": provider_route_status}
         return json.dumps(attach_public_observation(payload, observation), ensure_ascii=False, sort_keys=True)
-    category = str(args.get("category", "") or "").strip()
+    category = _canonical_category(args.get("category"))
     model = str(args.get("model", "") or "").strip()
     effort = str(args.get("reasoning_effort", "") or "").strip()
     provider = str(args.get("provider", "") or "").strip()
