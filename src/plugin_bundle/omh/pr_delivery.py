@@ -61,6 +61,7 @@ BLOCKED_SCHEMA_VERSION: Final = "omh_pr_delivery_blocked/v1"
 TURN_ON_COMMAND: Final = "omh capability-policy pr-delivery on"
 TURN_OFF_COMMAND: Final = "omh capability-policy pr-delivery off"
 SHOW_COMMAND: Final = "omh capability-policy pr-delivery show"
+ADOPT_COMMAND: Final = "omh capability-policy pr-delivery adopt"
 
 # The fixed scope, recorded in every grant and compared on every read: a file
 # whose scope says anything else is not this grant and reads as off.
@@ -284,13 +285,21 @@ def opened_prs(omh_home: str | Path, hermes_home: str | Path) -> frozenset[tuple
 
 def opened_count(omh_home: str | Path, hermes_home: str | Path, session_id: str) -> int:
     """How many PRs the gate recorded as opened by this session: the per-run cap reads it."""
+    if not session_id:
+        return 0
     return sum(1 for row in _opened_rows(omh_home, hermes_home) if row.get("session_id") == session_id)
 
 
 def append_opened_pr(
-    omh_home: str | Path, hermes_home: str | Path, *, url: str, head_branch: str, session_id: str
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    *,
+    url: str,
+    head_branch: str,
+    session_id: str,
+    observed_from: str = "the output of the gh pr create call the grant allowed",
 ) -> bool:
-    """Record one PR the gate saw `gh pr create` open under the grant. Never raises."""
+    """Record one PR the gate saw `gh pr create` open under the grant, or that the person adopted. Never raises."""
     parsed = parse_pr_url(url)
     if parsed is None:
         return False
@@ -301,7 +310,7 @@ def append_opened_pr(
         "number": parsed[1],
         "head_branch": head_branch,
         "session_id": session_id,
-        "observed_from": "the output of the gh pr create call the grant allowed",
+        "observed_from": observed_from,
         "recorded_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
     line = (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")

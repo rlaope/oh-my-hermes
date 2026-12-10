@@ -39,6 +39,7 @@ from ..plugin_bundle.omh import pr_delivery
 from .common import _paths, _print_json, _wants_json
 
 CHANGE_SCHEMA_VERSION = "omh_pr_delivery_grant_change/v1"
+ADOPT_SCHEMA_VERSION = "omh_pr_delivery_adopt/v1"
 # How many opened-PR and refusal rows `show` carries, newest first.
 RECENT_LIMIT = 20
 # Hermes sets this for every command its terminal tool runs
@@ -203,6 +204,70 @@ def cmd_pr_delivery_off(args: argparse.Namespace) -> int:
     return _change(args, state="off")
 
 
+def cmd_pr_delivery_adopt(args: argparse.Namespace) -> int:
+    """Record an existing PR URL as owned by this profile's bot. Person-only, outside Hermes."""
+    marker = hermes_marker(os.environ)
+    if marker:
+        message = (
+            f"Refused: this runs inside a Hermes session ({marker} is set). Only the person adopts "
+            "a pull request into the PR delivery record, at their own terminal, outside Hermes."
+        )
+        if _wants_json(args):
+            _print_json({"schema_version": ADOPT_SCHEMA_VERSION, "refused": True, "reason": "inside_hermes_session",
+                         "message": message})
+        else:
+            print(message)
+        return EXIT_REFUSED
+    url = str(getattr(args, "url", "") or "").strip()
+    parsed = pr_delivery.parse_pr_url(url)
+    if parsed is None:
+        message = (
+            f"Refused: {url!r} is not a pull request URL. Expected https://<host>/<owner>/<repo>/pull/<number>."
+        )
+        if _wants_json(args):
+            _print_json({"schema_version": ADOPT_SCHEMA_VERSION, "refused": True, "reason": "invalid_pr_url",
+                         "message": message})
+        else:
+            print(message)
+        return EXIT_REFUSED
+    paths = _paths(args)
+    head_branch = str(getattr(args, "head_branch", "") or "").strip()
+    already = parsed in pr_delivery.opened_prs(paths.omh_home, paths.hermes_home)
+    if not already:
+        recorded = pr_delivery.append_opened_pr(
+            paths.omh_home,
+            paths.hermes_home,
+            url=url,
+            head_branch=head_branch,
+            session_id="",
+            observed_from=f"adopted by the person via {pr_delivery.ADOPT_COMMAND}",
+        )
+        if not recorded:
+            message = "Refused: could not write the opened-PR record."
+            if _wants_json(args):
+                _print_json({"schema_version": ADOPT_SCHEMA_VERSION, "refused": True, "reason": "write_failed",
+                             "message": message})
+            else:
+                print(message)
+            return EXIT_REFUSED
+    payload = {
+        "schema_version": ADOPT_SCHEMA_VERSION,
+        "profile": _profile(paths),
+        "url": url,
+        "repository": parsed[0],
+        "number": parsed[1],
+        "head_branch": head_branch,
+        "already_recorded": already,
+        "path": str(pr_delivery.opened_prs_path(paths.omh_home, paths.hermes_home)),
+    }
+    if _wants_json(args):
+        _print_json(payload)
+        return 0
+    status = "already recorded" if already else "adopted"
+    print(f"PR {url} is {status} for {payload['profile']}.")
+    return 0
+
+
 def _change(args: argparse.Namespace, *, state: str) -> int:
     marker = hermes_marker(os.environ)
     if marker:
@@ -300,3 +365,15 @@ def add_pr_delivery_commands(capability_policy_sub) -> None:
     turn_off = sub.add_parser("off", help="Withdraw the grant: unattended runs hand the push and the PR to you again.")
     turn_off.add_argument("--json", action="store_true", help="Print the machine-readable change.")
     turn_off.set_defaults(func=cmd_pr_delivery_off)
+    adopt = sub.add_parser(
+        "adopt",
+        help="Record an existing pull request URL as one this bot opened, so unattended runs may comment on it.",
+    )
+    adopt.add_argument("url", help="Full pull request URL (https://<host>/<owner>/<repo>/pull/<number>).")
+    adopt.add_argument(
+        "--head-branch",
+        default="",
+        help="Optional head branch name to store alongside the adopted PR record.",
+    )
+    adopt.add_argument("--json", action="store_true", help="Print the machine-readable adoption record.")
+    adopt.set_defaults(func=cmd_pr_delivery_adopt)

@@ -40,6 +40,7 @@ webhook or `api_server` run, a `hermes chat -q` run or a delegated child:
 omh capability-policy pr-delivery show [--json]
 omh capability-policy pr-delivery on [--branch-prefix bot/] [--json]
 omh capability-policy pr-delivery off [--json]
+omh capability-policy pr-delivery adopt <PR URL> [--head-branch <branch>] [--json]
 ```
 
 The grant is per Hermes profile. Select the profile with `omh --hermes-home
@@ -92,7 +93,9 @@ session. It also refuses a file-tool write into the store.
 The record is kept in `opened-<digest>.jsonl` beside the grant, schema
 `omh_pr_delivery_opened_pr/v1`. One line is written when a `gh pr create`
 that the grant allowed, run as a command of its own, exits 0 and prints the
-new pull request's URL on its last line.
+new pull request's URL on its last line, or when the person runs
+`omh capability-policy pr-delivery adopt <PR URL>` at their own terminal
+(outside Hermes) to record an existing pull request the bot opened earlier.
 
 ## Enforcement matrix
 
@@ -117,7 +120,7 @@ A session counts as unattended when it is one of these:
 | Command class | Attended chat | Unattended | Delegated child |
 | --- | --- | --- | --- |
 | push to `origin` `HEAD:refs/heads/<prefix>...` with a named destination | Hermes approvals | allowed with the grant on, refused with a hand-off while it is off | refused, because a child does not carry the grant |
-| `gh pr create --head <prefix>...` as the only command in the line, without `--repo`, `--label` or `--body-file`, at most one per run (one Hermes session id: one webhook delivery, one cron run, one `chat -q` process, one chat session), counted from the opened-PR record | Hermes approvals | same as above | refused |
+| `gh pr create --head <prefix>...` (or `--repo <owner>/<name> --head <gh-login>:<prefix>...` where `<gh-login>` matches the active `user:` in `gh`'s local `hosts.yml`) as the only command in the line, without `--label`, `--milestone`, `--project` or `--body-file`, at most one per run (one Hermes session id: one webhook delivery, one cron run, one `chat -q` process, one chat session), counted from the opened-PR record | Hermes approvals | same as above | refused |
 | `gh pr comment <URL>` on a recorded own PR, body not a bot command | Hermes approvals | same as above | refused |
 | merge or merge trigger (`gh pr merge`, a `gh api` write to a merge endpoint, a comment line starting with `/`, `@name ...` or `bors`) | Hermes approvals | refused | refused |
 | force push or ref deletion (`-f`, `--force`, `--force-with-lease`, `+ref`, `--delete`, `:ref`, `--mirror`, `--prune`) | Hermes approvals | refused | refused |
