@@ -624,10 +624,17 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Natural-language memory workflow guidance (verbatim/wing/room capture & read, reflect --apply,
         # export-wiki) then updates memory-new and memory-sync only; the pin before it was
         # 5d3ad62b9b12989e0e08c5357386ba754ec251613342da4ae3f3e959b242d48d.
-        # automation-blueprint then names the opt-in quiet_swe_watch preset, the watch-graduation card and
-        # read-only `omh hermes cron-proof`; only automation-blueprint moves, and the pin before it was
+        # The Google AI Ultra plan models then move model-setup's chain list, its plan-pool sentence, and
+        # its Gemini sign-in next action; only model-setup moves, and the pin before it was
         # f43650fa033e399b50b9a44d02a721c6730209db5643ff77b7d52d36474efda5. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '9613736f21df657fe1d9e91f2d8f4fbc4eee14c3d69c703c69b7479f022df7f2')
+        # The Google route choice (plan or Gemini API key, `omh model-chains provider gemini-route`) then
+        # joins model-setup's provider next action; only model-setup moves, and the pin before it was
+        # 703bced0b87a22eb47478193e7a38588b4d905517fa082d4d68114edda4e927d. Re-derived from the producer.
+        # Merged with main: automation-blueprint then names the opt-in quiet_swe_watch preset, the
+        # watch-graduation card and read-only `omh hermes cron-proof`; only automation-blueprint moves. This
+        # branch's pin was 12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b, and main's was
+        # 9613736f21df657fe1d9e91f2d8f4fbc4eee14c3d69c703c69b7479f022df7f2. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), '2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

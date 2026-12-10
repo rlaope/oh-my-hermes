@@ -122,16 +122,9 @@ class ParityTests(unittest.TestCase):
         "grok-4.3": ("xai", "openrouter"),
         "gemini-3.8-flash": ("google", "gemini", "openrouter"),
         "gemini-3.6-flash": ("google", "gemini", "openrouter"),
-        "gemini-3.5-flash-lite": ("google", "gemini", "openrouter"),
-        # Catalog sync 2026-11-11: recognized, priced, and provider-mapped
-        # ahead of any chain placement.
-        "gemini-4-carbon": ("google", "gemini", "openrouter"),
-        # Catalog sync 2026-11-13: recognized, priced, and provider-mapped
-        # ahead of any chain placement.
-        "gemini-4-hydrogen": ("google", "gemini", "openrouter"),
-        # Catalog sync 2026-11-20: recognized, priced, and provider-mapped
-        # ahead of any chain placement.
-        "gemini-4-neon": ("google", "gemini", "openrouter"),
+        # gemini-3.5-flash-lite, gemini-4-carbon, gemini-4-hydrogen, and
+        # gemini-4-neon left this table on 2026-12-10, when the Google AI
+        # Ultra plan placement put each in shipped chains.
     }
     # Provider families whose last catalog member retired, kept in the
     # vocabulary by name. The entitlement parser is strict and atomic, so
@@ -256,12 +249,12 @@ class ServingRuleTests(unittest.TestCase):
         self.assertFalse(alias_is_served("claude-fable-5", _entitlements({"other": "gateway"}), routes))
 
     def test_shaping_is_a_stable_partition(self) -> None:
-        # A deepseek-only machine serves the second entry of
+        # A deepseek-only machine serves the third entry of
         # `unspecified-low`; shaping moves it to the front and keeps the
         # unserved entries in shipped order behind it — a no-op would fail.
         deepseek = _entitlements({"deepseek": "deepseek"})
         chain = HERMES_MIXTURE_CATEGORY_CHAINS["unspecified-low"]
-        self.assertEqual(chain[1][0], "deepseek-flash")
+        self.assertEqual(chain[2][0], "deepseek-flash")
         shaped = entitlement_shaped_chain(chain, deepseek)
         aliases = [alias for alias, _ in shaped]
         self.assertEqual(aliases[:1], ["deepseek-flash"])
@@ -319,10 +312,11 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             self.assertTrue(architect["entitlement_shaped"])
             # The one GPT entry is served by the confirmed openai-codex
             # provider and leads; the Claude and Kimi entries follow as
-            # unserved in shipped order (Opus 5.5 before Fable 5.2).
+            # unserved in shipped order (Opus 5.5, Gemini 4 Carbon, Fable 5.2).
             self.assertEqual(architect["chain"][0]["model"], "gpt-6.2-astra")
             self.assertEqual(architect["chain"][1]["model"], "claude-opus-5-5")
-            self.assertEqual(architect["chain"][2]["model"], "claude-fable-5-2")
+            self.assertEqual(architect["chain"][2]["model"], "gemini-4-carbon")
+            self.assertEqual(architect["chain"][3]["model"], "claude-fable-5-2")
             self.assertTrue(architect["chain"][0]["served"])
             for entry in architect["chain"][1:]:
                 self.assertFalse(entry["served"], entry)
@@ -330,7 +324,8 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             with redirect_stdout(out):
                 _print_state(state)
             self.assertIn(
-                "architect: gpt-6.2-astra:xhigh, claude-opus-5-5:xhigh, claude-fable-5-2:xhigh, kimi-k3.1-pro:xhigh",
+                "architect: gpt-6.2-astra:xhigh, claude-opus-5-5:xhigh, gemini-4-carbon:high, claude-fable-5-2:xhigh,"
+                " kimi-k3.1-pro:xhigh",
                 out.getvalue(),
             )
             self.assertIn("(reordered by this machine's providers)", out.getvalue())
@@ -353,7 +348,7 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             )
             self.assertEqual(routed["status"], "routed", routed)
             self.assertEqual(routed["applied"]["alias"], "gpt-6.2-astra")
-            for expected in ("claude-opus-5-5", "claude-fable-5-2", "kimi-k3.1-pro"):
+            for expected in ("claude-opus-5-5", "gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"):
                 fallback = json.loads(
                     omh_delegate_route_handler({"action": "fallback", "category": "architect", **common}, **host)
                 )

@@ -82,12 +82,13 @@ class ModelRoutingJourneyTests(unittest.TestCase):
 
         self.assertEqual(missing["status"], "owner_default")
         self.assertTrue(missing["setup_can_continue"])
-        # ultrabrain is Fable 5.2 -> Astra -> Opus 5.5 (owner decision,
-        # 2026-11-09, Fable 5.2 since 2026-11-10); the shared last resort Opus 5.5 -> GPT-6.1 Sol follows,
-        # and the Opus 5.5 it repeats is listed once.
+        # ultrabrain is Fable 5.2 -> Astra -> Gemini 4 Carbon -> Opus 5.5
+        # (owner decision, 2026-11-09, Fable 5.2 since 2026-11-10, Carbon
+        # since 2026-12-10); the shared last resort Opus 5.5 -> GPT-6.2 Sol
+        # follows, and the Opus 5.5 it repeats is listed once.
         self.assertEqual(
             missing["inactive_candidates"],
-            ["claude-fable-5-2", "gpt-6.2-astra", "claude-opus-5-5", "gpt-6.2-sol"],
+            ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-carbon", "claude-opus-5-5", "gpt-6.2-sol"],
         )
         self.assertEqual(unavailable["status"], "choice_required")
         self.assertTrue(unavailable["setup_can_continue"])

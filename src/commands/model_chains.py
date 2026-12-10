@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import time
 
 from ..catalogs.model_chain_table import CHAIN_SURFACE_PURPOSES, MODEL_DISPLAY_LABELS
 from ..coding.data_handling_policy import (
@@ -42,6 +43,11 @@ from ..coding.model_routing import NON_GENERATIVE_MODEL_CLASS, REASONING_EFFORT_
 from ..local_store import atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
     APPROX_PRICE_PER_MTOK,
+    GEMINI_ROUTE_IGNORED_STATUS,
+    GEMINI_ROUTE_NOTICE,
+    gemini_route_unavailable_notice,
+    gemini_route_choice,
+    gemini_routes_linked,
     HERMES_MIXTURE_CATEGORY_CHAINS,
     PROVIDER_FAMILY_VOCABULARY,
     PROVIDER_KIND_VOCABULARY,
@@ -61,6 +67,7 @@ from ..plugin_bundle.omh.hermes_delegation import (
     split_unknown_routes,
     unknown_route_labels,
 )
+from ..plugin_bundle.omh.provider_detection import GOOGLE_AI_ULTRA_GRANT_SECONDS, google_ai_ultra_grant_expiry
 from ..plugin_bundle.omh.model_chain_picker import (
     apply_picker_changes,
     chain_text,
@@ -192,7 +199,81 @@ def _state(omh_home, hermes_home=None) -> dict[str, object]:
         # resolve a pinned dispatch, unchecked.
         "unserved_routes": [dict(row) for row in routes_to_unknown_providers(routes, entitlements, chains)],
         "categories": categories,
+        **_google_state(entitlements, hermes_home),
     }
+
+
+GOOGLE_AI_ULTRA_SIGN_IN = "`hermes model` -> Google -> Sign in with Google (AI Ultra)"
+GOOGLE_AI_ULTRA_RENEWAL_NOTICE = (
+    "Google AI Ultra plan: the sign-in lasts 7 days and does not renew on its own; "
+    f"sign in again with {GOOGLE_AI_ULTRA_SIGN_IN} when it ends."
+)
+
+
+def _google_state(entitlements, hermes_home) -> dict[str, object]:
+    """The Google route choice and the plan sign-in's renewal, when they apply.
+
+    `gemini_route` appears when the plan is linked: which route serves the
+    Gemini models, whether the operator chose it, and the notice when both
+    routes are linked and nothing was chosen. `google_ai_ultra_grant` carries
+    the 7-day grant's end (epoch seconds) when the plugin's store records it.
+    """
+    plan_ids, key_ids = gemini_routes_linked(entitlements)
+    route, chosen = gemini_route_choice(entitlements)
+    if not plan_ids and not (key_ids and chosen):
+        return {}
+    payload: dict[str, object] = {
+        "gemini_route": {
+            "route": route,
+            "chosen": chosen,
+            "plan_providers": list(plan_ids),
+            "api_key_providers": list(key_ids),
+            "notice": _gemini_route_notice(entitlements, route, chosen, plan_ids, key_ids),
+        },
+    }
+    if not plan_ids:
+        return payload
+    expires_at = google_ai_ultra_grant_expiry(hermes_home)
+    payload["google_ai_ultra_grant"] = {
+        "expires_at": expires_at,
+        "expired": expires_at is not None and expires_at <= int(time.time()),
+        "lifetime_seconds": GOOGLE_AI_ULTRA_GRANT_SECONDS,
+    }
+    return payload
+
+
+def _gemini_route_notice(entitlements, route: str, chosen: bool, plan_ids, key_ids) -> str:
+    if plan_ids and key_ids:
+        return "" if chosen else GEMINI_ROUTE_NOTICE
+    if chosen and (plan_ids or key_ids):
+        return gemini_route_unavailable_notice(entitlements, route)
+    return ""
+
+
+def _print_google_state(state: dict[str, object]) -> None:
+    route = state.get("gemini_route")
+    if not isinstance(route, dict):
+        return
+    if route.get("notice"):
+        print("  " + str(route["notice"]))
+    elif route.get("api_key_providers") and route.get("plan_providers"):
+        label = "the Google AI Ultra plan" if route.get("route") == "plan" else "the Gemini API key"
+        print(f"  Gemini route: {label} (chosen with `omh model-chains provider gemini-route`)")
+    if "google_ai_ultra_grant" not in state:
+        return
+    grant = state.get("google_ai_ultra_grant") or {}
+    expires_at = grant.get("expires_at") if isinstance(grant, dict) else None
+    if isinstance(expires_at, int):
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(expires_at))
+        if grant.get("expired"):
+            print(
+                f"  Google AI Ultra plan: the 7-day sign-in ended {when}; the plan models fail until you "
+                f"sign in again with {GOOGLE_AI_ULTRA_SIGN_IN}."
+            )
+        else:
+            print(f"  {GOOGLE_AI_ULTRA_RENEWAL_NOTICE} This sign-in ends {when}.")
+    else:
+        print("  " + GOOGLE_AI_ULTRA_RENEWAL_NOTICE)
 
 
 def _print_prompt_cache_hint(hermes_home) -> None:
@@ -215,6 +296,14 @@ def _print_state(state: dict[str, object]) -> None:
         print(f"  {row['category']}: {row['chain_text']}{marker}")
     print(f"Overrides file: {state['path']} [{state['document_status']}]")
     print(f"Provider entitlements: {state['entitlements_path']} [{state['entitlements_status']}]")
+    if str(state["entitlements_status"]).startswith(GEMINI_ROUTE_IGNORED_STATUS):
+        # Said whether or not any provider is linked: the field is in the
+        # operator's own record, so a machine with only recorded providers
+        # needs the repair command too.
+        print(
+            "  " + str(state["entitlements_status"])[len("applied; "):] + "; fix it with "
+            "`omh model-chains provider gemini-route plan|api-key|clear`"
+        )
     if str(state["entitlements_status"]).startswith("invalid:"):
         # An invalid record yields no document: its kinds are dropped and a
         # linked row it excluded counts again. Said here, not left to the
@@ -249,6 +338,7 @@ def _print_state(state: dict[str, object]) -> None:
         if unplaced >= {str(row["id"]) for row in state.get("providers", [])} and not reordered:
             print("  none of these names a model family, so no chain is reordered. Record what one serves")
             print("  with `omh model-chains provider set <id> <kind>`.")
+        _print_google_state(state)
     else:
         print("Linked Hermes providers: none found (a `hermes auth` login, a config provider, a provider plugin, or a key name counts)")
     routes_status = str(state.get("routes_status", ""))
@@ -657,6 +747,35 @@ def _report_provider_record(args: argparse.Namespace, omh_home, provider_id: str
     return 0
 
 
+def cmd_model_chains_provider_gemini_route(args: argparse.Namespace) -> int:
+    """Record which Google route serves the Gemini models when both are linked."""
+    from .provider_entitlements import record_gemini_route
+
+    paths = _paths(args)
+    route = {"plan": "plan", "api-key": "api_key", "clear": None}[str(args.route)]
+    payload = record_gemini_route(paths.omh_home, route)
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
+    status = str(payload["status"])
+    if status == "refused_invalid_document":
+        if not getattr(args, "json", False):
+            print(
+                f"omh: {payload['path']} is not readable as a provider record "
+                f"[{payload['document_status']}]; fix or delete it first",
+                file=sys.stderr,
+            )
+        return 2
+    if not getattr(args, "json", False):
+        if status == "unchanged":
+            print(f"Gemini route already {args.route} in {payload['path']}; nothing written")
+        elif status == "cleared":
+            print(f"Cleared the Gemini route from {payload['path']}; the Google AI Ultra plan serves the Gemini models when both are linked")
+        else:
+            label = "the Google AI Ultra plan" if route == "plan" else "the Gemini API key"
+            print(f"Recorded the Gemini route in {payload['path']}: {label} serves the Gemini models when both are linked")
+    return 0
+
+
 _PRESET_NAMES = ("local-only", "hybrid-saver")
 _HEAVY_PRESET_CATEGORIES = frozenset(
     {
@@ -878,6 +997,15 @@ def _add_model_chains_commands(sub) -> None:
     provider_clear.add_argument("provider", help="Provider id to stop recording.")
     provider_clear.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
     provider_clear.set_defaults(func=cmd_model_chains_provider_clear)
+
+    gemini_route = provider_sub.add_parser(
+        "gemini-route",
+        help="Pick which Google route serves the Gemini models when both are linked "
+        "(the Google AI Ultra plan or a Gemini API key; unset uses the plan).",
+    )
+    gemini_route.add_argument("route", choices=("plan", "api-key", "clear"), help="plan, api-key, or clear (back to the default, the plan).")
+    gemini_route.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
+    gemini_route.set_defaults(func=cmd_model_chains_provider_gemini_route)
 
     preset_cmd = chains_sub.add_parser(
         "preset",

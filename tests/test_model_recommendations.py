@@ -310,45 +310,64 @@ class RecommendationCatalogTests(unittest.TestCase):
         expected = {
             # Fable heads ultrabrain ahead of Astra (owner decision,
             # 2026-11-09; Fable 5.2 since 2026-11-10); Astra alone left a user
-            # without OpenAI access no fallback before the parent model.
-            "ultrabrain": (["claude-fable-5-2", "gpt-6.2-astra", "claude-opus-5-5"], "xhigh"),
+            # without OpenAI access no fallback before the parent model. The
+            # Google AI Ultra plan models sit at the owner's positions
+            # (2026-12-10); Carbon runs `high`, its top rung.
+            "ultrabrain": (
+                ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-carbon", "claude-opus-5-5"],
+                ["xhigh", "xhigh", "high", "xhigh"],
+            ),
             # DeepSeek V4.1 Flash left `deep`: a Flash budget model does not
             # fit the strong tier; Opus 5.5 and Kimi K3.1 Pro carry the fallback.
-            "deep": (["claude-opus-5-5", "gpt-6.2-sol", "kimi-k3.1-pro"], "high"),
-            "architect": (["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2", "kimi-k3.1-pro"], "xhigh"),
+            # Gemini 4 Neon then Carbon lead it (owner decision, 2026-12-10).
+            "deep": (
+                ["gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5", "gpt-6.2-sol", "kimi-k3.1-pro"], "high",
+            ),
+            "architect": (
+                ["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"],
+                ["xhigh", "xhigh", "high", "xhigh", "xhigh"],
+            ),
             # The GPT head rests on the 2026-09-05 live-model-tools run.
-            "unspecified-high": (["gpt-6.2-sol", "claude-opus-5-5", "kimi-k3.1-pro"], "medium"),
+            "unspecified-high": (
+                ["gpt-6.2-sol", "gemini-4-hydrogen", "claude-opus-5-5", "kimi-k3.1-pro"],
+                ["medium", "high", "medium", "medium"],
+            ),
             # A chain that would otherwise sit in one provider ecosystem ends
             # on a comparable-tier candidate from another (owner rule,
             # 2026-08-19). Opus 5.5 left the tail: a frontier model at the end
             # of a cheap lane inverts cost order.
             "unspecified-low": (
-                ["glm-5.3", "deepseek-flash", "gpt-6.2-sol", "claude-sonnet-5-5"], "low",
+                ["glm-5.3", "gemini-3.5-flash-lite", "deepseek-flash", "gpt-6.2-sol", "claude-sonnet-5-5"], "low",
             ),
             # Fable left the tail of `quick` for the same reason.
-            "quick": (["glm-5.3-flash", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro"], "low"),
-            "writing": (
-                ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "gemini-4-argon"], "medium",
+            "quick": (
+                ["glm-5.3-flash", "gemini-3.5-flash-lite", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro"], "low",
             ),
+            "writing": (["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "gemini-4-argon"], "medium"),
             # Fable 5.2 heads visual-engineering (owner decision, 2026-11-10).
-            "visual-engineering": (
-                ["claude-fable-5-2", "claude-opus-5-5", "gemini-4-argon", "kimi-k3.1-pro"], "high",
+            "visual-engineering": (["claude-fable-5-2", "gemini-4-hydrogen", "claude-opus-5-5", "kimi-k3.1-pro"], "high"),
+            "artistry": (["gemini-4-neon", "claude-opus-5-5", "claude-fable-5-2", "kimi-k3.1-pro"], "high"),
+            "capable": (
+                ["claude-opus-5-5", "gemini-4-hydrogen", "gpt-6.2-sol", "claude-fable-5-2", "kimi-k3.1-pro"],
+                "medium",
             ),
-            "artistry": (["gemini-4-argon", "claude-opus-5-5", "claude-fable-5-2", "kimi-k3.1-pro"], "high"),
-            "capable": (["claude-opus-5-5", "gpt-6.2-sol", "claude-fable-5-2", "kimi-k3.1-pro"], "medium"),
-            "simple-work": (["gpt-6-luna", "claude-haiku-5-5", "deepseek-flash"], "low"),
-            # `max` keeps deep-work's head distinct from deep's (owner choice).
-            "deep-work": (["claude-opus-5-5", "gpt-6.2-sol"], "max"),
+            "simple-work": (["gpt-6-luna", "gemini-3.5-flash-lite", "claude-haiku-5-5", "deepseek-flash"], "low"),
+            # `max` keeps deep-work's head distinct from deep's (owner choice);
+            # Carbon sits second at `high`, its top rung.
+            "deep-work": (["claude-opus-5-5", "gemini-4-carbon", "gpt-6.2-sol"], ["max", "high", "max"]),
             # The routing-recipe categories (owner recipe, 2026-10-28): the
             # heads are the owner's, each tail crosses provider ecosystems.
             "google-search": (["gemini-4-argon", "gpt-6.2-sol", "claude-opus-5-5"], "medium"),
-            "x-search": (["grok-4.7", "kimi-k3.1-pro", "gemini-4-argon"], "high"),
+            "x-search": (["grok-4.7", "gemini-4-hydrogen", "kimi-k3.1-pro"], "high"),
             "review": (["gpt-6.2-sol", "claude-opus-5-5", "kimi-k3.1-pro"], "xhigh"),
             "swarm": (["deepseek-flash", "glm-5.3-flash", "gpt-6-luna"], "low"),
             "forensics": (["gpt-6.2-astra", "claude-opus-5-5", "kimi-k3.1-pro"], "xhigh"),
-            # The one chain whose entries declare different efforts: Gemini
-            # closes it at `high`, the rung it carries at depth elsewhere.
-            "synthesize": (["claude-opus-5-5", "gpt-6.2-sol", "gemini-4-argon"], ["xhigh", "xhigh", "high"]),
+            # Gemini closes synthesize at `high`, the rung it carries at depth
+            # elsewhere; Carbon sits second at its top rung `high`.
+            "synthesize": (
+                ["claude-opus-5-5", "gemini-4-carbon", "gpt-6.2-sol", "gemini-4-argon"],
+                ["xhigh", "high", "xhigh", "high"],
+            ),
         }
         self.assertEqual(set(expected), set(catalog["categories"]))
         for name, (chain, effort) in expected.items():
@@ -366,6 +385,53 @@ class RecommendationCatalogTests(unittest.TestCase):
                     self.assertTrue(candidate["preferred_provider_families"])
                     self.assertTrue(candidate["reasoning"])
                     self.assertEqual(candidate["recommendation_source"], "shipped_editorial")
+
+    def test_google_ai_ultra_plan_models_never_close_a_chain(self) -> None:
+        # The Google AI Ultra plan serves these ids from one pooled monthly
+        # allowance, and its HTTP 429 pauses every one of them on the account
+        # with no retry, so a chain whose remaining entries are all Google
+        # could be exhausted by the pool: every plan model needs a non-Google
+        # entry somewhere behind it. Gemini 4 Argon is not a plan model (API
+        # key only) and is not Google-free either.
+        plan_models = {"gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"}
+        google_families = {"google", "gemini", "google-ai-ultra"}
+        catalog = SHIPPED_MODEL_RECOMMENDATIONS
+        placed: set[str] = set()
+        for section in ("categories", "role_suggestions", "domain_affinities", "last_resort"):
+            for name, chain in catalog[section].items():
+                with self.subTest(section=section, name=name):
+                    aliases = [entry["model_alias"] for entry in chain]
+                    positions = [index for index, alias in enumerate(aliases) if alias in plan_models]
+                    placed.update(aliases[index] for index in positions)
+                    for index in positions:
+                        later = chain[index + 1:]
+                        self.assertTrue(
+                            any(not (set(entry["preferred_provider_families"]) & google_families) for entry in later),
+                            f"{name}: {aliases[index]} has no non-Google fallback after it",
+                        )
+                        self.assertIn("google-ai-ultra", chain[index]["preferred_provider_families"])
+        self.assertEqual(placed, plan_models)
+        for chain in catalog["categories"].values():
+            for entry in chain:
+                if entry["model_alias"] == "gemini-4-argon":
+                    self.assertNotIn("google-ai-ultra", entry["preferred_provider_families"])
+        # The plan has no Google Search grounding, and a swarm's parallel
+        # workers would hit its per-minute limit and pooled 429 together, so
+        # neither chain names a plan model (owner decision, 2026-12-10).
+        for category in ("google-search", "swarm"):
+            with self.subTest(category=category):
+                self.assertFalse(
+                    {entry["model_alias"] for entry in catalog["categories"][category]} & plan_models
+                )
+
+    def test_shipped_plan_model_efforts_are_documented_rungs(self) -> None:
+        from omh.coding.model_contracts import contract_documents_effort
+
+        for chain in SHIPPED_MODEL_RECOMMENDATIONS["categories"].values():
+            for entry in chain:
+                if entry["model_alias"].startswith("gemini-"):
+                    with self.subTest(entry=(entry["model_alias"], entry["reasoning_effort"])):
+                        self.assertTrue(contract_documents_effort(entry["model_alias"], entry["reasoning_effort"]))
 
     def test_override_loader_and_merge_are_deterministic_and_secret_free(self) -> None:
         override = {
@@ -436,7 +502,7 @@ class RecommendationResolverTests(unittest.TestCase):
         )
         self.assertEqual(only_next["selected"]["model_alias"], "kimi-k3.1-pro")
         self.assertEqual([entry["model_alias"] for entry in only_next["projection"]["chain"]], ["kimi-k3.1-pro"])
-        self.assertEqual(only_next["inactive_candidates"], ["gpt-6.2-sol", "claude-opus-5-5"])
+        self.assertEqual(only_next["inactive_candidates"], ["gpt-6.2-sol", "gemini-4-hydrogen", "claude-opus-5-5"])
 
     def test_explicit_unavailable_freezes_as_choice_required_without_substitution(self) -> None:
         route = resolve_model_recommendation(
@@ -560,7 +626,7 @@ class RecommendationResolverTests(unittest.TestCase):
         )
         self.assertEqual(route["selected"]["model_alias"], "qwen3-coder")
         self.assertEqual(route["selected"]["recommendation_source"], "user_override")
-        self.assertEqual(SHIPPED_MODEL_RECOMMENDATIONS["categories"]["deep"][0]["model_alias"], "claude-opus-5-5")
+        self.assertEqual(SHIPPED_MODEL_RECOMMENDATIONS["categories"]["deep"][0]["model_alias"], "gemini-4-neon")
 
     def test_resolution_serialization_is_stable_across_active_input_order(self) -> None:
         first = resolve_model_recommendation(
@@ -668,7 +734,7 @@ class LastResortFallbackTests(unittest.TestCase):
         self.assertEqual(route["available_chain"], ["claude-opus-5-5"])
         self.assertEqual(
             route["inactive_candidates"],
-            ["glm-5.3-flash", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro", "gpt-6.2-sol"],
+            ["glm-5.3-flash", "gemini-3.5-flash-lite", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro", "gpt-6.2-sol"],
         )
         self.assertEqual(route["projection"]["kind"], "hermes_native_binding")
         self.assertEqual(route["projection"]["apply_state"], "approval_required")
@@ -715,6 +781,7 @@ class LastResortFallbackTests(unittest.TestCase):
             route["inactive_candidates"],
             [
                 "glm-5.3-flash",
+                "gemini-3.5-flash-lite",
                 "gpt-6-luna",
                 "claude-haiku-5-5",
                 "kimi-k3.1-pro",

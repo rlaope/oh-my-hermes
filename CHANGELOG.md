@@ -14,6 +14,53 @@ All notable changes will be documented here.
   unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
   never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
 
+- **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
+  now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
+  Gemini 4 Hydrogen, Neon and Carbon and Gemini 3.5 Flash-Lite from one pooled monthly allowance. Each now has an
+  exact model contract with the plan's effort ladder (no `minimal` on the Gemini 4 models, no `xhigh` on Carbon or
+  Flash-Lite, raised or mapped on record). At the owner's positions, Neon then Carbon lead `deep`; Carbon also
+  joins `ultrabrain`, `architect`, `deep-work` and `synthesize`; Hydrogen joins `unspecified-high`,
+  `visual-engineering`, `capable` and replaces Argon in `x-search`; Neon replaces Argon at the head of `artistry`;
+  Flash-Lite sits second in `quick`, `simple-work` and `unspecified-low`. Because one 429 pauses every plan model
+  on the account, a non-Google model always follows a plan model in a chain. Gemini 4 Argon, which the plan does
+  not serve, keeps `google-search`, `writing` and `synthesize` for Gemini API key users. `google-search` gets no
+  plan model because the plan has no Google Search grounding, and `swarm` none because parallel workers would hit
+  the plan's per-minute limit and pooled 429 together. Provider detection reads a `google-ai-ultra` login or
+  config as its own kind, so `omh model-chains show` lists it among the linked Hermes providers and moves the plan
+  models forward without counting Argon as served; at dispatch `omh_delegate_route` pins
+  `delegation.provider: google-ai-ultra` when it is the one linked provider that serves the model. `omh model-chains provider set <id> google-ai-ultra`
+  records it by hand, and the setup interview labels it "Google AI Ultra plan". The plan runs under Google's
+  Gemini API Unpaid Services terms (training use, human review, no zero data retention), so
+  `omh model-chains show --sensitive` excludes these models as `documented_default_trains_on_input`. A
+  contract that documents training use now reads as a conflict even when no retention period is published.
+  Editorial and unmeasured.
+
+  - **Plan or API key, the operator's pick.** A machine that links both the plan and a Gemini API key has two
+    billing routes for the same models, and OMH no longer refuses to route them: `omh model-chains provider
+    gemini-route plan|api-key|clear` records the choice as `gemini_route` (`plan` or `api_key`) in
+    `~/.omh/routing/providers.json`, and the model-setup skill asks it. Left unset, the plan serves them; the route
+    result (`gemini_route_notice`) and `omh model-chains show` then say "Both Google routes are linked (the Google
+    AI Ultra plan and a Gemini API key); the plan serves the Gemini models. Pick one with ...". Dispatch, the
+    fallback walk, setup, the coding lanes' Hermes-native binding and the advisory recommendations follow the same
+    choice, and one model can still name its own route in `routing/model-providers.json`. A chosen route that is
+    not linked still serves through the other one, with a notice saying so. The field is read leniently: `api-key`
+    is `api_key`, and a null or unknown value counts as unset with a warning in the status and in `show`, while
+    the rest of the document (exclusions included) still applies; `gemini-route` rewrites it. The plugin's legacy
+    provider ids `google-account`, `solstice` and `solstice-oauth` read as the plan when a config selects one, so
+    `model.provider: solstice` is no longer a gateway; a login row stored under one is the plugin's unused pilot
+    row and is not counted.
+  - **7-day sign-in.** `omh model-chains show` reminds that the plan sign-in lasts 7 days with no silent renewal and,
+    when the plugin's account store records it (in the home, the plugin's `~/.config/hermes/credentials/<hash>/`
+    location for a home inside a repository, or a named profile's root), prints when the grant ends or that it has
+    ended. An expired grant
+    still counts as linked (the auth.json pool row stays), so the plan models fail until the next sign-in.
+  - **Artistry label.** Gemini 4 Neon at `high` now heads both `deep` and `artistry`, so a projected Neon `high`
+    entry labels as `deep`; the owner accepted this collision.
+  - **Rollback.** An older OMH refuses a `providers.json` that records the `google-ai-ultra` kind or the
+    `gemini_route` field ("invalid: unsupported fields" or an unknown kind) and ignores the whole document. Before
+    rolling back, run `omh model-chains provider gemini-route clear` and
+    `omh model-chains provider clear google-ai-ultra` (or delete the file and rerun `omh setup`).
+
 - **A Herdr app (herdr-core) pane gets back its own dropped OMH session, not the newest one from its folder.** The
   terminal key a dropped session is matched by had no herdr-core name, so in the Herdr app it fell back to an outer
   terminal's id the core inherited (the same in every pane) or to none, and auto-resume chose by folder: after a core

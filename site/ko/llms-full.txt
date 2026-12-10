@@ -97,33 +97,33 @@ category
 기본 순서
 reasoning effort
 
-ultrabrain 가장 깊은 추론 Claude Fable 5.2 GPT-6.2 Astra Claude Opus 5.5 xhigh
+ultrabrain 가장 깊은 추론 Claude Fable 5.2 GPT-6.2 Astra Gemini 4 Carbon Claude Opus 5.5 xhigh xhigh high xhigh
 
-deep 강력한 기본 등급 Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
+deep 강력한 기본 등급 Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
 
-architect 아키텍처와 시스템 설계 Claude Opus 5.5 GPT-6.2 Astra Claude Fable 5.2 Kimi K3.1 Pro xhigh
+architect 아키텍처와 시스템 설계 Claude Opus 5.5 GPT-6.2 Astra Gemini 4 Carbon Claude Fable 5.2 Kimi K3.1 Pro xhigh xhigh high xhigh xhigh
 
-unspecified-high 기본 작업 model GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro medium
+unspecified-high 기본 작업 model GPT-6.2 Sol Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro medium high medium medium
 
-unspecified-low 더 저렴한 대안 GLM 5.3 DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
+unspecified-low 더 저렴한 대안 GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
 
-quick 짧은 작업 GLM 5.3 Flash GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 짧은 작업 GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
 
 writing 산문과 문서 Claude Opus 5.5 Claude Sonnet 5.5 Kimi K3.1 Pro Gemini 4 Argon medium
 
-visual-engineering 프런트엔드와 비주얼 Claude Fable 5.2 Claude Opus 5.5 Gemini 4 Argon Kimi K3.1 Pro high
+visual-engineering 프런트엔드와 비주얼 Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro high
 
-artistry 관습을 벗어난 작업 Gemini 4 Argon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
+artistry 관습을 벗어난 작업 Gemini 4 Neon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
 
-capable 범용 고성능 작업 Claude Opus 5.5 GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
+capable 범용 고성능 작업 Claude Opus 5.5 Gemini 4 Hydrogen GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
 
-simple-work 간단한 일상 작업 GPT-6 Luna Claude Haiku 5.5 DeepSeek V4.1 Flash low
+simple-work 간단한 일상 작업 GPT-6 Luna Gemini 3.5 Flash-Lite Claude Haiku 5.5 DeepSeek V4.1 Flash low
 
-deep-work 최상위 깊이의 긴 작업 Claude Opus 5.5 GPT-6.2 Sol max
+deep-work 최상위 깊이의 긴 작업 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol max high max
 
 google-search Google 검색에 근거한 조사 Gemini 4 Argon GPT-6.2 Sol Claude Opus 5.5 medium
 
-x-search X 실시간 검색 Grok 4.7 Kimi K3.1 Pro Gemini 4 Argon high
+x-search X 실시간 검색 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
 review 다른 model이 diff를 깨뜨려 보는 검토 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
@@ -131,7 +131,7 @@ swarm 여러 병렬 작업자가 각자 나눈 조각을 처리 DeepSeek V4.1 Fl
 
 forensics 실제 증상이나 수집한 trace의 근본 원인 추적 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
-synthesize 여러 결과를 하나의 답으로 종합 Claude Opus 5.5 GPT-6.2 Sol Gemini 4 Argon xhigh xhigh high
+synthesize 여러 결과를 하나의 답으로 종합 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
 
 모든 chain은 직접 순서를 바꿀 수 있습니다. ~/.omh/routing/model-chains.json을 고친 뒤 omh model-chains show로 적용된 내용을 출력합니다.
 
@@ -434,35 +434,41 @@ quick짧은 일
 
 - 1GLM 5.3 Flashlow
 
-- 2GPT-6 Lunalow
+- 2Gemini 3.5 Flash-Litelow
 
-- 3Claude Haiku 5.5low
+- 3GPT-6 Lunalow
 
-- 4Kimi K3.1 Prolow
+- 4Claude Haiku 5.5low
+
+- 5Kimi K3.1 Prolow
 
 deep기본 주력
 
-- 1Claude Opus 5.5high
+- 1Gemini 4 Neonhigh
 
-- 2GPT-6.2 Solhigh
+- 2Gemini 4 Carbonhigh
 
-- 3Kimi K3.1 Prohigh
+- 3Claude Opus 5.5high
+
+- 4GPT-6.2 Solhigh
+
+- 5Kimi K3.1 Prohigh
 
 visual-engineering화면·프론트엔드
 
 - 1Claude Fable 5.2high
 
-- 2Claude Opus 5.5high
+- 2Gemini 4 Hydrogenhigh
 
-- 3Gemini 4 Argonhigh
+- 3Claude Opus 5.5high
 
 - 4Kimi K3.1 Prohigh
 
 deep
 
-Claude Opus 5.5highprovider가 거절
+Gemini 4 Neonhighprovider가 거절
 
-GPT-6.2 Solhigh다음 순위가 실행
+Gemini 4 Carbonhigh다음 순위가 실행
 
 provider가 model을 거절하면 목록의 다음 model이 이어받습니다. 몰래 더 약한 model로 바꾸지 않습니다.
 
