@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
+  a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
+  `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.
+  `gh pr create --repo <owner>/<name> --head <gh-login>:<prefix>...` passes only when `<owner>/<name>` is a github.com
+  repository recorded with `omh capability-policy pr-delivery on --upstream <owner>/<name>` and `<gh-login>` is the
+  active `user:` under `github.com` in gh's local `hosts.yml`; any other repository or host is refused. `omh
+  capability-policy pr-delivery adopt <PR URL>`, run by the person outside Hermes, records an existing PR so
+  unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
+  never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
+
 - **A Herdr app (herdr-core) pane gets back its own dropped OMH session, not the newest one from its folder.** The
   terminal key a dropped session is matched by had no herdr-core name, so in the Herdr app it fell back to an outer
   terminal's id the core inherited (the same in every pane) or to none, and auto-resume chose by folder: after a core
