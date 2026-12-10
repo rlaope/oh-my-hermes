@@ -31,11 +31,18 @@ All notable changes will be documented here.
     `~/.omh/routing/providers.json`, and the model-setup skill asks it. Left unset, the plan serves them; the route
     result (`gemini_route_notice`) and `omh model-chains show` then say "Both Google routes are linked (the Google
     AI Ultra plan and a Gemini API key); the plan serves the Gemini models. Pick one with ...". Dispatch, the
-    fallback walk and the setup recommendations follow the same choice, and one model can still name its own route
-    in `routing/model-providers.json`. The plugin's legacy provider ids `google-account`, `solstice` and
-    `solstice-oauth` read as the plan too, so `model.provider: solstice` is no longer a gateway.
+    fallback walk, setup, the coding lanes' Hermes-native binding and the advisory recommendations follow the same
+    choice, and one model can still name its own route in `routing/model-providers.json`. A chosen route that is
+    not linked still serves through the other one, with a notice saying so. The field is read leniently: `api-key`
+    is `api_key`, and a null or unknown value counts as unset with a warning in the status and in `show`, while
+    the rest of the document (exclusions included) still applies; `gemini-route` rewrites it. The plugin's legacy
+    provider ids `google-account`, `solstice` and `solstice-oauth` read as the plan when a config selects one, so
+    `model.provider: solstice` is no longer a gateway; a login row stored under one is the plugin's unused pilot
+    row and is not counted.
   - **7-day sign-in.** `omh model-chains show` reminds that the plan sign-in lasts 7 days with no silent renewal and,
-    when the plugin's account store records it, prints when the grant ends or that it has ended. An expired grant
+    when the plugin's account store records it (in the home, the plugin's `~/.config/hermes/credentials/<hash>/`
+    location for a home inside a repository, or a named profile's root), prints when the grant ends or that it has
+    ended. An expired grant
     still counts as linked (the auth.json pool row stays), so the plan models fail until the next sign-in.
   - **Artistry label.** Gemini 4 Neon at `high` now heads both `deep` and `artistry`, so a projected Neon `high`
     entry labels as `deep`; the owner accepted this collision.

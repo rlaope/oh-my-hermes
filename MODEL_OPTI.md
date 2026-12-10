@@ -1623,9 +1623,14 @@ effort, in both lanes, the shared final order included.
   provider gemini-route plan|api-key`) picks the route; unset, the plan
   serves and the route result and `omh model-chains show` carry
   `GEMINI_ROUTE_NOTICE`. Set and fallback share the rule, and a
-  `model-providers.json` route for one model still wins. The 7-day grant
-  end is read from the plugin's `credentials/google_accounts.json`
-  (`refresh_token_expires_at` only) for the `show` renewal line.
+  `model-providers.json` route for one model still wins; the coding lanes,
+  setup and advisory read the same setting (`recorded_gemini_route`). A
+  malformed value counts as unset with a status warning, never voiding the
+  document. Legacy ids map to the plan from config only; an auth.json row
+  under one is not counted. The 7-day grant end is read from the plugin's
+  `credentials/google_accounts.json` (`refresh_token_expires_at` only;
+  in-home, the `~/.config/hermes/credentials/<hash>/` fallback, or a named
+  profile's root) for the `show` renewal line.
 - **Calibration:** the `gemini` family block applies unchanged; Google's
   plan guide documents no verbosity, eagerness, or tool-use trait to counter.
 - **Named follow-up:** the plan models at their slotted efforts against the
