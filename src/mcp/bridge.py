@@ -17,7 +17,8 @@ from ..plugin_bundle.omh import dag_run
 from ..plugin_bundle.omh.capability_off import disabled_skill_families
 from ..plugin_bundle.omh.delegation_graph import DAG_ACTIVE_STATES, dag_graph_name
 from ..plugin_bundle.omh.delegation_ledger import read_ledger
-from ..plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from ..plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, load_mixture_chain_overrides
+from ..plugin_bundle.omh.local_runtime import is_local_model_id
 from ..plugin_bundle.omh.memory_admission import (
     ALLOWED_SCOPE_KINDS,
     MODEL_CAPTURE_SOURCE,
@@ -1071,6 +1072,18 @@ def _dedupe_skills(skills: list[str], *, disabled: frozenset[str] = frozenset())
     return ordered
 
 
+def _wide_review_lane_allowed(omh_home: object) -> bool:
+    """False on a local-only machine (every override chain runs on a local model) whose review-wide is still shipped.
+
+    The shipped review-wide chain is cloud models, so planning that lane there would add a cloud lane the person's
+    local-only chains never asked for; a review-wide chain the person set (the migration copies review-deep's) runs.
+    """
+    overrides, _status = load_mixture_chain_overrides(omh_home)
+    if not overrides or "review-wide" in overrides:
+        return True
+    return not all(is_local_model_id(model) for chain in overrides.values() for model, _effort in chain)
+
+
 def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> dict[str, Any]:
     disabled = disabled_skill_families(getattr(paths, "omh_home", None))
     disabled_names = _disabled_skill_identifiers(disabled)
@@ -1179,9 +1192,11 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                 pre_ids.append(plan_template["id"])
 
         # Reserve tail slots for review (when max_lanes >= 4 and space allows) and verify (always when max_lanes >= 2).
-        # With one more slot free, both review lanes run side by side (review-deep and review-wide).
+        # Both review lanes run side by side (review-deep and review-wide) only when that still leaves at least two
+        # implementation slots, and never as a cloud lane on a machine whose every chain runs on a local model.
         include_review = max_lanes >= 4 and (len(lanes) + 3 <= max_lanes)
-        include_wide_review = include_review and len(lanes) + 4 <= max_lanes
+        include_wide_review = (include_review and max_lanes - len(lanes) - 3 >= 2
+                               and _wide_review_lane_allowed(getattr(paths, "omh_home", None)))
         reserved_tail = (3 if include_wide_review else 2) if include_review else 1
         available_impl_slots = max(1, max_lanes - len(lanes) - reserved_tail)
 
