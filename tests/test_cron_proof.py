@@ -17,6 +17,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.commands.main import main  # noqa: E402
+from omh.maintenance import cron_proof as cron_proof_module  # noqa: E402
 from omh.maintenance.cron_proof import (  # noqa: E402
     CRON_PROOF_SCHEMA,
     OUTPUT_MAX,
@@ -509,6 +510,60 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(jobs["vpn_retry"]["retry_pending"]["cause"], "model_unreachable")
             self.assertEqual(jobs["vpn_retry"]["retry_pending"]["attempt"], 1)
             self.assertIn("DNS lookup failed", jobs["vpn_retry"]["last_error"])
+
+    def test_symlinked_hermes_root_is_read_but_linked_profile_is_refused(self) -> None:
+        # A dotfiles `~/.hermes -> <real dir>` link is the user's own home, not an escape.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real-hermes"
+            real.mkdir()
+            _write_jobs(real, [{"id": "j1", "enabled": True, "last_status": "ok"}])
+            _create_executions_db(real / "cron" / "executions.db").close()
+            outside = Path(tmp) / "outside-bot"
+            outside.mkdir()
+            (outside / "config.yaml").write_text("model: x\n", encoding="utf-8")
+            (real / "profiles").mkdir()
+            (real / "profiles" / "linked").symlink_to(outside)
+            link = Path(tmp) / ".hermes"
+            link.symlink_to(real)
+
+            payload = cron_proof_payload(link, now=1796803200.0)
+            profiles = {p["profile"]: p for p in payload["profiles"]}
+            self.assertEqual(profiles["default"]["state"], "ok")
+            self.assertEqual([j["id"] for j in profiles["default"]["jobs"]], ["j1"])
+            self.assertEqual(profiles["linked"]["state"], "refused")
+
+    def test_fit_serializes_whole_payload_a_bounded_number_of_times(self) -> None:
+        # 400 jobs x 10 executions is ~1.4 MiB; trimming row by row re-encoded the whole
+        # payload once per dropped row (800 jobs took ~24 s before the fix).
+        jobs = [
+            {
+                "id": f"j{i}",
+                "health_state": "healthy_quiet",
+                "executions": [{"id": f"e{i}-{k}", "status": "completed", "error": "x" * 300} for k in range(10)],
+                "incidents": [],
+            }
+            for i in range(400)
+        ]
+        payload = {
+            "schema_version": CRON_PROOF_SCHEMA,
+            "truncated": False,
+            "counts": {},
+            "profiles": [{"profile": "default", "state": "ok", "deliveries_queue": {}, "jobs": jobs}],
+        }
+        calls = 0
+        real_size = cron_proof_module._serialized_size
+
+        def counting(value):
+            nonlocal calls
+            calls += 1
+            return real_size(value)
+
+        with patch.object(cron_proof_module, "_serialized_size", counting):
+            fitted = _fit(payload)
+        self.assertTrue(fitted["truncated"])
+        self.assertLess(real_size(fitted), OUTPUT_MAX)
+        self.assertEqual(len(fitted["profiles"][0]["jobs"]), 400)
+        self.assertLessEqual(calls, 10)
 
 
 if __name__ == "__main__":
