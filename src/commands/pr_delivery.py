@@ -39,6 +39,7 @@ from ..plugin_bundle.omh import pr_delivery
 from .common import _paths, _print_json, _wants_json
 
 CHANGE_SCHEMA_VERSION = "omh_pr_delivery_grant_change/v1"
+ADOPT_SCHEMA_VERSION = "omh_pr_delivery_adopt/v1"
 # How many opened-PR and refusal rows `show` carries, newest first.
 RECENT_LIMIT = 20
 # Hermes sets this for every command its terminal tool runs
@@ -75,13 +76,16 @@ def _profile(paths) -> str:
     return pr_delivery.profile_key(paths.hermes_home)
 
 
-def write_pr_delivery_grant(paths, *, state: str, branch_prefix: str, previous: dict | None) -> dict[str, object]:
+def write_pr_delivery_grant(paths, *, state: str, branch_prefix: str, previous: dict | None,
+                            upstream_repos: tuple[str, ...] = ()) -> dict[str, object]:
     """Write this profile's grant atomically, mode 600. The only writer; the person's CLI is its only caller."""
     document: dict[str, object] = {
         "schema_version": pr_delivery.GRANT_SCHEMA_VERSION,
         "state": state,
         "hermes_home": _profile(paths),
         "branch_prefix": branch_prefix,
+        # The upstream repositories a fork PR (`gh pr create --repo <upstream> --head <login>:<prefix>...`) may target.
+        "upstream_repos": sorted(set(upstream_repos)) if state == "on" else [],
         "allowed_actions": list(pr_delivery.ALLOWED_ACTIONS),
         "never_allowed_actions": list(pr_delivery.NEVER_ALLOWED_ACTIONS),
         "granted_at": _now() if state == "on" else str((previous or {}).get("granted_at") or ""),
@@ -203,6 +207,71 @@ def cmd_pr_delivery_off(args: argparse.Namespace) -> int:
     return _change(args, state="off")
 
 
+def cmd_pr_delivery_adopt(args: argparse.Namespace) -> int:
+    """Record an existing PR URL as owned by this profile's bot. Person-only, outside Hermes."""
+    marker = hermes_marker(os.environ)
+    if marker:
+        message = (
+            f"Refused: this runs inside a Hermes session ({marker} is set). Only the person adopts "
+            "a pull request into the PR delivery record, at their own terminal, outside Hermes."
+        )
+        if _wants_json(args):
+            _print_json({"schema_version": ADOPT_SCHEMA_VERSION, "refused": True, "reason": "inside_hermes_session",
+                         "message": message})
+        else:
+            print(message)
+        return EXIT_REFUSED
+    url = str(getattr(args, "url", "") or "").strip()
+    parsed = pr_delivery.parse_pr_url(url)
+    if parsed is None:
+        message = (
+            f"Refused: {url!r} is not a pull request URL. Expected https://<host>/<owner>/<repo>/pull/<number>."
+        )
+        if _wants_json(args):
+            _print_json({"schema_version": ADOPT_SCHEMA_VERSION, "refused": True, "reason": "invalid_pr_url",
+                         "message": message})
+        else:
+            print(message)
+        return EXIT_REFUSED
+    paths = _paths(args)
+    head_branch = str(getattr(args, "head_branch", "") or "").strip()
+    already = parsed in pr_delivery.opened_prs(paths.omh_home, paths.hermes_home)
+    if not already:
+        recorded = pr_delivery.append_opened_pr(
+            paths.omh_home,
+            paths.hermes_home,
+            url=url,
+            head_branch=head_branch,
+            session_id="",
+            observed_from=f"adopted by the person via {pr_delivery.ADOPT_COMMAND}",
+            adopted=True,
+        )
+        if not recorded:
+            message = "Refused: could not write the opened-PR record."
+            if _wants_json(args):
+                _print_json({"schema_version": ADOPT_SCHEMA_VERSION, "refused": True, "reason": "write_failed",
+                             "message": message})
+            else:
+                print(message)
+            return EXIT_REFUSED
+    payload = {
+        "schema_version": ADOPT_SCHEMA_VERSION,
+        "profile": _profile(paths),
+        "url": url,
+        "repository": parsed[0],
+        "number": parsed[1],
+        "head_branch": head_branch,
+        "already_recorded": already,
+        "path": str(pr_delivery.opened_prs_path(paths.omh_home, paths.hermes_home)),
+    }
+    if _wants_json(args):
+        _print_json(payload)
+        return 0
+    status = "already recorded" if already else "adopted"
+    print(f"PR {url} is {status} for {payload['profile']}.")
+    return 0
+
+
 def _change(args: argparse.Namespace, *, state: str) -> int:
     marker = hermes_marker(os.environ)
     if marker:
@@ -220,10 +289,16 @@ def _change(args: argparse.Namespace, *, state: str) -> int:
     if state == "on" and not pr_delivery.valid_branch_prefix(prefix):
         print(f"Refused: {prefix!r} is not a branch prefix. Use one path segment ending in '/', for example 'bot/'.")
         return EXIT_REFUSED
+    raw_upstreams = [str(item) for item in (getattr(args, "upstream", None) or []) if state == "on"]
+    upstreams = tuple(sorted({pr_delivery.normalize_upstream(item) for item in raw_upstreams}))
+    if any(not pr_delivery.normalize_upstream(item) for item in raw_upstreams):
+        print("Refused: --upstream takes a github.com repository as <owner>/<name> (or github.com/<owner>/<name>).")
+        return EXIT_REFUSED
     paths = _paths(args)
+    fork_note = (f" It may also open pull requests from its fork into {', '.join(upstreams)}." if upstreams else "")
     if state == "on" and not confirm_on_terminal(
         f"Let the bot of {_profile(paths)} push branches under {prefix} and open and update its own pull "
-        "requests when nobody can answer? Type yes: "
+        f"requests when nobody can answer?{fork_note} Type yes: "
     ):
         print("Refused: turning the grant on needs a yes typed at your own terminal.")
         return EXIT_REFUSED
@@ -233,15 +308,19 @@ def _change(args: argparse.Namespace, *, state: str) -> int:
     if state == "off":
         prefix = str((previous or {}).get("branch_prefix") or "")
         prefix = prefix if pr_delivery.valid_branch_prefix(prefix) else pr_delivery.DEFAULT_BRANCH_PREFIX
-    already = before["state"] == state and (state == "off" or before["branch_prefix"] == prefix)
+    recorded_upstreams = before.get("upstream_repos")
+    same_upstreams = tuple(recorded_upstreams) == upstreams if isinstance(recorded_upstreams, list) else not upstreams
+    already = before["state"] == state and (
+        state == "off" or (before["branch_prefix"] == prefix and same_upstreams))
     document = previous if already else write_pr_delivery_grant(
-        paths, state=state, branch_prefix=prefix, previous=previous)
+        paths, state=state, branch_prefix=prefix, previous=previous, upstream_repos=upstreams)
     payload = {
         "schema_version": CHANGE_SCHEMA_VERSION,
         "profile": _profile(paths),
         "requested_state": state,
         "already_in_state": already,
         "branch_prefix": prefix if state == "on" else "",
+        "upstream_repos": list(upstreams),
         "allowed_actions": list(pr_delivery.ALLOWED_ACTIONS) if state == "on" else [],
         "never_allowed_actions": list(pr_delivery.NEVER_ALLOWED_ACTIONS),
         "grant": document or {},
@@ -295,8 +374,28 @@ def add_pr_delivery_commands(capability_policy_sub) -> None:
         default=pr_delivery.DEFAULT_BRANCH_PREFIX,
         help="The bot's branch namespace, one path segment ending in '/' (default: bot/).",
     )
+    turn_on.add_argument(
+        "--upstream",
+        action="append",
+        default=[],
+        metavar="OWNER/NAME",
+        help="A github.com repository the bot may open fork pull requests into (`gh pr create --repo OWNER/NAME "
+        "--head <its gh login>:<prefix>...`). Repeat for more; without it a fork PR stays refused.",
+    )
     turn_on.add_argument("--json", action="store_true", help="Print the machine-readable change.")
     turn_on.set_defaults(func=cmd_pr_delivery_on)
     turn_off = sub.add_parser("off", help="Withdraw the grant: unattended runs hand the push and the PR to you again.")
     turn_off.add_argument("--json", action="store_true", help="Print the machine-readable change.")
     turn_off.set_defaults(func=cmd_pr_delivery_off)
+    adopt = sub.add_parser(
+        "adopt",
+        help="Record an existing pull request URL as one this bot opened, so unattended runs may comment on it.",
+    )
+    adopt.add_argument("url", help="Full pull request URL (https://<host>/<owner>/<repo>/pull/<number>).")
+    adopt.add_argument(
+        "--head-branch",
+        default="",
+        help="Optional head branch name to store alongside the adopted PR record.",
+    )
+    adopt.add_argument("--json", action="store_true", help="Print the machine-readable adoption record.")
+    adopt.set_defaults(func=cmd_pr_delivery_adopt)

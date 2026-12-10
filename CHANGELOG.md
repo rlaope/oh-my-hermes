@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
+  a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
+  `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.
+  `gh pr create --repo <owner>/<name> --head <gh-login>:<prefix>...` passes only when `<owner>/<name>` is a github.com
+  repository recorded with `omh capability-policy pr-delivery on --upstream <owner>/<name>` and `<gh-login>` is the
+  active `user:` under `github.com` in gh's local `hosts.yml`; any other repository or host is refused. `omh
+  capability-policy pr-delivery adopt <PR URL>`, run by the person outside Hermes, records an existing PR so
+  unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
+  never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
+
 - **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
   now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
   Gemini 4 Hydrogen, Neon and Carbon and Gemini 3.5 Flash-Lite from one pooled monthly allowance. Each now has an
