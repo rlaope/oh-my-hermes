@@ -627,7 +627,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # The Google AI Ultra plan models then move model-setup's chain list, its plan-pool sentence, and
         # its Gemini sign-in next action; only model-setup moves, and the pin before it was
         # f43650fa033e399b50b9a44d02a721c6730209db5643ff77b7d52d36474efda5. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '703bced0b87a22eb47478193e7a38588b4d905517fa082d4d68114edda4e927d')
+        # The Google route choice (plan or Gemini API key, `omh model-chains provider gemini-route`) then
+        # joins model-setup's provider next action; only model-setup moves, and the pin before it was
+        # 703bced0b87a22eb47478193e7a38588b4d905517fa082d4d68114edda4e927d. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), '12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
