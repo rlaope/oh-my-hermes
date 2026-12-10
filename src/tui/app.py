@@ -12247,7 +12247,7 @@ class App(ModesMixin, AgentViewMixin):
             if pin is None:
                 from .kanban_actions import RefreshRequired
 
-                raise RefreshRequired("Nothing was submitted: reopen actions to obtain a guarded snapshot.")
+                raise RefreshRequired("Nothing was submitted: reopen actions to load a fresh ticket snapshot.")
             profiles = tuple(client.profiles()) if action.key in {"assign", "reassign"} else ()  # type: ignore[attr-defined]
             res = lifecycle_exec.execute(ticket, action, text, pin=pin, profiles=profiles)  # type: ignore[arg-type]
             return (res.ticket, res.message)

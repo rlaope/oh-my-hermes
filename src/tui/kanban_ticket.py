@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, replace
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 import uuid
 
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
@@ -24,12 +26,12 @@ from .kanban_actions import (
     TicketRef,
 )
 from .kanban_guards import (
-    CONTRACT_VERSION,
-    EXPECTED_SCHEMA_VERSION,
     CapabilityProbe,
     GuardedHermesClient,
     PreconditionPin,
     TypedReceipt,
+    clean_cli_message,
+    parse_json_stdout,
 )
 from .kanban_query import BoardInfo, read_board_info
 from .kanban_view import ActionOption, KanbanView, SubpageHandler, default_action_options
@@ -237,6 +239,11 @@ class QueueAdmissionPreview:
     gateway_running: bool | None = None
     gateway_message: str = ""
     dispatch_eligibility_note: str = ""
+    draft_title: str = ""
+    draft_body: str = ""
+    draft_priority: int = 0
+    draft_parents: tuple[str, ...] = ()
+    draft_assignee: str = ""
 
 
 @dataclass(frozen=True)
@@ -346,76 +353,25 @@ class TicketEvidenceReader:
         *,
         limit: int = DEFAULT_DIAGNOSTICS_LIMIT,
     ) -> BoundedSlice[TicketDiagnostic]:
-        if self.guarded_client is None:
+        # Stock `hermes kanban diagnostics` may init/migrate boards; never invoke
+        # it from read-only browsing. Provide an honest copy-only command hint.
+        if not SLUG.fullmatch(ref.board):
             return BoundedSlice(
                 items=(),
                 total=0,
                 limit=limit,
                 has_more=False,
-                unavailable_reason="Diagnostics unavailable without Hermes CLI client.",
+                unavailable_reason=f"Diagnostics unavailable: invalid board slug {ref.board!r}.",
             )
-        try:
-            proc = self.guarded_client._run_raw(
-                "--board", ref.board, "diagnostics", "--task", ref.id, "--read-only", "--json"
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            return BoundedSlice(
-                items=(),
-                total=0,
-                limit=limit,
-                has_more=False,
-                unavailable_reason=f"Diagnostics unavailable: {exc}",
-            )
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-            msg = detail[-1][:160] if detail else f"exit {proc.returncode}"
-            return BoundedSlice(
-                items=(),
-                total=0,
-                limit=limit,
-                has_more=False,
-                unavailable_reason=f"Diagnostics unsupported or failed ({msg}).",
-            )
-        try:
-            payload = json.loads(proc.stdout or "[]")
-        except json.JSONDecodeError:
-            return BoundedSlice(
-                items=(),
-                total=0,
-                limit=limit,
-                has_more=False,
-                unavailable_reason="Diagnostics returned invalid JSON.",
-            )
-        rows = [payload] if isinstance(payload, Mapping) else payload if isinstance(payload, list) else []
-        matches = [row for row in rows if isinstance(row, Mapping) and row.get("task_id") == ref.id]
-        raw_items = matches[0].get("diagnostics") if len(matches) == 1 else None
-        if not isinstance(raw_items, list):
-            return BoundedSlice(
-                items=(),
-                total=0,
-                limit=limit,
-                has_more=False,
-                unavailable_reason="Hermes returned no diagnostics payload for the pinned ticket.",
-            )
-        parsed: list[TicketDiagnostic] = []
-        for entry in raw_items:
-            if not isinstance(entry, Mapping) or not entry.get("kind") or not entry.get("title"):
-                continue
-            parsed.append(
-                TicketDiagnostic(
-                    code=str(entry["kind"]),
-                    severity=str(entry.get("severity") or "warning"),
-                    message=str(entry["title"]),
-                    detail=str(entry.get("detail") or ""),
-                )
-            )
-        total = len(parsed)
-        bounded = tuple(parsed[:limit])
         return BoundedSlice(
-            items=bounded,
-            total=total,
+            items=(),
+            total=0,
             limit=limit,
-            has_more=total > limit,
+            has_more=False,
+            unavailable_reason=(
+                "Live diagnostics are not invoked during read-only browsing (stock Hermes CLI may init/migrate). "
+                f"Run manually: hermes kanban --board {ref.board} diagnostics --task {ref.id}"
+            ),
         )
 
     def read_evidence(
@@ -739,43 +695,42 @@ class TicketMutator:
         triage: bool = False,
         board_info: BoardInfo | None = None,
     ) -> QueueAdmissionPreview:
-        """Pure read-only admission preview; never writes to SQLite or dispatches."""
-        info = board_info
-        if info is None:
-            info = read_board_info(self.root / "kanban" / "boards" / board, board, current_slug=board)
+        """Pure read-only advisory preview; never writes to SQLite or dispatches."""
+        clean_title = title.strip()
+        clean_parents = tuple(p.strip() for p in parents if p.strip())
+        explicit_owner = assignee.strip()
         if triage:
             return QueueAdmissionPreview(
                 board=board,
                 mode="triage",
                 would_status="triage",
                 effective_assignee="",
-                dispatch_enabled=info.dispatch_enabled if info else None,
+                dispatch_enabled=None,
                 would_dispatch=False,
-                summary=(
-                    f"Triage capture on {board}: parks in triage without dispatch"
-                    + (
-                        f" (ignores board default_assignee={info.default_assignee})."
-                        if info and info.default_assignee
-                        else "."
-                    )
-                ),
+                owner_source="none",
+                summary=f"Triage capture on {board}: parks in triage without dispatch.",
+                draft_title=clean_title,
+                draft_parents=clean_parents,
+                draft_assignee="",
             )
-        would_status = "todo" if tuple(p for p in parents if p.strip()) else "ready"
-        eff_assignee = assignee.strip() or ((info.default_assignee or "") if info else "")
-        disp = info.dispatch_enabled if info else None
-        would_dispatch = bool(would_status == "ready" and eff_assignee and disp is True)
+        would_status = "todo" if clean_parents else "ready"
+        owner_source = "explicit" if explicit_owner else "hermes_default"
+        owner_label = explicit_owner or "Hermes default (determined on apply)"
         return QueueAdmissionPreview(
             board=board,
             mode="queue",
             would_status=would_status,
-            effective_assignee=eff_assignee,
-            dispatch_enabled=disp,
-            would_dispatch=would_dispatch,
+            effective_assignee=explicit_owner,
+            dispatch_enabled=None,
+            would_dispatch=False,
+            owner_source=owner_source,
             summary=(
-                f"Queue preview on {board}: status={would_status}, "
-                f"assignee={eff_assignee or '(none)'}, "
-                f"dispatch={'yes' if would_dispatch else 'no'}."
+                f"Advisory queue preview on {board}: expected status~{would_status}, "
+                f"owner={owner_label} (no worker launched by OMH)."
             ),
+            draft_title=clean_title,
+            draft_parents=clean_parents,
+            draft_assignee=explicit_owner,
         )
 
     def capture_triage(
@@ -886,20 +841,19 @@ class TicketMutator:
                 preview=preview,
             )
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-            msg = detail[-1][:240] if detail else f"exit code {proc.returncode}"
+            msg = clean_cli_message(proc.stdout, proc.stderr, fallback=f"exit code {proc.returncode}")
             return CaptureResult(
                 ok=False,
-                outcome="error",
+                outcome="unknown",
                 board=board,
                 task_id=None,
                 status="",
                 assignee="",
-                message=msg,
+                message=f"{msg} Refresh to check the result before retrying.",
                 preview=preview,
             )
         try:
-            payload = json.loads(proc.stdout)
+            payload = parse_json_stdout(proc.stdout)
         except json.JSONDecodeError:
             return CaptureResult(
                 ok=False,
@@ -909,6 +863,17 @@ class TicketMutator:
                 status="",
                 assignee="",
                 message="Hermes returned invalid JSON for triage capture.",
+                preview=preview,
+            )
+        if not isinstance(payload, Mapping):
+            return CaptureResult(
+                ok=False,
+                outcome="unknown",
+                board=board,
+                task_id=None,
+                status="",
+                assignee="",
+                message="Hermes returned malformed JSON for triage capture.",
                 preview=preview,
             )
         tid = str(payload.get("id") or "")
@@ -934,73 +899,59 @@ class TicketMutator:
             assignee=assignee,
             message=f"Captured {tid} in triage (no dispatch).",
             preview=preview,
+            idempotency_key=idem,
+            db_committed=True,
         )
-
-    @staticmethod
-    def _validate_queue_receipt_envelope(
-        raw_out: str,
-        stderr: str,
-        *,
-        board: str,
-        idempotency_key: str,
-        dry_run: bool,
-    ) -> tuple[Mapping[str, Any] | None, str]:
-        """Parse and validate common queue-admission receipt envelope fail-closed."""
-        text = raw_out.strip()
-        if not text:
-            err_lines = (stderr or "").strip().splitlines()
-            msg = err_lines[-1][:240] if err_lines else "Hermes returned no receipt; refresh before retrying."
-            return None, msg
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            return None, "Hermes returned a non-JSON receipt; refresh before retrying."
-        if not isinstance(parsed, Mapping):
-            return None, "Hermes returned a malformed receipt; refresh before retrying."
-        contract = parsed.get("contract")
-        if contract != CONTRACT_VERSION:
-            return None, f"Incompatible receipt contract {contract!r}; refresh before retrying."
-        schema_version = parsed.get("schema_version")
-        if type(schema_version) is not int or schema_version != EXPECTED_SCHEMA_VERSION:
-            return None, f"Incompatible receipt schema v{schema_version}; refresh before retrying."
-        if type(parsed.get("ok")) is not bool:
-            return None, "Hermes receipt is missing a valid success marker."
-        if parsed.get("action") != "create":
-            return None, f"Receipt action mismatch (expected 'create', got {parsed.get('action')!r})."
-        if parsed.get("board") != board:
-            return None, f"Receipt board mismatch (expected {board!r}, got {parsed.get('board')!r})."
-        extra = parsed.get("extra")
-        if not isinstance(extra, Mapping):
-            return None, "Hermes receipt is missing queue admission metadata."
-        if extra.get("admission") != "queue":
-            return None, f"Receipt admission mode mismatch (expected 'queue', got {extra.get('admission')!r})."
-        if extra.get("dry_run") is not dry_run:
-            return None, (
-                "Preview receipt was not marked dry_run."
-                if dry_run
-                else "Live receipt was unexpectedly marked dry_run."
-            )
-        if extra.get("idempotency_key") != idempotency_key:
-            return None, "Receipt request id (idempotency_key) mismatch."
-        return parsed, ""
 
     @staticmethod
     def _dispatch_eligibility_note(
         *,
         would_status: str,
         effective_assignee: str,
-        dispatch_enabled: bool | None,
-        gateway_running: bool | None,
+        owner_source: str = "",
     ) -> str:
-        if would_status == "ready" and effective_assignee and dispatch_enabled is True:
-            if gateway_running is True:
-                return "Eligible for gateway dispatch (gateway running; does not guarantee a worker launches)."
-            if gateway_running is False:
-                return "Eligible for gateway dispatch once a gateway runs (no gateway running; does not launch a worker)."
-            return "Eligible for gateway dispatch (gateway liveness unknown; does not guarantee a worker launches)."
         if would_status == "todo":
-            return "Queued as todo (waiting on open parent; not immediately eligible for dispatch)."
-        return "Not eligible for immediate gateway dispatch."
+            return (
+                "Advisory: parent dependencies are open (expected todo). "
+                "OMH does not launch a worker or verify gateway dispatch eligibility/liveness."
+            )
+        if owner_source == "hermes_default" or not effective_assignee:
+            return (
+                "Advisory: owner uses Hermes profile config default (determined on apply). "
+                "OMH does not launch a worker or verify gateway dispatch eligibility/liveness."
+            )
+        return (
+            "Advisory: creating the ticket does not launch a worker. "
+            "OMH does not verify gateway dispatch eligibility or liveness."
+        )
+
+    def _board_db_optional(self, board: str) -> Path | None:
+        if board == "default":
+            root_db = self.root / "kanban.db"
+            if root_db.is_symlink():
+                return None
+            if root_db.is_file():
+                return root_db
+            return None
+        board_dir = self.root / "kanban" / "boards" / board
+        if board_dir.is_symlink():
+            return None
+        db_path = board_dir / "kanban.db"
+        if db_path.is_file() and not db_path.is_symlink():
+            return db_path
+        return None
+
+    def _board_exists_for_queue(self, board: str) -> bool:
+        if board == "default":
+            return True
+        board_dir = self.root / "kanban" / "boards" / board
+        if not board_dir.is_dir() or board_dir.is_symlink():
+            return False
+        db_path = board_dir / "kanban.db"
+        meta_path = board_dir / "board.json"
+        return (db_path.is_file() and not db_path.is_symlink()) or (
+            meta_path.is_file() and not meta_path.is_symlink()
+        )
 
     def preview_queue_for_hermes(
         self,
@@ -1013,7 +964,7 @@ class TicketMutator:
         assignee: str = "",
         idempotency_key: str | None = None,
     ) -> QueueAdmissionPreview:
-        """Native read-only Queue for Hermes preview via ``create --admission queue --dry-run``."""
+        """Read-only OMH Queue for Hermes preview (zero writes, works on stock Hermes)."""
         clean_title = title.strip()
         if not clean_title:
             return QueueAdmissionPreview(
@@ -1069,122 +1020,189 @@ class TicketMutator:
                 outcome="unsupported",
                 conflict_code="unsupported",
             )
+        clean_parents = tuple(p.strip() for p in parents if p.strip())
+        for pid in clean_parents:
+            if not TASK_ID.fullmatch(pid):
+                return QueueAdmissionPreview(
+                    board=board,
+                    mode="queue",
+                    would_status="",
+                    effective_assignee="",
+                    dispatch_enabled=None,
+                    would_dispatch=False,
+                    summary=f"Invalid parent task ID: {pid!r}",
+                    ok=False,
+                    outcome="invalid_argument",
+                    conflict_code="invalid_argument",
+                )
         idem = idempotency_key or f"omh-queue-{uuid.uuid4().hex[:12]}"
-        args = [
-            "--board", board, "create",
-            "--admission", "queue",
-            "--dry-run",
-            "--priority", str(int(priority)),
-            "--idempotency-key", idem,
-            "--json",
-        ]
-        if assignee.strip():
-            args.extend(["--assignee", assignee.strip()])
-        if body.strip():
-            args.append(f"--body={body}")
-        for parent in parents:
-            if parent.strip():
-                args.append(f"--parent={parent.strip()}")
-        args.extend(["--", clean_title])
-        try:
-            proc = self.guarded._run_raw(*args)
-        except FileNotFoundError as exc:
-            return QueueAdmissionPreview(
-                board=board, mode="queue", would_status="", effective_assignee="",
-                dispatch_enabled=None, would_dispatch=False, summary=str(exc),
-                ok=False, outcome="unsupported", conflict_code="unsupported", idempotency_key=idem,
-            )
-        except subprocess.TimeoutExpired:
-            return QueueAdmissionPreview(
-                board=board, mode="queue", would_status="", effective_assignee="",
-                dispatch_enabled=None, would_dispatch=False,
-                summary="Hermes timed out during Queue for Hermes preview.",
-                ok=False, outcome="unknown", idempotency_key=idem,
-            )
-        except OSError as exc:
-            return QueueAdmissionPreview(
-                board=board, mode="queue", would_status="", effective_assignee="",
-                dispatch_enabled=None, would_dispatch=False,
-                summary=f"Failed to invoke Hermes ({exc}).",
-                ok=False, outcome="unknown", idempotency_key=idem,
-            )
-
-        parsed, err_msg = self._validate_queue_receipt_envelope(
-            proc.stdout, proc.stderr, board=board, idempotency_key=idem, dry_run=True
-        )
-        if parsed is None:
-            return QueueAdmissionPreview(
-                board=board, mode="queue", would_status="", effective_assignee="",
-                dispatch_enabled=None, would_dispatch=False, summary=err_msg,
-                ok=False, outcome="unknown", idempotency_key=idem,
-            )
-        side = parsed.get("side_effects")
-        if not isinstance(side, Mapping) or side.get("db_committed") is not False:
-            return QueueAdmissionPreview(
-                board=board, mode="queue", would_status="", effective_assignee="",
-                dispatch_enabled=None, would_dispatch=False,
-                summary="Preview receipt did not confirm that no database write occurred.",
-                ok=False, outcome="unknown", idempotency_key=idem,
-            )
-        extra = parsed["extra"]
-        policy = extra.get("policy") if isinstance(extra.get("policy"), Mapping) else {}
-        eff_owner = str(policy.get("effective_owner") or "")
-        owner_source = str(policy.get("owner_source") or "")
-        owner_claimable = policy.get("owner_claimable") if isinstance(policy.get("owner_claimable"), bool) else None
-        disp_enabled = policy.get("dispatch_in_gateway") if isinstance(policy.get("dispatch_in_gateway"), bool) else None
-        policy_status = str(policy.get("policy_status") or "")
-        policy_digest = str(policy.get("policy_digest") or "")
-        gateway_running = policy.get("gateway_running") if isinstance(policy.get("gateway_running"), bool) else None
-        gateway_message = str(policy.get("gateway_message") or "")
-        predicted_status = str(extra.get("predicted_status") or "")
-        idempotent_replay = bool(extra.get("idempotent_replay"))
-        raw_outcome = str(parsed.get("outcome") or "")
-        conflict_code = str(parsed.get("conflict_code")) if parsed.get("conflict_code") is not None else None
-
-        if not bool(parsed.get("ok")):
-            outcome = raw_outcome if raw_outcome in {"refused", "conflict", "invalid_argument", "unsupported"} else "unknown"
+        if not self._board_exists_for_queue(board):
             return QueueAdmissionPreview(
                 board=board,
                 mode="queue",
-                would_status=predicted_status,
-                effective_assignee=eff_owner,
-                dispatch_enabled=disp_enabled,
+                would_status="",
+                effective_assignee="",
+                dispatch_enabled=None,
                 would_dispatch=False,
-                summary=str(parsed.get("message") or "Queue for Hermes refused."),
+                summary=f"Board {board!r} does not exist.",
                 ok=False,
-                outcome=outcome,
-                conflict_code=conflict_code,
-                owner_source=owner_source,
-                owner_claimable=owner_claimable,
-                policy_status=policy_status,
-                policy_digest=policy_digest,
+                outcome="conflict",
+                conflict_code="board_not_found",
                 idempotency_key=idem,
-                idempotent_replay=idempotent_replay,
-                gateway_running=gateway_running,
-                gateway_message=gateway_message,
+            )
+        info = read_board_info(self.root, board, current_slug=board)
+        if info.is_archived:
+            return QueueAdmissionPreview(
+                board=board,
+                mode="queue",
+                would_status="",
+                effective_assignee="",
+                dispatch_enabled=info.dispatch_enabled,
+                would_dispatch=False,
+                summary=f"Board {board!r} is archived; cannot queue new tickets.",
+                ok=False,
+                outcome="conflict",
+                conflict_code="board_archived",
+                idempotency_key=idem,
             )
 
-        if proc.returncode != 0 or raw_outcome != "dry_run" or predicted_status not in {"ready", "todo"}:
+        explicit_owner = assignee.strip()
+        if explicit_owner:
+            eff_owner = explicit_owner
+            owner_source = "explicit"
+        else:
+            eff_owner = ""
+            owner_source = "hermes_default"
+
+        parent_statuses: dict[str, str] = {}
+        idempotent_replay = False
+        existing_task_id: str | None = None
+        existing_status = ""
+        existing_owner = ""
+
+        db_path = self._board_db_optional(board)
+        if db_path is not None:
+            try:
+                conn = connect_readonly(db_path, timeout=0.25)
+                try:
+                    conn.execute("BEGIN")
+                    tables = {
+                        str(r[0])
+                        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                    }
+                    if "tasks" in tables:
+                        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+                        if "idempotency_key" in cols:
+                            dup = conn.execute(
+                                "SELECT id, status, assignee FROM tasks "
+                                "WHERE idempotency_key = ? AND status != 'archived' LIMIT 1",
+                                (idem,),
+                            ).fetchone()
+                            if dup is not None:
+                                idempotent_replay = True
+                                existing_task_id = str(dup[0])
+                                existing_status = str(dup[1] or "")
+                                existing_owner = str(dup[2] or "")
+                        for pid in clean_parents:
+                            prow = conn.execute(
+                                "SELECT status FROM tasks WHERE id = ?",
+                                (pid,),
+                            ).fetchone()
+                            if prow is None:
+                                return QueueAdmissionPreview(
+                                    board=board,
+                                    mode="queue",
+                                    would_status="",
+                                    effective_assignee=eff_owner,
+                                    dispatch_enabled=info.dispatch_enabled,
+                                    would_dispatch=False,
+                                    summary=f"Parent task {pid} was not found on board {board!r}.",
+                                    ok=False,
+                                    outcome="conflict",
+                                    conflict_code="missing_parent",
+                                    owner_source=owner_source,
+                                    idempotency_key=idem,
+                                )
+                            parent_statuses[pid] = str(prow[0] or "unknown")
+                finally:
+                    conn.close()
+            except (OSError, sqlite3.Error) as exc:
+                return QueueAdmissionPreview(
+                    board=board,
+                    mode="queue",
+                    would_status="",
+                    effective_assignee=eff_owner,
+                    dispatch_enabled=info.dispatch_enabled,
+                    would_dispatch=False,
+                    summary=f"Could not read board {board!r}: {exc}",
+                    ok=False,
+                    outcome="unknown",
+                    idempotency_key=idem,
+                )
+        elif clean_parents:
             return QueueAdmissionPreview(
-                board=board, mode="queue", would_status="", effective_assignee=eff_owner,
-                dispatch_enabled=disp_enabled, would_dispatch=False,
-                summary="Preview receipt had unexpected outcome or missing predicted_status.",
-                ok=False, outcome="unknown", idempotency_key=idem,
-            )
-        if not idempotent_replay and (not policy or policy.get("admission_allowed") is not True or not policy_digest):
-            return QueueAdmissionPreview(
-                board=board, mode="queue", would_status=predicted_status, effective_assignee=eff_owner,
-                dispatch_enabled=disp_enabled, would_dispatch=False,
-                summary="Preview receipt missing policy digest or admission approval.",
-                ok=False, outcome="unknown", idempotency_key=idem,
+                board=board,
+                mode="queue",
+                would_status="",
+                effective_assignee=eff_owner,
+                dispatch_enabled=info.dispatch_enabled,
+                would_dispatch=False,
+                summary=f"Parent task {clean_parents[0]} was not found on board {board!r}.",
+                ok=False,
+                outcome="conflict",
+                conflict_code="missing_parent",
+                owner_source=owner_source,
+                idempotency_key=idem,
             )
 
-        would_dispatch = bool(predicted_status == "ready" and eff_owner and disp_enabled is True)
+        if idempotent_replay:
+            predicted_status = existing_status or "ready"
+            eff_owner = existing_owner
+            owner_source = "existing"
+        else:
+            has_open_parent = any(st not in ("done", "archived") for st in parent_statuses.values())
+            predicted_status = "todo" if has_open_parent else "ready"
+
+        disp_enabled = None
+        would_dispatch = False
+        if idempotent_replay:
+            policy_status = "idempotent_replay"
+        elif predicted_status == "todo":
+            policy_status = "advisory_parent_gated"
+        elif explicit_owner:
+            policy_status = "advisory_explicit_owner"
+        else:
+            policy_status = "advisory_hermes_default"
+
+        digest_payload = {
+            "board": board,
+            "is_archived": info.is_archived,
+            "effective_assignee": eff_owner,
+            "owner_source": owner_source,
+            "predicted_status": predicted_status,
+            "parents": parent_statuses,
+            "idempotent_replay": idempotent_replay,
+            "existing_task_id": existing_task_id or "",
+            "draft_title": clean_title,
+            "draft_body": body,
+            "draft_priority": int(priority),
+            "draft_parents": list(clean_parents),
+            "draft_assignee": explicit_owner,
+        }
+        policy_digest = "omh:" + hashlib.sha256(
+            json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()[:16]
+
         note = self._dispatch_eligibility_note(
             would_status=predicted_status,
             effective_assignee=eff_owner,
-            dispatch_enabled=disp_enabled,
-            gateway_running=gateway_running,
+            owner_source=owner_source,
+        )
+        owner_label = eff_owner or "Hermes default (determined on apply)"
+        summary = (
+            f"Advisory replay preview: existing {existing_task_id} ({predicted_status}, owner={eff_owner or '-'})."
+            if idempotent_replay
+            else f"Advisory preview: expected status={predicted_status!r}, owner={owner_label}."
         )
         return QueueAdmissionPreview(
             board=board,
@@ -1193,20 +1211,25 @@ class TicketMutator:
             effective_assignee=eff_owner,
             dispatch_enabled=disp_enabled,
             would_dispatch=would_dispatch,
-            summary=str(parsed.get("message") or f"Preview: would create task in {predicted_status!r}"),
+            summary=summary,
             ok=True,
             outcome="dry_run",
             conflict_code=None,
             owner_source=owner_source,
-            owner_claimable=owner_claimable,
+            owner_claimable=bool(eff_owner) if explicit_owner or idempotent_replay else None,
             policy_status=policy_status,
             policy_digest=policy_digest,
             idempotency_key=idem,
             idempotent_replay=idempotent_replay,
-            existing_task_id=str(parsed.get("task_id")) if parsed.get("task_id") else None,
-            gateway_running=gateway_running,
-            gateway_message=gateway_message,
+            existing_task_id=existing_task_id,
+            gateway_running=None,
+            gateway_message="",
             dispatch_eligibility_note=note,
+            draft_title=clean_title,
+            draft_body=body,
+            draft_priority=int(priority),
+            draft_parents=clean_parents,
+            draft_assignee=explicit_owner,
         )
 
     def queue_for_hermes(
@@ -1220,7 +1243,7 @@ class TicketMutator:
         assignee: str = "",
         preview: QueueAdmissionPreview,
     ) -> CaptureResult:
-        """Deliberate guarded Queue for Hermes admission pinned to preview digest and status."""
+        """Deliberate Queue for Hermes admission using stock ``hermes kanban create``."""
         clean_title = title.strip()
         if not clean_title:
             return CaptureResult(
@@ -1259,17 +1282,82 @@ class TicketMutator:
                 ok=False, outcome="unsupported", board=board, task_id=None,
                 status="", assignee="", message=refusal, preview=preview, db_committed=False,
             )
+
+        clean_parents = tuple(p.strip() for p in parents if p.strip())
+        explicit_owner = assignee.strip()
+        if (
+            preview.draft_title != clean_title
+            or preview.draft_body != body
+            or preview.draft_priority != int(priority)
+            or preview.draft_parents != clean_parents
+            or preview.draft_assignee != explicit_owner
+        ):
+            return CaptureResult(
+                ok=False,
+                outcome="conflict",
+                board=board,
+                task_id=None,
+                status="",
+                assignee="",
+                message="Draft changed since Queue for Hermes preview; refresh preview before queuing.",
+                preview=preview,
+                conflict_code="draft_drift",
+                idempotency_key=preview.idempotency_key,
+                db_committed=False,
+            )
+
+        # Re-verify read-only preview immediately before calling stock `hermes kanban create`.
+        fresh = self.preview_queue_for_hermes(
+            board,
+            clean_title,
+            body=body,
+            priority=priority,
+            parents=parents,
+            assignee=assignee,
+            idempotency_key=preview.idempotency_key,
+        )
+        if not fresh.ok:
+            return CaptureResult(
+                ok=False,
+                outcome=fresh.outcome,
+                board=board,
+                task_id=None,
+                status="",
+                assignee="",
+                message=fresh.summary,
+                preview=fresh,
+                conflict_code=fresh.conflict_code,
+                idempotency_key=preview.idempotency_key,
+                db_committed=False,
+            )
+        if (
+            fresh.policy_digest != preview.policy_digest
+            or fresh.would_status != preview.would_status
+            or fresh.effective_assignee != preview.effective_assignee
+        ):
+            return CaptureResult(
+                ok=False,
+                outcome="conflict",
+                board=board,
+                task_id=None,
+                status="",
+                assignee="",
+                message="Board policy or parent state changed since preview; refresh preview before queuing.",
+                preview=fresh,
+                conflict_code="policy_drift",
+                idempotency_key=preview.idempotency_key,
+                db_committed=False,
+            )
+
         args = [
             "--board", board, "create",
-            "--admission", "queue",
             "--priority", str(int(priority)),
             "--idempotency-key", preview.idempotency_key,
-            "--expected-policy-digest", preview.policy_digest,
-            "--expected-status", preview.would_status,
             "--json",
         ]
-        if assignee.strip():
-            args.extend(["--assignee", assignee.strip()])
+        target_owner = assignee.strip() or preview.effective_assignee
+        if target_owner:
+            args.append(f"--assignee={target_owner}")
         if body.strip():
             args.append(f"--body={body}")
         for parent in parents:
@@ -1278,7 +1366,7 @@ class TicketMutator:
         args.extend(["--", clean_title])
         try:
             proc = self.guarded._run_raw(*args)
-        except FileNotFoundError as exc:
+        except (PermissionError, FileNotFoundError) as exc:
             return CaptureResult(
                 ok=False, outcome="unsupported", board=board, task_id=None,
                 status="", assignee="", message=str(exc), preview=preview,
@@ -1299,85 +1387,92 @@ class TicketMutator:
                 preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
             )
 
-        parsed, err_msg = self._validate_queue_receipt_envelope(
-            proc.stdout, proc.stderr, board=board, idempotency_key=preview.idempotency_key, dry_run=False
-        )
-        if parsed is None:
+        if proc.returncode != 0:
+            msg = clean_cli_message(proc.stdout, proc.stderr, fallback=f"exit code {proc.returncode}")
+            return CaptureResult(
+                ok=False,
+                outcome="unknown",
+                board=board,
+                task_id=None,
+                status="",
+                assignee="",
+                message=f"{msg} Refresh to check the result before retrying.",
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
+                db_committed=None,
+            )
+
+        try:
+            parsed = parse_json_stdout(proc.stdout)
+        except json.JSONDecodeError:
             return CaptureResult(
                 ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="", message=err_msg, preview=preview,
-                idempotency_key=preview.idempotency_key, db_committed=None,
+                status="", assignee="",
+                message="Hermes returned invalid JSON for Queue for Hermes; refresh before retrying.",
+                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
             )
-
-        extra = parsed["extra"]
-        raw_ok = bool(parsed.get("ok"))
-        raw_outcome = str(parsed.get("outcome") or "")
-        task_id = str(parsed.get("task_id") or "").strip() or None
-        receipt = TypedReceipt.from_payload(parsed, action="create", board=board, task_id=task_id or "")
-
-        if raw_ok:
-            after = parsed.get("after")
-            replay = raw_outcome == "idempotent_replay"
-            if (
-                proc.returncode != 0
-                or raw_outcome not in {"applied", "idempotent_replay"}
-                or task_id is None or not TASK_ID.fullmatch(task_id)
-                or not isinstance(after, Mapping) or after.get("task_id") != task_id
-                or not isinstance(after.get("status"), str) or not after["status"]
-                or receipt.db_committed is not (not replay)
-                or extra.get("idempotent_replay") is not replay
-                or (not replay and (after["status"] != preview.would_status
-                                    or after.get("assignee") != preview.effective_assignee))
-            ):
-                return CaptureResult(
-                    ok=False, outcome="unknown", board=board, task_id=task_id,
-                    status="", assignee="",
-                    message="Hermes returned an incomplete or unexpected queue receipt; refresh before retrying.",
-                    preview=preview, idempotency_key=preview.idempotency_key, db_committed=None, receipt=receipt,
-                )
-            status = str(after["status"])
-            assignee_out = str(after.get("assignee") or "")
-            if replay:
-                msg = f"Idempotent replay: {task_id} ({status}, owner={assignee_out or '-'})."
-            elif status == "ready" and assignee_out:
-                msg = (
-                    f"Queued {task_id} ({status}, owner={assignee_out}) · "
-                    f"eligible for gateway dispatch (no worker launched by OMH)."
-                )
-            else:
-                msg = f"Queued {task_id} ({status}, owner={assignee_out or '-'})."
+        if not isinstance(parsed, Mapping):
             return CaptureResult(
-                ok=True,
-                outcome=raw_outcome,
-                board=board,
-                task_id=task_id,
-                status=status,
-                assignee=assignee_out,
-                message=msg,
-                preview=preview,
-                conflict_code=None,
-                idempotency_key=preview.idempotency_key,
-                idempotent_replay=replay,
-                db_committed=receipt.db_committed,
-                receipt=receipt,
+                ok=False, outcome="unknown", board=board, task_id=None,
+                status="", assignee="",
+                message="Hermes returned malformed JSON for Queue for Hermes; refresh before retrying.",
+                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
             )
 
-        outcome = raw_outcome if raw_outcome in {"refused", "conflict", "invalid_argument", "unsupported", "unknown", "partial"} else "unknown"
-        if outcome != "partial" and (proc.returncode == 0 or receipt.db_committed is not False):
-            outcome = "unknown"
+        task_id = str(parsed.get("id") or "").strip() or None
+        status = str(parsed.get("status") or "").strip()
+        assignee_out = str(parsed.get("assignee") or "").strip()
+        if task_id is None or not TASK_ID.fullmatch(task_id) or not status:
+            return CaptureResult(
+                ok=False, outcome="unknown", board=board, task_id=task_id,
+                status="", assignee="",
+                message="Hermes returned an incomplete task payload; refresh before retrying.",
+                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            )
+
+        replay = bool(fresh.idempotent_replay and fresh.existing_task_id == task_id)
+        outcome = "idempotent_replay" if replay else "applied"
+        receipt = TypedReceipt(
+            ok=True,
+            outcome=outcome,
+            action="create",
+            board=board,
+            task_id=task_id,
+            message=f"Queued {task_id}",
+            after=dict(parsed),
+            db_committed=(not replay),
+            comment_written=False,
+        )
+        discrepancies: list[str] = []
+        if preview.would_status and status != preview.would_status:
+            discrepancies.append(f"expected status {preview.would_status}, got {status}")
+        if preview.effective_assignee and assignee_out != preview.effective_assignee:
+            discrepancies.append(f"expected owner {preview.effective_assignee}, got {assignee_out or '-'}")
+        discrepancy_suffix = f" [discrepancy: {'; '.join(discrepancies)}]" if discrepancies else ""
+
+        if replay:
+            msg = (
+                f"Idempotent replay: {task_id} (status={status}, owner={assignee_out or '-'}; "
+                f"no worker launched by OMH).{discrepancy_suffix}"
+            )
+        else:
+            msg = (
+                f"Queued {task_id} (status={status}, owner={assignee_out or '-'}; "
+                f"no worker launched by OMH).{discrepancy_suffix}"
+            )
         return CaptureResult(
-            ok=False,
+            ok=True,
             outcome=outcome,
             board=board,
             task_id=task_id,
-            status="",
-            assignee="",
-            message=str(parsed.get("message") or "Queue for Hermes refused."),
+            status=status,
+            assignee=assignee_out,
+            message=msg,
             preview=preview,
-            conflict_code=receipt.conflict_code,
+            conflict_code=None,
             idempotency_key=preview.idempotency_key,
-            idempotent_replay=bool(extra.get("idempotent_replay")),
-            db_committed=receipt.db_committed if outcome != "unknown" else None,
+            idempotent_replay=replay,
+            db_committed=(not replay),
             receipt=receipt,
         )
 
@@ -1413,13 +1508,14 @@ class TicketMutator:
                 db_committed=False,
                 comment_written=False,
             )
-        args = [task_id]
+        args: list[str] = []
         if title is not None:
             args.append(f"--title={title}")
         if body is not None:
             args.append(f"--body={body}")
         if priority is not None:
             args.extend(["--priority", str(int(priority))])
+        args.extend(["--", task_id])
         return self._execute_guarded(board, "edit", args, task_id=task_id, pin=pin)
 
     def set_priority(
@@ -1442,7 +1538,7 @@ class TicketMutator:
                 comment_written=False,
             )
         return self._execute_guarded(
-            board, "link", [parent_id, child_id], task_id=child_id, pin=pin
+            board, "link", ["--", parent_id, child_id], task_id=child_id, pin=pin
         )
 
     def unlink_dependency(
@@ -1460,7 +1556,7 @@ class TicketMutator:
                 comment_written=False,
             )
         return self._execute_guarded(
-            board, "unlink", [parent_id, child_id], task_id=child_id, pin=pin
+            board, "unlink", ["--", parent_id, child_id], task_id=child_id, pin=pin
         )
 
     def attach_file(
@@ -1486,20 +1582,80 @@ class TicketMutator:
                 db_committed=False,
                 comment_written=False,
             )
-        args = [task_id, str(src)]
+        args: list[str] = []
         if name:
-            args.extend(["--name", name])
+            args.append(f"--name={name}")
         if content_type:
-            args.extend(["--content-type", content_type])
+            args.append(f"--content-type={content_type}")
         if author:
-            args.extend(["--author", author])
+            args.append(f"--author={author}")
+        args.extend(["--", task_id, str(src)])
         return self._execute_guarded(board, "attach", args, task_id=task_id, pin=pin)
 
     def remove_attachment(
         self, board: str, task_id: str, attachment_id: int, *, pin: PreconditionPin
     ) -> TypedReceipt:
+        att_id = int(attachment_id)
+        db_path = self._board_db_optional(board)
+        if db_path is None:
+            return TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action="attach-rm",
+                board=board,
+                task_id=task_id,
+                message=f"Cannot verify attachment [{att_id}] ownership for {task_id}: board DB not found.",
+                conflict_code="attachment_ownership_unverified",
+                db_committed=False,
+                comment_written=False,
+            )
+        try:
+            with closing(connect_readonly(db_path, timeout=0.25)) as conn:
+                conn.execute("BEGIN")
+                row = conn.execute(
+                    "SELECT task_id FROM task_attachments WHERE id = ?",
+                    (att_id,),
+                ).fetchone()
+                conn.execute("ROLLBACK")
+        except (sqlite3.Error, *IO_ERRORS) as exc:
+            return TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action="attach-rm",
+                board=board,
+                task_id=task_id,
+                message=f"Cannot verify attachment [{att_id}] ownership for {task_id}: {exc}",
+                conflict_code="attachment_ownership_unverified",
+                db_committed=False,
+                comment_written=False,
+            )
+        if row is None:
+            return TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action="attach-rm",
+                board=board,
+                task_id=task_id,
+                message=f"Attachment [{att_id}] not found on {board}; refusing attach-rm.",
+                conflict_code="attachment_not_found",
+                db_committed=False,
+                comment_written=False,
+            )
+        owner_task = str(row[0] or "")
+        if owner_task != task_id:
+            return TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action="attach-rm",
+                board=board,
+                task_id=task_id,
+                message=f"Attachment [{att_id}] belongs to {owner_task or '?'}, not pinned ticket {task_id}; refusing attach-rm.",
+                conflict_code="attachment_ownership_mismatch",
+                db_committed=False,
+                comment_written=False,
+            )
         return self._execute_guarded(
-            board, "attach-rm", [str(int(attachment_id))], task_id=task_id, pin=pin
+            board, "attach-rm", ["--", str(att_id)], task_id=task_id, pin=pin
         )
 
 
@@ -1773,6 +1929,7 @@ class TriageCaptureSubpage(SubpageHandler):
         self.queue_confirming = False
         self.queue_preview_loading = False
         self.queue_applying = False
+        self.triage_applying = False
         self.queue_preview: QueueAdmissionPreview | None = None
         self._preview_seq = 0
         self.status_message = ""
@@ -1807,10 +1964,12 @@ class TriageCaptureSubpage(SubpageHandler):
         self.status_message = "Queue for Hermes preview cancelled (draft preserved)."
 
     def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
-        was_applying = self.queue_applying
+        was_applying = self.queue_applying or self.triage_applying
         self.queue_preview_loading = False
         self.queue_applying = False
+        self.triage_applying = False
         self.queue_confirming = False
+        self.confirming = False
         self.status_message = message
         if refresh_required or was_applying:
             self._submit_locked = True
@@ -1848,10 +2007,28 @@ class TriageCaptureSubpage(SubpageHandler):
             return False
         return True
 
+    def _on_triage_applied(self, res: object) -> bool:
+        self.triage_applying = False
+        if not isinstance(res, CaptureResult):
+            self.confirming = False
+            self._submit_locked = True
+            self.status_message = "Invalid triage capture receipt."
+            return True
+        self.last_result = res
+        self.confirming = False
+        self.status_message = res.message
+        if res.outcome in {"unknown", "unexpected_status"}:
+            self._submit_locked = True
+        if res.ok:
+            if self.on_created is not None:
+                self.on_created(res)
+            return False
+        return True
+
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         if self._submit_locked:
             return not (isinstance(event, Key) and event.name == ESCAPE)
-        if self.queue_applying or self.queue_preview_loading:
+        if self.queue_applying or self.triage_applying or self.queue_preview_loading:
             if isinstance(event, Key) and event.name == ESCAPE and self.queue_preview_loading:
                 self.cancel_pending_preview()
             return True
@@ -1908,6 +2085,21 @@ class TriageCaptureSubpage(SubpageHandler):
         if self.confirming:
             if event.name == ENTER:
                 prio = self._parsed_priority()
+                if self.run_background is not None:
+                    self.triage_applying = True
+                    self.status_message = "Capturing triage ticket..."
+                    self.run_background(
+                        "write",
+                        lambda: self.mutator.capture_triage(
+                            self.board,
+                            self.title_composer.text,
+                            body=self.body_composer.text,
+                            priority=prio,
+                            board_info=self.board_info,
+                        ),
+                        lambda res: (self._on_triage_applied(res), None)[1],
+                    )
+                    return True
                 res = self.mutator.capture_triage(
                     self.board,
                     self.title_composer.text,
@@ -1915,16 +2107,7 @@ class TriageCaptureSubpage(SubpageHandler):
                     priority=prio,
                     board_info=self.board_info,
                 )
-                self.last_result = res
-                self.confirming = False
-                self.status_message = res.message
-                if res.outcome in {"unknown", "unexpected_status"}:
-                    self._submit_locked = True
-                if res.ok:
-                    if self.on_created is not None:
-                        self.on_created(res)
-                    return False
-                return True
+                return self._on_triage_applied(res)
             return True
         if event.name == TAB:
             self.field_index = (self.field_index + 1) % 3
@@ -1986,15 +2169,18 @@ class TriageCaptureSubpage(SubpageHandler):
     def render_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
         if self.queue_confirming and self.queue_preview is not None:
             qp = self.queue_preview
-            owner_txt = qp.effective_assignee or "(none)"
-            if qp.owner_source:
-                owner_txt = f"{owner_txt} ({qp.owner_source})"
+            if qp.effective_assignee:
+                owner_txt = f"{qp.effective_assignee} ({qp.owner_source})" if qp.owner_source else qp.effective_assignee
+            elif qp.owner_source == "hermes_default":
+                owner_txt = "Hermes default (determined on apply)"
+            else:
+                owner_txt = "(none)"
             lines: list[Line] = [
-                truncate_line(_line(f"  Queue for Hermes · {self.board} (deliberate admission)", theme.heading), cols),
+                truncate_line(_line(f"  Queue for Hermes · {self.board} (advisory admission)", theme.heading), cols),
                 truncate_line(_line(f"  Title: {self.title_composer.text.strip()} · Priority: {self._parsed_priority()}", theme.text), cols),
                 truncate_line(_line(f"  Predicted status: {qp.would_status or '-'} · Owner: {owner_txt}", theme.text), cols),
                 truncate_line(_line(
-                    f"  Policy: {qp.policy_status or '-'} · Dispatch enabled: {qp.dispatch_enabled} · Digest: {qp.policy_digest[:16]}",
+                    f"  Policy: {qp.policy_status or '-'} · Digest: {qp.policy_digest[:16]}",
                     theme.muted,
                 ), cols),
                 truncate_line(_line(f"  {qp.dispatch_eligibility_note or qp.summary}", theme.muted), cols),
@@ -2032,6 +2218,8 @@ class TriageCaptureSubpage(SubpageHandler):
             return ("Outcome uncertain · Esc back · refresh before retrying",)
         if self.queue_applying:
             return ("Queuing for Hermes...",)
+        if self.triage_applying:
+            return ("Capturing triage ticket...",)
         if self.queue_preview_loading:
             return ("Loading Queue for Hermes preview · Esc cancel",)
         if self.queue_confirming:
@@ -2052,10 +2240,12 @@ class TicketEditSubpage(SubpageHandler):
         mutator: TicketMutator,
         *,
         on_applied: Callable[[TypedReceipt], None] | None = None,
+        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
     ) -> None:
         self.evidence = evidence
         self.mutator = mutator
         self.on_applied = on_applied
+        self.run_background = run_background
         self.title_composer = Composer(records_history=False)
         self.title_composer.replace(0, 0, evidence.snapshot.title)
         self.body_composer = Composer(records_history=False)
@@ -2063,13 +2253,40 @@ class TicketEditSubpage(SubpageHandler):
         self.priority_text = str(evidence.snapshot.priority)
         self.field_index = 0
         self.confirming = False
+        self.writing = False
         self.status_message = ""
         self.last_receipt: TypedReceipt | None = None
         self._submit_locked = False
 
+    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
+        self.writing = False
+        self.confirming = False
+        self.status_message = message
+        if refresh_required:
+            self._submit_locked = True
+
+    def _on_edit_applied(self, receipt: object) -> bool:
+        self.writing = False
+        if not isinstance(receipt, TypedReceipt):
+            self.confirming = False
+            self._submit_locked = True
+            self.status_message = "Invalid edit receipt."
+            return True
+        self.last_receipt = receipt
+        self.confirming = False
+        self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
+        self.status_message = receipt.message
+        if receipt.ok:
+            if self.on_applied is not None:
+                self.on_applied(receipt)
+            return False
+        return True
+
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         if self._submit_locked:
             return not (isinstance(event, Key) and event.name == ESCAPE)
+        if self.writing:
+            return True
         if isinstance(event, Paste):
             if self.field_index == 0:
                 self.title_composer.handle(event)
@@ -2091,6 +2308,22 @@ class TicketEditSubpage(SubpageHandler):
                     new_prio = int(self.priority_text or "0")
                 except ValueError:
                     new_prio = snap.priority
+                if self.run_background is not None:
+                    self.writing = True
+                    self.status_message = "Applying guarded edit..."
+                    self.run_background(
+                        "write",
+                        lambda: self.mutator.edit_ticket(
+                            snap.ref.board,
+                            snap.ref.id,
+                            title=new_title if new_title and new_title != snap.title else None,
+                            body=new_body if new_body != snap.body else None,
+                            priority=new_prio if new_prio != snap.priority else None,
+                            pin=self.evidence.pin,
+                        ),
+                        lambda rec: (self._on_edit_applied(rec), None)[1],
+                    )
+                    return True
                 receipt = self.mutator.edit_ticket(
                     snap.ref.board,
                     snap.ref.id,
@@ -2099,15 +2332,7 @@ class TicketEditSubpage(SubpageHandler):
                     priority=new_prio if new_prio != snap.priority else None,
                     pin=self.evidence.pin,
                 )
-                self.last_receipt = receipt
-                self.confirming = False
-                self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-                self.status_message = receipt.message
-                if receipt.ok:
-                    if self.on_applied is not None:
-                        self.on_applied(receipt)
-                    return False
-                return True
+                return self._on_edit_applied(receipt)
             return True
         if event.name == TAB:
             self.field_index = (self.field_index + 1) % 3
@@ -2158,22 +2383,47 @@ class TicketLinksSubpage(SubpageHandler):
         mutator: TicketMutator,
         *,
         on_applied: Callable[[TypedReceipt], None] | None = None,
+        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
     ) -> None:
         self.evidence = evidence
         self.mutator = mutator
         self.on_applied = on_applied
+        self.run_background = run_background
         self.parent_composer = Composer(records_history=False)
         self.selected_unlink = 0
         self.confirming: str | None = None  # "link" or "unlink"
+        self.writing = False
         self.status_message = ""
         self.last_receipt: TypedReceipt | None = None
         self._submit_locked = False
-        self.last_receipt: TypedReceipt | None = None
-        self._submit_locked = False
+
+    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
+        self.writing = False
+        self.confirming = None
+        self.status_message = message
+        if refresh_required:
+            self._submit_locked = True
+
+    def _on_link_applied(self, receipt: object) -> bool:
+        self.writing = False
+        if not isinstance(receipt, TypedReceipt):
+            self.confirming = None
+            self._submit_locked = True
+            self.status_message = "Invalid link receipt."
+            return True
+        self.last_receipt = receipt
+        self.confirming = None
+        self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
+        self.status_message = receipt.message
+        if receipt.ok and self.on_applied is not None:
+            self.on_applied(receipt)
+        return not receipt.ok
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         if self._submit_locked:
             return not (isinstance(event, Key) and event.name == ESCAPE)
+        if self.writing:
+            return True
         if isinstance(event, Paste):
             self.parent_composer.handle(event)
             return True
@@ -2188,31 +2438,41 @@ class TicketLinksSubpage(SubpageHandler):
             if event.name == ENTER:
                 snap = self.evidence.snapshot
                 pid = self.parent_composer.text.strip()
+                if self.run_background is not None:
+                    self.writing = True
+                    self.status_message = "Linking dependency..."
+                    self.run_background(
+                        "write",
+                        lambda: self.mutator.link_dependency(
+                            snap.ref.board, pid, snap.ref.id, pin=self.evidence.pin
+                        ),
+                        lambda rec: (self._on_link_applied(rec), None)[1],
+                    )
+                    return True
                 receipt = self.mutator.link_dependency(
                     snap.ref.board, pid, snap.ref.id, pin=self.evidence.pin
                 )
-                self.last_receipt = receipt
-                self.confirming = None
-                self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-                self.status_message = receipt.message
-                if receipt.ok and self.on_applied is not None:
-                    self.on_applied(receipt)
-                return not receipt.ok
+                return self._on_link_applied(receipt)
             return True
         if self.confirming == "unlink":
             if event.name == ENTER and parents:
                 snap = self.evidence.snapshot
                 target = parents[self.selected_unlink]
+                if self.run_background is not None:
+                    self.writing = True
+                    self.status_message = "Unlinking dependency..."
+                    self.run_background(
+                        "write",
+                        lambda: self.mutator.unlink_dependency(
+                            snap.ref.board, target.task_id, snap.ref.id, pin=self.evidence.pin
+                        ),
+                        lambda rec: (self._on_link_applied(rec), None)[1],
+                    )
+                    return True
                 receipt = self.mutator.unlink_dependency(
                     snap.ref.board, target.task_id, snap.ref.id, pin=self.evidence.pin
                 )
-                self.last_receipt = receipt
-                self.confirming = None
-                self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-                self.status_message = receipt.message
-                if receipt.ok and self.on_applied is not None:
-                    self.on_applied(receipt)
-                return not receipt.ok
+                return self._on_link_applied(receipt)
             return True
         if event.name == DOWN and parents:
             self.selected_unlink = (self.selected_unlink + 1) % len(parents)
@@ -2269,20 +2529,47 @@ class TicketAttachmentsSubpage(SubpageHandler):
         mutator: TicketMutator,
         *,
         on_applied: Callable[[TypedReceipt], None] | None = None,
+        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
     ) -> None:
         self.evidence = evidence
         self.mutator = mutator
         self.on_applied = on_applied
+        self.run_background = run_background
         self.path_composer = Composer(records_history=False)
         self.selected_idx = 0
         self.confirming: str | None = None  # "attach" or "remove"
+        self.writing = False
         self.status_message = ""
         self.last_receipt: TypedReceipt | None = None
         self._submit_locked = False
 
+    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
+        self.writing = False
+        self.confirming = None
+        self.status_message = message
+        if refresh_required:
+            self._submit_locked = True
+
+    def _on_attach_applied(self, receipt: object) -> bool:
+        self.writing = False
+        if not isinstance(receipt, TypedReceipt):
+            self.confirming = None
+            self._submit_locked = True
+            self.status_message = "Invalid attachment receipt."
+            return True
+        self.last_receipt = receipt
+        self.confirming = None
+        self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
+        self.status_message = receipt.message
+        if receipt.ok and self.on_applied is not None:
+            self.on_applied(receipt)
+        return not receipt.ok
+
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         if self._submit_locked:
             return not (isinstance(event, Key) and event.name == ESCAPE)
+        if self.writing:
+            return True
         if isinstance(event, Paste):
             self.path_composer.handle(event)
             return True
@@ -2296,31 +2583,42 @@ class TicketAttachmentsSubpage(SubpageHandler):
         if self.confirming == "attach":
             if event.name == ENTER:
                 snap = self.evidence.snapshot
+                path_text = self.path_composer.text.strip()
+                if self.run_background is not None:
+                    self.writing = True
+                    self.status_message = "Attaching file..."
+                    self.run_background(
+                        "write",
+                        lambda: self.mutator.attach_file(
+                            snap.ref.board, snap.ref.id, path_text, pin=self.evidence.pin
+                        ),
+                        lambda rec: (self._on_attach_applied(rec), None)[1],
+                    )
+                    return True
                 receipt = self.mutator.attach_file(
-                    snap.ref.board, snap.ref.id, self.path_composer.text.strip(), pin=self.evidence.pin
+                    snap.ref.board, snap.ref.id, path_text, pin=self.evidence.pin
                 )
-                self.last_receipt = receipt
-                self.confirming = None
-                self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-                self.status_message = receipt.message
-                if receipt.ok and self.on_applied is not None:
-                    self.on_applied(receipt)
-                return not receipt.ok
+                return self._on_attach_applied(receipt)
             return True
         if self.confirming == "remove":
             if event.name == ENTER and atts:
                 snap = self.evidence.snapshot
                 target = atts[self.selected_idx]
+                if self.run_background is not None:
+                    self.writing = True
+                    self.status_message = "Removing attachment..."
+                    self.run_background(
+                        "write",
+                        lambda: self.mutator.remove_attachment(
+                            snap.ref.board, snap.ref.id, target.id, pin=self.evidence.pin
+                        ),
+                        lambda rec: (self._on_attach_applied(rec), None)[1],
+                    )
+                    return True
                 receipt = self.mutator.remove_attachment(
                     snap.ref.board, snap.ref.id, target.id, pin=self.evidence.pin
                 )
-                self.last_receipt = receipt
-                self.confirming = None
-                self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-                self.status_message = receipt.message
-                if receipt.ok and self.on_applied is not None:
-                    self.on_applied(receipt)
-                return not receipt.ok
+                return self._on_attach_applied(receipt)
             return True
         if event.name == DOWN and atts:
             self.selected_idx = (self.selected_idx + 1) % len(atts)
@@ -2412,9 +2710,19 @@ class TicketIntegration:
         if editor is None:
             return False
 
+        def on_applied(rec: TypedReceipt) -> None:
+            view.message = rec.message
+            view.close_subpage()
+            view.request_refresh()
+
         def load() -> SubpageHandler:
             evidence = self.reader.read_evidence(ref, for_write=True, include_diagnostics=False)
-            return editor(evidence, self.mutator, on_applied=lambda _rec: view.request_refresh())
+            return editor(
+                evidence,
+                self.mutator,
+                on_applied=on_applied,
+                run_background=view.run_subpage_work,
+            )
 
         view.load_subpage(load)
         return True

@@ -1,4 +1,4 @@
-"""Operator lifecycle, timing, review, and archive policy & guarded dispatch for Hermes Kanban.
+"""Operator lifecycle, review, and handoff-only policy & guarded dispatch for Hermes Kanban.
 
 This module implements Lane E of the Full Hermes Kanban workspace:
 - Single direct/details action policy (`lifecycle_action_options`) across the compact
@@ -7,11 +7,15 @@ This module implements Lane E of the Full Hermes Kanban workspace:
   the operator expects to see why a verb is unavailable).
 - Native parent/claim/parked-vs-active-review state distinctions.
 - Form specifications (`LifecycleFormSpec`) and native CLI arg builders (`build_cli_args`).
-- Atomic guarded execution through `GuardedHermesClient` (`src/tui/kanban_guards.py`)
-  with honest typed receipts (`applied`, `conflict`, `not_found`, `partial`, `unknown`,
+- Guarded execution through `GuardedHermesClient` (`src/tui/kanban_guards.py`)
+  with pre-submit read-only SQLite snapshot pin verification (no CAS claim) and honest
+  typed receipts (`applied`, `conflict`, `not_found`, `partial`, `unknown`,
   `unsupported`, `refused`, `invalid_argument`) — never `--force` fallback, never generic
   `complete` for non-review/empty-evidence tasks, and never retrying `unknown` outcomes.
-- Explicit unsupported markers for `set-reasoning-effort` and `restore-archived`.
+- Explicit disclosure that `reply+unblock` (`unblock`) is not atomic.
+- Handoff-only (disabled inline) markers for `reclaim`, `reassign`, `request-changes`,
+  `archive`, `block`, and `schedule`, and explicit unsupported markers for
+  `set-reasoning-effort` and `restore-archived`.
 """
 from __future__ import annotations
 
@@ -153,6 +157,16 @@ _ISO_DEADLINE_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$"
 )
 
+# Actions disabled for inline execution in stock Hermes (handoff-only).
+_HANDOFF_ONLY_REASONS: Mapping[str, str] = {
+    RECLAIM.key: "Reclaim is handoff-only: stock Hermes cannot pin the worker run to reclaim.",
+    REASSIGN.key: "Worker reassignment is handoff-only: stock Hermes cannot pin the worker run.",
+    REQUEST_CHANGES.key: "Request changes is handoff-only: stock Hermes cannot pin the review run.",
+    ARCHIVE.key: "Archive is handoff-only: Hermes may terminate a worker that claims this ticket.",
+    BLOCK.key: "Block is handoff-only: stock Hermes can clear an active claim if claimed after preflight.",
+    SCHEDULE.key: "Schedule is handoff-only: stock Hermes can clear an active claim if claimed after preflight.",
+}
+
 
 # ---------------------------------------------------------------------------
 # Form Specifications
@@ -268,8 +282,15 @@ LIFECYCLE_FORM_SPECS: Mapping[str, LifecycleFormSpec] = {
     UNBLOCK.key: LifecycleFormSpec(
         action=UNBLOCK,
         native_action="unblock",
-        title="Reply & unblock",
-        fields=(FormFieldSpec("reason", "Reply", required=True, placeholder="Reply to unblock"),),
+        title="Reply & unblock (not atomic)",
+        fields=(
+            FormFieldSpec(
+                "reason",
+                "Reply (comment + unblock not atomic)",
+                required=True,
+                placeholder="Reply to unblock",
+            ),
+        ),
     ),
     WAKE.key: LifecycleFormSpec(
         action=WAKE,
@@ -591,18 +612,16 @@ def evaluate_lifecycle_options(
                     )
                 )
     elif is_running and claimed and ctx.active_review_run is True:
-        if ctx.has_implementer_provenance is False:
-            options.append(
-                _opt(
-                    REQUEST_CHANGES,
-                    enabled=False,
-                    reason="Active review run lacks implementer provenance.",
-                    category="review",
-                    probe=probe,
-                )
+        req_changes_reason = _probe_refusal(probe, REQUEST_CHANGES.key) or _HANDOFF_ONLY_REASONS[REQUEST_CHANGES.key]
+        options.append(
+            _opt(
+                REQUEST_CHANGES,
+                enabled=False,
+                reason=req_changes_reason,
+                category="review",
+                probe=probe,
             )
-        else:
-            options.append(_opt(REQUEST_CHANGES, enabled=True, category="review", probe=probe))
+        )
 
     # 3. Request review (unclaimed ready only, parent-gated)
     if is_ready and not claimed:
@@ -678,10 +697,12 @@ def evaluate_lifecycle_options(
                 probe=probe,
             )
         )
+        reassign_reason = _probe_refusal(probe, REASSIGN.key) or _HANDOFF_ONLY_REASONS[REASSIGN.key]
         options.append(
             _opt(
                 REASSIGN,
-                enabled=True,
+                enabled=False,
+                reason=reassign_reason,
                 category="assignment",
                 confirm=True,
                 probe=probe,
@@ -730,19 +751,21 @@ def evaluate_lifecycle_options(
     )
     options.append(_opt(EFFORT, enabled=False, reason=effort_reason, category="model", probe=probe))
 
-    # 7. Block & Schedule (timing)
+    # 7. Block & Schedule (timing — handoff-only in stock Hermes)
+    block_reason = _probe_refusal(probe, BLOCK.key) or _HANDOFF_ONLY_REASONS[BLOCK.key]
+    schedule_reason = _probe_refusal(probe, SCHEDULE.key) or _HANDOFF_ONLY_REASONS[SCHEDULE.key]
     if is_ready and not claimed:
-        options.append(_opt(BLOCK, enabled=True, category="timing", probe=probe))
-        options.append(_opt(SCHEDULE, enabled=True, category="timing", probe=probe))
+        options.append(_opt(BLOCK, enabled=False, reason=block_reason, category="timing", probe=probe))
+        options.append(_opt(SCHEDULE, enabled=False, reason=schedule_reason, category="timing", probe=probe))
     elif is_blocked and not claimed and ctx.block_kind is None:
-        # Untyped breaker-parked block can be classified in place.
-        options.append(_opt(BLOCK, enabled=True, category="timing", probe=probe))
+        # Untyped breaker-parked block: keep handoff-only in stock Hermes.
+        options.append(_opt(BLOCK, enabled=False, reason=block_reason, category="timing", probe=probe))
     elif is_running and claimed:
         options.append(
             _opt(
                 BLOCK,
                 enabled=False,
-                reason="Running under a live worker claim; reclaim first instead of blocking mid-run.",
+                reason=block_reason,
                 category="timing",
                 probe=probe,
             )
@@ -751,20 +774,22 @@ def evaluate_lifecycle_options(
             _opt(
                 SCHEDULE,
                 enabled=False,
-                reason="Running under a live worker claim; reclaim first instead of scheduling mid-run.",
+                reason=schedule_reason,
                 category="timing",
                 probe=probe,
             )
         )
     elif is_todo:
-        options.append(_opt(SCHEDULE, enabled=True, category="timing", probe=probe))
+        options.append(_opt(SCHEDULE, enabled=False, reason=schedule_reason, category="timing", probe=probe))
 
-    # 8. Reclaim (running / claimed)
+    # 8. Reclaim (running / claimed — handoff-only in stock Hermes)
     if is_running or claimed:
+        reclaim_reason = _probe_refusal(probe, RECLAIM.key) or _HANDOFF_ONLY_REASONS[RECLAIM.key]
         options.append(
             _opt(
                 RECLAIM,
-                enabled=True,
+                enabled=False,
+                reason=reclaim_reason,
                 category="worker",
                 confirm=True,
                 probe=probe,
@@ -782,10 +807,12 @@ def evaluate_lifecycle_options(
         )
         options.append(_opt(RESTORE, enabled=False, reason=restore_reason, category="archive", probe=probe))
     else:
+        archive_reason = _probe_refusal(probe, ARCHIVE.key) or _HANDOFF_ONLY_REASONS[ARCHIVE.key]
         options.append(
             _opt(
                 ARCHIVE,
-                enabled=True,
+                enabled=False,
+                reason=archive_reason,
                 category="archive",
                 confirm=True,
                 probe=probe,
@@ -861,15 +888,17 @@ def build_cli_args(
         raise KanbanError(f"Action {action.label!r} is not supported by Hermes.")
 
     if action.key == EFFORT.key:
-        raise KanbanError("Per-task reasoning effort has no guarded Hermes CLI command on this host.")
+        raise KanbanError("Per-task reasoning effort has no Hermes CLI command.")
     if action.key == RESTORE.key:
-        raise KanbanError("Restoring an archived ticket has no guarded Hermes CLI command on this host.")
+        raise KanbanError("Restoring an archived ticket has no Hermes CLI command.")
+    if action.key in _HANDOFF_ONLY_REASONS:
+        raise KanbanError(_HANDOFF_ONLY_REASONS[action.key])
 
     if action.key == COMMENT.key:
         body = fields.get("body", text)
         if not body or len(body) > INPUT_LIMIT:
             raise KanbanError(f"Enter comment (1–{INPUT_LIMIT} characters).")
-        return native, [task_id, "--author", "operator", "--", body]
+        return native, ["--author", "operator", "--", task_id, body]
 
     if action.key == ASSIGN.key:
         profile = fields.get("profile", text)
@@ -879,12 +908,12 @@ def build_cli_args(
             raise KanbanError(f"This ticket is already assigned to {profile}.")
         if profiles and profile not in profiles:
             raise KanbanError("Enter the name of an installed local Hermes profile.")
-        return native, [task_id, profile]
+        return native, ["--", task_id, profile]
 
     if action.key == UNASSIGN.key:
         if not ticket.assignee:
             raise KanbanError("This ticket is already unassigned.")
-        return native, [task_id, "none"]
+        return native, ["--", task_id, "none"]
 
     if action.key == REASSIGN.key:
         profile = fields.get("profile", text)
@@ -892,21 +921,22 @@ def build_cli_args(
             raise KanbanError("Select a local Hermes profile to reassign to.")
         if profiles and profile not in profiles:
             raise KanbanError("Enter the name of an installed local Hermes profile.")
-        argv = [task_id, profile, "--reclaim"]
+        argv = ["--reclaim"]
         reason = fields.get("reason", "")
         if reason:
             if len(reason) > INPUT_LIMIT:
                 raise KanbanError(f"Reclaim reason must be at most {INPUT_LIMIT} characters.")
-            argv.extend(["--reason", reason])
+            argv.append(f"--reason={reason}")
+        argv.extend(["--", task_id, profile])
         return native, argv
 
     if action.key == MODEL.key:
         model_spec = fields.get("model_spec", text)
         provider, model = parse_model_override_input(model_spec)
-        argv = [task_id]
+        argv: list[str] = []
         if provider:
-            argv.extend(["--provider=" + provider])
-        argv.append(model)
+            argv.append("--provider=" + provider)
+        argv.extend(["--", task_id, model])
         return native, argv
 
     if action.key == BLOCK.key:
@@ -916,7 +946,7 @@ def build_cli_args(
             raise KanbanError(f"Block kind must be one of {', '.join(VALID_BLOCK_KINDS)}.")
         if not reason or len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Enter block reason (1–{INPUT_LIMIT} characters).")
-        return native, ["--kind", kind, task_id, reason]
+        return native, ["--kind", kind, "--", task_id, reason]
 
     if action.key == SCHEDULE.key:
         until = fields.get("until", "").strip()
@@ -928,7 +958,7 @@ def build_cli_args(
             raise KanbanError("Enter an ISO8601 deadline (e.g. 2026-12-10T09:00Z or 2026-12-10).")
         if len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Schedule reason must be at most {INPUT_LIMIT} characters.")
-        argv = ["--until", until, task_id]
+        argv = ["--until", until, "--", task_id]
         if reason:
             argv.append(reason)
         return native, argv
@@ -937,22 +967,22 @@ def build_cli_args(
         reason = fields.get("reason", text)
         if not reason or len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Enter reply (1–{INPUT_LIMIT} characters).")
-        return native, ["--reason=" + reason, task_id]
+        return native, ["--reason=" + reason, "--", task_id]
 
     if action.key == WAKE.key:
         reason = fields.get("reason", text)
         if len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Wake note must be at most {INPUT_LIMIT} characters.")
-        argv = [task_id]
+        argv = ["--", task_id]
         if reason:
-            argv = ["--reason=" + reason, task_id]
+            argv = ["--reason=" + reason, "--", task_id]
         return native, argv
 
     if action.key == PROMOTE.key:
         reason = fields.get("reason", text)
         if len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Promotion note must be at most {INPUT_LIMIT} characters.")
-        argv = [task_id]
+        argv = ["--", task_id]
         if reason:
             argv.append(reason)
         return native, argv
@@ -961,13 +991,13 @@ def build_cli_args(
         summary = fields.get("summary", text)
         if not summary or len(summary) > INPUT_LIMIT:
             raise KanbanError(f"Enter review summary (1–{INPUT_LIMIT} characters).")
-        argv = ["--summary", summary]
+        argv = [f"--summary={summary}"]
         reviewer = fields.get("reviewer", "").strip()
         if reviewer:
             if profiles and reviewer not in profiles:
                 raise KanbanError("Reviewer must be an installed local Hermes profile.")
-            argv.extend(["--reviewer", reviewer])
-        argv.append(task_id)
+            argv.append(f"--reviewer={reviewer}")
+        argv.extend(["--", task_id])
         return native, argv
 
     if action.key == APPROVE_REVIEW.key:
@@ -976,34 +1006,36 @@ def build_cli_args(
         note = fields.get("result", text)
         if len(note) > INPUT_LIMIT:
             raise KanbanError(f"Approval note must be at most {INPUT_LIMIT} characters.")
-        argv = [task_id]
+        argv = []
         if note:
-            argv.extend(["--result", note])
+            argv.append(f"--result={note}")
+        argv.extend(["--", task_id])
         return native, argv
 
     if action.key == SEND_BACK.key:
         reason = fields.get("reason", text)
         if not reason or len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Enter what needs to change (1–{INPUT_LIMIT} characters).")
-        return native, ["--reason=" + reason, task_id]
+        return native, ["--reason=" + reason, "--", task_id]
 
     if action.key == REQUEST_CHANGES.key:
         reason = fields.get("reason", text)
         if not reason or len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Enter requested changes (1–{INPUT_LIMIT} characters).")
-        return native, [task_id, reason]
+        return native, ["--", task_id, reason]
 
     if action.key == RECLAIM.key:
         reason = fields.get("reason", text)
         if len(reason) > INPUT_LIMIT:
             raise KanbanError(f"Reclaim reason must be at most {INPUT_LIMIT} characters.")
-        argv = [task_id]
+        argv = []
         if reason:
-            argv.extend(["--reason", reason])
+            argv.append(f"--reason={reason}")
+        argv.extend(["--", task_id])
         return native, argv
 
     if action.key == ARCHIVE.key:
-        return native, [task_id]
+        return native, ["--", task_id]
 
     raise KanbanError(f"Action {action.label!r} is not supported.")
 

@@ -990,11 +990,13 @@ wake pipe on real Windows pipes.
   `Review`, `Running`, `Scheduled`, `Archive`), `b` pins a board locally without
   changing Hermes' global board, `/` searches all active and archived tickets,
   `f` filters by status, `c` captures a triage ticket (without dispatching), `o`
-  opens board/worker operations, `?` shows keys, and `r` refreshes. Guarded
-  lifecycle, review, and soft-archive writes use Hermes' precondition contract
-  when the host supports it. In the capture form, `Ctrl+Q` previews **Queue for
-  Hermes** on supported hosts. Check the owner and initial status before pressing
-  `y` to queue; `Enter` or `Esc` cancels without discarding the draft.
+  opens board/worker operations, `?` shows keys, and `r` refreshes. Supported
+  writes use stock `hermes kanban` after OMH checks that the ticket hasn't
+  changed. Actions that could interrupt a worker are not run inline. In the
+  capture form, `Ctrl+Q` previews **Queue for Hermes** before you press `y`
+  to queue. The preview estimates the initial status; Hermes resolves the
+  default owner when it creates the ticket. `Enter` or `Esc` cancels without
+  discarding the draft.
 - A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, an
   agent's log, the bot board, `/keys`) takes the mouse for itself, since that
   screen has no scrollback for the terminal to scroll: the wheel scrolls the

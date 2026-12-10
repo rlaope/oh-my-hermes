@@ -1,8 +1,8 @@
-"""Tests for native OMH TUI Queue for Hermes preview, confirmation, and guarded apply."""
+"""Tests for native OMH TUI Queue for Hermes advisory preview, confirmation, and stock apply."""
 from __future__ import annotations
 
 import json
-import os
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -11,17 +11,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fixtures.kanban_full.build_fixture import SCHEMA_SQL
 from omh.tui.kanban_actions import KanbanClient, Ticket, TicketRef
 from omh.tui.kanban_guards import (
-    CONTRACT_VERSION,
-    EXPECTED_SCHEMA_VERSION,
     CapabilityProbe,
     GuardedHermesClient,
     OperationCapability,
 )
 from omh.tui.kanban_query import BoardInfo
 from omh.tui.kanban_ticket import (
-    QueueAdmissionPreview,
     TicketEvidenceReader,
     TicketIntegration,
     TicketMutator,
@@ -29,99 +27,7 @@ from omh.tui.kanban_ticket import (
 )
 from omh.tui.kanban_view import KanbanView
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
-
-
-_CANDIDATE_SOURCE = os.environ.get("OMH_TEST_HERMES_CANDIDATE")
-CANDIDATE_REPO = Path(_CANDIDATE_SOURCE) if _CANDIDATE_SOURCE else None
-CANDIDATE_PYTHON = CANDIDATE_REPO / ".venv" / "bin" / "python" if CANDIDATE_REPO else None
-
-
-def _caps_payload(*, include_queue: bool = True) -> dict[str, object]:
-    ops: dict[str, dict[str, object]] = {
-        op: {"supported": True, "guarded": True}
-        for op in (
-            "comment",
-            "show",
-            "create",
-            "edit",
-            "move",
-            "assign",
-            "link",
-            "unlink",
-            "attach",
-            "unblock",
-            "send-back",
-            "triage-capture",
-        )
-    }
-    if include_queue:
-        ops["queue-admission"] = {
-            "supported": True,
-            "guarded": True,
-            "expected_status_flag": "--expected-status",
-        }
-    return {
-        "contract": CONTRACT_VERSION,
-        "schema_version": EXPECTED_SCHEMA_VERSION,
-        "operations": ops,
-    }
-
-
-def _queue_receipt(
-    *,
-    board: str = "demo",
-    action: str = "create",
-    ok: bool = True,
-    outcome: str = "dry_run",
-    admission: str = "queue",
-    dry_run: bool = True,
-    idempotency_key: str = "k1",
-    predicted_status: str = "ready",
-    task_id: str | None = None,
-    conflict_code: str | None = None,
-    policy_digest: str = "v1:abcdef0123456789abcdef01",
-    effective_owner: str = "worker1",
-    owner_source: str = "board_default",
-    dispatch_in_gateway: bool = True,
-    gateway_running: bool | None = True,
-    admission_allowed: bool = True,
-    db_committed: bool = False,
-    message: str = "Preview ok",
-) -> dict[str, object]:
-    return {
-        "contract": CONTRACT_VERSION,
-        "schema_version": EXPECTED_SCHEMA_VERSION,
-        "ok": ok,
-        "outcome": outcome,
-        "action": action,
-        "board": board,
-        "task_id": task_id,
-        "conflict_code": conflict_code,
-        "message": message,
-        "after": {"task_id": task_id, "status": predicted_status, "assignee": effective_owner} if ok and not dry_run else None,
-        "side_effects": {"db_committed": db_committed},
-        "extra": {
-            "admission": admission,
-            "dry_run": dry_run,
-            "idempotency_key": idempotency_key,
-            "idempotent_replay": outcome == "idempotent_replay",
-            "predicted_status": predicted_status,
-            "expected_status": predicted_status if not dry_run else None,
-            "guard_scope": "board_policy_and_parents",
-            "parent_states": [],
-            "policy": {
-                "admission_allowed": admission_allowed,
-                "policy_status": "dispatchable" if admission_allowed else "blocked",
-                "policy_digest": policy_digest,
-                "effective_owner": effective_owner,
-                "owner_source": owner_source,
-                "owner_claimable": True,
-                "dispatch_in_gateway": dispatch_in_gateway,
-                "gateway_running": gateway_running,
-                "gateway_message": "gateway running" if gateway_running else "no gateway",
-            },
-        },
-    }
+from _kanban_stock import isolated_stock_command, isolated_stock_env
 
 
 class _StubClient(KanbanClient):
@@ -140,11 +46,28 @@ class QueueForHermesFlowTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.env = {"HERMES_KANBAN_HOME": str(self.root)}
+        self.board_dir = self.root / "kanban" / "boards" / "demo"
+        self.board_dir.mkdir(parents=True)
+        (self.board_dir / "board.json").write_text(
+            json.dumps({"slug": "demo", "archived": False, "dispatch_enabled": True, "default_assignee": "worker1"}),
+            encoding="utf-8",
+        )
+        self.db_path = self.board_dir / "kanban.db"
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.executescript(SCHEMA_SQL)
+            conn.execute(
+                "INSERT INTO tasks (id, title, body, assignee, status, priority, created_at) "
+                "VALUES ('t_00001111', 'Existing', '', 'worker1', 'ready', 0, 1000)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
         self.guarded = GuardedHermesClient(self.env, kanban_home=str(self.root), hermes_cmd=["hermes-fake"])
         self.mutator = TicketMutator(self.guarded, environ=self.env, root=self.root)
         self.board_info = BoardInfo(
             slug="demo",
-            path=self.root / "kanban" / "boards" / "demo",
+            path=self.board_dir,
             is_current=True,
             is_archived=False,
             dispatch_enabled=True,
@@ -156,32 +79,32 @@ class QueueForHermesFlowTests(unittest.TestCase):
 
         def fake_raw(*args: str) -> subprocess.CompletedProcess[str]:
             calls.append(args)
-            if args == ("capabilities", "--json"):
-                return subprocess.CompletedProcess(["hermes", *args], 0, stdout=json.dumps(_caps_payload()), stderr="")
-            idem = args[args.index("--idempotency-key") + 1]
-            if "--dry-run" in args:
-                payload = _queue_receipt(idempotency_key=idem, dry_run=True, outcome="dry_run")
-                return subprocess.CompletedProcess(["hermes", *args], 0, stdout=json.dumps(payload), stderr="")
-            payload = _queue_receipt(
-                idempotency_key=idem,
-                dry_run=False,
-                outcome="applied",
-                task_id="t_1111aaaa",
-                db_committed=True,
-                message="Created t_1111aaaa",
+            return subprocess.CompletedProcess(
+                ["hermes", *args],
+                0,
+                stdout=json.dumps({"id": "t_1111aaaa", "status": "ready", "assignee": "default"}),
+                stderr="",
             )
-            return subprocess.CompletedProcess(["hermes", *args], 0, stdout=json.dumps(payload), stderr="")
 
         with patch.object(self.guarded, "_run_raw", side_effect=fake_raw):
             preview = self.mutator.preview_queue_for_hermes(
                 "demo", "Ship feature", body="details", priority=2, idempotency_key="req-123"
             )
+            self.assertEqual(len(calls), 0)
             self.assertTrue(preview.ok)
             self.assertEqual(preview.outcome, "dry_run")
             self.assertEqual(preview.would_status, "ready")
-            self.assertEqual(preview.effective_assignee, "worker1")
-            self.assertEqual(preview.policy_digest, "v1:abcdef0123456789abcdef01")
-            self.assertIn("does not guarantee a worker launches", preview.dispatch_eligibility_note)
+            self.assertEqual(preview.effective_assignee, "")
+            self.assertEqual(preview.owner_source, "hermes_default")
+            self.assertFalse(preview.would_dispatch)
+            self.assertIsNone(preview.dispatch_enabled)
+            self.assertTrue(preview.policy_digest.startswith("omh:"))
+            self.assertEqual(preview.draft_title, "Ship feature")
+            self.assertEqual(preview.draft_body, "details")
+            self.assertEqual(preview.draft_priority, 2)
+            self.assertIn("Hermes profile config default", preview.dispatch_eligibility_note)
+            self.assertIn("does not launch a worker", preview.dispatch_eligibility_note)
+            self.assertNotIn("Eligible for gateway dispatch", preview.dispatch_eligibility_note)
 
             res = self.mutator.queue_for_hermes(
                 "demo", "Ship feature", body="details", priority=2, preview=preview
@@ -189,23 +112,56 @@ class QueueForHermesFlowTests(unittest.TestCase):
             self.assertTrue(res.ok)
             self.assertEqual(res.outcome, "applied")
             self.assertEqual(res.task_id, "t_1111aaaa")
+            self.assertEqual(res.status, "ready")
+            self.assertEqual(res.assignee, "default")
             self.assertTrue(res.db_committed)
             self.assertIn("no worker launched by OMH", res.message)
+            self.assertNotIn("eligible for gateway dispatch", res.message)
 
-        dry_cmd = calls[1]
-        self.assertIn("--admission", dry_cmd)
-        self.assertIn("queue", dry_cmd)
-        self.assertIn("--dry-run", dry_cmd)
-        self.assertIn("--idempotency-key", dry_cmd)
-        self.assertIn("req-123", dry_cmd)
-
-        live_cmd = calls[2]
+        self.assertEqual(len(calls), 1)
+        live_cmd = calls[0]
         self.assertNotIn("--dry-run", live_cmd)
-        self.assertIn("--expected-policy-digest", live_cmd)
-        self.assertIn("v1:abcdef0123456789abcdef01", live_cmd)
-        self.assertIn("--expected-status", live_cmd)
-        self.assertIn("ready", live_cmd)
+        self.assertNotIn("--admission", live_cmd)
+        self.assertIn("--idempotency-key", live_cmd)
+        self.assertIn("req-123", live_cmd)
         self.assertEqual(live_cmd[-2:], ("--", "Ship feature"))
+
+    def test_discrepancy_reporting_and_draft_drift_rejection(self) -> None:
+        preview = self.mutator.preview_queue_for_hermes(
+            "demo", "Ship feature", body="details", priority=2, assignee="worker1", idempotency_key="req-disc"
+        )
+        self.assertTrue(preview.ok)
+        self.assertEqual(preview.effective_assignee, "worker1")
+
+        # Draft drift is rejected before invoking stock CLI.
+        with patch.object(self.guarded, "_run_raw") as run_mock:
+            drifted = self.mutator.queue_for_hermes(
+                "demo", "Changed title", body="details", priority=2, assignee="worker1", preview=preview
+            )
+        run_mock.assert_not_called()
+        self.assertFalse(drifted.ok)
+        self.assertEqual(drifted.outcome, "conflict")
+        self.assertEqual(drifted.conflict_code, "draft_drift")
+
+        # Actual create status/owner discrepancies are reported in message.
+        with patch.object(
+            self.guarded,
+            "_run_raw",
+            return_value=subprocess.CompletedProcess(
+                ["hermes"],
+                0,
+                stdout=json.dumps({"id": "t_2222bbbb", "status": "todo", "assignee": "other"}),
+                stderr="",
+            ),
+        ):
+            res = self.mutator.queue_for_hermes(
+                "demo", "Ship feature", body="details", priority=2, assignee="worker1", preview=preview
+            )
+        self.assertTrue(res.ok)
+        self.assertEqual(res.status, "todo")
+        self.assertEqual(res.assignee, "other")
+        self.assertIn("expected status ready, got todo", res.message)
+        self.assertIn("expected owner worker1, got other", res.message)
 
     def test_fail_closed_rejections_and_no_silent_retry(self) -> None:
         # Fenced worker host
@@ -230,50 +186,32 @@ class QueueForHermesFlowTests(unittest.TestCase):
             self.assertFalse(unsup.ok)
             self.assertEqual(unsup.outcome, "unsupported")
 
-        # Receipt mismatches (wrong board, wrong action, wrong mode, wrong request id, malformed)
-        bad_cases = [
-            ("wrong_board", json.dumps(_queue_receipt(board="other", idempotency_key="k1"))),
-            ("wrong_action", json.dumps(_queue_receipt(action="move", idempotency_key="k1"))),
-            ("wrong_mode", json.dumps(_queue_receipt(admission="triage", idempotency_key="k1"))),
-            ("wrong_dry_run", json.dumps(_queue_receipt(dry_run=False, idempotency_key="k1"))),
-            ("wrong_req_id", json.dumps(_queue_receipt(idempotency_key="other-key"))),
+        # Missing parent fails closed locally
+        missing_parent = self.mutator.preview_queue_for_hermes("demo", "Child", parents=("t_9999ffff",))
+        self.assertFalse(missing_parent.ok)
+        self.assertEqual(missing_parent.outcome, "conflict")
+        self.assertEqual(missing_parent.conflict_code, "missing_parent")
+
+        # Malformed or incomplete stock CLI payload on apply -> outcome="unknown", db_committed=None
+        preview = self.mutator.preview_queue_for_hermes("demo", "Payload test", idempotency_key="k-bad")
+        self.assertTrue(preview.ok)
+        for label, stdout_text in (
             ("malformed_json", "{not-json"),
-        ]
-        for label, stdout_text in bad_cases:
-            with self.subTest(case=label):
-                with (
-                    patch.object(
-                        self.guarded,
-                        "probe_capabilities",
-                        return_value=CapabilityProbe(
-                            supported=True,
-                            operations={"queue-admission": OperationCapability(action="queue-admission", guarded=True)},
-                        ),
-                    ),
-                    patch.object(
-                        self.guarded,
-                        "_run_raw",
-                        return_value=subprocess.CompletedProcess(["hermes"], 0, stdout=stdout_text, stderr=""),
-                    ),
-                ):
-                    prev = self.mutator.preview_queue_for_hermes("demo", "Test", idempotency_key="k1")
-                    self.assertFalse(prev.ok)
-                    self.assertEqual(prev.outcome, "unknown")
+            ("non_mapping", "[]"),
+            ("missing_id", json.dumps({"status": "ready"})),
+        ):
+            with self.subTest(case=label), patch.object(
+                self.guarded,
+                "_run_raw",
+                return_value=subprocess.CompletedProcess(["hermes"], 0, stdout=stdout_text, stderr=""),
+            ):
+                res = self.mutator.queue_for_hermes("demo", "Payload test", preview=preview)
+                self.assertFalse(res.ok)
+                self.assertEqual(res.outcome, "unknown")
+                self.assertIsNone(res.db_committed)
 
         # Timeout on live apply -> outcome="unknown", no retry, UI locks submission
-        good_prev = QueueAdmissionPreview(
-            board="demo",
-            mode="queue",
-            would_status="ready",
-            effective_assignee="worker1",
-            dispatch_enabled=True,
-            would_dispatch=True,
-            summary="ok",
-            ok=True,
-            outcome="dry_run",
-            policy_digest="v1:1234",
-            idempotency_key="k-timeout",
-        )
+        good_prev = self.mutator.preview_queue_for_hermes("demo", "Timeout task", idempotency_key="k-timeout")
         call_count = 0
 
         def timeout_raw(*_args: str) -> subprocess.CompletedProcess[str]:
@@ -281,17 +219,7 @@ class QueueForHermesFlowTests(unittest.TestCase):
             call_count += 1
             raise subprocess.TimeoutExpired(["hermes"], 15)
 
-        with (
-            patch.object(
-                self.guarded,
-                "probe_capabilities",
-                return_value=CapabilityProbe(
-                    supported=True,
-                    operations={"queue-admission": OperationCapability(action="queue-admission", guarded=True)},
-                ),
-            ),
-            patch.object(self.guarded, "_run_raw", side_effect=timeout_raw),
-        ):
+        with patch.object(self.guarded, "_run_raw", side_effect=timeout_raw):
             form = TriageCaptureSubpage("demo", self.board_info, self.mutator)
             for ch in "Timeout task":
                 form.handle_key(Key(CHAR, ch), 20)
@@ -319,39 +247,30 @@ class QueueForHermesFlowTests(unittest.TestCase):
         self.assertIsInstance(form, TriageCaptureSubpage)
         assert isinstance(form, TriageCaptureSubpage)
 
-        # Ctrl+P still works for triage preview, Ctrl+Q is advertised
         self.assertIn("Ctrl+P", " ".join(form.hints()))
         self.assertIn("Ctrl+Q", " ".join(form.hints()))
         for ch in "Queued draft":
             view.handle_key(Key(CHAR, ch), 24)
 
         preview_gate = threading.Event()
+        real_preview = self.mutator.preview_queue_for_hermes
+
+        def gated_preview(*args, **kwargs):
+            preview_gate.wait(timeout=2)
+            return real_preview(*args, **kwargs)
 
         def fake_raw(*args: str) -> subprocess.CompletedProcess[str]:
-            if args == ("capabilities", "--json"):
-                return subprocess.CompletedProcess(["hermes", *args], 0, stdout=json.dumps(_caps_payload()), stderr="")
-            idem = args[args.index("--idempotency-key") + 1]
-            if "--dry-run" in args:
-                preview_gate.wait(timeout=2)
-                return subprocess.CompletedProcess(
-                    ["hermes", *args], 0, stdout=json.dumps(_queue_receipt(idempotency_key=idem, dry_run=True)), stderr=""
-                )
             return subprocess.CompletedProcess(
                 ["hermes", *args],
                 0,
-                stdout=json.dumps(
-                    _queue_receipt(
-                        idempotency_key=idem,
-                        dry_run=False,
-                        outcome="applied",
-                        task_id="t_2222bbbb",
-                        db_committed=True,
-                    )
-                ),
+                stdout=json.dumps({"id": "t_2222bbbb", "status": "ready", "assignee": ""}),
                 stderr="",
             )
 
-        with patch.object(self.guarded, "_run_raw", side_effect=fake_raw):
+        with (
+            patch.object(self.mutator, "preview_queue_for_hermes", side_effect=gated_preview),
+            patch.object(self.guarded, "_run_raw", side_effect=fake_raw),
+        ):
             # 1. Trigger Ctrl+Q and cancel via Esc while pending -> draft preserved
             view.handle_key(Key(CHAR, "q", ctrl=True), 24)
             self.assertEqual(view.pending, "queue_preview")
@@ -397,21 +316,20 @@ class QueueForHermesFlowTests(unittest.TestCase):
             self.assertIn("t_2222bbbb", view.message)
 
 
-class LiveCandidateQueueTests(unittest.TestCase):
+class LiveStockQueueTests(unittest.TestCase):
     def setUp(self) -> None:
-        if CANDIDATE_PYTHON is None or not CANDIDATE_PYTHON.is_file():
-            self.skipTest("Hermes candidate venv not present")
+        cmd_info = isolated_stock_command()
+        if cmd_info is None:
+            self.skipTest("Isolated stock Hermes checkout not present")
+        self.stock_cmd, self.stock_overrides = cmd_info
 
-    def test_live_candidate_preview_and_guarded_queue_apply(self) -> None:
-        assert CANDIDATE_REPO is not None and CANDIDATE_PYTHON is not None
-        from _kanban_candidate import candidate_env
-
+    def test_live_stock_preview_and_guarded_queue_apply(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            env = candidate_env(CANDIDATE_REPO, Path(tmp))
+            env = isolated_stock_env(tmp, self.stock_overrides)
 
             def cli(*args: str) -> str:
                 proc = subprocess.run(
-                    [str(CANDIDATE_PYTHON), "-m", "hermes_cli.main", "kanban", *args],
+                    [*self.stock_cmd, "kanban", *args],
                     env=env,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
@@ -430,26 +348,31 @@ class LiveCandidateQueueTests(unittest.TestCase):
             guarded = GuardedHermesClient(
                 env,
                 kanban_home=tmp,
-                hermes_cmd=[str(CANDIDATE_PYTHON), "-m", "hermes_cli.main"],
+                hermes_cmd=list(self.stock_cmd),
             )
             mutator = TicketMutator(guarded, environ=env, root=Path(tmp))
 
-            preview = mutator.preview_queue_for_hermes("demo", "Candidate queued task", priority=1)
+            preview = mutator.preview_queue_for_hermes("demo", "Stock queued task", priority=1)
             self.assertTrue(preview.ok, preview.summary)
             self.assertEqual(preview.outcome, "dry_run")
             self.assertEqual(preview.would_status, "ready")
-            self.assertEqual(preview.effective_assignee, "default")
-            self.assertTrue(preview.policy_digest.startswith("v1:"))
+            self.assertEqual(preview.owner_source, "hermes_default")
+            self.assertTrue(preview.policy_digest.startswith("omh:"))
 
-            res = mutator.queue_for_hermes("demo", "Candidate queued task", priority=1, preview=preview)
+            res = mutator.queue_for_hermes("demo", "Stock queued task", priority=1, preview=preview)
             self.assertTrue(res.ok, res.message)
             self.assertEqual(res.outcome, "applied")
             self.assertIsNotNone(res.task_id)
             self.assertEqual(res.status, "ready")
-            self.assertEqual(res.assignee, "default")
 
-            # Re-running with same idempotency key is idempotent_replay, not duplicate task
-            replay = mutator.queue_for_hermes("demo", "Candidate queued task", priority=1, preview=preview)
+            # Re-running with same idempotency key after refreshing preview is idempotent_replay, not duplicate task
+            replay_preview = mutator.preview_queue_for_hermes(
+                "demo", "Stock queued task", priority=1, idempotency_key=preview.idempotency_key
+            )
+            self.assertTrue(replay_preview.ok, replay_preview.summary)
+            self.assertTrue(replay_preview.idempotent_replay)
+            self.assertEqual(replay_preview.existing_task_id, res.task_id)
+            replay = mutator.queue_for_hermes("demo", "Stock queued task", priority=1, preview=replay_preview)
             self.assertTrue(replay.ok, replay.message)
             self.assertEqual(replay.outcome, "idempotent_replay")
             self.assertEqual(replay.task_id, res.task_id)

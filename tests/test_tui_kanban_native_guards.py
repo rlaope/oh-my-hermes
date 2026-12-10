@@ -1,204 +1,602 @@
-"""Tests for fail-closed native Hermes Kanban guards and capability probing."""
+"""Tests for stock-Hermes Kanban client guards, pinning, ownership, and conservative outcomes."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from threading import Barrier
-from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from _kanban_stock import isolated_stock_command, isolated_stock_env
+from fixtures.kanban_full.build_fixture import SCHEMA_SQL
 from omh.tui.kanban_guards import (
     CONTRACT_VERSION,
-    CapabilityProbe,
     GuardedHermesClient,
     PreconditionPin,
-    TypedReceipt,
-    parse_capabilities_payload,
 )
 
-_CANDIDATE_SOURCE = os.environ.get("OMH_TEST_HERMES_CANDIDATE")
-CANDIDATE_REPO = Path(_CANDIDATE_SOURCE) if _CANDIDATE_SOURCE else Path("/nonexistent/omh-hermes-candidate")
-CANDIDATE_PYTHON = CANDIDATE_REPO / ".venv" / "bin" / "python"
 
-
-def _candidate_env(kanban_home: str) -> dict[str, str]:
-    from _kanban_candidate import candidate_env
-
-    return candidate_env(CANDIDATE_REPO, Path(kanban_home))
-
-
-class FailClosedMappingTests(unittest.TestCase):
-    def test_older_host_without_capabilities_disables_guarded_writes(self):
-        client = GuardedHermesClient({"PATH": "/usr/bin:/bin"}, hermes_cmd=["hermes-old"])
-        calls: list[list[str]] = []
-
-        def fake_run(cmd, **_kwargs):
-            calls.append(cmd)
-            return subprocess.CompletedProcess(
-                cmd, 2, stdout="", stderr="error: invalid choice: 'capabilities'"
-            )
-
-        with patch("omh.tui.kanban_guards.subprocess.run", side_effect=fake_run):
-            probe = client.probe_capabilities()
-            self.assertFalse(probe.supported)
-            self.assertIn("capabilities", probe.reason)
-            receipt = client.execute_guarded(
-                "default",
-                "unblock",
-                ["--reason", "go", "t_1234abcd"],
-                task_id="t_1234abcd",
-                pin=PreconditionPin(expected_status="blocked"),
-            )
-        self.assertFalse(receipt.ok)
-        self.assertEqual(receipt.outcome, "unsupported")
-        self.assertFalse(receipt.db_committed)
-        self.assertEqual(len(calls), 1)  # Never attempted the write or --force fallback.
-
-    def test_contract_mismatch_and_invalid_json_fail_closed(self):
-        bad_json = parse_capabilities_payload("{not json")
-        self.assertFalse(bad_json.supported)
-
-        wrong_contract = parse_capabilities_payload(
-            json.dumps({"schema_version": 1, "contract": "old-v0", "operations": {}})
+def _create_fixture_board(root: Path, board: str = "demo") -> Path:
+    board_dir = root / "kanban" / "boards" / board
+    board_dir.mkdir(parents=True, exist_ok=True)
+    (board_dir / "board.json").write_text(
+        json.dumps(
+            {
+                "slug": board,
+                "archived": False,
+                "dispatch_enabled": True,
+                "default_assignee": "worker1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    db_path = board_dir / "kanban.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript(SCHEMA_SQL)
+        conn.execute(
+            "INSERT INTO tasks (id, title, body, assignee, status, priority, created_at) "
+            "VALUES ('t_1111aaaa', 'Primary task', 'Body', '', 'ready', 2, 1000)"
         )
-        self.assertFalse(wrong_contract.supported)
-        self.assertIn("Incompatible", wrong_contract.reason)
-
-    def test_empty_pin_refused_without_cli_call(self):
-        client = GuardedHermesClient({"PATH": "/usr/bin:/bin"}, hermes_cmd=["hermes-cand"])
-        client._probe = parse_capabilities_payload(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "contract": CONTRACT_VERSION,
-                    "operations": {"assign": {"guarded": True}},
-                    "unsupported": {"set-reasoning-effort": "DB-only"},
-                }
-            )
+        conn.execute(
+            "INSERT INTO tasks (id, title, body, assignee, status, priority, created_at) "
+            "VALUES ('t_2222bbbb', 'Other task', 'Other body', 'worker1', 'ready', 1, 1001)"
         )
-        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
-            receipt = client.execute_guarded(
-                "default",
-                "assign",
-                ["t_1234abcd", "alice"],
-                task_id="t_1234abcd",
-                pin=PreconditionPin(),
+        conn.execute(
+            "INSERT INTO task_attachments (id, task_id, filename, stored_path, content_type, size, uploaded_by, created_at) "
+            "VALUES (10, 't_1111aaaa', 'note.txt', '/tmp/note.txt', 'text/plain', 12, 'operator', 1000)"
+        )
+        conn.execute(
+            "INSERT INTO task_attachments (id, task_id, filename, stored_path, content_type, size, uploaded_by, created_at) "
+            "VALUES (20, 't_2222bbbb', 'other.txt', '/tmp/other.txt', 'text/plain', 8, 'operator', 1001)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return db_path
+
+
+class StockCapabilityAndNoCapabilitiesCommandTests(unittest.TestCase):
+    def test_probe_capabilities_never_invokes_capabilities_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_fixture_board(root, "demo")
+            client = GuardedHermesClient(
+                {"PATH": "/usr/bin:/bin"},
+                kanban_home=str(root),
+                hermes_cmd=["hermes-stock"],
             )
-            unsupported = client.execute_guarded(
-                "default",
+            with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+                probe = client.probe_capabilities()
+            run_mock.assert_not_called()
+            self.assertTrue(probe.supported)
+            self.assertEqual(probe.contract, CONTRACT_VERSION)
+            self.assertTrue(probe.supports("comment"))
+            self.assertTrue(probe.supports("assign"))
+            self.assertTrue(probe.supports("attach-rm"))
+            for unsupported_op in (
+                "reclaim",
+                "request-changes",
+                "archive",
                 "set-reasoning-effort",
-                ["t_1234abcd", "high"],
-                task_id="t_1234abcd",
-                pin=PreconditionPin(expected_status="ready"),
+                "restore-archived",
+            ):
+                self.assertFalse(probe.supports(unsupported_op), unsupported_op)
+
+    def test_missing_hermes_binary_fails_closed_without_invocation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_fixture_board(root, "demo")
+            client = GuardedHermesClient({"PATH": ""}, kanban_home=str(root))
+            with (
+                patch("omh.tui.kanban_guards.shutil.which", return_value=None),
+                patch("omh.tui.kanban_guards.subprocess.run") as run_mock,
+            ):
+                probe = client.probe_capabilities()
+                receipt = client.execute_guarded(
+                    "demo",
+                    "comment",
+                    ["t_1111aaaa", "--", "hello"],
+                    task_id="t_1111aaaa",
+                    pin=PreconditionPin(expected_status="ready"),
+                )
+            run_mock.assert_not_called()
+            self.assertFalse(probe.supported)
+            self.assertFalse(receipt.ok)
+            self.assertEqual(receipt.outcome, "unsupported")
+            self.assertFalse(receipt.db_committed)
+
+
+class UnsupportedAndFencedRefusalTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-")
+        self.root = Path(self._tmp.name)
+        self.db_path = _create_fixture_board(self.root, "demo")
+        self.client = GuardedHermesClient(
+            {"PATH": "/usr/bin:/bin"},
+            kanban_home=str(self.root),
+            hermes_cmd=["hermes-stock"],
+        )
+        snap = self.client.show_snapshot("demo", "t_1111aaaa")
+        assert snap is not None
+        self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_unsupported_actions_refused_with_zero_invocations(self) -> None:
+        for action, args in (
+            ("reclaim", ["t_1111aaaa"]),
+            ("request-changes", ["--reason", "fix", "t_1111aaaa"]),
+            ("archive", ["t_1111aaaa"]),
+            ("set-reasoning-effort", ["t_1111aaaa", "high"]),
+            ("restore-archived", ["t_1111aaaa"]),
+        ):
+            with self.subTest(action=action), patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+                receipt = self.client.execute_guarded(
+                    "demo",
+                    action,
+                    args,
+                    task_id="t_1111aaaa",
+                    pin=self.pin,
+                )
+                run_mock.assert_not_called()
+                self.assertFalse(receipt.ok)
+                self.assertEqual(receipt.outcome, "unsupported")
+                self.assertFalse(receipt.db_committed)
+
+    def test_reassign_reclaim_refused_with_zero_invocations(self) -> None:
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            receipt = self.client.execute_guarded(
+                "demo",
+                "reassign",
+                ["--reclaim", "t_1111aaaa", "worker2"],
+                task_id="t_1111aaaa",
+                pin=self.pin,
             )
         run_mock.assert_not_called()
-        self.assertEqual(receipt.outcome, "invalid_argument")
-        self.assertEqual(unsupported.outcome, "unsupported")
-        self.assertIn("DB-only", unsupported.message)
+        self.assertFalse(receipt.ok)
+        self.assertIn(receipt.outcome, ("unsupported", "invalid_argument"))
+        self.assertFalse(receipt.db_committed)
 
-    def test_receipt_must_match_the_pinned_action_board_and_ticket(self):
-        client = GuardedHermesClient({"PATH": "/usr/bin:/bin"}, hermes_cmd=["hermes-cand"])
-        client._probe = parse_capabilities_payload(json.dumps({
-            "schema_version": 1,
-            "contract": CONTRACT_VERSION,
-            "operations": {"archive": {"guarded": True}},
-        }))
-        expected = {"action": "archive", "board": "default", "task_id": "t_1234abcd"}
-        success = {**expected, "ok": True, "outcome": "applied", "side_effects": {"db_committed": True}}
-        for payload in (
-            {**success, "action": "unblock"},
-            {**success, "board": "other"},
-            {**success, "task_id": "t_ffffffff"},
-            [{**success, "task_id": "t_ffffffff"}],
-            {"ok": True},
-        ):
-            with self.subTest(payload=payload), patch(
-                "omh.tui.kanban_guards.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0, stdout=json.dumps(payload), stderr=""),
-            ) as run:
-                receipt = client.execute_guarded(
-                    "default", "archive", ["t_1234abcd"],
-                    task_id="t_1234abcd", pin=PreconditionPin(expected_status="ready"),
+    def test_fenced_environment_refuses_snapshot_probe_and_writes_with_zero_invocations(self) -> None:
+        for env_key in ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB"):
+            with self.subTest(env_key=env_key), patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+                fenced_client = GuardedHermesClient(
+                    {"PATH": "/usr/bin:/bin", env_key: "1"},
+                    kanban_home=str(self.root),
+                    hermes_cmd=["hermes-stock"],
                 )
-                self.assertTrue(receipt.is_unknown)
+                self.assertTrue(fenced_client.fenced)
+                self.assertFalse(fenced_client.probe_capabilities().supported)
+                self.assertIsNone(fenced_client.show_snapshot("demo", "t_1111aaaa"))
+                receipt = fenced_client.execute_guarded(
+                    "demo",
+                    "comment",
+                    ["t_1111aaaa", "--", "blocked"],
+                    task_id="t_1111aaaa",
+                    pin=self.pin,
+                )
+                run_mock.assert_not_called()
                 self.assertFalse(receipt.ok)
-                self.assertIsNone(receipt.db_committed)
-                self.assertEqual((receipt.action, receipt.board, receipt.task_id), tuple(expected.values()))
-                run.assert_called_once()
+                self.assertEqual(receipt.outcome, "unsupported")
+                self.assertFalse(receipt.db_committed)
 
-    def test_timeout_maps_to_unknown_without_retry_and_partial_signal_maps_to_partial(self):
-        client = GuardedHermesClient({"PATH": "/usr/bin:/bin"}, hermes_cmd=["hermes-cand"])
-        client._probe = CapabilityProbe(supported=True, contract=CONTRACT_VERSION, schema_version=1)
-        client._probe = parse_capabilities_payload(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "contract": CONTRACT_VERSION,
-                    "operations": {"reclaim": {"guarded": True, "post_commit_worker_signal": True}},
-                }
-            )
+
+class PinningAndNoFlagLeakTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-pin-")
+        self.root = Path(self._tmp.name)
+        self.db_path = _create_fixture_board(self.root, "demo")
+        self.client = GuardedHermesClient(
+            {"PATH": "/usr/bin:/bin"},
+            kanban_home=str(self.root),
+            hermes_cmd=["hermes-stock"],
         )
+        snap = self.client.show_snapshot("demo", "t_1111aaaa")
+        assert snap is not None
+        self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
 
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_empty_pin_refused_with_zero_invocations(self) -> None:
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            receipt = self.client.execute_guarded(
+                "demo",
+                "assign",
+                ["t_1111aaaa", "alice"],
+                task_id="t_1111aaaa",
+                pin=PreconditionPin(),
+            )
+        run_mock.assert_not_called()
+        self.assertFalse(receipt.ok)
+        self.assertEqual(receipt.outcome, "invalid_argument")
+        self.assertFalse(receipt.db_committed)
+
+    def test_board_and_full_task_id_pinned_and_invalid_rejected_without_invocation(self) -> None:
+        for bad_board, bad_id in (
+            ("../escape", "t_1111aaaa"),
+            ("", "t_1111aaaa"),
+            ("Bad Board", "t_1111aaaa"),
+            ("demo", "t_1111"),
+            ("demo", "1111aaaa"),
+            ("demo", "t_1111aaaaff"),
+        ):
+            with self.subTest(board=bad_board, task_id=bad_id), patch(
+                "omh.tui.kanban_guards.subprocess.run"
+            ) as run_mock:
+                self.assertIsNone(self.client.show_snapshot(bad_board, bad_id))
+                receipt = self.client.execute_guarded(
+                    bad_board,
+                    "comment",
+                    [bad_id, "--", "hello"],
+                    task_id=bad_id,
+                    pin=self.pin,
+                )
+                run_mock.assert_not_called()
+                self.assertFalse(receipt.ok)
+                self.assertFalse(receipt.db_committed)
+
+    def test_forbidden_flags_refused_and_no_expected_flag_leak(self) -> None:
+        for flag in ("--force", "--force=1", "--delete", "--rm", "--switch"):
+            with self.subTest(flag=flag), patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+                receipt = self.client.execute_guarded(
+                    "demo",
+                    "comment",
+                    [flag, "t_1111aaaa", "--", "hi"],
+                    task_id="t_1111aaaa",
+                    pin=self.pin,
+                )
+                run_mock.assert_not_called()
+                self.assertFalse(receipt.ok)
+                self.assertEqual(receipt.outcome, "invalid_argument")
+                self.assertFalse(receipt.db_committed)
+
+        seen_cmds: list[list[str]] = []
+
+        def fake_comment(cmd, **_kwargs):
+            seen_cmds.append(list(cmd))
+            conn = sqlite3.connect(self.db_path)
+            try:
+                conn.execute(
+                    "INSERT INTO task_comments (task_id, author, body, created_at) VALUES (?, ?, ?, ?)",
+                    ("t_1111aaaa", "operator", "--quiet", 2000),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            return subprocess.CompletedProcess(cmd, 0, stdout="Comment added", stderr="")
+
+        with patch("omh.tui.kanban_guards.subprocess.run", side_effect=fake_comment):
+            receipt = self.client.execute_guarded(
+                "demo",
+                "comment",
+                ["t_1111aaaa", "--author", "operator", "--", "--quiet"],
+                task_id="t_1111aaaa",
+                pin=self.pin,
+            )
+        self.assertTrue(receipt.ok, receipt)
+        self.assertEqual(len(seen_cmds), 1)
+        cmd = seen_cmds[0]
+        self.assertEqual(cmd[:5], ["hermes-stock", "kanban", "--board", "demo", "comment"])
+        self.assertNotIn("capabilities", cmd)
+        for leaked in (
+            "--expected-status",
+            "--expected-revision",
+            "--expected-claim",
+            "--expected-parents",
+            "--force",
+            "--delete",
+            "--rm",
+            "--switch",
+        ):
+            self.assertNotIn(leaked, cmd)
+
+    def test_stale_pin_mutations_refused_with_zero_invocations(self) -> None:
+        # 1. Status mismatch
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE tasks SET status = 'blocked' WHERE id = 't_1111aaaa'")
+            conn.commit()
+        finally:
+            conn.close()
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            r_status = self.client.execute_guarded(
+                "demo", "comment", ["t_1111aaaa", "--", "hi"], task_id="t_1111aaaa", pin=self.pin
+            )
+        run_mock.assert_not_called()
+        self.assertEqual(r_status.outcome, "conflict")
+        self.assertEqual(r_status.conflict_code, "status_mismatch")
+        self.assertFalse(r_status.db_committed)
+
+        # Restore status; 2. Claim mismatch
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE tasks SET status = 'ready', claim_lock = 'lock-1' WHERE id = 't_1111aaaa'")
+            conn.commit()
+        finally:
+            conn.close()
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            r_claim = self.client.execute_guarded(
+                "demo", "comment", ["t_1111aaaa", "--", "hi"], task_id="t_1111aaaa", pin=self.pin
+            )
+        run_mock.assert_not_called()
+        self.assertEqual(r_claim.outcome, "conflict")
+        self.assertEqual(r_claim.conflict_code, "claim_mismatch")
+
+        # Restore claim; 3. Parents mismatch (pin has an expected parent, then link is removed)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE tasks SET claim_lock = NULL WHERE id = 't_1111aaaa'")
+            conn.execute("INSERT INTO task_links (parent_id, child_id) VALUES ('t_2222bbbb', 't_1111aaaa')")
+            conn.commit()
+        finally:
+            conn.close()
+        parent_snap = self.client.show_snapshot("demo", "t_1111aaaa")
+        assert parent_snap is not None
+        parent_pin = PreconditionPin.from_snapshot(parent_snap["snapshot"])
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("DELETE FROM task_links WHERE child_id = 't_1111aaaa'")
+            conn.commit()
+        finally:
+            conn.close()
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            r_parents = self.client.execute_guarded(
+                "demo", "comment", ["t_1111aaaa", "--", "hi"], task_id="t_1111aaaa", pin=parent_pin
+            )
+        run_mock.assert_not_called()
+        self.assertEqual(r_parents.outcome, "conflict")
+        self.assertEqual(r_parents.conflict_code, "parents_mismatch")
+
+        # 4. Revision mismatch (new comment)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                "INSERT INTO task_comments (task_id, author, body, created_at) VALUES ('t_1111aaaa', 'bob', 'note', 1500)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            r_rev = self.client.execute_guarded(
+                "demo", "comment", ["t_1111aaaa", "--", "hi"], task_id="t_1111aaaa", pin=self.pin
+            )
+        run_mock.assert_not_called()
+        self.assertEqual(r_rev.outcome, "conflict")
+        self.assertEqual(r_rev.conflict_code, "revision_mismatch")
+
+        # 5. Missing task
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("DELETE FROM tasks WHERE id = 't_1111aaaa'")
+            conn.commit()
+        finally:
+            conn.close()
+        with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+            r_missing = self.client.execute_guarded(
+                "demo", "comment", ["t_1111aaaa", "--", "hi"], task_id="t_1111aaaa", pin=self.pin
+            )
+        run_mock.assert_not_called()
+        self.assertEqual(r_missing.outcome, "not_found")
+        self.assertEqual(r_missing.conflict_code, "task_not_found")
+
+
+class AttachRmOwnershipTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-attach-")
+        self.root = Path(self._tmp.name)
+        self.db_path = _create_fixture_board(self.root, "demo")
+        self.client = GuardedHermesClient(
+            {"PATH": "/usr/bin:/bin"},
+            kanban_home=str(self.root),
+            hermes_cmd=["hermes-stock"],
+        )
+        snap = self.client.show_snapshot("demo", "t_1111aaaa")
+        assert snap is not None
+        self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_attach_rm_rejects_non_numeric_and_unowned_attachment_ids_without_invocation(self) -> None:
+        for bad_args in (
+            [],
+            ["--", "not-a-number"],
+            ["--", "-1"],
+            ["--", "t_1111aaaa"],
+            ["--", "20"],  # Owned by t_2222bbbb, not t_1111aaaa
+            ["--", "999"],  # Does not exist
+        ):
+            with self.subTest(args=bad_args), patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
+                receipt = self.client.execute_guarded(
+                    "demo",
+                    "attach-rm",
+                    bad_args,
+                    task_id="t_1111aaaa",
+                    pin=self.pin,
+                )
+                run_mock.assert_not_called()
+                self.assertFalse(receipt.ok)
+                self.assertFalse(receipt.db_committed)
+
+    def test_attach_rm_allows_numeric_id_owned_by_pinned_task(self) -> None:
+        def fake_attach_rm(cmd, **_kwargs):
+            conn = sqlite3.connect(self.db_path)
+            try:
+                conn.execute("DELETE FROM task_attachments WHERE id = 10 AND task_id = 't_1111aaaa'")
+                conn.commit()
+            finally:
+                conn.close()
+            return subprocess.CompletedProcess(cmd, 0, stdout="Removed attachment 10", stderr="")
+
+        with patch("omh.tui.kanban_guards.subprocess.run", side_effect=fake_attach_rm) as run_mock:
+            receipt = self.client.execute_guarded(
+                "demo",
+                "attach-rm",
+                ["--", "10"],
+                task_id="t_1111aaaa",
+                pin=self.pin,
+            )
+        run_mock.assert_called_once()
+        self.assertTrue(receipt.ok, receipt)
+        self.assertEqual(receipt.outcome, "applied")
+        self.assertIsNot(receipt.db_committed, False)
+
+
+class ConservativeUnknownOutcomeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-unknown-")
+        self.root = Path(self._tmp.name)
+        self.db_path = _create_fixture_board(self.root, "demo")
+        self.client = GuardedHermesClient(
+            {"PATH": "/usr/bin:/bin"},
+            kanban_home=str(self.root),
+            hermes_cmd=["hermes-stock"],
+        )
+        snap = self.client.show_snapshot("demo", "t_1111aaaa")
+        assert snap is not None
+        self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_timeout_and_oserror_map_to_unknown_with_at_most_one_invocation(self) -> None:
+        for exc in (subprocess.TimeoutExpired(["hermes-stock"], 30), OSError("spawn failed")):
+            with self.subTest(exc=type(exc).__name__), patch(
+                "omh.tui.kanban_guards.subprocess.run", side_effect=exc
+            ) as run_mock:
+                receipt = self.client.execute_guarded(
+                    "demo",
+                    "comment",
+                    ["t_1111aaaa", "--", "hello"],
+                    task_id="t_1111aaaa",
+                    pin=self.pin,
+                )
+                self.assertEqual(run_mock.call_count, 1)
+                self.assertFalse(receipt.ok)
+                self.assertTrue(receipt.is_unknown)
+                self.assertIsNone(receipt.db_committed)
+
+    def test_zero_exit_with_unreadable_post_readback_maps_to_unknown(self) -> None:
+        def fake_and_unlink(cmd, **_kwargs):
+            self.db_path.unlink(missing_ok=True)
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+        with patch("omh.tui.kanban_guards.subprocess.run", side_effect=fake_and_unlink) as run_mock:
+            receipt = self.client.execute_guarded(
+                "demo",
+                "assign",
+                ["t_1111aaaa", "alice"],
+                task_id="t_1111aaaa",
+                pin=self.pin,
+            )
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertFalse(receipt.ok)
+        self.assertTrue(receipt.is_unknown)
+        self.assertIsNone(receipt.db_committed)
+
+    def test_nonzero_exit_maps_conservatively_to_unknown(self) -> None:
         with patch(
             "omh.tui.kanban_guards.subprocess.run",
-            side_effect=subprocess.TimeoutExpired(["hermes"], 30),
+            return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="Task has an active run / claimed"),
         ) as run_mock:
-            timed_out = client.execute_guarded(
-                "default",
-                "reclaim",
-                ["t_1234abcd"],
-                task_id="t_1234abcd",
-                pin=PreconditionPin(expected_status="running"),
+            receipt = self.client.execute_guarded(
+                "demo",
+                "unblock",
+                ["--reason", "go", "t_1111aaaa"],
+                task_id="t_1111aaaa",
+                pin=self.pin,
             )
-        self.assertEqual(run_mock.call_count, 1)  # No blind retry.
-        self.assertFalse(timed_out.ok)
-        self.assertTrue(timed_out.is_unknown)
-        self.assertIsNone(timed_out.db_committed)
-
-        partial_receipt = TypedReceipt.from_payload(
-            {
-                "ok": True,
-                "outcome": "applied",
-                "action": "reclaim",
-                "board": "default",
-                "task_id": "t_1234abcd",
-                "message": "Reclaimed",
-                "side_effects": {
-                    "db_committed": True,
-                    "comment_written": False,
-                    "worker_signal": {"status": "error", "error": "EPERM"},
-                },
-            },
-            action="reclaim",
-            board="default",
-            task_id="t_1234abcd",
-        )
-        self.assertFalse(partial_receipt.ok)
-        self.assertTrue(partial_receipt.is_partial)
-        self.assertTrue(partial_receipt.db_committed)
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertFalse(receipt.ok)
+        self.assertTrue(receipt.is_unknown)
+        self.assertIsNone(receipt.db_committed)
 
 
-class IsolatedTwoClientBarrierTests(unittest.TestCase):
+class StockVerifiableMockMutationTests(unittest.TestCase):
+    def test_mocked_stock_comment_and_assign_preserve_option_like_text(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="omh-guards-opt-") as tmp:
+            root = Path(tmp)
+            db_path = _create_fixture_board(root, "demo")
+            client = GuardedHermesClient(
+                {"PATH": "/usr/bin:/bin"},
+                kanban_home=str(root),
+                hermes_cmd=["hermes-stock"],
+            )
+            snap = client.show_snapshot("demo", "t_1111aaaa")
+            assert snap is not None
+            pin = PreconditionPin.from_snapshot(snap["snapshot"])
+
+            def fake_comment(cmd, **_kwargs):
+                body = cmd[-1]
+                conn = sqlite3.connect(db_path)
+                try:
+                    conn.execute(
+                        "INSERT INTO task_comments (task_id, author, body, created_at) VALUES (?, ?, ?, ?)",
+                        ("t_1111aaaa", "operator", body, 2000),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+                return subprocess.CompletedProcess(cmd, 0, stdout="Added comment", stderr="")
+
+            with patch("omh.tui.kanban_guards.subprocess.run", side_effect=fake_comment):
+                r_comment = client.execute_guarded(
+                    "demo",
+                    "comment",
+                    ["t_1111aaaa", "--author", "operator", "--", "--force"],
+                    task_id="t_1111aaaa",
+                    pin=pin,
+                )
+            self.assertTrue(r_comment.ok, r_comment)
+            self.assertEqual(r_comment.outcome, "applied")
+            self.assertIsNot(r_comment.db_committed, False)
+
+            # Re-pin after comment and assign to option-like assignee name.
+            snap2 = client.show_snapshot("demo", "t_1111aaaa")
+            assert snap2 is not None
+            pin2 = PreconditionPin.from_snapshot(snap2["snapshot"])
+
+            def fake_assign(cmd, **_kwargs):
+                assignee = cmd[-1]
+                conn = sqlite3.connect(db_path)
+                try:
+                    conn.execute("UPDATE tasks SET assignee = ? WHERE id = 't_1111aaaa'", (assignee,))
+                    conn.commit()
+                finally:
+                    conn.close()
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"Assigned to {assignee}", stderr="")
+
+            with patch("omh.tui.kanban_guards.subprocess.run", side_effect=fake_assign):
+                r_assign = client.execute_guarded(
+                    "demo",
+                    "assign",
+                    ["--", "t_1111aaaa", "--worker"],
+                    task_id="t_1111aaaa",
+                    pin=pin2,
+                )
+            self.assertTrue(r_assign.ok, r_assign)
+            self.assertEqual(r_assign.outcome, "applied")
+            self.assertIsNot(r_assign.db_committed, False)
+            assert r_assign.after is not None
+            self.assertEqual(r_assign.after["assignee"], "--worker")
+
+
+class StockHermesOptionalIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
-        if not CANDIDATE_PYTHON.is_file():
-            self.skipTest("Hermes candidate venv not present")
-
-    def _new_client(self, kanban_home: str) -> GuardedHermesClient:
-        return GuardedHermesClient(
-            _candidate_env(kanban_home),
-            kanban_home=kanban_home,
-            hermes_cmd=[str(CANDIDATE_PYTHON), "-m", "hermes_cli.main"],
-        )
+        resolved = isolated_stock_command()
+        if not resolved:
+            self.skipTest("A prebuilt stock Hermes checkout is not available")
+        self.hermes_cmd, self.overrides = resolved
 
     def _cli(self, kanban_home: str, *args: str) -> str:
         proc = subprocess.run(
-            [str(CANDIDATE_PYTHON), "-m", "hermes_cli.main", "kanban", *args],
-            env=_candidate_env(kanban_home),
+            [*self.hermes_cmd, "kanban", *args],
+            env=isolated_stock_env(kanban_home, self.overrides),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -208,128 +606,82 @@ class IsolatedTwoClientBarrierTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         return proc.stdout
 
-    def _comment_count(self, kanban_home: str, board: str, task_id: str) -> int:
-        db_path = Path(kanban_home) / "kanban" / "boards" / board / "kanban.db"
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        try:
-            return int(conn.execute("SELECT COUNT(*) FROM task_comments WHERE task_id = ?", (task_id,)).fetchone()[0])
-        finally:
-            conn.close()
-
-    def test_guarded_comment_preserves_option_like_text_and_conflicts(self):
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_stock_hermes_comment_and_assign_with_option_like_text_in_isolated_home(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="omh-stock-kanban-") as tmp:
             self._cli(tmp, "boards", "create", "demo")
-            tid = json.loads(self._cli(tmp, "--board", "demo", "create", "Comment guard", "--triage", "--json"))["id"]
-            client = self._new_client(tmp)
-            snapshot = client.show_snapshot("demo", tid)
-            assert snapshot is not None
-            pin = PreconditionPin.from_snapshot(snapshot["snapshot"])
-            args = [tid, "--author", "operator", "--", "--quiet"]
-            applied = client.execute_guarded("demo", "comment", args, task_id=tid, pin=pin)
-            self.assertTrue(applied.ok, applied)
-            stale = client.execute_guarded("demo", "comment", args, task_id=tid, pin=pin)
-            self.assertEqual(stale.conflict_code, "revision_mismatch", stale)
-            final = client.show_snapshot("demo", tid)
-            assert final is not None
-            self.assertEqual([c["body"] for c in final["comments"]], ["--quiet"])
+            created = json.loads(
+                self._cli(tmp, "--board", "demo", "create", "Stock guard", "--triage", "--json")
+            )
+            tid = created["id"]
 
-    def test_capability_probe_and_barrier_reopen_review_vs_complete(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self._cli(tmp, "boards", "create", "demo", "--switch")
-            tid = json.loads(
-                self._cli(tmp, "--board", "demo", "create", "Barrier review", "--assignee", "worker1", "--json")
-            )["id"]
-            self._cli(tmp, "--board", "demo", "request-review", "--summary", "ready", "--force", tid)
-
-            c1 = self._new_client(tmp)
-            c2 = self._new_client(tmp)
-            probe = c1.probe_capabilities()
+            client = GuardedHermesClient(
+                isolated_stock_env(tmp, self.overrides),
+                kanban_home=tmp,
+                hermes_cmd=self.hermes_cmd,
+            )
+            probe = client.probe_capabilities()
             self.assertTrue(probe.supported, probe.reason)
-            self.assertEqual(probe.contract, CONTRACT_VERSION)
-            self.assertTrue(probe.supports("reopen-review"))
-            self.assertTrue(probe.supports("complete"))
-            self.assertFalse(probe.supports("set-reasoning-effort"))
-            self.assertFalse(probe.supports("restore-archived"))
+            self.assertFalse(probe.supports("reclaim"))
+            self.assertFalse(probe.supports("request-changes"))
+            self.assertFalse(probe.supports("archive"))
 
-            snap_doc = c1.show_snapshot("demo", tid)
-            self.assertIsNotNone(snap_doc)
-            assert snap_doc is not None
-            pin = PreconditionPin.from_snapshot({**snap_doc["snapshot"], "revision": snap_doc["revision"]})
+            snap = client.show_snapshot("demo", tid)
+            self.assertIsNotNone(snap)
+            assert snap is not None
+            pin = PreconditionPin.from_snapshot(snap["snapshot"])
 
-            barrier = Barrier(2)
+            applied = client.execute_guarded(
+                "demo",
+                "comment",
+                ["--author", "operator", "--", tid, "--quiet"],
+                task_id=tid,
+                pin=pin,
+            )
+            self.assertTrue(applied.ok, applied)
+            self.assertEqual(applied.outcome, "applied")
+            self.assertIsNot(applied.db_committed, False)
 
-            def run_reopen() -> TypedReceipt:
-                barrier.wait(timeout=10)
-                return c1.execute_guarded(
-                    "demo", "reopen-review", ["--reason", "needs fix", tid], task_id=tid, pin=pin
-                )
+            # Re-using the stale pin must fail before invoking stock CLI.
+            stale = client.execute_guarded(
+                "demo",
+                "comment",
+                ["--author", "operator", "--", tid, "--quiet"],
+                task_id=tid,
+                pin=pin,
+            )
+            self.assertFalse(stale.ok)
+            self.assertEqual(stale.conflict_code, "revision_mismatch")
+            self.assertFalse(stale.db_committed)
 
-            def run_complete() -> TypedReceipt:
-                barrier.wait(timeout=10)
-                return c2.execute_guarded(
-                    "demo", "complete", ["--result", "looks good", tid], task_id=tid, pin=pin
-                )
+            db_path = Path(tmp) / "kanban" / "boards" / "demo" / "kanban.db"
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                bodies = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT body FROM task_comments WHERE task_id = ? ORDER BY id", (tid,)
+                    ).fetchall()
+                ]
+            finally:
+                conn.close()
+            self.assertEqual(bodies, ["--quiet"])
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                f1 = pool.submit(run_reopen)
-                f2 = pool.submit(run_complete)
-                r1 = f1.result(timeout=30)
-                r2 = f2.result(timeout=30)
-
-            outcomes = [r1, r2]
-            winners = [r for r in outcomes if r.ok]
-            losers = [r for r in outcomes if not r.ok]
-            self.assertEqual(len(winners), 1, outcomes)
-            self.assertEqual(len(losers), 1, outcomes)
-            self.assertEqual(winners[0].outcome, "applied")
-            self.assertTrue(losers[0].is_conflict)
-            self.assertFalse(losers[0].db_committed)
-            self.assertFalse(losers[0].comment_written)
-            expected_comments = 1 if winners[0].action == "reopen-review" else 0
-            self.assertEqual(self._comment_count(tmp, "demo", tid), expected_comments)
-
-    def test_barrier_unblock_vs_archive_has_no_orphan_comment(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self._cli(tmp, "boards", "create", "demo", "--switch")
-            tid = json.loads(self._cli(tmp, "--board", "demo", "create", "Barrier block", "--json"))["id"]
-            self._cli(tmp, "--board", "demo", "block", "--kind", "needs_input", tid, "Need date")
-
-            c1 = self._new_client(tmp)
-            c2 = self._new_client(tmp)
-            before_comments = self._comment_count(tmp, "demo", tid)
-            snap_doc = c1.show_snapshot("demo", tid)
-            self.assertIsNotNone(snap_doc)
-            assert snap_doc is not None
-            pin = PreconditionPin.from_snapshot({**snap_doc["snapshot"], "revision": snap_doc["revision"]})
-
-            barrier = Barrier(2)
-
-            def run_unblock() -> TypedReceipt:
-                barrier.wait(timeout=10)
-                return c1.execute_guarded(
-                    "demo", "unblock", ["--reason", "Dec 12", tid], task_id=tid, pin=pin
-                )
-
-            def run_archive() -> TypedReceipt:
-                barrier.wait(timeout=10)
-                return c2.execute_guarded("demo", "archive", [tid], task_id=tid, pin=pin)
-
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                f1 = pool.submit(run_unblock)
-                f2 = pool.submit(run_archive)
-                r1 = f1.result(timeout=30)
-                r2 = f2.result(timeout=30)
-
-            outcomes = [r1, r2]
-            winners = [r for r in outcomes if r.ok]
-            losers = [r for r in outcomes if not r.ok]
-            self.assertEqual(len(winners), 1, outcomes)
-            self.assertEqual(len(losers), 1, outcomes)
-            self.assertTrue(losers[0].is_conflict)
-            self.assertFalse(losers[0].db_committed)
-            self.assertFalse(losers[0].comment_written)
-            expected_comments = before_comments + (1 if winners[0].action == "unblock" else 0)
-            self.assertEqual(self._comment_count(tmp, "demo", tid), expected_comments)
+            snap2 = client.show_snapshot("demo", tid)
+            assert snap2 is not None
+            pin2 = PreconditionPin.from_snapshot(snap2["snapshot"])
+            assigned = client.execute_guarded(
+                "demo",
+                "assign",
+                ["--", tid, "default"],
+                task_id=tid,
+                pin=pin2,
+            )
+            self.assertTrue(assigned.ok, assigned)
+            self.assertEqual(assigned.outcome, "applied")
+            self.assertIsNot(assigned.db_committed, False)
+            snap3 = client.show_snapshot("demo", tid)
+            assert snap3 is not None
+            self.assertEqual(snap3["assignee"], "default")
 
 
 if __name__ == "__main__":

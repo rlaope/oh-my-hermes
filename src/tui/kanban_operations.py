@@ -1,30 +1,35 @@
-"""Scoped board, bulk, worker recovery, diagnostics, and handoff operations for Hermes Kanban.
+"""Scoped board, bulk, worker recovery handoff, read-only diagnostics, and handoff operations for Hermes Kanban.
 
 This module implements Lane F:
-- Board administration and transfer as non-executing native handoffs where
-  Hermes has no guarded operation contract
-- Read-only board stats, assignees, diagnostics, and dispatch dry-run preview
+- Board administration, transfer, archive, and claim-sensitive recovery as non-executing
+  native handoffs (copy-only; no inline execution)
+- Read-only SQLite board stats, assignees, and diagnostics (zero subprocesses)
 - Bulk operations over a frozen explicit selection with per-target typed receipts
-- Guarded worker recovery (reclaim / reassign) pinned to exact run/claim identity
-- Non-executing typed native handoffs for maintenance, AI/async jobs, and notifications
+  (pre-submit snapshot pin verification; no claim of CAS)
+- Explicit disclosure that `reply+unblock` (`unblock`) is not atomic
 - Explicit refusals for unsupported / system-owned capabilities
 - Callable ``SubpageHandler`` UI API (``KanbanOperationsSubpage``) for ``KanbanView.open_subpage``
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field, replace
-import json
 import shlex
-import shutil
-import subprocess
+import sqlite3
+import time
 from threading import Thread
 from queue import Empty, SimpleQueue
 from typing import Any
 
+from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .composer import Composer
 from .kanban_actions import IO_ERRORS, SLUG, TASK_ID, Ticket
-from .kanban_guards import GuardedHermesClient, PreconditionPin, TypedReceipt
+from .kanban_guards import (
+    GuardedHermesClient,
+    PreconditionPin,
+    TypedReceipt,
+)
 from .kanban_view import KanbanView, SubpageHandler
 from .keys import (
     CHAR,
@@ -96,12 +101,12 @@ OPERATIONS_CATALOG: tuple[OperationSpec, ...] = (
     ),
     OperationSpec(
         key="dispatch_dry_run",
-        label="Board dispatch preview (dry-run)",
+        label="Board dispatch preview (dry-run handoff)",
         category="diagnostics",
-        disposition="read_only",
-        description="Preview what a board-wide dispatch tick would admit; executes nothing.",
+        disposition="supported_native_handoff",
+        description="Copy-only command to preview what a board-wide dispatch tick would admit.",
         cli_template="hermes kanban --board {board} dispatch --dry-run --json",
-        limitation="Board-wide tick preview only — never single-ticket execution.",
+        limitation="Copy-only native handoff: board-wide dispatch dry-run uses Hermes scheduling rules.",
     ),
     # Board administration (no atomic native board-level preconditions)
     OperationSpec(
@@ -193,32 +198,33 @@ OPERATIONS_CATALOG: tuple[OperationSpec, ...] = (
     ),
     OperationSpec(
         key="bulk_archive",
-        label="Bulk archive (frozen selection)",
+        label="Bulk archive (handoff)",
         category="bulk",
-        disposition="guarded_write",
-        description="Archive each frozen selected ticket with precondition pins.",
+        disposition="supported_native_handoff",
+        description="Prepare a copy-only archive command for the frozen selection after typed confirmation.",
+        cli_template="hermes kanban --board {board} archive {task_ids}",
         requires_confirm=True,
         requires_typed_confirm=True,
+        limitation="Handoff-only (copy-only): stock Hermes archive_task terminates active workers if claimed after preflight.",
     ),
-    # Worker recovery (guarded by run/claim identity)
+    # Worker recovery (copy-only handoff; stock CLI cannot pin active worker run)
     OperationSpec(
         key="worker_reclaim",
-        label="Reclaim stalled worker",
+        label="Reclaim stalled worker (handoff)",
         category="worker_recovery",
-        disposition="guarded_write",
-        description="Release claim and signal worker termination only if pinned run/claim matches.",
+        disposition="supported_native_handoff",
+        description="Copy-only handoff to release a claim and signal worker termination in Hermes.",
         cli_template="hermes kanban --board {board} reclaim {task_id}",
-        requires_confirm=True,
-        limitation="Requires exact run:<id> or claimed pin; post-commit worker signal failure yields partial.",
+        limitation="Claim-sensitive recovery is copy-only (non-executing handoff): stock Hermes cannot pin the worker run.",
     ),
     OperationSpec(
         key="worker_reassign",
-        label="Reassign claimed worker",
+        label="Reassign claimed worker (handoff)",
         category="worker_recovery",
-        disposition="guarded_write",
-        description="Reclaim pinned run/claim and reassign to another local profile.",
+        disposition="supported_native_handoff",
+        description="Copy-only handoff to reclaim and reassign a claimed task in Hermes.",
         cli_template="hermes kanban --board {board} reassign --reclaim {task_id} {profile}",
-        requires_confirm=True,
+        limitation="Claim-sensitive recovery is copy-only (non-executing handoff): stock Hermes cannot pin the worker run.",
     ),
     # Non-executing native handoffs
     OperationSpec(
@@ -373,12 +379,16 @@ PARITY_NOTES: dict[str, str] = {
     ),
     "default_cancel_and_typed_confirm": (
         "Every mutating confirmation defaults to Cancel (index 0). Pressing Enter without moving "
-        "to Confirm cancels without side effects. Bulk archive also requires typing the board and target count."
+        "to Confirm cancels without side effects. Bulk archive requires typing the board and target count "
+        "before revealing the copy-only handoff command (never executed inline)."
     ),
-    "guarded_worker_recovery": (
-        "Worker reclaim and reassign require a revision and matching run/claim identity (run:<id> or claimed) "
-        "and refuse if the live snapshot or Hermes transaction reports a stale run or claim mismatch. "
-        "Post-commit worker signal failures surface as outcome='partial' with db_committed=True."
+    "claim_sensitive_recovery_handoff": (
+        "Worker reclaim, worker reassign (--reclaim), and archive are copy-only native handoffs "
+        "(non-executing): stock Hermes cannot bind the worker run or prevent post-preflight claim races."
+    ),
+    "non_atomic_reply_unblock": (
+        "Reply + unblock (`unblock`) is not atomic: comment and status transition are separate operations "
+        "without CAS semantics (pre-submit SQLite snapshot pin verification only)."
     ),
     "unknown_async_and_timeout": (
         "Timeouts, malformed JSON, or lost async job handles map to outcome/status='unknown' with "
@@ -574,27 +584,6 @@ class KanbanOperationsService:
         )
         self.copy_fn = copy_fn
 
-    def _resolve_cmd(self) -> tuple[str, ...]:
-        if self.hermes_cmd is not None:
-            return self.hermes_cmd
-        binary = shutil.which("hermes", path=self.env.get("PATH"))
-        if not binary:
-            raise FileNotFoundError("Hermes CLI was not found on PATH.")
-        return (binary,)
-
-    def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        cmd = [*self._resolve_cmd(), "kanban", *args]
-        return subprocess.run(
-            cmd,
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=self.timeout_s,
-            check=False,
-        )
-
     def _check_fenced(self, operation: str, board: str) -> OperationReceipt | None:
         if self.fenced:
             return OperationReceipt(
@@ -612,21 +601,22 @@ class KanbanOperationsService:
             return "Invalid board slug."
         return None
 
-    # --- Read-only stats, assignees, diagnostics, dispatch dry-run ---
+    # --- Read-only stats, assignees, diagnostics (SQLite read-only, zero subprocesses) ---
 
     def read_board_view(self, operation: str, board: str) -> OperationReceipt:
         if fenced := self._check_fenced(operation, board):
             return fenced
         if err := self._validate_board(board):
             return OperationReceipt(ok=False, outcome="invalid_argument", operation=operation, board=board, message=err)
-        cli_map: dict[str, tuple[str, ...]] = {
-            "stats": ("--board", board, "stats", "--json"),
-            "assignees": ("--board", board, "assignees", "--json"),
-            "diagnostics": ("--board", board, "diagnostics", "--json"),
-            "dispatch_dry_run": ("--board", board, "dispatch", "--dry-run", "--json"),
-        }
-        args = cli_map.get(operation)
-        if args is None:
+        if operation == "dispatch_dry_run":
+            return OperationReceipt(
+                ok=False,
+                outcome="unsupported",
+                operation=operation,
+                board=board,
+                message="Board dispatch preview is copy-only (handoff). Use copy handoff instead of native CLI execution.",
+            )
+        if operation not in {"stats", "assignees", "diagnostics"}:
             return OperationReceipt(
                 ok=False,
                 outcome="invalid_argument",
@@ -634,46 +624,135 @@ class KanbanOperationsService:
                 board=board,
                 message=f"Unknown read-only operation {operation!r}.",
             )
-        try:
-            proc = self._run_cli(*args)
-        except FileNotFoundError as exc:
-            return OperationReceipt(ok=False, outcome="unsupported", operation=operation, board=board, message=str(exc))
-        except subprocess.TimeoutExpired:
-            return OperationReceipt(
-                ok=False,
-                outcome="unknown",
-                operation=operation,
-                board=board,
-                message=f"Timed out reading {operation} for board {board}.",
-                refresh_required=True,
-            )
-        except OSError as exc:
+        db_path = self.guarded._board_db(board)
+        if db_path is None or db_path.is_symlink() or db_path.parent.is_symlink() or not db_path.is_file():
             return OperationReceipt(
                 ok=False,
                 outcome="refused",
                 operation=operation,
                 board=board,
-                message=f"Failed to run {operation}: {exc}",
+                message=f"Board {board!r} has no database yet.",
             )
-        if proc.returncode != 0:
-            err_lines = (proc.stderr or proc.stdout or "").strip().splitlines()
-            msg = err_lines[-1][:240] if err_lines else f"exit code {proc.returncode}"
-            return OperationReceipt(ok=False, outcome="refused", operation=operation, board=board, message=msg)
-        raw = proc.stdout.strip()
         try:
-            payload = json.loads(raw) if raw else {}
-        except json.JSONDecodeError:
-            payload = {"raw": raw[:4000]}
-        if not isinstance(payload, Mapping):
-            payload = {"items": payload}
+            with closing(connect_readonly(db_path, timeout=min(self.timeout_s, 5.0))) as conn:
+                if operation == "stats":
+                    data = self._read_stats_sqlite(conn, board)
+                elif operation == "assignees":
+                    data = self._read_assignees_sqlite(conn, board)
+                else:
+                    data = self._read_diagnostics_sqlite(conn, board)
+        except sqlite3.OperationalError as exc:
+            msg = str(exc)
+            outcome = "unknown" if "locked" in msg.lower() else "refused"
+            return OperationReceipt(
+                ok=False,
+                outcome=outcome,
+                operation=operation,
+                board=board,
+                message=f"Failed to read {operation}: {msg}",
+                refresh_required=(outcome == "unknown"),
+            )
+        except (sqlite3.DatabaseError, OSError) as exc:
+            return OperationReceipt(
+                ok=False,
+                outcome="refused",
+                operation=operation,
+                board=board,
+                message=f"Failed to read {operation}: {exc}",
+            )
         return OperationReceipt(
             ok=True,
             outcome="applied",
             operation=operation,
             board=board,
             message=f"Loaded {operation} for board {board}.",
-            data=dict(payload),
+            data=data,
         )
+
+    @staticmethod
+    def _read_stats_sqlite(conn: sqlite3.Connection, board: str) -> dict[str, Any]:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        by_status: dict[str, int] = {}
+        total = 0
+        for row in conn.execute("SELECT status, COUNT(*) FROM tasks GROUP BY status").fetchall():
+            status = str(row[0] or "")
+            cnt = int(row[1] or 0)
+            by_status[status] = cnt
+            total += cnt
+        claimed = 0
+        if "claim_lock" in cols:
+            claimed = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM tasks WHERE (claim_lock IS NOT NULL AND claim_lock != '') "
+                    "OR (worker_pid IS NOT NULL AND worker_pid > 0)"
+                ).fetchone()[0]
+                or 0
+            )
+        return {
+            "board": board,
+            "total": total,
+            "by_status": by_status,
+            "claimed": claimed,
+        }
+
+    @staticmethod
+    def _read_assignees_sqlite(conn: sqlite3.Connection, board: str) -> dict[str, Any]:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "assigned_profile" not in cols:
+            return {"board": board, "assignees": []}
+        rows = conn.execute(
+            "SELECT COALESCE(NULLIF(assigned_profile, ''), '(unassigned)') AS profile, "
+            "status, COUNT(*) AS cnt "
+            "FROM tasks GROUP BY profile, status ORDER BY profile, status"
+        ).fetchall()
+        grouped: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            profile = str(row[0])
+            status = str(row[1] or "")
+            cnt = int(row[2] or 0)
+            entry = grouped.setdefault(profile, {"profile": profile, "total": 0, "by_status": {}})
+            entry["total"] += cnt
+            entry["by_status"][status] = cnt
+        return {"board": board, "assignees": list(grouped.values())}
+
+    @staticmethod
+    def _read_diagnostics_sqlite(conn: sqlite3.Connection, board: str) -> dict[str, Any]:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        now = time.time()
+        expired_claims = 0
+        if {"claim_lock", "claim_expires"}.issubset(cols):
+            expired_claims = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM tasks "
+                    "WHERE claim_lock IS NOT NULL AND claim_lock != '' "
+                    "AND claim_expires IS NOT NULL AND claim_expires < ?",
+                    (now,),
+                ).fetchone()[0]
+                or 0
+            )
+        blocked_count = int(
+            conn.execute("SELECT COUNT(*) FROM tasks WHERE status = 'blocked'").fetchone()[0] or 0
+        )
+        running_count = int(
+            conn.execute("SELECT COUNT(*) FROM tasks WHERE status = 'running'").fetchone()[0] or 0
+        )
+        missing_parent_links = 0
+        tables = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "task_dependencies" in tables:
+            missing_parent_links = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM task_dependencies d "
+                    "LEFT JOIN tasks t ON t.id = d.parent_id WHERE t.id IS NULL"
+                ).fetchone()[0]
+                or 0
+            )
+        return {
+            "board": board,
+            "running": running_count,
+            "blocked": blocked_count,
+            "expired_claims": expired_claims,
+            "missing_parent_links": missing_parent_links,
+        }
 
     # --- Bulk operations over frozen explicit selection ---
 
@@ -798,11 +877,11 @@ class KanbanOperationsService:
         if action == "comment":
             if not val:
                 return None
-            return [task_id, "--author", "operator", "--", val]
+            return ["--author", "operator", "--", task_id, val]
         if action == "assign":
             if not val or not SLUG.fullmatch(val):
                 return None
-            return [task_id, val]
+            return ["--", task_id, val]
         if action == "set-model":
             provider, delim, model = val.partition("::")
             if not delim:
@@ -812,21 +891,21 @@ class KanbanOperationsService:
             if delim:
                 if not SLUG.fullmatch(provider):
                     return None
-                return [task_id, f"--provider={provider}", model]
-            return [task_id, model]
+                return [f"--provider={provider}", "--", task_id, model]
+            return ["--", task_id, model]
         if action == "block":
             if not val:
                 return None
-            return ["--reason=" + val, task_id]
+            return ["--kind", "needs_input", "--", task_id, val]
         if action == "unblock":
             if not val:
                 return None
-            return ["--reason=" + val, task_id]
-        if action in ("promote", "archive"):
-            return [task_id]
+            return ["--reason=" + val, "--", task_id]
+        if action in ("promote",):
+            return ["--", task_id]
         return None
 
-    # --- Guarded worker recovery (run/claim identity pinned) ---
+    # --- Worker recovery (disabled inline; copy-only handoff) ---
 
     def reclaim_worker(
         self,
@@ -837,13 +916,14 @@ class KanbanOperationsService:
         expected_run_id: int | None = None,
         reason: str = "",
     ) -> TypedReceipt:
-        return self._recover_worker(
-            "reclaim",
-            board,
-            task_id,
-            pin=pin,
-            expected_run_id=expected_run_id,
-            reason=reason,
+        return TypedReceipt(
+            ok=False,
+            outcome="unsupported",
+            action="reclaim",
+            board=board,
+            task_id=task_id,
+            message="Worker reclaim is copy-only (handoff): stock Hermes cannot pin the worker run.",
+            db_committed=False,
         )
 
     def reassign_worker(
@@ -857,110 +937,15 @@ class KanbanOperationsService:
         reclaim: bool = True,
         reason: str = "",
     ) -> TypedReceipt:
-        if not SLUG.fullmatch(new_profile):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action="reassign",
-                board=board,
-                task_id=task_id,
-                message="Invalid target profile slug.",
-                db_committed=False,
-            )
-        return self._recover_worker(
-            "reassign",
-            board,
-            task_id,
-            pin=pin,
-            expected_run_id=expected_run_id,
-            new_profile=new_profile,
-            reclaim=reclaim,
-            reason=reason,
+        return TypedReceipt(
+            ok=False,
+            outcome="unsupported",
+            action="reassign",
+            board=board,
+            task_id=task_id,
+            message="Worker reassign (--reclaim) is copy-only (handoff): stock Hermes cannot pin the worker run.",
+            db_committed=False,
         )
-
-    def _recover_worker(
-        self,
-        action: str,
-        board: str,
-        task_id: str,
-        *,
-        pin: PreconditionPin,
-        expected_run_id: int | None = None,
-        new_profile: str = "",
-        reclaim: bool = False,
-        reason: str = "",
-    ) -> TypedReceipt:
-        if self.fenced:
-            return TypedReceipt(
-                ok=False,
-                outcome="refused",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Worker recovery is unavailable in a fenced worker environment.",
-                db_committed=False,
-            )
-        if not SLUG.fullmatch(board) or not TASK_ID.fullmatch(task_id):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Invalid board or task ID.",
-                db_committed=False,
-            )
-        if expected_run_id is not None:
-            if expected_run_id <= 0:
-                return TypedReceipt(
-                    ok=False,
-                    outcome="invalid_argument",
-                    action=action,
-                    board=board,
-                    task_id=task_id,
-                    message="Expected run ID must be positive.",
-                    db_committed=False,
-                )
-            expected_claim = f"run:{expected_run_id}"
-            if pin.expected_claim not in (None, expected_claim):
-                return TypedReceipt(
-                    ok=False,
-                    outcome="conflict",
-                    action=action,
-                    board=board,
-                    task_id=task_id,
-                    conflict_code="run_mismatch",
-                    message=f"Pinned claim {pin.expected_claim!r} does not match expected {expected_claim!r}.",
-                    db_committed=False,
-                )
-            pin = PreconditionPin(
-                expected_status=pin.expected_status,
-                expected_revision=pin.expected_revision,
-                expected_claim=expected_claim,
-                expected_parents=pin.expected_parents,
-            )
-        if pin.expected_claim is None or pin.expected_claim == "none":
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Worker recovery requires a pinned run:<id> or claimed precondition.",
-                db_committed=False,
-            )
-        args: list[str] = []
-        if action == "reassign":
-            if reclaim:
-                args.append("--reclaim")
-            if reason.strip():
-                args.extend(["--reason", reason.strip()])
-            args.extend([task_id, new_profile])
-        else:
-            if reason.strip():
-                args.extend(["--reason", reason.strip()])
-            args.append(task_id)
-        return self.guarded.execute_guarded(board, action, args, task_id=task_id, pin=pin)
 
     # --- Unknown / async state tracking ---
 
@@ -1015,6 +1000,8 @@ class KanbanOperationsService:
         board: str,
         *,
         task_id: str = "",
+        task_ids: Sequence[str] = (),
+        profile: str = "",
         platform: str = "",
         chat_id: str = "",
         copy: bool = False,
@@ -1031,12 +1018,17 @@ class KanbanOperationsService:
             )
         safe_board = board
         safe_task = task_id if TASK_ID.fullmatch(task_id) else "<task_id>"
+        valid_ids = [tid for tid in task_ids if TASK_ID.fullmatch(tid)]
+        safe_task_ids = " ".join(shlex.quote(tid) for tid in valid_ids) if valid_ids else shlex.quote(safe_task)
+        safe_profile = shlex.quote(profile.strip()) if profile.strip() and SLUG.fullmatch(profile.strip()) else shlex.quote("<profile>")
         safe_plat = platform.strip() or "<platform>"
         safe_chat = chat_id.strip() or "<chat_id>"
 
         raw_cmd = spec.cli_template.format(
             board=shlex.quote(safe_board),
             task_id=shlex.quote(safe_task),
+            task_ids=safe_task_ids,
+            profile=safe_profile,
             platform=shlex.quote(safe_plat),
             chat_id=shlex.quote(safe_chat),
             new_board=shlex.quote("<new-board-slug>"),
@@ -1091,16 +1083,26 @@ class KanbanOperationsService:
                 blocked_reason=spec.limitation or f"{spec.label} is {spec.disposition}.",
             )
         if spec.disposition == "supported_native_handoff":
-            handoff = self.build_handoff(spec.key, board, task_id=task_id, copy=False)
+            task_ids = tuple(t.task_id for t in targets)
+            handoff = self.build_handoff(spec.key, board, task_id=task_id, task_ids=task_ids, copy=False)
+            consequences = ["Non-executing native handoff only; copying never runs a command."]
+            if spec.requires_typed_confirm:
+                consequences.extend(f"Target: {t.task_id} · {t.status or 'unknown'}" for t in targets[:3])
+                if len(targets) > 3:
+                    consequences.append(f"+{len(targets) - 3} more frozen targets")
             return OperationPreview(
                 operation=spec.key,
                 label=spec.label,
                 board=board,
                 disposition=spec.disposition,
                 summary=spec.description,
-                consequences=("Non-executing native handoff only; copying never runs a command.",),
+                consequences=tuple(consequences),
+                targets=tuple(targets) if spec.requires_typed_confirm else (),
                 handoff_command=handoff.command,
                 blocked_reason="" if handoff.command else handoff.reason,
+                default_cancel=True,
+                requires_typed_confirm=spec.requires_typed_confirm,
+                expected_confirm_text=f"{board}/{len(targets)}" if spec.requires_typed_confirm else "",
             )
         consequences: list[str] = [f"Pinned board: {board} (global kanban/current unchanged)"]
         consequences.extend(f"Target: {t.task_id} · {t.status or 'unknown'}" for t in targets[:3])
@@ -1247,7 +1249,18 @@ class KanbanOperationsSubpage(SubpageHandler):
             return
 
         if spec.disposition == "supported_native_handoff":
-            self.last_handoff = self.service.build_handoff(spec.key, self.board, task_id=task_id, copy=False)
+            if spec.requires_typed_confirm:
+                if not self.frozen_selection:
+                    self.mode = "result"
+                    self.result_status = "warn"
+                    self.result_lines = ["Select targets first before preparing archive handoff."]
+                    return
+                self.mode = "confirm"
+                return
+            task_ids = tuple(t.task_id for t in self.frozen_selection)
+            self.last_handoff = self.service.build_handoff(
+                spec.key, self.board, task_id=task_id, task_ids=task_ids, copy=False
+            )
             self.mode = "handoff"
             return
 
@@ -1295,11 +1308,23 @@ class KanbanOperationsSubpage(SubpageHandler):
     def _execute_confirmed(self) -> None:
         spec = self.active_spec
         preview = self.active_preview
-        if self.pending or not self.pinned_selection or spec is None or preview is None or preview.disposition != "guarded_write":
+        if self.pending or spec is None or preview is None:
             return
         if preview.requires_typed_confirm and (
             self.confirm_composer is None or self.confirm_composer.expanded() != preview.expected_confirm_text
         ):
+            return
+        if preview.disposition == "supported_native_handoff":
+            task_id = self.frozen_selection[0].task_id if self.frozen_selection else ""
+            task_ids = tuple(t.task_id for t in self.frozen_selection)
+            self.last_handoff = self.service.build_handoff(
+                spec.key, self.board, task_id=task_id, task_ids=task_ids, copy=False
+            )
+            self.confirm_composer = None
+            self.confirm_mismatch = False
+            self.mode = "handoff"
+            return
+        if not self.pinned_selection or preview.disposition != "guarded_write":
             return
         value = self.input_composer.expanded().strip() if self.input_composer else ""
         targets = self.pinned_selection
@@ -1405,10 +1430,12 @@ class KanbanOperationsSubpage(SubpageHandler):
             if char == "c" or enter:
                 if self.active_spec and self.last_handoff:
                     task_id = self.frozen_selection[0].task_id if self.frozen_selection else ""
+                    task_ids = tuple(t.task_id for t in self.frozen_selection)
                     self.last_handoff = self.service.build_handoff(
                         self.active_spec.key,
                         self.board,
                         task_id=task_id,
+                        task_ids=task_ids,
                         copy=True,
                     )
             return True

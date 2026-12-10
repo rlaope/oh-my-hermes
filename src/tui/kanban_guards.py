@@ -1,20 +1,105 @@
-"""Fail-closed native guard & capability probe for Hermes Kanban mutations.
+"""Stock-Hermes CLI client with OMH read-only SQLite snapshot checks.
 
-This module is the OMH-side contract layer for Lanes D, E, and F.  It never
-writes to SQLite directly, never falls back to ``--force`` or preflight-only
-checks, and never retries on unknown/timeout outcomes.
+This module is the OMH-side mutation layer for Kanban lifecycle, shaping, and
+operations workflows. It never writes to SQLite directly, never requires
+upstream Hermes changes, never falls back to ``--force``/``--delete``/``--rm``/
+``--switch``, and never retries on unknown/timeout outcomes.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+import hashlib
 import json
+from pathlib import Path
+import re
 import shutil
+import sqlite3
 import subprocess
 from typing import Any
 
-CONTRACT_VERSION = "hermes-kanban-operator-preconditions-v1"
+from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .history import history_path
+from .kanban_actions import SLUG, TASK_ID
+
+CONTRACT_VERSION = "hermes-kanban-stock-cli-v1"
 EXPECTED_SCHEMA_VERSION = 1
+
+_FENCED_ENV_KEYS = ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB", "HERMES_KANBAN_RUN_ID")
+_FORBIDDEN_FLAGS = frozenset({"--force", "--delete", "--rm", "--switch", "--reclaim", "--admission", "--board"})
+_PLUGIN_BANNER_RE = re.compile(r"^\[[a-zA-Z0-9_.-]+\]\s+\d+\s+tools?\s+registered\b")
+
+_BULK_OPERATIONS = frozenset({"comment", "assign", "set-model", "unblock", "promote"})
+_STOCK_OPERATIONS = _BULK_OPERATIONS | {
+    "request-review", "complete", "reopen-review", "create",
+    "edit", "link", "unlink", "attach", "attach-rm", "queue-admission",
+}
+
+_STOCK_UNSUPPORTED: Mapping[str, str] = {
+    "block": "Block is handoff-only: stock Hermes can clear a newly claimed worker run.",
+    "schedule": "Schedule is handoff-only: stock Hermes can clear a newly claimed worker run.",
+    "archive": "Archive is handoff-only: Hermes may terminate a worker that claims this ticket.",
+    "reclaim": "Reclaim is handoff-only: stock Hermes cannot pin the worker run to reclaim.",
+    "reassign": "Worker reassignment is handoff-only: stock Hermes cannot pin the worker run.",
+    "request-changes": "Request changes is handoff-only: stock Hermes cannot pin the review run.",
+    "set-reasoning-effort": "Per-task reasoning effort has no Hermes CLI command.",
+    "restore-archived": "Restoring an archived ticket has no Hermes CLI command.",
+}
+
+
+def parse_json_stdout(raw: str) -> Any:
+    """Parse JSON from Hermes stdout even when plugins emit leading log lines."""
+    text = raw.strip()
+    if not text:
+        raise json.JSONDecodeError("Empty output", text, 0)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        lines = text.splitlines()
+        for idx, line in enumerate(lines):
+            stripped = line.lstrip()
+            if stripped.startswith(("{", "[")):
+                candidate = "\n".join(lines[idx:])
+                try:
+                    return json.loads(candidate)
+                except json.JSONDecodeError:
+                    continue
+        raise
+
+
+def clean_cli_message(stdout: str, stderr: str, *, fallback: str) -> str:
+    """Pick the most informative CLI status/error line, ignoring plugin banners."""
+    for blob in (stderr, stdout):
+        lines = [
+            line.strip()
+            for line in (blob or "").splitlines()
+            if line.strip() and not _PLUGIN_BANNER_RE.match(line.strip())
+        ]
+        if lines:
+            return lines[-1][:240]
+    for blob in (stderr, stdout):
+        lines = [line.strip() for line in (blob or "").splitlines() if line.strip()]
+        if lines:
+            return lines[-1][:240]
+    return fallback
+
+
+def _has_forbidden_flag(args: Sequence[str]) -> str | None:
+    for arg in args:
+        if arg == "--":
+            break
+        flag = arg.partition("=")[0]
+        if flag in _FORBIDDEN_FLAGS or flag.startswith("--expected-"):
+            return flag
+    return None
+
+
+def _claim_matches(expected: str, actual: str) -> bool:
+    if expected == actual:
+        return True
+    if expected == "claimed" and actual.startswith("run:"):
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -44,12 +129,12 @@ class CapabilityProbe:
 
     def refusal_reason(self, action: str) -> str | None:
         if not self.supported:
-            return self.reason or "Host Hermes CLI does not support atomic operator preconditions."
+            return self.reason or "Hermes CLI is unavailable."
         if action in self.unsupported:
             return self.unsupported[action]
         op = self.operations.get(action)
         if op is None or not op.guarded:
-            return f"Action {action!r} is not supported as a guarded operation on this Hermes host."
+            return f"Action {action!r} is not supported on this Hermes host."
         return None
 
 
@@ -68,19 +153,6 @@ class PreconditionPin:
             and not self.expected_parents
         )
 
-    def to_cli_flags(self) -> list[str]:
-        flags: list[str] = []
-        if self.expected_status is not None:
-            flags.extend(["--expected-status", self.expected_status])
-        if self.expected_revision is not None:
-            flags.extend(["--expected-revision", self.expected_revision])
-        if self.expected_claim is not None:
-            flags.extend(["--expected-claim", self.expected_claim])
-        if self.expected_parents:
-            flags.extend(["--expected-parents", ",".join(self.expected_parents)])
-        flags.append("--json")
-        return flags
-
     @classmethod
     def from_snapshot(cls, snapshot: Mapping[str, Any]) -> PreconditionPin:
         status = snapshot.get("status")
@@ -94,7 +166,11 @@ class PreconditionPin:
         else:
             claim = "none"
         raw_parents = snapshot.get("parents") or ()
-        parents = tuple(str(p) for p in raw_parents if p)
+        parents = tuple(
+            str(p.get("id") if isinstance(p, Mapping) else p)
+            for p in raw_parents
+            if (p.get("id") if isinstance(p, Mapping) else p)
+        )
         return cls(
             expected_status=str(status) if status is not None else None,
             expected_revision=str(revision) if revision is not None else None,
@@ -131,119 +207,41 @@ class TypedReceipt:
     def is_partial(self) -> bool:
         return self.outcome == "partial"
 
-    @classmethod
-    def from_payload(
-        cls,
-        payload: Mapping[str, Any],
-        *,
-        action: str,
-        board: str,
-        task_id: str,
-    ) -> TypedReceipt:
-        side = payload.get("side_effects")
-        if not isinstance(side, Mapping):
-            side = {}
-        db_committed = side.get("db_committed")
-        comment_written = side.get("comment_written")
-        worker_signal = side.get("worker_signal")
-        ok = bool(payload.get("ok"))
-        raw_outcome = str(payload.get("outcome") or ("applied" if ok else "refused"))
-        conflict_code = payload.get("conflict_code")
-        if not ok and raw_outcome == "applied":
-            raw_outcome = "refused"
-        if (
-            db_committed is True
-            and isinstance(worker_signal, Mapping)
-            and worker_signal.get("status") in ("error", "failed", "timeout")
-        ):
-            raw_outcome = "partial"
-            ok = False
-        extra = payload.get("extra")
-        return cls(
-            ok=ok,
-            outcome=raw_outcome,
-            action=str(payload.get("action") or action),
-            board=str(payload.get("board") or board),
-            task_id=str(payload.get("task_id") or task_id),
-            message=str(payload.get("message") or ""),
-            conflict_code=str(conflict_code) if conflict_code is not None else None,
-            before=payload.get("before") if isinstance(payload.get("before"), Mapping) else None,
-            after=payload.get("after") if isinstance(payload.get("after"), Mapping) else None,
-            db_committed=db_committed if isinstance(db_committed, bool) else None,
-            comment_written=comment_written if isinstance(comment_written, bool) else None,
-            worker_signal=worker_signal,
-            extra=extra if isinstance(extra, Mapping) else {},
-        )
-
-
-def parse_capabilities_payload(raw: str) -> CapabilityProbe:
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return CapabilityProbe(
-            supported=False,
-            reason=f"Host Hermes capabilities probe returned invalid JSON: {exc}",
-        )
-    if not isinstance(data, Mapping):
-        return CapabilityProbe(
-            supported=False,
-            reason="Host Hermes capabilities probe did not return a JSON object.",
-        )
-    contract = str(data.get("contract") or "")
-    schema_version = int(data.get("schema_version") or 0)
-    if contract != CONTRACT_VERSION or schema_version != EXPECTED_SCHEMA_VERSION:
-        return CapabilityProbe(
-            supported=False,
-            contract=contract,
-            schema_version=schema_version,
-            reason=(
-                f"Incompatible Hermes guard contract: got {contract!r} v{schema_version}, "
-                f"expected {CONTRACT_VERSION!r} v{EXPECTED_SCHEMA_VERSION}."
-            ),
-        )
-    raw_ops = data.get("operations")
-    if not isinstance(raw_ops, Mapping):
-        return CapabilityProbe(
-            supported=False,
-            contract=contract,
-            schema_version=schema_version,
-            reason="Host Hermes capabilities probe is missing the operations map.",
-        )
-    ops: dict[str, OperationCapability] = {}
-    unsupported: dict[str, str] = {}
-    for name, spec in raw_ops.items():
-        if not isinstance(spec, Mapping):
-            continue
-        op_name = str(name)
-        supported_flag = spec.get("supported")
-        guarded = bool(spec.get("guarded")) if supported_flag is not False else False
-        ops[op_name] = OperationCapability(
-            action=op_name,
-            guarded=guarded,
-            atomic_comment=bool(spec.get("atomic_comment")),
-            post_commit_worker_signal=bool(
-                spec.get("post_commit_worker_signal") or spec.get("worker_signal_separated")
-            ),
-            supports_bulk=bool(spec.get("supports_bulk")),
-        )
-        if (supported_flag is False or not guarded) and spec.get("reason"):
-            unsupported[op_name] = str(spec["reason"])
-    raw_unsupported = data.get("unsupported")
-    if isinstance(raw_unsupported, Mapping):
-        for name, reason in raw_unsupported.items():
-            unsupported[str(name)] = str(reason)
+def build_stock_capability_probe() -> CapabilityProbe:
+    """Return capabilities supported directly by stock Hermes CLI."""
+    ops = {
+        name: OperationCapability(action=name, guarded=True, supports_bulk=name in _BULK_OPERATIONS)
+        for name in _STOCK_OPERATIONS
+    }
     return CapabilityProbe(
         supported=True,
-        contract=contract,
-        schema_version=schema_version,
-        revision_algorithm=str(data.get("revision_algorithm") or ""),
+        contract=CONTRACT_VERSION,
+        schema_version=EXPECTED_SCHEMA_VERSION,
+        revision_algorithm="omh-sqlite-snapshot-v1",
         operations=ops,
-        unsupported=unsupported,
+        unsupported=dict(_STOCK_UNSUPPORTED),
     )
 
 
+def _resolve_root(environ: Mapping[str, str], kanban_home: str | None) -> Path:
+    if kanban_home:
+        return Path(kanban_home).expanduser().absolute()
+    explicit = environ.get("HERMES_KANBAN_HOME", "").strip()
+    if explicit:
+        return Path(explicit).expanduser().absolute()
+    history = history_path(environ)
+    home = history.parent.expanduser() if history else Path.home() / ".hermes"
+    base = home.parent.parent if home.parent.name == "profiles" else home
+    return base.expanduser().absolute()
+
+
+def _snapshot_revision(fingerprint: Mapping[str, Any]) -> str:
+    encoded = json.dumps(fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return "omh:" + hashlib.sha256(encoded).hexdigest()[:16]
+
+
 class GuardedHermesClient:
-    """Fail-closed CLI client for guarded Hermes Kanban mutations."""
+    """Stock-Hermes Kanban CLI client with OMH read-only SQLite pre-submit checks."""
 
     def __init__(
         self,
@@ -254,11 +252,19 @@ class GuardedHermesClient:
         timeout_s: float = 30.0,
     ) -> None:
         self.env = dict(environ)
-        if kanban_home is not None:
-            self.env["HERMES_KANBAN_HOME"] = kanban_home
+        self.root = _resolve_root(self.env, kanban_home)
+        self.env["HERMES_KANBAN_HOME"] = str(self.root)
+        self.fenced = any(self.env.get(key) for key in _FENCED_ENV_KEYS)
         self.hermes_cmd = tuple(hermes_cmd) if hermes_cmd else None
         self.timeout_s = timeout_s
         self._probe: CapabilityProbe | None = None
+
+    def _board_db(self, board: str) -> Path | None:
+        if not SLUG.fullmatch(board):
+            return None
+        if board == "default":
+            return self.root / "kanban.db"
+        return self.root / "kanban" / "boards" / board / "kanban.db"
 
     def _resolve_cmd(self) -> tuple[str, ...]:
         if self.hermes_cmd is not None:
@@ -269,6 +275,8 @@ class GuardedHermesClient:
         return (binary,)
 
     def _run_raw(self, *args: str) -> subprocess.CompletedProcess[str]:
+        if self.fenced:
+            raise PermissionError("Kanban is unavailable in a fenced worker environment.")
         cmd = [*self._resolve_cmd(), "kanban", *args]
         return subprocess.run(
             cmd,
@@ -284,47 +292,305 @@ class GuardedHermesClient:
     def probe_capabilities(self, *, force_refresh: bool = False) -> CapabilityProbe:
         if self._probe is not None and not force_refresh:
             return self._probe
+        if self.fenced:
+            probe = CapabilityProbe(
+                supported=False,
+                reason="Kanban writes are unavailable in a fenced worker environment.",
+            )
+            self._probe = probe
+            return probe
         try:
-            proc = self._run_raw("capabilities", "--json")
+            self._resolve_cmd()
         except FileNotFoundError as exc:
             probe = CapabilityProbe(supported=False, reason=str(exc))
             self._probe = probe
             return probe
-        except subprocess.TimeoutExpired:
-            return CapabilityProbe(
-                supported=False,
-                reason="Hermes capabilities probe timed out; guarded writes are disabled.",
-            )
-        except OSError as exc:
-            return CapabilityProbe(
-                supported=False,
-                reason=f"Failed to run Hermes capabilities probe: {exc}",
-            )
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-            msg = detail[-1][:240] if detail else f"exit code {proc.returncode}"
-            probe = CapabilityProbe(
-                supported=False,
-                reason=f"Host Hermes CLI does not support capabilities probe ({msg}).",
-            )
-            self._probe = probe
-            return probe
-        probe = parse_capabilities_payload(proc.stdout)
+        probe = build_stock_capability_probe()
         self._probe = probe
         return probe
 
     def show_snapshot(self, board: str, task_id: str) -> Mapping[str, Any] | None:
+        """Read a consistent ticket snapshot from read-only SQLite (zero subprocesses)."""
+        if self.fenced or not TASK_ID.fullmatch(task_id):
+            return None
+        db_path = self._board_db(board)
+        if db_path is None or db_path.is_symlink() or db_path.parent.is_symlink() or not db_path.is_file():
+            return None
         try:
-            proc = self._run_raw("--board", board, "show", task_id, "--json")
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if proc.returncode != 0:
+            conn = connect_readonly(db_path, timeout=0.25)
+        except (OSError, sqlite3.Error):
             return None
         try:
-            data = json.loads(proc.stdout)
-        except json.JSONDecodeError:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            tables = {
+                str(r[0])
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "tasks" not in tables:
+                return None
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+            opt_cols = (
+                ("body", "''"),
+                ("priority", "0"),
+                ("assignee", "''"),
+                ("block_kind", "NULL"),
+                ("claim_lock", "NULL"),
+                ("worker_pid", "NULL"),
+                ("current_run_id", "NULL"),
+                ("model_override", "NULL"),
+                ("provider_override", "NULL"),
+                ("scheduled_until", "NULL"),
+            )
+            select_parts = ["id", "title", "status"] + [
+                col if col in cols else f"{default} AS {col}"
+                for col, default in opt_cols
+            ]
+            row = conn.execute(
+                f"SELECT {', '.join(select_parts)} FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                return None
+
+            parent_ids: list[str] = []
+            parent_rows: list[dict[str, str]] = []
+            unsatisfied_parents: list[str] = []
+            if "task_links" in tables:
+                links = conn.execute(
+                    "SELECT tl.parent_id, COALESCE(t.status, 'unknown') AS pstatus "
+                    "FROM task_links tl LEFT JOIN tasks t ON t.id = tl.parent_id "
+                    "WHERE tl.child_id = ? ORDER BY tl.parent_id",
+                    (task_id,),
+                ).fetchall()
+                for pid, pstatus in links:
+                    pid_s = str(pid)
+                    pstatus_s = str(pstatus or "unknown")
+                    parent_ids.append(pid_s)
+                    parent_rows.append({"id": pid_s, "status": pstatus_s})
+                    if pstatus_s not in ("done", "archived"):
+                        unsatisfied_parents.append(pid_s)
+
+            max_event_id = 0
+            events: list[dict[str, Any]] = []
+            if "task_events" in tables:
+                ev_max = conn.execute(
+                    "SELECT COALESCE(MAX(id), 0) FROM task_events WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()
+                max_event_id = int(ev_max[0] or 0) if ev_max else 0
+                ev_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(task_events)").fetchall()}
+                run_col = "run_id" if "run_id" in ev_cols else "NULL AS run_id"
+                raw_events = conn.execute(
+                    f"SELECT id, {run_col}, kind, payload FROM task_events "
+                    "WHERE task_id = ? ORDER BY id DESC LIMIT 30",
+                    (task_id,),
+                ).fetchall()
+                for ev in reversed(raw_events):
+                    payload_val: Any = ev["payload"]
+                    if isinstance(payload_val, str) and payload_val.strip().startswith("{"):
+                        try:
+                            payload_val = json.loads(payload_val)
+                        except json.JSONDecodeError:
+                            pass
+                    events.append({
+                        "id": ev["id"],
+                        "run_id": ev["run_id"],
+                        "kind": ev["kind"],
+                        "payload": payload_val,
+                    })
+
+            comment_count = 0
+            max_comment_id = 0
+            if "task_comments" in tables:
+                c_row = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM task_comments WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()
+                if c_row:
+                    comment_count = int(c_row[0] or 0)
+                    max_comment_id = int(c_row[1] or 0)
+
+            attachment_count = 0
+            max_attachment_id = 0
+            if "task_attachments" in tables:
+                a_row = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM task_attachments WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()
+                if a_row:
+                    attachment_count = int(a_row[0] or 0)
+                    max_attachment_id = int(a_row[1] or 0)
+
+            claim_lock = row["claim_lock"]
+            worker_pid = row["worker_pid"]
+            current_run_id = row["current_run_id"]
+            claimed = bool(claim_lock or worker_pid or current_run_id)
+
+            fingerprint = {
+                "id": str(row["id"]),
+                "title": str(row["title"] or ""),
+                "body": str(row["body"] or ""),
+                "status": str(row["status"] or ""),
+                "priority": int(row["priority"] or 0),
+                "assignee": str(row["assignee"] or ""),
+                "block_kind": row["block_kind"],
+                "claim_lock": claim_lock,
+                "worker_pid": worker_pid,
+                "current_run_id": current_run_id,
+                "model_override": row["model_override"],
+                "provider_override": row["provider_override"],
+                "scheduled_until": row["scheduled_until"],
+                "parents": parent_rows,
+                "max_event_id": max_event_id,
+                "comment_count": comment_count,
+                "max_comment_id": max_comment_id,
+                "attachment_count": attachment_count,
+                "max_attachment_id": max_attachment_id,
+            }
+            revision = _snapshot_revision(fingerprint)
+            snap: dict[str, Any] = {
+                "task_id": task_id,
+                "id": task_id,
+                "board": board,
+                "title": str(row["title"] or ""),
+                "body": str(row["body"] or ""),
+                "status": str(row["status"] or ""),
+                "priority": int(row["priority"] or 0),
+                "assignee": str(row["assignee"] or ""),
+                "block_kind": row["block_kind"],
+                "claim_lock": claim_lock,
+                "worker_pid": worker_pid,
+                "current_run_id": current_run_id,
+                "claimed": claimed,
+                "model_override": row["model_override"],
+                "provider_override": row["provider_override"],
+                "scheduled_until": row["scheduled_until"],
+                "parents": list(parent_ids),
+                "unsatisfied_parents": list(unsatisfied_parents),
+                "revision": revision,
+            }
+            return {
+                **snap,
+                "snapshot": snap,
+                "task": snap,
+                "parents": parent_rows,
+                "unsatisfied_parents": list(unsatisfied_parents),
+                "events": events,
+            }
+        except (OSError, sqlite3.Error):
             return None
-        return data if isinstance(data, Mapping) else None
+        finally:
+            conn.close()
+
+    def _verify_pin(
+        self,
+        board: str,
+        action: str,
+        task_id: str,
+        pin: PreconditionPin,
+    ) -> tuple[Mapping[str, Any] | None, TypedReceipt | None]:
+        """Re-read SQLite right before submitting to catch stale UI snapshots."""
+        before_doc = self.show_snapshot(board, task_id)
+        if before_doc is None:
+            return None, TypedReceipt(
+                ok=False,
+                outcome="not_found",
+                action=action,
+                board=board,
+                task_id=task_id,
+                conflict_code="task_not_found",
+                message=f"Ticket {task_id} was not found on board {board!r}.",
+                db_committed=False,
+                comment_written=False,
+            )
+        before_snap = before_doc.get("snapshot")
+        if not isinstance(before_snap, Mapping):
+            before_snap = before_doc
+        current_pin = PreconditionPin.from_snapshot(before_snap)
+
+        if pin.expected_status is not None and current_pin.expected_status != pin.expected_status:
+            return before_snap, TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action=action,
+                board=board,
+                task_id=task_id,
+                conflict_code="status_mismatch",
+                message=(
+                    f"Ticket status changed ({pin.expected_status!r} -> {current_pin.expected_status!r}); "
+                    "refresh before retrying."
+                ),
+                before=before_snap,
+                db_committed=False,
+                comment_written=False,
+            )
+        if (
+            pin.expected_claim is not None
+            and current_pin.expected_claim is not None
+            and not _claim_matches(pin.expected_claim, current_pin.expected_claim)
+        ):
+            return before_snap, TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action=action,
+                board=board,
+                task_id=task_id,
+                conflict_code="claim_mismatch",
+                message=(
+                    f"Ticket claim changed ({pin.expected_claim!r} -> {current_pin.expected_claim!r}); "
+                    "refresh before retrying."
+                ),
+                before=before_snap,
+                db_committed=False,
+                comment_written=False,
+            )
+        if pin.expected_parents and tuple(sorted(current_pin.expected_parents)) != tuple(sorted(pin.expected_parents)):
+            return before_snap, TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action=action,
+                board=board,
+                task_id=task_id,
+                conflict_code="parents_mismatch",
+                message="Ticket parent links changed; refresh before retrying.",
+                before=before_snap,
+                db_committed=False,
+                comment_written=False,
+            )
+        if pin.expected_revision is not None and current_pin.expected_revision != pin.expected_revision:
+            return before_snap, TypedReceipt(
+                ok=False,
+                outcome="conflict",
+                action=action,
+                board=board,
+                task_id=task_id,
+                conflict_code="revision_mismatch",
+                message="Ticket changed since it was loaded; refresh before retrying.",
+                before=before_snap,
+                db_committed=False,
+                comment_written=False,
+            )
+        return before_snap, None
+
+    def _owns_attachment(self, board: str, task_id: str, args: Sequence[str]) -> bool:
+        values = tuple(args)
+        if len(values) != 2 or values[0] != "--" or not re.fullmatch(r"[1-9][0-9]{0,17}", values[1]):
+            return False
+        db_path = self._board_db(board)
+        if db_path is None or db_path.is_symlink() or db_path.parent.is_symlink() or not db_path.is_file():
+            return False
+        try:
+            db = connect_readonly(db_path, timeout=0.25)
+            try:
+                return db.execute(
+                    "SELECT 1 FROM task_attachments WHERE id = ? AND task_id = ?",
+                    (int(values[1]), task_id),
+                ).fetchone() is not None
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error):
+            return False
 
     def execute_guarded(
         self,
@@ -348,22 +614,54 @@ class GuardedHermesClient:
                 db_committed=False,
                 comment_written=False,
             )
-        if pin.is_empty():
+        if not (SLUG.fullmatch(board) and TASK_ID.fullmatch(task_id) and pin.expected_revision and pin.expected_status):
             return TypedReceipt(
                 ok=False,
                 outcome="invalid_argument",
                 action=action,
                 board=board,
                 task_id=task_id,
-                message="Guarded mutation requires at least one precondition pin.",
+                message="Mutation requires a full board, ticket ID, and pinned ticket snapshot.",
                 db_committed=False,
                 comment_written=False,
             )
+        forbidden = _has_forbidden_flag(args)
+        if forbidden is not None:
+            return TypedReceipt(
+                ok=False,
+                outcome="invalid_argument",
+                action=action,
+                board=board,
+                task_id=task_id,
+                message=f"Flag {forbidden!r} is disallowed from OMH Kanban actions.",
+                db_committed=False,
+                comment_written=False,
+            )
+
+        before_snap, conflict = self._verify_pin(board, action, task_id, pin)
+        if conflict is not None:
+            return conflict
+        if action == "attach-rm" and not self._owns_attachment(board, task_id, args):
+            return TypedReceipt(
+                ok=False, outcome="invalid_argument", action=action, board=board, task_id=task_id,
+                message="The attachment ID does not belong to this ticket on the pinned board.",
+                db_committed=False, comment_written=False,
+            )
+
         try:
-            argv = list(args)
-            end_of_options = argv.index("--") if "--" in argv else len(argv)
-            argv[end_of_options:end_of_options] = pin.to_cli_flags()
-            proc = self._run_raw("--board", board, action, *argv)
+            proc = self._run_raw("--board", board, action, *args)
+        except PermissionError as exc:
+            return TypedReceipt(
+                ok=False,
+                outcome="unsupported",
+                action=action,
+                board=board,
+                task_id=task_id,
+                message=str(exc),
+                before=before_snap,
+                db_committed=False,
+                comment_written=False,
+            )
         except FileNotFoundError as exc:
             return TypedReceipt(
                 ok=False,
@@ -372,6 +670,7 @@ class GuardedHermesClient:
                 board=board,
                 task_id=task_id,
                 message=str(exc),
+                before=before_snap,
                 db_committed=False,
                 comment_written=False,
             )
@@ -383,6 +682,7 @@ class GuardedHermesClient:
                 board=board,
                 task_id=task_id,
                 message="Hermes timed out; refresh state before retrying — the write may have landed.",
+                before=before_snap,
                 db_committed=None,
                 comment_written=None,
             )
@@ -394,71 +694,27 @@ class GuardedHermesClient:
                 board=board,
                 task_id=task_id,
                 message=f"Could not invoke Hermes ({exc}); refresh state before retrying.",
+                before=before_snap,
                 db_committed=None,
                 comment_written=None,
             )
 
-        raw_out = proc.stdout.strip()
-        if not raw_out:
-            err_lines = (proc.stderr or "").strip().splitlines()
-            return TypedReceipt(
-                ok=False,
-                outcome="unknown",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=err_lines[-1][:240] if err_lines else "Hermes returned no receipt; refresh before retrying.",
-                db_committed=None,
-                comment_written=None,
-            )
-        try:
-            parsed = json.loads(raw_out)
-        except json.JSONDecodeError:
-            return TypedReceipt(
-                ok=False,
-                outcome="unknown",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Hermes returned a non-JSON receipt; refresh before retrying.",
-                db_committed=None,
-                comment_written=None,
-            )
-        if isinstance(parsed, list):
-            match = next(
-                (item for item in parsed if isinstance(item, Mapping) and item.get("task_id") == task_id),
-                None,
-            )
-            if match is None:
-                return TypedReceipt(
-                    ok=False,
-                    outcome="unknown",
-                    action=action,
-                    board=board,
-                    task_id=task_id,
-                    message="Hermes returned no receipt for the pinned ticket; refresh before retrying.",
-                    db_committed=None,
-                    comment_written=None,
-                )
-            parsed = match
-        if not isinstance(parsed, Mapping):
-            return TypedReceipt(
-                ok=False,
-                outcome="unknown",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Hermes returned a malformed receipt; refresh before retrying.",
-                db_committed=None,
-                comment_written=None,
-            )
-        if (parsed.get("action"), parsed.get("board"), parsed.get("task_id")) != (action, board, task_id):
-            return TypedReceipt(
-                ok=False,
-                outcome="unknown",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Hermes receipt did not match the pinned action and ticket; refresh before retrying.",
-            )
-        return TypedReceipt.from_payload(parsed, action=action, board=board, task_id=task_id)
+        after_doc = self.show_snapshot(board, task_id)
+        after_snap = (
+            after_doc.get("snapshot")
+            if isinstance(after_doc, Mapping) and isinstance(after_doc.get("snapshot"), Mapping)
+            else after_doc
+        )
+
+        ok = proc.returncode == 0 and after_snap is not None
+        if ok:
+            message = clean_cli_message(proc.stdout, proc.stderr, fallback=f"Hermes accepted {action} for {task_id}.")
+        else:
+            detail = ("Hermes accepted the command, but OMH could not read back the ticket."
+                      if proc.returncode == 0 else clean_cli_message(
+                          proc.stdout, proc.stderr, fallback=f"Hermes exited with status {proc.returncode}."))
+            message = f"{detail} Refresh to check the result before retrying."
+        return TypedReceipt(
+            ok=ok, outcome="applied" if ok else "unknown", action=action, board=board, task_id=task_id,
+            message=message, before=before_snap, after=after_snap,
+        )

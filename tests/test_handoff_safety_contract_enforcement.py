@@ -361,19 +361,14 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "fixed action verbs, explicit input, no shell, bounded timeout, worker contexts refused."
     ),
     "src/tui/kanban_guards.py": (
-        "The operator TUI invokes the local Hermes Kanban CLI (`capabilities --json`, `show --json`, "
-        "and precondition-guarded write verbs) on a pinned board/ticket with no shell, DEVNULL stdin, "
+        "The operator TUI invokes the local stock Hermes Kanban CLI on a pinned board/ticket "
+        "after read-only SQLite snapshot verification, with no shell, DEVNULL stdin, "
         "bounded timeout, and worker contexts refused; never reached from a prepared-handoff path."
     ),
     "src/tui/kanban_ticket.py": (
         "Imports `subprocess` only to catch `SubprocessError` / `TimeoutExpired` from `GuardedHermesClient` "
         "when reading diagnostics or running guarded ticket shaping/triage writes in the operator TUI; "
         "never spawns processes directly or from a prepared-handoff path."
-    ),
-    "src/tui/kanban_operations.py": (
-        "The operator TUI invokes local Hermes Kanban CLI board/bulk/worker/stats verbs on an explicitly "
-        "pinned board with no shell, DEVNULL stdin, bounded timeout, and worker contexts refused; "
-        "never reached from a prepared-handoff path."
     ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "

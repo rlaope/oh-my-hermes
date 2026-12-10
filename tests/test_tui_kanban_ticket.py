@@ -1,7 +1,6 @@
 """Tests for Lane D: bounded read-only ticket drilldown, triage capture without dispatch, guarded shaping, and cancellations."""
 from __future__ import annotations
 
-from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -16,11 +15,11 @@ from unittest.mock import patch
 
 from omh.tui.kanban_actions import KanbanClient, Ticket, TicketRef
 from omh.tui.kanban_guards import (
-    CONTRACT_VERSION,
     CapabilityProbe,
     GuardedHermesClient,
     PreconditionPin,
-    parse_capabilities_payload,
+    build_stock_capability_probe,
+    parse_json_stdout,
 )
 from omh.tui.kanban_query import BoardInfo
 from omh.tui.kanban_ticket import (
@@ -46,16 +45,7 @@ from omh.tui.kanban_view import KanbanView
 from omh.tui.keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, TAB, Key
 from fixtures.kanban_full.build_fixture import SCHEMA_SQL
 from test_tui_kanban_actions import key, make_app, type_text
-
-_CANDIDATE_SOURCE = os.environ.get("OMH_TEST_HERMES_CANDIDATE")
-CANDIDATE_REPO = Path(_CANDIDATE_SOURCE) if _CANDIDATE_SOURCE else Path("/nonexistent/omh-hermes-candidate")
-CANDIDATE_PYTHON = CANDIDATE_REPO / ".venv" / "bin" / "python"
-
-
-def _candidate_env(kanban_home: str) -> dict[str, str]:
-    from _kanban_candidate import candidate_env
-
-    return candidate_env(CANDIDATE_REPO, Path(kanban_home))
+from _kanban_stock import isolated_stock_command, isolated_stock_env
 
 
 class TicketEvidenceAndShapingTests(unittest.TestCase):
@@ -190,30 +180,13 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         guarded = GuardedHermesClient(env, kanban_home=str(self.root), hermes_cmd=["hermes-fake"])
         reader = TicketEvidenceReader(env, root=self.root, guarded_client=guarded)
         ref = TicketRef("demo", "t_2222bbbb")
-        diagnostic = {"kind": "stuck_in_blocked", "severity": "warning", "title": "Blocked", "detail": "Needs input"}
-        own = {"task_id": ref.id, "diagnostics": [diagnostic, {**diagnostic, "kind": "another"}]}
-        other = {"task_id": "t_3333cccc", "diagnostics": [diagnostic]}
-        home = {"task_id": None, "dispatch_profiles": "any", "diagnostics": []}
-        for rows, code, expected_total, unavailable in (
-            ([other, own, home], 0, 2, False),
-            ([{**own, "diagnostics": []}, home], 0, 0, False),
-            ([other, home], 0, 0, True),
-            ([own, own], 0, 0, True),
-            ([], 2, 0, True),
-        ):
-            with self.subTest(rows=rows, code=code), patch.object(
-                guarded, "_run_raw", return_value=subprocess.CompletedProcess([], code, json.dumps(rows), "")
-            ) as run:
-                result = reader._read_diagnostics(ref, limit=1)
-                run.assert_called_once_with("--board", "demo", "diagnostics", "--task", ref.id, "--read-only", "--json")
-                self.assertEqual(result.total, expected_total)
-                self.assertEqual(bool(result.unavailable_reason), unavailable)
-                self.assertEqual(result.has_more, expected_total > 1)
-                if expected_total:
-                    self.assertEqual(len(result.items), 1)
-                    self.assertEqual(result.items[0].code, "stuck_in_blocked")
-                    self.assertEqual(result.items[0].message, "Blocked")
-                    self.assertEqual(result.items[0].detail, "Needs input")
+        with patch.object(guarded, "_run_raw") as run:
+            result = reader._read_diagnostics(ref, limit=1)
+        run.assert_not_called()
+        self.assertEqual(result.total, 0)
+        self.assertEqual(result.items, ())
+        self.assertIn("not invoked during read-only browsing", result.unavailable_reason)
+        self.assertIn(f"hermes kanban --board demo diagnostics --task {ref.id}", result.unavailable_reason)
 
     def test_queue_preview_separated_from_triage_capture_and_cancel_writes_nothing(self) -> None:
         env = {"HERMES_KANBAN_HOME": str(self.root)}
@@ -241,8 +214,11 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         self.assertFalse(triage_prev.would_dispatch)
         self.assertEqual(triage_prev.effective_assignee, "")
         self.assertEqual(queue_prev.would_status, "ready")
-        self.assertEqual(queue_prev.effective_assignee, "worker1")
-        self.assertTrue(queue_prev.would_dispatch)
+        self.assertEqual(queue_prev.effective_assignee, "")
+        self.assertEqual(queue_prev.owner_source, "hermes_default")
+        self.assertFalse(queue_prev.would_dispatch)
+        self.assertIsNone(queue_prev.dispatch_enabled)
+        self.assertIn("Hermes default", queue_prev.summary)
 
         # Triage capture form: Ctrl+P toggles queue preview from any field and hints mention it; Esc cancels without CLI.
         app, _ = make_app()
@@ -292,53 +268,39 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         guarded = GuardedHermesClient(env, kanban_home=str(self.root), hermes_cmd=["hermes-old"])
         mutator = TicketMutator(guarded, environ=env, root=self.root)
 
+        ev = TicketEvidenceReader(env, root=self.root).read_evidence(
+            TicketRef("demo", "t_2222bbbb"), for_write=True, include_diagnostics=False
+        )
         with patch(
             "omh.tui.kanban_guards.subprocess.run",
-            return_value=subprocess.CompletedProcess(["hermes-old"], 2, stdout="", stderr="invalid choice: capabilities"),
+            side_effect=FileNotFoundError("hermes-old not found"),
         ):
-            probe = mutator.probe_capabilities()
-            cap_refused = mutator.capture_triage("demo", "Blocked on stable host")
+            cap_refused = mutator.capture_triage("demo", "Blocked on missing host")
             receipt = mutator.edit_ticket(
-                "demo", "t_2222bbbb", title="Updated", pin=PreconditionPin(expected_status="ready")
+                "demo", "t_2222bbbb", title="Updated", pin=ev.pin
             )
-        self.assertFalse(probe.supported)
         self.assertFalse(cap_refused.ok)
         self.assertEqual(cap_refused.outcome, "unsupported")
         self.assertEqual(receipt.outcome, "unsupported")
         self.assertFalse(receipt.db_committed)
 
+        unsupported_probe = CapabilityProbe(supported=False, reason="Hermes CLI unavailable")
         ticket = Ticket(TicketRef("demo", "t_2222bbbb"), "Main ticket", "ready")
-        opts = {opt.action: opt for opt in ticket_action_options(ticket, probe=probe)}
+        opts = {opt.action: opt for opt in ticket_action_options(ticket, probe=unsupported_probe)}
         self.assertTrue(opts[DRILLDOWN_ACTION].enabled)
         self.assertFalse(opts[EDIT_ACTION].enabled)
         self.assertFalse(opts[LINK_ACTION].enabled)
         self.assertFalse(opts[ATTACH_ACTION].enabled)
 
         # Supported host with explicit unsupported operations (reasoning effort, restore archived).
-        supported_probe = parse_capabilities_payload(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "contract": CONTRACT_VERSION,
-                    "operations": {
-                        "edit": {"guarded": True},
-                        "link": {"guarded": True},
-                        "attach": {"guarded": True},
-                    },
-                    "unsupported": {
-                        "set-reasoning-effort": "No CLI command exists for per-task reasoning_effort on this host.",
-                        "restore-archived": "No CLI command exists to restore an archived task on this host.",
-                    },
-                }
-            )
-        )
+        supported_probe = build_stock_capability_probe()
         arch_ticket = Ticket(TicketRef("demo", "t_2222bbbb"), "Main ticket", "archived")
         arch_opts = {opt.action: opt for opt in ticket_action_options(arch_ticket, probe=supported_probe)}
         self.assertTrue(arch_opts[EDIT_ACTION].enabled)
         self.assertFalse(arch_opts[REASONING_UNSUPPORTED].enabled)
-        self.assertIn("reasoning_effort", arch_opts[REASONING_UNSUPPORTED].disabled_reason)
+        self.assertIn("reasoning effort", arch_opts[REASONING_UNSUPPORTED].disabled_reason)
         self.assertFalse(arch_opts[RESTORE_UNSUPPORTED].enabled)
-        self.assertIn("restore an archived", arch_opts[RESTORE_UNSUPPORTED].disabled_reason)
+        self.assertIn("archived ticket", arch_opts[RESTORE_UNSUPPORTED].disabled_reason)
 
         # Edit, links, attachments subpages cancel on Esc without calling mutator.
         ev = TicketEvidenceReader(env, root=self.root).read_evidence(
@@ -363,6 +325,20 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
             att_sub.handle_key(Key(ESCAPE), 20)
             self.assertIsNone(att_sub.confirming)
         exec_mock.assert_not_called()
+
+        # Attachment removal refuses if attachment does not belong to pinned ticket or is missing.
+        with patch.object(guarded, "_run_raw") as run_mock:
+            missing_att = mutator.remove_attachment(
+                "demo", "t_2222bbbb", 999999, pin=PreconditionPin(expected_status="ready", expected_revision=1)
+            )
+            wrong_owner = mutator.remove_attachment(
+                "demo", "t_3333cccc", 1, pin=PreconditionPin(expected_status="todo", expected_revision=1)
+            )
+        run_mock.assert_not_called()
+        self.assertFalse(missing_att.ok)
+        self.assertEqual(missing_att.conflict_code, "attachment_not_found")
+        self.assertFalse(wrong_owner.ok)
+        self.assertEqual(wrong_owner.conflict_code, "attachment_ownership_mismatch")
 
     def test_callable_integration_api_plugs_into_kanban_view(self) -> None:
         # Real diagnostics have their own native integration test. Keep this
@@ -419,15 +395,17 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         self.assertEqual(view.page, "actions")
 
 
-class CandidateTicketIntegrationTests(unittest.TestCase):
+class StockTicketIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
-        if not CANDIDATE_PYTHON.is_file():
-            self.skipTest("Hermes candidate venv not present")
+        cmd_info = isolated_stock_command()
+        if cmd_info is None:
+            self.skipTest("Isolated stock Hermes checkout not present")
+        self.stock_cmd, self.stock_overrides = cmd_info
 
     def _cli(self, kanban_home: str, *args: str) -> str:
         proc = subprocess.run(
-            [str(CANDIDATE_PYTHON), "-m", "hermes_cli.main", "kanban", *args],
-            env=_candidate_env(kanban_home),
+            [*self.stock_cmd, "kanban", *args],
+            env=isolated_stock_env(kanban_home, self.stock_overrides),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -437,46 +415,40 @@ class CandidateTicketIntegrationTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         return proc.stdout
 
-    def test_native_readonly_diagnostics_do_not_create_or_migrate_a_board(self) -> None:
+    def test_diagnostics_hint_does_not_create_or_migrate_a_board(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self._cli(tmp, "boards", "create", "demo", "--switch")
-            tid = json.loads(self._cli(tmp, "--board", "demo", "create", "Check date", "--json"))["id"]
+            tid = parse_json_stdout(self._cli(tmp, "--board", "demo", "create", "Check date", "--json"))["id"]
             self._cli(tmp, "--board", "demo", "block", tid, "Need a date", "--kind", "needs_input")
             root = Path(tmp)
             board = root / "kanban" / "boards" / "demo"
             db = board / "kanban.db"
-            with closing(sqlite3.connect(db)) as conn, conn:
-                conn.execute("UPDATE task_events SET created_at = 123 WHERE task_id = ?", (tid,))
             current = root / "kanban" / "current"
             before = db.read_bytes(), db.stat().st_mtime_ns, current.read_bytes()
-            env = _candidate_env(tmp)
-            guarded = GuardedHermesClient(
-                env, kanban_home=tmp, hermes_cmd=[str(CANDIDATE_PYTHON), "-m", "hermes_cli.main"]
-            )
+            env = isolated_stock_env(tmp, self.stock_overrides)
+            guarded = GuardedHermesClient(env, kanban_home=tmp, hermes_cmd=list(self.stock_cmd))
             reader = TicketEvidenceReader(env, root=root, guarded_client=guarded)
             ev = reader.read_evidence(TicketRef("demo", tid))
-            self.assertFalse(ev.diagnostics.unavailable_reason, ev.diagnostics.unavailable_reason)
-            diag = next(item for item in ev.diagnostics.items if item.code == "stuck_in_blocked")
-            self.assertIn("has been blocked", diag.message)
+            self.assertIn("not invoked during read-only browsing", ev.diagnostics.unavailable_reason)
+            self.assertIn(f"hermes kanban --board demo diagnostics --task {tid}", ev.diagnostics.unavailable_reason)
             self.assertEqual((db.read_bytes(), db.stat().st_mtime_ns, current.read_bytes()), before)
 
             missing = root / "kanban.db"
             self.assertFalse(missing.exists())
-            failed = guarded._run_raw("--board", "default", "diagnostics", "--task", tid, "--read-only", "--json")
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertIn("could not read diagnostics", failed.stderr)
+            ev_missing = reader._read_diagnostics(TicketRef("default", tid))
+            self.assertIn("not invoked during read-only browsing", ev_missing.unavailable_reason)
             self.assertFalse(missing.exists())
 
-    def test_workspace_reply_unblocks_through_candidate_cli(self) -> None:
+    def test_workspace_reply_unblocks_through_stock_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self._cli(tmp, "boards", "create", "demo", "--switch")
-            tid = json.loads(self._cli(tmp, "--board", "demo", "create", "Confirm date", "--json"))["id"]
+            tid = parse_json_stdout(self._cli(tmp, "--board", "demo", "create", "Confirm date", "--json"))["id"]
             self._cli(tmp, "--board", "demo", "block", tid, "Need a date", "--kind", "needs_input")
             wrapper = Path(tmp) / "hermes"
-            python = shlex.quote(str(CANDIDATE_PYTHON))
-            wrapper.write_text(f'#!/bin/sh\nexec {python} -m hermes_cli.main "$@"\n', encoding="utf-8")
+            cmd_line = shlex.join(self.stock_cmd)
+            wrapper.write_text(f'#!/bin/sh\nexec {cmd_line} "$@"\n', encoding="utf-8")
             wrapper.chmod(0o700)
-            env = _candidate_env(tmp)
+            env = isolated_stock_env(tmp, self.stock_overrides)
             env["PATH"] = os.pathsep.join((tmp, os.defpath))
             app, _ = make_app(environ=env)
             wake = Event()
@@ -503,11 +475,11 @@ class CandidateTicketIntegrationTests(unittest.TestCase):
             self.assertFalse(view.problem, view.problem)
             self.assertEqual(view.message, "Reply posted & unblocked · now ready")
             self.assertEqual(app.composer.text, "Original chat draft")
-            after = json.loads(self._cli(tmp, "--board", "demo", "show", tid, "--json"))
+            after = parse_json_stdout(self._cli(tmp, "--board", "demo", "show", tid, "--json"))
             self.assertEqual(after["task"]["status"], "ready")
             self.assertIn("December 12", [c["body"].removeprefix("UNBLOCK: ") for c in after["comments"]])
 
-    def test_triage_capture_edit_link_attach_against_candidate_cli(self) -> None:
+    def test_triage_capture_edit_link_attach_against_stock_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self._cli(tmp, "boards", "create", "demo", "--switch")
             board_json = Path(tmp) / "kanban" / "boards" / "demo" / "board.json"
@@ -516,22 +488,20 @@ class CandidateTicketIntegrationTests(unittest.TestCase):
             data["dispatch_enabled"] = True
             board_json.write_text(json.dumps(data), encoding="utf-8")
 
-            env = _candidate_env(tmp)
-            guarded = GuardedHermesClient(
-                env, kanban_home=tmp, hermes_cmd=[str(CANDIDATE_PYTHON), "-m", "hermes_cli.main"]
-            )
+            env = isolated_stock_env(tmp, self.stock_overrides)
+            guarded = GuardedHermesClient(env, kanban_home=tmp, hermes_cmd=list(self.stock_cmd))
             integration = create_ticket_integration(env, root=Path(tmp), guarded_client=guarded)
 
             # Triage capture lands in triage with no assignee even though board has default_assignee=worker1.
-            cap = integration.mutator.capture_triage("demo", "Candidate triage task", body="Initial body", priority=2)
+            cap = integration.mutator.capture_triage("demo", "Stock triage task", body="Initial body", priority=2)
             self.assertTrue(cap.ok, cap.message)
             self.assertEqual(cap.status, "triage")
             self.assertEqual(cap.assignee, "")
             tid = cap.task_id
             assert tid is not None
 
-            # Create a parent task, then inspect evidence & edit priority/title, link, and attach.
-            parent_id = json.loads(
+            # Create a parent task, then inspect evidence & edit priority/title, link, attach, and verify attach-rm ownership.
+            parent_id = parse_json_stdout(
                 self._cli(tmp, "--board", "demo", "create", "Parent task", "--json")
             )["id"]
             ev = integration.reader.read_evidence(TicketRef("demo", tid), for_write=True)
@@ -556,6 +526,17 @@ class CandidateTicketIntegrationTests(unittest.TestCase):
             self.assertEqual([p.task_id for p in ev4.parents.items], [parent_id])
             self.assertEqual(len(ev4.attachments.items), 1)
             self.assertEqual(ev4.attachments.items[0].filename, "evidence.txt")
+            att_id = ev4.attachments.items[0].id
+
+            # Refuses removing tid's attachment when pinned to parent_id.
+            parent_ev = integration.reader.read_evidence(TicketRef("demo", parent_id), for_write=True)
+            wrong_rm = integration.mutator.remove_attachment("demo", parent_id, att_id, pin=parent_ev.pin)
+            self.assertFalse(wrong_rm.ok)
+            self.assertEqual(wrong_rm.conflict_code, "attachment_ownership_mismatch")
+
+            # Removing tid's own attachment succeeds.
+            ok_rm = integration.mutator.remove_attachment("demo", tid, att_id, pin=ev4.pin)
+            self.assertTrue(ok_rm.ok, ok_rm.message)
 
             # Stale pin is rejected without mutating.
             stale_rec = integration.mutator.set_priority("demo", tid, 99, pin=ev.pin)

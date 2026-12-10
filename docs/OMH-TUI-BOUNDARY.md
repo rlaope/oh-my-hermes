@@ -597,45 +597,35 @@ The inline views (`src/tui/kanban_actions.py`, `src/tui/kanban_query.py`,
 `src/tui/kanban_view.py`, and `src/tui/kanban_ticket.py`) read the selected
 board's `kanban.db` (and symlink-checked local attachments/logs) in SQLite
 `mode=ro` off the UI thread with bounded slices and never write SQLite directly.
-Ticket diagnostics use `hermes kanban diagnostics --read-only --json`. That
-mode does not create or migrate a board. If the host does not support it, the
-Diagnostics tab reports that it is unavailable rather than falling back to
-an initializing command.
+Ticket drilldown shows a command for live diagnostics rather than running it
+from browsing: stock Hermes diagnostics can initialize or migrate a board.
 
 `Ctrl+Q` in the capture form opens a read-only **Queue for Hermes** preview.
-Only `y` confirms it. Hermes checks the expected initial status in the create
-transaction and compares the policy digest at admission time. The database
-transaction does not lock external policy files. On hosts without queue
-admission, the TUI offers no write fallback. A successful receipt reports
-creation, not worker launch.
+Only `y` confirms it. OMH rechecks the draft and the board state it could read
+before calling stock `hermes kanban create`. The preview estimates initial
+status; Hermes resolves its configured default owner at creation. OMH reports
+the returned status and owner, not whether a worker launched.
 
-Only Hermes' own `hermes kanban --board <slug> ...` CLI makes operator writes,
-invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same root as
-the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker
+Only Hermes' own stock `hermes kanban --board <slug> ...` CLI makes operator
+writes, invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same
+root as the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker
 environments refused:
 
-- **Guarded writes (`src/tui/kanban_guards.py`, `src/tui/kanban_lifecycle.py`,
-  `src/tui/kanban_ticket.py`, `src/tui/kanban_operations.py`)**:
-  `GuardedHermesClient` probes `hermes kanban capabilities --json`
-  (`hermes-kanban-operator-preconditions-v1`) and snapshots `show --json` to
-  build a `PreconditionPin` (`--expected-status`, `--expected-revision`,
-  `--expected-claim`, `--expected-parents`). Hermes checks those preconditions
-  atomically inside `write_txn` (`BEGIN IMMEDIATE`) and returns typed JSON
-  receipts (`applied`, `conflict`, `not_found`, `unsupported`,
-  `invalid_argument`, `partial`, or `unknown` on timeout). Conflicts and
-  unknown outcomes never silently retarget, retry, or fall back to `--force`,
-  `--delete`, or `--switch`.
-- **Host compatibility and unsupported operations**: On stable Hermes hosts
-  without `capabilities --json`, guarded lifecycle/shaping/ops writes report
-  explicit disabled reasons while read-only inspection remains available.
-  `set-reasoning-effort` and `restore-archived` are unsupported. Board create,
-  rename, default-workdir changes, archive, import, and export have no atomic
-  board guard and are offered only as copyable, non-executing Hermes commands.
-  An archive command run separately in Hermes can clear the global selection
-  if it archives the current board. Global board switch, board delete, dispatch
-  ticks, notifications, async specify/decompose/swarm, maintenance, and archive
-  purge are also non-executing handoffs. Bulk archive defaults to Cancel and
-  requires typing the pinned board and target count.
+- **Snapshot-checked writes (`src/tui/kanban_guards.py`,
+  `src/tui/kanban_lifecycle.py`, `src/tui/kanban_ticket.py`,
+  `src/tui/kanban_operations.py`)**: `GuardedHermesClient` snapshots the ticket
+  from read-only SQLite (`PreconditionPin`) and re-verifies status, revision,
+  claim, and parent links immediately before invoking stock `hermes kanban`
+  subcommands. This is an OMH pre-submit check, not a SQLite lock held across
+  the CLI call. A timeout or incomplete result calls for refresh, never an
+  automatic retry. OMH never falls back to `--force`, `--delete`, `--rm`, or
+  `--switch`.
+- **Actions OMH does not run**: Stock Hermes cannot safely bind certain
+  lifecycle writes to the run the operator saw. OMH does not run block,
+  schedule, archive, reclaim, worker reassign, or active-review request
+  changes inline. The operations menu provides copy-only commands for worker
+  recovery and archive, as well as board administration. Per-task reasoning
+  effort and archive restore are unavailable.
 
 ## Sessions it refuses, and what it writes
 

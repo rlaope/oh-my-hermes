@@ -1,9 +1,8 @@
-"""Lane E tests: lifecycle/review policy matrix, form specs, and guarded CLI isolation."""
+"""Lane E tests: lifecycle/review policy matrix, form specs, and stock guarded CLI isolation."""
 from __future__ import annotations
 
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -12,6 +11,7 @@ import threading
 import unittest
 from unittest import mock
 
+from _kanban_stock import isolated_stock_command, isolated_stock_env
 from test_tui_kanban_actions import FixtureBoard
 from omh.tui.kanban_actions import (
     ASSIGN,
@@ -28,8 +28,8 @@ from omh.tui.kanban_actions import (
 from omh.tui.kanban_guards import (
     CapabilityProbe,
     GuardedHermesClient,
-    OperationCapability,
     TypedReceipt,
+    build_stock_capability_probe,
 )
 from omh.tui.kanban_lifecycle import (
     APPROVE_REVIEW,
@@ -54,10 +54,6 @@ from omh.tui.kanban_lifecycle import (
 )
 from omh.tui.kanban_view import KanbanView
 
-_CANDIDATE_SOURCE = os.environ.get("OMH_TEST_HERMES_CANDIDATE")
-CANDIDATE_REPO = Path(_CANDIDATE_SOURCE) if _CANDIDATE_SOURCE else Path("/nonexistent/omh-hermes-candidate")
-CANDIDATE_PYTHON = CANDIDATE_REPO / ".venv" / "bin" / "python"
-
 
 def make_ticket(
     *,
@@ -79,51 +75,13 @@ def make_ticket(
     )
 
 
-def _candidate_available() -> bool:
-    return CANDIDATE_PYTHON.exists() and (CANDIDATE_REPO / "hermes_cli" / "kanban_preconditions.py").exists()
-
-
-def _full_probe() -> CapabilityProbe:
-    ops = {
-        name: OperationCapability(
-            action=name,
-            guarded=True,
-            atomic_comment=name in {"block", "schedule", "unblock", "reopen-review"},
-            post_commit_worker_signal=name in {"reclaim", "reassign", "archive"},
-        )
-        for name in (
-            "assign",
-            "reassign",
-            "reclaim",
-            "set-model",
-            "block",
-            "schedule",
-            "unblock",
-            "promote",
-            "request-review",
-            "request-changes",
-            "reopen-review",
-            "complete",
-            "archive",
-            "comment",
-        )
-    }
-    return CapabilityProbe(
-        supported=True,
-        contract="hermes-kanban-operator-preconditions-v1",
-        schema_version=1,
-        revision_algorithm="v1:sha256-24",
-        operations=ops,
-        unsupported={
-            "set-reasoning-effort": "No CLI command exists for per-task reasoning_effort on this host.",
-            "restore-archived": "No CLI command exists to restore an archived task on this host.",
-        },
-    )
+def _stock_probe() -> CapabilityProbe:
+    return build_stock_capability_probe()
 
 
 class LifecyclePolicyMatrixTests(unittest.TestCase):
     def _opt_map(self, ticket, *, context=None, probe=None):
-        opts = lifecycle_action_options(ticket, probe=probe or _full_probe(), context=context)
+        opts = lifecycle_action_options(ticket, probe=probe if probe is not None else _stock_probe(), context=context)
         return {o.action.key: o for o in opts}
 
     def test_single_policy_distinguishes_parked_and_claimed_review(self):
@@ -132,6 +90,8 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
         self.assertTrue(opts[SEND_BACK.key].enabled)
         self.assertTrue(opts[APPROVE_REVIEW.key].enabled)
         self.assertTrue(opts[APPROVE_REVIEW.key].confirm)
+        self.assertFalse(opts[ARCHIVE.key].enabled)
+        self.assertIn("handoff-only", opts[ARCHIVE.key].disabled_reason.lower())
         self.assertNotIn(REQUEST_CHANGES.key, opts)
 
         # Unsatisfied parents block approval but allow send-back.
@@ -146,15 +106,16 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
         self.assertFalse(opts_unsat[APPROVE_REVIEW.key].enabled)
         self.assertIn("t_00000001", opts_unsat[APPROVE_REVIEW.key].disabled_reason)
 
-        # Claimed review disables send-back and approve; exposes reclaim.
+        # Claimed review disables send-back, approve, and inline reclaim (handoff-only).
         claimed_review = make_ticket(id="t_11111112", status="review", claimed=True)
         opts_claimed = self._opt_map(claimed_review)
         self.assertFalse(opts_claimed[SEND_BACK.key].enabled)
         self.assertIn("claim", opts_claimed[SEND_BACK.key].disabled_reason.lower())
         self.assertFalse(opts_claimed[APPROVE_REVIEW.key].enabled)
-        self.assertTrue(opts_claimed[RECLAIM.key].enabled)
+        self.assertFalse(opts_claimed[RECLAIM.key].enabled)
+        self.assertIn("handoff-only", opts_claimed[RECLAIM.key].disabled_reason.lower())
 
-    def test_active_review_run_exposes_request_changes_and_blocks_naive_assign(self):
+    def test_active_review_run_disables_claim_sensitive_inline_actions_and_naive_assign(self):
         running = make_ticket(id="t_22222222", status="running", claimed=True, assignee="bot-a")
         ctx = TicketLifecycleContext(
             status="running",
@@ -164,17 +125,22 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
             active_review_run=True,
             has_implementer_provenance=True,
         )
-        opts = self._opt_map(running, context=ctx)
-        self.assertTrue(opts[REQUEST_CHANGES.key].enabled)
-        self.assertFalse(opts[ASSIGN.key].enabled)
-        self.assertIn("Reclaim", opts[ASSIGN.key].disabled_reason)
-        self.assertTrue(opts[REASSIGN.key].enabled)
-        self.assertTrue(opts[RECLAIM.key].enabled)
-        self.assertFalse(opts[BLOCK.key].enabled)
-        self.assertFalse(opts[SCHEDULE.key].enabled)
-        self.assertFalse(opts[REQUEST_REVIEW.key].enabled)
-        # Next-run model override stays available on running (applies next dispatch).
-        self.assertTrue(opts[MODEL.key].enabled)
+        for probe in (_stock_probe(), None):
+            opts = self._opt_map(running, context=ctx, probe=probe)
+            self.assertFalse(opts[REQUEST_CHANGES.key].enabled)
+            self.assertIn("handoff-only", opts[REQUEST_CHANGES.key].disabled_reason.lower())
+            self.assertFalse(opts[ASSIGN.key].enabled)
+            self.assertIn("Reclaim", opts[ASSIGN.key].disabled_reason)
+            self.assertFalse(opts[REASSIGN.key].enabled)
+            self.assertIn("handoff-only", opts[REASSIGN.key].disabled_reason.lower())
+            self.assertFalse(opts[RECLAIM.key].enabled)
+            self.assertIn("handoff-only", opts[RECLAIM.key].disabled_reason.lower())
+            self.assertFalse(opts[BLOCK.key].enabled)
+            self.assertFalse(opts[SCHEDULE.key].enabled)
+            self.assertFalse(opts[ARCHIVE.key].enabled)
+            self.assertFalse(opts[REQUEST_REVIEW.key].enabled)
+            # Next-run model override stays available on running (applies next dispatch).
+            self.assertTrue(opts[MODEL.key].enabled)
 
     def test_todo_and_blocked_parent_gating_and_unblock_vs_wake(self):
         todo = make_ticket(id="t_33333333", status="todo", claimed=False)
@@ -188,7 +154,17 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
         )
         self.assertFalse(opts_unsat[PROMOTE.key].enabled)
         self.assertIn("t_99999999", opts_unsat[PROMOTE.key].disabled_reason)
-        self.assertTrue(opts_unsat[SCHEDULE.key].enabled)
+        self.assertFalse(opts_unsat[SCHEDULE.key].enabled)
+        self.assertIn("handoff-only", opts_unsat[SCHEDULE.key].disabled_reason.lower())
+
+        ready = make_ticket(id="t_33333334", status="ready", claimed=False)
+        opts_ready = self._opt_map(ready, probe=None)
+        self.assertFalse(opts_ready[BLOCK.key].enabled)
+        self.assertIn("handoff-only", opts_ready[BLOCK.key].disabled_reason.lower())
+        self.assertFalse(opts_ready[SCHEDULE.key].enabled)
+        self.assertIn("handoff-only", opts_ready[SCHEDULE.key].disabled_reason.lower())
+        self.assertFalse(opts_ready[ARCHIVE.key].enabled)
+        self.assertIn("handoff-only", opts_ready[ARCHIVE.key].disabled_reason.lower())
 
         needs_you = make_ticket(id="t_44444444", status="blocked", block_kind="needs_input", claimed=False)
         opts_needs = self._opt_map(needs_you)
@@ -203,22 +179,27 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
         opts_sched = self._opt_map(scheduled)
         self.assertTrue(opts_sched[WAKE.key].enabled)
 
+    def test_unblock_form_discloses_non_atomic_reply_plus_unblock(self):
+        spec = LIFECYCLE_FORM_SPECS[UNBLOCK.key]
+        self.assertIn("not atomic", spec.title.lower())
+        self.assertIn("not atomic", spec.fields[0].label.lower())
+
     def test_unsupported_effort_and_restore_and_older_host_fail_closed(self):
         ready = make_ticket(id="t_77777777", status="ready", assignee="bot-a")
         opts = self._opt_map(ready)
         self.assertFalse(opts[EFFORT.key].enabled)
-        self.assertIn("reasoning_effort", opts[EFFORT.key].disabled_reason)
+        self.assertIn("reasoning", opts[EFFORT.key].disabled_reason.lower())
         self.assertTrue(opts[REQUEST_REVIEW.key].enabled)
         self.assertTrue(opts[UNASSIGN.key].enabled)
 
         archived = make_ticket(id="t_88888888", status="archived")
         opts_arch = self._opt_map(archived)
         self.assertFalse(opts_arch[RESTORE.key].enabled)
-        self.assertIn("restore", opts_arch[RESTORE.key].disabled_reason.lower())
+        self.assertIn("restoring", opts_arch[RESTORE.key].disabled_reason.lower())
         self.assertFalse(opts_arch[ASSIGN.key].enabled)
         self.assertFalse(opts_arch[MODEL.key].enabled)
 
-        # Older host without capabilities disables all guarded writes with probe reason.
+        # Host without capabilities disables all guarded writes with probe reason.
         old_probe = CapabilityProbe(supported=False, reason="Hermes host lacks capabilities probe.")
         opts_old = self._opt_map(ready, probe=old_probe)
         self.assertFalse(opts_old[COMMENT.key].enabled)
@@ -228,7 +209,7 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
         board = FixtureBoard()
         review_ticket = make_ticket(id="t_12121212", status="review", claimed=False)
         board.tickets = [review_ticket]
-        provider = lambda ticket, info: lifecycle_action_options(ticket, info, probe=_full_probe())  # noqa: E731
+        provider = lambda ticket, info: lifecycle_action_options(ticket, info, probe=_stock_probe())  # noqa: E731
         from threading import Event
 
         from omh.tui.keys import CHAR, ENTER, Key
@@ -256,7 +237,7 @@ class LifecyclePolicyMatrixTests(unittest.TestCase):
 
 
 class LifecycleFormAndCliArgTests(unittest.TestCase):
-    def test_build_cli_args_rejects_unsafe_or_unsupported_inputs(self):
+    def test_build_cli_args_rejects_unsafe_or_unsupported_or_handoff_only_inputs(self):
         review = make_ticket(id="t_11111111", status="review", claimed=False)
         ready = make_ticket(id="t_22222222", status="ready", claimed=False, assignee="bot-a")
 
@@ -268,50 +249,48 @@ class LifecycleFormAndCliArgTests(unittest.TestCase):
         cmd, argv = build_cli_args(APPROVE_REVIEW, review, "verified")
         self.assertEqual(cmd, "complete")
         self.assertNotIn("--force", argv)
-        self.assertEqual(argv, ["t_11111111", "--result", "verified"])
+        self.assertEqual(argv, ["--result=verified", "--", "t_11111111"])
 
         # Unsupported ops raise KanbanError immediately.
-        with self.assertRaises(KanbanError):
-            build_cli_args(EFFORT, ready, "high")
-        with self.assertRaises(KanbanError):
-            build_cli_args(RESTORE, make_ticket(id="t_33333333", status="archived"), "")
+        for action, payload in (
+            (EFFORT, "high"),
+            (RESTORE, ""),
+            (BLOCK, {"kind": "capability", "reason": "Need GPU"}),
+            (SCHEDULE, {"until": "2026-12-10T09:00:00Z", "reason": "cooldown"}),
+            (REASSIGN, {"profile": "bot-b", "reason": "stuck"}),
+            (RECLAIM, "stuck"),
+            (REQUEST_CHANGES, "Fix edge case"),
+            (ARCHIVE, ""),
+        ):
+            with self.subTest(action=action.key):
+                with self.assertRaises(KanbanError):
+                    build_cli_args(action, ready, payload, profiles=("bot-a", "bot-b"))
 
-        # Block validates kind and reason; schedule validates duration/ISO.
-        cmd, argv = build_cli_args(BLOCK, ready, {"kind": "capability", "reason": "Need GPU"})
-        self.assertEqual((cmd, argv), ("block", ["--kind", "capability", "t_22222222", "Need GPU"]))
-        with self.assertRaises(KanbanError):
-            build_cli_args(BLOCK, ready, {"kind": "bogus", "reason": "x"})
-        with self.assertRaises(KanbanError):
-            build_cli_args(SCHEDULE, ready, {"until": "tomorrowish"})
-        cmd, argv = build_cli_args(SCHEDULE, ready, {"until": "2026-12-10T09:00:00Z", "reason": "cooldown"})
-        self.assertEqual((cmd, argv), ("schedule", ["--until", "2026-12-10T09:00:00Z", "t_22222222", "cooldown"]))
-
-        # Unassign / Reassign / Model
-        self.assertEqual(build_cli_args(UNASSIGN, ready, ""), ("assign", ["t_22222222", "none"]))
-        self.assertEqual(
-            build_cli_args(REASSIGN, ready, {"profile": "bot-b", "reason": "stuck"}, profiles=("bot-a", "bot-b")),
-            ("reassign", ["t_22222222", "bot-b", "--reclaim", "--reason", "stuck"]),
-        )
+        # Supported quick/guarded actions preserve `--` option terminator.
+        self.assertEqual(build_cli_args(UNASSIGN, ready, ""), ("assign", ["--", "t_22222222", "none"]))
         self.assertEqual(
             build_cli_args(MODEL, ready, "openrouter::anthropic/claude-sonnet-4"),
-            ("set-model", ["t_22222222", "--provider=openrouter", "anthropic/claude-sonnet-4"]),
+            ("set-model", ["--provider=openrouter", "--", "t_22222222", "anthropic/claude-sonnet-4"]),
+        )
+        self.assertEqual(
+            build_cli_args(UNBLOCK, make_ticket(id="t_44444444", status="blocked"), "Key added"),
+            ("unblock", ["--reason=Key added", "--", "t_44444444"]),
         )
 
 
-class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
+class IsolatedStockLifecycleIntegrationTests(unittest.TestCase):
     def setUp(self):
-        if not _candidate_available():
-            self.skipTest("Hermes candidate worktree not present.")
-        from _kanban_candidate import candidate_env
+        stock = isolated_stock_command()
+        if stock is None:
+            self.skipTest("Installed stock Hermes CLI checkout not present.")
+        self.cmd, env_overrides = stock
 
-        root = self.enterContext(tempfile.TemporaryDirectory(prefix="omh-kanban-e-"))
+        root = self.enterContext(tempfile.TemporaryDirectory(prefix="omh-kanban-stock-e-"))
         self.home = Path(root) / "hermes-home"
         self.home.mkdir()
-        self.kanban_home = self.home / "kanban"
-        self.kanban_home.mkdir()
-        self.env = candidate_env(CANDIDATE_REPO, self.home, self.kanban_home)
+        self.kanban_home = self.home
+        self.env = isolated_stock_env(self.home, env_overrides)
 
-        self.cmd = (str(CANDIDATE_PYTHON), "-m", "hermes_cli.main")
         self.guard = GuardedHermesClient(self.env, kanban_home=self.kanban_home, hermes_cmd=self.cmd)
         self.read = KanbanClient(self.env)
         self.executor = GuardedLifecycleExecutor(self.read, self.guard)
@@ -320,7 +299,7 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
         (self.home / "profiles" / "alpha").mkdir(parents=True)
         (self.home / "profiles" / "beta").mkdir(parents=True)
 
-        # Seed isolated board with parent + child + review + running tickets.
+        # Seed isolated board with parent + child + lifecycle work tickets.
         self._cli("kanban", "init")
         self.assertFalse((self.home / "tools").exists(), "Kanban tests must not provision a tool store")
         self.assertFalse((self.home / "cache" / "uv").exists(), "Kanban tests must not build dependencies")
@@ -332,7 +311,6 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
         proc = subprocess.run(
             [*self.cmd, *args],
             env=self.env,
-            cwd=str(CANDIDATE_REPO),
             capture_output=True,
             text=True,
             timeout=30,
@@ -354,20 +332,19 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
     def _db_conn(self) -> sqlite3.Connection:
         return sqlite3.connect(self.kanban_home / "kanban.db")
 
-    def test_full_lifecycle_transitions_and_parent_claim_guards(self):
+    def test_stock_lifecycle_transitions_and_handoff_only_refusals(self):
         # 1. Parent incomplete blocks promote on child.
         child = self.read.state(TicketRef("default", self.child_id))
-        ctx, pin = self.executor.inspect_context(child)
+        ctx, _ = self.executor.inspect_context(child)
         self.assertFalse(ctx.parents_satisfied)
         opts = {o.action.key: o for o in lifecycle_action_options(child, probe=self.executor.capabilities(), context=ctx)}
         self.assertFalse(opts[PROMOTE.key].enabled)
         self.assertIn(self.parent_id, opts[PROMOTE.key].disabled_reason)
 
-        # Direct guarded call also fails with RefreshRequired because policy refuses before write.
         with self.assertRaises(RefreshRequired):
             self.executor.execute(child, PROMOTE, "")
 
-        # 2. Assign -> Model -> Block -> Wake -> Request review -> Send back -> Request review -> Approve -> Archive
+        # 2. Assign -> Model -> Request review -> Send back -> Request review -> Approve
         work = self.read.state(TicketRef("default", self.work_id))
         res = self.executor.execute(work, ASSIGN, "alpha", profiles=("alpha", "beta"))
         self.assertTrue(res.receipt.ok)
@@ -376,22 +353,6 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
         res = self.executor.execute(res.ticket, MODEL, "openrouter::anthropic/claude-sonnet-4")
         self.assertTrue(res.receipt.ok)
         self.assertEqual(res.ticket.provider, "openrouter")
-
-        res = self.executor.execute(res.ticket, BLOCK, {"kind": "needs_input", "reason": "Need API key"})
-        self.assertTrue(res.receipt.ok)
-        self.assertEqual(res.ticket.status, "blocked")
-
-        res = self.executor.execute(res.ticket, UNBLOCK, "Key added")
-        self.assertTrue(res.receipt.ok)
-        self.assertEqual(res.ticket.status, "ready")
-
-        res = self.executor.execute(res.ticket, SCHEDULE, {"until": "2026-12-10T09:00:00Z", "reason": "Wait window"})
-        self.assertTrue(res.receipt.ok)
-        self.assertEqual(res.ticket.status, "scheduled")
-
-        res = self.executor.execute(res.ticket, WAKE, "Resume now")
-        self.assertTrue(res.receipt.ok)
-        self.assertEqual(res.ticket.status, "ready")
 
         res = self.executor.execute(res.ticket, REQUEST_REVIEW, {"summary": "PR ready"})
         self.assertTrue(res.receipt.ok)
@@ -409,38 +370,35 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
         self.assertTrue(res.receipt.ok)
         self.assertEqual(res.ticket.status, "done")
 
-        res = self.executor.execute(res.ticket, ARCHIVE, "")
-        self.assertTrue(res.receipt.ok)
-        self.assertEqual(res.ticket.status, "archived")
-
-        # 3. Archived ticket disables restore with native reason and never executes mutator.
-        arch_ctx, _ = self.executor.inspect_context(res.ticket)
-        arch_opts = {
-            o.action.key: o
-            for o in lifecycle_action_options(res.ticket, probe=self.executor.capabilities(), context=arch_ctx)
-        }
-        self.assertFalse(arch_opts[RESTORE.key].enabled)
-        self.assertIn("No CLI command", arch_opts[RESTORE.key].disabled_reason)
+        # 3. Handoff-only actions refuse inline execution even with a fresh snapshot pin.
+        for action, payload in (
+            (BLOCK, {"kind": "needs_input", "reason": "Need API key"}),
+            (SCHEDULE, {"until": "2026-12-10T09:00:00Z", "reason": "Wait window"}),
+            (ARCHIVE, ""),
+        ):
+            with self.subTest(action=action.key):
+                with self.assertRaises(KanbanError):
+                    self.executor.execute(res.ticket, action, payload)
 
     def test_contention_conflict_and_unknown_timeout_do_not_retry(self):
         work = self.read.state(TicketRef("default", self.work_id))
         _, pin = self.executor.inspect_context(work)
         self.assertIsNotNone(pin)
 
-        # Two concurrent operators with the same pin: block vs schedule.
+        # Two concurrent operators with the same pin: both try to request_review.
         barrier = threading.Barrier(2)
         outcomes: list[str] = []
 
-        def run_op(action, payload):
+        def run_op():
             barrier.wait(timeout=5)
             try:
-                res = self.executor.execute(work, action, payload, pin=pin)
+                res = self.executor.execute(work, REQUEST_REVIEW, {"summary": "Ready"}, pin=pin)
                 outcomes.append(res.receipt.outcome)
             except RefreshRequired as exc:
                 outcomes.append(f"refresh:{exc}")
 
-        t1 = threading.Thread(target=run_op, args=(BLOCK, {"kind": "needs_input", "reason": "A"}))
-        t2 = threading.Thread(target=run_op, args=(SCHEDULE, {"until": "2026-12-10T09:00:00Z", "reason": "B"}))
+        t1 = threading.Thread(target=run_op)
+        t2 = threading.Thread(target=run_op)
         t1.start()
         t2.start()
         t1.join(timeout=30)
@@ -450,18 +408,18 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(sum(1 for o in outcomes if o == "applied"), 1)
         self.assertEqual(sum(1 for o in outcomes if o.startswith("refresh:")), 1)
 
-        self.executor.capabilities()
+        fresh_work = self.read.state(TicketRef("default", self.work_id))
+        _, fresh_pin = self.executor.inspect_context(fresh_work)
         with mock.patch(
             "omh.tui.kanban_guards.subprocess.run",
             side_effect=subprocess.TimeoutExpired(cmd="hermes", timeout=30),
         ) as mocked_run:
             with self.assertRaises(RefreshRequired) as ctx_err:
-                self.executor.execute(work, COMMENT, "check timeout", pin=pin)
+                self.executor.execute(fresh_work, COMMENT, "check timeout", pin=fresh_pin)
             self.assertIn("unknown", str(ctx_err.exception).lower())
             self.assertEqual(mocked_run.call_count, 1)
 
-    def test_partial_worker_signal_and_active_review_request_changes(self):
-        # Set up a review task and claim it via a simulated active review run.
+    def test_active_review_run_disables_request_changes_and_formats_partial_receipt(self):
         work = self.read.state(TicketRef("default", self.work_id))
         self.executor.execute(work, ASSIGN, "alpha")
         work = self.read.state(work.ref)
@@ -490,15 +448,15 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
             o.action.key: o
             for o in lifecycle_action_options(active_review, probe=self.executor.capabilities(), context=ctx)
         }
-        self.assertTrue(opts[REQUEST_CHANGES.key].enabled)
+        self.assertFalse(opts[REQUEST_CHANGES.key].enabled)
+        self.assertIn("handoff-only", opts[REQUEST_CHANGES.key].disabled_reason.lower())
         self.assertFalse(opts[ASSIGN.key].enabled)
+        self.assertFalse(opts[RECLAIM.key].enabled)
 
-        res = self.executor.execute(active_review, REQUEST_CHANGES, "Fix edge case", pin=pin)
-        self.assertTrue(res.receipt.ok)
-        self.assertEqual(res.ticket.status, "ready")
-        self.assertEqual(res.ticket.assignee, "alpha")
+        with self.assertRaises(KanbanError):
+            self.executor.execute(active_review, REQUEST_CHANGES, "Fix edge case", pin=pin)
 
-        # Partial worker-signal receipt formatting & RefreshRequired behavior.
+        # Partial worker-signal receipt formatting remains readable if surfaced.
         partial_receipt = TypedReceipt(
             ok=False,
             outcome="partial",
