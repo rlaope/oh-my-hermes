@@ -7,8 +7,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-OMH_ROOT = Path("/Users/danrio/Projects/omh-tui-full-kanban")
-
 
 def reproduce_fast_row_ux() -> dict[str, Any]:
     """Reproduce Down/Ctrl+N -> a fast row UX vs Enter on KanbanView(activity=True)."""

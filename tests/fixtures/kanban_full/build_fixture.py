@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-DEFAULT_HERMES_REPO = Path("/Users/danrio/.hermes/workspace/full-kanban-hermes-baseline")
+DEFAULT_HERMES_REPO = Path.home() / ".hermes" / "workspace" / "full-kanban-hermes-baseline"
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS tasks (

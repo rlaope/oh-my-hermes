@@ -53,17 +53,13 @@ def _ticket(
 
 class KanbanOperationsTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.kanban_home = self.root / "kanban_home"
         self.kanban_home.mkdir()
         (self.kanban_home / "kanban").mkdir()
         self.global_current = self.kanban_home / "kanban" / "current"
         self.global_current.write_text("default\n", encoding="utf-8")
         self.log_path = self.root / "invocations.jsonl"
-
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
 
     def _service(self, script_body: str, *, extra_env: dict[str, str] | None = None, copy_fn=None) -> KanbanOperationsService:
         cmd = _write_fake_hermes(self.root, script_body)
