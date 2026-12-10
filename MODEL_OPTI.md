@@ -1599,7 +1599,9 @@ effort, in both lanes, the shared final order included.
   `quick`, `simple-work`, and `unspecified-low`. `google-search` (no Search
   grounding on the plan) and `swarm` (parallel workers would hit the
   per-minute limit and the pooled 429 together) name no plan model;
-  `writing`, `forensics`, and `review` name none either. The pool rule is
+  `writing`, `forensics`, and `review` (now `review-deep`) name none
+  either; the later `review-wide` lane is led by Neon (see Review split
+  below). The pool rule is
   pinned in `tests/test_model_recommendations.py`: every plan model has a
   non-Google entry somewhere behind it. Argon keeps `google-search`,
   `writing`, `synthesize`, and the `x_platform_data` affinity. Projection
@@ -2470,6 +2472,37 @@ gate requires a completed paired run on the intended execution surface.
   earlier turns. OMH can describe these in awareness and refuse the one
   route shape it writes itself; everything else is a Hermes-side change or
   an upstream proposal.
+- **Review split (owner decision, 2026-12-10; editorial and unmeasured)** —
+  the routing-recipe category `review` became two lanes. `review-deep` is
+  diff-level correctness, a different model trying to break the diff:
+  GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh` (Kimi K3.1 Pro left the
+  tail). It holds `review`'s canonical position and label. `review-wide`
+  reads the code around the diff through a 1M-token window (cross-file
+  contracts, call-site regressions, docs and tests that no longer agree):
+  Gemini 4 Neon, then Claude Opus 5.5, at `high`, appended after
+  `synthesize`, so Opus follows the plan model under the pool rule. The
+  Codex lane runs GPT-6.2 Sol at `xhigh` and `high` for the two, the
+  Claude Code lane the ordered Claude chain at the same efforts.
+  `review` stays an accepted alias of `review-deep` for units, scripts,
+  CLI arguments, DAG nodes, and override documents; the `review` ROLE is
+  unchanged and still resolves through `unspecified-high` /
+  `unspecified-low`. Projection: Sol at `xhigh` labels `review-deep`;
+  (kimi-k3.1-pro, xhigh) moves `review` -> `forensics` (third there,
+  fifth in `architect`); `review-wide`'s head is `deep`'s head, an
+  accepted collision `deep` wins, so `review-wide` is a label only a lane
+  routed through `omh_delegate_route` carries. A code review runs both
+  lanes side by side: `dag-ulw` guidance asks for two `role=review` nodes
+  and the MCP `omh_dag_plan` planner adds both review lanes before verify
+  when it has the room. An override document that still names `review` is
+  migrated once by `omh update` and by every `omh model-chains` command
+  (`migrate_review_split` in `src/commands/model_chains.py`): the person's
+  chain becomes `review-deep` unchanged, `review-wide` starts at the
+  shipped chain ordered by the machine's providers, the `review` key goes,
+  a `review-deep` or `review-wide` key already present is never
+  overwritten, and an invalid document is left untouched with a warning.
+  Until then the reader resolves `review` to `review-deep` in memory.
+  Named follow-up: both lanes on a review corpus against the single
+  `review` chain they replace.
 - **Fanout dispatch credentials** — `_PROVIDER_ENV` in
   `src/coding/hermes_child_dispatch.py` maps providers (anthropic, openai,
   gemini/google/vertex, qwen, deepseek, upstage, zai, opengateway,

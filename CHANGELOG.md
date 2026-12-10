@@ -4,6 +4,18 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Code review now runs two model lanes, `review-deep` and `review-wide`, side by side.** The model-chain
+  category `review` splits in two (owner decision). `review-deep` is diff-level correctness, a different model
+  trying to break the diff: GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh`. `review-wide` reads the code around the
+  diff through a 1M-token window, for cross-file contracts, call-site regressions and docs or tests that no longer
+  agree: Gemini 4 Neon, then Claude Opus 5.5, at `high`. The `dag-ulw` guidance asks for both as two `role=review`
+  nodes, and the MCP `omh_dag_plan` planner adds both review lanes before verify when it has room. `review` keeps
+  working as a name for `review-deep` in units, scripts, DAG nodes and `omh model-chains set review ...`, and the
+  `review` role is unchanged. If your `~/.omh/routing/model-chains.json` names `review`, `omh update` (or the next
+  `omh model-chains` command) moves it once: your chain becomes `review-deep`, `review-wide` starts at the shipped
+  chain ordered by your providers, and one line says what moved. A `review-deep` or `review-wide` chain you already
+  set is never overwritten, and a file that is not valid is left as it is with a warning. Editorial and unmeasured.
+
 - **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
   now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
   Gemini 4 Hydrogen, Neon and Carbon and Gemini 3.5 Flash-Lite from one pooled monthly allowance. Each now has an
