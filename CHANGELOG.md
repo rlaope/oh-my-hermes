@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a picture sent while the bot works no longer vanishes from its waiting bubble.** A reload (Ctrl+R) while
+  such a message waited brought it back as words only, or not at all, because only text-only waiting messages were
+  saved across the reload. Now the waiting row keeps its file names: it comes back with its file row and says the
+  files were not kept (`Not sent · files were not kept across the reload, attach them again`, in en/ko/ja/zh), its
+  words go back to the box, and it is never sent without its picture. A picture also stays in its bubble when Hermes
+  takes the message from its queue: the queued row's files move to the started and saved row on the next read.
 - **`omh watches` shows every profile's Hermes cron jobs in four states.** A read-only proof (`omh hermes cron-proof`,
   `--text` for people) joins each profile's `cron/jobs.json`, execution and incident ledger, delivery queue and the
   monitor's last output, so a watch whose monitor printed `error reason=...` while Hermes still says `ok` lands under
@@ -18,6 +24,13 @@ All notable changes will be documented here.
   and tells the page the note's number; the page opens only what it registered under that number, and nothing in a
   notification is opened or run. A click no system reports (a toast from the Action Center) still opens the note on
   the next focus, as before.
+- **The OMH TUI tells the Herdr app (herdr-core) when a turn works, waits on you and finishes.** herdr-core counts
+  a pane as an agent only from OSC 7501 Program Status reports, and the existing herdr integration reaches only the
+  older `herdr pane report-agent` CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core panes do not set, so an OMH
+  pane in the Herdr app never showed as an agent and never rang when a turn ended. Where `HC_TERMINAL_ID` is set (or
+  anywhere with `OMH_TUI_PROGRAM_STATUS=1`; `=0` turns it off), the TUI writes `working`, `blocked` with what the open
+  request waits on (`permission`, `auth` or `question`) and `done`, on change only and never with a message, and
+  `state=clear` on the way out and at a Ctrl+Z suspend. docs/OMH-TUI-BOUNDARY.md describes it under herdr-core.
 
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
@@ -43,6 +56,13 @@ All notable changes will be documented here.
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
+- **omher Automations: a 4-state health badge on every job, a 10-source watch picker, and an Activity & proof
+  drawer.** Each row says Healthy & quiet, Retrying transiently, Needs your action or Paused; PR, Linear, Jira,
+  Sentry, Notion, Gmail, Calendar and Obsidian watches (`script` or `monitor_script`) are listed as watches and show
+  their monitor's `error reason=` line; + New watch offers ten sources and still only sends one sentence to the
+  bot's chat. A collapsed drawer reads OMH's read-only `omh hermes cron-proof` (BOUNDARY rule 95) for execution,
+  delivery, retry and incident state, says when a link is approximate, and says the proof is unavailable rather than
+  "nothing ran" when a bot's ledger was not read. (#3510 by @DanRioDev)
 - **TUI: act on Kanban tickets from the rows under the composer, without leaving chat.** When the activity strip
   shows `↓ Kanban`, Down or Ctrl+N on an empty composer focuses the `[bot]` rows in place; `a` opens actions under
   the row (comment, reply & unblock, send back a parked review, assign, set the next-run model), Enter reads the
