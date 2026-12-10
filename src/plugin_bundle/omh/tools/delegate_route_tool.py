@@ -560,9 +560,7 @@ def _inherited_provider_view(
     pinnable = tuple(
         item for item in providers_known_to_serve_alias(alias, entitlements) if item.casefold() in configured
     )
-    notice = ""
-    if len(pinnable) > 1:
-        pinnable, notice = settle_gemini_route(pinnable, entitlements)
+    pinnable, notice = settle_gemini_route(pinnable, entitlements)
     if len(pinnable) > 1:
         pinnable = _settle_pin_tie(pinnable, provider_rows)
     return serves, candidates, pinnable, notice

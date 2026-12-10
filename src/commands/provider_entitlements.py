@@ -21,6 +21,7 @@ from typing import Any
 from ..local_store import atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
     GEMINI_ROUTE_CHOICES,
+    GEMINI_ROUTE_IGNORED_STATUS,
     PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
     load_provider_entitlements,
     parse_provider_entitlements,
@@ -127,7 +128,10 @@ def record_gemini_route(omh_home, route: str | None) -> dict[str, Any]:
         return payload
     if route is not None and route not in GEMINI_ROUTE_CHOICES:
         raise ValueError("gemini_route must be one of " + ", ".join(GEMINI_ROUTE_CHOICES))
-    if (existing or {}).get("gemini_route") == route:
+    # A document whose only problem is an unreadable `gemini_route` loads
+    # with the field unset; it is rewritten here, so the command repairs it.
+    repairing = status.startswith(GEMINI_ROUTE_IGNORED_STATUS)
+    if (existing or {}).get("gemini_route") == route and not repairing:
         payload["status"] = "unchanged"
         return payload
     document: dict[str, Any] = {

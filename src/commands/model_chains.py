@@ -43,7 +43,10 @@ from ..coding.model_routing import NON_GENERATIVE_MODEL_CLASS, REASONING_EFFORT_
 from ..local_store import atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
     APPROX_PRICE_PER_MTOK,
+    GEMINI_ROUTE_IGNORED_STATUS,
+    GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE,
     GEMINI_ROUTE_NOTICE,
+    GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE,
     gemini_route_choice,
     gemini_routes_linked,
     HERMES_MIXTURE_CATEGORY_CHAINS,
@@ -217,18 +220,20 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
     the 7-day grant's end (epoch seconds) when the plugin's store records it.
     """
     plan_ids, key_ids = gemini_routes_linked(entitlements)
-    if not plan_ids:
-        return {}
     route, chosen = gemini_route_choice(entitlements)
+    if not plan_ids and not (key_ids and chosen):
+        return {}
     payload: dict[str, object] = {
         "gemini_route": {
             "route": route,
             "chosen": chosen,
             "plan_providers": list(plan_ids),
             "api_key_providers": list(key_ids),
-            "notice": GEMINI_ROUTE_NOTICE if key_ids and not chosen else "",
+            "notice": _gemini_route_notice(route, chosen, plan_ids, key_ids),
         },
     }
+    if not plan_ids:
+        return payload
     expires_at = google_ai_ultra_grant_expiry(hermes_home)
     payload["google_ai_ultra_grant"] = {
         "expires_at": expires_at,
@@ -238,15 +243,33 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
     return payload
 
 
+def _gemini_route_notice(route: str, chosen: bool, plan_ids, key_ids) -> str:
+    if plan_ids and key_ids:
+        return "" if chosen else GEMINI_ROUTE_NOTICE
+    if chosen and route == "api_key" and plan_ids:
+        return GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
+    if chosen and route == "plan" and key_ids:
+        return GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    return ""
+
+
 def _print_google_state(state: dict[str, object]) -> None:
+    status = str(state.get("entitlements_status", ""))
+    if status.startswith(GEMINI_ROUTE_IGNORED_STATUS):
+        print(
+            "  " + status[len("applied; "):] + "; fix it with "
+            "`omh model-chains provider gemini-route plan|api-key|clear`"
+        )
     route = state.get("gemini_route")
     if not isinstance(route, dict):
         return
     if route.get("notice"):
         print("  " + str(route["notice"]))
-    elif route.get("api_key_providers"):
+    elif route.get("api_key_providers") and route.get("plan_providers"):
         label = "the Google AI Ultra plan" if route.get("route") == "plan" else "the Gemini API key"
         print(f"  Gemini route: {label} (chosen with `omh model-chains provider gemini-route`)")
+    if "google_ai_ultra_grant" not in state:
+        return
     grant = state.get("google_ai_ultra_grant") or {}
     expires_at = grant.get("expires_at") if isinstance(grant, dict) else None
     if isinstance(expires_at, int):

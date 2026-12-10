@@ -771,7 +771,7 @@ def resolve_model_recommendation(
 
     requested = str(explicit_model or "").strip()
     if requested:
-        explicit = _active_for_explicit(requested, normalized_active)
+        explicit = _active_for_explicit(requested, normalized_active, gemini_route)
         if explicit is None:
             return _resolution_payload(
                 owner=normalized_owner,
@@ -1069,9 +1069,36 @@ def _active_for_candidate(
     )
 
 
+def _gemini_route_rank(matches: list[dict[str, str]], gemini_route: str):
+    """Sort key putting the chosen Google route first when both serve a model.
+
+    Applies only when the matches include both the Google AI Ultra plan and
+    a Gemini API key provider; the route is the operator's `gemini_route`
+    (empty is the default, the plan). Every other match ranks alike.
+    """
+    families = {item["provider_family"] for item in matches}
+    if not (families & GEMINI_PLAN_PROVIDER_KINDS and families & GEMINI_API_KEY_PROVIDER_KINDS):
+        return lambda item: 0
+    losing = GEMINI_PLAN_PROVIDER_KINDS if gemini_route == GEMINI_ROUTE_API_KEY else GEMINI_API_KEY_PROVIDER_KINDS
+    return lambda item: 1 if item["provider_family"] in losing else 0
+
+
+def recorded_gemini_route(omh_home: str | Path | None) -> str:
+    """The operator's Google route (`plan` / `api_key`) from providers.json, else ``""``.
+
+    The one read every recommendation caller uses, so dispatch, setup,
+    advisory and the coding lanes follow the same choice.
+    """
+    from ..plugin_bundle.omh.hermes_delegation import load_provider_entitlements
+
+    recorded, _status = load_provider_entitlements(omh_home)
+    return str((recorded or {}).get("gemini_route", ""))
+
+
 def _active_for_explicit(
     requested: str,
     active_models: list[dict[str, str]],
+    gemini_route: str = "",
 ) -> dict[str, str] | None:
     # An explicit request for the base alias is met by a confirmed dated
     # snapshot of it; the reverse stays fail-closed — a request pinned to a
@@ -1083,7 +1110,10 @@ def _active_for_explicit(
         in _active_spellings(active)
         | {f"{active['provider']}/{active['model_id']}" if active["provider"] else ""}
     ]
-    return min(matches, key=lambda item: (item["provider"], item["model_id"], item["model_alias"])) if matches else None
+    if not matches:
+        return None
+    rank = _gemini_route_rank(matches, gemini_route)
+    return min(matches, key=lambda item: (rank(item), item["provider"], item["model_id"], item["model_alias"]))
 
 
 def _resolved_candidate(

@@ -916,17 +916,92 @@ class GoogleAiUltraTests(unittest.TestCase):
             document = json.loads((root / "omh" / "routing" / "providers.json").read_text(encoding="utf-8"))
             self.assertNotIn("gemini_route", document)
 
-    def test_a_route_value_outside_the_choices_is_refused(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import parse_provider_entitlements
+    def test_a_bad_route_value_counts_as_unset_and_keeps_the_rest_of_the_document(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import GEMINI_ROUTE_IGNORED_STATUS, parse_provider_entitlements
 
-        base = {"schema_version": "provider_entitlements/v1", "providers": {}, "subscription_clis": []}
-        parsed, status = parse_provider_entitlements({**base, "gemini_route": "api_key"})
-        self.assertEqual((status, parsed["gemini_route"]), ("applied", "api_key"))
-        parsed, status = parse_provider_entitlements({**base, "gemini_route": "key"})
-        self.assertIsNone(parsed)
-        self.assertTrue(status.startswith("invalid: gemini_route"))
-        parsed, _status = parse_provider_entitlements(base)
+        base = {
+            "schema_version": "provider_entitlements/v1",
+            "providers": {"gemini": "gemini"},
+            "subscription_clis": [],
+            "excluded_providers": ["google-ai-ultra"],
+        }
+        for written, expected in (("api_key", "api_key"), ("api-key", "api_key"), ("API_KEY", "api_key"), (" Plan ", "plan")):
+            with self.subTest(written=written):
+                parsed, status = parse_provider_entitlements({**base, "gemini_route": written})
+                self.assertEqual((status, parsed["gemini_route"]), ("applied", expected))
+        for written in ("key", None, 3, ""):
+            with self.subTest(written=written):
+                parsed, status = parse_provider_entitlements({**base, "gemini_route": written})
+                self.assertTrue(status.startswith(GEMINI_ROUTE_IGNORED_STATUS), status)
+                self.assertNotIn("gemini_route", parsed)
+                self.assertEqual(parsed["excluded_providers"], ["google-ai-ultra"])
+        parsed, status = parse_provider_entitlements(base)
+        self.assertEqual(status, "applied")
         self.assertNotIn("gemini_route", parsed)
+
+    def test_an_excluded_plan_stays_excluded_beside_a_bad_route_and_the_cli_repairs_it(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
+            _write(root / "hermes" / ".env", "GEMINI_API_KEY=abc\n")
+            document_path = root / "omh" / "routing" / "providers.json"
+            _write(
+                document_path,
+                json.dumps(
+                    {
+                        "schema_version": "provider_entitlements/v1",
+                        "providers": {"gemini": "gemini"},
+                        "subscription_clis": [],
+                        "excluded_providers": ["google-ai-ultra"],
+                        "gemini_route": "apikey",
+                    }
+                ),
+            )
+            entitlements, _status, _rows = effective_provider_entitlements(root / "omh", root / "hermes")
+            self.assertEqual(entitlements["providers"], {"gemini": "gemini"})
+            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("gemini_route ignored: 'apikey'", text)
+            status, _text, _stderr = run_cli([*homes, "model-chains", "provider", "gemini-route", "clear"], output_json=False)
+            self.assertEqual(status, 0)
+            document = json.loads(document_path.read_text(encoding="utf-8"))
+            self.assertNotIn("gemini_route", document)
+            self.assertEqual(document["excluded_providers"], ["google-ai-ultra"])
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertNotIn("gemini_route ignored", text)
+
+    def test_a_legacy_pool_row_is_not_a_second_plan_provider(self) -> None:
+        # The plugin no longer uses a `credential_pool["solstice"]` row; it
+        # must not count beside the real `google-ai-ultra` login.
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            home = Path(tmp)
+            pool = {**_PLAN_POOL, "solstice": [{"access_token": TOKEN, "source": "manual:loopback_pkce"}]}
+            _write(home / "auth.json", _auth_store(credential_pool=pool))
+            ids = [row["id"] for row in detection.detect_linked_providers(home)]
+        self.assertEqual(ids, ["google-ai-ultra"])
+
+    def test_the_grant_end_is_found_where_the_plugin_falls_back(self) -> None:
+        import hashlib
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            user_home = root / "user"
+            with patch.object(Path, "home", return_value=user_home):
+                # A home inside a git repository: the plugin writes under
+                # ~/.config/hermes/credentials/<sha256(home)[:16]>/.
+                repo_home = root / "repo" / "hermes"
+                (root / "repo" / ".git").mkdir(parents=True)
+                repo_home.mkdir(parents=True)
+                digest = hashlib.sha256(str(repo_home).encode("utf-8")).hexdigest()[:16]
+                _plan_store(user_home / ".config" / "hermes" / "credentials" / digest / "google_accounts.json", 1_800_000_000)
+                self.assertEqual(detection.google_ai_ultra_grant_expiry(repo_home), 1_800_000_000)
+                # A named profile with no accounts of its own inherits the root's.
+                profile = root / "hroot" / "profiles" / "work"
+                profile.mkdir(parents=True)
+                _plan_store(root / "hroot" / "credentials" / "google_accounts.json", 1_850_000_000)
+                self.assertEqual(detection.google_ai_ultra_grant_expiry(profile), 1_850_000_000)
+                _plan_store(profile / "credentials" / "google_accounts.json", 1_870_000_000)
+                self.assertEqual(detection.google_ai_ultra_grant_expiry(profile), 1_870_000_000)
 
 
 if __name__ == "__main__":

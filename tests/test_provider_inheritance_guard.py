@@ -445,6 +445,22 @@ class GeminiRouteTieTests(unittest.TestCase):
         self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
         self.assertNotIn("gemini_route_notice", result)
 
+    def test_the_key_picked_with_no_key_linked_still_pins_the_plan_and_says_so(self) -> None:
+        self._home("anthropic", plan=True, key=False, gemini_route="api_key")
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+        self.assertIn("no Gemini API key is linked", result["gemini_route_notice"])
+
+    def test_a_legacy_pool_row_beside_the_plan_does_not_tie(self) -> None:
+        self._home("anthropic", plan=True, key=True)
+        auth = json.loads((self.home / "auth.json").read_text(encoding="utf-8"))
+        auth["credential_pool"]["solstice"] = [{"access_token": "y", "source": "manual:loopback_pkce"}]
+        (self.home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+
     def test_a_google_session_inherits(self) -> None:
         for session in ("gemini", "google-ai-ultra"):
             with self.subTest(session=session):

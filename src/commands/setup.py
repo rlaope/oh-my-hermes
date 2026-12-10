@@ -4762,10 +4762,9 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
     # The operator's Google route (`gemini_route`, providers.json) decides
     # which route a Gemini plan model resolves to when Hermes serves it on
     # both the plan and a key; unset keeps the plan, like dispatch does.
-    from ..plugin_bundle.omh.hermes_delegation import load_provider_entitlements
+    from ..coding.model_recommendations import recorded_gemini_route
 
-    recorded_entitlements, _status = load_provider_entitlements(paths.omh_home)
-    gemini_route = str((recorded_entitlements or {}).get("gemini_route", ""))
+    gemini_route = recorded_gemini_route(paths.omh_home)
     return ModelSetupFlowDependencies(
         discover_local_models=discover_local_models,
         inspect_hermes_model_config=lambda: inspect_hermes_model_config(env=hermes_env),

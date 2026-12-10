@@ -75,6 +75,37 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             picked[route] = result["selected"]["provider"]
         self.assertEqual(picked, {"": "google-ai-ultra", "plan": "google-ai-ultra", "api_key": "gemini"})
 
+    def test_the_coding_lane_binding_follows_the_gemini_route(self) -> None:
+        # The Hermes-native coding lane binds `provider/model_id`; an
+        # `api_key` choice must bind the key, also for an explicit model.
+        active = [
+            _active("gemini-4-neon", "gemini", "gemini"),
+            _active("gemini-4-neon", "google-ai-ultra", "gemini"),
+        ]
+        for route, provider in (("", "google-ai-ultra"), ("plan", "google-ai-ultra"), ("api_key", "gemini")):
+            with self.subTest(route=route):
+                by_category = resolve_model_route(
+                    "hermes", requested_category="deep", active_models=active, gemini_route=route
+                )
+                self.assertEqual(by_category["selected_model"], f"{provider}/gemini-4-neon")
+                explicit = resolve_model_route(
+                    "hermes", requested_model="gemini-4-neon", active_models=active, gemini_route=route
+                )
+                self.assertEqual(explicit["selected_model"], f"{provider}/gemini-4-neon")
+
+    def test_the_coding_handoff_reads_the_recorded_route(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from omh.commands.provider_entitlements import record_gemini_route
+        from omh.coding.model_recommendations import recorded_gemini_route
+
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / ".omh"
+            self.assertEqual(recorded_gemini_route(omh_home), "")
+            record_gemini_route(omh_home, "api_key")
+            self.assertEqual(recorded_gemini_route(omh_home), "api_key")
+
     def test_every_closed_category_has_an_editable_nonempty_editorial_chain(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
         from omh.coding.model_routing import MODEL_CATEGORIES

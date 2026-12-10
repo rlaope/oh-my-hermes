@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from ..system.paths import OmhPaths
 from .model_discovery import discover_local_models
+from .model_recommendations import recorded_gemini_route
 from .model_routing import resolve_model_route
 
 
@@ -43,6 +44,7 @@ def resolved_hermes_model_recommendation(
         "hermes",
         role="implementation",
         active_models=active_models,
+        gemini_route=recorded_gemini_route(paths.omh_home),
     )
     recommendation = route.get("recommendation")
     return dict(recommendation) if isinstance(recommendation, dict) else None

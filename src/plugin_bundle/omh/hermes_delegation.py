@@ -521,7 +521,8 @@ GEMINI_ROUTE_PLAN = "plan"
 GEMINI_ROUTE_API_KEY = "api_key"
 GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY)
 GEMINI_ROUTE_DEFAULT = GEMINI_ROUTE_PLAN
-GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({"google-ai-ultra"})
+GEMINI_PLAN_PROVIDER_ID = "google-ai-ultra"
+GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({GEMINI_PLAN_PROVIDER_ID})
 GEMINI_API_KEY_PROVIDER_KINDS: frozenset[str] = frozenset({"google", "gemini"})
 GEMINI_ROUTE_NOTICE = (
     "Both Google routes are linked (the Google AI Ultra plan and a Gemini API key); "
@@ -529,6 +530,27 @@ GEMINI_ROUTE_NOTICE = (
     "`omh model-chains provider gemini-route plan` or `... gemini-route api-key`, "
     "or route one model in ~/.omh/routing/model-providers.json."
 )
+
+
+GEMINI_ROUTE_IGNORED_STATUS = "applied; gemini_route ignored"
+GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the API key (`gemini_route: api_key`), but no Gemini API key is linked; "
+    "the Google AI Ultra plan serves the Gemini models. Link a key or run "
+    "`omh model-chains provider gemini-route plan`."
+)
+GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the Google AI Ultra plan (`gemini_route: plan`), but the plan is not linked; "
+    "the Gemini API key serves the Gemini models. Sign in to the plan or run "
+    "`omh model-chains provider gemini-route api-key`."
+)
+
+
+def normalize_gemini_route(value: object) -> str | None:
+    """`plan` / `api_key` from a recorded value (`api-key`, any case), else None."""
+    if not isinstance(value, str):
+        return None
+    route = value.strip().casefold().replace("-", "_")
+    return route if route in GEMINI_ROUTE_CHOICES else None
 
 
 def gemini_route_choice(entitlements: Mapping[str, Any] | None) -> tuple[str, bool]:
@@ -552,23 +574,38 @@ def gemini_routes_linked(entitlements: Mapping[str, Any] | None) -> tuple[tuple[
 def settle_gemini_route(
     pinnable: tuple[str, ...], entitlements: Mapping[str, Any] | None
 ) -> tuple[tuple[str, ...], str]:
-    """Narrow a pin tie between the two Google routes to the chosen one.
+    """Narrow the pinnable providers to the chosen Google route.
 
-    Returns ``(pinnable, notice)``. Applies only when every tied provider is
-    on one of the two Google routes and both routes are present; anything
-    else comes back unchanged with no notice. The notice is set only when
-    the operator has not chosen, so a surface can tell them the plan is in
-    use and how to pick.
+    Returns ``(pinnable, notice)``. Applies only when every pinnable
+    provider is on one of the two Google routes; anything else comes back
+    unchanged with no notice.
+
+    - Both routes present: the chosen one (default the plan) stays, with
+      `GEMINI_ROUTE_NOTICE` when the operator has not chosen.
+    - Only the route the operator did NOT choose is present: it still
+      serves (never an error), with a notice that the chosen one is not
+      linked.
+
+    Several plan ids (a canonical `google-ai-ultra` beside an id mapped to
+    the same kind) narrow to the canonical one.
     """
     providers = (entitlements or {}).get("providers", {})
-    if not isinstance(providers, Mapping):
+    if not isinstance(providers, Mapping) or not pinnable:
         return pinnable, ""
     plan = tuple(item for item in pinnable if providers.get(item) in GEMINI_PLAN_PROVIDER_KINDS)
     key = tuple(item for item in pinnable if providers.get(item) in GEMINI_API_KEY_PROVIDER_KINDS)
-    if not plan or not key or len(plan) + len(key) != len(pinnable):
+    if len(plan) + len(key) != len(pinnable):
         return pinnable, ""
+    if len(plan) > 1 and GEMINI_PLAN_PROVIDER_ID in plan:
+        plan = (GEMINI_PLAN_PROVIDER_ID,)
     route, chosen = gemini_route_choice(entitlements)
-    return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
+    if plan and key:
+        return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
+    if chosen and route == GEMINI_ROUTE_API_KEY and plan:
+        return plan, GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
+    if chosen and route == GEMINI_ROUTE_PLAN and key:
+        return key, GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    return (plan or key), ""
 
 # Mirrors each shipped candidate's `preferred_provider_families` (parity
 # gate: tests/test_provider_entitlements.py). An alias absent here is served
@@ -958,11 +995,17 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
         "excluded_providers": normalized_excluded,
     }
     # Optional, written only when the operator picked a Google route (see
-    # GEMINI_ROUTE_CHOICES), so every earlier document keeps its shape.
+    # GEMINI_ROUTE_CHOICES), so every earlier document keeps its shape. Read
+    # leniently and on its own: a hand-written `api-key` is `api_key`, and a
+    # null or unknown value counts as unset with a warning in the status
+    # instead of invalidating the document, because an invalid document
+    # would drop the operator's exclusions too (an excluded plan would come
+    # back through detection and receive the work they kept off it).
     if "gemini_route" in raw:
-        if raw["gemini_route"] not in GEMINI_ROUTE_CHOICES:
-            return None, "invalid: gemini_route must be one of " + ", ".join(GEMINI_ROUTE_CHOICES)
-        document["gemini_route"] = raw["gemini_route"]
+        route = normalize_gemini_route(raw["gemini_route"])
+        if route is None:
+            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan or api_key, so it counts as unset"
+        document["gemini_route"] = route
     return document, "applied"
 
 
