@@ -71,6 +71,7 @@ def _same_session() -> bool:
 @dataclass
 class DagPager(Pager):
     FOOTER_ROWS: ClassVar[int] = 2
+    SEARCHABLE: ClassVar[bool] = False
 
     lines: list[Line] = field(default_factory=list)
     payload: Callable[[], Any] = _no_payload
@@ -222,6 +223,7 @@ class DagPager(Pager):
         if not isinstance(event, Key):
             return True
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        ctrl_char = event.char if event.name == CHAR and event.ctrl and not event.alt else ""
         if self._picker:
             return self._handle_picker_key(event, char, rows)
         if event.name == ESCAPE:
@@ -255,9 +257,13 @@ class DagPager(Pager):
             self._scroll(1, rows)
         elif list_nav_step(event) == -1 or char == "k":
             self._scroll(-1, rows)
-        elif event.name == PAGE_DOWN:
+        elif ctrl_char == "d":
+            self._scroll(max(self.body_rows(rows) // 2, 1), rows)
+        elif ctrl_char == "u":
+            self._scroll(-max(self.body_rows(rows) // 2, 1), rows)
+        elif event.name == PAGE_DOWN or ctrl_char == "f":
             self._scroll(self.body_rows(rows), rows)
-        elif event.name == PAGE_UP or char == "b":
+        elif event.name == PAGE_UP or char == "b" or ctrl_char == "b":
             self._scroll(-self.body_rows(rows), rows)
         elif event.name == HOME or char == "g":
             self._scroll_to_end(False, rows)

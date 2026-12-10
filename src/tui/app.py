@@ -308,6 +308,7 @@ from .rewind_picker import RewindPicker, rewind_rows
 from .onboarding import ONBOARDING_NAMES, onboarding_prompt
 from .shortcuts import KeysPager
 from .silent_lead import read_silent_lead
+from .watch_pulse import WatchPulsePoller, watch_chip, watch_pulse_home
 from .launch_card import Facts as LaunchFacts
 from .live_sessions import DROPPED as SESSION_DROPPED
 from .live_sessions import end_state_for_exit, record_end, record_live
@@ -2566,6 +2567,7 @@ class App(ModesMixin, AgentViewMixin):
         pick_model_chains: Callable[..., str] = run_model_chain_picker,
         make_client: Callable[..., GatewayClient] | None = None,
         git: GitWatcher | None = None,
+        watch_pulse: WatchPulsePoller | None = None,
         fetch_latest: Callable[[], str] = fetch_latest,
         contain_faults: bool = False,
         read_clipboard_text: Callable[[], str | None] | None = None,
@@ -2578,6 +2580,7 @@ class App(ModesMixin, AgentViewMixin):
         self.faults = FaultLog()  # shown by /logs after the gateway's stderr
         self.faults.wake = self._wake_loop  # a background thread's exception is said at once (`_take_thread_fault`)
         self.git = git  # the session directory's branch for the row under the info line; None draws no branch
+        self.watch_pulse = watch_pulse  # alert-only cron watch chip off the main thread; None draws no chip
         self.client = client
         # What spawns a gateway again after a crash (`_respawn_gateway`); None: a crash ends the TUI.
         self.make_client = make_client
@@ -3879,6 +3882,8 @@ class App(ModesMixin, AgentViewMixin):
             self.poller.start(self._wake_loop)  # a new HUD snapshot wakes the loop as gateway news does
             if self.git is not None:
                 self.git.start(self._wake_loop)  # so does a branch or a file count that moved
+            if self.watch_pulse is not None:
+                self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
                 if typed:
@@ -3930,6 +3935,7 @@ class App(ModesMixin, AgentViewMixin):
         self._ask_tail_when_due()
         self._poll_view_when_due()
         self._take_hud()
+        self._take_watch_pulse()
         self._take_board()
         self._take_dag_history()
         self._take_dag_resume()
@@ -4097,6 +4103,8 @@ class App(ModesMixin, AgentViewMixin):
                 self.poller.stop()
                 if self.git is not None:
                     self.git.stop()
+                if self.watch_pulse is not None:
+                    self.watch_pulse.stop()
                 if self.board_reader is not None:
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
@@ -6798,6 +6806,7 @@ class App(ModesMixin, AgentViewMixin):
         items.append(("r", "history"))
         items.append(("m", "model"))
         items.append(("b", "bots"))
+        items.append(("w", "watches"))
         if not self._busy() and bool(self.sid):
             items.append(("u", "rewind"))
         if self._has_copyable_reply():
@@ -6935,7 +6944,10 @@ class App(ModesMixin, AgentViewMixin):
         return True
 
     def _board_key(self, event: Key | Paste) -> bool:
-        """Ctrl+S opens the bot board; `/bots` does the same. Raw mode turns IXON off, so the key reaches the TUI."""
+        """Ctrl+S / Space b opens the bot board; Space w opens its Watches tab. Raw mode turns IXON off."""
+        if self._leader_matches(event, "w"):
+            self._watches("")
+            return True
         if not self._leader_matches(event, "b") and (not isinstance(event, Key) or event != Key(CHAR, "s", ctrl=True)):
             return False
         self._bots("")
@@ -10445,6 +10457,7 @@ class App(ModesMixin, AgentViewMixin):
             "diff": self._diff,
             "dag": self._dag,
             "bots": self._bots,
+            "watches": self._watches,
             "kanban": self._kanban,
             "copy": self._copy,
             "theme": self._theme,
@@ -12108,6 +12121,47 @@ class App(ModesMixin, AgentViewMixin):
         self._show_pager(BotBoard("bots", show=reader.show, refresh=reader.refresh, clock=self.wall_clock))
         reader.start(self._wake_loop)
 
+    def _watches(self, arg: str) -> None:
+        """This machine's Hermes cron watches and health, read-only, in the pager (`BotBoard`)."""
+        from .bot_board import BoardReader, BoardView, BotBoard  # on demand, like `_bots`
+
+        if self.board_reader is None:
+            self.board_reader = (self.make_board_reader or BoardReader)(self.environ, clock=self.wall_clock)
+        reader = self.board_reader
+        board = BotBoard(
+            "bots",
+            show=reader.show,
+            refresh=reader.refresh,
+            clock=self.wall_clock,
+            view=BoardView(tab="watches"),
+        )
+        if arg.strip().lower() == "new":
+            board.open_new_watch()
+        self._show_pager(board)
+        reader.start(self._wake_loop)
+        reader.show(board.view)
+
+    def _stage_watch_draft(self, prompt: str) -> None:
+        """Stage a new-watch prompt into the composer in INSERT mode, guarding any live draft."""
+        def apply(draft: Composer, _approved: object = None) -> None:
+            draft.replace(0, len(draft.text), prompt)
+            if draft.vim:
+                draft.set_vim(True)
+            self.dirty = True
+
+        if self._live_draft_nonempty():
+            self._confirm_draft_effect(
+                "Replace the current draft with the new watch prompt?",
+                "Replace draft",
+                apply,
+            )
+            return
+        apply(self._draft())
+
+    def _take_watch_pulse(self) -> None:
+        if self.watch_pulse is not None and self.watch_pulse.take():
+            self.dirty = True
+
     def _kanban(self, arg: str) -> None:
         from .kanban_actions import KanbanClient  # on demand: keep startup and bot_board lazy
         from .kanban_view import KanbanView
@@ -12748,6 +12802,7 @@ class App(ModesMixin, AgentViewMixin):
         return False
 
     def _leave_pager(self) -> None:
+        pending_draft = getattr(self.pager, "pending_draft", None)
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
         self.log_agent = ""
@@ -12757,6 +12812,8 @@ class App(ModesMixin, AgentViewMixin):
         self.terminal.write(ALT_SCREEN_OFF + self._caret_visibility())
         self._write_owed_transmits()
         self.composer._drop_pending()
+        if isinstance(pending_draft, str) and pending_draft:
+            self._stage_watch_draft(pending_draft)
         if self.redraw_after_pager:
             self.redraw_after_pager = False
             self._full_redraw()
@@ -13697,6 +13754,11 @@ class App(ModesMixin, AgentViewMixin):
             badge=badge,
             branch=branch_forms(self.git.state, self.theme) if self.git is not None and badge else (),
             background=background,
+            watch=(
+                watch_chip(self.watch_pulse.state.needs_action, self.theme)
+                if self.watch_pulse is not None and badge
+                else ()
+            ),
             right_spare=int(bool(self.session_title)),  # the title goes before the row does (`_compose_info_right`)
             right_full=right_full,
             editing=editing,
@@ -14775,6 +14837,11 @@ def _run(
                     # (`gateway_attach`).
                     git=make_git(cwd) if (cwd := environ.get("HERMES_TUI_CWD") or environ.get("HERMES_CWD")
                                           or environ.get("TERMINAL_CWD")) else None,
+                    watch_pulse=(
+                        WatchPulsePoller(bots_home)
+                        if (bots_home := watch_pulse_home(environ)) is not None
+                        else None
+                    ),
                     fetch_latest=fetch_latest,
                     contain_faults=contain_faults,
                 )
