@@ -70,7 +70,7 @@ lane 이벤트run fallback
 
 각 lane에는 작업 category가 붙습니다. category가 해당 lane의 model chain과 reasoning effort를 정합니다. 모든 chain을 직접 편집할 수 있습니다.
 
-category 18개, 각각 순서가 있는 chainultrabrain, deep, visual-engineering, quick, review, swarm…
+category 19개, 각각 순서가 있는 chainultrabrain, deep, visual-engineering, quick, review-deep, swarm…
 
 알리지 않고 낮은 등급으로 바꾸지 않습니다provider가 model을 거절하면 chain의 다음 model로 넘어갑니다.
 
@@ -125,13 +125,15 @@ google-search Google 검색에 근거한 조사 Gemini 4 Argon GPT-6.2 Sol Claud
 
 x-search X 실시간 검색 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
-review 다른 model이 diff를 깨뜨려 보는 검토 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
+review-deep 다른 model이 diff를 깨뜨려 보는 검토 GPT-6.2 Sol Claude Opus 5.5 xhigh
 
 swarm 여러 병렬 작업자가 각자 나눈 조각을 처리 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
 
 forensics 실제 증상이나 수집한 trace의 근본 원인 추적 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
 synthesize 여러 결과를 하나의 답으로 종합 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
+
+review-wide 1M 토큰 창으로 diff 주변 코드를 읽는 검토 Gemini 4 Neon Claude Opus 5.5 high
 
 모든 chain은 직접 순서를 바꿀 수 있습니다. ~/.omh/routing/model-chains.json을 고친 뒤 omh model-chains show로 적용된 내용을 출력합니다.
 
