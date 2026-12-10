@@ -1036,6 +1036,15 @@ def new_recurring_occurrence_id(revision_id: str, now: datetime | str | None = N
     return f"{_stamp(now)}-occurrence-{_slugify(revision_id)[:32]}-{secrets.token_hex(3)}"
 
 
+def _valid_cron_binding_time(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > 64:
+        return False
+    try:
+        return strict_fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
 def _cron_binding_errors(binding: object) -> list[str]:
     if not isinstance(binding, dict) or binding.keys() != _CRON_BINDING_FIELDS:
         return ["cron_binding must contain profile, job_id, bound_at, bound_by, and binding_surface"]
@@ -1044,7 +1053,9 @@ def _cron_binding_errors(binding: object) -> list[str]:
         value = binding[field]
         if not isinstance(value, str) or not pattern.fullmatch(value):
             errors.append(f"cron_binding.{field} must be a valid Hermes {field}")
-    for field in ("bound_at", "bound_by", "binding_surface"):
+    if not _valid_cron_binding_time(binding["bound_at"]):
+        errors.append("cron_binding.bound_at must be an ISO datetime with a UTC offset")
+    for field in ("bound_by", "binding_surface"):
         value = binding[field]
         if not isinstance(value, str) or not value.strip():
             errors.append(f"cron_binding.{field} must be a nonempty string")

@@ -569,7 +569,7 @@ never a log line. It reads on one thread for the session, never on the render pa
 and reads nothing while the board is closed.
 
 Watch detail also reads bounded regular recurring intent records from the
-launcher's `OMH_HOME` on that thread. It shows only linked intent IDs and drift
+launcher's `OMH_HOME` (or `~/.omh` when unset) on that thread. It shows only linked intent IDs and drift
 labels for the selected watch. No reconciliation is recorded, and the raw
 Hermes cron proof is unchanged.
 

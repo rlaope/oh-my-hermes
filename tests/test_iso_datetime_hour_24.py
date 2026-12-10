@@ -322,6 +322,8 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         [lambda m: lambda s: m._host_observations([{"kind": "host-kind", "reference": "host-ref", "observed_at": s}])]),
     ("src/workflows/realtime_voice_trial_receipts.py", "_parse_stamp"): (
         "omh.workflows.realtime_voice_trial_receipts", [lambda m: m._parse_stamp]),
+    ("src/workflows/recurring_intents.py", "_valid_cron_binding_time"): (
+        "omh.workflows.recurring_intents", [lambda m: m._valid_cron_binding_time]),
     ("src/workflows/recurring_intents.py", "_stamp"): ("omh.workflows.recurring_intents", [lambda m: m._stamp]),
     ("src/workflows/rejected_decision_evidence.py", "_timestamp"): (
         "omh.workflows.rejected_decision_evidence", [lambda m: m._timestamp]),

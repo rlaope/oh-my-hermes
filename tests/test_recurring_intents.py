@@ -101,6 +101,15 @@ class RecurringIntentCronBindingTests(unittest.TestCase):
                 bind_recurring_intent_cron(record, **(fields | {field: value}))
         self.assertTrue(validate_recurring_intent(record | {"cron_binding": None}))
 
+    def test_binding_timestamp_requires_an_offset_and_valid_time(self) -> None:
+        record = build_recurring_intent(REQUEST)
+        fields = dict(profile="default", job_id="job-1", bound_by="operator", binding_surface="cli")
+        for stamp in ("not a timestamp", "2026-12-10", "2026-12-10T01:02:03", "2026-12-10T24:00:00Z"):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, r"cron_binding\.bound_at"):
+                bind_recurring_intent_cron(record, **fields, bound_at=stamp)
+        bound = bind_recurring_intent_cron(record, **fields, bound_at="2026-12-10T01:02:03-03:00")
+        self.assertEqual(validate_recurring_intent(bound), [])
+
     def test_cli_persists_binding_and_unlinks_without_contacting_hermes(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]

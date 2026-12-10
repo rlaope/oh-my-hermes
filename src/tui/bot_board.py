@@ -1037,8 +1037,11 @@ def read_board(environ: Mapping[str, str], view: BoardView, now: float) -> Board
     """Every profile's row, watches view, and what `view` opens: one profile's sessions, or one session's messages."""
     current, homes = board_homes(environ)
     messaging = read_messaging(homes[0][1]) if homes else {}
-    store = environ.get("OMH_HOME") if view.watch_key is not None else None
-    watches_view = read_watches(homes[0][1], now=now, omh_home=Path(store) if store else None) if homes else None
+    store = None
+    if view.watch_key is not None and homes:
+        explicit_home = environ.get("OMH_HOME")
+        store = Path(explicit_home) if explicit_home else Path.home() / ".omh"
+    watches_view = read_watches(homes[0][1], now=now, omh_home=store) if homes else None
     watch_counts = _profile_watch_counts(watches_view)
     profiles = tuple(
         replace(
