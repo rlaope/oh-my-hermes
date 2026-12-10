@@ -122,7 +122,7 @@ import unicodedata
 from . import dag_core
 from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
 from .delegation_ledger import ledger_key
-from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
 from .omh_identities import IDENTITY_REFERENCE_RE, resolve_identity
 
@@ -185,6 +185,9 @@ MAX_LOST_REOFFERS_LIMIT: Final = 10
 # A child counts for an attempt when it started no earlier than this before the attempt was handed out.
 BIND_SLACK_SECONDS: Final = 2.0
 CATEGORIES: Final = tuple(HERMES_MIXTURE_CATEGORY_CHAINS)
+# The two review lanes (`review` split on 2026-12-10): a `role=review` node takes one of them, and a review step runs
+# both side by side, review-deep on the diff and review-wide on the code around it, the parent merging what each finds.
+REVIEW_CATEGORIES: Final = frozenset({"review-deep", "review-wide"})
 DEEP_CATEGORIES: Final = frozenset({"deep", "deep-work"})
 # The categories that carry the one judgement deciding a run (a design decision, a root cause, a contested
 # trade-off); a graph this wide with none of them is told to give that node `ultrabrain` (`no_judgement_node`).
@@ -424,7 +427,13 @@ def read_run(path: Path) -> dict[str, Any] | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
-    return raw if _record_shape_ok(raw) else None
+    if not _record_shape_ok(raw):
+        return None
+    # A run defined before a category rename stores the old name (`review` before the 2026-12-10 split); it reads as
+    # the category the name became, so the run keeps going across the update.
+    for node in raw["nodes"]:
+        node["category"] = MIXTURE_CATEGORY_ALIASES.get(node["category"], node["category"])
+    return raw
 
 
 def _record_shape_ok(raw: object) -> bool:
@@ -469,7 +478,8 @@ def _record_shape_ok(raw: object) -> bool:
             return False
         if any("stage" in item and item["stage"] not in LIFECYCLE_STAGES for item in node["attempts"]):
             return False
-        if not isinstance(node.get("prompt"), str) or node.get("category") not in CATEGORIES:
+        if not isinstance(node.get("prompt"), str) or (
+                node.get("category") not in CATEGORIES and node.get("category") not in MIXTURE_CATEGORY_ALIASES):
             return False
         if "role" in node and node["role"] not in ROLES:
             return False
@@ -598,6 +608,8 @@ def _validated_node(raw: object, owners: Collection[str] = EXTERNAL_OWNERS) -> d
         raise DagRefusal("invalid_label",
                          f"Node {node_id}: a label cannot hold a [dag:...] or [omh-team:...] marker; OMH adds its own.")
     category = raw.get("category")
+    # `review` (before the 2026-12-10 split) is review-deep.
+    category = MIXTURE_CATEGORY_ALIASES.get(category, category) if isinstance(category, str) else category
     if category not in CATEGORIES:
         raise DagRefusal("invalid_category", f"Node {node_id} needs a category: {', '.join(CATEGORIES)}.")
     prompt = raw.get("prompt")
@@ -1147,7 +1159,7 @@ def lint(nodes: Sequence[Mapping[str, Any]], *, defining: bool = True) -> list[s
     # Only a declared review: a guessed one (a role-less or stored node) is not asked to move. Verify nodes are left
     # alone: they judge the run goal, which can need a high category.
     findings += [f"review_not_review_category:{node['id']}" for node in nodes
-                 if node.get("role") == "review" and node["category"] != "review"]
+                 if node.get("role") == "review" and node["category"] not in REVIEW_CATEGORIES]
     # A build node that writes code and says nothing about what the parent will check when it reads the work.
     findings += [f"no_review_focus:{node['id']}" for node in nodes
                  if node_role(node) == DEFAULT_ROLE and node["write_scope"] and writes_code(node)

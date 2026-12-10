@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "832307f04820d610d9e0dddaefefff3749ec6a82",
+  "source_commit": "89d1bed4f46cd4dea0700640aacce2b52509b9f3",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -35,11 +35,11 @@
     "install.doctor.note": "之后用 <code>omh update</code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。",
     "sponsors.opengateway": "通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。",
     "models.title": "每个工作分支使用各自的模型",
-    "models.lead": "十八个类别各有一条有序模型链。<code>omh model</code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，<code>/omh-model</code> 会打开同一个选择器。",
+    "models.lead": "十九个类别各有一条有序模型链。<code>omh model</code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，<code>/omh-model</code> 会打开同一个选择器。",
     "route.state.owner_default": "没有符合条件的候选，所选执行者保留其默认模型。",
     "chain.title": "内置模型链及其顺序",
     "chain.edit": "每条模型链都可自行重新排序。编辑 <code>~/.omh/routing/model-chains.json</code>，再运行 <code>omh model-chains show</code>，输出当前生效的配置。",
-    "chain.review": "由另一个模型尝试找出变更中的问题",
+    "chain.review-deep": "由另一个模型尝试找出变更中的问题",
     "chain.swarm": "多个工作者并行处理互不重叠的部分",
     "chain.forensics": "追查实时症状或已捕获追踪记录的根因",
     "ulw.lead": "十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。",
@@ -74,8 +74,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "623e1e1fdc6e923df6258fdf14515b2748936c763beb9138662dba8de31ebe16",
-        "site/i18n.js": "f23ae09917a9ed3fe68fdec5776db45bbbffeffe7f70e80786a2d121dc0ae4e3"
+        "site/index.html": "93d5c0d2147baa170786833951df4900fbb6f45e2d3c5889f5f80155b6cfcf83",
+        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f"
       },
       "metadata": {
         "title": "Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用",
@@ -357,9 +357,9 @@
         {
           "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
           "expect": {
-            "text": "Eighteen categories, an ordered chain each"
+            "text": "Nineteen categories, an ordered chain each"
           },
-          "text": "十八个类别，各有一条有序模型链"
+          "text": "十九个类别，各有一条有序模型链"
         },
         {
           "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",
@@ -818,7 +818,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
-        "site/i18n.js": "f23ae09917a9ed3fe68fdec5776db45bbbffeffe7f70e80786a2d121dc0ae4e3",
+        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
       "metadata": {

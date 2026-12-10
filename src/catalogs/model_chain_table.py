@@ -129,10 +129,11 @@ CHAIN_SURFACE_PURPOSES: Final[dict[str, str]] = {
     "deep-work": "Long tasks at frontier depth",
     "google-search": "Research grounded in Google Search",
     "x-search": "Live search on X",
-    "review": "A different model tries to break the diff",
+    "review-deep": "A different model tries to break the diff",
     "swarm": "Many parallel workers on separate slices",
     "forensics": "Root-causing a live symptom or a captured trace",
     "synthesize": "Merging many results into one answer",
+    "review-wide": "Reads the code around the diff in a 1M-token window",
     "domain.x_platform_data": "X-platform data affinity",
     "last_resort.any": "Last resort when a chain is exhausted",
 }

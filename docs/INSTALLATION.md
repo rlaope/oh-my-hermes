@@ -2961,10 +2961,11 @@ The shipped catalog is editorial policy, not benchmark output:
 | `deep-work` | Long tasks at frontier depth | Claude Opus 5.5 (`max`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`max`) |
 | `google-search` | Research grounded in Google Search | Gemini 4 Argon (`medium`), GPT-6.2 Sol (`medium`), Claude Opus 5.5 (`medium`) |
 | `x-search` | Live search on X | Grok 4.7 (`high`), Gemini 4 Hydrogen (`high`), Kimi K3.1 Pro (`high`) |
-| `review` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.5 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
+| `review-deep` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.5 (`xhigh`) |
 | `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GLM 5.3 Flash (`low`), GPT-6 Luna (`low`) |
 | `forensics` | Root-causing a live symptom or a captured trace | GPT-6.2 Astra (`xhigh`), Claude Opus 5.5 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
 | `synthesize` | Merging many results into one answer | Claude Opus 5.5 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
+| `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.5 (`high`) |
 | `x_platform_data` affinity | X-platform data affinity | Grok Build 0.1, Kimi K3.1 Pro, Gemini 4 Argon |
 | Shared final order (`last_resort.any`) | Last resort when a chain is exhausted | Claude Opus 5.5 (`medium`), GPT-6.2 Sol (`medium`) |
 <!-- omh:model-chain-table:end -->

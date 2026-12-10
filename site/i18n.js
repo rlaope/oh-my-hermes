@@ -432,10 +432,10 @@ window.OMH_I18N = {
       zh: "每条 lane 用自己的模型"
     },
     "models.lead": {
-      en: "Eighteen categories ship with an ordered chain each. <code>omh model</code> opens the picker: arrow keys pick the category, left and right change the head model, minus and plus change the effort. The same picker opens inside the OMH TUI as <code>/omh-model</code>.",
-      ko: "카테고리 18개가 각자 순서 있는 chain과 함께 제공됩니다. <code>omh model</code>이 피커를 엽니다. 화살표 키로 카테고리를 고르고, 좌우로 첫 모델을, -/+로 effort를 바꿉니다. OMH TUI 안에서는 <code>/omh-model</code>이 같은 피커를 엽니다.",
-      ja: "18 のカテゴリが、それぞれ順序付きの chain とともに出荷されます。<code>omh model</code> でピッカーが開きます。矢印キーでカテゴリを選び、左右で先頭モデルを、-/+ で effort を変えます。OMH TUI では <code>/omh-model</code> が同じピッカーを開きます。",
-      zh: "十八个类别各自附带一条有序 chain。<code>omh model</code> 打开选择器：方向键选类别，左右切换首选模型，-/+ 调整 effort。在 OMH TUI 里，<code>/omh-model</code> 打开同一个选择器。"
+      en: "Nineteen categories ship with an ordered chain each. <code>omh model</code> opens the picker: arrow keys pick the category, left and right change the head model, minus and plus change the effort. The same picker opens inside the OMH TUI as <code>/omh-model</code>.",
+      ko: "카테고리 19개가 각자 순서 있는 chain과 함께 제공됩니다. <code>omh model</code>이 피커를 엽니다. 화살표 키로 카테고리를 고르고, 좌우로 첫 모델을, -/+로 effort를 바꿉니다. OMH TUI 안에서는 <code>/omh-model</code>이 같은 피커를 엽니다.",
+      ja: "19 のカテゴリが、それぞれ順序付きの chain とともに出荷されます。<code>omh model</code> でピッカーが開きます。矢印キーでカテゴリを選び、左右で先頭モデルを、-/+ で effort を変えます。OMH TUI では <code>/omh-model</code> が同じピッカーを開きます。",
+      zh: "十九个类别各自附带一条有序 chain。<code>omh model</code> 打开选择器：方向键选类别，左右切换首选模型，-/+ 调整 effort。在 OMH TUI 里，<code>/omh-model</code> 打开同一个选择器。"
     },
     "route.state.resolved": {
       en: "A confirmed model was selected.",
@@ -569,7 +569,7 @@ window.OMH_I18N = {
       ja: "X のリアルタイム検索",
       zh: "X 上的实时搜索"
     },
-    "chain.review": {
+    "chain.review-deep": {
       en: "A different model tries to break the diff",
       ko: "다른 모델이 diff를 깨뜨려 보는 검토",
       ja: "別のモデルが diff を壊しにかかるレビュー",
@@ -592,6 +592,12 @@ window.OMH_I18N = {
       ko: "여러 결과를 하나의 답으로 종합",
       ja: "多くの結果を一つの答えに統合",
       zh: "将多个结果合并为一个答案"
+    },
+    "chain.review-wide": {
+      en: "Reads the code around the diff in a 1M-token window",
+      ko: "1M 토큰 창으로 diff 주변 코드를 읽는 검토",
+      ja: "1M トークンのウィンドウで diff の周辺コードを読むレビュー",
+      zh: "用 1M token 窗口阅读 diff 周围的代码"
     },
     "chain.edit": {
       en: "Every chain is yours to reorder. Edit <code>~/.omh/routing/model-chains.json</code>, then run <code>omh model-chains show</code> to print what is in effect.",

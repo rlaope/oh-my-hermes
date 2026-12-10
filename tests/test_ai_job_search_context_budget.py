@@ -222,8 +222,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 551032 -> 555442 and the digest re-derived: merged with the bot-template branch, bot-template adds
             # one row to each producer (+4410 and +943 with separators); dropping only that row reproduces
             # 7a56ace7...e763f at 551032 and adad03a4...9d4b at 147372.
-            (skill_capabilities, 555442, FULL_ROW_DELTA_CAP,
-             '9a07210f82e60876214bbea4219f409136319c42f8ef87702e6c0ca56d5cd690',
+            # 555442 -> 555537 and the digest re-derived: the review split moves the dag-ulw row's routing quality
+            # bar (two review nodes, review-deep and review-wide, where it said one on `review`; +95, at
+            # FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT); no other row moved, and the pin before it was 9a07210f...d690.
+            (skill_capabilities, 555537, FULL_ROW_DELTA_CAP,
+             '1680cf56235277457a7a2d6e84af417654f53fa48b8ddcab3100e5b2cca95cb2',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 148315, STANDALONE_ROW_DELTA_CAP,
              'b8cefdf3ebb50457f29264250068856d9302bffc0748290527bbcf0629fe7bf4',
@@ -630,11 +633,15 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # The Google route choice (plan or Gemini API key, `omh model-chains provider gemini-route`) then
         # joins model-setup's provider next action; only model-setup moves, and the pin before it was
         # 703bced0b87a22eb47478193e7a38588b4d905517fa082d4d68114edda4e927d. Re-derived from the producer.
-        # Merged with main: automation-blueprint then names the opt-in quiet_swe_watch preset, the
-        # watch-graduation card and read-only `omh hermes cron-proof`; only automation-blueprint moves. This
-        # branch's pin was 12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b, and main's was
-        # 9613736f21df657fe1d9e91f2d8f4fbc4eee14c3d69c703c69b7479f022df7f2. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef')
+        # The review split then moves model-setup's chain list (review-deep, review-wide) and dag-ulw's review
+        # guidance (two review nodes side by side); only those two move, and the pin before it was
+        # 12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b. Re-derived from the producer.
+        # Merged with the Google AI Ultra branch after its merge with main: automation-blueprint then names the
+        # opt-in quiet_swe_watch preset, the watch-graduation card and read-only `omh hermes cron-proof`; only
+        # automation-blueprint moves. This branch's pin was
+        # cce44c59df59431addb3e36d2b291b25f449b30506b586fabf341494586c08ac, and the base branch's was
+        # 2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), 'f164679c632377bdb7e8e09283445b32e6e20da357eed1bbd784aabd9c6e9598')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -692,7 +699,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         from omh.maintenance.drift import budget_metrics
         expected = {
             'skill_index_line_max_chars': 99,  # Word-boundary cut matching Hermes' clip_skill_description (-1).
-            'plugin_tool_schema_chars': 64892,  # dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645).
+            'plugin_tool_schema_chars': 64932,  # dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645). Then the review split: review-deep and review-wide in both category enums (+40).
             'pre_llm_call_context_chars_max': 6001,  # The pi-family runtime rename (+6), the route-hint dedup (-154), then the console choices line (+409), then its ask-shape rule (+53), then tightened skill_candidate_line (-29).
             'pre_llm_call_context_fallback_chars_max': 7674,  # The same rename (+6), the human-voice primer sentence (+116), the route-hint dedup (-154), then the console choices line (+409), then the mid-turn steer sentence (+117), then the ask-shape rule (+53), then tightened candidate line (-29) and primer scope (+4).
             'awareness_primer_markdown_chars': 4170,  # Human-voice reply sentence (+110), full skill names in the checkpoint (+55), then loadable labels there (+49), on the card and cue lines (+239) and in the lane keys (+78), then the mid-turn steer line (+117).

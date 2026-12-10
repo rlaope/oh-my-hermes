@@ -715,11 +715,13 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(properties["outcome"]["enum"].count("parked"), 1)
         properties["outcome"]["enum"].remove("parked")
         # The node `category` enum is the routable vocabulary, which grew by
-        # the six routing-recipe categories on 2026-10-28 (+75, funded by its
-        # own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry). Strip exactly those so the
+        # the six routing-recipe categories on 2026-10-28 (+75) and by the
+        # review split on 2026-12-10 (`review` -> `review-deep`, and
+        # `review-wide` appended: +20), each funded by its own
+        # PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry. Strip exactly those so the
         # approved schema below is still compared intact.
         category_enum = properties["nodes"]["items"]["properties"]["category"]["enum"]
-        recipe = ["google-search", "x-search", "review", "swarm", "forensics", "synthesize"]
+        recipe = ["google-search", "x-search", "review-deep", "swarm", "forensics", "synthesize", "review-wide"]
         self.assertEqual(category_enum[-len(recipe):], recipe)
         del category_enum[-len(recipe):]
         # The node `role` field (+85, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry) is stripped the same way, from
@@ -932,7 +934,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 85 + 70 + 62 + 3 + 37 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

@@ -117,6 +117,8 @@ _RECORD_ID_TERMS: tuple[str, ...] = (
     "simple-work",
     "google-search",
     "x-search",
+    "review-deep",
+    "review-wide",
     "unspecified-high",
     "unspecified-low",
     "done_unverified",
@@ -131,7 +133,7 @@ _RECORD_ID_TERMS: tuple[str, ...] = (
 )
 _ORDINARY_CATEGORY_IDS: frozenset[str] = frozenset(
     {
-        "architect", "artistry", "capable", "deep", "deep-work", "forensics", "quick", "review",
+        "architect", "artistry", "capable", "deep", "deep-work", "forensics", "quick",
         "swarm", "synthesize", "writing",
     }
 )

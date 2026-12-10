@@ -20,7 +20,7 @@ from ..plugin_bundle.omh.hermes_delegation import (
     GEMINI_ROUTE_API_KEY,
 )
 from .model_contracts import dated_snapshot_base
-from .model_routing import MODEL_CATEGORIES, MODEL_ROLES
+from .model_routing import MODEL_CATEGORIES, MODEL_ROLES, canonical_model_category
 
 
 MODEL_RECOMMENDATION_CATALOG_SCHEMA_VERSION: Final[str] = "model_recommendation_catalog/v2"
@@ -262,7 +262,8 @@ _GEMINI_HYDROGEN = _candidate(
     reasoning="Editorial general-work recommendation on the Google AI Ultra plan; not a benchmark claim.",
 )
 # Gemini 4 Neon: Hydrogen's ladder at twice its API list price; the owner's
-# pick at the head of `deep` (ahead of Carbon) and as artistry's Gemini entry.
+# pick at the head of `deep` (ahead of Carbon), as artistry's Gemini entry,
+# and at the head of `review-wide` (2026-12-10).
 _GEMINI_NEON = _candidate(
     "gemini-4-neon",
     "gemini",
@@ -540,14 +541,17 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_GEMINI_HYDROGEN, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
         ],
-        # review: a different model tries to break the diff. The category is
-        # named like the `review` ROLE but is a separate vocabulary: the role
-        # still resolves through unspecified-high/unspecified-low and never
-        # reaches this chain.
-        "review": [
+        # review-deep: diff-level correctness, a different model trying to
+        # break the diff (bugs, edge cases). It took the slot and the label of
+        # `review` when the category split in two (owner decision,
+        # 2026-12-10); `review` stays an accepted alias for it. The category
+        # is named like the `review` ROLE but is a separate vocabulary: the
+        # role still resolves through unspecified-high/unspecified-low and
+        # never reaches this chain. Kimi K3.1 Pro left the tail, so
+        # (kimi-k3.1-pro, xhigh) now projects to forensics.
+        "review-deep": [
             _with_effort(_SOL, "xhigh"),
             _with_effort(_OPUS_55, "xhigh"),
-            _with_effort(_KIMI_K31_PRO, "xhigh"),
         ],
         # swarm: many parallel workers on separate slices, so cost leads. No
         # plan model (owner decision, 2026-12-10): parallel workers would hit
@@ -573,6 +577,18 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_SOL, "xhigh"),
             _with_effort(_GEMINI, "high"),
+        ],
+        # review-wide: the second review lane (owner decision, 2026-12-10),
+        # appended after synthesize by the same tie-break rule. It reads the
+        # code around the diff through a 1M-token window: cross-file
+        # contracts, call-site regressions, docs and tests that no longer
+        # agree with the change. Opus 5.5 follows the plan model, so the pool
+        # rule above holds. Its head is deep's head (accepted collision,
+        # 2026-12-10): deep keeps the (gemini-4-neon, high) label, and
+        # review-wide is a label only a routed lane carries.
+        "review-wide": [
+            _with_effort(_GEMINI_NEON, "high"),
+            _with_effort(_OPUS_55, "high"),
         ],
     },
     "role_suggestions": {
@@ -658,7 +674,7 @@ def load_recommendation_overrides(
     normalized: dict[str, object] = {
         "schema_version": schema_version,
         "categories": _normalize_section(
-            raw.get("categories", {}), allowed=MODEL_CATEGORIES, section="categories"
+            _canonical_category_keys(raw.get("categories", {})), allowed=MODEL_CATEGORIES, section="categories"
         ),
         "role_suggestions": _normalize_section(
             raw.get("role_suggestions", {}),
@@ -848,6 +864,20 @@ def resolve_model_recommendation(
         available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
         inactive_candidates=inactive_candidates,
     )
+
+
+def _canonical_category_keys(value: object) -> object:
+    """Category keys under a retired name (`review`, split on 2026-12-10) read as their successor.
+
+    A key already spelled the canonical way wins over its alias; anything else is left for the section check.
+    """
+    if not isinstance(value, Mapping):
+        return value
+    renamed = {name: canonical_model_category(name) or name for name in value}
+    result = {name: chain for name, chain in value.items() if renamed[name] == name}
+    for name, chain in value.items():
+        result.setdefault(renamed[name], chain)
+    return result
 
 
 def _normalize_section(

@@ -72,7 +72,7 @@ OMH 终端界面真实录屏 · 7 个工作分支 · 4 层 · 每个分支均被
 
 每个工作分支都有一个工作类别，由类别决定该分支的模型链和推理强度。每条模型链都可自行编辑。
 
-十八个类别，各有一条有序模型链ultrabrain, deep, visual-engineering, quick, review, swarm…
+十九个类别，各有一条有序模型链ultrabrain, deep, visual-engineering, quick, review-deep, swarm…
 
 不会悄悄降级提供商拒绝某个模型时，模型链会转到下一个模型。
 
@@ -127,13 +127,15 @@ google-search 以 Google 搜索为依据的调研 Gemini 4 Argon GPT-6.2 Sol Cla
 
 x-search X 上的实时搜索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
-review 由另一个模型尝试找出变更中的问题 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
+review-deep 由另一个模型尝试找出变更中的问题 GPT-6.2 Sol Claude Opus 5.5 xhigh
 
 swarm 多个工作者并行处理互不重叠的部分 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
 
 forensics 追查实时症状或已捕获追踪记录的根因 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
 synthesize 将多个结果合并为一个答案 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
+
+review-wide 用 1M token 窗口阅读 diff 周围的代码 Gemini 4 Neon Claude Opus 5.5 high
 
 每条模型链都可自行重新排序。编辑 ~/.omh/routing/model-chains.json，再运行 omh model-chains show，输出当前生效的配置。
 

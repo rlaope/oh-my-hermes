@@ -513,7 +513,12 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # local; no second tool or action schema. Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
 # 65537 -> 64892: omh_memory adds verbatim/source_label/wing/room while tightening existing omh_memory descriptions (-645).
 # Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64892
+# 64892 -> 64932: the category `review` splits into `review-deep` and `review-wide` (2026-12-10). Both tools whose
+# `category` enum is the closed mixture vocabulary grow by the rename (+5) and the new value (+15): omh_dag
+# 5045 -> 5065 (+20) and omh_delegate_route 4414 -> 4434 (+20). An enum value cannot be shortened without renaming
+# the category; `review` stays accepted at runtime as an alias and is not listed. Measured by
+# per_turn_context.plugin_tool_schema_chars_by_tool() against the schema before this change. No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64932
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain
@@ -1160,7 +1165,10 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64892
 # 554104 -> 558514: merged with the bot-template branch, one `bot-template` capability row (4408)
 # plus its separator (+4410); dropping only that row reproduces 554104. Measured from the producer.
 # No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 558514
+# 558514 -> 558609 (2026-12-10): the review split; the dag-ulw row's routing quality bar says a review is two
+# `role=review` nodes side by side, `review-deep` on the diff and `review-wide` on the code around it, where it
+# said one node on `review` (+95, only that row). Measured from the producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 558609
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

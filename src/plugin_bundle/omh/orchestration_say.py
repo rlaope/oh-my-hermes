@@ -99,10 +99,11 @@ ROUTE_PURPOSE_PHRASES: Final[dict[str, str]] = {
     "deep-work": "long, demanding tasks",
     "google-search": "research grounded in Google Search",
     "x-search": "live search on X",
-    "review": "an independent attempt to break the change",
+    "review-deep": "an independent attempt to break the change",
     "swarm": "one of many parallel slices",
     "forensics": "root-causing a live symptom or a captured trace",
     "synthesize": "merging many results into one answer",
+    "review-wide": "reading the code around the change for what it breaks elsewhere",
 }
 ROUTE_NO_PURPOSE_REASONS: Final[dict[str, str]] = {
     "deep": "a strength tier; it names no kind of work",

@@ -14,6 +14,27 @@ All notable changes will be documented here.
   unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
   never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
 
+- **Code review now runs two model lanes, `review-deep` and `review-wide`, side by side.** The model-chain
+  category `review` splits in two (owner decision). `review-deep` is diff-level correctness, a different model
+  trying to break the diff: GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh`. `review-wide` reads the code around the
+  diff through a 1M-token window, for cross-file contracts, call-site regressions and docs or tests that no longer
+  agree: Gemini 4 Neon, then Claude Opus 5.5, at `high`. The `dag-ulw` guidance asks for both as two `role=review`
+  nodes, and the MCP `omh_dag_plan` planner adds both review lanes before verify when it has room. `review` keeps
+  working as a name for `review-deep` in units, scripts, DAG nodes and `omh model-chains set review ...`, and the
+  `review` role is unchanged. If your `~/.omh/routing/model-chains.json` names `review`, `omh update` (or the next
+  `omh model-chains` command) moves it once: your chain becomes `review-deep`, `review-wide` gets no entry of its own so
+  the shipped chain (ordered by your providers) keeps applying and keeps following updates (when every chain you set
+  runs on a local model, it gets a copy of your `review-deep` chain instead), and one line says what moved. While any
+  installed OMH plugin (the main home's or a bot profile's, including one Hermes installed) is older than this
+  release, a gateway still runs the old plugin, or the update did not finish, nothing is written and one line says
+  so, because an older plugin cannot read the new file; after updating and restarting, the next `omh update` or `omh
+  model-chains` run finishes it. `omh model-chains set` still writes the one category you name and warns when an
+  older plugin is live. A `review-deep` or `review-wide` chain you already set is never
+  overwritten, a file that is not valid or is a symbolic link is left as it is with a warning, and the file keeps its
+  permissions. Editorial and unmeasured. Before downgrading OMH below this release, restore
+  `~/.omh/routing/model-chains.json.pre-review-split` (the file as it was before the split) over
+  `model-chains.json`: an older plugin rejects a file that names `review-deep` and ignores every chain in it.
+
 - **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
   now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
   Gemini 4 Hydrogen, Neon and Carbon and Gemini 3.5 Flash-Lite from one pooled monthly allowance. Each now has an

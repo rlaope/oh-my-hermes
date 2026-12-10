@@ -70,7 +70,7 @@ OMH ターミナル UI の実録 · 7 レーン · 4 階層 · 全レーンが�
 
 各レーンには作業カテゴリが付いています。カテゴリがそのレーンのモデルチェーンと推論 effort を選び、すべてのチェーンを編集できます。
 
-18 のカテゴリに、それぞれ順序付きチェーンがありますultrabrain, deep, visual-engineering, quick, review, swarm…
+19 のカテゴリに、それぞれ順序付きチェーンがありますultrabrain, deep, visual-engineering, quick, review-deep, swarm…
 
 無断で性能を下げませんプロバイダーがモデルを拒否した場合は、チェーンの次のモデルに進みます。
 
@@ -125,13 +125,15 @@ google-search Google 検索に基づく調査 Gemini 4 Argon GPT-6.2 Sol Claude 
 
 x-search X のリアルタイム検索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
-review 別のモデルが diff を壊しにかかるレビュー GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
+review-deep 別のモデルが diff を壊しにかかるレビュー GPT-6.2 Sol Claude Opus 5.5 xhigh
 
 swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
 
 forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
 synthesize 多くの結果を一つの答えに統合 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
+
+review-wide 1M トークンのウィンドウで diff の周辺コードを読むレビュー Gemini 4 Neon Claude Opus 5.5 high
 
 すべてのチェーンは自分で並べ替えられます。~/.omh/routing/model-chains.json を編集し、omh model-chains show で有効な内容を表示します。
 
