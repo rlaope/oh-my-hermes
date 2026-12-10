@@ -39,7 +39,7 @@ from ..coding.data_handling_policy import (
 )
 from ..coding.model_contracts import contract_effort_option
 from ..coding.model_routing import NON_GENERATIVE_MODEL_CLASS, REASONING_EFFORT_LADDER, model_class
-from ..local_store import atomic_write_text
+from ..local_store import atomic_replace_text, atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
     APPROX_PRICE_PER_MTOK,
     HERMES_MIXTURE_CATEGORY_CHAINS,
@@ -77,7 +77,7 @@ from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg
 from ..tui.theme import DEFAULT_LAUNCH, LAUNCH_PRESETS, Theme, build_theme, with_launch_look, without_colour
 from .common import _paths
-from .language import tr
+from .language import language_from_env, normalize_language, tr
 from .model_chain_picker import pick_chains_interactively
 
 # From `quickstart`, not `setup`, for the reason `theme` gives: importing the
@@ -142,18 +142,89 @@ def _write_document(omh_home, document: dict[str, object]) -> str:
 MODEL_CHAIN_MIGRATION_SCHEMA_VERSION = "model_chain_migration/v1"
 
 
+REVIEW_SPLIT_BACKUP_SUFFIX = ".pre-review-split"
+# An unreadable document can still be told apart by whether it names `review` at all; nothing else is read from it.
+_REVIEW_KEY_RE = re.compile(r'"review"\s*:')
+
+
+def _review_split_document(path) -> tuple[str, bytes, object]:
+    """Read the override document for the split: (status, bytes read, parsed document or None).
+
+    The status is `absent`, `symlink`, `invalid`, `not_needed` or `pending` (a valid document that names `review`).
+    """
+    if path.is_symlink():
+        return "symlink", b"", None
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return "absent", b"", None
+    except OSError:
+        return "invalid", b"", None
+    try:
+        raw = _strict_json_loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return "invalid", data, None
+    _overrides, status = parse_mixture_chain_overrides(raw)
+    if status.startswith("invalid"):
+        return "invalid", data, raw
+    if not any(alias in raw["categories"] for alias in MIXTURE_CATEGORY_ALIASES):
+        return "not_needed", data, raw
+    return "pending", data, raw
+
+
+def _names_review(data: bytes, raw: object) -> bool:
+    """Whether an invalid document carries a `review` key, so the warning about the split concerns it."""
+    categories = raw.get("categories") if isinstance(raw, dict) else None
+    if isinstance(categories, dict):
+        return any(alias in categories for alias in MIXTURE_CATEGORY_ALIASES)
+    return raw is None and bool(_REVIEW_KEY_RE.search(data.decode("utf-8", "replace")))
+
+
+def review_split_pending(omh_home) -> bool:
+    """True when a valid override document still names `review`: the split has something to write."""
+    return _review_split_document(mixture_chain_overrides_path(omh_home))[0] == "pending"
+
+
+def _every_chain_is_local(categories: dict[str, object]) -> bool:
+    from ..plugin_bundle.omh.local_runtime import is_local_model_id
+
+    models = [entry.get("model") for entries in categories.values() if isinstance(entries, list)
+              for entry in entries if isinstance(entry, dict)]
+    return bool(models) and all(is_local_model_id(model) for model in models)
+
+
+def _keep_backup(path, data: bytes, mode: int) -> str:
+    """Write the document as it was before the split beside it, once; an existing backup is the older original."""
+    backup = path.with_name(path.name + REVIEW_SPLIT_BACKUP_SUFFIX)
+    try:
+        descriptor = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode or 0o644)
+    except FileExistsError:
+        return str(backup)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
+    return str(backup)
+
+
 def migrate_review_split(omh_home, hermes_home=None) -> dict[str, object]:
     """Rewrite an override document that still names `review` (before the 2026-12-10 split).
 
     Once and idempotent. The person's `review` chain becomes `review-deep`
     unchanged; `review-wide` starts at the shipped chain, ordered by this
-    machine's providers the way every shipped chain is; the `review` key goes.
-    A `review-deep` or `review-wide` key already in the document is never
-    overwritten. The document is rewritten atomically, and only when it is
-    valid: an unreadable or invalid one is left byte for byte as it was and
-    reported, and the reader keeps resolving `review` to `review-deep` in
-    memory, so routing is the same either way. `omh update` runs this after
-    every install, and every `omh model-chains` command before it reads.
+    machine's providers the way every shipped chain is -- or, when every
+    chain the person set runs on a local model, at a copy of their
+    review-deep chain, so a local-only machine never gains a cloud lane. The
+    `review` key goes. A `review-deep` or `review-wide` key already in the
+    document is never overwritten.
+
+    Before the write the document is copied to `model-chains.json.pre-review-split`
+    (a plugin from before the split rejects the migrated document, so that copy
+    is what a downgrade restores). The write keeps the file's mode and
+    replaces nothing when the file changed since it was read. A symbolic link
+    is never written through or replaced, and an unreadable or invalid
+    document is left byte for byte as it was; both are reported, and the
+    reader keeps resolving `review` to `review-deep` in memory, so routing is
+    the same either way. `omh update` runs this once no gateway still runs
+    the old plugin, and every `omh model-chains` command before it reads.
     """
     path = mixture_chain_overrides_path(omh_home)
     result: dict[str, object] = {
@@ -161,19 +232,18 @@ def migrate_review_split(omh_home, hermes_home=None) -> dict[str, object]:
         "migration": "review_split",
         "path": str(path),
     }
-    try:
-        raw = _strict_json_loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {**result, "status": "absent"}
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-        return {**result, "status": "invalid", "reason": "invalid: unreadable JSON"}
-    _overrides, status = parse_mixture_chain_overrides(raw)
-    if status.startswith("invalid"):
-        return {**result, "status": "invalid", "reason": status}
+    status, data, raw = _review_split_document(path)
+    if status == "invalid":
+        if not _names_review(data, raw):
+            return {**result, "status": "not_needed"}
+        reason = "invalid: unreadable JSON" if raw is None else parse_mixture_chain_overrides(raw)[1]
+        return {**result, "status": "invalid", "reason": reason}
+    if status != "pending":
+        return {**result, "status": status}
+    assert isinstance(raw, dict)
     categories = raw["categories"]
+    local_only = _every_chain_is_local(categories)
     aliases = [alias for alias in MIXTURE_CATEGORY_ALIASES if alias in categories]
-    if not aliases:
-        return {**result, "status": "not_needed"}
     moved: dict[str, object] = {}
     kept: list[str] = []
     for alias in aliases:
@@ -186,6 +256,11 @@ def migrate_review_split(omh_home, hermes_home=None) -> dict[str, object]:
             moved[canonical] = chain_text(tuple((e["model"], e.get("reasoning_effort", "")) for e in entries))
     if "review-wide" in categories:
         kept.append("review-wide")
+    elif local_only:
+        categories["review-wide"] = [dict(entry) for entry in categories["review-deep"]]
+        moved["review-wide"] = chain_text(
+            tuple((e["model"], e.get("reasoning_effort", "")) for e in categories["review-wide"]))
+        result["review_wide_source"] = "review-deep"
     else:
         wide = HERMES_MIXTURE_CATEGORY_CHAINS["review-wide"]
         entitlements, _status, _providers = effective_provider_entitlements(omh_home, hermes_home)
@@ -194,16 +269,33 @@ def migrate_review_split(omh_home, hermes_home=None) -> dict[str, object]:
             wide = entitlement_shaped_chain(wide, entitlements, routes)
         categories["review-wide"] = [{"model": model, "reasoning_effort": effort} for model, effort in wide]
         moved["review-wide"] = chain_text(wide)
+    text = json.dumps(raw, indent=2, sort_keys=True) + "\n"
+
+    def unchanged() -> bool:
+        try:
+            return not path.is_symlink() and path.read_bytes() == data
+        except OSError:
+            return False
+
     try:
-        _write_document(omh_home, raw)
+        if parse_mixture_chain_overrides(raw)[1].startswith("invalid"):
+            raise ValueError("the migrated document did not validate")
+        backup = _keep_backup(path, data, path.stat().st_mode & 0o7777)
+        if not atomic_replace_text(path, text, guard=unchanged):
+            return {**result, "status": "write_failed", "reason": "the file changed while it was being migrated"}
     except (OSError, ValueError) as exc:
         return {**result, "status": "write_failed", "reason": f"{type(exc).__name__}: {exc}"}
-    return {**result, "status": "migrated", "removed": aliases, "moved": moved, "kept": sorted(set(kept))}
+    return {**result, "status": "migrated", "removed": aliases, "moved": moved, "kept": sorted(set(kept)),
+            "backup": backup}
 
 
 def review_split_line(migration: dict[str, object], language: str = "en") -> str:
     """The one line that says what the review split moved; "" when nothing moved or nothing needs saying."""
     status = migration.get("status")
+    if status == "symlink":
+        return tr(language, "chain_split_symlink", path=migration["path"])
+    if status == "deferred":
+        return tr(language, "chain_split_deferred")
     if status == "invalid":
         return tr(language, "chain_split_invalid", path=migration["path"], reason=migration.get("reason", ""))
     if status == "write_failed":
@@ -216,10 +308,13 @@ def review_split_line(migration: dict[str, object], language: str = "en") -> str
         tr(language, "chain_split_deep_moved", chain=moved["review-deep"])
         if "review-deep" in moved
         else tr(language, "chain_split_deep_kept"),
-        tr(language, "chain_split_wide_moved", chain=moved["review-wide"])
+        (tr(language, "chain_split_wide_local") if migration.get("review_wide_source") == "review-deep"
+         else tr(language, "chain_split_wide_moved", chain=moved["review-wide"]))
         if "review-wide" in moved
         else tr(language, "chain_split_wide_kept"),
     ]
+    if migration.get("backup"):
+        parts.append(tr(language, "chain_split_backup", backup=migration["backup"]))
     return tr(language, "chain_split_line", parts="; ".join(parts))
 
 
@@ -443,11 +538,20 @@ def _sensitive_chain_exit_code(state: object) -> int:
     return 1 if summary.get("categories_with_no_permitted_model") else 0
 
 
-def _migrated_state(paths) -> tuple[dict[str, object], str]:
+def _language(args: argparse.Namespace) -> str:
+    """The output language `--language` or OMH_LANG names; English for one this build does not know."""
+    raw = getattr(args, "language", None)
+    try:
+        return normalize_language(raw) if raw else language_from_env()
+    except ValueError:
+        return "en"
+
+
+def _migrated_state(paths, language: str = "en") -> tuple[dict[str, object], str]:
     """Run the review split, then read the state; the payload names a migration only when it has something to say."""
     migration = migrate_review_split(paths.omh_home, paths.hermes_home)
     state = _state(paths.omh_home, paths.hermes_home)
-    line = review_split_line(migration)
+    line = review_split_line(migration, language)
     if line:
         state["migration"] = migration
     return state, line
@@ -455,7 +559,7 @@ def _migrated_state(paths) -> tuple[dict[str, object], str]:
 
 def cmd_model_chains_show(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    state, migration_line = _migrated_state(paths)
+    state, migration_line = _migrated_state(paths, _language(args))
     sensitive = bool(getattr(args, "sensitive", False))
     if sensitive:
         state = _sensitive_state(state)
@@ -483,7 +587,8 @@ def cmd_model_chains_set(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home))
+    migration = migrate_review_split(omh_home, paths.hermes_home)
+    migration_line = review_split_line(migration, _language(args))
     if migration_line and not getattr(args, "json", False):
         print(migration_line)
     document = read_override_document(omh_home)
@@ -524,6 +629,8 @@ def cmd_model_chains_set(args: argparse.Namespace) -> int:
         print(f"omh: refused to write an invalid document: {exc}", file=sys.stderr)
         return 2
     state = _state(omh_home, paths.hermes_home)
+    if migration_line:
+        state["migration"] = migration
     if getattr(args, "json", False):
         print(json.dumps(state, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
     else:
@@ -569,7 +676,7 @@ def cmd_model_chains_pick(args: argparse.Namespace) -> int:
         return cmd_model_chains_show(args)
     paths = _paths(args)
     omh_home = paths.omh_home
-    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home))
+    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home), _language(args))
     if migration_line:
         print(migration_line)
     payload = picker_rows(
@@ -620,7 +727,7 @@ def _stdin_is_tty() -> bool:
     return stdin_is_tty()
 
 
-def model_chains_interview(paths) -> int:
+def model_chains_interview(paths, language: str = "en") -> int:
     """Numbered per-category interview on a terminal.
 
     Non-interactive callers (agents, pipes) get a refusal that names the
@@ -638,7 +745,7 @@ def model_chains_interview(paths) -> int:
         )
         return 2
     omh_home = paths.omh_home
-    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home))
+    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home), language)
     if migration_line:
         print(migration_line)
     overrides, _ = load_mixture_chain_overrides(omh_home)
@@ -700,7 +807,7 @@ def model_chains_interview(paths) -> int:
 
 
 def cmd_model_chains_interview(args: argparse.Namespace) -> int:
-    return model_chains_interview(_paths(args))
+    return model_chains_interview(_paths(args), _language(args))
 
 
 def _provider_kind_error(kind: str) -> str:

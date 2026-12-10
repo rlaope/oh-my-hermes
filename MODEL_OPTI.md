@@ -2497,10 +2497,21 @@ gate requires a completed paired run on the intended execution surface.
   migrated once by `omh update` and by every `omh model-chains` command
   (`migrate_review_split` in `src/commands/model_chains.py`): the person's
   chain becomes `review-deep` unchanged, `review-wide` starts at the
-  shipped chain ordered by the machine's providers, the `review` key goes,
-  a `review-deep` or `review-wide` key already present is never
-  overwritten, and an invalid document is left untouched with a warning.
-  Until then the reader resolves `review` to `review-deep` in memory.
+  shipped chain ordered by the machine's providers (a copy of
+  `review-deep` when every override is a local model, and `omh_dag_plan`
+  plans no shipped cloud `review-wide` lane on such a machine), the
+  `review` key goes, a `review-deep` or `review-wide` key already present
+  is never overwritten, and an invalid or symlinked document is left
+  untouched with a warning. The write keeps the file mode, refuses when
+  the file changed since it was read, and first copies the document to
+  `model-chains.json.pre-review-split`, which a downgrade restores: a
+  plugin from before the split rejects the migrated document and drops
+  every override in it. For the same reason `omh update` writes only after
+  its gateway restart offer, when no gateway still runs the old plugin
+  (`stale_running_gateways`), and otherwise defers with one line. Until
+  then the reader resolves `review` to `review-deep` in memory, as do
+  `omh_delegate_route` (also for a position recorded as `review`),
+  `--recommendations` files and the runtime category import.
   Named follow-up: both lanes on a review corpus against the single
   `review` chain they replace.
 - **Fanout dispatch credentials** — `_PROVIDER_ENV` in

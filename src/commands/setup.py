@@ -558,12 +558,6 @@ def _install_result(args: argparse.Namespace) -> dict[str, object]:
         command_package=result["command_package"],
         dry_run=bool(args.dry_run),
     )
-    if not args.dry_run:
-        # Before the change note reads the overrides, so a `review` chain the
-        # split just moved is compared as the review-deep override it now is.
-        from .model_chains import migrate_review_split
-
-        result["model_chain_migration"] = migrate_review_split(paths.omh_home, paths.hermes_home)
     if not args.dry_run and source == "builtin":
         result["update_change_note"] = record_update_change_note(
             paths,
@@ -697,7 +691,41 @@ def cmd_update(args: argparse.Namespace) -> int:
                 print(f"  {line}")
             for hint in restart_hints or ():
                 print(f"  {hint}")
-    return _offer_gateway_restart(args, code)
+    code = _offer_gateway_restart(args, code)
+    if not bool(getattr(args, "dry_run", False)) and hasattr(args, "omh_home"):
+        _migrate_review_split_after_restart(args)
+    return code
+
+
+def _migrate_review_split_after_restart(args: argparse.Namespace) -> dict[str, object] | None:
+    """Split a `review` model chain (2026-12-10) once no gateway still runs the old OMH plugin; the line it printed.
+
+    A plugin from before the split rejects a document that names review-deep and drops every override in it, so the
+    write waits while `stale_running_gateways` names one: the new reader resolves `review` to review-deep in memory,
+    and the next `omh update` or `omh model-chains` command that finds no stale gateway writes it.
+    """
+    try:
+        from ..maintenance.hermes_gateway import stale_running_gateways
+        from .model_chains import migrate_review_split, review_split_line, review_split_pending
+    except ImportError:  # the update replaced these files under this process: the next command migrates
+        return None
+    paths = _paths(args)
+    if not review_split_pending(paths.omh_home):
+        migration = migrate_review_split(paths.omh_home, paths.hermes_home)  # reports a symlink or invalid file
+    else:
+        try:
+            stale = stale_running_gateways(paths.hermes_home)
+        except OSError:
+            stale = [("unknown", paths.hermes_home)]
+        if stale:
+            migration = {"status": "deferred", "path": str(paths.omh_home / "routing" / "model-chains.json"),
+                         "gateways": [name for name, _home in stale]}
+        else:
+            migration = migrate_review_split(paths.omh_home, paths.hermes_home)
+    line = review_split_line(migration, _resolve_language(args))
+    if line:
+        print(line, file=sys.stderr if _wants_json(args) else sys.stdout, flush=True)
+    return migration
 
 
 def _skill_refresh_lines(rows: list[dict[str, str]]) -> list[str]:
@@ -6350,13 +6378,6 @@ def _print_install_summary(payload: dict[str, object], *, command: str, language
     print(_color(title, "1;36", use_color))
     if label == "update":
         _print_update_release_card(payload, source_label=source_label, language=language, use_color=use_color)
-        migration = payload.get("model_chain_migration")
-        if isinstance(migration, dict):
-            from .model_chains import review_split_line
-
-            migration_line = review_split_line(migration, language)
-            if migration_line:
-                print(migration_line)
         note = payload.get("update_change_note")
         note_lines = update_change_note_lines(note, language=language) if isinstance(note, dict) else []
         if note_lines:

@@ -13,8 +13,14 @@ All notable changes will be documented here.
   working as a name for `review-deep` in units, scripts, DAG nodes and `omh model-chains set review ...`, and the
   `review` role is unchanged. If your `~/.omh/routing/model-chains.json` names `review`, `omh update` (or the next
   `omh model-chains` command) moves it once: your chain becomes `review-deep`, `review-wide` starts at the shipped
-  chain ordered by your providers, and one line says what moved. A `review-deep` or `review-wide` chain you already
-  set is never overwritten, and a file that is not valid is left as it is with a warning. Editorial and unmeasured.
+  chain ordered by your providers (or, when every chain you set runs on a local model, at a copy of your
+  `review-deep` chain), and one line says what moved. While a Hermes gateway still runs the old OMH plugin, `omh
+  update` waits and says so, because that plugin cannot read the new file; restart the gateway and the next `omh
+  update` or `omh model-chains` command finishes it. A `review-deep` or `review-wide` chain you already set is never
+  overwritten, a file that is not valid or is a symbolic link is left as it is with a warning, and the file keeps its
+  permissions. Editorial and unmeasured. Before downgrading OMH below this release, restore
+  `~/.omh/routing/model-chains.json.pre-review-split` (the file as it was before the split) over
+  `model-chains.json`: an older plugin rejects a file that names `review-deep` and ignores every chain in it.
 
 - **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
   now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
