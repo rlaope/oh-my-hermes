@@ -693,35 +693,43 @@ def cmd_update(args: argparse.Namespace) -> int:
                 print(f"  {hint}")
     code = _offer_gateway_restart(args, code)
     if not bool(getattr(args, "dry_run", False)) and hasattr(args, "omh_home"):
-        _migrate_review_split_after_restart(args)
+        _migrate_review_split_after_restart(args, code=code, payload=payload, profile_results=profile_results)
     return code
 
 
-def _migrate_review_split_after_restart(args: argparse.Namespace) -> dict[str, object] | None:
-    """Split a `review` model chain (2026-12-10) once no gateway still runs the old OMH plugin; the line it printed.
+def _review_split_update_blocker(code: int, payload: dict[str, object], profile_results: list[dict[str, object]]) -> str:
+    """Why this update run leaves the review split for later; "" when only the shared gate decides."""
+    if code != 0:
+        return "this update did not finish everywhere"
+    plugin = payload.get("plugin_bundle")
+    if isinstance(plugin, dict) and plugin.get("status") == "host_managed" or any(
+        row.get("status") == "host_managed" for row in profile_results
+    ):
+        return "an OMH plugin is managed by Hermes; update it with `hermes plugins update omh`"
+    return ""
 
-    A plugin from before the split rejects a document that names review-deep and drops every override in it, so the
-    write waits while `stale_running_gateways` names one: the new reader resolves `review` to review-deep in memory,
-    and the next `omh update` or `omh model-chains` command that finds no stale gateway writes it.
+
+def _migrate_review_split_after_restart(
+    args: argparse.Namespace, *, code: int, payload: dict[str, object], profile_results: list[dict[str, object]]
+) -> dict[str, object] | None:
+    """Split a `review` model chain (2026-12-10) after the gateway restart offer, when nothing live would lose it.
+
+    A plugin from before the split rejects a document that names review-deep and drops every override in it. So
+    the write waits on `review_split_gate` (every installed plugin can read it, no gateway runs older code) and on
+    this run having finished: a failed or partial update and a Hermes-managed plugin defer it. The new reader
+    resolves `review` to review-deep in memory meanwhile, and the next `omh update` or `omh model-chains` run that
+    finds it safe writes it.
     """
     try:
-        from ..maintenance.hermes_gateway import stale_running_gateways
-        from .model_chains import migrate_review_split, review_split_line, review_split_pending
+        from .model_chains import migrate_review_split, review_split_line
     except ImportError:  # the update replaced these files under this process: the next command migrates
         return None
     paths = _paths(args)
-    if not review_split_pending(paths.omh_home):
-        migration = migrate_review_split(paths.omh_home, paths.hermes_home)  # reports a symlink or invalid file
-    else:
-        try:
-            stale = stale_running_gateways(paths.hermes_home)
-        except OSError:
-            stale = [("unknown", paths.hermes_home)]
-        if stale:
-            migration = {"status": "deferred", "path": str(paths.omh_home / "routing" / "model-chains.json"),
-                         "gateways": [name for name, _home in stale]}
-        else:
-            migration = migrate_review_split(paths.omh_home, paths.hermes_home)
+    omh_home = getattr(paths, "omh_home", None)
+    if omh_home is None:
+        return None
+    blocker = _review_split_update_blocker(code, payload, profile_results)
+    migration = migrate_review_split(omh_home, getattr(paths, "hermes_home", None), unsafe=blocker or None)
     line = review_split_line(migration, _resolve_language(args))
     if line:
         print(line, file=sys.stderr if _wants_json(args) else sys.stdout, flush=True)
@@ -4135,7 +4143,7 @@ def _ask_model_chains_interview(args: argparse.Namespace, paths: OmhPaths, langu
         return
     from .model_chains import model_chains_interview
 
-    model_chains_interview(paths)
+    model_chains_interview(paths, language)
 
 
 def _stdout_is_tty() -> bool:

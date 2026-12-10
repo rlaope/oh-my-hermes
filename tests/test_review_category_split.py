@@ -38,7 +38,12 @@ from omh.coding.model_routing import (
     category_from_text,
     resolve_model_route,
 )
-from omh.commands.model_chains import REVIEW_SPLIT_BACKUP_SUFFIX, migrate_review_split, review_split_line
+from omh.commands.model_chains import (
+    REVIEW_SPLIT_BACKUP_SUFFIX,
+    migrate_review_split,
+    review_split_gate,
+    review_split_line,
+)
 from omh.commands.model_setup_overrides import load_category_overrides
 from omh.commands.update_change_note import _model_chain_changes
 from omh.mcp.bridge import _build_dag_plan_payload
@@ -54,6 +59,7 @@ from omh.plugin_bundle.omh.hermes_delegation import (
     mixture_category_for,
     parse_mixture_chain_overrides,
 )
+from omh.plugin_bundle.omh.model_chain_picker import compose_override_document
 from omh.plugin_bundle.omh.tools import dag_tool
 from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler
 
@@ -93,6 +99,15 @@ def _write(omh_home: Path, categories: dict[str, object] | str) -> Path:
         {"schema_version": SCHEMA, "categories": categories}, indent=2, sort_keys=True) + "\n"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def _install_plugin(hermes_home: Path, *, split_reader: bool) -> Path:
+    """An installed OMH plugin bundle whose reader does or does not know the split categories."""
+    plugin = hermes_home / "plugins" / "omh"
+    plugin.mkdir(parents=True, exist_ok=True)
+    marker = 'MIXTURE_CATEGORY_ALIASES = {"review": "review-deep"}\n' if split_reader else ""
+    (plugin / "hermes_delegation.py").write_text("HERMES_MIXTURE_CATEGORY_CHAINS = {}\n" + marker, encoding="utf-8")
+    return plugin
 
 
 def _record_providers(omh_home: Path, providers: dict[str, str]) -> None:
@@ -307,6 +322,14 @@ class ReviewLanesFanOutTests(unittest.TestCase):
         self.assertLessEqual(len(narrow_ids), 4)
         self.assertNotIn("review-wide", narrow_ids)
 
+    def test_one_implementation_lane_is_reviewed_by_review_deep_alone(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+            ids = [lane["id"] for lane in _build_dag_plan_payload(paths, goal="Rename a variable", max_lanes=10)["lanes"]]
+        self.assertEqual([lane_id for lane_id in ids if lane_id.startswith("implement")], ["implement"])
+        self.assertIn("review-deep", ids)
+        self.assertNotIn("review-wide", ids)
+
     def test_review_wide_needs_two_implementation_slots_left(self) -> None:
         goal = "Build a backend API and a frontend dashboard with code review and tests"
         with TemporaryDirectory() as tmp:
@@ -342,16 +365,18 @@ class MigrationTests(_NoAmbientProviders):
             result = migrate_review_split(omh_home, hermes_home)
             self.assertEqual(result["status"], "migrated")
             document = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(set(document["categories"]), {"quick", "review-deep", "review-wide"})
+            # No review-wide override for a cloud machine: the shipped chain keeps applying and following updates.
+            self.assertEqual(set(document["categories"]), {"quick", "review-deep"})
             self.assertEqual(document["categories"]["review-deep"], OLD_REVIEW)
-            self.assertEqual(document["categories"]["review-wide"], SHIPPED_WIDE)
+            self.assertEqual(result["review_wide"], "shipped")
             backup = Path(str(path) + REVIEW_SPLIT_BACKUP_SUFFIX)
             self.assertEqual(result["backup"], str(backup))
             self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["categories"]["review"], OLD_REVIEW)
             self.assertEqual(
                 review_split_line(result),
                 "Model chains: your `review` chain is now review-deep (gpt-6.2-sol:xhigh, claude-opus-5-5:xhigh, "
-                "gemini-4-neon:xhigh); review-wide starts at the shipped gemini-4-neon:high, claude-opus-5-5:high; "
+                "gemini-4-neon:xhigh); review-wide follows the shipped chain (gemini-4-neon:high, claude-opus-5-5:high) "
+                "and keeps following updates; "
                 f"the file before the split is kept as {backup}.",
             )
             before = path.read_bytes()
@@ -360,14 +385,15 @@ class MigrationTests(_NoAmbientProviders):
             self.assertEqual(review_split_line(again), "")
             self.assertEqual(path.read_bytes(), before)
 
-    def test_review_wide_is_ordered_by_the_machine_providers(self) -> None:
+    def test_the_line_names_review_wide_in_the_machine_provider_order(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home, hermes_home = _homes(Path(tmp))
             _record_providers(omh_home, {"ccapi": "anthropic"})
             path = _write(omh_home, {"review": OLD_REVIEW})
-            self.assertEqual(migrate_review_split(omh_home, hermes_home)["status"], "migrated")
-            document = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(document["categories"]["review-wide"], list(reversed(SHIPPED_WIDE)))
+            result = migrate_review_split(omh_home, hermes_home)
+            self.assertEqual(result["status"], "migrated")
+            self.assertEqual(result["review_wide_chain"], "claude-opus-5-5:high, gemini-4-neon:high")
+            self.assertNotIn("review-wide", json.loads(path.read_text(encoding="utf-8"))["categories"])
 
     def test_keys_already_spelled_the_new_way_are_never_overwritten(self) -> None:
         mine_deep = [{"model": "claude-opus-5-5", "reasoning_effort": "max"}]
@@ -385,12 +411,12 @@ class MigrationTests(_NoAmbientProviders):
                 f"your review-wide chain was kept; the file before the split is kept as {result['backup']}.",
             )
 
-    def test_only_one_new_key_present_fills_the_other(self) -> None:
+    def test_a_review_wide_key_present_is_kept_beside_the_moved_chain(self) -> None:
         mine_wide = [{"model": "kimi-k3.1-pro", "reasoning_effort": "high"}]
         with TemporaryDirectory() as tmp:
             omh_home, hermes_home = _homes(Path(tmp))
             path = _write(omh_home, {"review": OLD_REVIEW, "review-wide": mine_wide})
-            migrate_review_split(omh_home, hermes_home)
+            self.assertEqual(migrate_review_split(omh_home, hermes_home)["review_wide"], "kept")
             document = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(document["categories"], {"review-deep": OLD_REVIEW, "review-wide": mine_wide})
 
@@ -455,6 +481,14 @@ class MigrationTests(_NoAmbientProviders):
             self.assertFalse(Path(str(link) + REVIEW_SPLIT_BACKUP_SUFFIX).exists())
             self.assertIn("is a symbolic link", review_split_line(result))
 
+    def test_a_symlink_to_a_document_without_review_says_nothing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            omh_home, hermes_home = _homes(Path(tmp))
+            target = _write(omh_home, {"quick": [{"model": "glm-5.3-flash"}]}).rename(Path(tmp) / "dotfiles.json")
+            _chains_path(omh_home).symlink_to(target)
+            result = migrate_review_split(omh_home, hermes_home)
+            self.assertEqual((result["status"], review_split_line(result)), ("not_needed", ""))
+
     @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_the_write_keeps_the_file_mode_and_the_backup_matches_it(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -469,10 +503,17 @@ class MigrationTests(_NoAmbientProviders):
         with TemporaryDirectory() as tmp:
             omh_home, hermes_home = _homes(Path(tmp))
             path = _write(omh_home, {"review": OLD_REVIEW})
+            before = path.read_bytes()
             backup = Path(str(path) + REVIEW_SPLIT_BACKUP_SUFFIX)
             backup.write_text("older\n", encoding="utf-8")
-            self.assertEqual(migrate_review_split(omh_home, hermes_home)["status"], "migrated")
+            result = migrate_review_split(omh_home, hermes_home)
+            self.assertEqual(result["status"], "migrated")
             self.assertEqual(backup.read_text(encoding="utf-8"), "older\n")
+            extra = Path(result["backup"])
+            self.assertNotEqual(extra, backup)
+            self.assertTrue(extra.name.startswith(backup.name + "."))
+            self.assertEqual(extra.read_bytes(), before)
+            self.assertEqual([p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")], [])
 
     def test_a_concurrent_write_is_not_lost(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -522,7 +563,7 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             lines = stdout.splitlines()
             self.assertTrue(lines[0].startswith("Model chains: your `review` chain is now review-deep"))
             self.assertIn("  review-deep: gpt-6.2-sol:xhigh, claude-opus-5-5:xhigh, gemini-4-neon:xhigh (override)", lines)
-            self.assertIn("  review-wide: gemini-4-neon:high, claude-opus-5-5:high (override)", lines)
+            self.assertIn("  review-wide: gemini-4-neon:high, claude-opus-5-5:high", lines)
             status, stdout, _ = run_cli(_base(root) + ["model-chains", "show"], output_json=False)
             self.assertFalse(stdout.startswith("Model chains:"))
 
@@ -583,15 +624,16 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             self.assertIn("[review-wide]", stdout)
             self.assertNotIn("[review]", stdout)
             document = json.loads(_chains_path(omh_home).read_text(encoding="utf-8"))
-            self.assertEqual(set(document["categories"]), {"review-deep", "review-wide"})
+            self.assertEqual(set(document["categories"]), {"review-deep"})
 
-    def _after_update(self, root: Path, stale: list[tuple[str, Path]]) -> tuple[dict | None, str]:
+    def _after_update(self, root: Path, stale: list[tuple[str, Path]], code: int = 0,
+                      payload: dict | None = None) -> tuple[dict | None, str]:
         from omh.commands.setup import _migrate_review_split_after_restart
 
         args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), language=None)
         stdout = io.StringIO()
         with patch("omh.maintenance.hermes_gateway.stale_running_gateways", return_value=stale), redirect_stdout(stdout):
-            migration = _migrate_review_split_after_restart(args)
+            migration = _migrate_review_split_after_restart(args, code=code, payload=payload or {}, profile_results=[])
         return migration, stdout.getvalue()
 
     def test_update_defers_the_write_while_a_gateway_runs_the_old_plugin(self) -> None:
@@ -605,7 +647,7 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             self.assertEqual(path.read_bytes(), before)
             self.assertFalse(Path(str(path) + REVIEW_SPLIT_BACKUP_SUFFIX).exists())
             self.assertEqual(printed.count("\n"), 1)
-            self.assertIn("after the Hermes gateway restarts", printed)
+            self.assertIn("next `omh update` or `omh model-chains` run moves it", printed)
             overrides, status = load_mixture_chain_overrides(omh_home)
             self.assertEqual((status, set(overrides)), ("applied", {"review-deep"}))
 
@@ -617,8 +659,7 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             migration, printed = self._after_update(root, [])
             self.assertEqual(migration["status"], "migrated")
             self.assertTrue(printed.startswith("Model chains: your `review` chain is now review-deep"))
-            self.assertEqual(set(json.loads(path.read_text(encoding="utf-8"))["categories"]),
-                             {"review-deep", "review-wide"})
+            self.assertEqual(set(json.loads(path.read_text(encoding="utf-8"))["categories"]), {"review-deep"})
             self.assertTrue(Path(str(path) + REVIEW_SPLIT_BACKUP_SUFFIX).exists())
             again, printed = self._after_update(root, [])
             self.assertEqual((again["status"], printed), ("not_needed", ""))
@@ -642,6 +683,100 @@ class MigrationSurfaceTests(_NoAmbientProviders):
                 status, stdout, _stderr = run_cli(_base(root) + ["model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertTrue(stdout.startswith("모델 체인: 기존 `review` 체인은 이제 review-deep입니다"))
+
+class ReviewSplitGateTests(_NoAmbientProviders):
+    """`omh update` and every `omh model-chains` command share one gate: nothing is written a live plugin cannot read."""
+
+    def test_the_gate_names_an_installed_plugin_without_the_split_reader(self) -> None:
+        with TemporaryDirectory() as tmp:
+            omh_home, hermes_home = _homes(Path(tmp))
+            self.assertEqual(review_split_gate(omh_home, hermes_home), "")
+            _install_plugin(hermes_home, split_reader=True)
+            self.assertEqual(review_split_gate(omh_home, hermes_home), "")
+            _install_plugin(hermes_home, split_reader=False)
+            self.assertIn("older than the review split", review_split_gate(omh_home, hermes_home))
+            with patch("omh.maintenance.hermes_gateway.stale_running_gateways",
+                       return_value=[("default", hermes_home)]):
+                _install_plugin(hermes_home, split_reader=True)
+                self.assertIn("still runs the old OMH plugin", review_split_gate(omh_home, hermes_home))
+
+    def test_the_gate_reads_every_bot_profile_plugin(self) -> None:
+        with TemporaryDirectory() as tmp:
+            omh_home, hermes_home = _homes(Path(tmp))
+            _install_plugin(hermes_home, split_reader=True)
+            profile = hermes_home / "profiles" / "bot"
+            profile.mkdir(parents=True)
+            (profile / "config.yaml").write_text("model: x\n", encoding="utf-8")
+            _install_plugin(profile, split_reader=False)
+            self.assertEqual(review_split_gate(omh_home, hermes_home),
+                             "the OMH plugin in bot is older than the review split")
+
+    def test_show_never_writes_while_an_old_plugin_is_installed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            omh_home, hermes_home = _homes(root)
+            _install_plugin(hermes_home, split_reader=False)
+            path = _write(omh_home, {"review": OLD_REVIEW})
+            before = path.read_bytes()
+            status, stdout, stderr = run_cli(_base(root) + ["model-chains", "show"], output_json=False)
+            self.assertEqual((status, stderr), (0, ""))
+            self.assertTrue(stdout.startswith("Model chains: your `review` chain was not split yet: "))
+            self.assertIn("  review-deep: gpt-6.2-sol:xhigh, claude-opus-5-5:xhigh, gemini-4-neon:xhigh (override)",
+                          stdout.splitlines())
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse(Path(str(path) + REVIEW_SPLIT_BACKUP_SUFFIX).exists())
+            _install_plugin(hermes_home, split_reader=True)
+            status, stdout, _stderr = run_cli(_base(root) + ["model-chains", "show"], output_json=False)
+            self.assertTrue(stdout.startswith("Model chains: your `review` chain is now review-deep"))
+
+    def test_set_writes_only_the_named_category_and_warns_while_an_old_plugin_is_installed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            omh_home, hermes_home = _homes(root)
+            _install_plugin(hermes_home, split_reader=False)
+            path = _write(omh_home, {"review": OLD_REVIEW})
+            status, _stdout, stderr = run_cli(
+                _base(root) + ["model-chains", "set", "quick", "glm-5.3-flash:low"], output_json=False)
+            self.assertEqual((status, stderr), (0, ""))
+            self.assertEqual(set(json.loads(path.read_text(encoding="utf-8"))["categories"]), {"review", "quick"})
+            status, _stdout, stderr = run_cli(
+                _base(root) + ["model-chains", "set", "review-deep", "claude-opus-5-5:max"], output_json=False)
+            self.assertEqual(status, 0)
+            self.assertIn("warning: the OMH plugin in default is older than the review split", stderr)
+            categories = json.loads(path.read_text(encoding="utf-8"))["categories"]
+            self.assertEqual(set(categories), {"review-deep", "quick"})
+
+    def test_set_clear_on_review_or_review_deep_removes_the_old_key_too(self) -> None:
+        for name in ("review", "review-deep"):
+            with self.subTest(name=name), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                omh_home, hermes_home = _homes(root)
+                _install_plugin(hermes_home, split_reader=False)
+                path = _write(omh_home, {"review": OLD_REVIEW, "review-deep": OLD_REVIEW[:1]})
+                status, _stdout, _stderr = run_cli(_base(root) + ["model-chains", "set", name, "--clear"],
+                                                   output_json=False)
+                self.assertEqual(status, 0)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["categories"], {})
+
+    def test_update_defers_after_a_failed_run_or_a_hermes_managed_plugin(self) -> None:
+        for code, payload in ((1, {}), (0, {"plugin_bundle": {"status": "host_managed"}})):
+            with self.subTest(code=code, payload=payload), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                omh_home, _hermes_home = _homes(root)
+                path = _write(omh_home, {"review": OLD_REVIEW})
+                before = path.read_bytes()
+                migration, printed = MigrationSurfaceTests._after_update(self, root, [], code=code, payload=payload)
+                self.assertEqual(migration["status"], "deferred")
+                self.assertEqual(path.read_bytes(), before)
+                self.assertIn("was not split yet", printed)
+
+    def test_the_picker_drops_the_old_name_of_a_category_it_changes(self) -> None:
+        document = {"schema_version": SCHEMA, "categories": {"review": OLD_REVIEW}}
+        composed = compose_override_document(document, {"review-deep": HERMES_MIXTURE_CATEGORY_CHAINS["review-deep"]})
+        self.assertEqual(composed["categories"], {})
+        composed = compose_override_document(document, {"review-deep": (("claude-opus-5-5", "max"),)})
+        self.assertEqual(composed["categories"], {"review-deep": [{"model": "claude-opus-5-5", "reasoning_effort": "max"}]})
+
 
 class UpdateChangeNoteTests(_NoAmbientProviders):
     def test_a_baseline_that_names_review_compares_as_review_deep(self) -> None:

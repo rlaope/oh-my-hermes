@@ -2508,19 +2508,26 @@ gate requires a completed paired run on the intended execution surface.
   when it has the room. An override document that still names `review` is
   migrated once by `omh update` and by every `omh model-chains` command
   (`migrate_review_split` in `src/commands/model_chains.py`): the person's
-  chain becomes `review-deep` unchanged, `review-wide` starts at the
-  shipped chain ordered by the machine's providers (a copy of
+  chain becomes `review-deep` unchanged, `review-wide` gets no override so
+  the shipped chain keeps applying and following updates (a copy of
   `review-deep` when every override is a local model, and `omh_dag_plan`
-  plans no shipped cloud `review-wide` lane on such a machine), the
+  plans no shipped cloud `review-wide` lane on such a machine, nor one
+  for a single implementation lane), the
   `review` key goes, a `review-deep` or `review-wide` key already present
   is never overwritten, and an invalid or symlinked document is left
   untouched with a warning. The write keeps the file mode, refuses when
   the file changed since it was read, and first copies the document to
   `model-chains.json.pre-review-split`, which a downgrade restores: a
   plugin from before the split rejects the migrated document and drops
-  every override in it. For the same reason `omh update` writes only after
-  its gateway restart offer, when no gateway still runs the old plugin
-  (`stale_running_gateways`), and otherwise defers with one line. Until
+  every override in it. For the same reason one gate
+  (`review_split_gate`) holds every write, from `omh update` after its
+  gateway restart offer and from every `omh model-chains` command: each
+  installed plugin bundle (root and bot profiles, Hermes-installed ones
+  included) must carry the split reader and no gateway may still run
+  older code; `omh update` also defers after a partial run or with a
+  Hermes-managed plugin. A Hermes CLI or TUI session started before the
+  update keeps its old reader until restarted and is not detectable from
+  disk. Until
   then the reader resolves `review` to `review-deep` in memory, as do
   `omh_delegate_route` (also for a position recorded as `review`),
   `--recommendations` files and the runtime category import.

@@ -295,7 +295,7 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
                 patch.object(
                     model_chains_module,
                     "model_chains_interview",
-                    side_effect=lambda received: calls.append(received.omh_home.resolve()) or 0,
+                    side_effect=lambda received, *_language: calls.append(received.omh_home.resolve()) or 0,
                 ),
             ):
                 status, stdout, stderr = run_cli(
