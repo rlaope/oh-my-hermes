@@ -47,6 +47,13 @@ All notable changes will be documented here.
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
+- **omher Automations: a 4-state health badge on every job, a 10-source watch picker, and an Activity & proof
+  drawer.** Each row says Healthy & quiet, Retrying transiently, Needs your action or Paused; PR, Linear, Jira,
+  Sentry, Notion, Gmail, Calendar and Obsidian watches (`script` or `monitor_script`) are listed as watches and show
+  their monitor's `error reason=` line; + New watch offers ten sources and still only sends one sentence to the
+  bot's chat. A collapsed drawer reads OMH's read-only `omh hermes cron-proof` (BOUNDARY rule 95) for execution,
+  delivery, retry and incident state, says when a link is approximate, and says the proof is unavailable rather than
+  "nothing ran" when a bot's ledger was not read. (#3510 by @DanRioDev)
 - **TUI: act on Kanban tickets from the rows under the composer, without leaving chat.** When the activity strip
   shows `↓ Kanban`, Down or Ctrl+N on an empty composer focuses the `[bot]` rows in place; `a` opens actions under
   the row (comment, reply & unblock, send back a parked review, assign, set the next-run model), Enter reads the

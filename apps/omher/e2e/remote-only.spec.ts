@@ -369,6 +369,21 @@ test("a Check that answers after its form is gone closes its link", async ({ pag
 
 // ---- round 2: the page's one outgoing filter and the shell's local-Hermes refusal (rule 47) ----
 
+/** The ops the page sent to the (server's) mock bridge whose name is `op`, with their params. */
+async function mockCalls(op: string): Promise<{ op: string; params: Record<string, unknown> }[]> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<{ result: { calls: { op: string; params: Record<string, unknown> }[] } }>((res) => {
+    ws.onmessage = (m) => res(JSON.parse(String(m.data)));
+    ws.send(JSON.stringify({ id: "mc1", op: "mock.calls" }));
+  });
+  ws.close();
+  return reply.result.calls.filter((c) => c.op === op);
+}
+
 /** A control op to the mock bridge on its own socket (not the page's). */
 async function mockOp(op: string, params: Record<string, unknown> = {}): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -562,4 +577,20 @@ test("on a server a saved oh-my-hermes terminal is not started, by itself or by 
   // the rows are kept as saved, for when this computer is used again
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
   expect(saved.sessions.find((x: { id: string }) => x.id === "s91")).toMatchObject({ agent: "omh", cwd: "/fixture/local/omh-work" });
+});
+
+test("on a server, the Activity & proof drawer reads the server's own proof (rule 95)", async ({ page }) => {
+  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
+  await page.goto("/");
+  await page.getByTestId("nav-automations").click();
+  await expect(page.getByTestId("automations")).toBeVisible();
+  await page.getByTestId("auto-list").locator(".au-row").first().getByRole("button").first().click();
+  await expect(page.getByTestId("proof-toggle")).toHaveAttribute("aria-expanded", "false");
+  await page.getByTestId("proof-toggle").click();
+  // the listed bots are the server's, so the read goes to the server's bridge with no fields, and its answer shows
+  await expect(page.getByTestId("proof-states").or(page.getByTestId("proof-no-exec"))).toBeVisible();
+  await expect(page.getByTestId("proof-unavailable")).toHaveCount(0);
+  const sent = await mockCalls("automations.proof");
+  expect(sent.length).toBeGreaterThan(0);
+  for (const c of sent) expect(Object.keys(c.params ?? {}).filter((k) => k !== "id" && k !== "op")).toEqual([]);
 });

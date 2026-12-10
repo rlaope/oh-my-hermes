@@ -711,7 +711,7 @@ let submits = [];
 let stagedAttachments = new Map(); // attachment_id -> bot name (single-use, main chat only)
 let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
 // Automations and plugins: what the pages read and change (reset with everything else).
-let automations, plugins, inspected, offlineWrites;
+let automations, automationsProof, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
@@ -1289,6 +1289,7 @@ function reset() {
   cliTitles = new Map(); // `<agent>:<session id>` -> the title in the agent's own files (cli.title)
   if (DEMO) seedDemo();
   automations = structuredClone(AUTOMATION_SEED);
+  automationsProof = null;
   plugins = { kami: structuredClone(PLUGIN_SEED), friren: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")),
     default: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")), "omh-tui": structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")) };
   inspected = new Map(); // `<bot>:<catalog name>` -> the sha plugins.inspect handed out
@@ -2865,6 +2866,90 @@ const OPS = {
   }),
   // ---- automations: read from every bot's jobs.json; changes only through the bot's cron.manage
   "automations.list": () => ({ automations: automations.map(automationRow) }),
+  "automations.proof": () => {
+    if (automationsProof) return structuredClone(automationsProof);
+    const byBot = new Map();
+    for (const a of automations) {
+      if (!byBot.has(a.bot)) byBot.set(a.bot, []);
+      const health = a.paused
+        ? "paused"
+        : a.watch?.state === "not_readable" || (a.status && !["ok", "success", "done", "completed", "delivered"].includes(String(a.status).toLowerCase()))
+          ? "needs_action"
+          : a.last
+            ? "healthy_quiet"
+            : "never_ran";
+      byBot.get(a.bot).push({
+        id: a.id,
+        name: a.name,
+        enabled: !a.paused,
+        schedule: a.schedule,
+        deliver: a.deliver ?? "local",
+        monitor_script: a.script ?? "",
+        health_state: health,
+        execution_state: a.status ?? "never_ran",
+        delivery_state: a.last ? "delivered" : "none",
+        last_status: a.status ?? "",
+        last_run_at: a.last ? new Date((now() + a.last) * 1000).toISOString() : "",
+        next_run_at: a.next ? new Date((now() + a.next) * 1000).toISOString() : "",
+        failure_streak: health === "needs_action" ? 1 : 0,
+        last_error: a.error ?? "",
+        last_delivery_error: "",
+        paused_at: a.paused ? new Date((now() - 60) * 1000).toISOString() : "",
+        paused_reason: "",
+        retry_pending: null,
+        monitor_signal: a.watch?.state === "not_readable" ? { kind: "unreadable", reason: a.watch?.reason?.code ?? "not_readable", silent_green: false } : null,
+        executions: a.last
+          ? [
+              {
+                id: `exec_${a.id}`,
+                status: a.status ?? "ok",
+                started_at: new Date((now() + a.last) * 1000).toISOString(),
+                delivery_outcome: "delivered",
+                error: a.error ?? undefined,
+              },
+            ]
+          : [],
+        incidents: [],
+      });
+    }
+    const profiles = [...byBot.entries()].map(([profile, jobs]) => ({
+      profile,
+      state: "ok",
+      error: "",
+      deliveries_present: true,
+      deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 },
+      jobs,
+    }));
+    const allJobs = profiles.flatMap((p) => p.jobs);
+    return {
+      omh: "ok",
+      proof: {
+        schema_version: "omh_cron_proof/v1",
+        state: "ok",
+        generated_at: new Date(now() * 1000).toISOString(),
+        truncated: false,
+        proof_boundary: {
+          read_only: true,
+          local_ledger_only: true,
+          missing_row_meaning: "no_recorded_execution",
+          execution_separate_from_delivery: true,
+        },
+        counts: {
+          profiles: profiles.length,
+          jobs: allJobs.length,
+          healthy_quiet: allJobs.filter((j) => j.health_state === "healthy_quiet").length,
+          retrying_transient: allJobs.filter((j) => j.health_state === "retrying_transient").length,
+          needs_action: allJobs.filter((j) => j.health_state === "needs_action").length,
+          paused: allJobs.filter((j) => j.health_state === "paused").length,
+          never_ran: allJobs.filter((j) => j.health_state === "never_ran").length,
+          unreadable: 0,
+          open_incidents: 0,
+          pending_deliveries: 0,
+        },
+        profiles,
+      },
+    };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -3084,6 +3169,10 @@ const OPS = {
   },
   "mock.templates": (p) => {
     templatesOmh = needStr(p, "omh");
+    return {};
+  },
+  "mock.automationsProof": (p) => {
+    automationsProof = p.read ?? null;
     return {};
   },
   "mock.deleteNext": (p) => {
