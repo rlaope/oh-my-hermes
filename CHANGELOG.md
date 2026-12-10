@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh watches` shows every profile's Hermes cron jobs in four states.** A read-only proof (`omh hermes cron-proof`,
+  `--text` for people) joins each profile's `cron/jobs.json`, execution and incident ledger, delivery queue and the
+  monitor's last output, so a watch whose monitor printed `error reason=...` while Hermes still says `ok` lands under
+  "Needs your action" instead of "Healthy & quiet"; a job with no recorded run says so rather than guessing.
+  `omh ops recurring-intent --policy-preset quiet_swe_watch` fills all five failure-policy decisions at once, and
+  `omh ops blueprint --watch-graduation` prepares a quiet, report-on-change watch; bare calls keep their old
+  defaults, and recurring intents saved before presets existed still validate (#3508 by @DanRioDev).
 - **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
   The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
   Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
