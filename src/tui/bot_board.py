@@ -989,14 +989,22 @@ def read_messaging(root: Path) -> dict[str, tuple[PlatformStatus, ...]]:
         return {}
 
 
-def read_watches(root: Path, now: float | None = None) -> dict[str, Any] | None:
-    """Each profile's cron watches via `cron_proof_payload` + `build_watches_view`, soft-failing like `read_messaging`."""
+def read_watches(
+    root: Path, now: float | None = None, *, omh_home: Path | None = None,
+) -> dict[str, Any] | None:
+    """Read cron proof and, on entry to watch detail, the local OMH intent links."""
     from ..maintenance.cron_proof import cron_proof_payload
     from ..maintenance.watch_view import build_watches_view
 
     try:
         payload = cron_proof_payload(root, now=now)
-        return build_watches_view(payload)
+        intent_links = None
+        if omh_home is not None:
+            from ..system.paths import OmhPaths
+            from ..workflows.recurring_intent_reconcile import watch_intent_links
+
+            intent_links = watch_intent_links(OmhPaths(omh_home, root), payload)
+        return build_watches_view(payload, intent_links=intent_links)
     except (OSError, ValueError, sqlite3.Error):
         return None
 
@@ -1029,7 +1037,8 @@ def read_board(environ: Mapping[str, str], view: BoardView, now: float) -> Board
     """Every profile's row, watches view, and what `view` opens: one profile's sessions, or one session's messages."""
     current, homes = board_homes(environ)
     messaging = read_messaging(homes[0][1]) if homes else {}
-    watches_view = read_watches(homes[0][1], now=now) if homes else None
+    store = environ.get("OMH_HOME") if view.watch_key is not None else None
+    watches_view = read_watches(homes[0][1], now=now, omh_home=Path(store) if store else None) if homes else None
     watch_counts = _profile_watch_counts(watches_view)
     profiles = tuple(
         replace(
@@ -2226,6 +2235,7 @@ def watch_detail_lines(
     """Activity & proof detail view for a single cron watch."""
     from ..maintenance.watch_view import (
         CONSUMER_HEALTH_LABELS, NEVER_RAN_SUBTEXT, infer_watch_source, reason_words, schedule_words,
+        watch_intent_detail_rows,
     )
 
     width = max(cols - 4, 1)
@@ -2253,6 +2263,10 @@ def watch_detail_lines(
         [(Span("Execution: ", theme.label), Span(exec_state, theme.text),
           Span("  ·  Delivery: ", theme.label), Span(deliv_state, theme.text))],
     ]
+    summary_rows.extend(
+        [(Span(f"{label}: ", theme.label), Span(value, theme.muted))]
+        for label, value in watch_intent_detail_rows(job)
+    )
     if sched:
         sched_text = f"{sched} ({sched_raw})" if sched_raw and sched != sched_raw else sched
         summary_rows.append([(Span("Schedule: ", theme.label), Span(sched_text, theme.text))])

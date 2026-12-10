@@ -13,16 +13,24 @@ from .common import _paths, _print_json, _wants_json
 
 def cmd_watches(args: argparse.Namespace) -> int:
     """Show multi-profile watches and cron health (read-only)."""
-    proof = cron_proof_payload(_paths(args).hermes_home)
+    paths = _paths(args)
+    proof = cron_proof_payload(paths.hermes_home)
+    detail = bool(getattr(args, "detail", False))
+    intent_links = None
+    if detail:
+        from ..workflows.recurring_intent_reconcile import watch_intent_links
+
+        intent_links = watch_intent_links(paths, proof)
     view = build_watches_view(
         proof,
         profile=getattr(args, "profile", None),
         health=getattr(args, "health", None),
+        intent_links=intent_links,
     )
     if _wants_json(args):
         _print_json(view)
     else:
-        print(format_watches_text(view, detail=bool(getattr(args, "detail", False))))
+        print(format_watches_text(view, detail=detail))
     return 0
 
 

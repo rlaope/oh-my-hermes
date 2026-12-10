@@ -273,6 +273,25 @@ class WatchesCliTests(unittest.TestCase):
             rc = main(argv)
         return rc, out.getvalue(), err.getvalue()
 
+    def test_detail_joins_intent_without_modifying_the_store(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hermes = root / "hermes"
+            _seed_multi_profile_hermes(hermes)
+            args = ["--omh-home", str(root / "omh"), "--hermes-home", str(hermes)]
+            rc, out, err = self._run_cli(args + ["ops", "recurring-intent", "check daily", "--json"])
+            self.assertEqual(rc, 0, err)
+            intent_id = json.loads(out)["intent"]["intent_id"]
+            rc, _, err = self._run_cli(args + ["ops", "recurring-intent-bind", intent_id,
+                                              "--job-id", "watch-slack-ops", "--bound-by", "operator"])
+            self.assertEqual(rc, 0, err)
+            rc, out, err = self._run_cli(args + ["watches", "--detail"])
+            self.assertEqual(rc, 0, err)
+            self.assertIn(f"Recurring intent: {intent_id}", out)
+            self.assertIn("Drift: silent_green_failure", out)
+            self.assertNotIn(intent_id, self._run_cli(args + ["watches"])[1])
+            self.assertNotIn("intent_links", self._run_cli(args + ["hermes", "cron-proof"])[1])
+
     def test_omh_watches_text_json_and_filters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / "omh"

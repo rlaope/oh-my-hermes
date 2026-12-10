@@ -190,6 +190,27 @@ class WatchesUnitTests(unittest.TestCase):
         self.assertIn("attempt 2", retry_text)
         self.assertIn("429 rate limit", retry_text)
 
+    def test_watch_detail_reads_local_intent_link(self) -> None:
+        from tempfile import TemporaryDirectory
+        from omh.system.paths import OmhPaths
+        from omh.workflows.recurring_intents import bind_recurring_intent_cron, build_recurring_intent, write_recurring_intent
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = OmhPaths(root / "omh", root / "hermes")
+            intent = bind_recurring_intent_cron(
+                build_recurring_intent("check daily", intent_id="daily-intent"),
+                profile="default", job_id="job-action", bound_by="operator", binding_surface="cli",
+            )
+            write_recurring_intent(paths, intent)
+            with patch("omh.maintenance.cron_proof.cron_proof_payload", return_value=_sample_proof_payload()):
+                view = read_watches(paths.hermes_home, now=NOW, omh_home=paths.omh_home)
+            key = ("default", "job-action")
+            snapshot = BoardSnapshot(BoardView(tab="watches", watch_key=key), (), watches_view=view)
+            text = "\n".join(lines_text(watch_detail_lines(snapshot, key, NOW, 120, DEFAULT_THEME)))
+            self.assertIn("Recurring intent: daily-intent", text)
+            self.assertIn("Drift: paused_mismatch", text)
+
     def test_tabs_hl_filter_esc_and_highlight_preservation_across_refresh(self) -> None:
         views: list[BoardView] = []
         board = BotBoard("bots", show=views.append, clock=lambda: NOW)

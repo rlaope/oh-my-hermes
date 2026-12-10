@@ -88,6 +88,7 @@ from typing import Any, NamedTuple
 from ..hashutil import sha256_text
 from ..local_store import atomic_write_json, ensure_dir, read_json_object, read_json_object_result, utc_now
 from ..paths import OmhPaths
+from ..system.secure_regular_file import SecureFileError, open_regular_read, read_bounded
 from .hermes_ops import (
     PREPARED_NATIVE_BLUEPRINT_SCHEMA_VERSION,
     PROJECTION_SOURCE_REFS,
@@ -313,6 +314,9 @@ REVISION_DIGEST_FIELDS = (
 )
 
 _INTENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,159}$")
+_CRON_PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_CRON_JOB_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_CRON_BINDING_FIELDS = frozenset({"profile", "job_id", "bound_at", "bound_by", "binding_surface"})
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -646,6 +650,40 @@ def revise_recurring_intent(
             "approval_ref": "",
         }
     _refresh_derived_blocks(updated, revised_at=revised)
+    errors = validate_recurring_intent(updated)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return updated
+
+
+def bind_recurring_intent_cron(
+    record: dict[str, Any],
+    *,
+    profile: str,
+    job_id: str,
+    bound_by: str,
+    binding_surface: str,
+    bound_at: str | None = None,
+) -> dict[str, Any]:
+    """Record a local link, not proof of a job, activation, or execution."""
+    updated = _clone(record)
+    updated["cron_binding"] = {
+        "profile": profile,
+        "job_id": job_id,
+        "bound_at": utc_now() if bound_at is None else bound_at,
+        "bound_by": bound_by,
+        "binding_surface": binding_surface,
+    }
+    errors = validate_recurring_intent(updated)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return updated
+
+
+def unbind_recurring_intent_cron(record: dict[str, Any]) -> dict[str, Any]:
+    """Remove only the local link; leave approval, lifecycle, and evidence intact."""
+    updated = _clone(record)
+    updated.pop("cron_binding", None)
     errors = validate_recurring_intent(updated)
     if errors:
         raise ValueError("; ".join(errors))
@@ -998,8 +1036,23 @@ def new_recurring_occurrence_id(revision_id: str, now: datetime | str | None = N
     return f"{_stamp(now)}-occurrence-{_slugify(revision_id)[:32]}-{secrets.token_hex(3)}"
 
 
+def _cron_binding_errors(binding: object) -> list[str]:
+    if not isinstance(binding, dict) or binding.keys() != _CRON_BINDING_FIELDS:
+        return ["cron_binding must contain profile, job_id, bound_at, bound_by, and binding_surface"]
+    errors = []
+    for field, pattern in (("profile", _CRON_PROFILE_RE), ("job_id", _CRON_JOB_RE)):
+        value = binding[field]
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            errors.append(f"cron_binding.{field} must be a valid Hermes {field}")
+    for field in ("bound_at", "bound_by", "binding_surface"):
+        value = binding[field]
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"cron_binding.{field} must be a nonempty string")
+    return errors
+
+
 def validate_recurring_intent(record: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
+    errors = _cron_binding_errors(record["cron_binding"]) if "cron_binding" in record else []
     if record.get("schema_version") != RECURRING_INTENT_SCHEMA_VERSION:
         errors.append("schema_version must be hermes_recurring_intent/v1")
     if record.get("kind") not in RECURRING_INTENT_KINDS:
@@ -1120,6 +1173,20 @@ def list_recurring_intents(paths: OmhPaths, *, limit: int | None = None) -> list
     return records
 
 
+def list_recurring_intents_for_reconcile(paths: OmhPaths) -> list[dict[str, Any]]:
+    """Read only bounded regular records, never a cache, symlink, or pipe."""
+    records = []
+    for path in sorted(paths.recurring_intents_dir.glob("*.json")):
+        try:
+            with open_regular_read(path) as descriptor:
+                record = json.loads(read_bounded(descriptor, 1 << 20))
+        except (OSError, SecureFileError, ValueError, RecursionError):
+            continue
+        if isinstance(record, dict) and record.get("intent_id") == path.stem:
+            records.append(record)
+    return records
+
+
 def show_recurring_intent(paths: OmhPaths, intent_id: str) -> dict[str, Any]:
     if not _valid_intent_id(intent_id):
         raise FileNotFoundError(intent_id)
@@ -1230,6 +1297,8 @@ def render_recurring_intent_text(record: dict[str, Any]) -> str:
         "",
         record["human_summary"],
     ]
+    if binding := record.get("cron_binding"):
+        lines.insert(4, f"  cron link: {binding['profile']}:{binding['job_id']} (local metadata)")
     if record["open_decisions"]:
         lines.append("")
         lines.append("Still needs a decision:")
