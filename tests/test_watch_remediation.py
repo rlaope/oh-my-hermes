@@ -342,10 +342,6 @@ class WatchRemediationTests(unittest.TestCase):
             _create_kanban_db(root / "kanban.db")
 
             fake_hermes = Path(tmp) / "bin" / "hermes"
-            fake_hermes.parent.mkdir(parents=True)
-            fake_hermes.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            fake_hermes.chmod(0o755)
-
             captured: dict[str, Any] = {}
 
             def _fake_run(argv, **kwargs):
@@ -376,7 +372,10 @@ class WatchRemediationTests(unittest.TestCase):
                 "HERMES_KANBAN_HOME": str(root),
                 **{m: "1" for m in GATEWAY_MARKERS},
             }
-            with patch("omh.tui.kanban_actions.subprocess.run", side_effect=_fake_run):
+            with (
+                patch("omh.tui.kanban_actions.shutil.which", return_value=str(fake_hermes)) as discover,
+                patch("omh.tui.kanban_actions.subprocess.run", side_effect=_fake_run),
+            ):
                 packet = remediate_watch(
                     root,
                     "ops-bot:pr_watch_1",
@@ -387,6 +386,8 @@ class WatchRemediationTests(unittest.TestCase):
                     environ=base_env,
                 )
 
+            discover.assert_called_once_with("hermes", path=base_env["PATH"])
+            self.assertEqual(captured["argv"][0], str(fake_hermes))
             self.assertEqual(packet["state"], REMEDIATION_STATE_TICKET_CREATED)
             self.assertTrue(packet["ticket_created"])
             self.assertFalse(packet["deduplicated"])
@@ -405,7 +406,10 @@ class WatchRemediationTests(unittest.TestCase):
                 existing_id="t_1234abcd",
                 idempotency_key="watch-remediate:ops-bot:pr_watch_1:inc_42",
             )
-            with patch("omh.tui.kanban_actions.subprocess.run", side_effect=_fake_run):
+            with (
+                patch("omh.tui.kanban_actions.shutil.which", return_value=str(fake_hermes)),
+                patch("omh.tui.kanban_actions.subprocess.run", side_effect=_fake_run),
+            ):
                 dedup = remediate_watch(
                     root,
                     "ops-bot:pr_watch_1",
@@ -427,14 +431,13 @@ class WatchRemediationTests(unittest.TestCase):
             _create_projects_db(root / "projects.db", project_id="proj_1", slug="omh", primary_path=str(repo))
             _create_kanban_db(root / "kanban.db")
             fake_hermes = Path(tmp) / "bin" / "hermes"
-            fake_hermes.parent.mkdir(parents=True)
-            fake_hermes.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            fake_hermes.chmod(0o755)
-
             client = KanbanClient({"PATH": str(fake_hermes.parent), "HERMES_HOME": str(root), "HERMES_KANBAN_HOME": str(root)})
-            with patch(
-                "omh.tui.kanban_actions.subprocess.run",
-                side_effect=subprocess.TimeoutExpired(cmd="hermes", timeout=30),
+            with (
+                patch("omh.tui.kanban_actions.shutil.which", return_value=str(fake_hermes)),
+                patch(
+                    "omh.tui.kanban_actions.subprocess.run",
+                    side_effect=subprocess.TimeoutExpired(cmd="hermes", timeout=30),
+                ),
             ):
                 with self.assertRaises(RefreshRequired):
                     client.create_triage_worktree_ticket(

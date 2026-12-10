@@ -641,7 +641,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # automation-blueprint moves. This branch's pin was
         # cce44c59df59431addb3e36d2b291b25f449b30506b586fabf341494586c08ac, and the base branch's was
         # 2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), 'f164679c632377bdb7e8e09283445b32e6e20da357eed1bbd784aabd9c6e9598')
+        # The worktree-remediation guidance changes only the automation-blueprint body.
+        # Restoring that body reproduces f164679c...9598; repeated bytes are unchanged.
+        self.assertEqual(_digest(legacy_hashes), 'dd081478a90420b7da475d39c4dbf7ba6aeb2e979c6e3deb3542b8b5afda4ced')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
