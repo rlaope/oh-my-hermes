@@ -10,6 +10,13 @@ All notable changes will be documented here.
   files were not kept (`Not sent · files were not kept across the reload, attach them again`, in en/ko/ja/zh), its
   words go back to the box, and it is never sent without its picture. A picture also stays in its bubble when Hermes
   takes the message from its queue: the queued row's files move to the started and saved row on the next read.
+- **`omh watches` shows every profile's Hermes cron jobs in four states.** A read-only proof (`omh hermes cron-proof`,
+  `--text` for people) joins each profile's `cron/jobs.json`, execution and incident ledger, delivery queue and the
+  monitor's last output, so a watch whose monitor printed `error reason=...` while Hermes still says `ok` lands under
+  "Needs your action" instead of "Healthy & quiet"; a job with no recorded run says so rather than guessing.
+  `omh ops recurring-intent --policy-preset quiet_swe_watch` fills all five failure-policy decisions at once, and
+  `omh ops blueprint --watch-graduation` prepares a quiet, report-on-change watch; bare calls keep their old
+  defaults, and recurring intents saved before presets existed still validate (#3508 by @DanRioDev).
 - **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
   The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
   Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
@@ -33,6 +40,14 @@ All notable changes will be documented here.
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
+- **TUI: act on Kanban tickets from the rows under the composer, without leaving chat.** When the activity strip
+  shows `↓ Kanban`, Down or Ctrl+N on an empty composer focuses the `[bot]` rows in place; `a` opens actions under
+  the row (comment, reply & unblock, send back a parked review, assign, set the next-run model), Enter reads the
+  ticket, and Esc backs out one step keeping the chat draft. `/kanban` and `/kanban needs` list the board or the
+  tickets waiting on a person in the same space, also during a turn. Writes go only through Hermes'
+  `hermes kanban --board <slug> …` CLI (argv, no shell, user text after `--` or as `--reason=`), pinned to the board
+  OMH read; worker environments are refused. Ctrl+O, Ctrl+L and Ctrl+Z keep their meaning over the rows, and Esc
+  still stops a running turn while a ticket write is in flight. (#3511 by @DanRioDev)
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures
