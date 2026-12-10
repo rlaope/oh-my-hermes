@@ -607,6 +607,11 @@ and check the status and comments before retrying.
 
 ## Watch actions
 
+The strip has keyboard focus without changing the chat draft. Enter selects an
+operation. Only a fresh `y` after the confirmation is painted submits it; Esc
+returns without submitting. Losing focus or resizing disarms confirmation.
+The narrow strip keeps the short outcome and refresh key visible.
+
 `src/tui/watch_actions.py` is the bounded operator adapter for Hermes' native
 cron CLI (`hermes -p <profile> cron ...`). Before mutating, it reads the watch
 target read-only through `cron_proof_payload()` (`src/maintenance/cron_proof.py`)

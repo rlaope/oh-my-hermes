@@ -5,11 +5,23 @@ from collections.abc import Callable
 from queue import Empty, SimpleQueue
 from threading import Thread
 
+from ..maintenance.watch_view import CONSUMER_HEALTH_LABELS
 from .keys import CHAR, DOWN, ENTER, ESCAPE, UP, Key
 from .markdown import clean_text
-from .watch_actions import WatchActionError, WatchActionResult, WatchActions, WatchSnapshot
+from .watch_actions import RefreshRequired, WatchActionError, WatchActionResult, WatchActions, WatchSnapshot
+from .width import cell_width, truncate
 
-_ACTIONS = ("pause", "resume", "cancel", "ack-incident", "doctor")
+_ACTIONS = (
+    ("pause", "Pause schedule", "Pause"),
+    ("resume", "Resume schedule", "Resume"),
+    ("cancel", "Cancel active run", "Cancel run"),
+    ("ack-incident", "Acknowledge incident", "Ack incident"),
+    ("doctor", "Check watch health", "Check health"),
+)
+_OUTCOME_LABELS = {
+    "changed": "Changed", "noop": "No change", "ok": "Check passed", "findings": "Issues found",
+    "timed_out": "Outcome unknown", "unverified": "Outcome unknown", "failed": "Action failed",
+}
 
 
 class WatchActionStrip:
@@ -21,8 +33,10 @@ class WatchActionStrip:
         self.snapshot: WatchSnapshot | None = None
         self.choice = 0
         self.confirming: tuple[str, str | None] | None = None
+        self._painted_at: float | None = None
         self.result: WatchActionResult | None = None
         self.message = ""
+        self.outcome = ""
         self.working = False
         self._results: SimpleQueue[WatchSnapshot | WatchActionResult | WatchActionError] = SimpleQueue()
         self.refresh()
@@ -30,15 +44,22 @@ class WatchActionStrip:
     def _start(self, call: Callable[[], WatchSnapshot | WatchActionResult]) -> None:
         self.working = True
         self.message = ""
+        self.outcome = ""
         self.result = None
 
         def worker() -> None:
+            result: WatchSnapshot | WatchActionResult | WatchActionError = WatchActionError(
+                "Could not complete the watch action. Refresh to check its current state."
+            )
             try:
                 result = call()
-            except (WatchActionError, OSError) as exc:
+            except WatchActionError as exc:
+                result = exc
+            except (OSError, ValueError, TypeError, KeyError) as exc:
                 result = WatchActionError(str(exc))
-            self._results.put(result)
-            self.wake()
+            finally:
+                self._results.put(result)
+                self.wake()
 
         Thread(target=worker, daemon=True, name="omh-watch-action").start()
 
@@ -55,13 +76,23 @@ class WatchActionStrip:
         if isinstance(result, WatchActionError):
             self.snapshot = None
             self.message = clean_text(str(result))[:400]
+            self.outcome = "State changed" if isinstance(result, RefreshRequired) else "Watch unavailable"
         elif isinstance(result, WatchSnapshot):
             self.snapshot = result
         else:
             self.result = result
             self.snapshot = None  # reconfirm from a fresh read for every subsequent action
             self.message = clean_text(result.summary)[:400]
+            self.outcome = _OUTCOME_LABELS.get(result.status, "Check result")
         return True
+
+    def disarm(self) -> None:
+        self.confirming = None
+        self._painted_at = None
+
+    def mark_painted(self, at: float) -> None:
+        if self.confirming is not None and self._painted_at is None:
+            self._painted_at = at
 
     def handle_key(self, event: Key) -> bool:
         """Return false only when the strip should close."""
@@ -71,12 +102,15 @@ class WatchActionStrip:
         if event.name == ESCAPE or char == "q":
             if self.confirming is None:
                 return False
-            self.confirming = None
+            self.disarm()
         elif self.confirming is not None:
-            if event.name == ENTER and self.snapshot is not None:
+            fresh = self._painted_at is not None and (
+                event.arrived_at is None or event.arrived_at > self._painted_at
+            )
+            if char == "y" and fresh and self.snapshot is not None:
                 action, incident = self.confirming
                 checkpoint = self.snapshot.checkpoint
-                self.confirming = None
+                self.disarm()
                 self._start(lambda: self.client.execute(
                     action, self.profile, self.job_id, checkpoint=checkpoint, incident_id=incident,
                 ))
@@ -87,32 +121,39 @@ class WatchActionStrip:
                 step = -1 if event.name == UP or char == "k" else 1
                 self.choice = (self.choice + step) % len(_ACTIONS)
             elif event.name == ENTER:
-                action = _ACTIONS[self.choice]
+                action, _, _ = _ACTIONS[self.choice]
                 incidents = self.snapshot.open_incident_ids
                 if action == "ack-incident" and len(incidents) != 1:
-                    self.message = "Select an exact incident via the CLI; this watch does not have exactly one open incident."
+                    self.message = "Use the CLI to select an exact incident."
+                    self.outcome = "No incident" if not incidents else "Multiple incidents"
                 else:
                     self.message = ""
+                    self.outcome = ""
                     self.confirming = (action, incidents[0] if action == "ack-incident" else None)
         return True
 
-    def inline_hints(self) -> tuple[str, ...]:
+    def inline_hint(self, width: int) -> str:
         target = f"{self.profile}:{self.job_id}"
+        _, label, short = _ACTIONS[self.choice]
         if self.working:
-            return (f"Watch {target}: waiting for Hermes…", "Watch: waiting for Hermes…")
-        if self.confirming:
-            action, incident = self.confirming
-            what = f"{action} {incident or target}"
-            return (f"Confirm {what}? Enter confirm · Esc back", f"{what}? Enter / Esc")
-        if self.message:
-            return (f"{self.message}  r refresh · q close", "Watch: r refresh · q close")
-        if self.snapshot:
-            action = _ACTIONS[self.choice]
-            health = self.snapshot.health_state.replace("_", " ")
+            forms = (f"Waiting for Hermes: {target}", "Waiting for Hermes…")
+        elif self.confirming:
+            _, incident = self.confirming
+            forms = (
+                f"{label}: {incident or target} · y confirm · Esc back",
+                f"{short}? y confirm · Esc",
+            )
+        elif self.message:
+            forms = (f"{self.message} · r refresh · q close", f"{self.outcome} · r refresh · q exit")
+        elif self.snapshot:
+            raw = self.snapshot.health_state
+            health = CONSUMER_HEALTH_LABELS.get(raw, raw.replace("_", " ").capitalize())
             detail = clean_text(self.snapshot.last_error or self.snapshot.last_delivery_error)[:200]
             if not detail and self.snapshot.open_incident_ids:
                 detail = f"{len(self.snapshot.open_incident_ids)} open incident(s)"
             status = f"{health}: {detail}" if detail else health
-            return (f"{action}  ↑↓ choose · Enter select · q close  |  {target}: {status}",
-                    f"{action} · ↑↓ / Enter / q")
-        return ("Watch actions: r refresh · q close",)
+            forms = (f"{label} · ↑↓ choose · Enter select · q close | {target}: {status}",
+                     f"{short} · ↑↓ · Enter · q")
+        else:
+            forms = ("r refresh · q exit",)
+        return next((form for form in forms if cell_width(form) <= width), truncate(forms[-1], width))

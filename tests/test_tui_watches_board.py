@@ -270,6 +270,11 @@ class WatchesUnitTests(unittest.TestCase):
                     self.assertIn("`default`", board.pending_draft or "")
                 refresh.assert_not_called()
 
+    def test_narrow_watch_detail_keeps_read_only_visible(self) -> None:
+        board = BotBoard("bots", view=BoardView(tab="watches", watch_key=("default", "job-action")))
+        board.take(_sample_snapshot(board.view))
+        self.assertIn("read-only", board.frame(40, 20, DEFAULT_THEME))
+
     def test_watch_detail_slash_search_preserves_keys_and_read_only_footer(self) -> None:
         refreshes = 0
 

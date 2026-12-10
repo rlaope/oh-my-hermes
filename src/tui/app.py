@@ -3977,6 +3977,10 @@ class App(ModesMixin, AgentViewMixin):
         if data:
             self.input_at = self.clock()
             events = self.decoder.feed(data)
+            if self.watch_actions is not None and (
+                self.decoder.unfocused_at is not None or b"\x1b[O" in data
+            ):
+                self.watch_actions.disarm()
         elif self.clock() - self.input_at >= self.flush_silence:
             # A report the terminal sent before an off may still be on its way: the decoder waits for it.
             events = self.decoder.flush(self._report_may_follow(), self.mouse_off_at)
@@ -6010,6 +6014,8 @@ class App(ModesMixin, AgentViewMixin):
 
     def _on_event_input(self, event: Key | Paste | Mouse) -> None:
         self._settle_kanban()
+        if self.watch_actions is not None and not self._watch_actions_available():
+            self.watch_actions.disarm()
         if self._close_stale_chart_pager():
             return  # this input belonged to the old chart, not the composer or its replacement
         if self.proofread_review is not None and not self._proofread_foreground():
@@ -7135,6 +7141,8 @@ class App(ModesMixin, AgentViewMixin):
         """
         if getattr(signal, "SIGTSTP", None) is None:
             return
+        if self.watch_actions is not None:
+            self.watch_actions.disarm()
         self._set_mouse(False)
         self.selection.forget()  # its rows are painted as they were flushed (`LiveRegion.clear`); the next region has none
         # The session's rows on the screen go back on the terminal's own background (and on a standard terminal follow
@@ -12171,11 +12179,11 @@ class App(ModesMixin, AgentViewMixin):
         reader.show(board.view)
 
     def _watch_actions_available(self) -> bool:
-        return self._kanban_available() and self.kanban_focus is None
+        return self.size[0] >= 40 and self._kanban_available() and self.kanban_focus is None
 
     def _open_watch_actions(self, profile: str, job_id: str) -> None:
         if not self._watch_actions_available():
-            self.transcript.add_notice("Watch actions need room beneath the composer.")
+            self.transcript.add_notice("Watch actions need a terminal at least 40 columns wide and room beneath the composer.")
             return
         if self.watch_actions is not None and self.watch_actions.working:
             self.transcript.add_notice("A watch action is already in progress.")
@@ -12836,6 +12844,8 @@ class App(ModesMixin, AgentViewMixin):
         one saved on the way in. It is no agent's log: `_open_agent_log` names
         the agent once this returns.
         """
+        if self.watch_actions is not None:
+            self.watch_actions.disarm()
         if self.pager is None:
             self.terminal.write(ALT_SCREEN_ON)
         self._drop_selection()  # the main screen comes back with it, and the next frame there paints it off
@@ -12890,6 +12900,8 @@ class App(ModesMixin, AgentViewMixin):
         self.selection.forget()
         self.selected_lines = {}
         self.region.forget_marks()
+        if self.watch_actions is not None:
+            self.watch_actions.disarm()
         self._take_size()
         self.dirty = True
         if self.pager is not None:
@@ -13423,6 +13435,9 @@ class App(ModesMixin, AgentViewMixin):
         cols, rows = self.size
         self._settle_list()
         self._settle_kanban()
+        watch_strip = self.watch_actions if self._watch_actions_available() else None
+        if watch_strip is None and self.watch_actions is not None:
+            self.watch_actions.disarm()
         self._write_title()
         self._sync_ground()
         self._sync_cursor_shape()
@@ -13594,9 +13609,11 @@ class App(ModesMixin, AgentViewMixin):
             frame = padded()
             lower = 0
         self._keep_selection_true(stable, frame.lines)
-        cursor = None if self.kanban_focus is not None and self._kanban_available() else frame.cursor
+        cursor = None if watch_strip or (self.kanban_focus is not None and self._kanban_available()) else frame.cursor
         self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
+        if watch_strip is not None and frame.budget.info and self.decoder.unfocused_at is None:
+            watch_strip.mark_painted(self.clock())
         self._flush_pending_transcript_acks(cols, rows)
         self.ambient_at = self.clock()
         self.frame_budget = frame.budget
@@ -13716,6 +13733,10 @@ class App(ModesMixin, AgentViewMixin):
         shows the agents itself, and the line says its keys. The line starts `_info_inset()` cells in.
         """
         inset = self._info_inset()
+        if self.watch_actions is not None and self._watch_actions_available():
+            label = "Watch · "
+            hint = self.watch_actions.inline_hint(max(0, cols - inset - cell_width(label)))
+            return (Span(" " * inset), Span(label, self.theme.menu_current), Span(hint, self.theme.text))
         say: str | tuple[str, ...] = ""
         say_style = None
         armed = self.escape_armed
@@ -13736,8 +13757,6 @@ class App(ModesMixin, AgentViewMixin):
             say, say_style = self._agent_list_say()
         elif self.tree_selected is not None:
             say, say_style = self._tree_say()
-        elif self.watch_actions is not None and self._watch_actions_available():
-            say, say_style = self.watch_actions.inline_hints(), self.theme.hint
         elif self.kanban_focus is not None and self._kanban_available():
             say, say_style = self.kanban_focus.inline_hints(), self.theme.hint
         elif self._exit_said():  # over a steer, rewind or tell only after an interrupt (`_exit_said`)

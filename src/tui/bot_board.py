@@ -144,7 +144,7 @@ BOARD_TITLE = "Hermes bots"
 WATCHES_TITLE = "Hermes watches"
 BOARD_KEYS = "↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh  q close"
 WATCHES_KEYS = "↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh  q close"
-WATCH_DETAIL_KEYS = "a actions  f fix draft  x run draft  / search  ←/h back  r refresh  q close"
+WATCH_DETAIL_KEYS = "a actions  f draft fix  x draft run-once  / search  ←/h back  r refresh  q close"
 MESSAGE_KEYS = "↑↓ scroll  g/G ends  / search  ←/h back  r refresh  q close"
 TEMPLATE_SOURCE_KEYS = "↑↓/1-0 pick source  Enter/l next  ←/h/Esc cancel"
 TEMPLATE_FORM_KEYS = "Tab/↑↓ field  ←/→ interval  Enter stage prompt  Esc back"
@@ -2910,5 +2910,5 @@ class BotBoard(Pager):
         refresh = f"every {BOARD_REFRESH_SECONDS:g} s"
         return [
             (Span(f" {keys} ", theme.status),),
-            (Span(f" {self.title} · rows {position} · {age} · {refresh} · read-only ", theme.status),),
+            (Span(f" read-only · {self.title} · rows {position} · {age} · {refresh} ", theme.status),),
         ]
