@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a picture sent while the bot works no longer vanishes from its waiting bubble.** A reload (Ctrl+R) while
+  such a message waited brought it back as words only, or not at all, because only text-only waiting messages were
+  saved across the reload. Now the waiting row keeps its file names: it comes back with its file row and says the
+  files were not kept (`Not sent · files were not kept across the reload, attach them again`, in en/ko/ja/zh), its
+  words go back to the box, and it is never sent without its picture. A picture also stays in its bubble when Hermes
+  takes the message from its queue: the queued row's files move to the started and saved row on the next read.
+
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
   and whether omher already offers it, the person added it, or its program is installed; search matches name and
