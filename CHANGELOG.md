@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: one `~` in a bot's answer is plain text again; only `~~two~~` strike through (#3514).** Two ranges in one
+  paragraph ("약 85~95 % ... 5~15 %") struck everything between them and hid both tildes, because remark-gfm reads a
+  single tilde as strikethrough by default. The answer view now reads tildes as GitHub does (`singleTilde: false`);
+  `~~text~~` and fenced `~~~` blocks are unchanged.
+
 - **omher: a picture sent while the bot works no longer vanishes from its waiting bubble.** A reload (Ctrl+R) while
   such a message waited brought it back as words only, or not at all, because only text-only waiting messages were
   saved across the reload. Now the waiting row keeps its file names: it comes back with its file row and says the
