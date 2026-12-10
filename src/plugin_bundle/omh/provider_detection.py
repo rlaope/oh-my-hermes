@@ -708,11 +708,18 @@ def _grant_store_candidates(home: Path) -> list[Path]:
     homes = [resolved]
     if resolved.parent.name == "profiles" and resolved.name and not resolved.name.startswith("."):
         homes.append(resolved.parent.parent)
+    try:
+        user_home: Path | None = Path.home()
+    except RuntimeError:
+        # No HOME / USERPROFILE (a cleared environment, a service account):
+        # only the in-home stores can be read.
+        user_home = None
     candidates: list[Path] = []
     for item in homes:
         candidates.append(item / GOOGLE_AI_ULTRA_ACCOUNT_STORE)
-        digest = hashlib.sha256(str(item).encode("utf-8")).hexdigest()[:16]
-        candidates.append(Path.home() / ".config" / "hermes" / "credentials" / digest / GOOGLE_AI_ULTRA_ACCOUNT_STORE.name)
+        if user_home is not None:
+            digest = hashlib.sha256(str(item).encode("utf-8")).hexdigest()[:16]
+            candidates.append(user_home / ".config" / "hermes" / "credentials" / digest / GOOGLE_AI_ULTRA_ACCOUNT_STORE.name)
     return candidates
 
 

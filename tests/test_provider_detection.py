@@ -860,6 +860,15 @@ class GoogleAiUltraTests(unittest.TestCase):
             _write(home / "credentials" / "google_accounts.json", "{not json")
             self.assertIsNone(detection.google_ai_ultra_grant_expiry(home))
 
+    def test_grant_expiry_reads_the_in_home_store_without_a_user_home(self) -> None:
+        # Windows with USERPROFILE unset (and POSIX with HOME unset) makes
+        # Path.home() raise; the in-home store must still be read.
+        with TemporaryDirectory() as tmp, patch.object(Path, "home", side_effect=RuntimeError("no home")):
+            home = Path(tmp)
+            self.assertIsNone(detection.google_ai_ultra_grant_expiry(home))
+            _plan_store(home / "credentials" / "google_accounts.json", 1_900_000_000)
+            self.assertEqual(detection.google_ai_ultra_grant_expiry(home), 1_900_000_000)
+
     def test_show_names_the_renewal_and_an_ended_grant(self) -> None:
         import time as _time
 
