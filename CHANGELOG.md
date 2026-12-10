@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: one `~` in a bot's answer is plain text again; only `~~two~~` strike through (#3514).** Two ranges in one
+  paragraph ("약 85~95 % ... 5~15 %") struck everything between them and hid both tildes, because remark-gfm reads a
+  single tilde as strikethrough by default. The answer view now reads tildes as GitHub does (`singleTilde: false`);
+  `~~text~~` and fenced `~~~` blocks are unchanged.
+
 - **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
   The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
   Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
