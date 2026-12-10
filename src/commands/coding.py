@@ -4096,7 +4096,8 @@ def _add_coding_commands(sub) -> None:
         help=(
             "ULW model category for this run (ultrabrain, deep, deep-work, architect, capable, "
             "quick, simple-work, writing, visual-engineering, artistry, unspecified-high, "
-            "unspecified-low, google-search, x-search, review, swarm, forensics, synthesize); "
+            "unspecified-low, google-search, x-search, review-deep, swarm, forensics, synthesize, "
+            "review-wide; `review` means review-deep); "
             "resolved through the "
             "category-maestro table when one is configured. --model still wins."
         ),
@@ -4143,8 +4144,8 @@ def _add_coding_commands(sub) -> None:
         help=(
             "ULW model category, orthogonal to role: visual-engineering, ultrabrain, deep, "
             "deep-work, architect, capable, artistry, quick, simple-work, unspecified-low, "
-            "unspecified-high, writing, google-search, x-search, review, swarm, forensics, "
-            "or synthesize; ulw-* aliases accepted."
+            "unspecified-high, writing, google-search, x-search, review-deep, swarm, forensics, "
+            "synthesize, or review-wide; ulw-* aliases and `review` (review-deep) accepted."
         ),
     )
     model_route.add_argument(
@@ -4206,7 +4207,8 @@ def _add_coding_commands(sub) -> None:
         help=(
             "Model category (ultrabrain, deep, deep-work, architect, capable, quick, "
             "simple-work, writing, visual-engineering, artistry, unspecified-high, "
-            "unspecified-low, google-search, x-search, review, swarm, forensics, synthesize)."
+            "unspecified-low, google-search, x-search, review-deep, swarm, forensics, synthesize, "
+            "review-wide; `review` means review-deep)."
         ),
     )
     category_maestro_set.add_argument(

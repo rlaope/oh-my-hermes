@@ -320,9 +320,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "forensics",
         )
         self.assertEqual(mixture_category_for("gpt-6-astra", "xhigh", parent_model="kimi-k3"), "")
-        # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review, and
-        # 6.1 Sol labels nothing.
-        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review")
+        # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review-deep
+        # (`review` until the 2026-12-10 split), and 6.1 Sol labels nothing.
+        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review-deep")
         self.assertEqual(mixture_category_for("gpt-6.1-sol", "xhigh", parent_model="kimi-k3"), "")
 
     def test_an_effort_mismatch_with_the_chain_entry_yields_no_category(self):
@@ -387,11 +387,15 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # (2026-12-10) adds one: (gemini-4-neon, high) heads deep and
         # artistry, so artistry's label reaches a child only through a
         # route-provenance record (or through Opus 5.5 at high, second
-        # there). Routing is unaffected; a new collision fails here by name.
+        # there). The review split (2026-12-10) adds another on the same
+        # pair: review-wide's head is deep's head, so review-wide is a label
+        # only a routed lane carries. Routing is unaffected; a new collision
+        # fails here by name.
         accepted = {
             "artistry": "deep",
             "capable": "writing",
             "synthesize": "architect",
+            "review-wide": "deep",
         }
         for category, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
             alias, effort = chain[0]
@@ -471,12 +475,13 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         self.assertIs(provider_serves_alias("kimi-k3.1-pro", "anthropic"), False)
         self.assertIs(provider_serves_alias("kimi-k3.1-pro-highspeed", "kimi-coding"), True)
         self.assertIs(provider_serves_alias("kimi-k3.1-pro-highspeed", "zai"), False)
-        # The shipped slots label K3.1 Pro at the efforts K3 carried. Since
-        # 2026-10-28 xhigh projects to review, where K3.1 Pro sits third
-        # against fourth in architect (the shallower slot wins).
+        # The shipped slots label K3.1 Pro at the efforts K3 carried. From
+        # 2026-10-28 xhigh projected to review, where K3.1 Pro sat third; it
+        # left review-deep on 2026-12-10, so xhigh projects to forensics,
+        # third there against fifth in architect (the shallower slot wins).
         # Medium projects to writing since 2026-12-10 (third there, fourth in
         # unspecified-high behind Gemini 4 Hydrogen).
-        for effort, category in (("xhigh", "review"), ("medium", "writing"), ("low", "quick")):
+        for effort, category in (("xhigh", "forensics"), ("medium", "writing"), ("low", "quick")):
             with self.subTest(effort=effort):
                 self.assertEqual(
                     mixture_category_for("moonshotai/kimi-k3.1-pro", effort, parent_model="gpt-6.1-sol"), category

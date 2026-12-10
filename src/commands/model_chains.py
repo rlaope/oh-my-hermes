@@ -43,6 +43,9 @@ from ..local_store import atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
     APPROX_PRICE_PER_MTOK,
     HERMES_MIXTURE_CATEGORY_CHAINS,
+    MIXTURE_CATEGORY_ALIASES,
+    _strict_json_loads,
+    canonical_mixture_category,
     PROVIDER_FAMILY_VOCABULARY,
     PROVIDER_KIND_VOCABULARY,
     alias_is_served,
@@ -74,6 +77,7 @@ from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg
 from ..tui.theme import DEFAULT_LAUNCH, LAUNCH_PRESETS, Theme, build_theme, with_launch_look, without_colour
 from .common import _paths
+from .language import tr
 from .model_chain_picker import pick_chains_interactively
 
 # From `quickstart`, not `setup`, for the reason `theme` gives: importing the
@@ -133,6 +137,90 @@ def _write_document(omh_home, document: dict[str, object]) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(document, indent=2, sort_keys=True) + "\n")
     return str(path)
+
+
+MODEL_CHAIN_MIGRATION_SCHEMA_VERSION = "model_chain_migration/v1"
+
+
+def migrate_review_split(omh_home, hermes_home=None) -> dict[str, object]:
+    """Rewrite an override document that still names `review` (before the 2026-12-10 split).
+
+    Once and idempotent. The person's `review` chain becomes `review-deep`
+    unchanged; `review-wide` starts at the shipped chain, ordered by this
+    machine's providers the way every shipped chain is; the `review` key goes.
+    A `review-deep` or `review-wide` key already in the document is never
+    overwritten. The document is rewritten atomically, and only when it is
+    valid: an unreadable or invalid one is left byte for byte as it was and
+    reported, and the reader keeps resolving `review` to `review-deep` in
+    memory, so routing is the same either way. `omh update` runs this after
+    every install, and every `omh model-chains` command before it reads.
+    """
+    path = mixture_chain_overrides_path(omh_home)
+    result: dict[str, object] = {
+        "schema_version": MODEL_CHAIN_MIGRATION_SCHEMA_VERSION,
+        "migration": "review_split",
+        "path": str(path),
+    }
+    try:
+        raw = _strict_json_loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {**result, "status": "absent"}
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return {**result, "status": "invalid", "reason": "invalid: unreadable JSON"}
+    _overrides, status = parse_mixture_chain_overrides(raw)
+    if status.startswith("invalid"):
+        return {**result, "status": "invalid", "reason": status}
+    categories = raw["categories"]
+    aliases = [alias for alias in MIXTURE_CATEGORY_ALIASES if alias in categories]
+    if not aliases:
+        return {**result, "status": "not_needed"}
+    moved: dict[str, object] = {}
+    kept: list[str] = []
+    for alias in aliases:
+        canonical = MIXTURE_CATEGORY_ALIASES[alias]
+        entries = categories.pop(alias)
+        if canonical in categories:
+            kept.append(canonical)
+        else:
+            categories[canonical] = entries
+            moved[canonical] = chain_text(tuple((e["model"], e.get("reasoning_effort", "")) for e in entries))
+    if "review-wide" in categories:
+        kept.append("review-wide")
+    else:
+        wide = HERMES_MIXTURE_CATEGORY_CHAINS["review-wide"]
+        entitlements, _status, _providers = effective_provider_entitlements(omh_home, hermes_home)
+        if entitlements is not None:
+            routes, _ = load_model_provider_routes(omh_home)
+            wide = entitlement_shaped_chain(wide, entitlements, routes)
+        categories["review-wide"] = [{"model": model, "reasoning_effort": effort} for model, effort in wide]
+        moved["review-wide"] = chain_text(wide)
+    try:
+        _write_document(omh_home, raw)
+    except (OSError, ValueError) as exc:
+        return {**result, "status": "write_failed", "reason": f"{type(exc).__name__}: {exc}"}
+    return {**result, "status": "migrated", "removed": aliases, "moved": moved, "kept": sorted(set(kept))}
+
+
+def review_split_line(migration: dict[str, object], language: str = "en") -> str:
+    """The one line that says what the review split moved; "" when nothing moved or nothing needs saying."""
+    status = migration.get("status")
+    if status == "invalid":
+        return tr(language, "chain_split_invalid", path=migration["path"], reason=migration.get("reason", ""))
+    if status == "write_failed":
+        return tr(language, "chain_split_write_failed", path=migration["path"], reason=migration.get("reason", ""))
+    if status != "migrated":
+        return ""
+    moved = migration.get("moved") or {}
+    assert isinstance(moved, dict)
+    parts = [
+        tr(language, "chain_split_deep_moved", chain=moved["review-deep"])
+        if "review-deep" in moved
+        else tr(language, "chain_split_deep_kept"),
+        tr(language, "chain_split_wide_moved", chain=moved["review-wide"])
+        if "review-wide" in moved
+        else tr(language, "chain_split_wide_kept"),
+    ]
+    return tr(language, "chain_split_line", parts="; ".join(parts))
 
 
 def _state(omh_home, hermes_home=None) -> dict[str, object]:
@@ -355,12 +443,24 @@ def _sensitive_chain_exit_code(state: object) -> int:
     return 1 if summary.get("categories_with_no_permitted_model") else 0
 
 
+def _migrated_state(paths) -> tuple[dict[str, object], str]:
+    """Run the review split, then read the state; the payload names a migration only when it has something to say."""
+    migration = migrate_review_split(paths.omh_home, paths.hermes_home)
+    state = _state(paths.omh_home, paths.hermes_home)
+    line = review_split_line(migration)
+    if line:
+        state["migration"] = migration
+    return state, line
+
+
 def cmd_model_chains_show(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    state = _state(paths.omh_home, paths.hermes_home)
+    state, migration_line = _migrated_state(paths)
     sensitive = bool(getattr(args, "sensitive", False))
     if sensitive:
         state = _sensitive_state(state)
+    if migration_line and not getattr(args, "json", False):
+        print(migration_line)
     if getattr(args, "json", False):
         print(json.dumps(state, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
     elif sensitive:
@@ -374,14 +474,18 @@ def cmd_model_chains_show(args: argparse.Namespace) -> int:
 def cmd_model_chains_set(args: argparse.Namespace) -> int:
     paths = _paths(args)
     omh_home = paths.omh_home
-    category = str(args.category)
-    if category not in HERMES_MIXTURE_CATEGORY_CHAINS:
+    # `review` (before the 2026-12-10 split) names review-deep.
+    category = canonical_mixture_category(args.category)
+    if not category:
         print(
-            f"omh: unknown category {category!r}; choose one of "
+            f"omh: unknown category {str(args.category)!r}; choose one of "
             + ", ".join(HERMES_MIXTURE_CATEGORY_CHAINS),
             file=sys.stderr,
         )
         return 2
+    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home))
+    if migration_line and not getattr(args, "json", False):
+        print(migration_line)
     document = read_override_document(omh_home)
     categories = document["categories"]
     assert isinstance(categories, dict)
@@ -465,6 +569,9 @@ def cmd_model_chains_pick(args: argparse.Namespace) -> int:
         return cmd_model_chains_show(args)
     paths = _paths(args)
     omh_home = paths.omh_home
+    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home))
+    if migration_line:
+        print(migration_line)
     payload = picker_rows(
         omh_home,
         hermes_home=paths.hermes_home,
@@ -531,6 +638,9 @@ def model_chains_interview(paths) -> int:
         )
         return 2
     omh_home = paths.omh_home
+    migration_line = review_split_line(migrate_review_split(omh_home, paths.hermes_home))
+    if migration_line:
+        print(migration_line)
     overrides, _ = load_mixture_chain_overrides(omh_home)
     document = read_override_document(omh_home)
     categories = document["categories"]
@@ -669,7 +779,8 @@ _HEAVY_PRESET_CATEGORIES = frozenset(
         "visual-engineering",
         "artistry",
         "forensics",
-        "review",
+        "review-deep",
+        "review-wide",
         "synthesize",
     }
 )
@@ -846,7 +957,9 @@ def _add_model_chains_commands(sub) -> None:
     show.set_defaults(func=cmd_model_chains_show)
 
     set_cmd = chains_sub.add_parser("set", help="Replace one category's chain (or --clear it back to the default).")
-    set_cmd.add_argument("category", help="Mixture category name (e.g. quick, architect).")
+    set_cmd.add_argument(
+        "category", help="Mixture category name (e.g. quick, architect; `review` means review-deep)."
+    )
     set_cmd.add_argument("chain", nargs="*", help='Replacement chain: "model[:effort], model[:effort], ..."')
     set_cmd.add_argument("--clear", action="store_true", help="Remove the override so the shipped default applies again.")
     set_cmd.add_argument("--json", action="store_true", help="Print the machine-readable state payload.")

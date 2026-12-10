@@ -263,13 +263,15 @@ class RecommendationCatalogTests(unittest.TestCase):
         # Order is part of the contract, not just membership: canonical order
         # breaks head and chain-position ties in `mixture_category_for`, so a
         # name that moves takes an existing model's category label with it.
-        # The three 2026-09-11 additions and the six 2026-10-28 additions are
-        # appended, never inserted.
+        # The three 2026-09-11 additions, the six 2026-10-28 additions and
+        # review-wide (2026-12-10) are appended, never inserted; review-deep
+        # holds the slot `review` held before the split.
         self.assertEqual(MODEL_CATEGORIES, (
             "ultrabrain", "deep", "architect", "unspecified-high", "unspecified-low",
             "quick", "writing", "visual-engineering", "artistry",
             "capable", "simple-work", "deep-work",
-            "google-search", "x-search", "review", "swarm", "forensics", "synthesize",
+            "google-search", "x-search", "review-deep", "swarm", "forensics", "synthesize",
+            "review-wide",
         ))
         self.assertEqual(MODEL_ROLES, (
             "brain", "implementation", "design_visual", "review", "docs", "research",
@@ -359,7 +361,9 @@ class RecommendationCatalogTests(unittest.TestCase):
             # heads are the owner's, each tail crosses provider ecosystems.
             "google-search": (["gemini-4-argon", "gpt-6.2-sol", "claude-opus-5-5"], "medium"),
             "x-search": (["grok-4.7", "gemini-4-hydrogen", "kimi-k3.1-pro"], "high"),
-            "review": (["gpt-6.2-sol", "claude-opus-5-5", "kimi-k3.1-pro"], "xhigh"),
+            # `review` split in two (owner decision, 2026-12-10): review-deep
+            # breaks the diff, review-wide reads the code around it.
+            "review-deep": (["gpt-6.2-sol", "claude-opus-5-5"], "xhigh"),
             "swarm": (["deepseek-flash", "glm-5.3-flash", "gpt-6-luna"], "low"),
             "forensics": (["gpt-6.2-astra", "claude-opus-5-5", "kimi-k3.1-pro"], "xhigh"),
             # Gemini closes synthesize at `high`, the rung it carries at depth
@@ -368,6 +372,7 @@ class RecommendationCatalogTests(unittest.TestCase):
                 ["claude-opus-5-5", "gemini-4-carbon", "gpt-6.2-sol", "gemini-4-argon"],
                 ["xhigh", "high", "xhigh", "high"],
             ),
+            "review-wide": (["gemini-4-neon", "claude-opus-5-5"], "high"),
         }
         self.assertEqual(set(expected), set(catalog["categories"]))
         for name, (chain, effort) in expected.items():

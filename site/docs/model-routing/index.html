@@ -126,7 +126,7 @@
 
         <section class="docs-section" id="categories">
           <p class="eyebrow">Editable categories</p>
-          <h2>Eighteen categories, each an ordered chain you can replace.</h2>
+          <h2>Nineteen categories, each an ordered chain you can replace.</h2>
           <p>
             A category names the kind of work, never a vendor. Each category
             holds an ordered list of candidate models. OMH ships an editorial
@@ -148,10 +148,11 @@
             <a class="reference-link" href="#missing"><span>deep-work</span><h3>Long tasks at frontier depth</h3><p>Claude Opus 5.5 → Gemini 4 Carbon → GPT-6.2 Sol.</p></a>
             <a class="reference-link" href="#missing"><span>google-search</span><h3>Research grounded in Google Search</h3><p>Gemini 4 Argon → GPT-6.2 Sol → Claude Opus 5.5.</p></a>
             <a class="reference-link" href="#missing"><span>x-search</span><h3>Live search on X</h3><p>Grok 4.7 → Gemini 4 Hydrogen → Kimi K3.1 Pro.</p></a>
-            <a class="reference-link" href="#missing"><span>review</span><h3>A different model tries to break the diff</h3><p>GPT-6.2 Sol → Claude Opus 5.5 → Kimi K3.1 Pro.</p></a>
+            <a class="reference-link" href="#missing"><span>review-deep</span><h3>A different model tries to break the diff</h3><p>GPT-6.2 Sol → Claude Opus 5.5.</p></a>
             <a class="reference-link" href="#missing"><span>swarm</span><h3>Many parallel workers on separate slices</h3><p>DeepSeek V4.1 Flash → GLM 5.3 Flash → GPT-6 Luna.</p></a>
             <a class="reference-link" href="#missing"><span>forensics</span><h3>Root-causing a live symptom or a captured trace</h3><p>GPT-6.2 Astra → Claude Opus 5.5 → Kimi K3.1 Pro.</p></a>
             <a class="reference-link" href="#missing"><span>synthesize</span><h3>Merging many results into one answer</h3><p>Claude Opus 5.5 → Gemini 4 Carbon → GPT-6.2 Sol → Gemini 4 Argon.</p></a>
+            <a class="reference-link" href="#missing"><span>review-wide</span><h3>Reads the code around the diff in a 1M-token window</h3><p>Gemini 4 Neon → Claude Opus 5.5.</p></a>
           </div>
 <!-- omh:site-model-chains:begin (generated: uv run python tools/render_site_model_chains.py --write; source: src/catalogs/model_chain_table.py) -->
 <div class="model-chain-table-scroll" role="region" aria-label="Shipped model chains" tabindex="0">
@@ -312,13 +313,12 @@
           <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="high"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">high</code></li>
         </ol></td>
       </tr>
-      <tr data-chain-surface="review">
-        <th scope="row"><code>review</code></th>
+      <tr data-chain-surface="review-deep">
+        <th scope="row"><code>review-deep</code></th>
         <td>A different model tries to break the diff</td>
         <td><ol class="model-chain-order">
           <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">xhigh</code></li>
           <li data-model-alias="claude-opus-5-5" data-reasoning-effort="xhigh"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">xhigh</code></li>
-          <li data-model-alias="kimi-k3.1-pro" data-reasoning-effort="xhigh"><span class="model-chain-label">Kimi K3.1 Pro</span> <code class="model-chain-effort">xhigh</code></li>
         </ol></td>
       </tr>
       <tr data-chain-surface="swarm">
@@ -347,6 +347,14 @@
           <li data-model-alias="gemini-4-carbon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Carbon</span> <code class="model-chain-effort">high</code></li>
           <li data-model-alias="gpt-6.2-sol" data-reasoning-effort="xhigh"><span class="model-chain-label">GPT-6.2 Sol</span> <code class="model-chain-effort">xhigh</code></li>
           <li data-model-alias="gemini-4-argon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Argon</span> <code class="model-chain-effort">high</code></li>
+        </ol></td>
+      </tr>
+      <tr data-chain-surface="review-wide">
+        <th scope="row"><code>review-wide</code></th>
+        <td>Reads the code around the diff in a 1M-token window</td>
+        <td><ol class="model-chain-order">
+          <li data-model-alias="gemini-4-neon" data-reasoning-effort="high"><span class="model-chain-label">Gemini 4 Neon</span> <code class="model-chain-effort">high</code></li>
+          <li data-model-alias="claude-opus-5-5" data-reasoning-effort="high"><span class="model-chain-label">Claude Opus 5.5</span> <code class="model-chain-effort">high</code></li>
         </ol></td>
       </tr>
       <tr data-chain-surface="domain.x_platform_data">

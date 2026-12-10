@@ -964,12 +964,21 @@ _STAGE_LANE_TEMPLATES: dict[str, dict[str, str]] = {
         "write_scope_hint": "isolated worktree (target implementation paths owned by this lane)",
         "verification_gate": "Run targeted tests covering modified paths and record observed exit status.",
     },
+    # The two review lanes (`review` split on 2026-12-10) run side by side on the same implementation lanes, and
+    # verify waits on both: review-deep tries to break the diff, review-wide reads the code around it.
     "review": {
-        "id": "review",
-        "title": "Review diff, contracts, and edge cases",
-        "category": "review",
-        "write_scope_hint": "read-only (diff, contract, and failure-mode review)",
-        "verification_gate": "Confirm changes match scope with no regressions, swallowed errors, or boundary drift.",
+        "id": "review-deep",
+        "title": "Review the diff: bugs and edge cases",
+        "category": "review-deep",
+        "write_scope_hint": "read-only (diff and failure-mode review)",
+        "verification_gate": "Confirm changes match scope with no regressions, swallowed errors, or missed edge cases.",
+    },
+    "review-wide": {
+        "id": "review-wide",
+        "title": "Review the code around the diff: contracts and call sites",
+        "category": "review-wide",
+        "write_scope_hint": "read-only (callers, cross-file contracts, docs, and tests around the diff)",
+        "verification_gate": "Confirm call sites, cross-file contracts, docs, and tests still agree with the change.",
     },
     "verify": {
         "id": "verify",
@@ -1024,7 +1033,7 @@ def _infer_category_for_skills(skills: list[str], *, default: str = "deep") -> s
     if any(token in joined for token in ("threat", "security", "adversarial", "refactor-plan", "architecture")):
         return _canonical_dag_category("ultrabrain")
     if any(token in joined for token in ("review", "audit")):
-        return _canonical_dag_category("review")
+        return _canonical_dag_category("review-deep")
     if any(token in joined for token in ("docs", "content", "writing", "report", "commit-pr", "wiki", "materials")):
         return _canonical_dag_category("writing")
     return _canonical_dag_category(default)
@@ -1170,8 +1179,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                 pre_ids.append(plan_template["id"])
 
         # Reserve tail slots for review (when max_lanes >= 4 and space allows) and verify (always when max_lanes >= 2).
+        # With one more slot free, both review lanes run side by side (review-deep and review-wide).
         include_review = max_lanes >= 4 and (len(lanes) + 3 <= max_lanes)
-        reserved_tail = 2 if include_review else 1
+        include_wide_review = include_review and len(lanes) + 4 <= max_lanes
+        reserved_tail = (3 if include_wide_review else 2) if include_review else 1
         available_impl_slots = max(1, max_lanes - len(lanes) - reserved_tail)
 
         impl_deps = list(pre_ids[-1:])
@@ -1216,8 +1227,12 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
             impl_ids.append(deliver_template["id"])
 
         verify_deps = list(impl_ids)
-        if include_review and len(lanes) + 2 <= max_lanes:
-            review_template = _STAGE_LANE_TEMPLATES["review"]
+        review_ids: list[str] = []
+        review_lanes = ("review", "review-wide") if include_wide_review else ("review",)
+        for review_key in review_lanes if include_review else ():
+            if len(lanes) + 2 > max_lanes:
+                break
+            review_template = _STAGE_LANE_TEMPLATES[review_key]
             review_skills = _dedupe_skills(
                 stage_skills.get("review", []) + ["code-review"],
                 disabled=disabled_names,
@@ -1233,7 +1248,9 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                     "verification_gate": review_template["verification_gate"],
                 }
             )
-            verify_deps = [review_template["id"]]
+            review_ids.append(review_template["id"])
+        if review_ids:
+            verify_deps = review_ids
 
         verify_template = _STAGE_LANE_TEMPLATES["verify"]
         verify_skills = _dedupe_skills(

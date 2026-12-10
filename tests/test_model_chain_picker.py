@@ -1778,17 +1778,17 @@ class PickerSaveRegressionTests(unittest.TestCase):
     def test_colliding_review_rows_edit_independently(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write_identities(root, {"review": {"prompt": "review", "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": "low"}]}})
+            _write_identities(root, {"review-deep": {"prompt": "review", "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": "low"}]}})
             payload = _payload(root)
-            builtin_index = next(i for i, row in enumerate(payload["rows"]) if row["category"] == "review" and row["type"] == "builtin")
-            custom_index = next(i for i, row in enumerate(payload["rows"]) if row["category"] == "review" and row["type"] == "custom")
-            for index, key in ((builtin_index, "review"), (custom_index, "identity:review")):
+            builtin_index = next(i for i, row in enumerate(payload["rows"]) if row["category"] == "review-deep" and row["type"] == "builtin")
+            custom_index = next(i for i, row in enumerate(payload["rows"]) if row["category"] == "review-deep" and row["type"] == "custom")
+            for index, key in ((builtin_index, "review-deep"), (custom_index, "identity:review-deep")):
                 with self.subTest(key=key):
                     changes, _ = _drive(payload, [KEY_DOWN] * index + [KEY_RIGHT, KEY_ENTER])
                     self.assertEqual(set(changes), {key})
                     result = apply_picker_changes(_omh_home(root), PickerChanges(changes), contract_option=contract_effort_option)
                     self.assertNotIn("error", result)
-                    if key == "review":
+                    if key == "review-deep":
                         self.assertEqual(result["identities_changed"], [])
                     else:
                         self.assertEqual(result["categories_changed"], [])

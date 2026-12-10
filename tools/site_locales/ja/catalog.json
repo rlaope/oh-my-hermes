@@ -338,9 +338,9 @@
         {
           "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
           "expect": {
-            "text": "Eighteen categories, an ordered chain each"
+            "text": "Nineteen categories, an ordered chain each"
           },
-          "text": "18 のカテゴリに、それぞれ順序付きチェーンがあります"
+          "text": "19 のカテゴリに、それぞれ順序付きチェーンがあります"
         },
         {
           "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",

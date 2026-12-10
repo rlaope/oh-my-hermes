@@ -558,6 +558,12 @@ def _install_result(args: argparse.Namespace) -> dict[str, object]:
         command_package=result["command_package"],
         dry_run=bool(args.dry_run),
     )
+    if not args.dry_run:
+        # Before the change note reads the overrides, so a `review` chain the
+        # split just moved is compared as the review-deep override it now is.
+        from .model_chains import migrate_review_split
+
+        result["model_chain_migration"] = migrate_review_split(paths.omh_home, paths.hermes_home)
     if not args.dry_run and source == "builtin":
         result["update_change_note"] = record_update_change_note(
             paths,
@@ -6344,6 +6350,13 @@ def _print_install_summary(payload: dict[str, object], *, command: str, language
     print(_color(title, "1;36", use_color))
     if label == "update":
         _print_update_release_card(payload, source_label=source_label, language=language, use_color=use_color)
+        migration = payload.get("model_chain_migration")
+        if isinstance(migration, dict):
+            from .model_chains import review_split_line
+
+            migration_line = review_split_line(migration, language)
+            if migration_line:
+                print(migration_line)
         note = payload.get("update_change_note")
         note_lines = update_change_note_lines(note, language=language) if isinstance(note, dict) else []
         if note_lines:

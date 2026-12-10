@@ -271,7 +271,9 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # review and x-search; (kimi-k3.1-pro, high) deep -> x-search and
     # (kimi-k3.1-pro, xhigh) architect -> review, because the shallower
     # chain position wins (second in x-search against third in deep; third
-    # in review against fourth in architect).
+    # in review against fourth in architect). Since 2026-12-10 `review` is
+    # `review-deep`, which carries the Sol xhigh label, and (kimi-k3.1-pro,
+    # xhigh) labels "forensics" (see review-deep).
     "google-search": (
         ("gemini-4-argon", "medium"),
         ("gpt-6.2-sol", "medium"),
@@ -285,12 +287,17 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gemini-4-hydrogen", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
-    # A category, not the `review` role: the role still resolves through
-    # unspecified-high/unspecified-low and never reaches this chain.
-    "review": (
+    # review-deep: diff-level correctness, a different model trying to break
+    # the diff (owner decision, 2026-12-10). It took the slot and the label of
+    # `review`, which stays an accepted alias (MIXTURE_CATEGORY_ALIASES), and
+    # it is a category, not the `review` role: the role still resolves
+    # through unspecified-high/unspecified-low and never reaches this chain.
+    # Kimi K3.1 Pro left the tail, so (kimi-k3.1-pro, xhigh) projects to
+    # forensics (third there, against fifth in architect) where it projected
+    # to review before.
+    "review-deep": (
         ("gpt-6.2-sol", "xhigh"),
         ("claude-opus-5-5", "xhigh"),
-        ("kimi-k3.1-pro", "xhigh"),
     ),
     # No Google AI Ultra plan model (owner decision, 2026-12-10): parallel
     # workers would hit the plan's per-minute limit and pooled 429 together.
@@ -316,7 +323,34 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gpt-6.2-sol", "xhigh"),
         ("gemini-4-argon", "high"),
     ),
+    # review-wide: the second review lane (owner decision, 2026-12-10). It
+    # reads the code around the diff through a 1M-token window: cross-file
+    # contracts, call-site regressions, docs and tests that no longer agree.
+    # Appended after synthesize for the tie-break reason above. Opus 5.5
+    # closes it so a non-Google entry follows the plan model. Its head
+    # (gemini-4-neon, high) is deep's head, so deep keeps that label
+    # (accepted collision, 2026-12-10): review-wide is a label only a lane
+    # routed through `omh_delegate_route` carries. (claude-opus-5-5, high),
+    # second here, keeps labelling "artistry", second there and earlier in
+    # order. No shipped pair's label moves.
+    "review-wide": (
+        ("gemini-4-neon", "high"),
+        ("claude-opus-5-5", "high"),
+    ),
 }
+
+# Category names that still resolve after a rename. `review` split into
+# `review-deep` and `review-wide` (2026-12-10): a unit, script, CLI argument,
+# or override document that says `review` means the diff-level lane it always
+# had. An alias is never a chain of its own.
+MIXTURE_CATEGORY_ALIASES: dict[str, str] = {"review": "review-deep"}
+
+
+def canonical_mixture_category(name: object) -> str:
+    """The chain category ``name`` names, through `MIXTURE_CATEGORY_ALIASES`; "" when it names none."""
+    text = str(name or "").strip()
+    text = MIXTURE_CATEGORY_ALIASES.get(text, text)
+    return text if text in HERMES_MIXTURE_CATEGORY_CHAINS else ""
 
 # User-editable chain overrides. The document replaces only the chains of the
 # categories it names; the category vocabulary itself stays closed (an unknown
@@ -377,7 +411,7 @@ def parse_mixture_chain_overrides(
         return {}, f"invalid: unsupported fields {unknown}"
     overrides: dict[str, tuple[tuple[str, str], ...]] = {}
     for name, entries in categories.items():
-        if name not in HERMES_MIXTURE_CATEGORY_CHAINS:
+        if name not in HERMES_MIXTURE_CATEGORY_CHAINS and name not in MIXTURE_CATEGORY_ALIASES:
             return {}, f"invalid: unknown category {name!r}"
         if not isinstance(entries, list) or not entries:
             return {}, f"invalid: category {name!r} must list at least one entry"
@@ -398,6 +432,14 @@ def parse_mixture_chain_overrides(
                 return {}, f"invalid: category {name!r} names a non-token effort"
             chain.append((model, effort))
         overrides[name] = tuple(chain)
+    # A document written before a rename (`review`, before the 2026-12-10
+    # split) reads as the category the alias names, until `omh update` or
+    # `omh model-chains` rewrites it (`migrate_review_split` in
+    # commands/model_chains.py). A key spelled the new way wins over the alias.
+    for alias, canonical in MIXTURE_CATEGORY_ALIASES.items():
+        if alias in overrides:
+            chain = overrides.pop(alias)
+            overrides.setdefault(canonical, chain)
     return overrides, "applied"
 
 
