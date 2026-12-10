@@ -792,14 +792,35 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     expect(readSavedHeldQueues()).toEqual({});
   });
 
-  it("does not persist file-bearing held items to sessionStorage (they fall back to heldDrafts)", async () => {
+  it("a file-bearing held item keeps only its files' names across reload: the row comes back unsent, saying so", async () => {
     const ss = stubSessionStorage();
     cleanup = ss.restore;
 
     const { a, chat } = await busyPersisted();
-    await a.sendWithFiles("with photo", [{ name: "a.png", size: 10, kind: "image", attach: "image", url: null, read: async () => "AA==" }]);
+    await a.sendWithFiles("wiper photo", [{ name: "wiper.png", size: 10, kind: "image", attach: "image", url: "blob:w", read: async () => "AA==" }]);
     expect(heldIds(chat())).toHaveLength(1);
+    // no bytes and no blob URL are saved: only what the bubble needs to say what was lost
+    expect(readSavedHeldQueues().kami).toEqual([expect.objectContaining({ text: "wiper photo", files: [{ name: "wiper.png", size: 10, kind: "image" }] })]);
+
+    // reload while the turn still runs
+    const f2 = fake();
+    f2.setRunning(true);
+    let clock = T0 + 5_000;
+    const store2 = createStore(f2.bridge, { now: () => (clock += 10), heldQueue: sessionHeldQueueStorage });
+    await store2.actions.init();
+    const row = store2.getState().chats.kami.items.find((i) => i.kind === "user" && i.text === "wiper photo");
+    // never silently text-only: the file row stays (no picture: its bytes are gone) and it says why it was not sent
+    expect(row).toMatchObject({ files: [{ name: "wiper.png", size: 10, kind: "image", url: null }], error: "files were not kept across the reload, attach them again" });
+    expect(row).not.toHaveProperty("held");
+    // and it is never sent without its picture, not even after the turn
+    await turn(f2);
+    expect(f2.sends()).toEqual([]);
     expect(readSavedHeldQueues()).toEqual({});
+  });
+
+  it("the words of a held item with files stay in the box after reload (heldDrafts is not stripped of them)", () => {
+    const saved = { kami: [{ text: "wiper photo", wire: "wiper photo", tsMs: T0, files: [{ name: "w.png", size: 1, kind: "image" as const }] }] };
+    expect(stripSavedHeldFromDrafts({ kami: "wiper photo" }, saved)).toEqual({ kami: "wiper photo" });
   });
 
   it("does not falsely dedupe a legitimate repeated message queued after an identical prompt started the turn", async () => {
