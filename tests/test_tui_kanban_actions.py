@@ -431,6 +431,74 @@ class KanbanActionsTests(unittest.TestCase):
                 key(app, CHAR, "a")
                 self.assertEqual(app.composer.text, "a")
 
+    def test_display_keys_keep_their_meaning_over_focused_rows(self):
+        # Ctrl+O, Ctrl+L and Ctrl+Z work whatever has the keys on main (`_display_key`); focused rows must not eat them.
+        for char, method in (("o", "_details_view"), ("l", "_redraw"), ("z", "_suspend")):
+            with self.subTest(key=f"Ctrl+{char.upper()}"):
+                app, _ = make_app()
+                set_hud(app, BLOCKED, READY)
+                drawn(app)
+                with patch("omh.tui.kanban_actions.KanbanClient", return_value=FixtureBoard()):
+                    key(app, DOWN)
+                self.assertIsNotNone(app.kanban_focus)
+                with patch.object(type(app), method) as ran:
+                    key(app, CHAR, char, ctrl=True)
+                self.assertEqual(ran.call_count, 1)
+
+    def test_ctrl_o_over_an_open_reply_keeps_the_reply(self):
+        app, _ = make_app()
+        view, wake = open_board(app, FixtureBoard(), visible=True)
+        key(app, CHAR, "a")
+        settled(view, wake)
+        key(app, ENTER)
+        type_text(app, "half a reply")
+        with patch.object(type(app), "_details_view") as details:
+            key(app, CHAR, "o", ctrl=True)
+        details.assert_not_called()
+        self.assertIs(app.kanban_focus, view)
+        self.assertEqual(view.form.text, "half a reply")
+
+    def test_escape_during_an_in_flight_write_still_stops_the_turn(self):
+        class SlowBoard(FixtureBoard):
+            def __init__(self):
+                super().__init__()
+                self.gate = Event()
+
+            def apply(self, ticket, action, text):
+                self.gate.wait(5)
+                return super().apply(ticket, action, text)
+
+        app, gateway = make_app(busy=True)
+        board = SlowBoard()
+        self.addCleanup(board.gate.set)
+        view, wake = open_board(app, board, visible=True)
+        key(app, CHAR, "a")
+        settled(view, wake)
+        key(app, ENTER)
+        type_text(app, "December 12")
+        key(app, ENTER)
+        self.assertTrue(view.writing)
+        key(app, ESCAPE)
+        self.assertEqual([method for method, _ in gateway.calls if method == "session.interrupt"], ["session.interrupt"])
+        self.assertIs(app.kanban_focus, view)  # the write cannot be cancelled: its receipt still lands here
+        board.gate.set()
+        settled(view, wake)
+        self.assertEqual(board.writes, [(BLOCKED.ref, "unblock", "December 12")])
+        self.assertIn("Reply posted & unblocked", view.message)
+
+    def test_slash_kanban_opens_at_once_during_a_turn(self):
+        app, _ = make_app(busy=True)
+        wake = Event()
+        app._wake_loop = wake.set
+        with patch("omh.tui.kanban_actions.KanbanClient", return_value=FixtureBoard()):
+            type_text(app, "/kanban needs")
+            key(app, ENTER)
+        self.assertEqual(list(app.queued), [])
+        view = app.kanban_focus
+        self.assertIsNotNone(view)
+        settled(view, wake)
+        self.assertIn("Needs You", "\n".join(drawn(app)))
+
     def test_slash_opens_needs_you_on_the_chat_screen(self):
         app, _ = make_app()
         client = FixtureBoard()

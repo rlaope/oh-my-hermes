@@ -1919,7 +1919,7 @@ next turn while one runs, so the running turn ends on the model it started with;
 (`/clear`), `/resume`, a skill and every other Hermes command wait, as they do in Claude Code. Also at once:
 `/stop` and `/steer`, which are for the running turn, `/queue`, `/btw` and `/bg`, which Hermes runs beside it, the
 commands about this terminal (`/help`, `/keys`, `/whats-new`, `/redraw`, `/history`, `/todos`, `/details`,
-`/logs`, `/dag`, `/bots`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
+`/logs`, `/dag`, `/bots`, `/kanban`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
 first and lets running turns finish, `/quit`, `/yolo`, `/effort <level>` and `/reasoning <level>`, the typed forms
 of Shift+Tab and Ctrl+T, which set the session and leave the turn as it is, and the ones that only say where they
 run. Bare `/reasoning`, or with anything but a level, is Hermes' own and waits. Interrupting is Esc or

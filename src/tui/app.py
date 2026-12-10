@@ -5964,6 +5964,10 @@ class App(ModesMixin, AgentViewMixin):
             elif not self.pager.handle_key(event, self.size[1]):
                 self._leave_pager()
             return
+        if self.kanban_focus is not None and self._kanban_available() and (
+            self._kanban_display_key(event) or self._kanban_interrupts(event)
+        ):
+            return  # main's display keys, and Esc's stop while an uncancellable write is in flight
         if self.kanban_focus is not None and self._kanban_key(event):
             return
         if self.slot is None and self._front_picker() is not None:
@@ -12076,6 +12080,22 @@ class App(ModesMixin, AgentViewMixin):
         view = self.kanban_focus
         if view is not None and not view.writing and not self._kanban_available():
             self.kanban_focus = None
+
+    def _kanban_display_key(self, event: Key | Paste) -> bool:
+        """Ctrl+L and Ctrl+Z work over the Kanban strip as they do whatever has the keys (`_display_key`); Ctrl+O
+        too, except over open controls, where the details view would close the strip and drop a half-typed reply."""
+        view = self.kanban_focus
+        if view is None or (view.has_controls and isinstance(event, Key) and event.char == "o"):
+            return False
+        return self._display_key(event)
+
+    def _kanban_interrupts(self, event: Key | Paste) -> bool:
+        """Esc while a ticket write is in flight and a turn runs: the write cannot be cancelled and keeps its
+        receipt, so the press does what it does with no strip, which is to stop the turn (`_escape`)."""
+        view = self.kanban_focus
+        if view is None or not view.writing or not isinstance(event, Key) or event.name != ESCAPE:
+            return False
+        return self._busy() and self._escape(event)
 
     def _kanban_key(self, event: Key | Paste) -> bool:
         self._settle_kanban()
