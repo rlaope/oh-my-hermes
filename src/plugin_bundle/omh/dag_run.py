@@ -462,6 +462,9 @@ def _record_shape_ok(raw: object) -> bool:
     admitted = {*EXTERNAL_OWNERS, *snapshot}
     if not isinstance(owners, list) or not all(isinstance(owner, str) and owner in admitted for owner in owners):
         return False
+    default_owner = raw.get("default_build_owner")
+    if default_owner is not None and (not isinstance(default_owner, str) or default_owner not in admitted):
+        return False
     # The goal criteria (`_validated_criteria`); a run defined without them has no key.
     criteria = raw.get("criteria", [])
     if not isinstance(criteria, list) or not all(

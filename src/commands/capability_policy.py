@@ -17,6 +17,8 @@ from ..capabilities.families import capability_family_cards
 from ..capabilities.toggles import (
     CapabilityPolicyError,
     build_capability_policy,
+    build_default_build_owner_policy,
+    default_build_owner_id,
     disabled_family_ids,
     disabled_family_workflows,
     enabled_workflow_names,
@@ -26,10 +28,13 @@ from ..capabilities.toggles import (
     org_rule_source_enabled,
     org_rule_source_path,
     read_capability_policy,
+    read_default_build_owner_policy,
     read_org_rule_source_policy,
+    resolve_default_build_owner_target,
     retained_core_skills,
     toggleable_family_ids,
     write_capability_policy,
+    write_default_build_owner_policy,
 )
 from .common import _paths, _print_json, _wants_json
 
@@ -66,6 +71,7 @@ def _policy_report(paths) -> dict[str, object]:
     # owns. It is reported, never changed here: turning it on is a deliberate
     # local edit, and reporting it keeps the opt-in visible instead of hidden.
     org_policy = read_org_rule_source_policy(paths)
+    default_build_owner_policy = read_default_build_owner_policy(paths)
     return {
         "schema_version": "omh_capability_policy_report/v1",
         "policy": policy,
@@ -78,6 +84,8 @@ def _policy_report(paths) -> dict[str, object]:
         "org_rule_source_enabled": org_rule_source_enabled(org_policy),
         "org_rule_source_path": org_rule_source_path(org_policy),
         "org_rule_source_attestation_key_path": org_rule_source_attestation_key_path(org_policy),
+        "default_build_owner_policy": default_build_owner_policy,
+        "default_build_owner": default_build_owner_id(default_build_owner_policy),
         "setup_profile_path": str(paths.setup_profile_path),
     }
 
@@ -178,6 +186,11 @@ def _print_capability_policy_summary(payload: dict[str, object]) -> None:
             print("  Local rule attestation: not required")
     else:
         print("  Org safety rule source: off")
+    default_owner = str(payload.get("default_build_owner", "") or "")
+    if default_owner:
+        print(f"  Default dag-ulw build owner: {default_owner}")
+    else:
+        print("  Default dag-ulw build owner: off (per-request naming required)")
     print(_color("Next", "1;32", use_color))
     print("  Disable one with `omh capability-policy disable <family-id>`.")
     print(f"  Policy file: {payload.get('setup_profile_path', '')}")
@@ -204,3 +217,72 @@ def _print_capability_policy_change(payload: dict[str, object]) -> None:
         print(f"  Core skills always retained: {', '.join(str(item) for item in core)}")
     print(_color("Reverse", "1;32", use_color))
     print(f"  {payload.get('reverse_command', '')}")
+
+
+def cmd_capability_policy_default_build_owner(args: argparse.Namespace) -> int:
+    paths = _paths(args)
+    current = read_default_build_owner_policy(paths)
+    owner_before = default_build_owner_id(current)
+    raw_owner = getattr(args, "owner", None)
+    if raw_owner is None:
+        payload: dict[str, object] = {
+            "schema_version": "omh_default_build_owner_status/v1",
+            "owner": owner_before,
+            "policy": current,
+            "setup_profile_path": str(paths.setup_profile_path),
+        }
+        if _wants_json(args):
+            _print_json(payload)
+        else:
+            use_color = _use_color()
+            print(_color("OMH default dag-ulw build owner", "1;36", use_color))
+            if owner_before:
+                print(f"  Standing default build owner: {owner_before}")
+                print("  Turn off with `omh capability-policy default-build-owner off`.")
+            else:
+                print("  Standing default build owner: off (per-request naming required)")
+                print("  Set one with `omh capability-policy default-build-owner <owner>`.")
+            print(f"  Policy file: {paths.setup_profile_path}")
+        return 0
+
+    try:
+        target = resolve_default_build_owner_target(paths, str(raw_owner))
+    except CapabilityPolicyError as error:
+        print(str(error))
+        return 2
+
+    already = target == owner_before
+    dry_run = bool(getattr(args, "dry_run", False))
+    preview = build_default_build_owner_policy(target)
+    change_payload: dict[str, object] = {
+        "schema_version": "omh_default_build_owner_change/v1",
+        "owner_before": owner_before,
+        "owner_after": target,
+        "already_in_state": already,
+        "dry_run": dry_run,
+        "policy_before": current,
+        "policy_after": preview,
+        "reverse_command": (
+            f"omh capability-policy default-build-owner {owner_before}"
+            if owner_before
+            else "omh capability-policy default-build-owner off"
+        ),
+        "setup_profile_path": str(paths.setup_profile_path),
+    }
+    if not dry_run and not already:
+        change_payload["policy_after"] = write_default_build_owner_policy(paths, target)
+
+    if _wants_json(args):
+        _print_json(change_payload)
+    else:
+        use_color = _use_color()
+        label = target or "off"
+        print(_color(f"OMH default dag-ulw build owner -> {label}", "1;36", use_color))
+        if already:
+            print(f"  No change: default dag-ulw build owner is already {label}.")
+        elif dry_run:
+            print(f"  Dry run: default dag-ulw build owner would be {label}; nothing was written.")
+        else:
+            print(f"  Default dag-ulw build owner is now {label}.")
+        print(f"  Reverse: {change_payload['reverse_command']}")
+    return 0
