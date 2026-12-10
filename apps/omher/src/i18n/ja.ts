@@ -2442,6 +2442,7 @@ export const ja: Record<Key, string> = {
   "sq.unknown": "すでに回答に入っているかもしれません",
   "sq.unused": "使われませんでした · 回答が先に止まりました",
   "sq.heldReread": "待機中 · 接続が戻ったのでチャットを読み直しています",
+  "sq.filesLost": "再読み込みで添付ファイルが消えました。もう一度添付してください",
   // threads under a bot (src/threads)
   "thread.new": "新しいスレッド · {name}",
   "thread.untitled": "新しいスレッド",

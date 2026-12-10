@@ -2442,6 +2442,7 @@ export const ko: Record<Key, string> = {
   "sq.unknown": "전달을 확인하지 못했어요 · 이미 답에 들어갔을 수 있어요",
   "sq.unused": "쓰이지 않음 · 답이 먼저 멈췄어요",
   "sq.heldReread": "대기 중 · 연결이 돌아와 대화를 다시 읽는 중이에요",
+  "sq.filesLost": "새로고침으로 첨부 파일이 사라졌어요. 다시 첨부해 주세요",
   // threads under a bot (src/threads)
   "thread.new": "새 스레드 · {name}",
   "thread.untitled": "새 스레드",

@@ -2445,6 +2445,7 @@ export const en = {
   "sq.unknown": "Delivery unconfirmed · might already be in the answer",
   "sq.unused": "Not used · the answer stopped first",
   "sq.heldReread": "Waiting · reading the chat again after the connection came back",
+  "sq.filesLost": "files were not kept across the reload, attach them again",
   // threads under a bot (src/threads)
   "thread.new": "New thread · {name}",
   "thread.untitled": "New thread",

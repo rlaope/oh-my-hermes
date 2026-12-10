@@ -2442,6 +2442,7 @@ export const zh: Record<Key, string> = {
   "sq.unknown": "可能已经在回答里了",
   "sq.unused": "未使用 · 回答先停止了",
   "sq.heldReread": "等待中 · 连接已恢复，正在重新读取对话",
+  "sq.filesLost": "刷新后附件没有保留，请重新添加",
   // threads under a bot (src/threads)
   "thread.new": "新线程 · {name}",
   "thread.untitled": "新线程",
