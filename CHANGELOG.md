@@ -4,6 +4,27 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
+  now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
+  Gemini 4 Hydrogen, Neon and Carbon and Gemini 3.5 Flash-Lite from one pooled monthly allowance. Each now has an
+  exact model contract with the plan's effort ladder (no `minimal` on the Gemini 4 models, no `xhigh` on Carbon or
+  Flash-Lite, raised or mapped on record). At the owner's positions, Neon then Carbon lead `deep`; Carbon also
+  joins `ultrabrain`, `architect`, `deep-work` and `synthesize`; Hydrogen joins `unspecified-high`,
+  `visual-engineering`, `capable` and replaces Argon in `x-search`; Neon replaces Argon at the head of `artistry`;
+  Flash-Lite sits second in `quick`, `simple-work` and `unspecified-low`. Because one 429 pauses every plan model
+  on the account, a non-Google model always follows a plan model in a chain. Gemini 4 Argon, which the plan does
+  not serve, keeps `google-search`, `writing` and `synthesize` for Gemini API key users. `google-search` gets no
+  plan model because the plan has no Google Search grounding, and `swarm` none because parallel workers would hit
+  the plan's per-minute limit and pooled 429 together. Provider detection reads a `google-ai-ultra` login or
+  config as its own kind, so `omh model-chains show` lists it among the linked Hermes providers and moves the plan
+  models forward without counting Argon as served; at dispatch `omh_delegate_route` pins
+  `delegation.provider: google-ai-ultra` when it is the one linked provider that serves the model. `omh model-chains provider set <id> google-ai-ultra`
+  records it by hand, and the setup interview labels it "Google AI Ultra plan". The plan runs under Google's
+  Gemini API Unpaid Services terms (training use, human review, no zero data retention), so
+  `omh model-chains show --sensitive` excludes these models as `documented_default_trains_on_input`. A
+  contract that documents training use now reads as a conflict even when no retention period is published.
+  Editorial and unmeasured.
+
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
   and whether omher already offers it, the person added it, or its program is installed; search matches name and
