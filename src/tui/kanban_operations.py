@@ -324,11 +324,11 @@ OPERATIONS_CATALOG: tuple[OperationSpec, ...] = (
     ),
     OperationSpec(
         key="archive_purge",
-        label="Purge archived tickets (handoff)",
+        label="Purge archived tickets (unavailable)",
         category="handoff",
-        disposition="supported_native_handoff",
+        disposition="unsupported",
         description="Permanently purge archived tickets on the board.",
-        cli_template="hermes kanban --board {board} archive-purge",
+        limitation="Permanent ticket deletion is not offered by the OMH workspace.",
     ),
     # System-owned and unsupported (explicitly mapped, never executed)
     OperationSpec(
@@ -698,10 +698,10 @@ class KanbanOperationsService:
     @staticmethod
     def _read_assignees_sqlite(conn: sqlite3.Connection, board: str) -> dict[str, Any]:
         cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
-        if "assigned_profile" not in cols:
+        if "assignee" not in cols:
             return {"board": board, "assignees": []}
         rows = conn.execute(
-            "SELECT COALESCE(NULLIF(assigned_profile, ''), '(unassigned)') AS profile, "
+            "SELECT COALESCE(NULLIF(assignee, ''), '(unassigned)') AS profile, "
             "status, COUNT(*) AS cnt "
             "FROM tasks GROUP BY profile, status ORDER BY profile, status"
         ).fetchall()
@@ -738,10 +738,10 @@ class KanbanOperationsService:
         )
         missing_parent_links = 0
         tables = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "task_dependencies" in tables:
+        if "task_links" in tables:
             missing_parent_links = int(
                 conn.execute(
-                    "SELECT COUNT(*) FROM task_dependencies d "
+                    "SELECT COUNT(*) FROM task_links d "
                     "LEFT JOIN tasks t ON t.id = d.parent_id WHERE t.id IS NULL"
                 ).fetchone()[0]
                 or 0
@@ -893,10 +893,6 @@ class KanbanOperationsService:
                     return None
                 return [f"--provider={provider}", "--", task_id, model]
             return ["--", task_id, model]
-        if action == "block":
-            if not val:
-                return None
-            return ["--kind", "needs_input", "--", task_id, val]
         if action == "unblock":
             if not val:
                 return None

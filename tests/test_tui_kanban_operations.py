@@ -1,6 +1,7 @@
 """Tests for Lane F: scoped board, bulk, copy-only recovery/archive handoffs, SQLite reads, and async."""
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -67,16 +68,17 @@ def _seed_board_db(kanban_home: Path, board: str, rows: list[dict]) -> Path:
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 status TEXT NOT NULL,
-                assigned_profile TEXT,
+                assignee TEXT,
                 claim_lock TEXT,
                 claim_expires REAL,
                 worker_pid INTEGER,
                 current_run_id INTEGER,
                 updated_at TEXT
             );
-            CREATE TABLE IF NOT EXISTS task_dependencies (
+            CREATE TABLE IF NOT EXISTS task_links (
                 parent_id TEXT NOT NULL,
-                child_id TEXT NOT NULL
+                child_id TEXT NOT NULL,
+                PRIMARY KEY (parent_id, child_id)
             );
             CREATE TABLE IF NOT EXISTS task_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,14 +93,14 @@ def _seed_board_db(kanban_home: Path, board: str, rows: list[dict]) -> Path:
         for row in rows:
             conn.execute(
                 """
-                INSERT INTO tasks (id, title, status, assigned_profile, claim_lock, claim_expires, worker_pid, current_run_id, updated_at)
+                INSERT INTO tasks (id, title, status, assignee, claim_lock, claim_expires, worker_pid, current_run_id, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     row["id"],
                     row.get("title", "Task"),
                     row.get("status", "todo"),
-                    row.get("assigned_profile", ""),
+                    row.get("assignee", ""),
                     row.get("claim_lock"),
                     row.get("claim_expires"),
                     row.get("worker_pid"),
@@ -208,15 +210,21 @@ class KanbanOperationsTests(unittest.TestCase):
         self.assertEqual(self._logged_calls(), [])
 
     def test_read_board_view_uses_sqlite_readonly_without_subprocess(self) -> None:
-        _seed_board_db(
+        db_path = _seed_board_db(
             self.kanban_home,
             "alpha-ops",
             [
-                {"id": "t_00000001", "status": "ready", "assigned_profile": "alpha"},
-                {"id": "t_00000002", "status": "running", "assigned_profile": "alpha", "claim_lock": "alpha:1", "claim_expires": 1.0, "worker_pid": 123},
-                {"id": "t_00000003", "status": "blocked", "assigned_profile": ""},
+                {"id": "t_00000001", "status": "ready", "assignee": "alpha"},
+                {"id": "t_00000002", "status": "running", "assignee": "alpha", "claim_lock": "alpha:1", "claim_expires": 1.0, "worker_pid": 123},
+                {"id": "t_00000003", "status": "blocked", "assignee": ""},
             ],
         )
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.executemany(
+                "INSERT INTO task_links (parent_id, child_id) VALUES (?, ?)",
+                [("t_00000001", "t_00000002"), ("t_ffffffff", "t_00000003")],
+            )
+        before = db_path.read_bytes()
         service = self._service("raise AssertionError('read_board_view must not spawn Hermes CLI')")
 
         r_stats = service.read_board_view("stats", "alpha-ops")
@@ -236,6 +244,8 @@ class KanbanOperationsTests(unittest.TestCase):
         self.assertEqual(r_diag.data["running"], 1)
         self.assertEqual(r_diag.data["blocked"], 1)
         self.assertEqual(r_diag.data["expired_claims"], 1)
+        self.assertEqual(r_diag.data["missing_parent_links"], 1)
+        self.assertEqual(db_path.read_bytes(), before)
 
         r_dispatch = service.read_board_view("dispatch_dry_run", "alpha-ops")
         self.assertFalse(r_dispatch.ok)
@@ -308,6 +318,11 @@ class KanbanOperationsTests(unittest.TestCase):
             p = service.preview_operation(op, "alpha-ops", task_id="t_00000001")
             self.assertEqual(p.disposition, "supported_native_handoff")
             self.assertTrue(p.handoff_command)
+
+        purge = service.preview_operation("archive_purge", "alpha-ops", task_id="t_00000001")
+        self.assertEqual(purge.disposition, "unsupported")
+        self.assertFalse(purge.handoff_command)
+        self.assertIn("Permanent", purge.blocked_reason)
 
         for op in ("set_reasoning_effort", "restore_archived", "worker_claim", "worker_heartbeat"):
             p = service.preview_operation(op, "alpha-ops", task_id="t_00000001")
