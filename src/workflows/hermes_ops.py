@@ -213,6 +213,7 @@ def build_scheduled_ops_blueprint(
     schedule: str = "",
     delivery: str = "",
     silence: str = "",
+    watch_graduation: bool = False,
     source: str = "",
     blueprint_id: str | None = None,
     created_at: str | None = None,
@@ -224,7 +225,7 @@ def build_scheduled_ops_blueprint(
     skill_suggestions = _skill_suggestions(clean_request)
     schedule_intent = _schedule_intent(clean_request, schedule=schedule)
     delivery_intent = _delivery_intent(clean_request, delivery=delivery)
-    silence_policy = _silence_policy(clean_request, silence=silence)
+    silence_policy = _silence_policy(clean_request, silence=silence, watch_graduation=watch_graduation)
     no_agent_suitability = _no_agent_suitability(clean_request)
     prompt_outline = _prompt_outline(clean_request, skill_suggestions, schedule_intent, delivery_intent, silence_policy)
     request_summary = _preview(clean_request, limit=BLUEPRINT_SUMMARY_LIMIT)
@@ -293,6 +294,18 @@ def build_scheduled_ops_blueprint(
         ),
         "status_card": _status_card(schedule_intent, delivery_intent, silence_policy, no_agent_suitability),
     }
+    if watch_graduation:
+        record["watch_graduation"] = {
+            "status": "prepared",
+            "enabled": True,
+            "suggested_preset": "quiet_swe_watch",
+            "authority": "prepared_only",
+            "note": (
+                "Watch graduation is prepared-only metadata: it defaults silence to only_report_changes "
+                "([SILENT] + continuity=True) and suggests recurring-intent policy_preset=quiet_swe_watch; "
+                "OMH creates no cron job and observed runtime evidence is still required."
+            ),
+        }
     errors = validate_hermes_ops_blueprint(record)
     if errors:
         raise ValueError("; ".join(errors))
@@ -573,9 +586,9 @@ def _delivery_intent(text: str, *, delivery: str = "") -> dict[str, object]:
     }
 
 
-def _silence_policy(text: str, *, silence: str = "") -> dict[str, object]:
+def _silence_policy(text: str, *, silence: str = "", watch_graduation: bool = False) -> dict[str, object]:
     source = f"{text} {silence}".casefold()
-    silent = bool(silence.strip()) or any(term.casefold() in source for term in _SILENCE_TERMS)
+    silent = bool(silence.strip()) or any(term.casefold() in source for term in _SILENCE_TERMS) or watch_graduation
     return {
         "status": "prepared",
         "mode": "only_report_changes" if silent else "report_each_run",

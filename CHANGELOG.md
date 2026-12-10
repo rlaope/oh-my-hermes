@@ -9,6 +9,13 @@ All notable changes will be documented here.
   single tilde as strikethrough by default. The answer view now reads tildes as GitHub does (`singleTilde: false`);
   `~~text~~` and fenced `~~~` blocks are unchanged.
 
+- **`omh watches` shows every profile's Hermes cron jobs in four states.** A read-only proof (`omh hermes cron-proof`,
+  `--text` for people) joins each profile's `cron/jobs.json`, execution and incident ledger, delivery queue and the
+  monitor's last output, so a watch whose monitor printed `error reason=...` while Hermes still says `ok` lands under
+  "Needs your action" instead of "Healthy & quiet"; a job with no recorded run says so rather than guessing.
+  `omh ops recurring-intent --policy-preset quiet_swe_watch` fills all five failure-policy decisions at once, and
+  `omh ops blueprint --watch-graduation` prepares a quiet, report-on-change watch; bare calls keep their old
+  defaults, and recurring intents saved before presets existed still validate (#3508 by @DanRioDev).
 - **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
   The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
   Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
@@ -16,6 +23,13 @@ All notable changes will be documented here.
   and tells the page the note's number; the page opens only what it registered under that number, and nothing in a
   notification is opened or run. A click no system reports (a toast from the Action Center) still opens the note on
   the next focus, as before.
+- **The OMH TUI tells the Herdr app (herdr-core) when a turn works, waits on you and finishes.** herdr-core counts
+  a pane as an agent only from OSC 7501 Program Status reports, and the existing herdr integration reaches only the
+  older `herdr pane report-agent` CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core panes do not set, so an OMH
+  pane in the Herdr app never showed as an agent and never rang when a turn ended. Where `HC_TERMINAL_ID` is set (or
+  anywhere with `OMH_TUI_PROGRAM_STATUS=1`; `=0` turns it off), the TUI writes `working`, `blocked` with what the open
+  request waits on (`permission`, `auth` or `question`) and `done`, on change only and never with a message, and
+  `state=clear` on the way out and at a Ctrl+Z suspend. docs/OMH-TUI-BOUNDARY.md describes it under herdr-core.
 
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
