@@ -91,21 +91,18 @@ def _create_sandbox_hermes_home(root: Path) -> None:
 
 class WatchActionsTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name) / "hermes_home"
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = tmp / "hermes_home"
         _create_sandbox_hermes_home(self.root)
         self.base_env = {
             "PATH": os.environ.get("PATH", ""),
             "HERMES_PYTHON": sys.executable,
-            "HERMES_PYTHON_SRC_ROOT": str(Path(self._tmp.name) / "hermes_src"),
+            "HERMES_PYTHON_SRC_ROOT": str(tmp / "hermes_src"),
             "_HERMES_GATEWAY": "1",
             "HERMES_GATEWAY": "1",
             "HERMES_GATEWAY_MODE": "daemon",
         }
         Path(self.base_env["HERMES_PYTHON_SRC_ROOT"]).mkdir(parents=True, exist_ok=True)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def test_refuses_all_five_worker_markers(self) -> None:
         for marker in WORKER_MARKERS:

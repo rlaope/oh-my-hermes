@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.watch_action_view import WatchActionStrip
 from omh.tui.watch_actions import RefreshRequired, WatchActionResult, WatchSnapshot
-from tests.test_tui_watches_board import FixtureRoot, make_app, send
+from test_tui_bot_board import FixtureRoot, send
+from test_tui_modes import make_app
 
 
 def snapshot() -> WatchSnapshot:
