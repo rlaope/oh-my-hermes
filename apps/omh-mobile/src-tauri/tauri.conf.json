@@ -16,7 +16,8 @@
         "width": 390,
         "height": 844,
         "resizable": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "backgroundColor": "#08070d"
       }
     ],
     "security": {
