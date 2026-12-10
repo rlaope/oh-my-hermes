@@ -5,7 +5,6 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -303,17 +302,14 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
     def setUp(self):
         if not _candidate_available():
             self.skipTest("Hermes candidate worktree not present.")
-        self._tmp_dir = tempfile.mkdtemp(prefix="omh-kanban-e-")
-        self.home = Path(self._tmp_dir) / "hermes-home"
+        from _kanban_candidate import candidate_env
+
+        root = self.enterContext(tempfile.TemporaryDirectory(prefix="omh-kanban-e-"))
+        self.home = Path(root) / "hermes-home"
         self.home.mkdir()
         self.kanban_home = self.home / "kanban"
         self.kanban_home.mkdir()
-        self.env = os.environ.copy()
-        self.env["HOME"] = str(self.home)
-        self.env["HERMES_HOME"] = str(self.home)
-        self.env["HERMES_KANBAN_HOME"] = str(self.kanban_home)
-        for key in ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB"):
-            self.env.pop(key, None)
+        self.env = candidate_env(CANDIDATE_REPO, self.home, self.kanban_home)
 
         self.cmd = (str(CANDIDATE_PYTHON), "-m", "hermes_cli.main")
         self.guard = GuardedHermesClient(self.env, kanban_home=self.kanban_home, hermes_cmd=self.cmd)
@@ -326,12 +322,11 @@ class IsolatedGuardedLifecycleIntegrationTests(unittest.TestCase):
 
         # Seed isolated board with parent + child + review + running tickets.
         self._cli("kanban", "init")
+        self.assertFalse((self.home / "tools").exists(), "Kanban tests must not provision a tool store")
+        self.assertFalse((self.home / "cache" / "uv").exists(), "Kanban tests must not build dependencies")
         self.parent_id = self._create_task("Parent task", status="todo")
         self.child_id = self._create_task("Child task", status="todo", parent=self.parent_id)
         self.work_id = self._create_task("Lifecycle work", status="ready")
-
-    def tearDown(self):
-        shutil.rmtree(self._tmp_dir, ignore_errors=True)
 
     def _cli(self, *args: str) -> str:
         proc = subprocess.run(

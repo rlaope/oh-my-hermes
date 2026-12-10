@@ -53,15 +53,9 @@ CANDIDATE_PYTHON = CANDIDATE_REPO / ".venv" / "bin" / "python"
 
 
 def _candidate_env(kanban_home: str) -> dict[str, str]:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith(("HERMES_", "OMH_")) and k not in {"PYTHONPATH", "VIRTUAL_ENV"}
-    }
-    env["HERMES_HOME"] = kanban_home
-    env["HERMES_KANBAN_HOME"] = kanban_home
-    env["PYTHONPATH"] = str(CANDIDATE_REPO)
-    return env
+    from _kanban_candidate import candidate_env
+
+    return candidate_env(CANDIDATE_REPO, Path(kanban_home))
 
 
 class TicketEvidenceAndShapingTests(unittest.TestCase):
