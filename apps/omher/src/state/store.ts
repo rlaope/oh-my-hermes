@@ -3025,7 +3025,7 @@ export interface Actions {
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
   loadAutomations(): Promise<void>;
-  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95). Fail-open when unavailable or remote-only. */
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95). Fail-open (`unavailable`) when the read fails; in remote-only mode the server's bridge answers. */
   loadAutomationsProof(): Promise<CronProofRead | null>;
   /** Re-read every bot's messaging platforms (OMH's read-only reader; `fresh`: the bot page's Read again). */
   loadPlatforms(fresh?: boolean): Promise<void>;
@@ -3903,12 +3903,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an older bridge without the op, or a failed read: the page shows what it last had */
     }
   };
+  // In remote-only mode this goes to the server's bridge like `automations.list` (rule 95, REMOTE_OPS "no fields"):
+  // the listed bots are the server's, and so is the ledger that proves them.
   const loadAutomationsProof = async (): Promise<CronProofRead | null> => {
-    if (remoteOnly()) {
-      const res: CronProofRead = { omh: "unavailable", proof: null };
-      dispatch({ type: "automations.proof", proof: res });
-      return res;
-    }
     try {
       const res = await bridge.request("automations.proof", {});
       dispatch({ type: "automations.proof", proof: res });

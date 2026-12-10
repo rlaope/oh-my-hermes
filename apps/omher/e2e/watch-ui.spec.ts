@@ -232,6 +232,14 @@ test("4-state health badges, collapsed Activity & proof drawer, and 10-source SW
 
   // Proof drawer is collapsed by default; opening it fetches automations.proof lazily
   await page.getByTestId(`auto-row-${OK}`).getByRole("button").first().click();
+  // with the detail panel open the list narrows: a long name truncates, the health badge stays whole in the row
+  await expect(page.getByTestId("auto-detail")).toBeVisible();
+  const cut = await page.getByTestId(`auto-row-${UNREAD}`).evaluate((row) => {
+    const main = row.querySelector(".au-main")!.getBoundingClientRect();
+    const badge = row.querySelector('[data-testid="auto-health"]')!.getBoundingClientRect();
+    return { badgeRight: Math.round(badge.right), mainRight: Math.round(main.right), width: Math.round(badge.width) };
+  });
+  expect(cut.width > 0 && cut.badgeRight <= cut.mainRight + 1, JSON.stringify(cut)).toBe(true);
   await expect(page.getByTestId("proof-toggle")).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByTestId("proof-body")).toHaveCount(0);
 

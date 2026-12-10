@@ -88,6 +88,8 @@ const OK_STATUS = new Set(["ok", "success", "done", "completed", "delivered"]);
 /** Consumer 4-state health above the fold, combining job state, watch state, and (when loaded) proof state. */
 export function consumerHealthOf(a: Automation, proofJob?: CronProofJob | null): ConsumerHealthState {
   if (a.paused || proofJob?.health_state === "paused") return "paused";
+  // The proof reads no channel-watch run record, so a watch the bridge found unreadable outranks its "healthy"
+  if (watchOf(a)?.state === "not_readable") return "needs_action";
   if (proofJob) {
     if (proofJob.health_state === "retrying_transient") return "retrying_transient";
     if (proofJob.health_state === "needs_action" || proofJob.health_state === "unreadable") return "needs_action";
@@ -226,6 +228,15 @@ export function findProofJob(proof: CronProofRead | null, bot: string, jobId: st
   const prof = proof.proof.profiles.find((p) => p.profile === bot);
   if (!prof) return null;
   return prof.jobs.find((j) => j.id === jobId) ?? null;
+}
+
+/** What the drawer may say when `findProofJob` found no row: "no recorded execution" only when the bot's own ledger
+ *  was read (`ok`, or `no_ledger`: no cron files at all); a bot the proof does not list (another computer's, past the
+ *  profile cap) or whose ledger was refused or unreadable says the proof is unavailable, never that nothing ran. */
+export function proofGap(proof: CronProofRead | null, bot: string): "unavailable" | "noExec" {
+  if (!proof || proof.omh !== "ok" || !proof.proof) return "unavailable";
+  const prof = proof.proof.profiles.find((p) => p.profile === bot);
+  return prof && (prof.state === "ok" || prof.state === "no_ledger") ? "noExec" : "unavailable";
 }
 
 /** Approximate nearest execution by timestamp (used only by WatchLine, never claiming exact execution_id). */

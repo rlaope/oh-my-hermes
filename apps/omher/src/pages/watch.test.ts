@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Automation, CronProofJob, CronProofRead } from "../lib/protocol";
+import type { Automation, CronProofJob, CronProofProfile, CronProofRead } from "../lib/protocol";
 import { setLang } from "../i18n";
 import { statusOf } from "./Automations";
 import {
@@ -8,6 +8,7 @@ import {
   findProofJob,
   nearestExec,
   notUsefulQuote,
+  proofGap,
   reasonWords,
   WATCH_SOURCES,
   watchOf,
@@ -233,5 +234,32 @@ describe("10-source watch templates, 4-state health, and proof helpers", () => {
     expect(findProofJob(proof, "kami", "missing")).toBeNull();
     const near = nearestExec(found!.executions, Date.parse("2026-01-01T00:09:50Z") / 1000);
     expect(near?.id).toBe("e2");
+  });
+
+  it("a channel watch the bot can't read is never 'Healthy & quiet', whatever the proof says", () => {
+    const unread: WatchInfo = { ...W, state: "not_readable", reason: { code: "not_in_channel", channel: "#og" } };
+    const healthy = { id: "w1", health_state: "healthy_quiet" } as CronProofJob;
+    expect(consumerHealthOf(job(unread), healthy)).toBe("needs_action");
+    expect(consumerHealthOf(job(unread), { ...healthy, health_state: "never_ran" })).toBe("needs_action");
+    expect(consumerHealthOf(job(unread, { paused: true }), healthy)).toBe("paused");
+  });
+
+  it("says 'no recorded execution' only when the bot's own ledger was read", () => {
+    const read = (state: CronProofProfile["state"]): CronProofRead => ({
+      omh: "ok",
+      proof: {
+        schema_version: "omh_cron_proof/v1", state: "ok", generated_at: "", truncated: false,
+        proof_boundary: { read_only: true, local_ledger_only: true, missing_row_meaning: "", execution_separate_from_delivery: true },
+        counts: { profiles: 1, jobs: 0, healthy_quiet: 0, retrying_transient: 0, needs_action: 0, paused: 0, never_ran: 0, unreadable: 0, open_incidents: 0, pending_deliveries: 0 },
+        profiles: [{ profile: "kami", state, error: "", deliveries_present: false, deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 }, jobs: [] }],
+      },
+    });
+    expect(proofGap(read("ok"), "kami")).toBe("noExec");
+    expect(proofGap(read("no_ledger"), "kami")).toBe("noExec");
+    for (const st of ["unreadable", "refused", "needs_hermes"] as const) expect(proofGap(read(st), "kami")).toBe("unavailable");
+    // a bot this computer's proof does not list (a peer's `host:bot`, or past the profile cap)
+    expect(proofGap(read("ok"), "vps:kami")).toBe("unavailable");
+    expect(proofGap({ omh: "unavailable", proof: null }, "kami")).toBe("unavailable");
+    expect(proofGap(null, "kami")).toBe("unavailable");
   });
 });

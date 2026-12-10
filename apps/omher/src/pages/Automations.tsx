@@ -19,6 +19,7 @@ import {
   findProofJob,
   isBrief,
   nearestExec,
+  proofGap,
   reasonWords,
   scheduleOf,
   WATCH_EVERY,
@@ -304,10 +305,11 @@ function Row({
     >
       <Avatar bot={a.bot} size={26} />
       <button type="button" className="au-main" onClick={onOpen} aria-current={on ? "true" : undefined}>
-        <span className="au-name">
-          {w && <span className="au-tag" data-testid="watch-tag">{t(isBrief(a) ? "brief.line" : "watch.line")}</span>}
-          {a.name}
-          <span className="au-tag" data-testid="auto-health" data-health={health}>
+        {/* the name truncates, the tags never: a long name must not push the health badge out of the row */}
+        <span className="au-name" style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
+          {w && <span className="au-tag" data-testid="watch-tag" style={{ flex: "none" }}>{t(isBrief(a) ? "brief.line" : "watch.line")}</span>}
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{a.name}</span>
+          <span className="au-tag" data-testid="auto-health" data-health={health} style={{ flex: "none", marginLeft: 6, marginRight: 0 }}>
             {consumerHealthLabel(health)}
           </span>
         </span>
@@ -469,9 +471,15 @@ function Detail({
                 {t("proof.unavailable")}
               </p>
             ) : !proofJob ? (
-              <p className="au-quiet" data-testid="proof-no-exec">
-                {t("proof.noExec")}
-              </p>
+              proofGap(s.automationsProof, a.bot) === "noExec" ? (
+                <p className="au-quiet" data-testid="proof-no-exec">
+                  {t("proof.noExec")}
+                </p>
+              ) : (
+                <p className="au-quiet" data-testid="proof-unavailable">
+                  {t("proof.unavailable")}
+                </p>
+              )
             ) : (
               <>
                 {s.ui.automationsProofApprox ? (

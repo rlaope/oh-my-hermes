@@ -3707,6 +3707,7 @@ WATCH_SCRIPT = re.compile(r"(channel_watch|pr_watch|api_watch|google_watch|vault
 WATCH_UNREADABLE = re.compile(r"(?m)^channel-watch: (?:unreadable|error) reason=([a-z_]{1,40})(?: [^\n]*?channel=(\S{1,80}))?")
 MONITOR_OUTPUT_ERROR = re.compile(r"(?m)^error reason=([a-z_]{1,40})(?:\s|$)")
 MONITOR_OUTPUT_STOP_WATCH = re.compile(r"(?m)^next=stop_watch reason=([a-z_]{1,40})(?:\s|$)")
+WATCH_ENDED = frozenset({"merged", "closed", "deadline"})
 SCRIPT_HEADING = re.compile(r"(?m)^## Script (Error|Output)[ \t]*$")
 RESPONSE_HEADING = re.compile(r"(?m)^## Response[ \t]*$")
 WATCH_CONDITION = re.compile(r"for one condition:\s*(.+?)\.?\s*(?:\n\s*\n|$)", re.S)
@@ -3805,8 +3806,12 @@ def _watch_monitor_output(profile_dir: Path, job_id: str) -> str | None:
             text = CRLF.sub("\n", f.read(WATCH_RUN_MAX).decode("utf-8", "replace"))
     except OSError:
         return None
-    m = MONITOR_OUTPUT_ERROR.search(text) or MONITOR_OUTPUT_STOP_WATCH.search(text)
-    return m.group(1) if m else None
+    m = MONITOR_OUTPUT_ERROR.search(text)
+    if m:
+        return m.group(1)
+    m = MONITOR_OUTPUT_STOP_WATCH.search(text)
+    # pr_watch's normal ends (`merged`, `closed`, `deadline`) mean the watch is over, not that it cannot read
+    return m.group(1) if m and m.group(1) not in WATCH_ENDED else None
 
 
 def read_watch(profile_dir: Path, job: dict, row: dict) -> dict | None:

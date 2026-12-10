@@ -19,6 +19,13 @@ All notable changes will be documented here.
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
+- **omher Automations: a 4-state health badge on every job, a 10-source watch picker, and an Activity & proof
+  drawer.** Each row says Healthy & quiet, Retrying transiently, Needs your action or Paused; PR, Linear, Jira,
+  Sentry, Notion, Gmail, Calendar and Obsidian watches (`script` or `monitor_script`) are listed as watches and show
+  their monitor's `error reason=` line; + New watch offers ten sources and still only sends one sentence to the
+  bot's chat. A collapsed drawer reads OMH's read-only `omh hermes cron-proof` (BOUNDARY rule 95) for execution,
+  delivery, retry and incident state, says when a link is approximate, and says the proof is unavailable rather than
+  "nothing ran" when a bot's ledger was not read. (#3510 by @DanRioDev)
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures

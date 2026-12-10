@@ -891,6 +891,12 @@ RULES = (
     "omher never imitates an edit by removing and adding a job.",
     "A job whose script is the channel-watch collector (`channel_watch_<watch>.py`) is listed as a watch:",
     "the newest 20 run records Hermes keeps in `cron/output/<job id>/`, bounded, read-only and never through a link.",
+    "A job whose `script` or `monitor_script` is one of OMH's other watch collectors (`pr_watch_<watch>.py`,"
+    " `api_watch_<watch>.py`, `google_watch_<watch>.py`, `vault_watch_<watch>.py`) is listed as a watch the same way,"
+    " without a config read;",
+    "`cron/output/<job id>/monitor_last_output.txt`, the same way, and shows its `error reason=<code>` line (or a"
+    " `next=stop_watch` reason other than a watch's normal end, `merged`, `closed` or `deadline`) as why the watch"
+    " cannot read.",
     "+ New watch only sends one sentence the person filled in to that bot's chat and opens it; it creates no job itself,",
     "The one exception is the briefing: once per bridge run, after its first bot list, for each bot on this computer",
     "whose profile `.env` names `SLACK_BOT_TOKEN` (the key name only: the value is never read)",

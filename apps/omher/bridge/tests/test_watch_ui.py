@@ -221,6 +221,24 @@ class WatchRows(unittest.TestCase):
                 self.assertEqual(w["state"], "not_readable")
                 self.assertEqual(w["reason"], {"code": expected_reason, "channel": None})
 
+    def test_a_pr_watch_that_ended_normally_is_not_unreadable(self) -> None:
+        """pr_watch prints `next=stop_watch reason=merged|closed|deadline` when its PR is done: the watch is over,
+        not broken; only `state_unreadable` (and any `error reason=`) says the bot cannot read."""
+        for line, state, code in (
+            ("pr-watch: w acme/app#4\nnext=stop_watch reason=merged\n", "ok", None),
+            ("pr-watch: w acme/app#4\nnext=stop_watch reason=closed\n", "ok", None),
+            ("next=stop_watch reason=deadline\n", "ok", None),
+            ("next=stop_watch reason=state_unreadable path=/x/state.json\n", "not_readable", "state_unreadable"),
+        ):
+            with self.subTest(line=line):
+                d = self.p / "cron" / "output" / "w5"
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "monitor_last_output.txt").write_text(line, encoding="utf-8")
+                self.jobs(job(id="w5", name="pr-done", script=None, monitor_script="pr_watch_done.py", last_status="ok"))
+                w = {a["id"]: a for a in ob.read_automations(self.p)}["w5"]["watch"]
+                self.assertEqual(w["state"], state)
+                self.assertEqual(w["reason"], {"code": code, "channel": None} if code else None)
+
     def test_monitor_last_output_symlink_and_bad_job_id_ignored(self) -> None:
         outside = Path(self._tmp.name + "-mon-out")
         outside.mkdir()
