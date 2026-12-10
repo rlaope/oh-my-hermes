@@ -58,6 +58,9 @@ _FIXTURE_CONTRACTS: dict[str, dict[str, object]] = {
     "trains-model": _contract("trains-model", TRAINING_USE_INCLUDED, RETENTION_BOUNDED),
     "retains-model": _contract("retains-model", TRAINING_USE_EXCLUDED, RETENTION_INDEFINITE),
     "unread-model": _contract("unread-model", TRAINING_USE_NOT_RECORDED, RETENTION_NOT_RECORDED),
+    "trains-unread-retention-model": _contract(
+        "trains-unread-retention-model", TRAINING_USE_INCLUDED, RETENTION_NOT_RECORDED
+    ),
     "no-axis-model": {"model_id": "no-axis-model"},
 }
 
@@ -74,6 +77,9 @@ class DataHandlingVerdictTests(unittest.TestCase):
         cases = (
             ("trains-model", VERDICT_CONFLICTING, REASON_TRAINING_USE_INCLUDES),
             ("retains-model", VERDICT_CONFLICTING, REASON_RETENTION_INDEFINITE),
+            # A documented training use conflicts whatever the retention says,
+            # so an unread retention cannot soften it into an unknown.
+            ("trains-unread-retention-model", VERDICT_CONFLICTING, REASON_TRAINING_USE_INCLUDES),
             ("unread-model", VERDICT_UNKNOWN, REASON_POLICY_NOT_RECORDED),
             ("no-axis-model", VERDICT_UNKNOWN, REASON_AXIS_NOT_DECLARED),
             ("model-nobody-wrote-a-contract-for", VERDICT_UNKNOWN, REASON_NO_DOCUMENTED_CONTRACT),
@@ -84,6 +90,21 @@ class DataHandlingVerdictTests(unittest.TestCase):
                 self.assertEqual(row["verdict"], verdict)
                 self.assertEqual(row["reason"], reason)
                 self.assertTrue(row["reason_text"])
+
+    def test_the_google_ai_ultra_plan_models_are_classified_training_logged(self) -> None:
+        # The plan route always runs under the Gemini API Unpaid Services
+        # terms (training use, human review, no zero data retention), so its
+        # four contracted models conflict for declared-sensitive work rather
+        # than reading as an unread policy.
+        for model_id in ("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"):
+            with self.subTest(model=model_id):
+                row = model_data_handling_verdict(model_id)
+                self.assertEqual(row["verdict"], VERDICT_CONFLICTING)
+                self.assertEqual(row["reason"], REASON_TRAINING_USE_INCLUDES)
+                axis = MODEL_CONTRACTS[model_id]["data_handling"]
+                self.assertIn("Unpaid Services", axis["note"])
+                self.assertIn("no zero data retention", axis["note"])
+                self.assertIn("https://aistudio.google.com/docs/terms", MODEL_CONTRACTS[model_id]["sources"])
 
     def test_every_shipped_contract_declares_the_axis(self) -> None:
         # The axis is a required field of a contract, not an optional one: a
