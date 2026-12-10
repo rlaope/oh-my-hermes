@@ -18,11 +18,8 @@ import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
-import java.io.File
 import java.security.SecureRandom
-import java.text.SimpleDateFormat
 import java.util.Locale
-import java.util.TimeZone
 import kotlin.math.roundToInt
 
 /**
@@ -46,7 +43,7 @@ class OmhWidget : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_REDRAW) refresh(context) else super.onReceive(context, intent)
+        if (intent.action == ACTION_REDRAW) refreshAllWidgets(context) else super.onReceive(context, intent)
     }
 
     /** The last widget is gone: nothing left to re-draw. */
@@ -63,20 +60,20 @@ class OmhWidget : AppWidgetProvider() {
         const val OPEN_TERMINAL = "terminal"
         /** Intent extra carrying launchToken(): MainActivity opens the terminal only when it matches. */
         const val EXTRA_TOKEN = "dev.ohmyhermes.omhmobile.OPEN_TOKEN"
+        /** Intent extra naming the art a tapped art widget shows, so the terminal's splash opens on the same one. */
+        const val EXTRA_ART = "dev.ohmyhermes.omhmobile.OPEN_ART"
         private const val PREFS = "omh_widget"
         private const val PREF_TOKEN = "launch_token"
         /** The widget's own broadcast (the receiver is not exported) that re-draws it when the age crosses a step. */
         private const val ACTION_REDRAW = "dev.ohmyhermes.omhmobile.WIDGET_REDRAW"
         /** How late that re-draw may come. Android 12+ widens a short window (measured on API 35: ~1.5 min for the 2-minute step, ~9 min for the 15-minute one). */
         private const val REDRAW_WINDOW_MS = 60_000L
-        private const val SNAPSHOT_SCHEMA = "omh_mobile_widget_snapshot/v1"
-        private const val DASH = "—"
         /** The app polls every 10 s while it is in front, so the file is often minutes old: that alone is no concern.
          *  Under FRESH_MS the age reads "updated … ago", after it "last update … ago": quiet until STALE_MS, amber
          *  until OLD_MS, red past it. */
-        private const val FRESH_MS = 2 * 60_000L
-        private const val STALE_MS = 15 * 60_000L
-        private const val OLD_MS = 6 * 60 * 60_000L
+        internal const val FRESH_MS = 2 * 60_000L
+        internal const val STALE_MS = 15 * 60_000L
+        internal const val OLD_MS = 6 * 60 * 60_000L
         /** Heights (dp) under which the foot's lines are dropped, session first, so the meters keep their room. */
         private const val NO_SESSION_LINE_DP = 190
         private const val NO_FOOT_DP = 150
@@ -137,13 +134,6 @@ class OmhWidget : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        private fun readSnapshot(context: Context): JSONObject? = try {
-            val f = File(context.applicationInfo.dataDir, SNAPSHOT_FILE)
-            if (!f.isFile) null else JSONObject(f.readText()).takeIf { it.optString("schema_version") == SNAPSHOT_SCHEMA }
-        } catch (e: Exception) {
-            null
-        }
-
         private fun views(context: Context, snap: JSONObject?, now: Long, meterDp: Int, heightDp: Int): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.omh_widget)
             v.setOnClickPendingIntent(R.id.widget_root, openIntent(context, snap != null))
@@ -163,7 +153,7 @@ class OmhWidget : AppWidgetProvider() {
             val system = status?.obj("system")
             val omh = status?.obj("omh")
             // "omh @ kami", as the terminal's top bar and the splash's status line write it
-            val name = snap.obj("link")?.str("label") ?: status?.obj("host")?.str("name") ?: DASH
+            val name = computerName(snap) ?: DASH
             v.setTextViewText(R.id.computer, SpannableStringBuilder(" @ ").apply {
                 setSpan(ForegroundColorSpan(context.getColor(R.color.omh_muted)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 append(name)
@@ -375,31 +365,6 @@ class OmhWidget : AppWidgetProvider() {
             }
         }
 
-        /** Tapping opens the app; with a snapshot (a linked computer) it opens straight into the terminal. */
-        private fun openIntent(context: Context, terminal: Boolean): PendingIntent {
-            val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (terminal) intent.putExtra(EXTRA_OPEN, OPEN_TERMINAL).putExtra(EXTRA_TOKEN, launchToken(context))
-            return PendingIntent.getActivity(context, if (terminal) 1 else 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-
-        /** used / total in 0..1, or null when either is unknown or the total is not positive. */
-        private fun ratio(o: JSONObject?): Double? {
-            val used = o?.num("used_bytes")
-            val total = o?.num("total_bytes")
-            return if (used == null || total == null || total <= 0) null else (used / total).coerceIn(0.0, 1.0)
-        }
-
         private fun pct(r: Double?): String? = r?.let { "${(it * 100).roundToInt()}%" }
-
-        private fun parseUtc(s: String?): Long? = try {
-            s?.let { SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(it)?.time }
-        } catch (e: Exception) {
-            null
-        }
-
-        private fun JSONObject.obj(k: String): JSONObject? = if (isNull(k)) null else optJSONObject(k)
-        private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).ifEmpty { null }
-        private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
-        private fun JSONObject.bool(k: String): Boolean? = if (isNull(k)) null else (opt(k) as? Boolean)
     }
 }

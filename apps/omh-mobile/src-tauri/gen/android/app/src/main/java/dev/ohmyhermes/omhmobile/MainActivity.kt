@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : TauriActivity() {
   /** The screen a widget tap asked for, until the page takes it (src/App.tsx). */
   private val launchTarget = AtomicReference<String?>(null)
+  /** The art the tapped widget shows, for the splash, until the page takes it. */
+  private val launchArt = AtomicReference<String?>(null)
   private var webView: WebView? = null
   private var snapshotWatch: FileObserver? = null
 
@@ -32,11 +34,11 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     if (savedInstanceState == null) takeLaunch(intent)
-    // Each snapshot the app writes (atomically: a temporary name renamed into place) re-draws the widget.
+    // Each snapshot the app writes (atomically: a temporary name renamed into place) re-draws the widgets.
     @Suppress("DEPRECATION")
     snapshotWatch = object : FileObserver(applicationInfo.dataDir, CLOSE_WRITE or MOVED_TO) {
       override fun onEvent(event: Int, path: String?) {
-        if (path == OmhWidget.SNAPSHOT_FILE) OmhWidget.refresh(applicationContext)
+        if (path == OmhWidget.SNAPSHOT_FILE) refreshAllWidgets(applicationContext)
       }
     }.also { it.startWatching() }
   }
@@ -64,8 +66,11 @@ class MainActivity : TauriActivity() {
     val token = intent.getStringExtra(OmhWidget.EXTRA_TOKEN)
     intent.removeExtra(OmhWidget.EXTRA_OPEN)
     intent.removeExtra(OmhWidget.EXTRA_TOKEN)
+    val art = intent.getStringExtra(OmhWidget.EXTRA_ART)
+    intent.removeExtra(OmhWidget.EXTRA_ART)
     if (target == null || token == null) return false
     if (!MessageDigest.isEqual(token.toByteArray(), OmhWidget.launchToken(this).toByteArray())) return false
+    launchArt.set(art)
     launchTarget.set(target)
     return true
   }
@@ -73,5 +78,8 @@ class MainActivity : TauriActivity() {
   inner class LaunchBridge {
     @JavascriptInterface
     fun takeLaunchTarget(): String? = launchTarget.getAndSet(null)
+
+    @JavascriptInterface
+    fun takeLaunchArt(): String? = launchArt.getAndSet(null)
   }
 }

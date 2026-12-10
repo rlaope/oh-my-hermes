@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ART_KINDS, AsciiRipples, AsciiTorus, flightBetween, noise, RAMP } from "./art";
+import { ART_KINDS, AsciiCaduceus, AsciiRipples, AsciiTorus, AsciiWings, flightBetween, noise, RAMP } from "./art";
 
 const text = (a: { chars: Uint16Array; cols: number }) => {
   const s = String.fromCharCode(...a.chars);
@@ -56,7 +56,51 @@ describe("ripples", () => {
     expect(ART_KINDS.map((k) => [k.name, k.fillsScreen])).toEqual([
       ["torus", false],
       ["ripples", true],
+      ["wings", false],
+      ["caduceus", false],
     ]);
+  });
+});
+
+describe("AsciiWings and AsciiCaduceus", () => {
+  const lit = (a: { chars: Uint16Array }) => a.chars.reduce((n, c) => n + (c !== 32 ? 1 : 0), 0);
+  const left = (a: { chars: Uint16Array; cols: number; rows: number }) => {
+    let n = 0;
+    for (let y = 0; y < a.rows; y++) for (let x = 0; x < a.cols / 2; x++) if (a.chars[y * a.cols + x] !== 32) n++;
+    return n;
+  };
+
+  it("draws the winged orb inside the grid, both wings, and moves with the beat", () => {
+    const a = new AsciiWings(44, 22, 0.5);
+    a.frame(0.27);
+    const up = String.fromCharCode(...a.chars);
+    expect(lit(a)).toBeGreaterThan(150);
+    // the two wings: neither half of the grid is empty
+    expect(left(a)).toBeGreaterThan(lit(a) * 0.3);
+    expect(left(a)).toBeLessThan(lit(a) * 0.7);
+    a.frame(0.82);
+    expect(String.fromCharCode(...a.chars)).not.toBe(up);
+    // one beat later it is where it was
+    a.frame(0.27 + AsciiWings.BEAT_S);
+    expect(String.fromCharCode(...a.chars)).toBe(up);
+  });
+
+  it("draws the staff top to bottom and turns its snakes", () => {
+    const a = new AsciiCaduceus(44, 22, 0.5);
+    a.frame(0);
+    const first = String.fromCharCode(...a.chars);
+    let top = -1;
+    let bottom = -1;
+    for (let y = 0; y < a.rows; y++) {
+      const row = first.slice(y * a.cols, (y + 1) * a.cols);
+      if (row.trim().length > 0) {
+        if (top < 0) top = y;
+        bottom = y;
+      }
+    }
+    expect(bottom - top).toBeGreaterThan(16);
+    a.frame(AsciiCaduceus.TURN_S / 4);
+    expect(String.fromCharCode(...a.chars)).not.toBe(first);
   });
 });
 

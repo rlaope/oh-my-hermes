@@ -9,6 +9,10 @@ import { ART_KINDS, flightBetween, noise, type ArtKind, type AsciiArt, type Flig
 export const FADE_OUT_MS = 160;
 export const GIVE_UP_MS = 30_000;
 export const MORPH_MS = 900;
+// Omalauncher waits seconds for its Linux VM, so its art always grows in and turns before the flight. A tmux attach
+// lands at once; without a floor the art would leave half drawn. INTRO_S to grow in, then about one more second of
+// spin.
+export const MIN_SPIN_MS = 1800;
 export const STAGGER = 0.35;
 export const MAX_LANDING = 4000;
 export const INTRO_S = 0.8;
@@ -154,7 +158,12 @@ export class LaunchSplash {
     if (this.landingAt !== null || this.gone) return;
     this.landing = { ...landing, glyphs: landing.glyphs.slice(0, MAX_LANDING) };
     this.landingAt = performance.now();
-    if (this.layout && this.landing.glyphs.length > 0) this.sky = this.makeSky(this.layout.art, this.landing);
+  }
+
+  /** When the flight starts: on the landing, but never before the art has grown in and turned (see MIN_SPIN_MS). */
+  private morphFrom(): number | null {
+    if (this.landingAt === null) return null;
+    return Math.max(this.landingAt, this.start + MIN_SPIN_MS);
   }
 
   dispose() {
@@ -234,10 +243,12 @@ export class LaunchSplash {
     const t = elapsed / 1000;
     let alpha = 1;
     let morph = 0;
+    const from = this.morphFrom();
+    const flies = this.landing !== null && this.landing.glyphs.length > 0;
     if (this.landingAt === null) {
       if (elapsed > GIVE_UP_MS) alpha = 1 - (elapsed - GIVE_UP_MS) / FADE_OUT_MS;
-    } else if (this.sky) {
-      morph = clamp01((now - this.landingAt) / MORPH_MS);
+    } else if (flies) {
+      morph = from !== null && now >= from ? clamp01((now - from) / MORPH_MS) : 0;
       // as LaunchSplash.kt: the morph runs to its end, then the splash is gone at once (the terminal is in place)
       if (morph >= 1) return this.finish();
     } else {
@@ -249,7 +260,8 @@ export class LaunchSplash {
     const layout = this.measureLayout();
     if (!layout) return;
     this.layout = layout;
-    if (this.landing && !this.sky && this.landing.glyphs.length > 0) this.sky = this.makeSky(layout.art, this.landing);
+    // the flight starts from the art as it stands at that moment, so the sky is taken then, not on the landing
+    if (this.landing && !this.sky && flies && from !== null && now >= from) this.sky = this.makeSky(layout.art, this.landing);
 
     const { ctx } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

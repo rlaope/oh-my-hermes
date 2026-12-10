@@ -155,6 +155,21 @@ What the generated project adds, all under `app/src/main`:
   whenever it saves a snapshot, and each draw sets one inexact, non-waking alarm for the next age at which the
   wording or colour changes (2 minutes, 15 minutes, 6 hours after the save). A tap opens the app on the terminal, or
   on its first screen when there is no snapshot yet.
+- `OmhFetchWidget.kt`, `res/layout/omh_fetch_widget.xml`, `res/xml/omh_fetch_widget_info.xml`: the same snapshot as
+  neofetch prints a computer (4×2): a still of the splash's torus on the left (left out under 260dp wide), "omh@label"
+  with the snapshot's age, then os, host, uptime, CPU load and cores, memory and disk in GiB, battery, omh, the session,
+  todo and Hermes sessions, and the palette's colour row. Values take a colour only past the status widget's
+  thresholds. Lines that do not fit the height are dropped, least useful first.
+- `OmhArtWidget.kt`, `AsciiArt.kt`, `res/layout/omh_torus_widget.xml`, `res/layout/omh_torus_frame.xml`,
+  `res/xml/omh_{torus,wings,caduceus,ripples}_widget_info.xml`: the launch splash's arts, one widget each: omh torus,
+  omh wings (Hermes' winged orb, 4×2), omh caduceus (his staff, its snakes winding up a turning rod under beating
+  wings) and omh ripples, each over the splash's status line ("⠋  omh @ label · idle"). Each draw renders one loop of
+  the art as coloured text frames into a `ViewFlipper`, and the launcher flips them itself while the home screen shows
+  it; the app does no work between draws and the widgets have no periodic update. `AsciiArt.kt` carries the same maths
+  as `src/splash/art.ts` (the torus and ripples are Omalauncher's; the wings and the caduceus are omh's own), with each
+  art's motion closing on itself over its loop.
+- `WidgetData.kt`: what the widgets share (reading the snapshot, the computer's name, the tap that opens the
+  app). Each saved snapshot re-draws all of them, and so does the status widget's age alarm.
 - `AndroidManifest.xml`, `res/xml/data_extraction_rules.xml`, `res/xml/backup_rules.xml`: no backup and no device
   transfer (`allowBackup` false, every domain excluded), because the data folder holds the SSH private key.
 - The launcher icons, made from `src-tauri/icons/icon.png` with `tauri icon`.

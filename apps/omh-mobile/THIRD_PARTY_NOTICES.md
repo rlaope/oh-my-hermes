@@ -4,7 +4,7 @@ omh-mobile carries code ported from the project below. It keeps its own licence;
 
 ## Launch splash
 
-The terminal's launch splash (the spinning ASCII torus or ripples that fly into the session's first screen) is a
+The terminal's launch splash (the spinning ASCII torus or ripples, or omh's own winged orb or caduceus, that fly into the session's first screen) is a
 TypeScript port of Omalauncher's Kotlin code:
 
 - `src/splash/art.ts` from `app/src/main/kotlin/dev/omalauncher/ui/terminal/AsciiArt.kt` (`AsciiArt`, `AsciiTorus`,
@@ -13,6 +13,8 @@ TypeScript port of Omalauncher's Kotlin code:
   the scramble glyphs, the morph, the fade, the timings and the status line)
 - `src/terminal/landing.ts` follows `screenText()` and `firstContent()` in
   `app/src/main/kotlin/dev/omalauncher/ui/terminal/NativeTerminalView.kt`
+- `src-tauri/gen/android/app/src/main/java/dev/ohmyhermes/omhmobile/AsciiArt.kt` (the torus and ripples widgets and
+  the fetch widget's still) from `AsciiTorus`, `AsciiRipples` and `RAMP` in `app/src/main/kotlin/dev/omalauncher/ui/terminal/AsciiArt.kt`
 
 ### Omalauncher
 

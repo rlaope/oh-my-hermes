@@ -13,7 +13,7 @@ const linked = (c: ConfigView) => !!c.link && !!c.pinned_fingerprint;
 declare global {
   interface Window {
     /** Android only: MainActivity's bridge for the home-screen widget's tap (src-tauri/gen/android). */
-    omhAndroid?: { takeLaunchTarget(): string | null };
+    omhAndroid?: { takeLaunchTarget(): string | null; takeLaunchArt?(): string | null };
   }
 }
 
@@ -21,6 +21,15 @@ declare global {
 function takeLaunchTarget(): string | null {
   try {
     return window.omhAndroid?.takeLaunchTarget() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The art the tapped widget shows ("wings"), for the splash, or null. */
+function takeLaunchArt(): string | null {
+  try {
+    return window.omhAndroid?.takeLaunchArt?.() ?? null;
   } catch {
     return null;
   }
@@ -46,6 +55,7 @@ export function App() {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
   const [opened, setOpened] = useState(0);
+  const [art, setArt] = useState<string | null>(null);
   const [fatal, setFatal] = useState<LinkError | null>(null);
   useVisualViewport();
 
@@ -56,7 +66,10 @@ export function App() {
         setBe(b);
         setConfig(c);
         const terminal = linked(c) && takeLaunchTarget() === "terminal";
-        if (terminal) setOpened((n) => n + 1);
+        if (terminal) {
+          setArt(takeLaunchArt());
+          setOpened((n) => n + 1);
+        }
         setScreen(terminal ? "terminal" : linked(c) ? "home" : "setup");
       })
       .catch((e) => setFatal(asLinkError(e)));
@@ -67,6 +80,7 @@ export function App() {
     const onLaunch = () => {
       const target = takeLaunchTarget();
       if (target !== "terminal" || !config || !linked(config) || screen === "terminal") return;
+      setArt(takeLaunchArt());
       setOpened((n) => n + 1);
       setScreen("terminal");
     };
@@ -102,7 +116,11 @@ export function App() {
         key={opened}
         be={be}
         label={config.link?.label ?? "computer"}
-        onBack={() => setScreen("home")}
+        art={art}
+        onBack={() => {
+          setArt(null);
+          setScreen("home");
+        }}
         onSetup={() => setScreen("setup")}
         onReopen={() => setOpened((n) => n + 1)}
       />

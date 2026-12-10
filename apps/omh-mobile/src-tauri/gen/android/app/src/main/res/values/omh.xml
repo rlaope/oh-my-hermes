@@ -19,6 +19,24 @@
     <string name="omh_widget_description">This computer and its omh, from the app\'s last status</string>
     <string name="omh_widget_empty">Open omh to link a computer.</string>
     <string name="omh_widget_label">omh</string>
+    <string name="omh_fetch_widget_label">omh fetch</string>
+    <string name="omh_fetch_widget_description">The computer at a glance, as neofetch prints it</string>
+    <!-- the fetch widget before its first draw and in the picker: the labels, no values -->
+    <string name="omh_fetch_preview_title" translatable="false">omh@computer</string>
+    <string name="omh_fetch_preview_lines" translatable="false">"os      —\nuptime  —\ncpu     —\nmemory  —\ndisk    —\nomh     —"</string>
+    <string name="omh_torus_widget_label">omh torus</string>
+    <string name="omh_torus_widget_description">The launch splash\'s turning torus</string>
+    <string name="omh_wings_widget_label">omh wings</string>
+    <string name="omh_wings_widget_description">Hermes\' winged orb, beating</string>
+    <string name="omh_wings_preview" translatable="false">"                              \n                              \n        ===        #$#        \n      ==;;=        ##*$$      \n      ===;;;      ***#$$      \n     ==;;=;;      **#**$$     \n     ==;;;:~~***;=;!#**$$     \n      =;;;;;##*!=~#***#$      \n       ===;:!*!=;~!!##$       \n            :;::-,            \n                              \n                              \n                              \n                              \n\n⠋  omh"</string>
+    <string name="omh_caduceus_widget_label">omh caduceus</string>
+    <string name="omh_caduceus_widget_description">Hermes\' staff, its snakes winding</string>
+    <string name="omh_caduceus_preview" translatable="false">"                          \n     !!     **     #$     \n     !!=;=  !=  *!##$     \n     !!==##:*!*=***#$     \n      !=!*=~*!**!#*#      \n       !*,,,*!**#=#       \n       :,,,#$*==~~,       \n        !*****=,,:        \n        *;,,*!*#!~        \n        ,,#$**==~~        \n        !****=,##,        \n        !,,~*#$;~,        \n          @***==,         \n         !*;;,#*,         \n          ,,#*=~,         \n            **,           \n            *!            \n                          \n\n⠋  omh"</string>
+    <string name="omh_ripples_widget_label">omh ripples</string>
+    <string name="omh_ripples_widget_description">The launch splash\'s ripples</string>
+    <string name="omh_ripples_preview" translatable="false">"        -~:;======;:~-        \n     -:===;:~~--~~:;===:-     \n   -:==;-            -;==:-   \n  ~==;,                ,;==~  \n ~==:                    :==~ \n-;=:          ,,          :=;-\n:=;-       ,=#$$#=,       -;=:\n:=;,       :#$;;$#:       ,;=:\n:=;-       ,=#$$#=,       -;=:\n-;=:          ,,          :=;-\n ~==:                    :==~ \n  ~==;,                ,;==~  \n   -:==;-            -;==:-   \n     -:===;:~~--~~:;===:-     \n        -~:;======;:~-        \n\n⠋  omh"</string>
+    <!-- the torus widget's picker still: one frame of AsciiTorus (30×13, a 0.9, b 0.5) -->
+    <string name="omh_torus_preview" translatable="false">"     $$$$$$$$$$$###$#$$$      \n    $$$$$################     \n  $$########***********##*    \n #######****!!!!===!!!!!**    \n ###*****!!===;;:::;;==!!*    \n *****!!!==;;~-  -~::;;=!!    \n ****!!!==;:    #*;;;;===!    \n !!!!!!==;;;*$@@$$*!!!===     \n  !!!!=====!*#$$$##**!!=      \n   ======!!**###$##*!=        \n     ;====!!*****!!;          \n           ::                 \n                              \n\n⠋  omh"</string>
 
     <!-- one metric row: rows stack under the header at one fixed gap (the grid's 6dp top padding plus this margin) -->
     <style name="OmhWidgetRow">
@@ -65,5 +83,17 @@
         <item name="android:textColor">@color/omh_ink</item>
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- a fetch widget line: monospace, the body ink, one line -->
+    <style name="OmhFetchLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/omh_body</item>
+        <item name="android:textSize">10.5sp</item>
     </style>
 </resources>

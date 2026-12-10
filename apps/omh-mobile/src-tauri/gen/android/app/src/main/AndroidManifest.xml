@@ -42,6 +42,66 @@
             android:resource="@xml/omh_widget_info" />
         </receiver>
 
+        <receiver
+          android:name=".OmhFetchWidget"
+          android:label="@string/omh_fetch_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_fetch_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhTorusWidget"
+          android:label="@string/omh_torus_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_torus_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhWingsWidget"
+          android:label="@string/omh_wings_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_wings_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhCaduceusWidget"
+          android:label="@string/omh_caduceus_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_caduceus_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhRipplesWidget"
+          android:label="@string/omh_ripples_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_ripples_widget_info" />
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

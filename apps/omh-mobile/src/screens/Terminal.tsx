@@ -6,7 +6,7 @@ import type { Backend } from "../backend";
 import { ART_KINDS } from "../splash/art";
 import { LaunchSplash } from "../splash/LaunchSplash";
 import { captureLanding, screenHasContent } from "../terminal/landing";
-import { arrowSeq, withCtrl } from "../terminal/keys";
+import { arrowSeq, isTerminalReport, withCtrl } from "../terminal/keys";
 import { WriteQueue } from "../terminal/writeQueue";
 import { MONO, SPLASH_COLORS, TERM_THEME } from "../terminal/theme";
 import { asLinkError, type LinkError } from "../types";
@@ -15,6 +15,8 @@ import { ErrorNotice, Icon, needsSetup } from "../ui";
 interface Props {
   be: Backend;
   label: string;
+  /** The art to open the splash on (a tapped art widget's), else a random one. */
+  art?: string | null;
   onBack: () => void;
   onSetup: () => void;
   onReopen: () => void;
@@ -23,6 +25,9 @@ interface Props {
 type Ended = { code: number | null };
 
 const enc = new TextEncoder();
+/** How long the first screen must stay unchanged before the splash flies to it, and the most it waits. */
+const SETTLE_MS = 400;
+const SETTLE_MAX_MS = 3000;
 
 function endedTitle(code: number | null): string {
   if (code === null) return "The connection closed";
@@ -50,7 +55,7 @@ const KEYS: { label: string; aria: string; seq?: string; arrow?: "A" | "B" | "C"
   { label: "/", aria: "Slash", seq: "/" },
 ];
 
-export function TerminalScreen({ be, label, onBack, onSetup, onReopen }: Props) {
+export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -87,7 +92,7 @@ export function TerminalScreen({ be, label, onBack, onSetup, onReopen }: Props) 
     fit.fit();
 
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const artParam = new URLSearchParams(location.search).get("art");
+    const artParam = new URLSearchParams(location.search).get("art") ?? art;
     const sp = reduced
       ? null
       : new LaunchSplash(canvas, {
@@ -108,13 +113,23 @@ export function TerminalScreen({ be, label, onBack, onSetup, onReopen }: Props) 
       landed = true;
       sp?.land(captureLanding(term, wrap));
     };
-    // the first non-blank screen, looked for once per frame after writes (Omalauncher's firstContent())
+    // The first non-blank screen, looked for once per frame after writes (Omalauncher's firstContent()), then left to
+    // settle: a TUI paints in bursts (a resume notice, then its full screen), and the art should become the screen the
+    // person will use, not a first line of it. Land once the output has been quiet for SETTLE_MS, or SETTLE_MAX_MS
+    // after the first content at the latest.
+    let contentAt: number | null = null;
+    let settle: ReturnType<typeof setTimeout> | null = null;
     const scheduleCheck = () => {
       if (landed || checkPending) return;
       checkPending = true;
       requestAnimationFrame(() => {
         checkPending = false;
-        if (!disposed && screenHasContent(term)) land();
+        if (disposed || landed || !screenHasContent(term)) return;
+        const now = performance.now();
+        contentAt ??= now;
+        if (settle !== null) clearTimeout(settle);
+        if (now - contentAt >= SETTLE_MAX_MS) land();
+        else settle = setTimeout(() => !disposed && land(), SETTLE_MS);
       });
     };
     // keystrokes in order, the ones typed before the session id arrives included
@@ -129,6 +144,13 @@ export function TerminalScreen({ be, label, onBack, onSetup, onReopen }: Props) 
     };
     sendRef.current = send;
     term.onData((d) => {
+      // xterm.js answers the remote's queries (device attributes, cursor position, focus) through onData too. tmux
+      // asks on attach, before it draws anything; such an answer is not the person typing and must not end the splash
+      // on a blank screen.
+      if (isTerminalReport(d)) {
+        queue.push(enc.encode(d));
+        return;
+      }
       if (ctrlRef.current) {
         setCtrlOn(false);
         const c = withCtrl(d);
@@ -184,6 +206,7 @@ export function TerminalScreen({ be, label, onBack, onSetup, onReopen }: Props) 
 
     return () => {
       disposed = true;
+      if (settle !== null) clearTimeout(settle);
       queue.close();
       ro.disconnect();
       sp?.dispose();

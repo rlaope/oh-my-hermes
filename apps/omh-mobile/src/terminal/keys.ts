@@ -15,3 +15,21 @@ export function arrowSeq(dir: "A" | "B" | "C" | "D", applicationMode: boolean, c
   if (ctrl) return `\x1b[1;5${dir}`;
   return `\x1b${applicationMode ? "O" : "["}${dir}`;
 }
+
+// One answer xterm.js sends on its own to a query from the remote: device attributes (CSI ? … c, CSI > … c), cursor
+// position (CSI row ; col R), status and colour scheme (CSI … n, CSI ? 997 ; Ps n), mode reports (CSI … $ y), focus (CSI I, CSI O), window reports
+// (CSI … t), and OSC or DCS replies. No key the person presses produces one of these.
+const REPORT = /\x1b\[(?:\?[\d;]*c|>[\d;]*c|\d+;\d+R|\??[\d;]*n|\??[\d;]*\$y|[IO]|[\d;]+t)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\/y;
+
+/** True when `d` is made only of answers the terminal sent itself (see REPORT), so not something typed. */
+export function isTerminalReport(d: string): boolean {
+  if (!d.startsWith("\x1b")) return false;
+  let at = 0;
+  while (at < d.length) {
+    REPORT.lastIndex = at;
+    const m = REPORT.exec(d);
+    if (!m) return false;
+    at = REPORT.lastIndex;
+  }
+  return true;
+}

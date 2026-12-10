@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The torus widget (OmhTorusWidget.kt): one turn of the splash's torus as text frames that the launcher flips on its
+     own every flipInterval; the frames are added at each draw (res/layout/omh_torus_frame.xml). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/omh_widget_bg"
+    android:padding="12dp">
+
+    <ViewFlipper
+        android:id="@+id/flipper"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:autoStart="true"
+        android:flipInterval="120" />
+</FrameLayout>
