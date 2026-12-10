@@ -1109,9 +1109,11 @@ class GraphqlForkAndAdoptTests(_Home):
             "gh pr create -R upstream/repo --head MyBot:bot/fix-ci --title t --body b",
             "gh pr -R upstream/repo create --head mybot:bot/fix-ci --title t --body b",
         )
+        upstreams = frozenset({"github.com/upstream/repo"})
         for command in allowed:
             with self.subTest(allowed=command):
-                self.assertEqual(gate.classify_command(command, prefix="bot/", gh_login="mybot"), gate.OPEN_PR)
+                self.assertEqual(gate.classify_command(command, prefix="bot/", gh_login="mybot", upstreams=upstreams),
+                                 gate.OPEN_PR)
 
         refused = {
             "gh pr create --repo upstream/repo --head other:bot/fix-ci --title t --body b": gate.OTHER_PR_OR_REPO,
@@ -1123,7 +1125,8 @@ class GraphqlForkAndAdoptTests(_Home):
         }
         for command, expected in refused.items():
             with self.subTest(refused=command):
-                self.assertEqual(gate.classify_command(command, prefix="bot/", gh_login="mybot"), expected)
+                self.assertEqual(gate.classify_command(command, prefix="bot/", gh_login="mybot", upstreams=upstreams),
+                                 expected)
 
         # Without a known login, fork-to-upstream PR creation stays refused (fail closed).
         self.assertEqual(
@@ -1135,7 +1138,8 @@ class GraphqlForkAndAdoptTests(_Home):
         )
 
     def test_fork_to_upstream_end_to_end_reads_gh_hosts_and_records_opened_pr(self):
-        self.grant_on()
+        result = self.cli("on", "--branch-prefix", "bot/", "--upstream", "upstream/repo", "--json")
+        self.assertEqual(result.code, 0, result.stdout + result.stderr)
         gh_dir = self.home / "gh-config"
         gh_dir.mkdir(parents=True)
         (gh_dir / "hosts.yml").write_text(
@@ -1208,6 +1212,80 @@ class GraphqlForkAndAdoptTests(_Home):
             self.terminal(f"omh capability-policy pr-delivery adopt {URL}")["action"],
             "block",
         )
+
+    def _gh_login(self, login: str = "mybot") -> None:
+        gh_dir = self.home / "gh-config"
+        gh_dir.mkdir(parents=True, exist_ok=True)
+        (gh_dir / "hosts.yml").write_text(f"github.com:\n    users:\n        {login}:\n    user: {login}\n",
+                                          encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"GH_CONFIG_DIR": str(gh_dir)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_fork_pr_repo_must_be_an_upstream_the_person_recorded(self):
+        # #3522 review: any `--repo` passed once `--head` carried the bot's login, so the bot could open an
+        # unattended PR in every repository it had forked. Only the upstream named with `on --upstream` passes.
+        result = self.cli("on", "--branch-prefix", "bot/", "--upstream", "upstream/repo", "--json")
+        self.assertEqual(result.code, 0, result.stdout + result.stderr)
+        self._gh_login()
+        self.assertIsNone(self.terminal("gh pr create --repo upstream/repo --head mybot:bot/fix --title t --body b"))
+        self.assertIsNone(self.terminal("gh pr create -R Upstream/Repo --head mybot:bot/fix --title t --body b"))
+        for command in (
+            "gh pr create --repo totally/unrelated --head mybot:bot/fix --title t --body b",
+            "gh pr create -R upstream/repo2 --head mybot:bot/fix --title t --body b",
+            "gh pr -R someone/else create --head mybot:bot/fix --title t --body b",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.terminal(command)["action"], "block")
+
+    def test_fork_pr_without_a_recorded_upstream_stays_refused(self):
+        self.grant_on()
+        self._gh_login()
+        command = "gh pr create --repo upstream/repo --head mybot:bot/fix --title t --body b"
+        self.assertEqual(self.terminal(command)["action"], "block")
+        self.assertIsNone(self.terminal("gh pr create --head bot/fix --title t --body b"))
+
+    def test_fork_pr_into_another_host_than_github_com_is_refused(self):
+        # The login is read from the github.com entry of hosts.yml, so it says nothing about another host.
+        result = self.cli("on", "--branch-prefix", "bot/", "--upstream", "upstream/repo", "--json")
+        self.assertEqual(result.code, 0, result.stdout + result.stderr)
+        self._gh_login()
+        self.assertIsNone(
+            self.terminal("gh pr create --repo github.com/upstream/repo --head mybot:bot/fix --title t --body b"))
+        command = "gh pr create --repo ghe.corp.example/upstream/repo --head mybot:bot/fix --title t --body b"
+        self.assertEqual(self.terminal(command)["action"], "block")
+
+    def test_on_refuses_an_upstream_on_another_host_or_malformed(self):
+        for value in ("ghe.corp.example/upstream/repo", "upstream", "-x/repo", "a/b/c/d"):
+            with self.subTest(value=value):
+                result = self.cli("on", "--branch-prefix", "bot/", "--upstream", value, "--json")
+                self.assertEqual(result.code, pr_delivery_cli.EXIT_REFUSED, result.stdout + result.stderr)
+        self.assertEqual(self.state()["state"], "off")
+
+    def test_one_shot_run_without_a_session_id_keeps_the_one_pr_cap(self):
+        # #3522 review: `opened_count` answered 0 for an empty session id, so a `hermes chat -q` run with none
+        # could open a second PR. Adopted rows stay out of the cap by their own marker instead.
+        self.grant_on()
+        adopted = self.cli("adopt", "https://github.com/acme/widgets/pull/7", "--json")
+        self.assertEqual(adopted.code, 0, adopted.stdout + adopted.stderr)
+        rows = [json.loads(line) for line in
+                pr_delivery.opened_prs_path(self.home, self.hermes).read_text(encoding="utf-8").splitlines()]
+        self.assertIs(rows[-1].get("adopted"), True)
+        create = "gh pr create --head bot/second --title t --body b"
+        with mock.patch.dict(os.environ, {"HERMES_SINGLE_QUERY_SESSION": "1"}):
+            self.assertIsNone(self.terminal(create, session=""))  # the adopted PR is no run's PR
+            self.assertTrue(pr_delivery.append_opened_pr(
+                self.home, self.hermes, url="https://github.com/acme/widgets/pull/8", head_branch="bot/first",
+                session_id=""))
+            self.assertEqual(pr_delivery.opened_count(self.home, self.hermes, ""), 1)
+            self.assertEqual(self.terminal(create, session="")["action"], "block")
+
+    def test_graphql_read_keeps_variable_files_and_other_hosts_refused(self):
+        read = "gh api graphql -f query='query($o:String!){repositoryOwner(login:$o){id}}'"
+        self.assertEqual(gate.classify_command(read + " -f o=acme", prefix="bot/"), gate.LOCAL)
+        for extra in (" -F o=@secret.txt", " --field o=@-", " --hostname evil.example.com"):
+            with self.subTest(extra=extra):
+                self.assertEqual(gate.classify_command(read + extra, prefix="bot/"), gate.OTHER_PR_OR_REPO)
 
 
 if __name__ == "__main__":

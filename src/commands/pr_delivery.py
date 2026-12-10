@@ -76,13 +76,16 @@ def _profile(paths) -> str:
     return pr_delivery.profile_key(paths.hermes_home)
 
 
-def write_pr_delivery_grant(paths, *, state: str, branch_prefix: str, previous: dict | None) -> dict[str, object]:
+def write_pr_delivery_grant(paths, *, state: str, branch_prefix: str, previous: dict | None,
+                            upstream_repos: tuple[str, ...] = ()) -> dict[str, object]:
     """Write this profile's grant atomically, mode 600. The only writer; the person's CLI is its only caller."""
     document: dict[str, object] = {
         "schema_version": pr_delivery.GRANT_SCHEMA_VERSION,
         "state": state,
         "hermes_home": _profile(paths),
         "branch_prefix": branch_prefix,
+        # The upstream repositories a fork PR (`gh pr create --repo <upstream> --head <login>:<prefix>...`) may target.
+        "upstream_repos": sorted(set(upstream_repos)) if state == "on" else [],
         "allowed_actions": list(pr_delivery.ALLOWED_ACTIONS),
         "never_allowed_actions": list(pr_delivery.NEVER_ALLOWED_ACTIONS),
         "granted_at": _now() if state == "on" else str((previous or {}).get("granted_at") or ""),
@@ -241,6 +244,7 @@ def cmd_pr_delivery_adopt(args: argparse.Namespace) -> int:
             head_branch=head_branch,
             session_id="",
             observed_from=f"adopted by the person via {pr_delivery.ADOPT_COMMAND}",
+            adopted=True,
         )
         if not recorded:
             message = "Refused: could not write the opened-PR record."
@@ -285,10 +289,16 @@ def _change(args: argparse.Namespace, *, state: str) -> int:
     if state == "on" and not pr_delivery.valid_branch_prefix(prefix):
         print(f"Refused: {prefix!r} is not a branch prefix. Use one path segment ending in '/', for example 'bot/'.")
         return EXIT_REFUSED
+    raw_upstreams = [str(item) for item in (getattr(args, "upstream", None) or []) if state == "on"]
+    upstreams = tuple(sorted({pr_delivery.normalize_upstream(item) for item in raw_upstreams}))
+    if any(not pr_delivery.normalize_upstream(item) for item in raw_upstreams):
+        print("Refused: --upstream takes a github.com repository as <owner>/<name> (or github.com/<owner>/<name>).")
+        return EXIT_REFUSED
     paths = _paths(args)
+    fork_note = (f" It may also open pull requests from its fork into {', '.join(upstreams)}." if upstreams else "")
     if state == "on" and not confirm_on_terminal(
         f"Let the bot of {_profile(paths)} push branches under {prefix} and open and update its own pull "
-        "requests when nobody can answer? Type yes: "
+        f"requests when nobody can answer?{fork_note} Type yes: "
     ):
         print("Refused: turning the grant on needs a yes typed at your own terminal.")
         return EXIT_REFUSED
@@ -298,15 +308,19 @@ def _change(args: argparse.Namespace, *, state: str) -> int:
     if state == "off":
         prefix = str((previous or {}).get("branch_prefix") or "")
         prefix = prefix if pr_delivery.valid_branch_prefix(prefix) else pr_delivery.DEFAULT_BRANCH_PREFIX
-    already = before["state"] == state and (state == "off" or before["branch_prefix"] == prefix)
+    recorded_upstreams = before.get("upstream_repos")
+    same_upstreams = tuple(recorded_upstreams) == upstreams if isinstance(recorded_upstreams, list) else not upstreams
+    already = before["state"] == state and (
+        state == "off" or (before["branch_prefix"] == prefix and same_upstreams))
     document = previous if already else write_pr_delivery_grant(
-        paths, state=state, branch_prefix=prefix, previous=previous)
+        paths, state=state, branch_prefix=prefix, previous=previous, upstream_repos=upstreams)
     payload = {
         "schema_version": CHANGE_SCHEMA_VERSION,
         "profile": _profile(paths),
         "requested_state": state,
         "already_in_state": already,
         "branch_prefix": prefix if state == "on" else "",
+        "upstream_repos": list(upstreams),
         "allowed_actions": list(pr_delivery.ALLOWED_ACTIONS) if state == "on" else [],
         "never_allowed_actions": list(pr_delivery.NEVER_ALLOWED_ACTIONS),
         "grant": document or {},
@@ -359,6 +373,14 @@ def add_pr_delivery_commands(capability_policy_sub) -> None:
         "--branch-prefix",
         default=pr_delivery.DEFAULT_BRANCH_PREFIX,
         help="The bot's branch namespace, one path segment ending in '/' (default: bot/).",
+    )
+    turn_on.add_argument(
+        "--upstream",
+        action="append",
+        default=[],
+        metavar="OWNER/NAME",
+        help="A github.com repository the bot may open fork pull requests into (`gh pr create --repo OWNER/NAME "
+        "--head <its gh login>:<prefix>...`). Repeat for more; without it a fork PR stays refused.",
     )
     turn_on.add_argument("--json", action="store_true", help="Print the machine-readable change.")
     turn_on.set_defaults(func=cmd_pr_delivery_on)

@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
+  a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
+  `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.
+  `gh pr create --repo <owner>/<name> --head <gh-login>:<prefix>...` passes only when `<owner>/<name>` is a github.com
+  repository recorded with `omh capability-policy pr-delivery on --upstream <owner>/<name>` and `<gh-login>` is the
+  active `user:` under `github.com` in gh's local `hosts.yml`; any other repository or host is refused. `omh
+  capability-policy pr-delivery adopt <PR URL>`, run by the person outside Hermes, records an existing PR so
+  unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
+  never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
+
 - **omher: one `~` in a bot's answer is plain text again; only `~~two~~` strike through (#3514).** Two ranges in one
   paragraph ("약 85~95 % ... 5~15 %") struck everything between them and hid both tildes, because remark-gfm reads a
   single tilde as strikethrough by default. The answer view now reads tildes as GitHub does (`singleTilde: false`);

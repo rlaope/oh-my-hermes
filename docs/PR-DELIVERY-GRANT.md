@@ -38,7 +38,7 @@ webhook or `api_server` run, a `hermes chat -q` run or a delegated child:
 
 ```sh
 omh capability-policy pr-delivery show [--json]
-omh capability-policy pr-delivery on [--branch-prefix bot/] [--json]
+omh capability-policy pr-delivery on [--branch-prefix bot/] [--upstream <owner>/<name> ...] [--json]
 omh capability-policy pr-delivery off [--json]
 omh capability-policy pr-delivery adopt <PR URL> [--head-branch <branch>] [--json]
 ```
@@ -96,6 +96,20 @@ that the grant allowed, run as a command of its own, exits 0 and prints the
 new pull request's URL on its last line, or when the person runs
 `omh capability-policy pr-delivery adopt <PR URL>` at their own terminal
 (outside Hermes) to record an existing pull request the bot opened earlier.
+An adopted line carries `"adopted": true`, so it never counts against a run's
+one-PR cap; the cap is still counted for every other line by session id,
+an empty one included.
+
+A fork pull request (`gh pr create --repo <owner>/<name> --head
+<gh-login>:<prefix>...`) is allowed only into a github.com repository the
+person names with `on --upstream <owner>/<name>` (repeatable; recorded in the
+grant as `upstream_repos`). The gate does not derive the upstream from a remote
+URL, because the bot can rewrite those. `<gh-login>` is read, without running
+`gh`, from the active `user:` under `github.com` in gh's local `hosts.yml`
+(`$GH_CONFIG_DIR`, else `$XDG_CONFIG_HOME/gh` or `~/.config/gh`, or
+`%APPDATA%\GitHub CLI` on Windows); a missing or unreadable file reads as no
+login, and the fork PR is refused. That file is not an authentication check: a
+bot that rewrites it is in the same residual class as the ones below.
 
 ## Enforcement matrix
 
@@ -120,12 +134,12 @@ A session counts as unattended when it is one of these:
 | Command class | Attended chat | Unattended | Delegated child |
 | --- | --- | --- | --- |
 | push to `origin` `HEAD:refs/heads/<prefix>...` with a named destination | Hermes approvals | allowed with the grant on, refused with a hand-off while it is off | refused, because a child does not carry the grant |
-| `gh pr create --head <prefix>...` (or `--repo <owner>/<name> --head <gh-login>:<prefix>...` where `<gh-login>` matches the active `user:` in `gh`'s local `hosts.yml`) as the only command in the line, without `--label`, `--milestone`, `--project` or `--body-file`, at most one per run (one Hermes session id: one webhook delivery, one cron run, one `chat -q` process, one chat session), counted from the opened-PR record | Hermes approvals | same as above | refused |
+| `gh pr create --head <prefix>...` (or, for a fork, `--repo <owner>/<name> --head <gh-login>:<prefix>...` where `<owner>/<name>` is a github.com repository the person recorded with `on --upstream` and `<gh-login>` matches the active `user:` under `github.com` in `gh`'s local `hosts.yml`) as the only command in the line, without `--label`, `--milestone`, `--project` or `--body-file`, at most one per run (one Hermes session id: one webhook delivery, one cron run, one `chat -q` process, one chat session), counted from the opened-PR record | Hermes approvals | same as above | refused |
 | `gh pr comment <URL>` on a recorded own PR, body not a bot command | Hermes approvals | same as above | refused |
 | merge or merge trigger (`gh pr merge`, a `gh api` write to a merge endpoint, a comment line starting with `/`, `@name ...` or `bors`) | Hermes approvals | refused | refused |
 | force push or ref deletion (`-f`, `--force`, `--force-with-lease`, `+ref`, `--delete`, `:ref`, `--mirror`, `--prune`) | Hermes approvals | refused | refused |
 | push outside the prefix or to a remote other than `origin` (`HEAD:main`, `main`, tags, `--all`, a URL) | Hermes approvals | refused | refused |
-| push options (`-o`), another PR or the repository (`gh pr edit/close/review/...`, a comment on an unrecorded PR, `gh pr create --repo/--label`, `gh repo/secret/label/release ...`, any `gh api` write, an MCP tool whose name says merge, push, delete or pull_request) | Hermes approvals | refused | refused |
+| push options (`-o`), another PR or the repository (`gh pr edit/close/review/...`, a comment on an unrecorded PR, `gh pr create --label/--milestone/--project`, `gh pr create --repo` naming a repository the person did not record with `on --upstream`, another host than github.com, or a `--head` without the bot's own `<gh-login>:`, `gh repo/secret/label/release ...`, any `gh api` write (a GraphQL document with a `mutation` or `subscription`, `--input`, `-F <name>=@file` or `--hostname` included), an MCP tool whose name says merge, push, delete or pull_request) | Hermes approvals | refused | refused |
 | destination not named (`git push`, `git push origin HEAD`, `git push origin bot/x`, `gh pr create` without `--head`, `gh pr comment 12` without `--repo`) | Hermes approvals | refused | refused |
 | unclassifiable (see below) | Hermes approvals | refused (fails closed) | refused |
 

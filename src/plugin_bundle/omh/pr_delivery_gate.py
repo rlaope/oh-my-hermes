@@ -314,10 +314,13 @@ _BLOCK_SUFFIX: Final = "A blocked call did not run."
 class _Context:
     """What one classification reads besides the command: the grant's prefix, the bot's PRs, and gh login."""
 
-    def __init__(self, prefix: str, opened: frozenset[tuple[str, int]], gh_login: str = "") -> None:
+    def __init__(self, prefix: str, opened: frozenset[tuple[str, int]], gh_login: str = "",
+                 upstreams: frozenset[str] = frozenset()) -> None:
         self.prefix = prefix
         self.opened = opened
         self.gh_login = gh_login.strip().lower()
+        # `github.com/<owner>/<name>` the person recorded with `on --upstream`: the only `--repo` a fork PR may name.
+        self.upstreams = upstreams
         self.pr_head = ""
         self.pr_creates = 0
         self.segments = 0
@@ -455,9 +458,10 @@ def classify_command(
     prefix: str,
     opened: frozenset[tuple[str, int]] = frozenset(),
     gh_login: str = "",
+    upstreams: frozenset[str] = frozenset(),
 ) -> str:
     """The forge class of one command line. Pure; reads no file."""
-    context = _Context(prefix, opened, gh_login=gh_login)
+    context = _Context(prefix, opened, gh_login=gh_login, upstreams=upstreams)
     result = _classify(command, context, 0)
     if result == OPEN_PR and (context.pr_creates != 1 or context.segments != 1):
         # One PR, as a command of its own: nothing else in the line can print
@@ -957,8 +961,12 @@ def _classify_gh_pr(verb: str, args: list[str], context: _Context) -> str:
                 return OTHER_PR_OR_REPO
             if ":" in head_branch or not _under_prefix(head_branch, context.prefix):
                 return PUSH_OUTSIDE
-            if "--repo" in options and _REPO_NAME.match(options["--repo"]) is None:
-                return OTHER_PR_OR_REPO
+            if "--repo" in options:
+                # Only an upstream the person recorded with `on --upstream`, and only on github.com, the host
+                # the login was read for: any other repository or host is not this grant's.
+                target = pr_delivery.normalize_upstream(options["--repo"])
+                if not target or target not in context.upstreams:
+                    return OTHER_PR_OR_REPO
         else:
             if "--repo" in options:
                 # Without `<bot-login>:` on `--head`, `--repo` targets a branch in another repository.
@@ -1136,6 +1144,10 @@ def _classify_gh_api(args: list[str]) -> str:
         ]
         if len(queries) != 1:
             return OTHER_PR_OR_REPO
+        if "--hostname" in options:
+            return OTHER_PR_OR_REPO  # another host than the one gh is set up for, as on main
+        if any(flag == "--field" and raw.partition("=")[2].startswith("@") for flag, raw in fields):
+            return OTHER_PR_OR_REPO  # `-F <name>=@file` reads a variable's value off disk
         flag, query_text = queries[0]
         if flag == "--field" and query_text.startswith("@"):
             return OTHER_PR_OR_REPO  # `-F query=@file.graphql` reads off disk
@@ -1325,9 +1337,10 @@ def _resolved(target: str, task_id: object) -> str:
 
 
 def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tuple[str, int]],
-                task_id: object = None, gh_login: str = "") -> str:
+                task_id: object = None, gh_login: str = "", upstreams: frozenset[str] = frozenset()) -> str:
     if tool == TERMINAL_TOOL:
-        return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login)
+        return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login,
+                                upstreams=upstreams)
     if tool == PROCESS_TOOL:
         data = _process_data(tool_input)
         if data is None:
@@ -1338,7 +1351,7 @@ def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tu
             # A partial line is joined with the next write by the program
             # reading it, so no single write can be judged.
             return UNCLASSIFIED
-        return classify_command(data, prefix=prefix, opened=opened, gh_login=gh_login)
+        return classify_command(data, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)
     if tool == CODE_TOOL:
         code = _text_arg(tool_input, "code")
         return UNCLASSIFIED if _FORGE_WORD.search(code) and _FORGE_VERB.search(code) else LOCAL
@@ -1387,7 +1400,8 @@ def delivery_directive(
     prefix = pr_delivery.branch_prefix(grant)
     opened = pr_delivery.opened_prs(omh_home, hermes_home) if tool in (TERMINAL_TOOL, PROCESS_TOOL) else frozenset()
     gh_login = _gh_authenticated_login() if tool in (TERMINAL_TOOL, PROCESS_TOOL) else ""
-    forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login)
+    upstreams = pr_delivery.upstream_repos(grant)
+    forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams)
     if forge_class in (LOCAL, NOT_GOVERNED):
         return None
     delegated = _delegated(session_id)
@@ -1442,9 +1456,11 @@ def observe_opened_pr(
         return False
     command = _text_arg(tool_input, "command")
     gh_login = _gh_authenticated_login()
-    if classify_command(command, prefix=pr_delivery.branch_prefix(grant), gh_login=gh_login) != OPEN_PR:
+    upstreams = pr_delivery.upstream_repos(grant)
+    if classify_command(command, prefix=pr_delivery.branch_prefix(grant), gh_login=gh_login,
+                        upstreams=upstreams) != OPEN_PR:
         return False
-    context = _Context(pr_delivery.branch_prefix(grant), frozenset(), gh_login=gh_login)
+    context = _Context(pr_delivery.branch_prefix(grant), frozenset(), gh_login=gh_login, upstreams=upstreams)
     _ = _classify(command, context, 0)
     url = _last_output_line(result)
     if not url:
