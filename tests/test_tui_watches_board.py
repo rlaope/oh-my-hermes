@@ -252,6 +252,7 @@ class WatchesUnitTests(unittest.TestCase):
             setup()
             footer_text = "\n".join(lines_text(board.footer("1-10/10", DEFAULT_THEME)))
             self.assertIn("read-only", footer_text)
+            self.assertIn("read-only", lines_text(board.footer("1-10/10", DEFAULT_THEME))[1][:20])
 
     def test_watch_detail_stages_worktree_remediation_only_for_needs_action(self) -> None:
         for key, should_stage in (("job-action", True), ("job-quiet", False)):
