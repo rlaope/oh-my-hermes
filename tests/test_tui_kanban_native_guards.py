@@ -111,8 +111,7 @@ class StockCapabilityAndNoCapabilitiesCommandTests(unittest.TestCase):
 
 class UnsupportedAndFencedRefusalTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-")
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-guards-")))
         self.db_path = _create_fixture_board(self.root, "demo")
         self.client = GuardedHermesClient(
             {"PATH": "/usr/bin:/bin"},
@@ -122,9 +121,6 @@ class UnsupportedAndFencedRefusalTests(unittest.TestCase):
         snap = self.client.show_snapshot("demo", "t_1111aaaa")
         assert snap is not None
         self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def test_unsupported_actions_refused_with_zero_invocations(self) -> None:
         for action, args in (
@@ -187,8 +183,7 @@ class UnsupportedAndFencedRefusalTests(unittest.TestCase):
 
 class PinningAndNoFlagLeakTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-pin-")
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-guards-pin-")))
         self.db_path = _create_fixture_board(self.root, "demo")
         self.client = GuardedHermesClient(
             {"PATH": "/usr/bin:/bin"},
@@ -198,9 +193,6 @@ class PinningAndNoFlagLeakTests(unittest.TestCase):
         snap = self.client.show_snapshot("demo", "t_1111aaaa")
         assert snap is not None
         self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def test_empty_pin_refused_with_zero_invocations(self) -> None:
         with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
@@ -387,8 +379,7 @@ class PinningAndNoFlagLeakTests(unittest.TestCase):
 
 class AttachRmOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-attach-")
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-guards-attach-")))
         self.db_path = _create_fixture_board(self.root, "demo")
         self.client = GuardedHermesClient(
             {"PATH": "/usr/bin:/bin"},
@@ -398,9 +389,6 @@ class AttachRmOwnershipTests(unittest.TestCase):
         snap = self.client.show_snapshot("demo", "t_1111aaaa")
         assert snap is not None
         self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def test_attach_rm_rejects_non_numeric_and_unowned_attachment_ids_without_invocation(self) -> None:
         for bad_args in (
@@ -449,8 +437,7 @@ class AttachRmOwnershipTests(unittest.TestCase):
 
 class ConservativeUnknownOutcomeTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="omh-guards-unknown-")
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-guards-unknown-")))
         self.db_path = _create_fixture_board(self.root, "demo")
         self.client = GuardedHermesClient(
             {"PATH": "/usr/bin:/bin"},
@@ -460,9 +447,6 @@ class ConservativeUnknownOutcomeTests(unittest.TestCase):
         snap = self.client.show_snapshot("demo", "t_1111aaaa")
         assert snap is not None
         self.pin = PreconditionPin.from_snapshot(snap["snapshot"])
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def test_timeout_and_oserror_map_to_unknown_with_at_most_one_invocation(self) -> None:
         for exc in (subprocess.TimeoutExpired(["hermes-stock"], 30), OSError("spawn failed")):
