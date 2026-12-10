@@ -64,6 +64,7 @@ document accepts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -107,13 +108,24 @@ HERMES_PROVIDER_KINDS: dict[str, str] = {
     "deepseek": "deepseek",
     "gemini": "gemini",
     # The Google AI Ultra plan sign-in from Hermes' official Google plugin
-    # ("Sign in with Google (AI Ultra)", `hermes auth add google-ai-ultra`):
+    # ("Sign in with Google (AI Ultra)" under `hermes model` -> Google):
     # its PKCE login lands in `credential_pool["google-ai-ultra"]` with a
     # `manual:` source, which `_pool_entry_is_explicit` counts. Its own kind,
     # not `gemini`, because the plan serves only the plan models (no Gemini 4
-    # Argon); an expired 7-day grant is cleared by Hermes and stops counting.
-    # The plugin's silent legacy aliases are not read.
+    # Argon). The sign-in lasts 7 days with no silent renewal, and an expired
+    # grant still counts: the plugin deletes only its own account store, and
+    # only on `invalid_grant`, while the auth.json pool row stays. So
+    # `omh model-chains show` names the renewal and, when the plugin's store
+    # records it, the grant's end (`google_ai_ultra_grant_expiry`).
     "google-ai-ultra": "google-ai-ultra",
+    # The plugin's legacy aliases of the same provider (google/account.py),
+    # read so a `model.provider: solstice` config is the plan, not a gateway.
+    # Config only: an auth.json row under one of these ids is the plugin's
+    # unusable legacy pilot row and is not counted
+    # (GOOGLE_AI_ULTRA_LEGACY_IDS in `detect_linked_providers`).
+    "google-account": "google-ai-ultra",
+    "solstice": "google-ai-ultra",
+    "solstice-oauth": "google-ai-ultra",
     "xai": "xai",
     "xai-oauth": "xai",
     "qwen-oauth": "qwen-oauth",
@@ -130,6 +142,11 @@ HERMES_PROVIDER_KINDS: dict[str, str] = {
     "azure-foundry": "gateway",
     "custom": "gateway",
 }
+
+# The Google plugin's legacy ids for the plan. They name the plan when a
+# config selects one, but a login stored under one is a legacy pilot row the
+# plugin itself no longer uses, so the auth-store read skips them.
+GOOGLE_AI_ULTRA_LEGACY_IDS: frozenset[str] = frozenset({"google-account", "solstice", "solstice-oauth"})
 
 # Model-provider plugin name -> entitlement kind. The name is the manifest
 # `name` (else the directory name), which is the provider id the plugin
@@ -667,6 +684,81 @@ def route_only_provider_ids(hermes_home: str | Path | None = None) -> set[str]:
     return {ROUTE_ONLY_ENV_KEY_PROVIDERS[name] for name in names} | (set(ROUTE_ONLY_ENV_KEY_PROVIDERS.values()) & set(stored))
 
 
+# The Google AI Ultra plugin's account store, relative to the Hermes home
+# (google/account_store.py `default_store_path`). Each account record carries
+# `refresh_token_expires_at`, the end of its 7-day grant in epoch seconds,
+# beside secrets this reader never returns.
+GOOGLE_AI_ULTRA_ACCOUNT_STORE = Path("credentials") / "google_accounts.json"
+GOOGLE_AI_ULTRA_GRANT_SECONDS = 7 * 24 * 60 * 60
+
+
+def _grant_store_candidates(home: Path) -> list[Path]:
+    """Where the plugin keeps a home's account store, in its own order.
+
+    A read-only mirror of google/account_store.py: `store_path_for_home`
+    puts it under `<home>/credentials/`, or, when the home sits inside a git
+    repository or project workspace, under
+    `~/.config/hermes/credentials/<sha256(home)[:16]>/`; a named profile
+    (`<root>/profiles/<name>`) with no local accounts inherits the root's
+    store (`resolve_effective_store`). The plugin's workspace test also
+    depends on the process cwd, which this reader cannot know, so both of a
+    home's locations are tried, the in-home one first.
+    """
+    resolved = home.expanduser().resolve(strict=False)
+    homes = [resolved]
+    if resolved.parent.name == "profiles" and resolved.name and not resolved.name.startswith("."):
+        homes.append(resolved.parent.parent)
+    candidates: list[Path] = []
+    for item in homes:
+        candidates.append(item / GOOGLE_AI_ULTRA_ACCOUNT_STORE)
+        digest = hashlib.sha256(str(item).encode("utf-8")).hexdigest()[:16]
+        candidates.append(Path.home() / ".config" / "hermes" / "credentials" / digest / GOOGLE_AI_ULTRA_ACCOUNT_STORE.name)
+    return candidates
+
+
+def _grant_store_accounts(path: Path) -> dict[str, Any] | None:
+    if path.is_symlink():
+        return None
+    try:
+        data = json.loads(_read_text(path) or "null")
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("accounts"), dict) or not data["accounts"]:
+        return None
+    return data
+
+
+def google_ai_ultra_grant_expiry(hermes_home: str | Path | None = None) -> int | None:
+    """When the active Google AI Ultra sign-in's 7-day grant ends, else None.
+
+    Reads only `active_sub` and that account's `refresh_token_expires_at`
+    (epoch seconds) from the first plugin store holding accounts
+    (`_grant_store_candidates`); with no active account, the earliest grant
+    end of the stored accounts. Nothing else in the file is returned. A
+    missing, unreadable, or symlinked store yields None.
+    """
+    home = _hermes_home(hermes_home)
+    if home is None:
+        return None
+    data = next(
+        (found for found in (_grant_store_accounts(path) for path in _grant_store_candidates(home)) if found),
+        None,
+    )
+    if data is None:
+        return None
+    accounts = data["accounts"]
+
+    def grant_end(entry: object) -> int | None:
+        value = entry.get("refresh_token_expires_at") if isinstance(entry, dict) else None
+        return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+    active = data.get("active_sub")
+    if isinstance(active, str) and active in accounts:
+        return grant_end(accounts[active])
+    ends = [end for end in (grant_end(entry) for entry in accounts.values()) if end is not None]
+    return min(ends) if ends else None
+
+
 def _hermes_home(value: str | Path | None) -> Path | None:
     if value is not None:
         return Path(value).expanduser()
@@ -736,6 +828,8 @@ def detect_linked_providers(
             rows[provider_id] = {"id": provider_id, "kind": kind, "source": source, "evidence": evidence}
 
     for provider_id in auth_store_provider_ids(_read_text(home / "auth.json"), names):
+        if provider_id in GOOGLE_AI_ULTRA_LEGACY_IDS:
+            continue
         if provider_id in HERMES_PROVIDER_KINDS:
             add(provider_id, HERMES_PROVIDER_KINDS[provider_id], LINKED_SOURCE_LOGIN, "auth.json")
         elif provider_id in custom_ids:

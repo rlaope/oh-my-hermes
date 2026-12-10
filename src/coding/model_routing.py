@@ -854,8 +854,13 @@ def resolve_model_route(
     local_catalog: Mapping[str, object] | None = None,
     active_models: Iterable[str | Mapping[str, object]] | None = None,
     recommendation_overrides: Mapping[str, object] | None = None,
+    gemini_route: str = "",
 ) -> dict[str, object]:
     """Return the deterministic prepared model route for one executor profile.
+
+    ``gemini_route`` is the operator's Google route (`recorded_gemini_route`):
+    which of the Google AI Ultra plan and a Gemini API key a Hermes-native
+    binding names when both serve a model. Empty keeps the default, the plan.
 
     Four stages, each recorded in `attempted[]`: an explicitly requested model
     wins over every catalog (passthrough, never adjudicated on quality) and is
@@ -1049,6 +1054,7 @@ def resolve_model_route(
             active_models=active_models,
             recommendation_overrides=recommendation_overrides,
             role_reasons=role_reasons,
+            gemini_route=gemini_route,
         )
     options = EXECUTOR_MODEL_OPTIONS.get(profile, ())
     catalog_kind = MODEL_CATALOG_KIND
@@ -1436,6 +1442,7 @@ def _resolve_hermes_recommendation_route(
     active_models: Iterable[str | Mapping[str, object]],
     recommendation_overrides: Mapping[str, object] | None,
     role_reasons: list[str],
+    gemini_route: str = "",
 ) -> dict[str, object]:
     """Resolve Hermes against editorial policy and confirmed active models.
 
@@ -1460,6 +1467,7 @@ def _resolve_hermes_recommendation_route(
             owner="hermes",
             active_models=active,
             explicit_model=requested_model,
+            gemini_route=gemini_route,
             **selector,
         )
         if explicit["status"] != "resolved":
@@ -1529,6 +1537,7 @@ def _resolve_hermes_recommendation_route(
         owner="hermes",
         active_models=active,
         overrides=recommendation_overrides,
+        gemini_route=gemini_route,
         **selector,
     )
     # A derived `ultrabrain` (brain, research depth deep, scale large) with no
@@ -1542,6 +1551,7 @@ def _resolve_hermes_recommendation_route(
             active_models=active,
             overrides=recommendation_overrides,
             category="deep",
+            gemini_route=gemini_route,
         )
         if _has_generative_candidate(deeper, active):
             attempted.append(
@@ -1556,7 +1566,7 @@ def _resolve_hermes_recommendation_route(
             )
             recommendation, category = deeper, "deep"
     chain = (
-        _hermes_recommendation_chain(recommendation, active_models=active)
+        _hermes_recommendation_chain(recommendation, active_models=active, gemini_route=gemini_route)
         if recommendation["status"] == "resolved"
         else []
     )
@@ -1568,6 +1578,7 @@ def _resolve_hermes_recommendation_route(
             base_resolution=recommendation,
             active_models=active,
             recommendation_overrides=recommendation_overrides,
+            gemini_route=gemini_route,
         )
     # Last shaping step on this lane, mirroring the catalog lane: an operator
     # recommendation document is the hand-edited path that reaches here, and a
@@ -1783,6 +1794,7 @@ def _hermes_recommendation_chain(
     resolution: Mapping[str, object],
     *,
     active_models: Iterable[str | Mapping[str, object]],
+    gemini_route: str = "",
 ) -> list[dict[str, object]]:
     """Expand a Hermes binding projection into its eligible editorial order."""
     from .model_recommendations import resolve_model_recommendation
@@ -1801,6 +1813,7 @@ def _hermes_recommendation_chain(
                 owner="hermes",
                 active_models=active,
                 explicit_model=str(alias),
+                gemini_route=gemini_route,
             )
         )
         chain.extend(_recommendation_chain(candidate))
@@ -1815,6 +1828,7 @@ def _stable_domain_recommendation_chain(
     base_resolution: dict[str, object],
     active_models: Iterable[str | Mapping[str, object]],
     recommendation_overrides: Mapping[str, object] | None,
+    gemini_route: str = "",
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     from .model_recommendations import resolve_model_recommendation
 
@@ -1823,10 +1837,12 @@ def _stable_domain_recommendation_chain(
         active_models=active_models,
         domain=domain,
         overrides=recommendation_overrides,
+        gemini_route=gemini_route,
     )
     promoted = _hermes_recommendation_chain(
         domain_resolution,
         active_models=active_models,
+        gemini_route=gemini_route,
     )
     if not promoted:
         attempted.append(

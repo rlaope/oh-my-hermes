@@ -549,6 +549,135 @@ MULTI_VENDOR_PROVIDER_KINDS: frozenset[str] = frozenset(
 )
 SUBSCRIPTION_CLI_PROFILES: tuple[str, ...] = ("claude-code",)
 
+# Which Google route serves the Gemini models when a machine links both the
+# Google AI Ultra plan (`google-ai-ultra`) and a Gemini API key (`gemini` /
+# `google`). They are two billing paths for the same models (one pooled plan
+# allowance under the Unpaid Services terms, or per-token Paid Services), so
+# the operator picks: `gemini_route` in providers.json, written by
+# `omh model-chains provider gemini-route plan|api-key`. Unset, the plan
+# serves them (owner decision, 2026-12-10: the subscription goes first) and
+# every surface that settles the tie says so (`GEMINI_ROUTE_NOTICE`). One
+# model can still name its own route in routing/model-providers.json, which
+# wins over this setting.
+GEMINI_ROUTE_PLAN = "plan"
+GEMINI_ROUTE_API_KEY = "api_key"
+GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY)
+GEMINI_ROUTE_DEFAULT = GEMINI_ROUTE_PLAN
+GEMINI_PLAN_PROVIDER_ID = "google-ai-ultra"
+GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({GEMINI_PLAN_PROVIDER_ID})
+GEMINI_API_KEY_PROVIDER_KINDS: frozenset[str] = frozenset({"google", "gemini"})
+GEMINI_ROUTE_NOTICE = (
+    "Both Google routes are linked (the Google AI Ultra plan and a Gemini API key); "
+    "the plan serves the Gemini models. Pick one with "
+    "`omh model-chains provider gemini-route plan` or `... gemini-route api-key`, "
+    "or route one model in ~/.omh/routing/model-providers.json."
+)
+
+
+GEMINI_ROUTE_IGNORED_STATUS = "applied; gemini_route ignored"
+GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the API key (`gemini_route: api_key`), but no Gemini API key is linked; "
+    "the Google AI Ultra plan serves the Gemini models. Link a key or run "
+    "`omh model-chains provider gemini-route plan`."
+)
+GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the Google AI Ultra plan (`gemini_route: plan`), but the plan is not linked; "
+    "the Gemini API key serves the Gemini models. Sign in to the plan or run "
+    "`omh model-chains provider gemini-route api-key`."
+)
+GEMINI_ROUTE_KEY_EXCLUDED_NOTICE = (
+    "The chosen Gemini route is the API key (`gemini_route: api_key`), but the Gemini API key is excluded in "
+    "providers.json; the Google AI Ultra plan serves the Gemini models. Run "
+    "`omh model-chains provider gemini-route plan`, or stop excluding the key."
+)
+GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE = (
+    "The chosen Gemini route is the Google AI Ultra plan (`gemini_route: plan`), but the plan is excluded in "
+    "providers.json; the Gemini API key serves the Gemini models. Run "
+    "`omh model-chains provider gemini-route api-key`, or stop excluding the plan."
+)
+
+
+def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, route: str) -> str:
+    """Why the chosen Google route cannot serve, from real link state, else ``""``.
+
+    Empty when the chosen route is linked: then it simply does not serve the
+    model at hand (Gemini 4 Argon is not on the plan), which is no news. An
+    excluded route (`excluded_provider_kinds`, the detected rows the record
+    clears) has its own wording.
+    """
+    plan_ids, key_ids = gemini_routes_linked(entitlements)
+    excluded = set(((entitlements or {}).get("excluded_provider_kinds") or {}).values())
+    if route == GEMINI_ROUTE_API_KEY and not key_ids:
+        if excluded & GEMINI_API_KEY_PROVIDER_KINDS:
+            return GEMINI_ROUTE_KEY_EXCLUDED_NOTICE
+        return GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
+    if route == GEMINI_ROUTE_PLAN and not plan_ids:
+        if excluded & GEMINI_PLAN_PROVIDER_KINDS:
+            return GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE
+        return GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    return ""
+
+
+def normalize_gemini_route(value: object) -> str | None:
+    """`plan` / `api_key` from a recorded value (`api-key`, any case), else None."""
+    if not isinstance(value, str):
+        return None
+    route = value.strip().casefold().replace("-", "_")
+    return route if route in GEMINI_ROUTE_CHOICES else None
+
+
+def gemini_route_choice(entitlements: Mapping[str, Any] | None) -> tuple[str, bool]:
+    """``(route, chosen)``: the recorded Gemini route, else the default and False."""
+    value = (entitlements or {}).get("gemini_route")
+    if value in GEMINI_ROUTE_CHOICES:
+        return str(value), True
+    return GEMINI_ROUTE_DEFAULT, False
+
+
+def gemini_routes_linked(entitlements: Mapping[str, Any] | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(plan_ids, api_key_ids)``: the counted providers on each Google route."""
+    providers = (entitlements or {}).get("providers", {})
+    if not isinstance(providers, Mapping):
+        return (), ()
+    plan = tuple(str(pid) for pid, kind in providers.items() if kind in GEMINI_PLAN_PROVIDER_KINDS)
+    key = tuple(str(pid) for pid, kind in providers.items() if kind in GEMINI_API_KEY_PROVIDER_KINDS)
+    return plan, key
+
+
+def settle_gemini_route(
+    pinnable: tuple[str, ...], entitlements: Mapping[str, Any] | None
+) -> tuple[tuple[str, ...], str]:
+    """Narrow the pinnable providers to the chosen Google route.
+
+    Returns ``(pinnable, notice)``. Applies only when every pinnable
+    provider is on one of the two Google routes; anything else comes back
+    unchanged with no notice.
+
+    - Both routes present: the chosen one (default the plan) stays, with
+      `GEMINI_ROUTE_NOTICE` when the operator has not chosen.
+    - Only the route the operator did NOT choose is present: it still
+      serves (never an error), with a notice that the chosen one is not
+      linked.
+
+    Several plan ids (a canonical `google-ai-ultra` beside an id mapped to
+    the same kind) narrow to the canonical one.
+    """
+    providers = (entitlements or {}).get("providers", {})
+    if not isinstance(providers, Mapping) or not pinnable:
+        return pinnable, ""
+    plan = tuple(item for item in pinnable if providers.get(item) in GEMINI_PLAN_PROVIDER_KINDS)
+    key = tuple(item for item in pinnable if providers.get(item) in GEMINI_API_KEY_PROVIDER_KINDS)
+    if len(plan) + len(key) != len(pinnable):
+        return pinnable, ""
+    if len(plan) > 1 and GEMINI_PLAN_PROVIDER_ID in plan:
+        plan = (GEMINI_PLAN_PROVIDER_ID,)
+    route, chosen = gemini_route_choice(entitlements)
+    if plan and key:
+        return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
+    if chosen and ((route == GEMINI_ROUTE_API_KEY and plan) or (route == GEMINI_ROUTE_PLAN and key)):
+        return (plan or key), gemini_route_unavailable_notice(entitlements, route)
+    return (plan or key), ""
+
 # Mirrors each shipped candidate's `preferred_provider_families` (parity
 # gate: tests/test_provider_entitlements.py). An alias absent here is served
 # by every provider — the honest default for an id the catalog has never
@@ -670,9 +799,12 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # Google AI Ultra plan (`google-ai-ultra`, Hermes' official Google plugin
     # 1.0.2) serves exactly these four plus `gemini-flash-lite-latest`. Argon
     # above is not on the plan, so its row does not name the plan family.
-    "gemini-4-carbon": ("google", "gemini", "google-ai-ultra", "openrouter"),
-    "gemini-4-hydrogen": ("google", "gemini", "google-ai-ultra", "openrouter"),
-    "gemini-4-neon": ("google", "gemini", "google-ai-ultra", "openrouter"),
+    # The plan is listed first because it is the default Gemini route when a
+    # machine links both (`GEMINI_ROUTE_DEFAULT`); `gemini_route` in
+    # providers.json picks the API key instead.
+    "gemini-4-carbon": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    "gemini-4-hydrogen": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    "gemini-4-neon": ("google-ai-ultra", "google", "gemini", "openrouter"),
     # Retired on 2026-10-28 under the same rule (superseded by gemini-4-argon).
     "gemini-3.1-pro": ("google", "gemini", "openrouter"),
     # Catalog sync, 2026-10-28: the Gemini API pricing page lists each id and
@@ -682,7 +814,7 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # plan model (above) in shipped chains since 2026-12-10.
     "gemini-3.8-flash": ("google", "gemini", "openrouter"),
     "gemini-3.6-flash": ("google", "gemini", "openrouter"),
-    "gemini-3.5-flash-lite": ("google", "gemini", "google-ai-ultra", "openrouter"),
+    "gemini-3.5-flash-lite": ("google-ai-ultra", "google", "gemini", "openrouter"),
     # Recognition-only, retired 2026-11-10 behind claude-fable-5-2.
     "claude-fable-5-1": ("ccapi", "anthropic", "openrouter"),
     # Retired on 2026-10-13 under the same rule: Claude Haiku 4.5 behind
@@ -883,7 +1015,9 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
         return None, "invalid: document must be a JSON object"
     if raw.get("schema_version") != PROVIDER_ENTITLEMENTS_SCHEMA_VERSION:
         return None, f"invalid: schema_version must be {PROVIDER_ENTITLEMENTS_SCHEMA_VERSION}"
-    unknown = sorted(set(raw) - {"schema_version", "providers", "subscription_clis", "excluded_providers"})
+    unknown = sorted(
+        set(raw) - {"schema_version", "providers", "subscription_clis", "excluded_providers", "gemini_route"}
+    )
     if unknown:
         return None, f"invalid: unsupported fields {unknown}"
     providers = raw.get("providers", {})
@@ -926,11 +1060,24 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
             return None, f"invalid: provider {provider_id!r} is both recorded and excluded"
         if provider_id not in normalized_excluded:
             normalized_excluded.append(provider_id)
-    return {
+    document: dict[str, Any] = {
         "providers": normalized_providers,
         "subscription_clis": normalized_clis,
         "excluded_providers": normalized_excluded,
-    }, "applied"
+    }
+    # Optional, written only when the operator picked a Google route (see
+    # GEMINI_ROUTE_CHOICES), so every earlier document keeps its shape. Read
+    # leniently and on its own: a hand-written `api-key` is `api_key`, and a
+    # null or unknown value counts as unset with a warning in the status
+    # instead of invalidating the document, because an invalid document
+    # would drop the operator's exclusions too (an excluded plan would come
+    # back through detection and receive the work they kept off it).
+    if "gemini_route" in raw:
+        route = normalize_gemini_route(raw["gemini_route"])
+        if route is None:
+            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan or api_key, so it counts as unset"
+        document["gemini_route"] = route
+    return document, "applied"
 
 
 PROVIDER_ENTITLEMENT_SOURCE_RECORDED = "recorded"
@@ -981,11 +1128,13 @@ def effective_provider_entitlements(
     recorded, status = load_provider_entitlements(omh_home)
     excluded = set(recorded.get("excluded_providers", [])) if recorded is not None else set()
     recorded_providers: dict[str, str] = dict(recorded["providers"]) if recorded is not None else {}
+    detected = detect_linked_providers(hermes_home)
     rows: dict[str, dict[str, str]] = {
         row["id"]: {"id": row["id"], "kind": row["kind"], "source": row["source"], "evidence": row["evidence"]}
-        for row in detect_linked_providers(hermes_home)
+        for row in detected
         if row["id"] not in excluded and not env_row_is_covered(row, recorded_providers)
     }
+    excluded_kinds = {row["id"]: row["kind"] for row in detected if row["id"] in excluded}
     clis: list[str] = []
     if recorded is not None:
         for provider_id, kind in recorded["providers"].items():
@@ -1000,9 +1149,15 @@ def effective_provider_entitlements(
         return None, status, ()
     ordered = tuple(sorted(rows.values(), key=lambda row: (_PROVIDER_SOURCE_RANK.get(row["source"], 9), row["id"])))
     entitlements: dict[str, Any] = {"providers": {row["id"]: row["kind"] for row in ordered}, "subscription_clis": clis}
+    if recorded is not None and "gemini_route" in recorded:
+        entitlements["gemini_route"] = recorded["gemini_route"]
     route_only = sorted(route_only_provider_ids(hermes_home) - excluded)
     if route_only:
         entitlements["route_only_providers"] = route_only
+    # The linked rows the record clears, with their kinds, so a surface can
+    # tell an excluded Google route from one that is not linked at all.
+    if excluded_kinds:
+        entitlements["excluded_provider_kinds"] = excluded_kinds
     return entitlements, status, ordered
 
 

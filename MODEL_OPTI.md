@@ -1559,8 +1559,9 @@ effort, in both lanes, the shared final order included.
   `plugin-catalog/google.yaml`, version 1.0.2, source
   `NousResearch/hermes-official-plugins@006253fa6fd7`) registers two
   providers: `gemini` (a Gemini API key, `GOOGLE_API_KEY` / `GEMINI_API_KEY`)
-  and `google-ai-ultra`, "Sign in with Google (AI Ultra)" (`hermes auth add
-  google-ai-ultra`). The plan serves exactly `gemini-4-hydrogen` (its
+  and `google-ai-ultra`, "Sign in with Google (AI Ultra)" (`hermes model`
+  -> Google; legacy ids `google-account`, `solstice`, `solstice-oauth` map to
+  the same kind). The plan serves exactly `gemini-4-hydrogen` (its
   default), `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`,
   and the `gemini-flash-lite-latest` pointer; Gemini 4 Argon is a Gemini API
   key model and is not on the plan. 1,048,576-token context, 65,536 output.
@@ -1609,8 +1610,8 @@ effort, in both lanes, the shared final order included.
   head collision that `deep` wins, so (claude-opus-5-5, high) labels
   `artistry` from second place; (gemini-4-argon, high) labels `synthesize`
   and (kimi-k3.1-pro, medium) `writing`.
-  Provider families: `google`, `gemini`, `google-ai-ultra`, `openrouter`, API
-  key first. The plugin's API key provider lists Neon, Hydrogen, and Carbon
+  Provider families: `google-ai-ultra`, `google`, `gemini`, `openrouter`,
+  plan first, because the plan is the default Google route. The plugin's API key provider lists Neon, Hydrogen, and Carbon
   among its own models, so a Gemini API key serves them too (Paid Services
   terms); Argon's row has no `google-ai-ultra`, so a plan sign-in never
   counts Argon as served. `provider_detection` maps the `google-ai-ultra`
@@ -1619,8 +1620,19 @@ effort, in both lanes, the shared final order included.
   model goes to Hermes as `delegation.model: <id>`; when the session's own
   provider cannot serve it and exactly one linked provider can,
   `omh_delegate_route` pins `delegation.provider: google-ai-ultra` (or
-  `gemini`), and with both linked it asks for an explicit provider or a
-  `model-providers.json` route.
+  `gemini`). With both linked, the owner's rule (2026-12-10) is no
+  hard-coded priority: `gemini_route` in providers.json (`omh model-chains
+  provider gemini-route plan|api-key`) picks the route; unset, the plan
+  serves and the route result and `omh model-chains show` carry
+  `GEMINI_ROUTE_NOTICE`. Set and fallback share the rule, and a
+  `model-providers.json` route for one model still wins; the coding lanes,
+  setup and advisory read the same setting (`recorded_gemini_route`). A
+  malformed value counts as unset with a status warning, never voiding the
+  document. Legacy ids map to the plan from config only; an auth.json row
+  under one is not counted. The 7-day grant end is read from the plugin's
+  `credentials/google_accounts.json` (`refresh_token_expires_at` only;
+  in-home, the `~/.config/hermes/credentials/<hash>/` fallback, or a named
+  profile's root) for the `show` renewal line.
 - **Calibration:** the `gemini` family block applies unchanged; Google's
   plan guide documents no verbosity, eagerness, or tool-use trait to counter.
 - **Named follow-up:** the plan models at their slotted efforts against the

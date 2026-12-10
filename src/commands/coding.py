@@ -1602,6 +1602,7 @@ def cmd_coding_model_route(args: argparse.Namespace) -> int:
         local_catalog=local_catalog,
         active_models=active_models,
         recommendation_overrides=recommendation_overrides,
+        gemini_route=_recorded_gemini_route(args) if active_models is not None else "",
     )
     if _wants_json(args):
         _print_json(route)
@@ -1825,6 +1826,12 @@ def _operator_identity_config(paths) -> dict[str, object] | None:
     for note in rejected:
         print(f"omh: identities: ignored {note}", file=sys.stderr)
     return config
+
+
+def _recorded_gemini_route(args) -> str:
+    from ..coding.model_recommendations import recorded_gemini_route
+
+    return recorded_gemini_route(_paths(args).omh_home)
 
 
 def _declared_identity_config(paths, identity: str | None) -> dict[str, object] | None:

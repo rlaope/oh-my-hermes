@@ -40,6 +40,7 @@ from ..hermes_delegation import (
     load_provider_entitlements,
     effective_provider_entitlements,
     provider_serves_alias,
+    settle_gemini_route,
     provider_block_name,
     providers_known_to_serve_alias,
     providers_serving_alias,
@@ -504,12 +505,14 @@ def _inherited_provider_view(
     on_endpoint: bool,
     entitlements: Any,
     provider_rows: Any = (),
-) -> tuple[bool | None, tuple[str, ...], tuple[str, ...]]:
+) -> tuple[bool | None, tuple[str, ...], tuple[str, ...], str]:
     """What a route with no provider would inherit, judged three ways.
 
-    Returns ``(serves, candidates, pinnable)``: whether the inherited provider
-    can serve the model (None = unknown), the providers to name in a refusal,
-    and the configured providers the catalog knows serve it.
+    Returns ``(serves, candidates, pinnable, notice)``: whether the inherited
+    provider can serve the model (None = unknown), the providers to name in a
+    refusal, the configured providers the catalog knows serve it, and the
+    Gemini-route notice when a tie between the Google AI Ultra plan and a
+    Gemini API key was settled by the default (empty otherwise).
 
     A relay the catalog cannot place still says what it serves when its
     `providers.<name>` block lists models: Hermes reads the same list to find
@@ -539,6 +542,12 @@ def _inherited_provider_view(
        Anthropic login, a key, a recorded `ccapi`) into a refusal.
     3. otherwise nothing is pinnable and the caller refuses, as before.
 
+    Before those, a tie made only of the two Google routes (the Google AI
+    Ultra plan and a Gemini API key, two billing paths for the same models)
+    goes to the route the operator picked (`gemini_route` in providers.json),
+    else to the plan, with a notice saying so (`settle_gemini_route`): the
+    owner's rule, so the plan models never refuse on a machine holding both.
+
     OMH never picks between two billing paths for one model on its own, so
     neither step guesses: each turns a refusal into the one pin the
     operator's own setup already implies, and a single pinnable provider is
@@ -558,9 +567,10 @@ def _inherited_provider_view(
     pinnable = tuple(
         item for item in providers_known_to_serve_alias(alias, entitlements) if item.casefold() in configured
     )
+    pinnable, notice = settle_gemini_route(pinnable, entitlements)
     if len(pinnable) > 1:
         pinnable = _settle_pin_tie(pinnable, provider_rows)
-    return serves, candidates, pinnable
+    return serves, candidates, pinnable, notice
 
 
 def _settle_pin_tie(pinnable: tuple[str, ...], provider_rows: Any) -> tuple[str, ...]:
@@ -1341,6 +1351,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             next_model, routes=provider_routes
         )
         fallback_pinned: dict[str, str] | None = None
+        gemini_route_notice = ""
         if not next_provider and not read_child_endpoint(hermes_home):
             # The same inheritance the set path guards: a fallback entry with
             # no provider runs on the session's, and a session the entry
@@ -1348,7 +1359,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             # server when there is exactly one; otherwise write it as before.
             inherited = read_session_provider(hermes_home)
             fallback_entitlements, _fs, fallback_rows = effective_provider_entitlements(omh_home, hermes_home)
-            fallback_serves, _fc, fallback_pinnable = _inherited_provider_view(
+            fallback_serves, _fc, fallback_pinnable, fallback_notice = _inherited_provider_view(
                 hermes_home, omh_home, next_model, wire_model,
                 serving=inherited, on_endpoint=False, entitlements=fallback_entitlements,
                 provider_rows=fallback_rows,
@@ -1356,6 +1367,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             if fallback_serves is False and len(fallback_pinnable) == 1:
                 next_provider = fallback_pinnable[0]
                 fallback_pinned = {"inherited_provider": inherited, "pinned_provider": next_provider}
+                gemini_route_notice = fallback_notice
         if "/" in wire_model and not next_provider:
             payload = {
                 "status": "error",
@@ -1385,6 +1397,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             result["applied"]["alias"] = next_model
             if fallback_pinned is not None:
                 result["provider_pinned"] = fallback_pinned
+            if gemini_route_notice:
+                result["gemini_route_notice"] = gemini_route_notice
             result["category"] = category
             if identity_selected:
                 result["identity"] = recorded_identity
@@ -1511,7 +1525,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         on_endpoint = bool(endpoint.get("host"))
         serving = endpoint["provider"] if on_endpoint else read_session_provider(hermes_home)
         entitlements, _status, provider_rows = effective_provider_entitlements(omh_home, hermes_home)
-        serves, candidates, pinnable = _inherited_provider_view(
+        serves, candidates, pinnable, pin_notice = _inherited_provider_view(
             hermes_home,
             omh_home,
             alias,
@@ -1611,6 +1625,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             result["identity_digest"] = identity_digest
         if pinned_for_inherited is not None:
             result["provider_pinned"] = pinned_for_inherited
+            if pin_notice:
+                result["gemini_route_notice"] = pin_notice
         result["route_provenance"] = append_delegation_route_provenance(
             {
                 "origin": "head" if (category or identity_routed) and not model else "explicit",
