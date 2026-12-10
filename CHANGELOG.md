@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
+  The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
+  Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
+  note itself shows and focuses the main window (on Windows with a brief always-on-top raise for the foreground lock)
+  and tells the page the note's number; the page opens only what it registered under that number, and nothing in a
+  notification is opened or run. A click no system reports (a toast from the Action Center) still opens the note on
+  the next focus, as before.
 - **The OMH TUI tells the Herdr app (herdr-core) when a turn works, waits on you and finishes.** herdr-core counts
   a pane as an agent only from OSC 7501 Program Status reports, and the existing herdr integration reaches only the
   older `herdr pane report-agent` CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core panes do not set, so an OMH
