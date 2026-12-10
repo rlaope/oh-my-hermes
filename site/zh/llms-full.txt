@@ -99,33 +99,33 @@ owner_default
 内置顺序
 推理强度
 
-ultrabrain 最深度的推理 Claude Fable 5.2 GPT-6.2 Astra Claude Opus 5.5 xhigh
+ultrabrain 最深度的推理 Claude Fable 5.2 GPT-6.2 Astra Gemini 4 Carbon Claude Opus 5.5 xhigh xhigh high xhigh
 
-deep 强力默认档 Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
+deep 强力默认档 Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
 
-architect 架构与系统设计 Claude Opus 5.5 GPT-6.2 Astra Claude Fable 5.2 Kimi K3.1 Pro xhigh
+architect 架构与系统设计 Claude Opus 5.5 GPT-6.2 Astra Gemini 4 Carbon Claude Fable 5.2 Kimi K3.1 Pro xhigh xhigh high xhigh xhigh
 
-unspecified-high 默认工作模型 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro medium
+unspecified-high 默认工作模型 GPT-6.2 Sol Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro medium high medium medium
 
-unspecified-low 更省钱的回退 GLM 5.3 DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
+unspecified-low 更省钱的回退 GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
 
-quick 短任务 GLM 5.3 Flash GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 短任务 GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
 
 writing 文案与文档 Claude Opus 5.5 Claude Sonnet 5.5 Kimi K3.1 Pro Gemini 4 Argon medium
 
-visual-engineering 前端与视觉 Claude Fable 5.2 Claude Opus 5.5 Gemini 4 Argon Kimi K3.1 Pro high
+visual-engineering 前端与视觉 Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro high
 
-artistry 非常规工作 Gemini 4 Argon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
+artistry 非常规工作 Gemini 4 Neon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
 
-capable 通用高能力工作 Claude Opus 5.5 GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
+capable 通用高能力工作 Claude Opus 5.5 Gemini 4 Hydrogen GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
 
-simple-work 简单的日常任务 GPT-6 Luna Claude Haiku 5.5 DeepSeek V4.1 Flash low
+simple-work 简单的日常任务 GPT-6 Luna Gemini 3.5 Flash-Lite Claude Haiku 5.5 DeepSeek V4.1 Flash low
 
-deep-work 最高深度的长任务 Claude Opus 5.5 GPT-6.2 Sol max
+deep-work 最高深度的长任务 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol max high max
 
 google-search 以 Google 搜索为依据的调研 Gemini 4 Argon GPT-6.2 Sol Claude Opus 5.5 medium
 
-x-search X 上的实时搜索 Grok 4.7 Kimi K3.1 Pro Gemini 4 Argon high
+x-search X 上的实时搜索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
 review 由另一个模型尝试找出变更中的问题 GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
@@ -133,7 +133,7 @@ swarm 多个工作者并行处理互不重叠的部分 DeepSeek V4.1 Flash GLM 5
 
 forensics 追查实时症状或已捕获追踪记录的根因 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
-synthesize 将多个结果合并为一个答案 Claude Opus 5.5 GPT-6.2 Sol Gemini 4 Argon xhigh xhigh high
+synthesize 将多个结果合并为一个答案 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
 
 每条模型链都可自行重新排序。编辑 ~/.omh/routing/model-chains.json，再运行 omh model-chains show，输出当前生效的配置。
 
@@ -436,35 +436,41 @@ quick短任务
 
 - 1GLM 5.3 Flashlow
 
-- 2GPT-6 Lunalow
+- 2Gemini 3.5 Flash-Litelow
 
-- 3Claude Haiku 5.5low
+- 3GPT-6 Lunalow
 
-- 4Kimi K3.1 Prolow
+- 4Claude Haiku 5.5low
+
+- 5Kimi K3.1 Prolow
 
 deep主力默认
 
-- 1Claude Opus 5.5high
+- 1Gemini 4 Neonhigh
 
-- 2GPT-6.2 Solhigh
+- 2Gemini 4 Carbonhigh
 
-- 3Kimi K3.1 Prohigh
+- 3Claude Opus 5.5high
+
+- 4GPT-6.2 Solhigh
+
+- 5Kimi K3.1 Prohigh
 
 visual-engineering界面与前端
 
 - 1Claude Fable 5.2high
 
-- 2Claude Opus 5.5high
+- 2Gemini 4 Hydrogenhigh
 
-- 3Gemini 4 Argonhigh
+- 3Claude Opus 5.5high
 
 - 4Kimi K3.1 Prohigh
 
 deep
 
-Claude Opus 5.5high提供方拒绝
+Gemini 4 Neonhigh提供方拒绝
 
-GPT-6.2 Solhigh顺位下一个运行
+Gemini 4 Carbonhigh顺位下一个运行
 
 如果提供方拒绝某个模型，列表里的下一个接手。OMH 不会悄悄换成更弱的模型。
 
