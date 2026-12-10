@@ -1239,6 +1239,35 @@ def progress_understood(environ: Mapping[str, str]) -> bool:
     if program in PROGRESS_TERMINALS:
         return True
     return not program and any(environ.get(mark) for mark in PROGRESS_ENV_MARKS)
+
+
+# The turn's state as an OSC 7501 Program Status report (`state=<word>:app=omh[:kind=<kind>]`, pairs joined by `:`):
+# herdr-core, the terminal core behind the Herdr app, counts a pane as an agent only from these reports, and Herdr
+# rings and posts its notice when one says `done` while the person looks elsewhere. `herdr.py`'s `herdr pane
+# report-agent` reaches only the older herdr CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core does not set. Written
+# where herdr-core runs the pane (`HC_TERMINAL_ID`), anywhere with OMH_TUI_PROGRAM_STATUS=1, never with =0; on change
+# only, and `state=clear` on the way out (and on a stop) so the pane back at its shell is no agent.
+PROGRAM_STATUS_ENV = "OMH_TUI_PROGRAM_STATUS"
+PROGRAM_STATUS_MARK = "HC_TERMINAL_ID"
+PROGRAM_STATUS_CLEAR = "\x1b]7501;state=clear" + STRING_TERMINATOR
+# What a request waits on, by its method: an approval is permission, a password or a secret is auth, else a question.
+PROGRAM_STATUS_KINDS = {"approval": "permission", "sudo": "auth", "secret": "auth"}
+
+
+def program_status_understood(environ: Mapping[str, str]) -> bool:
+    """Whether to write OSC 7501: OMH_TUI_PROGRAM_STATUS says so (1 on, 0 off), else a herdr-core pane's variable."""
+    chosen = environ.get(PROGRAM_STATUS_ENV, "")
+    if chosen in ("0", "1"):
+        return chosen == "1"
+    return bool(environ.get(PROGRAM_STATUS_MARK))
+
+
+def program_status_sequence(word: str, kind: str = "") -> str:
+    """One OSC 7501 report from app `omh`: `working`, `blocked` (with what it waits on) or `done`; never a msg."""
+    tail = f":kind={kind}" if word == "blocked" and kind else ""
+    return f"\x1b]7501;state={word}:app=omh{tail}" + STRING_TERMINATOR
+
+
 TITLE_DEFAULT = "Hermes"
 TITLE_CHARS = 80
 # How many earlier sessions of this launch `omh`'s session file names (`opened`), newest kept.
@@ -3023,6 +3052,8 @@ class App(ModesMixin, AgentViewMixin):
         self.info_held: tuple[tuple[object, ...], Theme, HudSnapshot | None, tuple[Line, ...], frozenset[Line]] | None = None
         self.title_pushed = False
         self.progress_shown = False  # OSC 9;4 working was the last progress written (`_write_progress`)
+        # The last OSC 7501 report written (`_write_program_status`): its state word and kind; None: nothing reported
+        self.program_status_shown: tuple[str, str] | None = None
         self.herdr = HerdrReporter(self.environ)  # the title's state, told to herdr inside a herdr pane
         self.background_mode = BACKGROUND_AUTO
         self.dirty = True
@@ -4046,6 +4077,7 @@ class App(ModesMixin, AgentViewMixin):
             finally:
                 self.region.clear(self.size[1])  # the rows on the screen on the terminal's own background
                 self._write_progress(False)  # a turn cut short by the exit (or a last frame that failed) is not left working
+                self._clear_program_status()  # nor left listed as an agent
             if self.title_pushed:
                 self.terminal.write(TITLE_POP)  # the title the shell had
                 self.title_pushed = False
@@ -5474,6 +5506,7 @@ class App(ModesMixin, AgentViewMixin):
         state = STATE_WAITING if self.slot is not None else STATE_RUNNING if self._busy() else STATE_IDLE
         self.herdr.report(HERDR_STATES[state])
         self._write_progress(state == STATE_RUNNING)
+        self._write_program_status(state)
         words = f"{self.session_title or TITLE_DEFAULT} · {state}"
         if words == self.title_words:
             return  # every frame asks; most change nothing here
@@ -5495,6 +5528,33 @@ class App(ModesMixin, AgentViewMixin):
             return
         self.progress_shown = working
         self.terminal.write(PROGRESS_WORKING if working else PROGRESS_DONE)
+
+    def _write_program_status(self, state: str) -> None:
+        """The title's state as OSC 7501 (`program_status_understood`), on change only: `working` while a turn runs,
+        `blocked` with what an open request waits on, `done` once either ends. Idle before any report says nothing:
+        a launch that has not worked has no turn to call finished."""
+        if not program_status_understood(self.environ):
+            return
+        if state == STATE_RUNNING:
+            shown = ("working", "")
+        elif state == STATE_WAITING:
+            method = self.slot.method if self.slot is not None else ""
+            shown = ("blocked", PROGRAM_STATUS_KINDS.get(method, "question"))
+        elif self.program_status_shown is not None:
+            shown = ("done", "")
+        else:
+            return
+        if shown == self.program_status_shown:
+            return
+        self.program_status_shown = shown
+        self.terminal.write(program_status_sequence(*shown))
+
+    def _clear_program_status(self) -> None:
+        """`state=clear` once anything was reported: a pane back at its shell is no agent (the way out, a stop)."""
+        if self.program_status_shown is None:
+            return
+        self.program_status_shown = None
+        self.terminal.write(PROGRAM_STATUS_CLEAR)
 
     def _watch_turn(self, event_type: str) -> None:
         """Say once when a submitted turn has brought no event it shows, only types the contract does not declare.
@@ -7037,6 +7097,7 @@ class App(ModesMixin, AgentViewMixin):
         self._restore_ground()  # the shell's own background while stopped; the first frame after sets it again
         self._restore_cursor_shape()  # likewise the shell's own cursor
         self._write_progress(False)  # the shell's tab is not left working while the TUI is stopped
+        self._clear_program_status()  # nor listed as an agent; the next turn reports again
         if self.title_pushed:
             self.terminal.write(TITLE_POP)
             self.title_pushed, self.shown_title, self.title_words = False, None, ""
