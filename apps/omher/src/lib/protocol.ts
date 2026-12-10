@@ -322,6 +322,26 @@ export interface Routine {
 
 export type ApprovalChoice = "once" | "session" | "always" | "deny";
 
+export type WatchFamily = "channel_watch" | "pr_watch" | "api_watch" | "google_watch" | "vault_watch";
+
+export type WatchState = "ok" | "paused" | "not_readable";
+
+/** Watch facts attached to an `Automation` by `read_automations` (channel_watch, pr_watch, api_watch, google_watch, vault_watch). */
+export interface WatchInfo {
+  name: string;
+  kind?: "watch" | "brief";
+  family?: WatchFamily;
+  source?: "monitor_script" | "script" | null;
+  platform: "slack" | "discord" | null;
+  channels: string[];
+  what: string;
+  interval: string;
+  last_check: number | string | null;
+  last_alert: number | null;
+  state: WatchState;
+  reason: { code: string; channel: string | null } | null;
+}
+
 /** One cron job of a bot for the Automations page (`automations.list`), read from its `cron/jobs.json`. */
 export interface Automation extends Routine {
   bot: string;
@@ -330,6 +350,8 @@ export interface Automation extends Routine {
   prompt: string;
   /** A script job's file name (Hermes runs the script itself, with no prompt and no model); null otherwise. */
   script: string | null;
+  /** A monitor-gated job's pre-check script file name; null otherwise. */
+  monitor_script?: string | null;
   /** Hermes' deliver target: `bot-chat[:<profile>]`, `origin`, `local`, or a `platform:place` target. */
   deliver: string;
   /** Where `origin` lands, when the job was made from a messenger: the platform and place name. */
@@ -337,7 +359,132 @@ export interface Automation extends Routine {
   created_at: number | string | null;
   last_error: string | null;
   repeat: { times: number | null; completed: number };
+  /** Present when the job's `monitor_script` or `script` is one of the 5 watch families. */
+  watch?: WatchInfo | null;
 }
+
+export type CronProofState = "ok" | "no_ledger" | "needs_hermes" | "unreadable" | "refused";
+export type CronProofHealthState =
+  | "healthy_quiet"
+  | "retrying_transient"
+  | "needs_action"
+  | "paused"
+  | "never_ran"
+  | "unreadable";
+
+export interface CronProofExec {
+  id: string;
+  status: string;
+  source?: string;
+  claimed_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  delivery_outcome?: string;
+  scheduled_instant?: string;
+  progress_at?: string;
+  handoff_pending?: boolean;
+  error?: string;
+}
+
+export interface CronProofIncident {
+  id: string;
+  state: string;
+  failure_type: string;
+  error_sig?: string;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  acked_at?: string;
+  alerted_at?: string;
+  closed_at?: string;
+  error?: string;
+}
+
+export interface CronProofRetryPending {
+  attempt: number;
+  at: string;
+  cause: string;
+}
+
+export interface CronProofMonitorSignal {
+  kind: "error" | "stop_watch" | "refused" | "unreadable";
+  reason: string;
+  silent_green: boolean;
+}
+
+export interface CronProofJob {
+  id: string;
+  name: string;
+  enabled: boolean;
+  schedule: string;
+  deliver: string;
+  monitor_script: string;
+  health_state: CronProofHealthState;
+  execution_state: string;
+  delivery_state: string;
+  last_status: string;
+  last_run_at: string;
+  next_run_at: string;
+  failure_streak: number;
+  last_error: string;
+  last_delivery_error: string;
+  paused_at: string;
+  paused_reason: string;
+  retry_pending: CronProofRetryPending | null;
+  monitor_signal: CronProofMonitorSignal | null;
+  executions: CronProofExec[];
+  incidents: CronProofIncident[];
+}
+
+export interface CronProofDeliveriesQueue {
+  pending: number;
+  delivering: number;
+  failed: number;
+  unknown: number;
+}
+
+export interface CronProofProfile {
+  profile: string;
+  state: CronProofState;
+  error: string;
+  deliveries_present: boolean;
+  deliveries_queue: CronProofDeliveriesQueue;
+  jobs: CronProofJob[];
+}
+
+export interface CronProofBoundary {
+  read_only: boolean;
+  local_ledger_only: boolean;
+  missing_row_meaning: string;
+  execution_separate_from_delivery: boolean;
+}
+
+export interface CronProofCounts {
+  profiles: number;
+  jobs: number;
+  healthy_quiet: number;
+  retrying_transient: number;
+  needs_action: number;
+  paused: number;
+  never_ran: number;
+  unreadable: number;
+  open_incidents: number;
+  pending_deliveries: number;
+}
+
+export interface CronProof {
+  schema_version: "omh_cron_proof/v1";
+  state: CronProofState;
+  generated_at: string;
+  truncated: boolean;
+  proof_boundary: CronProofBoundary;
+  counts: CronProofCounts;
+  profiles: CronProofProfile[];
+}
+
+/** `automations.proof`: `missing` when no `omh` is on this computer, `unavailable` when it gave no proof answer. */
+export type CronProofRead =
+  | { omh: "ok"; proof: CronProof }
+  | { omh: "missing" | "unavailable"; proof: null };
 
 /** A curated plugin catalog entry (the bot profile's `cache/plugin-catalog.json`, read-only). */
 export interface CatalogEntry {
@@ -1038,6 +1185,9 @@ export interface OpMap {
   "tasks.linear": { params: { bot: string }; result: { configured: boolean; server: string } };
   /** Every bot's cron jobs, each tagged with its bot (read from files; no gateway). */
   "automations.list": { params: Record<string, never>; result: { automations: Automation[] } };
+  /** Read-only multi-profile Hermes cron proof: OMH's `omh hermes cron-proof` through rule 43's runner (BOUNDARY
+   *  rule 95). Takes nothing from the page. */
+  "automations.proof": { params: Record<string, never>; result: CronProofRead };
   /** These four go through the bot's own `cron.manage` (add, pause, resume, remove) and nothing else. `deliver` is
    *  the bot's own chat (`bot-chat:<bot>`) or left out (where the job was made). */
   "automations.add": {

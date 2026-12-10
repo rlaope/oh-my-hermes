@@ -636,7 +636,12 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # The review split then moves model-setup's chain list (review-deep, review-wide) and dag-ulw's review
         # guidance (two review nodes side by side); only those two move, and the pin before it was
         # 12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), 'cce44c59df59431addb3e36d2b291b25f449b30506b586fabf341494586c08ac')
+        # Merged with the Google AI Ultra branch after its merge with main: automation-blueprint then names the
+        # opt-in quiet_swe_watch preset, the watch-graduation card and read-only `omh hermes cron-proof`; only
+        # automation-blueprint moves. This branch's pin was
+        # cce44c59df59431addb3e36d2b291b25f449b30506b586fabf341494586c08ac, and the base branch's was
+        # 2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), 'f164679c632377bdb7e8e09283445b32e6e20da357eed1bbd784aabd9c6e9598')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

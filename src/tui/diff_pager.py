@@ -828,6 +828,8 @@ class DiffPager(Pager):
         return True
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if self.search_active:
+            return super().handle_key(event, rows)
         if isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt:
             if event.char == "s":
                 if not self._invalidated_reason:

@@ -30,6 +30,7 @@ import type {
   ChatOpenResult,
   ClarifyAnswers,
   ClarifyQuestion,
+  CronProofRead,
   HelloResult,
   FolderOpenResult,
   FolderResumeResult,
@@ -703,6 +704,12 @@ export interface Ui {
   automation: string | null;
   /** Automations: the bot the list is filtered to when the page opens (a bot page's "Open in Automations"). */
   automationsBot: string | null;
+  /** Automations: whether the Activity & proof drawer was requested open (e.g. from Inspect run / Inspect watch). */
+  automationsProofOpen: boolean;
+  /** Automations: whether the proof link is an approximate timestamp match (from WatchLine) vs exact job_id. */
+  automationsProofApprox: boolean;
+  /** Automations: approximate watch run unix timestamp (seconds) when opened from WatchLine. */
+  automationsProofTs: number | null;
   pluginsBot: string | null;
   /** Apps: the bot whose apps the page shows. */
   appsBot: string | null;
@@ -745,6 +752,8 @@ export interface AppState {
   routines: Record<string, Routine[]>;
   /** Every bot's automations (`automations.list`, read from each profile's cron/jobs.json); null until read. */
   automations: Automation[] | null;
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95); null until requested. */
+  automationsProof: CronProofRead | null;
   /** Hosted Multi-Bot Rooms from Hermes `groups.list` (non-disbanded). */
   rooms: OpMap["rooms.list"]["result"]["rooms"];
   /** Served sibling profiles the gateway can seat in a Multi-Bot Room (`groups.capabilities`). */
@@ -1005,6 +1014,7 @@ export function initialState(): AppState {
     elsewhere: {},
     routines: {},
     automations: null,
+    automationsProof: null,
     rooms: [],
     roomsSeatable: null,
     roomsCanEditMembers: false,
@@ -1038,6 +1048,9 @@ export function initialState(): AppState {
       roomsCreating: false,
       automation: null,
       automationsBot: null,
+      automationsProofOpen: false,
+      automationsProofApprox: false,
+      automationsProofTs: null,
       pluginsBot: null,
       appsBot: null,
       lang: readLang(),
@@ -1398,7 +1411,17 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     // (still waiting, or run and now in the transcript under its own id), so the old copy goes, even when its turn
     // already started and it reads "Read"
     // `s-<admission>`: the person's message of the turn that had just started, before Hermes saved it; the same holds
-    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) return false;
+    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) {
+      // what only this app has (the pictures sent with it, the text as typed) moves to the row this read shows for
+      // it: the next `s-` row once its turn starts, or the saved one. Dropped here, the picture left the bubble the
+      // moment Hermes took the message from its queue
+      if (i.files || i.sent || i.skills) {
+        const sent = i.sent ?? i.text;
+        const twin = server.find((s) => s.kind === "user" && !s.files && (s.text === sent || s.text === i.text) && s.ts >= i.ts - 120);
+        if (twin) Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
+      }
+      return false;
+    }
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
@@ -1510,11 +1533,19 @@ export type Action =
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "routines"; bot: string; routines: Routine[] }
   | { type: "automations"; automations: Automation[] }
+  | { type: "automations.proof"; proof: CronProofRead }
   | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[]; canEditMembers?: boolean }
   | { type: "cloud.loading"; loading: boolean }
   | { type: "cloud.loaded"; cloud: CloudMachinesResult }
   | { type: "platforms"; platforms: PlatformsRead }
-  | { type: "ui.automations"; job?: string | null; bot?: string | null }
+  | {
+      type: "ui.automations";
+      job?: string | null;
+      bot?: string | null;
+      openProof?: boolean;
+      proofApprox?: boolean;
+      approxTs?: number | null;
+    }
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
@@ -2360,6 +2391,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, routines: { ...state.routines, [a.bot]: a.routines } };
     case "automations":
       return { ...state, automations: a.automations };
+    case "automations.proof":
+      return { ...state, automationsProof: a.proof };
     case "rooms.loaded": {
       const active = a.rooms.filter((r) => !r.disbanded);
       const keepRoom =
@@ -2388,7 +2421,16 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.automations":
       return {
         ...state,
-        ui: { ...state.ui, view: "automations", back: backOf(state.ui), automationsBot: a.bot ?? null, ...(a.job !== undefined ? { automation: a.job } : {}) },
+        ui: {
+          ...state.ui,
+          view: "automations",
+          back: backOf(state.ui),
+          automationsBot: a.bot ?? null,
+          automationsProofOpen: a.openProof ?? false,
+          automationsProofApprox: a.proofApprox ?? false,
+          automationsProofTs: a.approxTs ?? null,
+          ...(a.job !== undefined ? { automation: a.job } : {}),
+        },
       };
     case "ui.plugins":
       return { ...state, ui: { ...state.ui, view: "plugins", back: backOf(state.ui), ...(a.bot ? { pluginsBot: a.bot } : {}) } };
@@ -2728,7 +2770,12 @@ export interface SavedHeldItem {
   reply_to?: string;
   reply?: { source: string; label: string };
   skills?: string[];
+  /** The files it was held with: their names only (the bytes cannot cross a reload), so the restored bubble says
+   *  they were not kept instead of the row vanishing. */
+  files?: { name: string; size: number; kind: SentFile["kind"] }[];
 }
+
+const SAVED_FILE_KINDS = new Set<string>(["image", "video", "file"]);
 
 export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
   if (typeof sessionStorage === "undefined") return {};
@@ -2750,8 +2797,19 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
         if (typeof e.text !== "string" || typeof e.wire !== "string" || typeof e.tsMs !== "number" || !Number.isFinite(e.tsMs)) continue;
         const text = e.text.slice(0, HELD_QUEUE_MAX_TEXT);
         const wire = e.wire.slice(0, HELD_QUEUE_MAX_TEXT);
-        if (!text.trim() || !wire.trim()) continue;
-        const item: SavedHeldItem = { text, wire, tsMs: e.tsMs };
+        const files = Array.isArray(e.files)
+          ? e.files
+              .filter(
+                (f): f is { name: string; size: number; kind: SentFile["kind"] } =>
+                  !!f && typeof f === "object" && typeof f.name === "string" && f.name.length <= 256 &&
+                  typeof f.size === "number" && Number.isFinite(f.size) && SAVED_FILE_KINDS.has(f.kind),
+              )
+              .slice(0, 20)
+              .map(({ name, size, kind }) => ({ name, size, kind }))
+          : [];
+        // a picture sent on its own has no text: its file names are what it holds
+        if (!files.length && (!text.trim() || !wire.trim())) continue;
+        const item: SavedHeldItem = { text, wire, tsMs: e.tsMs, ...(files.length ? { files } : {}) };
         if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
         if (typeof e.reply_to === "string" && e.reply_to && e.reply_to.length <= 256) item.reply_to = e.reply_to;
         if (e.reply && typeof e.reply === "object" && !Array.isArray(e.reply)) {
@@ -2804,6 +2862,9 @@ export function stripSavedHeldFromDrafts(
     if (!cur || !items.length) continue;
     let cursor = 0;
     for (const item of items) {
+      // one held with files comes back as a row that was not sent (its files cannot cross a reload): its words stay
+      // in the box, to go again with the files attached once more
+      if (item.files?.length) continue;
       const needle = item.text.trim();
       if (!needle) continue;
       let idx = cur.indexOf(needle, cursor);
@@ -2993,10 +3054,16 @@ export interface Actions {
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
   loadAutomations(): Promise<void>;
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95). Fail-open (`unavailable`) when the read fails; in remote-only mode the server's bridge answers. */
+  loadAutomationsProof(): Promise<CronProofRead | null>;
   /** Re-read every bot's messaging platforms (OMH's read-only reader; `fresh`: the bot page's Read again). */
   loadPlatforms(fresh?: boolean): Promise<void>;
   /** Open the Automations page, on one job (`<bot>:<id>`) when given, its list filtered to `bot` when given. */
-  openAutomations(job?: string | null, bot?: string | null): void;
+  openAutomations(
+    job?: string | null,
+    bot?: string | null,
+    opts?: { openProof?: boolean; proofApprox?: boolean; approxTs?: number | null },
+  ): void;
   /** Open the Plugins page, scoped to `bot` when given (else the last one, else the selected bot). */
   openPlugins(bot?: string | null): void;
   /** Open the Apps page, scoped to `bot` when given (else the last one, else the selected bot). */
@@ -3417,9 +3484,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const { bot, session } = chatTarget(key, botNames(state));
     return !(state.threads[bot] ?? []).some((r) => r.thread === session);
   };
-  /** Synchronously mirror confirmed waiting text-only queue items into sessionStorage so a page reload (Ctrl+R / F5)
-   *  keeps them queued in the timeline instead of dropping them. In-flight autoSteer and file-bearing items are left
-   *  out (in-flight steers may already be in Hermes; file closures cannot cross reload and fall back to heldDrafts). */
+  /** Synchronously mirror confirmed waiting queue items into sessionStorage so a page reload (Ctrl+R / F5) keeps them
+   *  queued in the timeline instead of dropping them. In-flight autoSteer items are left out (they may already be in
+   *  Hermes). A file-bearing item keeps only its files' names: their bytes cannot cross a reload, so it comes back as
+   *  a row that says so (its words go back to the box through heldDrafts), never silently without its files. */
   const persistHeldQueues = () => {
     if (!heldQueueStore) return;
     const out: Record<string, SavedHeldItem[]> = {};
@@ -3431,7 +3499,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const rows: SavedHeldItem[] = [];
       for (const id of c.queue) {
         const p = held.get(id);
-        if (!p || p.files?.length) continue;
+        if (!p) continue;
         const rowIdx = c.items.findIndex((i) => i.kind === "user" && i.id === id);
         const row = rowIdx >= 0 ? (c.items[rowIdx] as MessageItem) : undefined;
         if (!row || !row.held || row.autoSteer || row.steerUnknown || row.steerPending) continue;
@@ -3451,6 +3519,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(row.reply ? { reply: row.reply } : {}),
           ...(row.skills?.length ? { skills: row.skills } : {}),
+          ...(p.files?.length ? { files: p.files.map(({ name, size, kind }) => ({ name, size, kind })) } : {}),
         });
       }
       if (rows.length) out[key] = out[key] ? [...out[key], ...rows] : rows;
@@ -3477,7 +3546,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const item of saved) {
         const anchor = item.afterId ? existing.findIndex((i) => i.id === item.afterId) : -1;
         const scope = anchor >= 0 ? existing.slice(anchor + 1) : existing;
-        const dup = scope.some(
+        const dup = !!item.text.trim() && scope.some(
           (i) =>
             i.kind === "user" &&
             !i.held &&
@@ -3486,6 +3555,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         );
         if (dup) continue;
         const id = `local-${++localSeq}`;
+        if (item.files?.length) {
+          // its files did not survive the reload: it is not sent without them (the bot would get the words about a
+          // picture it never sees). The row shows the files it had and says they were not kept; its words are back
+          // in the box (heldDrafts), to send again with the files attached once more
+          dispatch({
+            type: "local.user",
+            bot: key,
+            id,
+            text: item.text.trim(),
+            now: Math.max(item.tsMs, now()),
+            files: item.files.map((f) => ({ ...f, url: null })),
+            ...(item.reply ? { reply: item.reply } : {}),
+            silent: true,
+          });
+          dispatch({ type: "send.failed", bot: key, id, error: tr("sq.filesLost") });
+          continue;
+        }
         held.set(id, { bot: key, text: item.text, wire: item.wire, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
         dispatch({
           type: "local.user",
@@ -3863,6 +3949,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "automations", automations: (await bridge.request("automations.list", {})).automations });
     } catch {
       /* an older bridge without the op, or a failed read: the page shows what it last had */
+    }
+  };
+  // In remote-only mode this goes to the server's bridge like `automations.list` (rule 95, REMOTE_OPS "no fields"):
+  // the listed bots are the server's, and so is the ledger that proves them.
+  const loadAutomationsProof = async (): Promise<CronProofRead | null> => {
+    try {
+      const res = await bridge.request("automations.proof", {});
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
+    } catch {
+      const res: CronProofRead = { omh: "unavailable", proof: null };
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
     }
   };
   const modelsSeq: Record<string, number> = {};
@@ -4544,10 +4643,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
     loadElsewhere,    loadRoutines,
     loadAutomations,
+    loadAutomationsProof,
     loadPlatforms,
     loadModels,
-    openAutomations: (job, bot) => {
-      dispatch({ type: "ui.automations", job, bot });
+    openAutomations: (job, bot, opts) => {
+      dispatch({
+        type: "ui.automations",
+        job,
+        bot,
+        openProof: opts?.openProof,
+        proofApprox: opts?.proofApprox,
+        approxTs: opts?.approxTs,
+      });
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),

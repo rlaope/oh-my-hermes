@@ -71,6 +71,38 @@ All notable changes will be documented here.
     `gemini_route` field ("invalid: unsupported fields" or an unknown kind) and ignores the whole document. Before
     rolling back, run `omh model-chains provider gemini-route clear` and
     `omh model-chains provider clear google-ai-ultra` (or delete the file and rerun `omh setup`).
+- **omher: one `~` in a bot's answer is plain text again; only `~~two~~` strike through (#3514).** Two ranges in one
+  paragraph ("약 85~95 % ... 5~15 %") struck everything between them and hid both tildes, because remark-gfm reads a
+  single tilde as strikethrough by default. The answer view now reads tildes as GitHub does (`singleTilde: false`);
+  `~~text~~` and fenced `~~~` blocks are unchanged.
+
+- **omher: a picture sent while the bot works no longer vanishes from its waiting bubble.** A reload (Ctrl+R) while
+  such a message waited brought it back as words only, or not at all, because only text-only waiting messages were
+  saved across the reload. Now the waiting row keeps its file names: it comes back with its file row and says the
+  files were not kept (`Not sent · files were not kept across the reload, attach them again`, in en/ko/ja/zh), its
+  words go back to the box, and it is never sent without its picture. A picture also stays in its bubble when Hermes
+  takes the message from its queue: the queued row's files move to the started and saved row on the next read.
+- **`omh watches` shows every profile's Hermes cron jobs in four states.** A read-only proof (`omh hermes cron-proof`,
+  `--text` for people) joins each profile's `cron/jobs.json`, execution and incident ledger, delivery queue and the
+  monitor's last output, so a watch whose monitor printed `error reason=...` while Hermes still says `ok` lands under
+  "Needs your action" instead of "Healthy & quiet"; a job with no recorded run says so rather than guessing.
+  `omh ops recurring-intent --policy-preset quiet_swe_watch` fills all five failure-policy decisions at once, and
+  `omh ops blueprint --watch-graduation` prepares a quiet, report-on-change watch; bare calls keep their old
+  defaults, and recurring intents saved before presets existed still validate (#3508 by @DanRioDev).
+- **omher: clicking a notification brings omher to the front and opens the bot, thread or session it was about.**
+  The notification plugin reports a click only while a handler listens, and omher registered none, so a click on a
+  Windows toast just dismissed it and omher stayed behind. The shell now listens (`note_click.rs`): a click on the
+  note itself shows and focuses the main window (on Windows with a brief always-on-top raise for the foreground lock)
+  and tells the page the note's number; the page opens only what it registered under that number, and nothing in a
+  notification is opened or run. A click no system reports (a toast from the Action Center) still opens the note on
+  the next focus, as before.
+- **The OMH TUI tells the Herdr app (herdr-core) when a turn works, waits on you and finishes.** herdr-core counts
+  a pane as an agent only from OSC 7501 Program Status reports, and the existing herdr integration reaches only the
+  older `herdr pane report-agent` CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core panes do not set, so an OMH
+  pane in the Herdr app never showed as an agent and never rang when a turn ended. Where `HC_TERMINAL_ID` is set (or
+  anywhere with `OMH_TUI_PROGRAM_STATUS=1`; `=0` turns it off), the TUI writes `working`, `blocked` with what the open
+  request waits on (`permission`, `auth` or `question`) and `done`, on change only and never with a message, and
+  `state=clear` on the way out and at a Ctrl+Z suspend. docs/OMH-TUI-BOUNDARY.md describes it under herdr-core.
 
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
@@ -82,11 +114,35 @@ All notable changes will be documented here.
   offline. Built-in agents keep their own marks unchanged; only registry-only agents draw the registry icon, with
   the generic mark as fallback. BOUNDARY rule 94.
 
+- **OMH TUI: Bots & Watches in one read-only board, an alert-only watch chip, and Vim pager keys.** `/bots` now
+  shows on the launch card at every size; `/watches` (also `Space w` in Vim NORMAL, or the `2`/`Tab` tab on the
+  board) groups this machine's Hermes cron watches into Needs your action / Retrying / Healthy & quiet / Paused,
+  with an Activity & proof view per watch and a 10-source template picker that stages a prompt into the composer
+  (it asks before replacing a draft and never schedules anything). The info line shows `! N watches · Ctrl+S` only
+  while a watch needs action, read off the screen's thread and only when a cron ledger changed, including a
+  delivery that fails later. Pagers add Ctrl+D/U/F/B, `gg`, and `/` search with `n`/`N`; pasting into the board's
+  filter and template fields works. (#3509 by @DanRioDev)
+
 - **omher's Diff tab can commit, push and open a pull request from a worktree, each on its own press.**
   A ship row under the diff shows the branch and ahead/behind, a message prefilled from the thread title, and a file
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
+- **omher Automations: a 4-state health badge on every job, a 10-source watch picker, and an Activity & proof
+  drawer.** Each row says Healthy & quiet, Retrying transiently, Needs your action or Paused; PR, Linear, Jira,
+  Sentry, Notion, Gmail, Calendar and Obsidian watches (`script` or `monitor_script`) are listed as watches and show
+  their monitor's `error reason=` line; + New watch offers ten sources and still only sends one sentence to the
+  bot's chat. A collapsed drawer reads OMH's read-only `omh hermes cron-proof` (BOUNDARY rule 95) for execution,
+  delivery, retry and incident state, says when a link is approximate, and says the proof is unavailable rather than
+  "nothing ran" when a bot's ledger was not read. (#3510 by @DanRioDev)
+- **TUI: act on Kanban tickets from the rows under the composer, without leaving chat.** When the activity strip
+  shows `↓ Kanban`, Down or Ctrl+N on an empty composer focuses the `[bot]` rows in place; `a` opens actions under
+  the row (comment, reply & unblock, send back a parked review, assign, set the next-run model), Enter reads the
+  ticket, and Esc backs out one step keeping the chat draft. `/kanban` and `/kanban needs` list the board or the
+  tickets waiting on a person in the same space, also during a turn. Writes go only through Hermes'
+  `hermes kanban --board <slug> …` CLI (argv, no shell, user text after `--` or as `--reason=`), pinned to the board
+  OMH read; worker environments are refused. Ctrl+O, Ctrl+L and Ctrl+Z keep their meaning over the rows, and Esc
+  still stops a running turn while a ticket write is in flight. (#3511 by @DanRioDev)
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures

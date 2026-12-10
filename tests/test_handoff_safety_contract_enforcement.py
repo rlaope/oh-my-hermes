@@ -356,6 +356,10 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "a shared 3-second deadline, and output byte/line caps on a single reader thread; never reached "
         "from a prepared-handoff path."
     ),
+    "src/tui/kanban_actions.py": (
+        "The operator TUI invokes the local Hermes Kanban CLI on a pinned board/ticket; "
+        "fixed action verbs, explicit input, no shell, bounded timeout, worker contexts refused."
+    ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "
         "verbs and flags; only the binary path and pane id come from herdr's pane env. Only inside a "

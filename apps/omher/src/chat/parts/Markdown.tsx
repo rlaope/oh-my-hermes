@@ -11,7 +11,10 @@ import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
 import { HighlightedCode, hlLang } from "./highlight";
 
-const plain = [remarkGfm, remarkTermLinks, remarkObsidianLinks];
+// One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
+// between two ranges in one paragraph ("85~95 % ... 5~15 %", common in Korean and Japanese) and hid both tildes.
+const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
+const plain = [gfm, remarkTermLinks, remarkObsidianLinks];
 
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
 
@@ -35,7 +38,7 @@ function fenced(children: ReactNode): { text: string; className?: string; lang?:
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
 export const Markdown = memo(function Markdown({ text, allowImages = true }: { text: string; allowImages?: boolean }) {
   const resolve = useMentions()?.resolve;
-  const plugins = useMemo(() => (resolve ? [remarkGfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
+  const plugins = useMemo(() => (resolve ? [gfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
   return (
     <ReactMarkdown
       remarkPlugins={plugins as typeof plain}

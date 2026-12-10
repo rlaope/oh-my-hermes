@@ -72,4 +72,22 @@ describe("a picture the person sent stays through every re-read", () => {
     // and the same object: the tile is not handed a new picture
     expect((files(s) as { files?: SentFile[] }).files?.[0]).toBe(pic);
   });
+
+  it("a message Hermes queued keeps its picture as its row moves from the queue (q-) to the started (s-) and saved row", () => {
+    const pic: SentFile = { name: "wiper.png", size: 10, kind: "image", url: "blob:w" };
+    type Q = Row & { queued?: boolean };
+    const read = (st: AppState, rows: Q[], at: number) =>
+      reduce(st, { type: "chat.opened", bot: "kami", res: { ...opened(true), messages: [...opened(true).messages, ...rows] } as never, now: at, since: at - 100 });
+    const mine = (st: AppState) => st.chats.kami.items.filter((i) => i.kind === "user" && i.text === "wiper photo");
+    let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });
+    s = reduce(s, { type: "local.user", bot: "kami", id: "local-1", text: "wiper photo", now: T0, files: [pic] });
+    s = read(s, [{ id: "q-A", role: "user", text: "wiper photo", ts: T0 / 1000 + 1, queued: true }], T0 + 2000);
+    expect(mine(s)).toEqual([expect.objectContaining({ id: "q-A", files: [pic] })]);
+    // its turn started, Hermes has not saved it yet
+    s = read(s, [{ id: "s-A", role: "user", text: "wiper photo", ts: T0 / 1000 + 1 }], T0 + 4000);
+    expect(mine(s)).toEqual([expect.objectContaining({ id: "s-A", files: [pic] })]);
+    // saved in the transcript
+    s = read(s, [{ id: "h9", role: "user", text: "wiper photo", ts: T0 / 1000 + 5 }], T0 + 8000);
+    expect(mine(s)).toEqual([expect.objectContaining({ id: "h9", files: [pic] })]);
+  });
 });
