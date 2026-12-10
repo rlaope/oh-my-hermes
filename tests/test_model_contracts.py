@@ -2477,10 +2477,16 @@ class FableTwoContractTests(unittest.TestCase):
         from omh.coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS
 
         ultrabrain = SHIPPED_MODEL_RECOMMENDATIONS["categories"]["ultrabrain"]
-        # GPT-6.2 Astra holds the GPT slot since 2026-11-18.
+        # GPT-6.2 Astra holds the GPT slot since 2026-11-18; Gemini 4 Carbon
+        # sits before the Claude tail since 2026-12-10.
         self.assertEqual(
             [(entry["model_alias"], entry["reasoning_effort"]) for entry in ultrabrain],
-            [("claude-fable-5-2", "xhigh"), ("gpt-6.2-astra", "xhigh"), ("claude-opus-5-5", "xhigh")],
+            [
+                ("claude-fable-5-2", "xhigh"),
+                ("gpt-6.2-astra", "xhigh"),
+                ("gemini-4-carbon", "high"),
+                ("claude-opus-5-5", "xhigh"),
+            ],
         )
         self.assertEqual(CLAUDE_FRONTIER_CHAIN_MODELS, ("claude-opus-5-5", "claude-fable-5-2", "opus"))
         for category, chain in SHIPPED_MODEL_RECOMMENDATIONS["categories"].items():

@@ -239,7 +239,8 @@ class RouteToolPerBackendTest(unittest.TestCase):
         self.config.write_text("delegation:\n  backend: default\n  max_concurrent_children: 3\n", encoding="utf-8")
         result = self._call(action="set", category="deep")
         self.assertEqual(result["status"], "routed", result)
-        self.assertIn("model: 'claude-opus-5-5'", self.config.read_text(encoding="utf-8"))
+        # deep's head is Gemini 4 Neon since 2026-12-10.
+        self.assertIn("model: 'gemini-4-neon'", self.config.read_text(encoding="utf-8"))
 
 
 DAG_CONFIG = """\

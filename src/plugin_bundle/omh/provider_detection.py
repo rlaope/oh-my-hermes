@@ -106,6 +106,14 @@ HERMES_PROVIDER_KINDS: dict[str, str] = {
     "kimi-coding-cn": "kimi-coding",
     "deepseek": "deepseek",
     "gemini": "gemini",
+    # The Google AI Ultra plan sign-in from Hermes' official Google plugin
+    # ("Sign in with Google (AI Ultra)", `hermes auth add google-ai-ultra`):
+    # its PKCE login lands in `credential_pool["google-ai-ultra"]` with a
+    # `manual:` source, which `_pool_entry_is_explicit` counts. Its own kind,
+    # not `gemini`, because the plan serves only the plan models (no Gemini 4
+    # Argon); an expired 7-day grant is cleared by Hermes and stops counting.
+    # The plugin's silent legacy aliases are not read.
+    "google-ai-ultra": "google-ai-ultra",
     "xai": "xai",
     "xai-oauth": "xai",
     "qwen-oauth": "qwen-oauth",

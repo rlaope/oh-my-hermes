@@ -4307,6 +4307,7 @@ _PROVIDER_DISPLAY_LABELS: dict[str, str] = {
     "deepseek": "DeepSeek",
     "gemini": "Google Gemini API",
     "google": "Google AI Studio",
+    "google-ai-ultra": "Google AI Ultra plan",
     "kimi-coding": "Moonshot (Kimi)",
     "kimi-coding-cn": "Moonshot (Kimi, China)",
     "openai": "OpenAI (GPT)",

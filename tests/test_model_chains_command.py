@@ -94,7 +94,7 @@ class ModelChainsSetTests(unittest.TestCase):
                 _base(root) + ["model-chains", "set", "deep", "--clear"], output_json=False
             )
             self.assertEqual((status, stderr), (0, ""))
-            self.assertIn("deep: claude-opus-5-5:high, gpt-6.2-sol:high, kimi-k3.1-pro:high (default)", stdout)
+            self.assertIn("deep: gemini-4-neon:high, gemini-4-carbon:high, claude-opus-5-5:high, gpt-6.2-sol:high, kimi-k3.1-pro:high (default)", stdout)
             document = json.loads(_chains_path(root).read_text(encoding="utf-8"))
             self.assertNotIn("deep", document["categories"])
 

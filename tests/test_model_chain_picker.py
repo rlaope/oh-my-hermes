@@ -577,10 +577,13 @@ class PickerNavigationTests(unittest.TestCase):
         self.assertIn(f"− {effort_bar('medium')} +   medium?", row)
         self.assertTrue(row.rstrip().endswith("◆ customized"))
         self.assertIn("   chain             glm-5.3:medium, gpt-6.2-astra:xhigh", lines)
-        self.assertIn(
-            f"   shipped default   {', '.join(m + ':' + e for m, e in HERMES_MIXTURE_CATEGORY_CHAINS['ultrabrain'])}",
-            lines,
-        )
+        # The default line is clipped to the frame; what it shows is the
+        # shipped chain's own text up to the clip.
+        shipped = ", ".join(m + ":" + e for m, e in HERMES_MIXTURE_CATEGORY_CHAINS["ultrabrain"])
+        default_line = next(line for line in lines if line.startswith("   shipped default   "))
+        shown = default_line[len("   shipped default   "):]
+        self.assertTrue(shipped.startswith(shown.removesuffix("…")), (shown, shipped))
+        self.assertTrue(shown.startswith("claude-fable-5-2:xhigh, gpt-6.2-astra:xhigh, gemini-4-carbon:high"))
         self.assertTrue(lines[0].startswith(" ⚚ OMH · Model chains"))
         self.assertEqual(lines[1], "   providers  none linked to Hermes yet · every model counts as served")
         self.assertIn("CATEGORY", lines[3])
@@ -1071,7 +1074,7 @@ class EnterStaysOpenTests(unittest.TestCase):
     def _carry_xhigh_onto_argon(self, payload) -> list[str]:
         # On deep press + (high to xhigh), then step the head to a model whose
         # ladder stops at high. Each piece is legal; together a save refuses.
-        return _down_to(payload, "deep") + [KEY_PLUS] + _rights_to(payload, "claude-opus-5-5", "gemini-4-argon")
+        return _down_to(payload, "deep") + [KEY_PLUS] + _rights_to(payload, "gemini-4-neon", "gemini-4-argon")
 
     def test_the_refused_row_is_named_and_a_fix_then_saves_every_edit(self) -> None:
         payload = _payload(self.root)
@@ -1088,7 +1091,12 @@ class EnterStaysOpenTests(unittest.TestCase):
         # Only the head's effort moves; the rest of the shipped chain stays.
         self.assertEqual(
             result["ultrabrain"],
-            (("claude-fable-5-2", "max"), ("gpt-6.2-astra", "xhigh"), ("claude-opus-5-5", "xhigh")),
+            (
+                ("claude-fable-5-2", "max"),
+                ("gpt-6.2-astra", "xhigh"),
+                ("gemini-4-carbon", "high"),
+                ("claude-opus-5-5", "xhigh"),
+            ),
         )
         self.assertEqual(result.effort_edits, frozenset({"deep", "ultrabrain"}))
 
@@ -1098,12 +1106,20 @@ class EnterStaysOpenTests(unittest.TestCase):
         result, _ = _drive(payload, keys)
         self.assertEqual(
             result,
-            {"ultrabrain": (("claude-fable-5-2", "max"), ("gpt-6.2-astra", "xhigh"), ("claude-opus-5-5", "xhigh"))},
+            {
+                "ultrabrain": (
+                    ("claude-fable-5-2", "max"),
+                    ("gpt-6.2-astra", "xhigh"),
+                    ("gemini-4-carbon", "high"),
+                    ("claude-opus-5-5", "xhigh"),
+                )
+            },
         )
 
     def test_switching_the_head_onto_a_list_holding_the_value_also_saves(self) -> None:
         payload = _payload(self.root)
-        keys = self._carry_xhigh_onto_argon(payload) + [KEY_ENTER, KEY_LEFT, KEY_LEFT, KEY_ENTER]
+        back_to_sonnet = [KEY_LEFT] * len(_rights_to(payload, "claude-sonnet-5-5", "gemini-4-argon"))
+        keys = self._carry_xhigh_onto_argon(payload) + [KEY_ENTER, *back_to_sonnet, KEY_ENTER]
         result, _ = _drive(payload, keys)
         self.assertEqual(result["deep"][0], ("claude-sonnet-5-5", "xhigh"))
 
@@ -1173,8 +1189,9 @@ class EnterStaysOpenTests(unittest.TestCase):
         _write_overrides(self.root, {"swarm": (("gpt-6-luna", "low"),)})
         payload = _payload(self.root)
         moves = _down_to(payload, "swarm")
-        to_argon = _rights_to(payload, "gpt-6-luna", "gemini-4-argon")
-        for keys in ([KEY_MINUS, KEY_PLUS], [KEY_PLUS, *to_argon, KEY_ENTER, KEY_MINUS]):
+        # DeepSeek V4.1 Flash has no `medium`, so Enter there is refused.
+        to_flash = _rights_to(payload, "gpt-6-luna", "deepseek-flash")
+        for keys in ([KEY_MINUS, KEY_PLUS], [KEY_PLUS, *to_flash, KEY_ENTER, KEY_MINUS]):
             with self.subTest(keys=keys):
                 _, frames = _drive(payload, moves + keys)
                 self.assertLess(frames[-1].count("\n"), frames[-2].count("\n"))

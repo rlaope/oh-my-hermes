@@ -33,6 +33,9 @@ _KIMI = _active("kimi-k3.1-pro", "apitopia", "kimi")
 _OPUS = _active("claude-opus-5-5", "ccapi", "claude")
 _GROK = _active("grok-build-0.1", "xai", "grok")
 _GEMINI = _active("gemini-4-argon", "google", "gemini")
+# Artistry's Gemini entry is Gemini 4 Neon since 2026-12-10 (owner decision),
+# on a Gemini API key here.
+_GEMINI_NEON = _active("gemini-4-neon", "gemini", "gemini")
 # Shipped chain members (the superseded GLM 5.2 Ultrafast and Fable 5
 # entries left the chains on 2026-09-11): the quick head, the entry right
 # behind Opus 5.5 in writing (Opus 5.5 heads it since 2026-10-13), and the
@@ -47,7 +50,7 @@ _SONNET = _active("claude-sonnet-5-5", "ccapi", "claude")
 _CATEGORY_ACTIVE = {
     "quick": _GLM_FLASH,
     "writing": _SONNET,
-    "artistry": _GEMINI,
+    "artistry": _GEMINI_NEON,
     "visual-engineering": _FABLE,
 }
 

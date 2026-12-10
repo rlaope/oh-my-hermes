@@ -97,7 +97,11 @@ QUALIFICATION_HOLDS: Final[dict[str, dict[str, object]]] = {
 # change, editorial and unmeasured. GPT-6.2 Astra took every GPT-6 Astra slot
 # and GPT-6.2 Sol every GPT-6.1 Sol slot, each at the same effort, on
 # 2026-11-18 (owner decision), editorial and unmeasured; the `unspecified-high`
-# GPT head's measurement is still of gpt-5.6-sol.
+# GPT head's measurement is still of gpt-5.6-sol. The four Google AI Ultra
+# plan models joined on 2026-12-10 (Gemini 4 Carbon, Hydrogen, Neon, and 3.5
+# Flash-Lite) at the owner's positions, each followed by a non-Google entry;
+# Argon left artistry, visual-engineering, and x-search for them. Editorial
+# and unmeasured.
 RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "claude-fable-5-2": (
         "categories:architect", "categories:artistry", "categories:capable",
@@ -112,11 +116,20 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "claude-sonnet-5-5": ("categories:unspecified-low", "categories:writing"),
     "deepseek-flash": ("categories:simple-work", "categories:swarm", "categories:unspecified-low"),
+    "gemini-3.5-flash-lite": ("categories:quick", "categories:simple-work", "categories:unspecified-low"),
     "gemini-4-argon": (
-        "categories:artistry", "categories:google-search", "categories:synthesize",
-        "categories:visual-engineering", "categories:writing", "categories:x-search",
+        "categories:google-search", "categories:synthesize", "categories:writing",
         "domain_affinities:x_platform_data",
     ),
+    "gemini-4-carbon": (
+        "categories:architect", "categories:deep", "categories:deep-work", "categories:synthesize",
+        "categories:ultrabrain",
+    ),
+    "gemini-4-hydrogen": (
+        "categories:capable", "categories:unspecified-high", "categories:visual-engineering",
+        "categories:x-search",
+    ),
+    "gemini-4-neon": ("categories:artistry", "categories:deep"),
     "glm-5.3": ("categories:unspecified-low",),
     "glm-5.3-flash": ("categories:quick", "categories:swarm"),
     "gpt-6-luna": ("categories:quick", "categories:simple-work", "categories:swarm"),

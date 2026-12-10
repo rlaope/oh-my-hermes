@@ -219,11 +219,63 @@ _GROK_47 = _candidate(
     ("xai", "openrouter"),
     reasoning="Editorial live-X-search recommendation; not a benchmark claim.",
 )
+# The Google AI Ultra plan models (onboarded 2026-12-10). Hermes Agent
+# v1.0.0's official Google plugin adds the `google-ai-ultra` provider ("Sign
+# in with Google (AI Ultra)"), which serves only these ids, all against one
+# pooled monthly allowance: a monthly-allowance HTTP 429 pauses every Gemini
+# model on that Google Account, with no retry and no provider switch. The
+# placement is the owner's (2026-12-10), and one rule follows from the pool
+# and is pinned by tests: every plan model is followed, somewhere behind it,
+# by a non-Google entry, so the pool cannot exhaust a chain. `google-search`
+# and `swarm` name no plan model: the plan has no Google Search grounding,
+# and a swarm's parallel workers would hit the per-minute limit and the
+# pooled 429 together.
+# Families list the Gemini API key route first (Paid Services terms, its own
+# rate limits), then the plan, then OpenRouter; `google-ai-ultra` is its own
+# family because the plan does not serve Gemini 4 Argon, so a plan sign-in
+# must not count Argon as served. The plan runs under the Gemini API Unpaid
+# Services terms (training use, human review, no zero data retention); the
+# contracts carry that reading for the data-handling gate. Editorial and
+# unmeasured.
+_GOOGLE_PLAN_FAMILIES: tuple[str, ...] = ("google", "gemini", "google-ai-ultra", "openrouter")
+# Gemini 4 Carbon: the plan's strongest reasoning model, at `high`, its top
+# rung (no `xhigh`).
+_GEMINI_CARBON = _candidate(
+    "gemini-4-carbon",
+    "gemini",
+    _GOOGLE_PLAN_FAMILIES,
+    reasoning="Editorial deep-reasoning recommendation on the Google AI Ultra plan; not a benchmark claim.",
+)
+# Gemini 4 Hydrogen: the plan's default, fast everyday coding and agentic work.
+_GEMINI_HYDROGEN = _candidate(
+    "gemini-4-hydrogen",
+    "gemini",
+    _GOOGLE_PLAN_FAMILIES,
+    reasoning="Editorial general-work recommendation on the Google AI Ultra plan; not a benchmark claim.",
+)
+# Gemini 4 Neon: Hydrogen's ladder at twice its API list price; the owner's
+# pick at the head of `deep` (ahead of Carbon) and as artistry's Gemini entry.
+_GEMINI_NEON = _candidate(
+    "gemini-4-neon",
+    "gemini",
+    _GOOGLE_PLAN_FAMILIES,
+    reasoning="Editorial alternate to Gemini 4 Hydrogen on the Google AI Ultra plan; not a benchmark claim.",
+)
+# Gemini 3.5 Flash-Lite: the plan's lightweight model, which spends the least
+# of the shared allowance. `low` is a documented rung (the plan's default).
+_GEMINI_FLASH_LITE = _candidate(
+    "gemini-3.5-flash-lite",
+    "gemini",
+    _GOOGLE_PLAN_FAMILIES,
+    reasoning="Editorial low-cost recommendation on the Google AI Ultra plan; not a benchmark claim.",
+)
 # Gemini 4 Argon took every Gemini 3.1 Pro slot at the effort each carried
 # (owner decision, 2026-10-28), and 3.1 Pro left the shipped chains under the
 # superseded-generation rule. Google made Argon generally available on
 # 2026-10-13 as the stable id `gemini-4-argon` (ai.google.dev model page and
-# changelog, read 2026-10-28). Its ladder is `low`/`medium`/`high`, so the
+# changelog, read 2026-10-28). It is a Gemini API key model: the Google AI
+# Ultra plan does not serve it, so it keeps every slot for API-key users and
+# its families do not name `google-ai-ultra`. Its ladder is `low`/`medium`/`high`, so the
 # `medium` slots now run the rung they name: on Hermes, 3.1 Pro at `medium`
 # was sent as `low`, because Hermes allows only `low`/`high` for a Gemini 3
 # Pro id (reasoning_effort.py, observed in v0.22.5), while Argon's `medium`
@@ -299,16 +351,25 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # Projection: (claude-fable-5-2, xhigh) labels "ultrabrain", and Astra
         # at xhigh labels "forensics" (GPT-6.2 Astra since 2026-11-18, GPT-6
         # Astra before; the retired id now labels nothing).
+        # Gemini 4 Carbon sits just before the last non-Google entry
+        # (owner decision, 2026-12-10) at `high`, its top rung.
         "ultrabrain": [
             _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_ASTRA, "xhigh"),
+            _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_OPUS_55, "xhigh"),
         ],
         # The strong tier across three provider ecosystems. DeepSeek V4.1
         # Flash left it: a Flash budget model does not fit the strong tier,
         # and Opus 5.5 and Kimi K3.1 Pro now carry the cross-ecosystem fallback.
-        # (claude-opus-5-5, high), second in visual-engineering, labels "deep".
+        # Gemini 4 Neon then Gemini 4 Carbon lead it at `high` (owner
+        # decision, 2026-12-10), ahead of the unchanged Opus, Sol, Kimi run.
+        # (gemini-4-neon, high) labels "deep" as its head; (claude-opus-5-5,
+        # high), no longer a head anywhere, labels "deep" too, from third
+        # place here (third in visual-engineering, deep earlier in order).
         "deep": [
+            _with_effort(_GEMINI_NEON, "high"),
+            _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_OPUS_55, "high"),
             _with_effort(_SOL, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
@@ -316,10 +377,13 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # Architecture and system-design lanes (owner request, 2026-08-19):
         # deepest declared effort across three provider ecosystems so a
         # rejected ecosystem cannot exhaust the chain. Efforts stay xhigh
-        # end-to-end — the category IS "design at full depth".
+        # end-to-end — the category IS "design at full depth" — except Gemini
+        # 4 Carbon, third at `high` (owner decision, 2026-12-10), its top rung:
+        # Carbon has no `xhigh`.
         "architect": [
             _with_effort(_OPUS_55, "xhigh"),
             _with_effort(_ASTRA, "xhigh"),
+            _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_KIMI_K31_PRO, "xhigh"),
         ],
@@ -331,8 +395,11 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # tasks the `exhaustive_search` signal lifts to this category. GPT-6.2
         # Sol carries the GPT slot by the superseded-generation rule (after
         # GPT-6 Sol and GPT-6.1 Sol) and is itself unmeasured on that corpus.
+        # Gemini 4 Hydrogen sits second at `high` (owner decision,
+        # 2026-12-10).
         "unspecified-high": [
             _with_effort(_SOL, "medium"),
+            _with_effort(_GEMINI_HYDROGEN, "high"),
             _with_effort(_OPUS_55, "medium"),
             _with_effort(_KIMI_K31_PRO, "medium"),
         ],
@@ -343,9 +410,11 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # quick fell straight to inherit). GLM 5.3 leads (owner decision,
         # 2026-08-31). Opus 5.5 left the tail on 2026-10-13: a frontier model
         # at the end of a cheap lane inverts cost order, so Sonnet 5.5 closes
-        # it one tier down.
+        # it one tier down. Gemini 3.5 Flash-Lite sits second here, in quick
+        # and in simple-work (owner decision, 2026-12-10).
         "unspecified-low": [
             _with_effort(_GLM_53, "low"),
+            _with_effort(_GEMINI_FLASH_LITE, "low"),
             _with_effort(_DEEPSEEK_FLASH, "low"),
             _with_effort(_SOL, "low"),
             _with_effort(_SONNET_55, "low"),
@@ -354,6 +423,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # is the Claude entry at this tier.
         "quick": [
             _with_effort(_GLM_53_FLASH, "low"),
+            _with_effort(_GEMINI_FLASH_LITE, "low"),
             _with_effort(_LUNA, "low"),
             _with_effort(_HAIKU_55, "low"),
             _with_effort(_KIMI_K31_PRO, "low"),
@@ -369,15 +439,19 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # Fable 5.2 heads visual-engineering ahead of Opus 5.5 (owner
         # decision, 2026-11-10), the second explicit exception to the Opus
         # 5.5 -> Fable order after ultrabrain. Projection: (claude-fable-5-2,
-        # high) heads no other chain and labels "visual-engineering".
+        # high) heads no other chain and labels "visual-engineering". Gemini 4
+        # Hydrogen replaced Argon as its Gemini entry, second (owner decision,
+        # 2026-12-10).
         "visual-engineering": [
             _with_effort(_FABLE_52, "high"),
+            _with_effort(_GEMINI_HYDROGEN, "high"),
             _with_effort(_OPUS_55, "high"),
-            _with_effort(_GEMINI, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
         ],
+        # Gemini leads artistry (owner pick); Gemini 4 Neon replaced Argon as
+        # that entry (owner decision, 2026-12-10).
         "artistry": [
-            _with_effort(_GEMINI, "high"),
+            _with_effort(_GEMINI_NEON, "high"),
             _with_effort(_OPUS_55, "high"),
             _with_effort(_FABLE_52, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
@@ -389,9 +463,11 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         #
         # capable: the strong general-work lane, one rung under the frontier
         # categories, spanning three provider ecosystems. Labelled "writing"
-        # by projection: its head is writing's (collision above).
+        # by projection: its head is writing's (collision above). Gemini 4
+        # Hydrogen sits second (owner decision, 2026-12-10).
         "capable": [
             _with_effort(_OPUS_55, "medium"),
+            _with_effort(_GEMINI_HYDROGEN, "medium"),
             _with_effort(_SOL, "medium"),
             _with_effort(_FABLE_52, "medium"),
             _with_effort(_KIMI_K31_PRO, "medium"),
@@ -403,6 +479,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # has somewhere to ask for it. Low throughout, matching quick.
         "simple-work": [
             _with_effort(_LUNA, "low"),
+            _with_effort(_GEMINI_FLASH_LITE, "low"),
             _with_effort(_HAIKU_55, "low"),
             _with_effort(_DEEPSEEK_FLASH, "low"),
         ],
@@ -410,8 +487,13 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # its label survives (owner choice, 2026-10-13): at `high` the head
         # would be deep's, and because a head match resolves in canonical
         # order deep-work would be a label nothing could ever carry. `max` is
-        # a documented rung of both entries' ladders.
-        "deep-work": [_with_effort(_OPUS_55, "max"), _with_effort(_SOL, "max")],
+        # a documented rung of both entries' ladders. Gemini 4 Carbon sits
+        # second at `high`, its top rung (owner decision, 2026-12-10).
+        "deep-work": [
+            _with_effort(_OPUS_55, "max"),
+            _with_effort(_GEMINI_CARBON, "high"),
+            _with_effort(_SOL, "max"),
+        ],
         # The six routing-recipe categories (owner recipe, 2026-10-28) are
         # appended after deep-work by the same rule. Each head is the owner's
         # pick; each tail is a candidate from another provider ecosystem, so
@@ -431,18 +513,24 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # entries are (gpt-6.2-astra, xhigh) and the gpt-6.2-sol pairs; each
         # takes the label its gpt-6-astra / gpt-6.1-sol pair carried.
         #
-        # google-search: research grounded in Google Search.
+        # google-search: research grounded in Google Search. No Google AI
+        # Ultra plan model joins it: the plan does not serve Google Search
+        # grounding (Hermes guide), so Argon on a Gemini API key keeps the
+        # head, and a plan-only machine falls through to the GPT and Claude
+        # entries rather than to a Gemini model that cannot ground.
         "google-search": [
             _with_effort(_GEMINI, "medium"),
             _with_effort(_SOL, "medium"),
             _with_effort(_OPUS_55, "medium"),
         ],
-        # x-search: live search on X. Grok 4.7 leads; Kimi K3.1 Pro and
-        # Gemini 4 Argon close it from two other ecosystems.
+        # x-search: live search on X. Grok 4.7 leads. Gemini 4 Hydrogen
+        # replaced Argon as the Gemini entry (owner decision, 2026-12-10) and
+        # sits ahead of Kimi K3.1 Pro, so a non-Google entry still closes the
+        # chain behind the plan model.
         "x-search": [
             _with_effort(_GROK_47, "high"),
+            _with_effort(_GEMINI_HYDROGEN, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
-            _with_effort(_GEMINI, "high"),
         ],
         # review: a different model tries to break the diff. The category is
         # named like the `review` ROLE but is a separate vocabulary: the role
@@ -453,7 +541,9 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_OPUS_55, "xhigh"),
             _with_effort(_KIMI_K31_PRO, "xhigh"),
         ],
-        # swarm: many parallel workers on separate slices, so cost leads.
+        # swarm: many parallel workers on separate slices, so cost leads. No
+        # plan model (owner decision, 2026-12-10): parallel workers would hit
+        # the plan's per-minute limit and its pooled 429 together.
         "swarm": [
             _with_effort(_DEEPSEEK_FLASH, "low"),
             _with_effort(_GLM_53_FLASH, "low"),
@@ -469,8 +559,10 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # synthesize: merging many results into one answer. Gemini closes it
         # at `high`, the rung it carries in every other chain that names it
         # at depth. Labelled "architect" by projection (collision above).
+        # Gemini 4 Carbon sits second at `high` (owner decision, 2026-12-10).
         "synthesize": [
             _with_effort(_OPUS_55, "xhigh"),
+            _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_SOL, "xhigh"),
             _with_effort(_GEMINI, "high"),
         ],

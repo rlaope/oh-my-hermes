@@ -786,11 +786,17 @@ class DelegateRouteToolTest(unittest.TestCase):
             result["applied"],
             {"alias": "claude-opus-5-5", "model": "claude-opus-5-5"},
         )
-        # The chain from the named entry onward: Opus 5.5 sits second in
-        # unspecified-high since 2026-10-13, with Kimi K3.1 Pro behind it.
+        # The candidates are the chain behind its head: Gemini 4 Hydrogen at
+        # high (second since 2026-12-10), Opus 5.5, then Kimi K3.1 Pro.
         self.assertEqual(
             result["fallback_candidates"],
             [
+                {
+                    "alias": "gemini-4-hydrogen",
+                    "provider": "",
+                    "model": "gemini-4-hydrogen",
+                    "reasoning_effort": "high",
+                },
                 {
                     "alias": "claude-opus-5-5",
                     "provider": "",
@@ -819,11 +825,17 @@ class DelegateRouteToolTest(unittest.TestCase):
         self.assertEqual(result["from"], "glm-5.3-flash")
         # quick runs the owner-ordered Flash -> Luna -> Haiku 5.5 -> Kimi
         # sequence (2026-10-13: Fable 5.1 left the tail, a frontier model at
-        # the end of a cheap lane), so a rejected ecosystem cannot exhaust
-        # the chain.
+        # the end of a cheap lane), with Gemini 3.5 Flash-Lite second since
+        # 2026-12-10, so a rejected ecosystem cannot exhaust the chain.
         self.assertEqual(
             result["fallback_candidates"],
             [
+                {
+                    "alias": "gpt-6-luna",
+                    "provider": "",
+                    "model": "gpt-6-luna",
+                    "reasoning_effort": "low",
+                },
                 {
                     "alias": "claude-haiku-5-5",
                     "provider": "",
@@ -840,7 +852,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         )
         self.assertEqual(
             read_delegation_route(self.home),
-            {"model": "gpt-6-luna", "reasoning_effort": "low"},
+            {"model": "gemini-3.5-flash-lite", "reasoning_effort": "low"},
         )
 
     def test_an_exhausted_chain_clears_the_route_to_parent_inheritance(self):
@@ -849,7 +861,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         # fallback past the end restores inheritance instead of routing one
         # more rejection.
         self._call(action="set", category="quick")
-        for _ in range(3):
+        for _ in range(4):
             self._call(action="fallback", category="quick")
         result = self._call(action="fallback", category="quick")
         self.assertEqual(result["status"], "exhausted_to_inherit")
@@ -1088,7 +1100,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
     def test_set_fallback_and_exhaustion_each_record_their_origin(self):
         first = self._call(action="set", category="quick", host_session="s1")
         self.assertEqual(first["route_provenance"], "recorded")
-        for _ in range(3):
+        for _ in range(4):
             self._call(action="fallback", category="quick", host_session="s1")
         last = self._call(action="fallback", category="quick", host_session="s1")
         self.assertEqual(last["status"], "exhausted_to_inherit")
@@ -1097,11 +1109,11 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
         records = load_delegation_route_provenance(self.omh_home)
         self.assertEqual(
             [record["origin"] for record in records],
-            ["head", *["fallback"] * 3, "exhausted_to_inherit"],
+            ["head", *["fallback"] * 4, "exhausted_to_inherit"],
         )
         self.assertEqual(records[0]["alias"], "glm-5.3-flash")
         self.assertEqual(records[1]["from_alias"], "glm-5.3-flash")
-        self.assertEqual(records[1]["alias"], "gpt-6-luna")
+        self.assertEqual(records[1]["alias"], "gemini-3.5-flash-lite")
         self.assertEqual(records[-1]["category"], "quick")
         self.assertEqual(records[-1]["from_alias"], "kimi-k3.1-pro")
 
@@ -1129,7 +1141,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
         # history to avoid borrowing someone else's.
         owner = "20260920_233032_739b8a"
         self._call(action="set", category="quick", host_session=owner)
-        for _ in range(4):
+        for _ in range(5):
             self._call(action="fallback", category="quick", host_session=owner)
         self._call(action="set", category="quick", model="my-model", host_session=owner)
         self._call(action="clear", host_session=owner)
