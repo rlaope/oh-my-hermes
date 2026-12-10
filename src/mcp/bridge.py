@@ -1243,7 +1243,8 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
 
         verify_deps = list(impl_ids)
         review_ids: list[str] = []
-        review_lanes = ("review", "review-wide") if include_wide_review else ("review",)
+        # review-wide reads across workstreams; with one implementation lane review-deep covers the diff alone.
+        review_lanes = ("review", "review-wide") if include_wide_review and len(impl_ids) >= 2 else ("review",)
         for review_key in review_lanes if include_review else ():
             if len(lanes) + 2 > max_lanes:
                 break
