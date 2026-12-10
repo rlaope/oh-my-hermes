@@ -580,6 +580,31 @@ that reasoning, dim, above itself. It writes nothing, sends nothing to the
 gateway, keeps the text only while the question is open, and draws nothing
 when anything is missing or the read fails.
 
+## Kanban actions
+
+Down on an empty composer focuses the existing Kanban activity rows when
+`↓ Kanban` is shown. Actions, details, and replies open beneath the selected
+row. `/kanban` and `/kanban needs` show their lists beneath the composer too.
+Browsing leaves the board unchanged, and ticket input is separate from the
+chat draft.
+
+The inline view (`src/tui/kanban_actions.py` and `src/tui/kanban_view.py`) reads
+the selected board's `kanban.db` in SQLite `mode=ro` off the UI thread and
+never writes SQLite directly. Only Hermes' own `hermes kanban --board <slug> ...`
+CLI makes operator writes (`comment`, `unblock`, `reopen-review`, `assign`,
+`set-model`). OMH runs it off the UI thread, pins `HERMES_KANBAN_HOME` to the
+same root it read from, and refuses to run in a fenced worker environment.
+Approval and archive remain in Hermes.
+
+Before calling the CLI, OMH rereads the selected ticket and proceeds only if
+the ticket still matches the checkpoint and its state still allows the action.
+This is not an atomic compare-and-swap. Hermes can change the ticket between
+the check and the write.
+For `unblock --reason`, a competing status change can leave the reply posted
+without unblocking the ticket. For `reopen-review`, Hermes writes the reason
+after changing status. If either command reports an uncertain outcome, refresh
+and check the status and comments before retrying.
+
 ## Sessions it refuses, and what it writes
 
 It never attaches to a session another runtime owns: when the launcher sets
