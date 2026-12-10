@@ -32,6 +32,14 @@ All notable changes will be documented here.
   checklist. BOUNDARY rule 93 makes these omher's only git writes: one runner with fixed argv, the message on stdin,
   a worktree from the bot's own scan, never forced or hook-skipping, never main, master, the default branch or a
   detached HEAD; `gh pr create` under gh's own login, else the github.com compare page.
+- **TUI: act on Kanban tickets from the rows under the composer, without leaving chat.** When the activity strip
+  shows `↓ Kanban`, Down or Ctrl+N on an empty composer focuses the `[bot]` rows in place; `a` opens actions under
+  the row (comment, reply & unblock, send back a parked review, assign, set the next-run model), Enter reads the
+  ticket, and Esc backs out one step keeping the chat draft. `/kanban` and `/kanban needs` list the board or the
+  tickets waiting on a person in the same space, also during a turn. Writes go only through Hermes'
+  `hermes kanban --board <slug> …` CLI (argv, no shell, user text after `--` or as `--reason=`), pinned to the board
+  OMH read; worker environments are refused. Ctrl+O, Ctrl+L and Ctrl+Z keep their meaning over the rows, and Esc
+  still stops a running turn while a ticket write is in flight. (#3511 by @DanRioDev)
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures

@@ -52,8 +52,8 @@ starts later and is split right after its `ESC` or `ESC[` is read as keys
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from . import gateway_contract as contract
 from .background import tool_call
@@ -81,6 +81,10 @@ from .transcript import (
     AgentDoneBlock, NoticeBlock, SteerBlock, Transcript, as_text,
 )
 from .turn_ends import TURN_STOPPED
+
+if TYPE_CHECKING:
+    from .kanban_view import KanbanView
+    from .theme import Theme
 
 # The prompt `r` sends once the run's record is resumed: the word the TUI already sends to go on with a run
 # (`App.AUTO_CONTINUE_TEXT`), as the person would type it.
@@ -270,6 +274,12 @@ class AgentViewMixin:
     `ModesMixin`'s, and the methods it calls without defining them are `App`'s.
     """
 
+    if TYPE_CHECKING:
+        theme: Theme
+        kanban_focus: KanbanView | None
+
+        def _kanban_available(self) -> bool: ...
+
     def _agent_view(self, cols: int, rows: int, room: int | None = None) -> list[Line]:
         """The agent view under the info line (and in `room` rows at most, when given); the open agent list in the
         same rows, noting each row's agent id in `listed`.
@@ -285,7 +295,15 @@ class AgentViewMixin:
         each in `layout.agent_view_cap`.
         """
         self.listed = ()
+        self.kanban_rows = ()
+        self.kanban_room = 0
         self.tree_state = None
+        view = self.kanban_focus
+        if view is not None and room == 0 and not view.writing:
+            self.kanban_focus = view = None
+        if view is not None and self._kanban_available() and not view.activity:
+            cap = self._inline_kanban_cap(rows, cols, room)
+            return view.board_lines(cols, cap, self.theme)
         payload = self.hud.payload if self.hud is not None else None
         valid = isinstance(payload, Mapping) and not payload.get("error")  # else the slot says the reader failed
         frame, now = self._spinner_frame(), self.clock()
@@ -316,9 +334,17 @@ class AgentViewMixin:
                 lines, shown = self.roster.list_lines(cols, self.theme, viewing, frame, cap, now)
                 return mark_rows(lines, shown, viewing, None, self.theme)
             return self.roster.view_lines(cols, self.theme, frame, cap, now)
-        if not valid:
+        if not isinstance(payload, Mapping) or payload.get("error"):
+            if view is not None and view.activity and self._kanban_available():
+                if view.has_controls:
+                    cap = self._inline_kanban_cap(rows, cols, room)
+                    return view.board_lines(cols, cap, self.theme)
+                self.kanban_focus = None
             return []
-        return self._hud_view(payload, cols, self._view_cap(rows, cols, agent_view_keep(payload, cols), room))
+        cap = self._view_cap(rows, cols, agent_view_keep(payload, cols), room)
+        if view is None or not self._kanban_available():
+            return self._hud_view(payload, cols, cap)
+        return self._kanban_activity(payload, view, cols, rows, cap, room)
 
     def _run_gone(self, graph: Mapping[str, Any]) -> bool:
         """Whether the view no longer draws `graph`'s dag run (the owner, 2026-10-26: a finished run stayed under the
@@ -591,15 +617,77 @@ class AgentViewMixin:
         )
         return max(last_given, left - working)
 
-    def _hud_view(self, payload: Mapping[str, Any], cols: int, cap: int, show_agents: bool = True) -> list[Line]:
+    def _inline_kanban_cap(self, rows: int, cols: int, room: int | None) -> int:
+        cap = max(agent_view_cap(rows, cols, rows // 3), 2)
+        cap = cap if room is None else min(cap, room)
+        self.kanban_room = max(0, cap - 1)
+        return cap
+
+    def _kanban_activity(self, payload: Mapping[str, Any], view: KanbanView, cols: int, rows: int,
+                         cap: int, room: int | None) -> list[Line]:
+        from .kanban_view import activity_ticket, activity_tickets
+
+        target_index = -1
+
+        def selected_rows(shown: Sequence[Mapping[str, Any]]) -> None:
+            self._take_kanban_rows(shown)
+            view.sync_activity(activity_tickets(self.kanban_rows))
+
+        def decorate(row: Mapping[str, Any], line: Line) -> Line:
+            nonlocal target_index, index
+            index += 1
+            item, target = activity_ticket(row), view.target()
+            if item is None or target is None or item.ref != target.ref:
+                return line
+            target_index = index
+            # Give the existing row an inset focus marker; its status glyph and columns stay put.
+            if line[0].text.startswith(" "):
+                return (Span("›", self.theme.menu_current), Span(line[0].text[1:], line[0].style), *line[1:])
+            return (Span("›", self.theme.menu_current), *line)
+
+        index = 0  # the agents header is row zero
+        lines = self._hud_view(payload, cols, cap, on_rows=selected_rows, decorate=decorate)
+        if not self.kanban_rows:
+            view.sync_activity([])
+        target = view.target()
+        if target is None:
+            self.kanban_focus = None
+            return lines
+        full = self._inline_kanban_cap(rows, cols, room)
+        controls = view.inline_lines(cols, self.kanban_room, self.theme)
+        if target_index < 0:
+            if not view.has_controls or full < 1:
+                return lines
+            # A poll may remove the chosen row while it is being edited. Keep
+            # the pinned ticket visible; never silently move to another row.
+            anchor = view.anchor(target, self.theme, cols)
+            return [anchor, *controls][:full]
+        if not controls:
+            return lines
+        # Controls go directly below their row. Trim only the surrounding
+        # activity when the terminal cannot fit it alongside the controls.
+        if target_index + 1 + len(controls) > full:
+            start = max(0, target_index + 1 + len(controls) - full)
+        else:
+            start = 0
+        head = lines[start:target_index + 1]
+        return [*head, *controls, *lines[target_index + 1:]][:full]
+
+    def _hud_view(self, payload: Mapping[str, Any], cols: int, cap: int, show_agents: bool = True, *,
+                  on_rows: Callable[[Sequence[Mapping[str, Any]]], None] | None = None,
+                  decorate: Callable[[Mapping[str, Any], Line], Line] | None = None) -> list[Line]:
         """The HUD's agents block (unless `show_agents` is False) and the delegation tree, in `cap` rows."""
         if cap <= 0:
             return []
         return panel_lines(
             payload, cols, cap, self.theme, self.wall_clock(), received_at=self.hud.received_at,
             show_plan=False, show_agents=show_agents, agents_inset=self._info_inset(),
-            motion=self.motion, color_depth=self.color_depth,
+            motion=self.motion, color_depth=self.color_depth, on_activity_rows=on_rows or self._take_kanban_rows,
+            decorate_activity=decorate,
         )
+
+    def _take_kanban_rows(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        self.kanban_rows = tuple(row for row in rows if row.get("lane_backend") == "kanban" and row.get("full_task_id"))
 
     def _agent_chip(self, room: int) -> Line:
         """The info line's count of the agents the view under it stands for, in `room` cells: `3 agents · ↓ agents`
@@ -629,9 +717,11 @@ class AgentViewMixin:
             number = agent_view_count(payload)
             count = f"{number:,} agent{'' if number == 1 else 's'}" if number else ""
         if not count:
-            return ()
+            return (Span("↓ Kanban", self.theme.hint),) if self.kanban_rows and self._kanban_can_open() and room >= 8 else ()
         opens = (self._list_available() or self._tree_available()) and not self.composer.text and not self._menu_rows()
-        forms = [f"{count}{CHIP_SEPARATOR}{OPEN_MARK}", count] if opens else [count]
+        kanban = bool(self.kanban_rows) and self._kanban_can_open()
+        forms = ([f"{count}{CHIP_SEPARATOR}{OPEN_MARK}", count] if opens else
+                 [f"{count}{CHIP_SEPARATOR}↓ Kanban", "↓ Kanban", count] if kanban else [count])
         shown = next((form for form in forms if cell_width(form) <= room), "")
         return (Span(shown, self.theme.hint),) if shown else ()
 
