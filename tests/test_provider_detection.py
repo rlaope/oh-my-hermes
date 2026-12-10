@@ -970,6 +970,23 @@ class GoogleAiUltraTests(unittest.TestCase):
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertNotIn("gemini_route ignored", text)
 
+    def test_a_bad_route_is_named_with_only_recorded_providers(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            _write(
+                root / "omh" / "routing" / "providers.json",
+                json.dumps({
+                    "schema_version": "provider_entitlements/v1",
+                    "providers": {"gemini": "gemini"},
+                    "subscription_clis": [],
+                    "gemini_route": None,
+                }),
+            )
+            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "nowhere")]
+            _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+        self.assertIn("gemini_route ignored: None", text)
+        self.assertIn("gemini-route plan|api-key|clear", text)
+
     def test_a_legacy_pool_row_is_not_a_second_plan_provider(self) -> None:
         # The plugin no longer uses a `credential_pool["solstice"]` row; it
         # must not count beside the real `google-ai-ultra` login.

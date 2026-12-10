@@ -44,9 +44,8 @@ from ..local_store import atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
     APPROX_PRICE_PER_MTOK,
     GEMINI_ROUTE_IGNORED_STATUS,
-    GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE,
     GEMINI_ROUTE_NOTICE,
-    GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE,
+    gemini_route_unavailable_notice,
     gemini_route_choice,
     gemini_routes_linked,
     HERMES_MIXTURE_CATEGORY_CHAINS,
@@ -229,7 +228,7 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
             "chosen": chosen,
             "plan_providers": list(plan_ids),
             "api_key_providers": list(key_ids),
-            "notice": _gemini_route_notice(route, chosen, plan_ids, key_ids),
+            "notice": _gemini_route_notice(entitlements, route, chosen, plan_ids, key_ids),
         },
     }
     if not plan_ids:
@@ -243,23 +242,15 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
     return payload
 
 
-def _gemini_route_notice(route: str, chosen: bool, plan_ids, key_ids) -> str:
+def _gemini_route_notice(entitlements, route: str, chosen: bool, plan_ids, key_ids) -> str:
     if plan_ids and key_ids:
         return "" if chosen else GEMINI_ROUTE_NOTICE
-    if chosen and route == "api_key" and plan_ids:
-        return GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
-    if chosen and route == "plan" and key_ids:
-        return GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    if chosen and (plan_ids or key_ids):
+        return gemini_route_unavailable_notice(entitlements, route)
     return ""
 
 
 def _print_google_state(state: dict[str, object]) -> None:
-    status = str(state.get("entitlements_status", ""))
-    if status.startswith(GEMINI_ROUTE_IGNORED_STATUS):
-        print(
-            "  " + status[len("applied; "):] + "; fix it with "
-            "`omh model-chains provider gemini-route plan|api-key|clear`"
-        )
     route = state.get("gemini_route")
     if not isinstance(route, dict):
         return
@@ -305,6 +296,14 @@ def _print_state(state: dict[str, object]) -> None:
         print(f"  {row['category']}: {row['chain_text']}{marker}")
     print(f"Overrides file: {state['path']} [{state['document_status']}]")
     print(f"Provider entitlements: {state['entitlements_path']} [{state['entitlements_status']}]")
+    if str(state["entitlements_status"]).startswith(GEMINI_ROUTE_IGNORED_STATUS):
+        # Said whether or not any provider is linked: the field is in the
+        # operator's own record, so a machine with only recorded providers
+        # needs the repair command too.
+        print(
+            "  " + str(state["entitlements_status"])[len("applied; "):] + "; fix it with "
+            "`omh model-chains provider gemini-route plan|api-key|clear`"
+        )
     if str(state["entitlements_status"]).startswith("invalid:"):
         # An invalid record yields no document: its kinds are dropped and a
         # linked row it excluded counts again. Said here, not left to the

@@ -543,6 +543,37 @@ GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE = (
     "the Gemini API key serves the Gemini models. Sign in to the plan or run "
     "`omh model-chains provider gemini-route api-key`."
 )
+GEMINI_ROUTE_KEY_EXCLUDED_NOTICE = (
+    "The chosen Gemini route is the API key (`gemini_route: api_key`), but the Gemini API key is excluded in "
+    "providers.json; the Google AI Ultra plan serves the Gemini models. Run "
+    "`omh model-chains provider gemini-route plan`, or stop excluding the key."
+)
+GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE = (
+    "The chosen Gemini route is the Google AI Ultra plan (`gemini_route: plan`), but the plan is excluded in "
+    "providers.json; the Gemini API key serves the Gemini models. Run "
+    "`omh model-chains provider gemini-route api-key`, or stop excluding the plan."
+)
+
+
+def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, route: str) -> str:
+    """Why the chosen Google route cannot serve, from real link state, else ``""``.
+
+    Empty when the chosen route is linked: then it simply does not serve the
+    model at hand (Gemini 4 Argon is not on the plan), which is no news. An
+    excluded route (`excluded_provider_kinds`, the detected rows the record
+    clears) has its own wording.
+    """
+    plan_ids, key_ids = gemini_routes_linked(entitlements)
+    excluded = set(((entitlements or {}).get("excluded_provider_kinds") or {}).values())
+    if route == GEMINI_ROUTE_API_KEY and not key_ids:
+        if excluded & GEMINI_API_KEY_PROVIDER_KINDS:
+            return GEMINI_ROUTE_KEY_EXCLUDED_NOTICE
+        return GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
+    if route == GEMINI_ROUTE_PLAN and not plan_ids:
+        if excluded & GEMINI_PLAN_PROVIDER_KINDS:
+            return GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE
+        return GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    return ""
 
 
 def normalize_gemini_route(value: object) -> str | None:
@@ -601,10 +632,8 @@ def settle_gemini_route(
     route, chosen = gemini_route_choice(entitlements)
     if plan and key:
         return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
-    if chosen and route == GEMINI_ROUTE_API_KEY and plan:
-        return plan, GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
-    if chosen and route == GEMINI_ROUTE_PLAN and key:
-        return key, GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    if chosen and ((route == GEMINI_ROUTE_API_KEY and plan) or (route == GEMINI_ROUTE_PLAN and key)):
+        return (plan or key), gemini_route_unavailable_notice(entitlements, route)
     return (plan or key), ""
 
 # Mirrors each shipped candidate's `preferred_provider_families` (parity
@@ -1057,11 +1086,13 @@ def effective_provider_entitlements(
     recorded, status = load_provider_entitlements(omh_home)
     excluded = set(recorded.get("excluded_providers", [])) if recorded is not None else set()
     recorded_providers: dict[str, str] = dict(recorded["providers"]) if recorded is not None else {}
+    detected = detect_linked_providers(hermes_home)
     rows: dict[str, dict[str, str]] = {
         row["id"]: {"id": row["id"], "kind": row["kind"], "source": row["source"], "evidence": row["evidence"]}
-        for row in detect_linked_providers(hermes_home)
+        for row in detected
         if row["id"] not in excluded and not env_row_is_covered(row, recorded_providers)
     }
+    excluded_kinds = {row["id"]: row["kind"] for row in detected if row["id"] in excluded}
     clis: list[str] = []
     if recorded is not None:
         for provider_id, kind in recorded["providers"].items():
@@ -1081,6 +1112,10 @@ def effective_provider_entitlements(
     route_only = sorted(route_only_provider_ids(hermes_home) - excluded)
     if route_only:
         entitlements["route_only_providers"] = route_only
+    # The linked rows the record clears, with their kinds, so a surface can
+    # tell an excluded Google route from one that is not linked at all.
+    if excluded_kinds:
+        entitlements["excluded_provider_kinds"] = excluded_kinds
     return entitlements, status, ordered
 
 

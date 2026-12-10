@@ -452,6 +452,36 @@ class GeminiRouteTieTests(unittest.TestCase):
         self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
         self.assertIn("no Gemini API key is linked", result["gemini_route_notice"])
 
+    def test_the_plan_picked_says_nothing_when_only_the_key_serves_the_model(self) -> None:
+        # Both linked, plan chosen: Gemini 4 Argon is not on the plan, so the
+        # key serves google-search's head. The plan is linked; no notice.
+        self._home("anthropic", plan=True, key=True, gemini_route="plan", anthropic=False)
+        result = self._set(category="google-search")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
+        self.assertEqual(result["applied"]["provider"], "gemini")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_an_excluded_key_has_its_own_notice(self) -> None:
+        self._home("anthropic", plan=True, key=True)
+        from omh.commands.provider_entitlements import record_gemini_route
+
+        path = self.omh_home / "routing" / "providers.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({
+                "schema_version": "provider_entitlements/v1",
+                "providers": {},
+                "subscription_clis": [],
+                "excluded_providers": ["gemini"],
+            }),
+            encoding="utf-8",
+        )
+        record_gemini_route(self.omh_home, "api_key")
+        result = self._set(category="deep")
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+        self.assertIn("the Gemini API key is excluded", result["gemini_route_notice"])
+
     def test_a_legacy_pool_row_beside_the_plan_does_not_tie(self) -> None:
         self._home("anthropic", plan=True, key=True)
         auth = json.loads((self.home / "auth.json").read_text(encoding="utf-8"))
