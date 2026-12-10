@@ -128,7 +128,7 @@ class KanbanActionsTests(unittest.TestCase):
         self.assertIn(BLOCKED.title, screen)
         self.assertNotIn(READY.title, screen)
         self.assertNotIn(RETRY.title, screen)
-        key(app, TAB)
+        key(app, CHAR, "n")
         settled(view, wake)
         key(app, DOWN)
         key(app, CHAR, "a")
@@ -411,7 +411,20 @@ class KanbanActionsTests(unittest.TestCase):
                 self.assertIn("Reply posted & unblocked", "\n".join(drawn(app)))
                 key(app, ESCAPE)
                 self.assertIsNone(app.kanban_focus)
-                self.assertIn(row, drawn(app))
+                after = drawn(app)
+                self.assertIn(row, after)
+                self.assertEqual([line for line in before if "[bot]" in line],
+                                 [line for line in after if "[bot]" in line])
+                with patch("omh.tui.kanban_actions.KanbanClient", return_value=client):
+                    app._on_input(nav)
+                details = app.kanban_focus
+                self.assertIsNotNone(details)
+                details.wake = wake.set
+                key(app, ENTER)
+                settled(details, wake)
+                self.assertEqual(details.page, "details")
+                self.assertEqual(details.selected.ref, BLOCKED.ref)
+                self.assertEqual(len(client.writes), 1)
                 self.assertFalse(any(method.startswith("prompt.") for method, *_ in gateway.calls))
 
     def test_hidden_activity_cannot_keep_kanban_keyboard_focus(self):

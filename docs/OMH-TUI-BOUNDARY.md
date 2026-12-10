@@ -582,28 +582,53 @@ when anything is missing or the read fails.
 
 ## Kanban actions
 
-Down on an empty composer focuses the existing Kanban activity rows when
-`↓ Kanban` is shown. Actions, details, and replies open beneath the selected
-row. `/kanban` and `/kanban needs` show their lists beneath the composer too.
-Browsing leaves the board unchanged, and ticket input is separate from the
-chat draft.
+Down or Ctrl+N on an empty composer focuses the existing Kanban activity rows
+when `↓ Kanban` is shown. Actions (`a`), read-only details (`Enter`), and
+replies open beneath the selected row without an alternate screen. `/kanban`,
+`/kanban needs`, and `/kanban resume` open or resume the inline board workspace
+beneath the composer (`Tab`/`n` lenses, `b` local board pin, `/` search across
+active and archived tickets, `f` status filter, `c` triage capture without
+dispatch, `o` board/worker operations, `?` help, `r` refresh). Local board
+pinning and browsing never change Hermes' global `kanban/current` board, and
+ticket input/drafts stay separate from the chat composer (surviving refresh,
+resize, and preemption with explicit `/kanban resume`).
 
-The inline view (`src/tui/kanban_actions.py` and `src/tui/kanban_view.py`) reads
-the selected board's `kanban.db` in SQLite `mode=ro` off the UI thread and
-never writes SQLite directly. Only Hermes' own `hermes kanban --board <slug> ...`
-CLI makes operator writes (`comment`, `unblock`, `reopen-review`, `assign`,
-`set-model`). OMH runs it off the UI thread, pins `HERMES_KANBAN_HOME` to the
-same root it read from, and refuses to run in a fenced worker environment.
-Approval and archive remain in Hermes.
+The inline views (`src/tui/kanban_actions.py`, `src/tui/kanban_query.py`,
+`src/tui/kanban_view.py`, and `src/tui/kanban_ticket.py`) read the selected
+board's `kanban.db` (and symlink-checked local attachments/logs) in SQLite
+`mode=ro` off the UI thread with bounded slices and never write SQLite directly.
+Ticket diagnostics use `hermes kanban diagnostics --read-only --json`. That
+mode does not create or migrate a board. If the host does not support it, the
+Diagnostics tab reports that it is unavailable rather than falling back to
+an initializing command.
 
-Before calling the CLI, OMH rereads the selected ticket and proceeds only if
-the ticket still matches the checkpoint and its state still allows the action.
-This is not an atomic compare-and-swap. Hermes can change the ticket between
-the check and the write.
-For `unblock --reason`, a competing status change can leave the reply posted
-without unblocking the ticket. For `reopen-review`, Hermes writes the reason
-after changing status. If either command reports an uncertain outcome, refresh
-and check the status and comments before retrying.
+Only Hermes' own `hermes kanban --board <slug> ...` CLI makes operator writes,
+invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same root as
+the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker
+environments refused:
+
+- **Guarded writes (`src/tui/kanban_guards.py`, `src/tui/kanban_lifecycle.py`,
+  `src/tui/kanban_ticket.py`, `src/tui/kanban_operations.py`)**:
+  `GuardedHermesClient` probes `hermes kanban capabilities --json`
+  (`hermes-kanban-operator-preconditions-v1`) and snapshots `show --json` to
+  build a `PreconditionPin` (`--expected-status`, `--expected-revision`,
+  `--expected-claim`, `--expected-parents`). Hermes checks those preconditions
+  atomically inside `write_txn` (`BEGIN IMMEDIATE`) and returns typed JSON
+  receipts (`applied`, `conflict`, `not_found`, `unsupported`,
+  `invalid_argument`, `partial`, or `unknown` on timeout). Conflicts and
+  unknown outcomes never silently retarget, retry, or fall back to `--force`,
+  `--delete`, or `--switch`.
+- **Host compatibility and unsupported operations**: On stable Hermes hosts
+  without `capabilities --json`, guarded lifecycle/shaping/ops writes report
+  explicit disabled reasons while read-only inspection remains available.
+  `set-reasoning-effort` and `restore-archived` are unsupported. Board create,
+  rename, default-workdir changes, archive, import, and export have no atomic
+  board guard and are offered only as copyable, non-executing Hermes commands.
+  An archive command run separately in Hermes can clear the global selection
+  if it archives the current board. Global board switch, board delete, dispatch
+  ticks, notifications, async specify/decompose/swarm, maintenance, and archive
+  purge are also non-executing handoffs. Bulk archive defaults to Cancel and
+  requires typing the pinned board and target count.
 
 ## Sessions it refuses, and what it writes
 

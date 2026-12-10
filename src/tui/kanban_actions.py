@@ -13,9 +13,10 @@ import subprocess
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .bot_board import board_homes
 from .history import history_path
+from .kanban_query import BoardInfo, BoardQuery, PageResult, discover_boards, query_board_sqlite, read_board_info
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
-TASK_ID = re.compile(r"t_[0-9a-f]{8}\Z")
+TASK_ID = re.compile(r"t(?:_[0-9a-f]{8}|-[0-9]{4,8})\Z")
 HUMAN_BLOCKS = (None, "", "needs_input", "capability")
 BOARD_LIMIT = 500
 INPUT_LIMIT = 4000
@@ -214,6 +215,40 @@ class KanbanClient:
 
     def list(self, board: str) -> list[Ticket]:
         return self._read(board)
+
+    def boards(self) -> list[BoardInfo]:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        return discover_boards(self.root, self.board(), SLUG)
+
+    def board_info(self, board: str) -> BoardInfo:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        if not SLUG.fullmatch(board):
+            raise KanbanError("Invalid board name.")
+        return read_board_info(self.root, board, self.board())
+
+    def query(self, q: BoardQuery) -> PageResult:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        path = self._path(q.board)
+        if path.is_symlink() or path.parent.is_symlink():
+            raise KanbanError("This board's database is a symlink.")
+        info = read_board_info(self.root, q.board, self.board())
+        if not path.is_file():
+            return PageResult(
+                board=q.board, board_info=info, tickets=[],
+                total_matching=0, board_total=0, needs_you_count=0, archive_count=0,
+                next_cursor=None, has_more=False, exact_totals=True, generation=q.generation,
+            )
+        db = connect_readonly(path, timeout=0.25)
+        try:
+            try:
+                return query_board_sqlite(db, q, info, TASK_ID, Ticket, TicketRef)
+            except ValueError as error:
+                raise KanbanError(str(error)) from None
+        finally:
+            db.close()
 
     def state(self, ref: TicketRef) -> Ticket:
         rows = self._read(ref.board, ref.id)

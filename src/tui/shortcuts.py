@@ -170,7 +170,8 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                             "reads again every 5 s by itself"),
     ("↑ / ↓, a, Enter, Esc / q", "On focused Kanban rows, select a ticket, open actions beneath it, read details, "
                                  "or go back without changing the chat draft"),
-    ("Tab / n, r", "In /kanban or /kanban needs, switch between Board and Needs You, or refresh"),
+    ("Tab / n, b, /, f, c, o, ?, r", "In /kanban, /kanban needs, or /kanban resume, cycle lenses, pin a board, "
+                                    "search, filter by status, capture triage, open board/worker ops, show help, or refresh"),
     ("j / k, Space / b, g / G, q or Esc", "In a pager (/history, /logs, an agent's log, this list), "
                                           "move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), "
                                           "or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, "

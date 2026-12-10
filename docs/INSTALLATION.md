@@ -984,9 +984,15 @@ wake pipe on real Windows pipes.
   empty composer to select a `[bot]` row right where it is. Use `a` to open
   actions beneath that row, or `Enter` to read the ticket. Neither leaves chat.
   `Esc` backs out one step at a time and leaves the chat draft intact.
-  Type `/kanban` for the current board or `/kanban needs` for tickets waiting
-  on a person, both below the composer. In those views, `Tab` or `n` switches
-  between Board and Needs You, and `r` refreshes. Approve and archive in Hermes.
+  Type `/kanban` for the current board, `/kanban needs` for tickets waiting on a
+  person, or `/kanban resume` to return to a paused Kanban draft, all below the
+  composer. In those views, `Tab` or `n` cycles lenses (`All`, `Needs You`,
+  `Review`, `Running`, `Scheduled`, `Archive`), `b` pins a board locally without
+  changing Hermes' global board, `/` searches all active and archived tickets,
+  `f` filters by status, `c` captures a triage ticket (without dispatching), `o`
+  opens board/worker operations, `?` shows keys, and `r` refreshes. Guarded
+  lifecycle, review, and soft-archive writes use Hermes' precondition contract
+  when the host supports it.
 - A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, an
   agent's log, the bot board, `/keys`) takes the mouse for itself, since that
   screen has no scrollback for the terminal to scroll: the wheel scrolls the
@@ -1569,7 +1575,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
 | ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
 | ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
-| Tab / n, r | In `/kanban` or `/kanban needs`, switch between Board and Needs You, or refresh |
+| Tab / n, b, /, f, c, o, ?, r | In `/kanban`, `/kanban needs`, or `/kanban resume`, cycle lenses, pin a board, search, filter by status, capture triage, open board/worker ops, show help, or refresh |
 | j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, bot-board detail) also support / line search and n / N (Esc clears search before closing) |
 | Drag, double click, triple click, wheel | In a pager (`/dag` and the bot board too), select text and copy it when you let go (without the rails), copy a word, copy a row, or scroll three lines; the footer says what the copy did |
 
