@@ -602,6 +602,13 @@ mode does not create or migrate a board. If the host does not support it, the
 Diagnostics tab reports that it is unavailable rather than falling back to
 an initializing command.
 
+`Ctrl+Q` in the capture form opens a read-only **Queue for Hermes** preview.
+Only `y` confirms it. Hermes checks the expected initial status in the create
+transaction and compares the policy digest at admission time. The database
+transaction does not lock external policy files. On hosts without queue
+admission, the TUI offers no write fallback. A successful receipt reports
+creation, not worker launch.
+
 Only Hermes' own `hermes kanban --board <slug> ...` CLI makes operator writes,
 invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same root as
 the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker

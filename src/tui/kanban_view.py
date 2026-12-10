@@ -106,6 +106,13 @@ class _WriteResult:
     message: str
 
 
+@dataclass(frozen=True)
+class _SubpageWorkResult:
+    value: object
+    on_result: Callable[[object], None]
+    generation: int
+
+
 def default_action_options(ticket: Ticket, _board_info: BoardInfo | None = None) -> tuple[ActionOption, ...]:
     return tuple(ActionOption(action=a, enabled=True) for a in actions(ticket))
 
@@ -219,7 +226,7 @@ class KanbanView:
 
     @property
     def writing(self) -> bool:
-        return self.pending == "write"
+        return self.pending in {"write", "queue_apply"}
 
     @property
     def has_active_draft(self) -> bool:
@@ -252,6 +259,16 @@ class KanbanView:
         """Load pinned evidence in a worker; only the UI loop may open the pane."""
         generation, back_page = self.generation, self.page
         self._work("subpage", lambda: _SubpageLoaded(load(), generation, back_page))
+
+    def run_subpage_work(
+        self,
+        kind: str,
+        call: Callable[[], object],
+        on_result: Callable[[object], None],
+    ) -> None:
+        """Offload subpage capability/CLI I/O onto KanbanView's background queue."""
+        generation = self.generation
+        self._work(kind, lambda: _SubpageWorkResult(call(), on_result, generation))
 
     def close_subpage(self) -> None:
         self._subpage = None
@@ -289,7 +306,7 @@ class KanbanView:
             except (*IO_ERRORS, ValueError, TypeError, KeyError) as error:
                 if isinstance(error, KanbanError):
                     value = error
-                elif kind == "write":
+                elif kind in {"write", "queue_apply"}:
                     value = RefreshRequired("Could not complete the Hermes Kanban action. Refresh before retrying.")
                 else:
                     value = KanbanError("Could not read Hermes Kanban. Try refreshing.")
@@ -426,6 +443,9 @@ class KanbanView:
             return False
         self.pending = ""
         if isinstance(value, KanbanError):
+            if self.page == "subpage" and (on_err := getattr(self._subpage, "on_work_error", None)) is not None:
+                on_err(str(value), refresh_required=isinstance(value, RefreshRequired))
+                return True
             self.problem, self.message = str(value), ""
             self.refresh_required = isinstance(value, RefreshRequired)
             return True
@@ -479,6 +499,11 @@ class KanbanView:
             if value.generation != self.generation:
                 return False
             self.open_subpage(value.handler, back_page=value.back_page)
+            return True
+        if isinstance(value, _SubpageWorkResult):
+            if value.generation != self.generation:
+                return False
+            value.on_result(value.value)
             return True
         if isinstance(value, _WriteResult):
             if value.ticket is not None:
@@ -644,6 +669,10 @@ class KanbanView:
                 pending, self.pending = self.pending, ""
                 if pending == "subpage":
                     return True  # the action menu is the pane's immediate parent
+                if pending == "queue_preview":
+                    if (cancel_preview := getattr(self._subpage, "cancel_pending_preview", None)) is not None:
+                        cancel_preview()
+                    return True
                 if self.page == "actions" and self.actions_back == "details":
                     self.page, self.top, self.actions_back = "details", self.details_top, "list"
                 else:

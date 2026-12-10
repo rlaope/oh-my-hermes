@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 import uuid
 
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
@@ -24,6 +24,8 @@ from .kanban_actions import (
     TicketRef,
 )
 from .kanban_guards import (
+    CONTRACT_VERSION,
+    EXPECTED_SCHEMA_VERSION,
     CapabilityProbe,
     GuardedHermesClient,
     PreconditionPin,
@@ -222,6 +224,19 @@ class QueueAdmissionPreview:
     dispatch_enabled: bool | None
     would_dispatch: bool
     summary: str
+    ok: bool = True
+    outcome: str = "dry_run"
+    conflict_code: str | None = None
+    owner_source: str = ""
+    owner_claimable: bool | None = None
+    policy_status: str = ""
+    policy_digest: str = ""
+    idempotency_key: str = ""
+    idempotent_replay: bool = False
+    existing_task_id: str | None = None
+    gateway_running: bool | None = None
+    gateway_message: str = ""
+    dispatch_eligibility_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -234,6 +249,11 @@ class CaptureResult:
     assignee: str
     message: str
     preview: QueueAdmissionPreview | None = None
+    conflict_code: str | None = None
+    idempotency_key: str = ""
+    idempotent_replay: bool = False
+    db_committed: bool | None = None
+    receipt: TypedReceipt | None = None
 
 
 class TicketEvidenceReader:
@@ -916,6 +936,451 @@ class TicketMutator:
             preview=preview,
         )
 
+    @staticmethod
+    def _validate_queue_receipt_envelope(
+        raw_out: str,
+        stderr: str,
+        *,
+        board: str,
+        idempotency_key: str,
+        dry_run: bool,
+    ) -> tuple[Mapping[str, Any] | None, str]:
+        """Parse and validate common queue-admission receipt envelope fail-closed."""
+        text = raw_out.strip()
+        if not text:
+            err_lines = (stderr or "").strip().splitlines()
+            msg = err_lines[-1][:240] if err_lines else "Hermes returned no receipt; refresh before retrying."
+            return None, msg
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return None, "Hermes returned a non-JSON receipt; refresh before retrying."
+        if not isinstance(parsed, Mapping):
+            return None, "Hermes returned a malformed receipt; refresh before retrying."
+        contract = parsed.get("contract")
+        if contract != CONTRACT_VERSION:
+            return None, f"Incompatible receipt contract {contract!r}; refresh before retrying."
+        schema_version = parsed.get("schema_version")
+        if type(schema_version) is not int or schema_version != EXPECTED_SCHEMA_VERSION:
+            return None, f"Incompatible receipt schema v{schema_version}; refresh before retrying."
+        if type(parsed.get("ok")) is not bool:
+            return None, "Hermes receipt is missing a valid success marker."
+        if parsed.get("action") != "create":
+            return None, f"Receipt action mismatch (expected 'create', got {parsed.get('action')!r})."
+        if parsed.get("board") != board:
+            return None, f"Receipt board mismatch (expected {board!r}, got {parsed.get('board')!r})."
+        extra = parsed.get("extra")
+        if not isinstance(extra, Mapping):
+            return None, "Hermes receipt is missing queue admission metadata."
+        if extra.get("admission") != "queue":
+            return None, f"Receipt admission mode mismatch (expected 'queue', got {extra.get('admission')!r})."
+        if extra.get("dry_run") is not dry_run:
+            return None, (
+                "Preview receipt was not marked dry_run."
+                if dry_run
+                else "Live receipt was unexpectedly marked dry_run."
+            )
+        if extra.get("idempotency_key") != idempotency_key:
+            return None, "Receipt request id (idempotency_key) mismatch."
+        return parsed, ""
+
+    @staticmethod
+    def _dispatch_eligibility_note(
+        *,
+        would_status: str,
+        effective_assignee: str,
+        dispatch_enabled: bool | None,
+        gateway_running: bool | None,
+    ) -> str:
+        if would_status == "ready" and effective_assignee and dispatch_enabled is True:
+            if gateway_running is True:
+                return "Eligible for gateway dispatch (gateway running; does not guarantee a worker launches)."
+            if gateway_running is False:
+                return "Eligible for gateway dispatch once a gateway runs (no gateway running; does not launch a worker)."
+            return "Eligible for gateway dispatch (gateway liveness unknown; does not guarantee a worker launches)."
+        if would_status == "todo":
+            return "Queued as todo (waiting on open parent; not immediately eligible for dispatch)."
+        return "Not eligible for immediate gateway dispatch."
+
+    def preview_queue_for_hermes(
+        self,
+        board: str,
+        title: str,
+        *,
+        body: str = "",
+        priority: int = 0,
+        parents: Sequence[str] = (),
+        assignee: str = "",
+        idempotency_key: str | None = None,
+    ) -> QueueAdmissionPreview:
+        """Native read-only Queue for Hermes preview via ``create --admission queue --dry-run``."""
+        clean_title = title.strip()
+        if not clean_title:
+            return QueueAdmissionPreview(
+                board=board,
+                mode="queue",
+                would_status="",
+                effective_assignee="",
+                dispatch_enabled=None,
+                would_dispatch=False,
+                summary="Title is required to preview Queue for Hermes.",
+                ok=False,
+                outcome="invalid_argument",
+                conflict_code="invalid_argument",
+            )
+        if not SLUG.fullmatch(board):
+            return QueueAdmissionPreview(
+                board=board,
+                mode="queue",
+                would_status="",
+                effective_assignee="",
+                dispatch_enabled=None,
+                would_dispatch=False,
+                summary=f"Invalid board slug: {board!r}",
+                ok=False,
+                outcome="invalid_argument",
+                conflict_code="invalid_argument",
+            )
+        if _is_fenced_worker_env(self.environ):
+            return QueueAdmissionPreview(
+                board=board,
+                mode="queue",
+                would_status="",
+                effective_assignee="",
+                dispatch_enabled=None,
+                would_dispatch=False,
+                summary="Inside a running Kanban worker; Queue for Hermes is disabled.",
+                ok=False,
+                outcome="unsupported",
+                conflict_code="fenced_worker",
+            )
+        probe = self.guarded.probe_capabilities()
+        refusal = probe.refusal_reason("queue-admission")
+        if refusal is not None:
+            return QueueAdmissionPreview(
+                board=board,
+                mode="queue",
+                would_status="",
+                effective_assignee="",
+                dispatch_enabled=None,
+                would_dispatch=False,
+                summary=refusal,
+                ok=False,
+                outcome="unsupported",
+                conflict_code="unsupported",
+            )
+        idem = idempotency_key or f"omh-queue-{uuid.uuid4().hex[:12]}"
+        args = [
+            "--board", board, "create",
+            "--admission", "queue",
+            "--dry-run",
+            "--priority", str(int(priority)),
+            "--idempotency-key", idem,
+            "--json",
+        ]
+        if assignee.strip():
+            args.extend(["--assignee", assignee.strip()])
+        if body.strip():
+            args.append(f"--body={body}")
+        for parent in parents:
+            if parent.strip():
+                args.append(f"--parent={parent.strip()}")
+        args.extend(["--", clean_title])
+        try:
+            proc = self.guarded._run_raw(*args)
+        except FileNotFoundError as exc:
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status="", effective_assignee="",
+                dispatch_enabled=None, would_dispatch=False, summary=str(exc),
+                ok=False, outcome="unsupported", conflict_code="unsupported", idempotency_key=idem,
+            )
+        except subprocess.TimeoutExpired:
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status="", effective_assignee="",
+                dispatch_enabled=None, would_dispatch=False,
+                summary="Hermes timed out during Queue for Hermes preview.",
+                ok=False, outcome="unknown", idempotency_key=idem,
+            )
+        except OSError as exc:
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status="", effective_assignee="",
+                dispatch_enabled=None, would_dispatch=False,
+                summary=f"Failed to invoke Hermes ({exc}).",
+                ok=False, outcome="unknown", idempotency_key=idem,
+            )
+
+        parsed, err_msg = self._validate_queue_receipt_envelope(
+            proc.stdout, proc.stderr, board=board, idempotency_key=idem, dry_run=True
+        )
+        if parsed is None:
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status="", effective_assignee="",
+                dispatch_enabled=None, would_dispatch=False, summary=err_msg,
+                ok=False, outcome="unknown", idempotency_key=idem,
+            )
+        side = parsed.get("side_effects")
+        if not isinstance(side, Mapping) or side.get("db_committed") is not False:
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status="", effective_assignee="",
+                dispatch_enabled=None, would_dispatch=False,
+                summary="Preview receipt did not confirm that no database write occurred.",
+                ok=False, outcome="unknown", idempotency_key=idem,
+            )
+        extra = parsed["extra"]
+        policy = extra.get("policy") if isinstance(extra.get("policy"), Mapping) else {}
+        eff_owner = str(policy.get("effective_owner") or "")
+        owner_source = str(policy.get("owner_source") or "")
+        owner_claimable = policy.get("owner_claimable") if isinstance(policy.get("owner_claimable"), bool) else None
+        disp_enabled = policy.get("dispatch_in_gateway") if isinstance(policy.get("dispatch_in_gateway"), bool) else None
+        policy_status = str(policy.get("policy_status") or "")
+        policy_digest = str(policy.get("policy_digest") or "")
+        gateway_running = policy.get("gateway_running") if isinstance(policy.get("gateway_running"), bool) else None
+        gateway_message = str(policy.get("gateway_message") or "")
+        predicted_status = str(extra.get("predicted_status") or "")
+        idempotent_replay = bool(extra.get("idempotent_replay"))
+        raw_outcome = str(parsed.get("outcome") or "")
+        conflict_code = str(parsed.get("conflict_code")) if parsed.get("conflict_code") is not None else None
+
+        if not bool(parsed.get("ok")):
+            outcome = raw_outcome if raw_outcome in {"refused", "conflict", "invalid_argument", "unsupported"} else "unknown"
+            return QueueAdmissionPreview(
+                board=board,
+                mode="queue",
+                would_status=predicted_status,
+                effective_assignee=eff_owner,
+                dispatch_enabled=disp_enabled,
+                would_dispatch=False,
+                summary=str(parsed.get("message") or "Queue for Hermes refused."),
+                ok=False,
+                outcome=outcome,
+                conflict_code=conflict_code,
+                owner_source=owner_source,
+                owner_claimable=owner_claimable,
+                policy_status=policy_status,
+                policy_digest=policy_digest,
+                idempotency_key=idem,
+                idempotent_replay=idempotent_replay,
+                gateway_running=gateway_running,
+                gateway_message=gateway_message,
+            )
+
+        if proc.returncode != 0 or raw_outcome != "dry_run" or predicted_status not in {"ready", "todo"}:
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status="", effective_assignee=eff_owner,
+                dispatch_enabled=disp_enabled, would_dispatch=False,
+                summary="Preview receipt had unexpected outcome or missing predicted_status.",
+                ok=False, outcome="unknown", idempotency_key=idem,
+            )
+        if not idempotent_replay and (not policy or policy.get("admission_allowed") is not True or not policy_digest):
+            return QueueAdmissionPreview(
+                board=board, mode="queue", would_status=predicted_status, effective_assignee=eff_owner,
+                dispatch_enabled=disp_enabled, would_dispatch=False,
+                summary="Preview receipt missing policy digest or admission approval.",
+                ok=False, outcome="unknown", idempotency_key=idem,
+            )
+
+        would_dispatch = bool(predicted_status == "ready" and eff_owner and disp_enabled is True)
+        note = self._dispatch_eligibility_note(
+            would_status=predicted_status,
+            effective_assignee=eff_owner,
+            dispatch_enabled=disp_enabled,
+            gateway_running=gateway_running,
+        )
+        return QueueAdmissionPreview(
+            board=board,
+            mode="queue",
+            would_status=predicted_status,
+            effective_assignee=eff_owner,
+            dispatch_enabled=disp_enabled,
+            would_dispatch=would_dispatch,
+            summary=str(parsed.get("message") or f"Preview: would create task in {predicted_status!r}"),
+            ok=True,
+            outcome="dry_run",
+            conflict_code=None,
+            owner_source=owner_source,
+            owner_claimable=owner_claimable,
+            policy_status=policy_status,
+            policy_digest=policy_digest,
+            idempotency_key=idem,
+            idempotent_replay=idempotent_replay,
+            existing_task_id=str(parsed.get("task_id")) if parsed.get("task_id") else None,
+            gateway_running=gateway_running,
+            gateway_message=gateway_message,
+            dispatch_eligibility_note=note,
+        )
+
+    def queue_for_hermes(
+        self,
+        board: str,
+        title: str,
+        *,
+        body: str = "",
+        priority: int = 0,
+        parents: Sequence[str] = (),
+        assignee: str = "",
+        preview: QueueAdmissionPreview,
+    ) -> CaptureResult:
+        """Deliberate guarded Queue for Hermes admission pinned to preview digest and status."""
+        clean_title = title.strip()
+        if not clean_title:
+            return CaptureResult(
+                ok=False, outcome="invalid_argument", board=board, task_id=None,
+                status="", assignee="", message="Title is required.", preview=preview, db_committed=False,
+            )
+        if not SLUG.fullmatch(board):
+            return CaptureResult(
+                ok=False, outcome="invalid_argument", board=board, task_id=None,
+                status="", assignee="", message=f"Invalid board slug: {board!r}", preview=preview, db_committed=False,
+            )
+        if _is_fenced_worker_env(self.environ):
+            return CaptureResult(
+                ok=False, outcome="unsupported", board=board, task_id=None,
+                status="", assignee="", message="Inside a running Kanban worker; Queue for Hermes is disabled.",
+                preview=preview, db_committed=False,
+            )
+        if (
+            not preview.ok
+            or preview.board != board
+            or preview.mode != "queue"
+            or not preview.policy_digest
+            or not preview.would_status
+            or not preview.idempotency_key
+        ):
+            return CaptureResult(
+                ok=False, outcome="invalid_argument", board=board, task_id=None,
+                status="", assignee="",
+                message="Valid Queue for Hermes preview with policy digest and predicted status is required.",
+                preview=preview, db_committed=False,
+            )
+        probe = self.guarded.probe_capabilities()
+        refusal = probe.refusal_reason("queue-admission")
+        if refusal is not None:
+            return CaptureResult(
+                ok=False, outcome="unsupported", board=board, task_id=None,
+                status="", assignee="", message=refusal, preview=preview, db_committed=False,
+            )
+        args = [
+            "--board", board, "create",
+            "--admission", "queue",
+            "--priority", str(int(priority)),
+            "--idempotency-key", preview.idempotency_key,
+            "--expected-policy-digest", preview.policy_digest,
+            "--expected-status", preview.would_status,
+            "--json",
+        ]
+        if assignee.strip():
+            args.extend(["--assignee", assignee.strip()])
+        if body.strip():
+            args.append(f"--body={body}")
+        for parent in parents:
+            if parent.strip():
+                args.append(f"--parent={parent.strip()}")
+        args.extend(["--", clean_title])
+        try:
+            proc = self.guarded._run_raw(*args)
+        except FileNotFoundError as exc:
+            return CaptureResult(
+                ok=False, outcome="unsupported", board=board, task_id=None,
+                status="", assignee="", message=str(exc), preview=preview,
+                idempotency_key=preview.idempotency_key, db_committed=False,
+            )
+        except subprocess.TimeoutExpired:
+            return CaptureResult(
+                ok=False, outcome="unknown", board=board, task_id=None,
+                status="", assignee="",
+                message="Hermes timed out during Queue for Hermes; refresh state before retrying — the write may have landed.",
+                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            )
+        except OSError as exc:
+            return CaptureResult(
+                ok=False, outcome="unknown", board=board, task_id=None,
+                status="", assignee="",
+                message=f"Could not invoke Hermes ({exc}); refresh state before retrying.",
+                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            )
+
+        parsed, err_msg = self._validate_queue_receipt_envelope(
+            proc.stdout, proc.stderr, board=board, idempotency_key=preview.idempotency_key, dry_run=False
+        )
+        if parsed is None:
+            return CaptureResult(
+                ok=False, outcome="unknown", board=board, task_id=None,
+                status="", assignee="", message=err_msg, preview=preview,
+                idempotency_key=preview.idempotency_key, db_committed=None,
+            )
+
+        extra = parsed["extra"]
+        raw_ok = bool(parsed.get("ok"))
+        raw_outcome = str(parsed.get("outcome") or "")
+        task_id = str(parsed.get("task_id") or "").strip() or None
+        receipt = TypedReceipt.from_payload(parsed, action="create", board=board, task_id=task_id or "")
+
+        if raw_ok:
+            after = parsed.get("after")
+            replay = raw_outcome == "idempotent_replay"
+            if (
+                proc.returncode != 0
+                or raw_outcome not in {"applied", "idempotent_replay"}
+                or task_id is None or not TASK_ID.fullmatch(task_id)
+                or not isinstance(after, Mapping) or after.get("task_id") != task_id
+                or not isinstance(after.get("status"), str) or not after["status"]
+                or receipt.db_committed is not (not replay)
+                or extra.get("idempotent_replay") is not replay
+                or (not replay and (after["status"] != preview.would_status
+                                    or after.get("assignee") != preview.effective_assignee))
+            ):
+                return CaptureResult(
+                    ok=False, outcome="unknown", board=board, task_id=task_id,
+                    status="", assignee="",
+                    message="Hermes returned an incomplete or unexpected queue receipt; refresh before retrying.",
+                    preview=preview, idempotency_key=preview.idempotency_key, db_committed=None, receipt=receipt,
+                )
+            status = str(after["status"])
+            assignee_out = str(after.get("assignee") or "")
+            if replay:
+                msg = f"Idempotent replay: {task_id} ({status}, owner={assignee_out or '-'})."
+            elif status == "ready" and assignee_out:
+                msg = (
+                    f"Queued {task_id} ({status}, owner={assignee_out}) · "
+                    f"eligible for gateway dispatch (no worker launched by OMH)."
+                )
+            else:
+                msg = f"Queued {task_id} ({status}, owner={assignee_out or '-'})."
+            return CaptureResult(
+                ok=True,
+                outcome=raw_outcome,
+                board=board,
+                task_id=task_id,
+                status=status,
+                assignee=assignee_out,
+                message=msg,
+                preview=preview,
+                conflict_code=None,
+                idempotency_key=preview.idempotency_key,
+                idempotent_replay=replay,
+                db_committed=receipt.db_committed,
+                receipt=receipt,
+            )
+
+        outcome = raw_outcome if raw_outcome in {"refused", "conflict", "invalid_argument", "unsupported", "unknown", "partial"} else "unknown"
+        if outcome != "partial" and (proc.returncode == 0 or receipt.db_committed is not False):
+            outcome = "unknown"
+        return CaptureResult(
+            ok=False,
+            outcome=outcome,
+            board=board,
+            task_id=task_id,
+            status="",
+            assignee="",
+            message=str(parsed.get("message") or "Queue for Hermes refused."),
+            preview=preview,
+            conflict_code=receipt.conflict_code,
+            idempotency_key=preview.idempotency_key,
+            idempotent_replay=bool(extra.get("idempotent_replay")),
+            db_committed=receipt.db_committed if outcome != "unknown" else None,
+            receipt=receipt,
+        )
+
     def _execute_guarded(
         self, board: str, action: str, args: Sequence[str], *, task_id: str, pin: PreconditionPin,
     ) -> TypedReceipt:
@@ -1292,17 +1757,24 @@ class TriageCaptureSubpage(SubpageHandler):
         mutator: TicketMutator,
         *,
         on_created: Callable[[CaptureResult], None] | None = None,
+        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
     ) -> None:
         self.board = board
         self.board_info = board_info
         self.mutator = mutator
         self.on_created = on_created
+        self.run_background = run_background
         self.title_composer = Composer(records_history=False)
         self.body_composer = Composer(records_history=False)
         self.priority_text = "0"
         self.field_index = 0  # 0=title, 1=body, 2=priority
         self.preview_open = False
         self.confirming = False
+        self.queue_confirming = False
+        self.queue_preview_loading = False
+        self.queue_applying = False
+        self.queue_preview: QueueAdmissionPreview | None = None
+        self._preview_seq = 0
         self.status_message = ""
         self.last_result: CaptureResult | None = None
         self._submit_locked = False
@@ -1323,14 +1795,109 @@ class TriageCaptureSubpage(SubpageHandler):
             board_info=self.board_info,
         )
 
+    def _parsed_priority(self) -> int:
+        try:
+            return int(self.priority_text or "0")
+        except ValueError:
+            return 0
+
+    def cancel_pending_preview(self) -> None:
+        self._preview_seq += 1
+        self.queue_preview_loading = False
+        self.status_message = "Queue for Hermes preview cancelled (draft preserved)."
+
+    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
+        was_applying = self.queue_applying
+        self.queue_preview_loading = False
+        self.queue_applying = False
+        self.queue_confirming = False
+        self.status_message = message
+        if refresh_required or was_applying:
+            self._submit_locked = True
+
+    def _on_queue_preview_loaded(self, seq: int, res: object) -> None:
+        if seq != self._preview_seq:
+            return
+        self.queue_preview_loading = False
+        if not isinstance(res, QueueAdmissionPreview):
+            self.status_message = "Invalid preview response."
+            return
+        self.queue_preview = res
+        if res.ok:
+            self.queue_confirming = True
+            self.status_message = ""
+        else:
+            self.queue_confirming = False
+            self.status_message = res.summary
+
+    def _on_queue_applied(self, res: object) -> bool:
+        self.queue_applying = False
+        if not isinstance(res, CaptureResult):
+            self.queue_confirming = False
+            self._submit_locked = True
+            self.status_message = "Invalid queue admission receipt."
+            return True
+        self.last_result = res
+        self.queue_confirming = False
+        self.status_message = res.message
+        if res.outcome in {"unknown", "partial", "unexpected_status"}:
+            self._submit_locked = True
+        if res.ok:
+            if self.on_created is not None:
+                self.on_created(res)
+            return False
+        return True
+
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         if self._submit_locked:
             return not (isinstance(event, Key) and event.name == ESCAPE)
+        if self.queue_applying or self.queue_preview_loading:
+            if isinstance(event, Key) and event.name == ESCAPE and self.queue_preview_loading:
+                self.cancel_pending_preview()
+            return True
         if isinstance(event, Paste):
+            if self.queue_confirming or self.confirming:
+                return True
             if self.field_index == 0:
                 self.title_composer.handle(event)
             elif self.field_index == 1:
                 self.body_composer.handle(event)
+            return True
+        if self.queue_confirming:
+            if event.name == CHAR and not event.ctrl and not event.alt and event.char.lower() == "y":
+                preview = self.queue_preview
+                if preview is None or not preview.ok:
+                    self.queue_confirming = False
+                    return True
+                prio = self._parsed_priority()
+                if self.run_background is not None:
+                    self.queue_applying = True
+                    self.status_message = "Queuing for Hermes..."
+                    self.run_background(
+                        "queue_apply",
+                        lambda: self.mutator.queue_for_hermes(
+                            self.board,
+                            self.title_composer.text,
+                            body=self.body_composer.text,
+                            priority=prio,
+                            preview=preview,
+                        ),
+                        lambda res: (self._on_queue_applied(res), None)[1],
+                    )
+                    return True
+                res = self.mutator.queue_for_hermes(
+                    self.board,
+                    self.title_composer.text,
+                    body=self.body_composer.text,
+                    priority=prio,
+                    preview=preview,
+                )
+                return self._on_queue_applied(res)
+            if event.name in {ESCAPE, ENTER} or (event.name == CHAR and event.char.lower() == "n"):
+                self.queue_confirming = False
+                self.queue_preview = None
+                self.status_message = "Queue for Hermes cancelled (draft preserved)."
+                return True
             return True
         if event.name == ESCAPE:
             if self.confirming:
@@ -1340,10 +1907,7 @@ class TriageCaptureSubpage(SubpageHandler):
             return False
         if self.confirming:
             if event.name == ENTER:
-                try:
-                    prio = int(self.priority_text or "0")
-                except ValueError:
-                    prio = 0
+                prio = self._parsed_priority()
                 res = self.mutator.capture_triage(
                     self.board,
                     self.title_composer.text,
@@ -1371,6 +1935,36 @@ class TriageCaptureSubpage(SubpageHandler):
         if event.name == CHAR and event.ctrl and event.char == "p":
             self.preview_open = not self.preview_open
             return True
+        if event.name == CHAR and event.ctrl and event.char == "q":
+            if not self.title_composer.text.strip():
+                self.status_message = "Title is required to Queue for Hermes."
+                return True
+            self._preview_seq += 1
+            seq = self._preview_seq
+            prio = self._parsed_priority()
+            if self.run_background is not None:
+                self.queue_preview_loading = True
+                self.queue_preview = None
+                self.status_message = "Loading Queue for Hermes preview..."
+                self.run_background(
+                    "queue_preview",
+                    lambda: self.mutator.preview_queue_for_hermes(
+                        self.board,
+                        self.title_composer.text,
+                        body=self.body_composer.text,
+                        priority=prio,
+                    ),
+                    lambda res: self._on_queue_preview_loaded(seq, res),
+                )
+            else:
+                res = self.mutator.preview_queue_for_hermes(
+                    self.board,
+                    self.title_composer.text,
+                    body=self.body_composer.text,
+                    priority=prio,
+                )
+                self._on_queue_preview_loaded(seq, res)
+            return True
         if event.name == ENTER:
             if not self.title_composer.text.strip():
                 self.status_message = "Title is required for triage capture."
@@ -1390,7 +1984,24 @@ class TriageCaptureSubpage(SubpageHandler):
         return True
 
     def render_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
-        lines: list[Line] = [
+        if self.queue_confirming and self.queue_preview is not None:
+            qp = self.queue_preview
+            owner_txt = qp.effective_assignee or "(none)"
+            if qp.owner_source:
+                owner_txt = f"{owner_txt} ({qp.owner_source})"
+            lines: list[Line] = [
+                truncate_line(_line(f"  Queue for Hermes · {self.board} (deliberate admission)", theme.heading), cols),
+                truncate_line(_line(f"  Title: {self.title_composer.text.strip()} · Priority: {self._parsed_priority()}", theme.text), cols),
+                truncate_line(_line(f"  Predicted status: {qp.would_status or '-'} · Owner: {owner_txt}", theme.text), cols),
+                truncate_line(_line(
+                    f"  Policy: {qp.policy_status or '-'} · Dispatch enabled: {qp.dispatch_enabled} · Digest: {qp.policy_digest[:16]}",
+                    theme.muted,
+                ), cols),
+                truncate_line(_line(f"  {qp.dispatch_eligibility_note or qp.summary}", theme.muted), cols),
+                truncate_line(_line("  Confirm Queue for Hermes? [y] queue · [n/Enter/Esc] cancel (default Cancel)", theme.heading), cols),
+            ]
+            return lines[: max(1, room)]
+        lines = [
             truncate_line(_line(f"  New Triage Ticket · {self.board} (no dispatch)", theme.heading), cols),
             truncate_line(_line(
                 f"  {'› ' if self.field_index == 0 else '  '}Title: {self.title_composer.text or '_'}",
@@ -1419,9 +2030,15 @@ class TriageCaptureSubpage(SubpageHandler):
     def hints(self) -> tuple[str, ...]:
         if self._submit_locked:
             return ("Outcome uncertain · Esc back · refresh before retrying",)
+        if self.queue_applying:
+            return ("Queuing for Hermes...",)
+        if self.queue_preview_loading:
+            return ("Loading Queue for Hermes preview · Esc cancel",)
+        if self.queue_confirming:
+            return ("y confirm Queue for Hermes · n/Enter/Esc cancel (default Cancel)",)
         if self.confirming:
             return ("Enter confirm triage capture · Esc cancel",)
-        return ("Tab next field · Ctrl+P queue preview · Enter review & capture · Esc cancel",)
+        return ("Tab next field · Ctrl+P queue preview · Ctrl+Q queue for Hermes · Enter triage capture · Esc cancel",)
 
 
 class TicketEditSubpage(SubpageHandler):
@@ -1772,11 +2389,18 @@ class TicketIntegration:
 
     def on_create(self, view: KanbanView) -> None:
         board = view.board or view.client.board()
+
+        def on_created(res: CaptureResult) -> None:
+            view.message = res.message
+            view.close_subpage()
+            view.request_refresh()
+
         handler = TriageCaptureSubpage(
             board,
             view.board_info,
             self.mutator,
-            on_created=lambda _res: view.request_refresh(),
+            on_created=on_created,
+            run_background=view.run_subpage_work,
         )
         view.open_subpage(handler, back_page="list")
 

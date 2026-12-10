@@ -992,7 +992,9 @@ wake pipe on real Windows pipes.
   `f` filters by status, `c` captures a triage ticket (without dispatching), `o`
   opens board/worker operations, `?` shows keys, and `r` refreshes. Guarded
   lifecycle, review, and soft-archive writes use Hermes' precondition contract
-  when the host supports it.
+  when the host supports it. In the capture form, `Ctrl+Q` previews **Queue for
+  Hermes** on supported hosts. Check the owner and initial status before pressing
+  `y` to queue; `Enter` or `Esc` cancels without discarding the draft.
 - A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, an
   agent's log, the bot board, `/keys`) takes the mouse for itself, since that
   screen has no scrollback for the terminal to scroll: the wheel scrolls the
