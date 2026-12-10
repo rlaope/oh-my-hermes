@@ -1398,7 +1398,17 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     // (still waiting, or run and now in the transcript under its own id), so the old copy goes, even when its turn
     // already started and it reads "Read"
     // `s-<admission>`: the person's message of the turn that had just started, before Hermes saved it; the same holds
-    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) return false;
+    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) {
+      // what only this app has (the pictures sent with it, the text as typed) moves to the row this read shows for
+      // it: the next `s-` row once its turn starts, or the saved one. Dropped here, the picture left the bubble the
+      // moment Hermes took the message from its queue
+      if (i.files || i.sent || i.skills) {
+        const sent = i.sent ?? i.text;
+        const twin = server.find((s) => s.kind === "user" && !s.files && (s.text === sent || s.text === i.text) && s.ts >= i.ts - 120);
+        if (twin) Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
+      }
+      return false;
+    }
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
