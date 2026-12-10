@@ -355,7 +355,7 @@ class CronProofTests(unittest.TestCase):
             )
             (out_dir / "silent_stop").mkdir(parents=True)
             (out_dir / "silent_stop" / "monitor_last_output.txt").write_text(
-                "next=stop_watch reason=pr_merged\n", encoding="utf-8"
+                "next=stop_watch reason=state_unreadable path=/x/state.json\n", encoding="utf-8"
             )
 
             payload = cron_proof_payload(root, now=1796803200.0)
@@ -366,11 +366,32 @@ class CronProofTests(unittest.TestCase):
 
             self.assertEqual(jobs["silent_stop"]["health_state"], "needs_action")
             self.assertEqual(jobs["silent_stop"]["monitor_signal"]["kind"], "stop_watch")
-            self.assertEqual(jobs["silent_stop"]["monitor_signal"]["reason"], "pr_merged")
+            self.assertEqual(jobs["silent_stop"]["monitor_signal"]["reason"], "state_unreadable")
 
             self.assertEqual(jobs["retry_job"]["health_state"], "retrying_transient")
             self.assertEqual(jobs["retry_job"]["execution_state"], "failed")
             self.assertEqual(jobs["retry_job"]["delivery_state"], "pending")
+
+    def test_a_watch_that_ended_on_its_own_is_not_a_silent_failure(self) -> None:
+        # pr_watch.py prints these when the PR merged or closed, or the deadline passed (src/skills/pr_watch_toolkit)
+        for reason in ("merged", "closed", "deadline"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                job_dir = Path(tmp) / "w"
+                job_dir.mkdir()
+                (job_dir / "monitor_last_output.txt").write_text(f"next=stop_watch reason={reason}\n", encoding="utf-8")
+                signal = cron_proof_module._read_monitor_signal(Path(tmp), "w")
+                self.assertEqual(signal["kind"], "stop_watch")
+                self.assertFalse(signal["silent_green"])
+                self.assertNotEqual(
+                    cron_proof_module._classify_health_state({"enabled": True}, [], [], signal, "none"), "needs_action"
+                )
+        with tempfile.TemporaryDirectory() as tmp:
+            job_dir = Path(tmp) / "w"
+            job_dir.mkdir()
+            (job_dir / "monitor_last_output.txt").write_text("next=stop_watch reason=state_unreadable\n", encoding="utf-8")
+            signal = cron_proof_module._read_monitor_signal(Path(tmp), "w")
+            self.assertTrue(signal["silent_green"])
+            self.assertEqual(cron_proof_module._classify_health_state({"enabled": True}, [], [], signal, "none"), "needs_action")
 
     def test_redaction_and_never_reads_dotenv(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

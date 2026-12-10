@@ -54,6 +54,10 @@ HEALTH_STATES: Final = (
 _JOB_ID_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _MONITOR_ERROR_RE: Final = re.compile(r"^error reason=([a-z_]{1,40})(?:\s|$)")
 _MONITOR_STOP_WATCH_RE: Final = re.compile(r"^next=stop_watch reason=([a-z_]{1,40})(?:\s|$)")
+# The reasons pr_watch.py stops a watch on its own (`stop_watch` for a merged or closed PR, or the deadline): the
+# watch ended, it did not fail. `state_unreadable` (and any other reason) stays a silent failure. Same set as the
+# omher bridge's WATCH_ENDED.
+_WATCH_ENDED_REASONS: Final = frozenset({"merged", "closed", "deadline"})
 
 _EXECUTION_COLS: Final = (
     "id",
@@ -332,7 +336,8 @@ def _read_monitor_signal(output_dir: Path, job_id: str) -> dict[str, Any] | None
             return {"kind": "error", "reason": err_match.group(1), "silent_green": True}
         stop_match = _MONITOR_STOP_WATCH_RE.match(line)
         if stop_match:
-            return {"kind": "stop_watch", "reason": stop_match.group(1), "silent_green": True}
+            reason = stop_match.group(1)
+            return {"kind": "stop_watch", "reason": reason, "silent_green": reason not in _WATCH_ENDED_REASONS}
     return None
 
 
