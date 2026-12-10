@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..maintenance.cron_proof import CRON_PROOF_SCHEMA
+from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..system.hashutil import sha256_text
 from ..system.paths import OmhPaths
 from .recurring_intents import (
@@ -25,7 +26,7 @@ def _instant(value: object) -> datetime | None:
     if not isinstance(value, str) or len(value) > 64:
         return None
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = strict_fromisoformat(value)
         return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
     except (ValueError, OverflowError):
         return None

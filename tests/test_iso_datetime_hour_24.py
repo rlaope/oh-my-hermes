@@ -182,6 +182,8 @@ def _stale_override(module: Any, *, deadline: str, expires: str) -> dict[str, ob
 # Each case maps a stamp to the site's observable result.
 Case = Callable[[Any], Callable[[str], object]]
 SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
+    ("src/workflows/recurring_intent_reconcile.py", "_instant"): (
+        "omh.workflows.recurring_intent_reconcile", [lambda m: m._instant]),
     ("src/coding/action_gate.py", "_stamp_age_seconds._parse"): (
         "omh.coding.action_gate", [lambda m: lambda s: m._stamp_age_seconds(s, "2020-01-03T00:00:00Z")]),
     ("src/tui/bot_board.py", "_record_time"): ("omh.tui.bot_board", [lambda m: m._record_time]),
