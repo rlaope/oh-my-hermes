@@ -144,6 +144,7 @@ BOARD_TITLE = "Hermes bots"
 WATCHES_TITLE = "Hermes watches"
 BOARD_KEYS = "↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh  q close"
 WATCHES_KEYS = "↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh  q close"
+WATCH_DETAIL_KEYS = "a actions  f fix draft  x run draft  / search  ←/h back  r refresh  q close"
 MESSAGE_KEYS = "↑↓ scroll  g/G ends  / search  ←/h back  r refresh  q close"
 TEMPLATE_SOURCE_KEYS = "↑↓/1-0 pick source  Enter/l next  ←/h/Esc cancel"
 TEMPLATE_FORM_KEYS = "Tab/↑↓ field  ←/→ interval  Enter stage prompt  Esc back"
@@ -2445,6 +2446,7 @@ class BotBoard(Pager):
     highlighted_watch: tuple[str, str] | None = None
     opened: SessionRow | None = None  # the level-2 row level 3 shows, for its header until its own row is read
     pending_draft: str | None = None
+    pending_watch_action_target: tuple[str, str] | None = None
     _span: tuple[int, int] = field(default=(0, 0), init=False, repr=False, compare=False)
     _head: int = field(default=2, init=False, repr=False, compare=False)  # the first item's row: the header is above
     _follow: bool = field(default=True, init=False, repr=False, compare=False)
@@ -2658,6 +2660,8 @@ class BotBoard(Pager):
             self._filter_active = True
         elif char == "n" and self.view.tab == "watches" and self.view.watch_key is None:
             self.open_new_watch()
+        elif self.view.watch_key is not None and char in ("a", "f", "x"):
+            return self._handoff_watch(char)
         elif event.name in (ENTER, RIGHT) or char == "l":
             self._open()
         elif self.view.session or self.view.watch_key is not None:
@@ -2679,6 +2683,31 @@ class BotBoard(Pager):
         elif event.name == END or char == "G":
             self._move(self._count())
         return True
+
+    def _handoff_watch(self, key: str) -> bool:
+        target = self.view.watch_key
+        if target is None or self.snapshot is None or _find_watch_job(self.snapshot.watches_view, target) is None:
+            return True
+        profile, job_id = target
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", profile) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", job_id,
+        ):
+            return True
+        if key == "a":
+            self.pending_watch_action_target = target
+        elif key == "f":
+            self.pending_draft = (
+                f"Diagnose the Hermes watch with profile `{profile}` and job ID `{job_id}`. "
+                "Compare the schedule, last execution, delivery, and open incidents. Explain the cause and "
+                "propose a fix and a verification step. Ask before changing the watch."
+            )
+        else:
+            self.pending_draft = (
+                f"Run the Hermes watch with profile `{profile}` and job ID `{job_id}` once using the native "
+                "cronjob run action. Verify the exact profile and job first; if they cannot be verified, stop. "
+                "Report the observed admission or result without changing the schedule."
+            )
+        return False
 
     def _at_list_level(self) -> bool:
         if self.view.tab == "watches":
@@ -2871,7 +2900,7 @@ class BotBoard(Pager):
         elif self._filter_active:
             keys = f"Filter: {self._active_filter()}_  (Enter keep · Esc clear)"
         elif self.view.tab == "watches":
-            keys = MESSAGE_KEYS if self.view.watch_key is not None else WATCHES_KEYS
+            keys = WATCH_DETAIL_KEYS if self.view.watch_key is not None else WATCHES_KEYS
         elif self.view.session:
             keys = MESSAGE_KEYS
         else:

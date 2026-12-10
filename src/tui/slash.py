@@ -123,7 +123,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("dag", LOCAL, "Show the delegation graph whole, with full boxes, in a pager", echo_bare=False),
     SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only (also Ctrl+S)",
                  echo_bare=False),
-    SlashCommand("watches", LOCAL, "Inspect cron watches and health, read-only (/watches [new])", echo_bare=False),
+    SlashCommand("watches", LOCAL, "Inspect cron watches and health or open controls (/watches new, /watches act PROFILE:JOB_ID)", echo_bare=False),
     SlashCommand("kanban", LOCAL, "Browse Kanban tickets and Needs You (/kanban needs)", echo_bare=False),
     SlashCommand("gateway", LOCAL, "Restart Hermes' gateway and reattach to this session (/gateway restart)"),
     SlashCommand("copy", LOCAL, "Copy the last reply to the clipboard"),
