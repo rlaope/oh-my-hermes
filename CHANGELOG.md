@@ -25,6 +25,25 @@ All notable changes will be documented here.
   contract that documents training use now reads as a conflict even when no retention period is published.
   Editorial and unmeasured.
 
+  - **Plan or API key, the operator's pick.** A machine that links both the plan and a Gemini API key has two
+    billing routes for the same models, and OMH no longer refuses to route them: `omh model-chains provider
+    gemini-route plan|api-key|clear` records the choice as `gemini_route` (`plan` or `api_key`) in
+    `~/.omh/routing/providers.json`, and the model-setup skill asks it. Left unset, the plan serves them; the route
+    result (`gemini_route_notice`) and `omh model-chains show` then say "Both Google routes are linked (the Google
+    AI Ultra plan and a Gemini API key); the plan serves the Gemini models. Pick one with ...". Dispatch, the
+    fallback walk and the setup recommendations follow the same choice, and one model can still name its own route
+    in `routing/model-providers.json`. The plugin's legacy provider ids `google-account`, `solstice` and
+    `solstice-oauth` read as the plan too, so `model.provider: solstice` is no longer a gateway.
+  - **7-day sign-in.** `omh model-chains show` reminds that the plan sign-in lasts 7 days with no silent renewal and,
+    when the plugin's account store records it, prints when the grant ends or that it has ended. An expired grant
+    still counts as linked (the auth.json pool row stays), so the plan models fail until the next sign-in.
+  - **Artistry label.** Gemini 4 Neon at `high` now heads both `deep` and `artistry`, so a projected Neon `high`
+    entry labels as `deep`; the owner accepted this collision.
+  - **Rollback.** An older OMH refuses a `providers.json` that records the `google-ai-ultra` kind or the
+    `gemini_route` field ("invalid: unsupported fields" or an unknown kind) and ignores the whole document. Before
+    rolling back, run `omh model-chains provider gemini-route clear` and
+    `omh model-chains provider clear google-ai-ultra` (or delete the file and rerun `omh setup`).
+
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
   and whether omher already offers it, the person added it, or its program is installed; search matches name and
