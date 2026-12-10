@@ -1258,7 +1258,8 @@ class GraphqlForkAndAdoptTests(_Home):
     def test_on_refuses_an_upstream_on_another_host_or_malformed(self):
         for value in ("ghe.corp.example/upstream/repo", "upstream", "-x/repo", "a/b/c/d"):
             with self.subTest(value=value):
-                result = self.cli("on", "--branch-prefix", "bot/", "--upstream", value, "--json")
+                # `--upstream=<value>`: a value starting with `-` reaches the check instead of argparse.
+                result = self.cli("on", "--branch-prefix", "bot/", f"--upstream={value}", "--json")
                 self.assertEqual(result.code, pr_delivery_cli.EXIT_REFUSED, result.stdout + result.stderr)
         self.assertEqual(self.state()["state"], "off")
 
