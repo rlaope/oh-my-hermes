@@ -780,6 +780,24 @@ reports from then on (measured on herdr 0.9.5: the pane stayed at `working`,
 or left the list); a gateway daemon started from the child would also keep the
 pane's id after the pane closed.
 
+## herdr-core (the Herdr app)
+
+The Herdr desktop app runs its terminals in herdr-core (`hc`), which sets
+`HC_TERMINAL_ID` (not `HERDR_ENV`/`HERDR_PANE_ID`) and counts a pane as an
+agent only from the program's own OSC 7501 Program Status reports; the app
+rings and posts its notice when one says `done` while the person looks
+elsewhere. Where `HC_TERMINAL_ID` is set, or anywhere with
+`OMH_TUI_PROGRAM_STATUS=1` (never with `=0`), the TUI writes the state its
+title shows as `ESC ] 7501 ; state=<word>:app=omh ST`: `working` as the state
+turns `running`, `blocked` with `:kind=permission` (an approval), `:kind=auth`
+(a password or a secret) or `:kind=question` (anything else) while a request
+waits on the person, and `done` once either ends; each time that changes and
+never per frame. Idle before any report says nothing, so a launch with no turn
+yet is not called finished. It never sends a `msg`, so no session text leaves
+the TUI. The way out, and a Ctrl+Z suspend, write `state=clear` once something
+was reported, so the pane back at its shell is no agent. It is state, not a
+ring: `OMH_TUI_BELL=0` leaves it on.
+
 ## Restarting Hermes' gateway
 
 `/gateway restart`, typed by the person or offered once after an update (see

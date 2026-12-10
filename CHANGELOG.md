@@ -18,6 +18,13 @@ All notable changes will be documented here.
   and tells the page the note's number; the page opens only what it registered under that number, and nothing in a
   notification is opened or run. A click no system reports (a toast from the Action Center) still opens the note on
   the next focus, as before.
+- **The OMH TUI tells the Herdr app (herdr-core) when a turn works, waits on you and finishes.** herdr-core counts
+  a pane as an agent only from OSC 7501 Program Status reports, and the existing herdr integration reaches only the
+  older `herdr pane report-agent` CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core panes do not set, so an OMH
+  pane in the Herdr app never showed as an agent and never rang when a turn ended. Where `HC_TERMINAL_ID` is set (or
+  anywhere with `OMH_TUI_PROGRAM_STATUS=1`; `=0` turns it off), the TUI writes `working`, `blocked` with what the open
+  request waits on (`permission`, `auth` or `question`) and `done`, on change only and never with a message, and
+  `state=clear` on the way out and at a Ctrl+Z suspend. docs/OMH-TUI-BOUNDARY.md describes it under herdr-core.
 
 - **omher: browse the official ACP registry on Settings › Agents and from the + menu.** A "Browse ACP registry"
   step lists every agent of the Agent Client Protocol registry with its icon, version, short description, licence
