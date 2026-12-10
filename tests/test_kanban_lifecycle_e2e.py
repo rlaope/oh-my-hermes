@@ -184,6 +184,7 @@ def _commit_file(repo: Path, rel: str, content: str, message: str) -> str:
 class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.omh_home = self.root / "omh"
         self.hermes_home = self.root / "hermes"
@@ -212,7 +213,6 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         self._env.stop()
         session_attendance.reset_session_attendance()
         nudge_budget.reset_nudge_budget()
-        self._tmp.cleanup()
 
     def _init_db(self) -> None:
         conn = sqlite3.connect(self.db_path)

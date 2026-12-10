@@ -238,12 +238,11 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, path)
-    except Exception:
+    finally:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
-        raise
 
 
 def normalize_verify_commands(raw_commands: object) -> list[dict[str, Any]]:
