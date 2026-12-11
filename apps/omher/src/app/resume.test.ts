@@ -55,6 +55,17 @@ describe("resume snapshot", () => {
     expect(back.session).toBe("s25");
   });
 
+  it("keeps the open thread of the bot's chat, and none for a session, Settings or a bot that is gone", () => {
+    const snap = buildResume({ ...input(), thread: "th-1" }, T);
+    expect(parseResume(JSON.stringify(snap))!.thread).toBe("th-1");
+    expect(buildResume({ ...input({ view: "settings" }), thread: "th-1" }, T).thread).toBeNull();
+    expect(buildResume({ ...input({ view: "session", session: "s2" }), thread: "th-1" }, T).thread).toBeNull();
+    expect(forBots(snap, ["friren"]).thread).toBeNull();
+    // a snapshot from before the field: no thread
+    const { thread: _t, ...old } = snap;
+    expect(parseResume(JSON.stringify(old))!.thread).toBeNull();
+  });
+
   it("an open session is the view; Settings is not (a restart opens the chat behind it)", () => {
     expect(buildResume(input({ view: "session", session: "s2" }), T)).toMatchObject({ view: "session", session: "s2" });
     expect(buildResume(input({ view: "settings" }), T)).toMatchObject({ view: "chat", session: null });

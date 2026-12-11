@@ -235,6 +235,27 @@
   color: var(--body);
 }
 
+/* thread.list failed after its retries: one quiet line under the bot (and its kept rows), Retry reads it again */
+.th-fail {
+  margin: -4px 0 4px calc(var(--side-x) + 28px);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
+}
+.th-fail-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+.th-fail-retry:hover,
+.th-fail-retry:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 [data-theme="light"] .th-tree {
   --th-line: color-mix(in srgb, var(--quiet) 45%, transparent);
 }

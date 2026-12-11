@@ -85,6 +85,7 @@ import type {
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
+import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
 import { doneOf, sleptFor, type LastDone } from "./workStatus";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
@@ -775,8 +776,11 @@ export interface AppState {
   models: Record<string, ModelOptions>;
   /** Per bot: the composer's "Reply there" chip, if any. */
   replyTo: Record<string, ReplyChip | null>;
-  /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
+  /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. At boot the rows saved from the last
+   *  listing (threads/listCache.ts) stand in until the bridge answers. */
   threads: Record<string, ThreadRow[]>;
+  /** Bots whose `thread.list` failed again after its retries: one quiet line with Retry under the bot row. */
+  threadsFailed: Record<string, true>;
   /** Per bot: oh-my-her's dedicated separate KakaoTalk companion session id (`her.open`), absent until opened. */
   herSession: Record<string, string>;
   ui: Ui;
@@ -974,6 +978,9 @@ function readRoster(): string[] | null {
 
 export const ROSTER_KEY = "omher.roster";
 
+/** The waits before thread.list is asked again after a failure (two retries, then the failed line). */
+export const THREAD_RETRY_MS = [800, 2_000] as const;
+
 /** The first roster (no `omher.roster` yet): the bot saved for resume, then the pinned bots that still exist; with
  *  neither, the default profile (else the first bot). Bots the person hid from the old sidebar never enter it. */
 export function seedRoster(bots: readonly Bot[], resumeBot: string | null, pinned: readonly string[], hidden: readonly string[]): string[] {
@@ -1030,6 +1037,7 @@ export function initialState(): AppState {
     models: {},
     replyTo: {},
     threads: {},
+    threadsFailed: {},
     herSession: {},
     ui: {
       panelOpen: false,
@@ -1585,6 +1593,10 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
+  /** The rows saved from the last listing, for the bots not read yet in this run (boot, before any thread.list). */
+  | { type: "threads.cached"; threads: Record<string, ThreadRow[]> }
+  /** A bot's thread.list failed after its retries (true), or was read again (false). */
+  | { type: "threads.failed"; bot: string; failed: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
@@ -2235,6 +2247,15 @@ function reduceAction(state: AppState, a: Action): AppState {
           : r;
       });
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "threads.cached": {
+      const add = Object.entries(a.threads).filter(([b]) => !state.threads[b]);
+      return add.length ? { ...state, threads: { ...state.threads, ...Object.fromEntries(add) } } : state;
+    }
+    case "threads.failed": {
+      if (!!state.threadsFailed[a.bot] === a.failed) return state;
+      const { [a.bot]: _was, ...rest } = state.threadsFailed;
+      return { ...state, threadsFailed: a.failed ? { ...rest, [a.bot]: true } : rest };
     }
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
@@ -3255,6 +3276,8 @@ export interface Actions {
   reloadPlugins(bot: string, name?: string): Promise<OpMap["plugins.reload"]["result"]>;
   /** Re-read a bot's threads (`thread.list`). */
   loadThreads(bot: string): Promise<void>;
+  /** The failed-list line's Retry: read the bot's threads again, with its short retries. */
+  retryThreads(bot: string): Promise<void>;
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). */
   newThread(bot: string): Promise<string | null>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
@@ -3404,6 +3427,8 @@ export interface StoreOptions {
   watchSeen?: { get(bot: string): number | null; set(bot: string, ts: number): void };
   /** Automation answers found on (re)opening a chat that the person has not seen: the app shows one note per bot. */
   onWatchMissed?: (bot: string, rows: Msg[], state: AppState) => void;
+  /** Each bot's last listed threads, drawn at boot until `thread.list` answers (`getStore()` wires localStorage). */
+  threadCache?: ThreadCache;
   /** Same-window reload persistence for text-only held queue items (`getStore()` wires `sessionHeldQueueStorage`). */
   heldQueue?: {
     read(): Record<string, SavedHeldItem[]>;
@@ -3475,10 +3500,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const pendingRestoredQueues = new Map<string, SavedHeldItem[]>(Object.entries(initialSavedHeld));
   let lastSavedHeldJson = pendingRestoredQueues.size ? JSON.stringify(initialSavedHeld) : "";
   let restoringQueue = false;
+  const threadCache = opts.threadCache;
   const dispatch = (a: Action) => {
     const next = reduce(state, a);
     if (next === state) return;
+    const was = state;
     state = next;
+    // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
+    if (threadCache && was.threads !== next.threads && a.type !== "threads.cached")
+      for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows);
     snapshot = null;
     for (const l of [...listeners]) l();
     opts.onAction?.(a, state);
@@ -4029,7 +4059,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "select", bot, keepView });
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
-    if (!state.threads[bot]) jobs.push(loadThreads(bot));
+    if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
     if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
@@ -4064,7 +4094,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else staleThreads.add(t.bot);
       }
       const missingThreads = selectSidebarBots(state)
-        .filter((b) => online(b) && !state.threads[b.name] && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
+        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
         .map((b) => b.name);
       await Promise.allSettled([
         ...stale.map(readChat),
@@ -4214,10 +4244,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const PEEK_THREADS = 3;
   /** Per bot: count of `thread.list` requests currently in flight (guards opportunistic retries on bot.status). */
   const threadsInFlight = new Map<string, number>();
+  /** Bots whose `thread.list` answered in this run (rows saved from the last run do not count). */
+  const threadsListed = new Set<string>();
+  /** One thread.list, asked again after each of THREAD_RETRY_MS when it fails; then it gives up (no endless loop): the
+   *  rows held (saved or read before) stay, and a bot that is up gets the quiet failed line with Retry. */
+  const listThreads = async (bot: string) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await threadReq("thread.list", { bot });
+      } catch (e) {
+        if (i >= THREAD_RETRY_MS.length) throw e;
+        await new Promise((r) => setTimeout(r, THREAD_RETRY_MS[i]));
+      }
+    }
+  };
   const loadThreads = async (bot: string) => {
     threadsInFlight.set(bot, (threadsInFlight.get(bot) ?? 0) + 1);
     try {
-      const r = await threadReq("thread.list", { bot });
+      let r: Awaited<ReturnType<typeof listThreads>>;
+      try {
+        r = await listThreads(bot);
+      } catch (e) {
+        // an offline bot stays quiet: it is read again when it comes online (bot.status)
+        if (state.bots.find((b) => b.name === bot)?.status !== "offline") dispatch({ type: "threads.failed", bot, failed: true });
+        throw e;
+      }
+      threadsListed.add(bot);
+      dispatch({ type: "threads.failed", bot, failed: false });
       dispatch({ type: "threads", bot, threads: r.threads });
       for (const row of r.threads) threadRoute(bot, row.thread);
       // Drop any saved held-queue entries for threads of this bot that were archived/deleted during reload.
@@ -4251,7 +4304,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       };
       void Promise.all(Array.from({ length: Math.min(PEEK_THREADS, busy.length) }, peek));
     } catch {
-      /* an offline bot, or a bridge without threads: the bot row shows none */
+      /* an offline bot, or a bridge without threads: the rows held stay (none when there were none) */
     } finally {
       const left = (threadsInFlight.get(bot) ?? 1) - 1;
       if (left <= 0) threadsInFlight.delete(bot);
@@ -4430,7 +4483,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ev.event === "bot.status" &&
           !ev.session &&
           ev.status === "online" &&
-          !state.threads[ev.bot] &&
+          !threadsListed.has(ev.bot) &&
           !threadsInFlight.has(ev.bot) &&
           (ev.bot === state.selectedBot || selectSidebarBots(state).some((b) => b.name === ev.bot))
         ) {
@@ -4458,6 +4511,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // each bot's rows from the last listing, drawn now; its thread.list answer replaces them
+        const cached = threadCache?.read(bots.map((b) => b.name)) ?? {};
+        dispatch({ type: "threads.cached", threads: Object.fromEntries(Object.entries(cached).map(([b, rows]) => [b, rows.map(fromCache)])) });
         void syncUserDeviceDeclaration((device, b) => bridge.request("device.declare", b ? { bot: b, device } : { device }));
         // Drop any saved held-queue entries belonging to bots that no longer exist.
         const knownBots = bots.map((b) => b.name);
@@ -4488,6 +4544,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const loading = first ? selectBot(first) : Promise.resolve();
+        // the thread that was open comes back open: at once from the saved rows (as a click opens it), else once its
+        // bot's thread.list lists it
+        const thread = back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
+        const reopen = thread && first && has() ? actions.openThread(first, thread) : null;
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
@@ -4495,6 +4556,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
         } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
         await loading;
+        if (thread && first) {
+          await reopen;
+          const still = state.selectedBot === first && state.ui.view === "chat";
+          if (!reopen && has() && still && !state.ui.thread) await actions.openThread(first, thread);
+          // a saved row the bridge no longer lists: back to the bot's main chat
+          else if (reopen && threadsListed.has(first) && !has() && still && state.ui.thread === thread) dispatch({ type: "ui.thread", bot: first, thread: null });
+          // opened before the list (a bridge started again answers not_found until then): opened again now
+          else if (reopen && has() && state.ui.thread === thread && state.chats[threadKey(first, thread)]?.openError) await openOnce(first, thread);
+        }
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
@@ -4996,6 +5066,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     restartScope: (bot) => bridge.request("bots.restart_scope", { bot }),
     reloadPlugins: (bot, name) => bridge.request("plugins.reload", name ? { bot, name } : { bot }),
     loadThreads,
+    async retryThreads(bot) {
+      dispatch({ type: "threads.failed", bot, failed: false });
+      await loadThreads(bot);
+    },
     newThread(bot) {
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
       const out = newThreads.get(bot);
@@ -5310,6 +5384,7 @@ export function getStore(): Store {
       }
     },
     hiddenBots: () => readList("omher.hidden"),
+    threadCache: typeof localStorage !== "undefined" ? localThreadCache() : undefined,
     heldQueue: sessionHeldQueueStorage,
   }));
 }
