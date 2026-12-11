@@ -139,6 +139,54 @@
         </receiver>
 
         <receiver
+          android:name=".HermesCaduceusWidget"
+          android:label="@string/hermes_caduceus_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/hermes_caduceus_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".HermesWingsWidget"
+          android:label="@string/hermes_wings_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/hermes_wings_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".HermesHelmetWidget"
+          android:label="@string/hermes_helmet_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/hermes_helmet_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".HermesSandalWidget"
+          android:label="@string/hermes_sandal_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/hermes_sandal_widget_info" />
+        </receiver>
+
+        <receiver
           android:name=".OmhActionsWidget"
           android:label="@string/omh_actions_widget_label"
           android:exported="false">

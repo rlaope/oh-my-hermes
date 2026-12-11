@@ -16,6 +16,16 @@
     <color name="omh_bad">#FFEE868E</color>
     <color name="omh_cell">#FFA39BB3</color>
     <color name="omh_cell_off">#FF241F2D</color>
+    <!-- Hermes Agent's own gold (hermes-agent ui-tui/src/theme.ts DARK_SEEDS), dim to bright, for the Hermes widgets:
+         dark goldenrod, bronze (border), amber (accent), gold (primary), cornsilk (text). Its page is a warm near-black. -->
+    <color name="omh_gold_dim">#FFB8860B</color>
+    <color name="omh_gold_bronze">#FFCD7F32</color>
+    <color name="omh_gold_amber">#FFFFBF00</color>
+    <color name="omh_gold">#FFFFD700</color>
+    <color name="omh_gold_cream">#FFFFF8DC</color>
+    <color name="omh_gold_page">#FF0D0A05</color>
+    <color name="omh_gold_page_glow">#FF1E1608</color>
+    <color name="omh_gold_line">#B3CD7F32</color>
     <string name="omh_widget_description">This computer and its omh, from the app\'s last status</string>
     <string name="omh_widget_empty">Open omh to link a computer.</string>
     <string name="omh_widget_label">omh</string>
@@ -44,6 +54,20 @@
     <string name="omh_letter_widget_label">omh letter</string>
     <string name="omh_letter_widget_description">Hermes\' errand: a letter flying on its wings</string>
     <string name="omh_letter_preview" translatable="false">"                              \n                              \n        !!              ##    \n      !*!!              #*#   \n      *=!==            =**##  \n      **$$$$$$$$$$$$$$$$$**#  \n        $$$$$::::::::$$$$$    \n,, ~~: ;$,,$$$$$::$$$$$,$$    \n~~ ::: ;$,,,,,$$$$$$,,,,$$    \n        $,,,,,,,,,,,,,,,$$    \n-- ~:: ;$,,,,,,,,,,,,,$$$$    \n        $$$$$$$$$$$$$$$$$$    \n                              \n                              \n\n⠋  omh"</string>
+    <string name="hermes_caduceus_widget_label">hermes caduceus</string>
+    <string name="hermes_caduceus_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' staff, in gold</string>
+    <string name="hermes_caduceus_preview" translatable="false">"                          \n     !!     **     #$     \n     !!=;=  !=  *!##$     \n     !!==##:*!*=***#$     \n      !=!*=~*!**!#*#      \n       !*,,,*!**#=#       \n       :,,,#$*==~~,       \n        !*****=,,:        \n        *;,,*!*#!~        \n        ,,#$**==~~        \n        !****=,##,        \n        !,,~*#$;~,        \n          @***==,         \n         !*;;,#*,         \n          ,,#*=~,         \n            **,           \n            *!            \n                          "</string>
+    <string name="hermes_wings_widget_label">hermes wings</string>
+    <string name="hermes_wings_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' winged orb, in gold</string>
+    <string name="hermes_wings_preview" translatable="false">"                              \n                              \n        ===        #$#        \n      ==;;=        ##*$$      \n      ===;;;      ***#$$      \n     ==;;=;;      **#**$$     \n     ==;;;:~~***;=;!#**$$     \n      =;;;;;##*!=~#***#$      \n       ===;:!*!=;~!!##$       \n            :;::-,            \n                              \n                              \n                              \n                              "</string>
+    <string name="hermes_helmet_widget_label">hermes helmet</string>
+    <string name="hermes_helmet_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' winged helmet, in gold</string>
+    <string name="hermes_helmet_preview" translatable="false">"                              \n                              \n   !!!!                       \n   !!!!!                      \n  *!!!=!!=                    \n  *!=!!====                   \n  **!!!===:;:@@@##*!=:        \n   !*!=!!=;:;@@$#**!=;:-      \n    !!*!!!#*#***!!!=;;~,~~~~# \n       #~~~~$$#####**!!~~~~~~#\n        ##################### \n                   ###        \n                              \n                              "</string>
+    <string name="hermes_sandal_widget_label">hermes sandal</string>
+    <string name="hermes_sandal_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' winged sandal, in gold</string>
+    <string name="hermes_sandal_preview" translatable="false">"    !*!                       \n  !*!!!                       \n **=!==                       \n *!!!!=!$$$,,,                \n **!=;==$$$,,,                \n  *!===:~-$$$$                \n         $$$$,                \n       ~~$$$$$::~             \n       ~~-$$$$~~~~$$~~~$$~--- \n       -----------$********** \n       *********************  \n                              \n                              \n                              "</string>
+    <!-- the Hermes widgets' picker still: the one-line wordmark (HermesWordmark.kt draws the banner when it fits) -->
+    <string name="hermes_wordmark_compact" translatable="false">HERMES AGENT</string>
     <string name="omh_actions_widget_label">omh actions</string>
     <string name="omh_actions_widget_description">Open the terminal or the computer\'s status in one tap</string>
     <string name="omh_actions_open_terminal" translatable="false">❯ omh</string>

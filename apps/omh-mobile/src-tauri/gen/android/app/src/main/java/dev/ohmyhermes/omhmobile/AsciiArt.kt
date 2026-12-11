@@ -47,16 +47,11 @@ internal abstract class AsciiArt(val cols: Int, val rows: Int, protected val asp
     }
 
     /**
-     * The frame as lines of text, each cell coloured along the splash's ramp (src/terminal/theme.ts: edge violet, label
-     * violet, wordmark rose, ink). One span per run of a colour; blanks join the run they sit in.
+     * The frame as lines of text, each cell coloured along `stops`, dim to bright: by default the splash's ramp
+     * (omhStops), or Hermes' gold for the Hermes widgets (goldStops). One span per run of a colour; blanks join the run
+     * they sit in.
      */
-    fun text(context: Context): SpannableStringBuilder {
-        val stops = intArrayOf(
-            context.getColor(R.color.omh_edge),
-            context.getColor(R.color.omh_accent),
-            context.getColor(R.color.omh_brand),
-            context.getColor(R.color.omh_ink),
-        )
+    fun text(context: Context, stops: IntArray = omhStops(context)): SpannableStringBuilder {
         val out = SpannableStringBuilder()
         for (y in 0 until rows) {
             if (y > 0) out.append('\n')
@@ -90,6 +85,23 @@ internal abstract class AsciiArt(val cols: Int, val rows: Int, protected val asp
         /** A monospace cell (the widget TextViews: `monospace`, no font padding): about 0.6 em wide, 1.17 em tall. */
         const val CELL_WIDTH_EM = 0.6f
         const val CELL_HEIGHT_EM = 1.17f
+
+        /** The omh splash's ramp (src/terminal/theme.ts SPLASH_COLORS: edge violet, label violet, wordmark rose, ink). */
+        fun omhStops(context: Context) = intArrayOf(
+            context.getColor(R.color.omh_edge),
+            context.getColor(R.color.omh_accent),
+            context.getColor(R.color.omh_brand),
+            context.getColor(R.color.omh_ink),
+        )
+
+        /** Hermes' gold, as the Hermes splash draws it (src/terminal/theme.ts HERMES_SPLASH_COLORS). */
+        fun goldStops(context: Context) = intArrayOf(
+            context.getColor(R.color.omh_gold_dim),
+            context.getColor(R.color.omh_gold_bronze),
+            context.getColor(R.color.omh_gold_amber),
+            context.getColor(R.color.omh_gold),
+            context.getColor(R.color.omh_gold_cream),
+        )
 
         private fun gradient(stops: IntArray, at: Float): Int {
             val scaled = at * (stops.size - 1)

@@ -58,6 +58,8 @@ class OmhWidget : AppWidgetProvider() {
         /** Intent extra naming the screen the app opens on; the page reads it through `omhAndroid.takeLaunchTarget()`. */
         const val EXTRA_OPEN = "dev.ohmyhermes.omhmobile.OPEN"
         const val OPEN_TERMINAL = "terminal"
+        /** The terminal on the Hermes Agent TUI (`omh mobile session --hermes`), from the Hermes widgets. */
+        const val OPEN_HERMES = "hermes"
         /** The app's Home screen (the computer's status), from the actions widget. */
         const val OPEN_HOME = "home"
         /** Intent extra carrying launchToken(): MainActivity opens the terminal only when it matches. */

@@ -41,11 +41,12 @@ internal fun computerName(snap: JSONObject?): String? =
     snap?.obj("link")?.str("label") ?: snap?.obj("status")?.obj("host")?.str("name")
 
 /**
- * Tapping opens the app; with a snapshot (a linked computer) it opens straight into the terminal, and an art widget
- * names its art so the splash opens on it. One request code per art, or the intents would replace each other.
+ * Tapping opens the app; with a snapshot (a linked computer) it opens straight into the terminal on `target` (omh's
+ * session, or OmhWidget.OPEN_HERMES for the Hermes Agent TUI), and an art widget names its art so the splash opens on
+ * it. One request code per target and art, or the intents would replace each other.
  */
-internal fun openIntent(context: Context, terminal: Boolean, art: String? = null): PendingIntent =
-    if (terminal) launchIntent(context, OmhWidget.OPEN_TERMINAL, art) else appIntent(context)
+internal fun openIntent(context: Context, terminal: Boolean, art: String? = null, target: String = OmhWidget.OPEN_TERMINAL): PendingIntent =
+    if (terminal) launchIntent(context, target, art) else appIntent(context)
 
 /** The app as the launcher opens it: on the screen it was on, or its first one. */
 internal fun appIntent(context: Context): PendingIntent {
@@ -54,8 +55,9 @@ internal fun appIntent(context: Context): PendingIntent {
 }
 
 /**
- * The app on `target` (OmhWidget.OPEN_TERMINAL or OPEN_HOME), with the widget's token; `art` names the splash's art.
- * Each target and art has its own request code, or the intents would replace each other.
+ * The app on `target` (OmhWidget.OPEN_TERMINAL, OPEN_HERMES or OPEN_HOME), with the widget's token; `art` names the
+ * splash's art. Each target and art has its own request code, or the intents would replace each other: the omh
+ * terminal 1 to 8, home 100, the Hermes TUI 201 to 208.
  */
 internal fun launchIntent(context: Context, target: String, art: String? = null): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -63,6 +65,7 @@ internal fun launchIntent(context: Context, target: String, art: String? = null)
     if (art != null) intent.putExtra(OmhWidget.EXTRA_ART, art)
     val code = when (target) {
         OmhWidget.OPEN_HOME -> 100
+        OmhWidget.OPEN_HERMES -> 201 + (OmhArtWidget.Art.entries.indexOfFirst { it.splash == art } + 1)
         else -> 1 + (OmhArtWidget.Art.entries.indexOfFirst { it.splash == art } + 1)
     }
     return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

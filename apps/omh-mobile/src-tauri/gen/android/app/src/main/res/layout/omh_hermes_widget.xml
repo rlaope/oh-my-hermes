@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A Hermes widget (OmhArtWidget.kt, hermesViews): the art in gold as text frames the launcher flips on its own (as
+     res/layout/omh_torus_widget.xml), over the Hermes Agent wordmark (HermesWordmark.kt), drawn once per draw. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/omh_hermes_widget_bg"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <ViewFlipper
+        android:id="@+id/flipper"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoStart="true"
+        android:flipInterval="120" />
+
+    <ImageView
+        android:id="@+id/wordmark"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:adjustViewBounds="true"
+        android:contentDescription="@string/hermes_wordmark_compact"
+        android:scaleType="fitCenter" />
+</LinearLayout>

@@ -192,6 +192,15 @@ What the generated project adds, all under `app/src/main`:
   it; the app does no work between draws and the widgets have no periodic update. `AsciiArt.kt` carries the same maths
   as `src/splash/art.ts` (the torus and ripples are Omalauncher's; the others are omh's own), with each
   art's motion closing on itself over its loop.
+- The same file, `HermesWordmark.kt`, `res/layout/omh_hermes_widget.xml`, `res/layout/hermes_*_preview.xml`,
+  `res/drawable/omh_hermes_widget_bg.xml`, `res/xml/hermes_{caduceus,wings,helmet,sandal}_widget_info.xml`: the
+  Hermes widgets, hermes caduceus, hermes wings, hermes helmet and hermes sandal (4×2, down to 2×2): the same arts in
+  Hermes' gold (`omh_gold_*` in `res/values/omh.xml`) on a dark gold page with a bronze hairline, over the Hermes
+  Agent wordmark in place of the status line. The wordmark is Hermes Agent's own six-line "HERMES-AGENT" banner
+  (`ui-tui/src/banner.ts`, MIT, Nous Research; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)) in its
+  gold-amber-bronze row gradient, drawn as a picture on a fixed cell grid exactly as wide as the widget (never cut,
+  never wrapped), or a one-line "HERMES AGENT" where its cells would be too small to read. A tap opens the Hermes
+  Agent TUI (`omh mobile session --hermes`) with the gold splash on that art.
 - `OmhListWidget.kt`, `res/layout/omh_list_widget.xml`, `res/xml/omh_{todo,dag,sessions,gauges}_widget_info.xml`:
   text widgets over the same snapshot, each "omh <part> @ label" with the snapshot's age, then one-line rows that are
   left out when the height runs short. omh todo (4×2, down to 2×2): the plan's count, freshness and title, then its
