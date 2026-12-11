@@ -891,7 +891,10 @@ does:
   be the fork's turn end rather than the person's.
 - Before Hermes 0.21.4 (tag `v2026.9.21`) `transform_llm_output` is passed no
   `turn_id`, and OMH's handler returns nothing for an unkeyed turn, whether
-  it is a fork's or the person's.
+  it is a fork's or the person's, except the next-prompt strip, which runs
+  ahead of that gate: a reply ending in an `omh-next` block comes back
+  without it on any turn, keyed or not. On such a turn OMH's handler returns
+  a string, so it wins over any other plugin's `transform_llm_output`.
 
 What a person sees in the common case: their delegation route is untouched,
 and at most the `plugin_session_end` time in `omh_status` belongs to the

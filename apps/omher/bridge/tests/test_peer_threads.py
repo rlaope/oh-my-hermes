@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
 from test_bridge import BridgeCase  # noqa: E402
+from test_thread_split import block  # noqa: E402
 from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
 
 PEER_TOKEN = "cd" * 16
@@ -25,7 +26,7 @@ class PeerThreads(BridgeCase):
     async def _two(self, stack):
         local = await stack.enter_async_context(ThreadEnv(profiles=("kami",)))
         remote = ThreadEnv(HermesStore(), profiles=("mini",))
-        remote.bridge = ob.Bridge(token=PEER_TOKEN, hermes_home=remote.home, gateway_factory=remote.factory, poll_s=3600)
+        remote.bridge.token = PEER_TOKEN
         await stack.enter_async_context(remote)
         s = await self.open(local)
         url = f"ws://127.0.0.1:{remote.port}/?token={PEER_TOKEN}"
@@ -67,6 +68,41 @@ class PeerThreads(BridgeCase):
             # once removed, the id no longer crosses
             r = await s.req("chat.send", bot="mac:mini", session=tid, text="again")
             self.assertEqual(r["error"]["code"], "remote_bot")
+
+    async def test_open_a_bot_created_thread_from_its_announcement_before_relisting(self):
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            ok(await s.req("chat.open", bot="kami"))
+            for env, bot, name, label in ((local, "kami", "kami", "Local"), (remote, "mac:mini", "mini", "Remote")):
+                with self.subTest(bot=bot):
+                    missing = await s.req("thread.open", bot=bot, thread="missing-thread")
+                    self.assertEqual(missing["error"], {"code": "not_found", "message": "no such thread"})
+                    self.assertEqual(ok(await s.req("thread.list", bot=bot))["threads"], [])
+                    task = {"title": f"{label} work", "task": f"Check the {label.lower()} logs"}
+                    client = env.clients[name]
+                    ok(await s.req("chat.send", bot=bot, text="Split out this task"))
+                    client.push("message.start")
+                    client.push("message.complete", {"text": block(task), "status": "complete"})
+                    # The desktop adds the sidebar row directly from thread.split, without another thread.list.
+                    await s.until(lambda ev: any(e["event"] == "thread.split" and e["bot"] == bot for e in ev))
+                    row = next(e for e in s.events if e["event"] == "thread.split" and e["bot"] == bot)
+                    tid = row["thread"]
+                    sent = client.find("prompt.submit")[-1]
+                    self.assertEqual(sent["session_id"], f"rt-{tid}")
+                    # The fake gateway resumes the selected session with its saved task and its own reply,
+                    # not the generic fixture messages. Both bots can have the same stored id.
+                    reply = f"{label} logs checked."
+                    env.store.rows[tid]["messages"] = [
+                        {"role": "user", "text": sent["text"], "timestamp": 1.0, "row_id": 1},
+                        {"role": "assistant", "text": reply, "timestamp": 2.0, "row_id": 2},
+                    ]
+                    opened = ok(await s.req("thread.open", bot=bot, thread=tid))
+                    self.assertEqual((opened["thread"], opened["title"], opened["split"]), (tid, task["title"], True))
+                    handoff, answer = opened["messages"]
+                    self.assertEqual((handoff["kind"], handoff["split_task"]["task"]), ("split_task", task["task"]))
+                    self.assertEqual((answer["role"], answer["text"]), ("assistant", reply))
+                    listed, = ok(await s.req("thread.list", bot=bot))["threads"]
+                    self.assertEqual((listed["thread"], listed["title"], listed["split"]), (tid, task["title"], True))
 
     async def test_a_listed_thread_crosses_after_a_restart_of_this_bridge(self):
         async with AsyncExitStack() as stack:

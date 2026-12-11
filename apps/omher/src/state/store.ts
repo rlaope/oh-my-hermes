@@ -652,6 +652,9 @@ export interface Chat {
   lastDone?: LastDone;
   /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
   lastEventAt?: number;
+  /** The opt-in next prompt the last turn's end offered (`turn.end` `suggestion`, BOUNDARY rule 96): the empty
+   *  composer shows it and Tab fills it; it is never sent. A new turn, Esc, typing, a fill or leaving the chat drops it. */
+  suggestion?: string;
   /** The running turn was found on a read (a reconnect), so which step runs is not known: not quiet until its first
    *  event. */
   stepsUnknown?: boolean;
@@ -1518,6 +1521,7 @@ export type Action =
       silent?: boolean;
     }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
+  | { type: "suggestion.drop"; bot: string }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
   | { type: "send.retry"; bot: string; id: string }
@@ -1708,7 +1712,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
         // its turn started: the bot has the person's last sent message, or the oldest one Hermes kept waiting
         const got = startWaiting(c, now) ?? markRead(c, lastSent(c)?.id, now);
-        return { ...newTurn(endTurn(got, now, "done"), bot, now, early)[0], early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        // a suggestion is for the turn it came from, never one running (rule 96)
+        return { ...newTurn(endTurn(got, now, "done"), bot, now, early)[0], early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null, suggestion: undefined };
       });
     case "status": {
       // the agent's own retry of this turn: the line says which try, in the person's language
@@ -2029,7 +2034,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the turn ended with a steer still unanswered: there is no answer left for it to join, so it reads as held
         // until the reply, or the steer's deadline, says what became of it
         if (c.steering) base = withItems(base, base.items.map((i) => (i.kind === "user" && i.id === c.steering && i.autoSteer ? (({ autoSteer: _a, ...m }) => m)(i) : i)));
-        return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        // rule 96: the next prompt a turn that ended complete offers; any other end offers none
+        const suggestion = ev.outcome === "done" && !ev.quiet ? ev.suggestion?.text || undefined : undefined;
+        return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null, suggestion };
       });
     case "bot.status":
       return {
@@ -2304,6 +2311,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       });
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
+    case "suggestion.drop":
+      return state.chats[a.bot]?.suggestion === undefined ? state : touchChat(state, a.bot, (c) => ({ ...c, suggestion: undefined }));
     case "chat.lost":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => ({ ...c, lost: a.lost })) : state;
     case "send.ok": {
@@ -3035,6 +3044,8 @@ export interface Actions {
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
+  /** Drop a chat's next-prompt suggestion (rule 96): Esc, typing, a fill, or the composer leaving the chat. */
+  dropSuggestion(key: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
   sendWithFiles(text: string, files: OutFile[]): Promise<void>;
   interrupt(): Promise<void>;
@@ -4541,6 +4552,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setReplyTo(chip, bot) {
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
+    },
+    dropSuggestion(key) {
+      dispatch({ type: "suggestion.drop", bot: key });
     },
     async sendWithFiles(text, files) {
       const bot = state.selectedBot;

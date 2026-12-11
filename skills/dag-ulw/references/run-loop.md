@@ -271,34 +271,47 @@ In the TUI a completion per node is fine; the panel and `/dag` draw the graph.
 
 ## External coding owner
 
-A coding-owner choice counts only for the request it was made in, as it does for `ulw-maestro`: an
-external coding CLI spends the person's money and quota. The person chooses by naming Codex or Claude Code,
-or both, in a request that invokes dag-ulw (`/dag-ulw <goal> with codex`, `dag-ulw로 ... codex로`); a
-request that only reads as big work, without invoking dag-ulw, names no owner. `define` keeps the owners
-that request named for the whole run, and only for that run. An earlier request's choice, a choice made in
-`omh chat` or `omh coding`, and a recorded preference never count. When the person wants an external owner
-and this request names none, ask them to name it in a request that invokes dag-ulw; do not reuse an
-earlier one. Defining the same run again changes nothing, so a newly named owner needs a new run id (or
-cancel this run and define one under a new id; a cancelled run id is not defined again).
+By default, a coding-owner choice counts only for the request it was made in, as it does for `ulw-maestro`:
+an external coding CLI spends the person's money and quota. The person chooses by naming Codex, Claude Code,
+or any configured executor id (registered with `omh coding executors add` in `<omh_home>/routing/executors.toml`)
+in a request that invokes dag-ulw (`/dag-ulw <goal> with codex`, `dag-ulw로 ... codex로`); a request that only
+reads as big work, without invoking dag-ulw, names no owner. `define` keeps the owners that request named for
+the whole run, and only for that run. An earlier request's choice, a choice made in `omh chat` or `omh coding`,
+and a recorded preference never count.
+
+The person may also opt into a standing default coding owner at their own terminal with
+`omh capability-policy default-build-owner <owner>` (and clear it with
+`omh capability-policy default-build-owner off`). Only the person sets this policy; a bot never changes it.
+When the standing policy is on and a request names no owner, `define` exports coding nodes (`build` with
+`write_scope`, excluding `local` and `identity` nodes) to that owner while keeping baseline, verify and
+review nodes on `delegate_task`. Per-request naming always wins over the standing default, and `off` restores
+per-request-only behavior.
+
+When no standing default is set and the person wants an external owner that this request did not name, ask
+them to name it in a request that invokes dag-ulw; do not reuse an earlier one. Defining the same run again
+changes nothing, so a newly named owner needs a new run id (or cancel this run and define one under a new id;
+a cancelled run id is not defined again).
 
 With such a choice:
 
-- A coding node may carry `owner: codex` or `owner: claude-code`. Only coding nodes may carry it: a coding
-  node is a `build` node that writes files (`write_scope`). Baseline, verify and review nodes always run
-  on `delegate_task`, because the builder never approves itself. So does a node sent with no role whose
-  label reads like another (`role_guess`); send `role=build` to export it.
-- A node that names an owner the request chose goes to that owner; one that names an unchosen owner runs on
-  `delegate_task`, not another owner. A node that names no owner runs on `delegate_task`, whatever was chosen.
+- A coding node may carry `owner: codex`, `owner: claude-code`, or any configured executor id from
+  `<omh_home>/routing/executors.toml`. Only coding nodes may carry it: a coding node is a `build` node that
+  writes files (`write_scope`). Baseline, verify and review nodes always run on `delegate_task`, because the
+  builder never approves itself. So does a node sent with no role whose label reads like another
+  (`role_guess`); send `role=build` to export it.
+- A node that names an owner chosen for the run goes to that owner; one that names an unchosen owner runs on
+  `delegate_task`, not another owner. Without a standing default, a node that names no owner runs on
+  `delegate_task`, whatever was chosen in the request.
 - `ready`, `settle`, `repair` and `extend` keep chosen-owner coding nodes out of `calls` and list batches
   in `exports`, one entry per owner, sorted by owner (`owner`, `nodes`, `next`). `status` shows the same
   split. The unchanged single-owner `export` object appears only when `exports` has exactly one entry.
-- Call `omh_dag action=export owner=<codex|claude-code>` once per listed owner. Each writes that owner's
-  ready nodes and waiting coding nodes whose every open parent joins the same batch as a `fanout_contract/v2`
-  units file and a goal file, returning the commands to run: `omh coding fanout prepare` then `dispatch`, or one
-  `omh coding run` for a single node.
+- Call `omh_dag action=export owner=<owner>` (built-in or configured executor id) once per listed owner. Each
+  writes that owner's ready nodes and waiting coding nodes whose every open parent joins the same batch as a
+  `fanout_contract/v2` units file and a goal file, returning the commands to run: `omh coding fanout prepare`
+  then `dispatch`, or one `omh coding run` for a single node.
   A node waiting on another owner or a native node waits until that parent settles before export.
   More than four units need a `spawn_plan`.
 - An exported node is never handed to `delegate_task` again, however long its fanout runs. Settle it from
   the fanout result, writing its handoff file from that result.
 
-Without that request's choice, a node runs on `delegate_task`.
+Without that request's choice or a standing default policy, a node runs on `delegate_task`.

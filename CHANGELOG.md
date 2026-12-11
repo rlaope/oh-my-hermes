@@ -4,6 +4,27 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: the person can set a standing default coding owner for build nodes (#3532 by @brixtonpham, closes
+  #3289).** `omh capability-policy default-build-owner <owner>` (`codex`, `claude-code` or a configured executor id
+  from `executors.toml`) makes `omh_dag` `define`, `repair` and `extend` export coding nodes (`build` with
+  `write_scope`, never `local` or `identity` nodes) to that owner when the request names none; baseline, verify and
+  review nodes stay on `delegate_task`, an owner named in the request wins, and `off` (the default, and what an
+  absent or malformed policy reads as) keeps today's per-request rule. `omh capability-policy status` shows it. Only
+  the person changes it: the command refuses inside a Hermes session, naming an owner needs a yes typed at the
+  terminal, and OMH's tool hook refuses the command and any write of the key into `setup-profile.json` in every
+  session (`--dry-run` stays open). The dag-ulw reference now lists configured executors as valid owners.
+- **omher: a work thread a bot on another computer splits off opens when you click it (#3528 by @davidrobertson).**
+  The sidebar row came from the peer's `thread.split` announcement, but the local bridge learned an SSH bot's thread
+  ids only from `thread.added` and RPC replies, so selecting the new row answered `not_found` until another
+  `thread.list`. The local bridge now records the id from `thread.split` for that peer and that bot before passing
+  the event on. Local threads are unchanged and an id the peer never announced is still refused.
+- **Watches: pause, resume, cancel a live run, acknowledge an incident and check health from `omh watches` and the
+  TUI (#3531 by @DanRioDev).** `omh watches pause|resume|cancel|ack-incident|doctor [PROFILE:]ID` runs Hermes' own
+  `hermes -p <profile> cron ...` with no shell and a 30 s limit; `omh watches run` needs `--foreground`. In Watch
+  detail, `a` opens an action strip under the composer, and `f` / `x` stage a fix or run-once chat draft. The strip
+  rereads the watch before it submits, and only a fresh `y` after the confirmation is painted sends the action; any
+  other key only takes the confirmation back. With nothing armed, Esc or Ctrl+C during a running turn still stops
+  the turn in one press.
 - **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
   (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
   `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
@@ -29,6 +50,41 @@ All notable changes will be documented here.
   "uncensor this manga page") stay where they were. `inference-serving`, `model-compression`,
   `model-finetuning` and `model-optimization` now name the new skill.
 
+- **OMH TUI: opt-in next-prompt suggestion, off by default.** After a reply, the empty composer can show one suggested
+  next prompt as ghost text: Tab (or Right) fills the composer, Esc or any other key drops it, and Enter stays yours;
+  nothing is ever sent for you. Turn it on with `omh theme suggest on`: with that saved, Hermes is asked, in the same
+  turn, to end its reply with a fenced `omh-next` block. When the block ends the reply, as asked, OMH strips it before
+  the reply is kept or shown, so the transcript, an export, memory and summaries read the reply without it. Without a
+  block the suggestion comes from OMH's own state (the session's DAG run, then its plan's next item). `omh theme
+  suggest state` uses OMH's state only, with no instruction and no token, for sensitive or local-only setups. Only the
+  saved choice decides whether Hermes is asked; `OMH_SUGGEST` changes the OMH TUI in one terminal only
+  (`OMH_SUGGEST=1` over a saved `off` shows state suggestions and asks Hermes for nothing). Hermes' own `hermes --tui`
+  and omher's chats (sessions with no source resolve to `tui`) are asked too (omher reads the block itself, below). A
+  block followed by more text, or an example block earlier in a reply, is
+  reply text and stays. On a turn whose reply ends in a block, OMH's `transform_llm_output` answers and so wins over
+  other plugins' transforms. A suggestion starting with `/` or `!` is dropped. An older OMH that writes
+  `<omh_home>/tui/theme.json` drops the saved `suggest` choice, which then reads as off. The contract
+  (`plugin_bundle/omh/next_prompt.py`) is pure and stdlib-only, so the omher composer and other surfaces can reuse it
+  later.
+
+- **omher: the next-prompt suggestion in the desktop composer (BOUNDARY rule 96).** omher's bridge now reads OMH's own
+  `next_prompt` contract, so a reply in a bot's main chat, thread or folder chat never shows the raw `omh-next` fence:
+  each streamed segment holds back only the block that may still end it, releases what it held at the segment's end
+  (a boundary, an interim note, a tool call, an error), and lets a block that text followed through as reply text;
+  the final text loses its ending block. With `omh theme suggest on` (or
+  `state`) saved in the OMH home the bot's plugin uses, a turn that ended complete carries the suggestion on `turn.end`
+  (`suggestion: {text, source}`): the reply's own block, else OMH's state (the newest dag run of that chat's session,
+  paused or still open; a run nothing moved for the Plans tab's quiet time is stale and offers nothing). The empty
+  composer shows it as ghost text with a `Tab or → to fill` key; Tab, or ArrowRight at the end, fills the box, never
+  during an IME composition (while it shows, Tab fills instead of moving focus; Shift+Tab still moves it, and Esc
+  gives Tab back); Esc, typing, a new turn or leaving the chat drops it. Screen readers get it through
+  `aria-describedby`. Nothing is
+  sent for you: omher's single `prompt.submit` call site is unchanged, and Enter stays yours. The same refusals as the
+  TUI apply (one line, at most 120 characters, control characters dropped, no `/` or `!` lead), and omher also offers
+  none its composer would run as a command (`./thread`, a `$skill` lead). omher's state fallback
+  reads the dag run only, not the plan's next item the TUI also uses. No compatibility shim: an OMH without the
+  contract asks Hermes for no block, so its replies pass as they are.
+
 ## 5.0.5 - 2026-12-11
 
 - **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
@@ -40,6 +96,15 @@ All notable changes will be documented here.
   capability-policy pr-delivery adopt <PR URL>`, run by the person outside Hermes, records an existing PR so
   unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
   never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
+
+- **`omh -w` opens the terminal in a Hermes worktree, and a failing watch can be turned into a worktree fix or a
+  deduplicated triage ticket (#3534 by @DanRioDev).** Bare `omh -w`/`--worktree` passes `--worktree` to Hermes,
+  refuses `--resume`, `--continue` and subcommands, skips auto-resume, and exits 0 instead of 77 on a clean quit so
+  Hermes asks keep / archive / discard for a dirty or unpushed worktree; plain `omh` still exits 77. An update
+  relaunch of a new `-w` session opens in a new worktree again. `omh watches remediate PROFILE:JOB_ID` prepares a
+  read-only remediation packet for a `needs_action` watch; only `--create-ticket` runs `hermes kanban create
+  --workspace worktree --triage --idempotency-key ...` (body on stdin, no shell), after checking the project in
+  `projects.db` read-only. In the watch detail, `e` stages that prompt in the draft without writing anything.
 
 - **Code review now runs two model lanes, `review-deep` and `review-wide`, side by side.** The model-chain
   category `review` splits in two (owner decision). `review-deep` is diff-level correctness, a different model
