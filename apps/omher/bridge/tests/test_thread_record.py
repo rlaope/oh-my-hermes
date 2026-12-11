@@ -6,6 +6,7 @@ it, and the main-chat note lists only threads. No Hermes, no network beyond loop
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -207,13 +208,22 @@ class ThreadRecord(BridgeCase):
         self.assertEqual(ob.read_split_threads(self.home), [old])
         self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-split", "s-plain"})
         self.assertEqual(ob.thread_record_ids(self.home, "other"), set())
-        self.assertEqual(plain.stat().st_mode & 0o777, 0o600)
-        # a link in its place is never followed
-        plain.unlink()
-        (self.home / "elsewhere.json").write_text(json.dumps({"version": 1, "threads": [
+        if os.name != "nt":  # Windows stat does not expose POSIX owner/group mode bits.
+            self.assertEqual(plain.stat().st_mode & 0o777, 0o600)
+
+    def test_a_symlinked_thread_record_is_not_read(self):
+        self.home.mkdir(parents=True)
+        plain = self.home / ob.THREADS_FILE
+        target = self.home / "elsewhere.json"
+        target.write_text(json.dumps({"version": 1, "threads": [
             {"profile": "kami", "stored": "s-linked", "created_at": 1.0}]}))
-        plain.symlink_to(self.home / "elsewhere.json")
-        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-split"})
+        try:
+            plain.symlink_to(target)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest("creating symlinks requires an additional privilege on this Windows host")
+            raise
+        self.assertEqual(ob.thread_record_ids(self.home, "kami"), set())
 
 
 if __name__ == "__main__":
