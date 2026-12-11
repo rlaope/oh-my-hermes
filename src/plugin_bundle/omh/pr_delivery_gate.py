@@ -1327,6 +1327,67 @@ def grant_change_directive(*, tool_name: object, tool_input: object) -> dict[str
     }
 
 
+# The standing default dag-ulw build owner (`omh capability-policy default-build-owner`, #3289) is the person's
+# alone, like the grant: it sends every later unnamed build node, and the quota it spends, to that owner. Its
+# command and its key in `<omh_home>/setup-profile.json`, which the bot reads through `omh capability-policy status`.
+_OWNER_COMMAND: Final = "default-build-owner"
+_OWNER_KEY: Final = "default_build_owner"
+_SETUP_PROFILE: Final = "setup-profile"
+_OWNER_WRITER: Final = "write_default_build_owner"
+
+
+def _names_owner_change(command: str, depth: int = 0) -> bool:
+    """Whether a command line would run the default-build-owner command or write its key into setup-profile.json."""
+    command = _join_continuations(command)
+    folded = _LEXER_MARKS.sub("", command.lower())
+    if _OWNER_COMMAND not in folded and _OWNER_KEY not in folded:
+        return False
+    if (_SETUP_PROFILE in folded and _OWNER_KEY in folded) or _OWNER_WRITER in folded:
+        # `jq '.default_build_owner_policy=…' setup-profile.json`, or a one-liner calling the writer itself.
+        return True
+    tokens = _tokens(command)
+    if not tokens:
+        return _GRANT_GROUP in folded and _OWNER_COMMAND in folded
+    for segment in _segments(tokens):
+        lowered = [token.lower() for token in segment]
+        if _GRANT_GROUP in lowered and _OWNER_COMMAND in lowered and "--dry-run" not in lowered:
+            return True  # a `--dry-run` in the same command writes nothing, so it stays the bot's to preview
+        if depth < _MAX_DEPTH and any(" " in token and _names_owner_change(token, depth + 1) for token in segment):
+            return True
+    return False
+
+
+def default_build_owner_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
+    """Refuse, in every session, a tool call that would set or clear the standing default build owner."""
+    tool = str(tool_name or "")
+    if tool == TERMINAL_TOOL:
+        named = _names_owner_change(_text_arg(tool_input, "command"))
+    elif tool == PROCESS_TOOL:
+        data = _process_data(tool_input)
+        named = data is not None and _names_owner_change(data)
+    elif tool == CODE_TOOL:
+        code = _LEXER_MARKS.sub("", _text_arg(tool_input, "code").lower())
+        named = _OWNER_COMMAND in code or _OWNER_WRITER in code or (_SETUP_PROFILE in code and _OWNER_KEY in code)
+    elif tool in FILE_TOOLS:
+        arguments = dict(tool_input) if isinstance(tool_input, Mapping) else {}
+        targets = _edit_targets(tool, arguments)
+        named = any(Path(target.replace("\\", "/")).name.casefold() == "setup-profile.json" for target in targets) and (
+            _OWNER_KEY in json.dumps(arguments, default=str).lower())
+    else:
+        return None
+    if not named:
+        return None
+    return {
+        "action": "block",
+        "message": (
+            "[OMH capability policy] Only the person sets or clears the standing default dag-ulw build owner, at "
+            "their own terminal; a bot never does. Tell them the exact command: "
+            "`omh capability-policy default-build-owner <owner>` or `omh capability-policy default-build-owner off`. "
+            f"Read the current owner with `omh capability-policy status`. {_BLOCK_SUFFIX}"
+        ),
+    }
+
+
 def _resolved(target: str, task_id: object) -> str:
     """The real path a file tool would write: relative to the session's workspace, every link followed."""
     base = _workspace_root(task_id) or os.getcwd()

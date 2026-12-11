@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: the person can set a standing default coding owner for build nodes (#3532 by @brixtonpham, closes
+  #3289).** `omh capability-policy default-build-owner <owner>` (`codex`, `claude-code` or a configured executor id
+  from `executors.toml`) makes `omh_dag` `define`, `repair` and `extend` export coding nodes (`build` with
+  `write_scope`, never `local` or `identity` nodes) to that owner when the request names none; baseline, verify and
+  review nodes stay on `delegate_task`, an owner named in the request wins, and `off` (the default, and what an
+  absent or malformed policy reads as) keeps today's per-request rule. `omh capability-policy status` shows it. Only
+  the person changes it: the command refuses inside a Hermes session, naming an owner needs a yes typed at the
+  terminal, and OMH's tool hook refuses the command and any write of the key into `setup-profile.json` in every
+  session (`--dry-run` stays open). The dag-ulw reference now lists configured executors as valid owners.
 - **omher: a work thread a bot on another computer splits off opens when you click it (#3528 by @davidrobertson).**
   The sidebar row came from the peer's `thread.split` announcement, but the local bridge learned an SSH bot's thread
   ids only from `thread.added` and RPC replies, so selecting the new row answered `not_found` until another
