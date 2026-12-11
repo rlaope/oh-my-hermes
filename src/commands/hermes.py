@@ -281,7 +281,8 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
     included: the state is the answer."""
     from ..maintenance.kanban_board import kanban_board_payload
 
-    _print_json(kanban_board_payload(_paths(args).hermes_home, board=args.board or ""))
+    paths = _paths(args)
+    _print_json(kanban_board_payload(paths.hermes_home, board=args.board or "", omh_home=paths.omh_home))
     return 0
 
 

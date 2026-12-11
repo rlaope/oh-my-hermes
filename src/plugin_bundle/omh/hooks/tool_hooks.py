@@ -22,6 +22,10 @@ from ..host_observation import host_session_id, observe_plugin_hook_call
 from ..impact_check import baseline_before_edit, forget_other_turn
 from ..jev_consent import arm_tool_call as arm_jev_tool_call
 from ..jev_consent import disarm_tool_call as disarm_jev_tool_call
+from ..kanban_lifecycle import (
+    kanban_lifecycle_post_tool_observe,
+    kanban_lifecycle_pre_tool_directive,
+)
 from ..native_todo import project_native_todo
 from ..plan_stage_gate import plan_stage_edit_directive
 from ..pr_delivery_gate import delivery_directive, grant_change_directive, observe_opened_pr
@@ -435,6 +439,16 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     )
     if team_directive is not None:
         return _route_gated(_veto_over_ask(team_directive, pending_ask), **route_gate)
+    # Fail-closed OMH Kanban verification & parent-lineage gate for tasks with
+    # registered OMH contracts (uncontracted tasks pass through unchanged).
+    lifecycle_directive = kanban_lifecycle_pre_tool_directive(
+        tool_name=kwargs.get("tool_name"),
+        tool_input=tool_input,
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+    )
+    if lifecycle_directive is not None:
+        return _route_gated(_veto_over_ask(lifecycle_directive, pending_ask), **route_gate)
     # No gate above refused, so the rule's held ask goes to the person now,
     # before anything below records a dispatch; `_route_gated` still runs
     # the route gate under it, as for every other `approve`. The board's own
@@ -556,6 +570,14 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
     bridge = _agent_board_bridge()
     if bridge is not None:
         bridge.post_agent_board(kwargs)
+    kanban_lifecycle_post_tool_observe(
+        tool_name=kwargs.get("tool_name"),
+        tool_input=_tool_arguments(kwargs),
+        result=kwargs.get("result"),
+        status=str(kwargs.get("status", "") or ""),
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+    )
     record_tool_call_close(
         kwargs.get("tool_call_id"),
         omh_home=omh_home,

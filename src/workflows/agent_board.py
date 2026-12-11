@@ -8,10 +8,11 @@ A pre callback reserves an action; it does not prove invocation or success.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import copy
 from dataclasses import dataclass, field
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -270,6 +271,310 @@ def apply_lane_role(operation: str, payload: Mapping[str, object]) -> tuple[dict
     if contract["requires_parents"] and not _array(args.get("parents", [])):
         raise ValueError(_LANE_ROLE_PARENT_REASONS[role])
     return args, role
+
+
+_VERIFY_TIERS = frozenset({"unit", "integration", "ui_preview"})
+_VERIFY_COMMAND_KEYS = frozenset({"check_id", "tier", "argv", "env_keys", "timeout_s", "claim_scope"})
+_DAG_NODE_KEYS = frozenset({
+    "node_id", "depends_on", "title", "assignee", "body", "parents", "skills",
+    "workspace_kind", "workspace_path", "priority", "max_runtime_seconds",
+    "initial_status", "triage", "model", "provider", "completion_contract", "goal_mode",
+    "goal_max_turns", "lane_role", "verify_required", "verify_commands",
+})
+
+
+def _normalize_verify_command(raw: object) -> dict[str, object]:
+    cmd = _object(raw)
+    if set(cmd) - _VERIFY_COMMAND_KEYS:
+        raise ValueError("unsupported_verify_command_field")
+    normalized: dict[str, object] = {}
+    normalized["check_id"] = _reference(cmd.get("check_id"))
+    tier = cmd.get("tier")
+    if not isinstance(tier, str) or tier not in _VERIFY_TIERS:
+        raise ValueError("invalid_verify_tier")
+    normalized["tier"] = tier
+    raw_argv = _array(cmd.get("argv"))
+    if not raw_argv:
+        raise ValueError("invalid_verify_argv")
+    normalized["argv"] = [_text(arg) for arg in raw_argv]
+    if "env_keys" in cmd:
+        env_keys: list[str] = []
+        for key in _array(cmd["env_keys"]):
+            if not isinstance(key, str) or not key.strip() or "=" in key:
+                raise ValueError("invalid_env_key")
+            env_keys.append(key)
+        normalized["env_keys"] = env_keys
+    if "timeout_s" in cmd:
+        normalized["timeout_s"] = _integer(cmd["timeout_s"], 1, 86_400)
+    if "claim_scope" in cmd:
+        normalized["claim_scope"] = _text(cmd["claim_scope"])
+    return dict(sorted(normalized.items()))
+
+
+def _dag_idempotency_key(dag_id: str, node_id: str, spec_digest: str) -> str:
+    short_digest = spec_digest.removeprefix("sha256:")[:24]
+    candidate = f"{dag_id}:{node_id}:{short_digest}"
+    if len(candidate) <= 128 and _REFERENCE.fullmatch(candidate):
+        return candidate
+    key_hash = hashlib.sha256(_encoded([dag_id, node_id, spec_digest])).hexdigest()[:48]
+    return f"dag:{key_hash}"
+
+
+def _compile_dag(
+    dag_spec: Mapping[str, object],
+    *,
+    board: str,
+    profile: str,
+) -> tuple[str, str, str, list[str], list[NativeAction], dict[str, dict[str, object]]]:
+    """Validate and compile a declarative DAG into deterministic plan components."""
+    board_name = _reference(board)
+    profile_name = _reference(profile)
+    spec = _object(dag_spec)
+    _ = _encoded(spec)
+    dag_id = _reference(spec.get("dag_id"))
+    raw_nodes = _array(spec.get("nodes"))
+    if not raw_nodes:
+        raise ValueError("empty_nodes")
+    if len(raw_nodes) > MAX_TASK_IDS:
+        raise ValueError("too_many_nodes")
+
+    depends_by_id: dict[str, list[str]] = {}
+    args_by_id: dict[str, dict[str, object]] = {}
+    lane_roles_by_id: dict[str, str] = {}
+
+    for raw_node in raw_nodes:
+        node = _object(raw_node)
+        if set(node) - _DAG_NODE_KEYS:
+            raise ValueError("unsupported_argument")
+        node_id = _reference(node.get("node_id"))
+        if node_id in args_by_id:
+            raise ValueError(f"duplicate_node_id:{node_id}")
+        title = _text(node.get("title"))
+        assignee = _reference(node["assignee"]) if "assignee" in node else profile_name
+        raw_depends = _array(node.get("depends_on", []))
+        if len(raw_depends) > MAX_TASK_IDS:
+            raise ValueError("too_many_task_ids")
+        depends_on = sorted({_reference(dep) for dep in raw_depends})
+        if node_id in depends_on:
+            raise ValueError("dag_cycle_detected")
+
+        node_args: dict[str, object] = {}
+        for key, value in node.items():
+            if key not in {"node_id", "depends_on"}:
+                node_args[key] = copy.deepcopy(value)
+        node_args["title"] = title
+        node_args["assignee"] = assignee
+
+        original_lane_role = ""
+        if "lane_role" in node_args:
+            if isinstance(node_args["lane_role"], str):
+                original_lane_role = node_args["lane_role"].strip()
+            role_input = dict(node_args)
+            explicit_parents = "parents" in role_input
+            if not explicit_parents and depends_on:
+                role_input["parents"] = list(depends_on)
+            node_args, _ = apply_lane_role("create", {"arguments": role_input})
+            if not explicit_parents:
+                _ = node_args.pop("parents", None)
+
+        if "body" in node_args:
+            body = _text(node_args["body"])
+            if len(body) > BODY_MAX_CHARS:
+                raise ValueError("body_limit_exceeded")
+        if "completion_contract" in node_args:
+            _ = _text(node_args["completion_contract"])
+        if "skills" in node_args:
+            skills = _array(node_args["skills"])
+            if len(skills) > MAX_SKILLS:
+                raise ValueError("too_many_skills")
+            node_args["skills"] = [_reference(s) for s in skills]
+        if "parents" in node_args:
+            parents = _array(node_args["parents"])
+            if len(parents) > MAX_TASK_IDS:
+                raise ValueError("too_many_task_ids")
+            node_args["parents"] = [_reference(p) for p in parents]
+        if "workspace_kind" in node_args:
+            wk = node_args["workspace_kind"]
+            if not isinstance(wk, str) or wk not in _WORKSPACE_KINDS:
+                raise ValueError("invalid_workspace_kind")
+        if "workspace_path" in node_args:
+            _ = _text(node_args["workspace_path"])
+            if node_args.get("workspace_kind") not in {"dir", "worktree"}:
+                raise ValueError("workspace_path_requires_kind")
+        if "initial_status" in node_args:
+            initial_status = node_args["initial_status"]
+            if not isinstance(initial_status, str) or initial_status not in {"running", "blocked"}:
+                raise ValueError("invalid_initial_status")
+        if "triage" in node_args and type(node_args["triage"]) is not bool:
+            raise ValueError("invalid_boolean")
+        for int_key in ("priority", "max_runtime_seconds", "goal_max_turns"):
+            if int_key in node_args:
+                _ = _integer(node_args[int_key], *_INTEGER_BOUNDS[int_key])
+        if "goal_mode" in node_args and type(node_args["goal_mode"]) is not bool:
+            raise ValueError("invalid_boolean")
+        for text_key in ("model", "provider"):
+            if text_key in node_args:
+                _ = _text(node_args[text_key])
+        if "verify_required" in node_args and type(node_args["verify_required"]) is not bool:
+            raise ValueError("invalid_boolean")
+        if "verify_commands" in node_args:
+            node_args["verify_commands"] = [_normalize_verify_command(cmd) for cmd in _array(node_args["verify_commands"])]
+        # A contracted node is gated on a receipt only `verify-task` can mint,
+        # and verify-task refuses a contract with no command, so
+        # `verify_required` alone would block completion for good.
+        if node_args.get("verify_required") is True and not node_args.get("verify_commands"):
+            raise ValueError("verify_required_needs_verify_commands")
+
+        depends_by_id[node_id] = depends_on
+        args_by_id[node_id] = node_args
+        lane_roles_by_id[node_id] = original_lane_role
+
+    for nid in sorted(args_by_id):
+        for parent_id in depends_by_id[nid]:
+            if parent_id not in args_by_id:
+                raise ValueError(f"unknown_parent:{parent_id}")
+
+    in_degree: dict[str, int] = {nid: len(depends_by_id[nid]) for nid in args_by_id}
+    children: dict[str, list[str]] = {nid: [] for nid in args_by_id}
+    for nid in sorted(args_by_id):
+        for parent_id in depends_by_id[nid]:
+            children[parent_id].append(nid)
+
+    heap = [nid for nid, deg in in_degree.items() if deg == 0]
+    heapq.heapify(heap)
+    topo_order: list[str] = []
+    while heap:
+        nid = heapq.heappop(heap)
+        topo_order.append(nid)
+        for child in sorted(children[nid]):
+            in_degree[child] -= 1
+            if in_degree[child] == 0:
+                heapq.heappush(heap, child)
+    if len(topo_order) != len(args_by_id):
+        raise ValueError("dag_cycle_detected")
+
+    actions: list[NativeAction] = []
+    node_bindings: dict[str, dict[str, object]] = {}
+    for idx, nid in enumerate(topo_order):
+        node_args = args_by_id[nid]
+        spec_digest = _digest(["dag_node_spec/v1", board_name, nid, depends_by_id[nid], node_args])
+        create_args = dict(node_args)
+        # Stock Hermes kanban_create rejects unknown parameters; keep OMH
+        # verification contracts in node_bindings (and OMH's runtime ledger)
+        # while still hashing them into idempotency_key above.
+        verify_required_raw = create_args.pop("verify_required", None)
+        verify_commands_raw = create_args.pop("verify_commands", None)
+        create_args["board"] = board_name
+        idempotency_key = _dag_idempotency_key(dag_id, nid, spec_digest)
+        create_args["idempotency_key"] = idempotency_key
+        actions.append({"tool_name": "kanban_create", "arguments": dict(sorted(create_args.items()))})
+        binding_entry: dict[str, object] = {
+            "idempotency_key": idempotency_key,
+            "depends_on": list(depends_by_id[nid]),
+            "create_index": idx,
+        }
+        if lane_roles_by_id.get(nid):
+            binding_entry["lane_role"] = lane_roles_by_id[nid]
+        if verify_required_raw is not None or verify_commands_raw is not None:
+            cmds = list(verify_commands_raw) if isinstance(verify_commands_raw, list) else []
+            binding_entry["verify_required"] = bool(verify_required_raw or bool(cmds))
+            binding_entry["verify_commands"] = cmds
+        node_bindings[nid] = binding_entry
+
+    for child_id in topo_order:
+        for parent_id in depends_by_id[child_id]:
+            actions.append({
+                "tool_name": "kanban_link",
+                "arguments": {"board": board_name, "child_id": child_id, "parent_id": parent_id},
+            })
+
+    return dag_id, board_name, profile_name, topo_order, actions, node_bindings
+
+
+def compile_dag_to_kanban(dag_spec: Mapping[str, object], *, board: str, profile: str) -> list[NativeAction]:
+    """Compile a declarative DAG into deterministic kanban_create + kanban_link NativeActions."""
+    _, _, _, _, actions, _ = _compile_dag(dag_spec, board=board, profile=profile)
+    return actions
+
+
+def compile_dag_plan(dag_spec: Mapping[str, object], *, board: str, profile: str) -> dict[str, object]:
+    """Compile a declarative DAG into a binding-aware execution plan."""
+    dag_id, board_name, profile_name, topo_order, actions, node_bindings = _compile_dag(
+        dag_spec, board=board, profile=profile
+    )
+    return {
+        "dag_id": dag_id,
+        "board": board_name,
+        "profile": profile_name,
+        "topo_order": topo_order,
+        "actions": actions,
+        "node_bindings": node_bindings,
+        "claim_boundary": CLAIM_BOUNDARY,
+    }
+
+
+def _resolved_node_id(created_ids: Mapping[str, str], node_id: object) -> str:
+    if not isinstance(node_id, str) or node_id not in created_ids:
+        raise ValueError(f"unresolved_node_id:{node_id}")
+    resolved = created_ids[node_id]
+    if not isinstance(resolved, str) or not _REFERENCE.fullmatch(resolved):
+        raise ValueError(f"unresolved_node_id:{node_id}")
+    return resolved
+
+
+def resolve_node_create_action(
+    plan: Mapping[str, object],
+    node_id: str,
+    created_ids: Mapping[str, str],
+) -> NativeAction:
+    """Resolve a single compiled kanban_create action with real parent task IDs."""
+    bindings = plan.get("node_bindings")
+    actions = plan.get("actions")
+    if not _is_object(bindings) or not _is_list(actions) or node_id not in bindings:
+        raise ValueError(f"unresolved_node_id:{node_id}")
+    binding = _object(bindings[node_id])
+    create_index = binding.get("create_index")
+    if not isinstance(create_index, int) or isinstance(create_index, bool) or not 0 <= create_index < len(actions):
+        raise ValueError(f"unresolved_node_id:{node_id}")
+    raw_action = actions[create_index]
+    if not _is_object(raw_action) or raw_action.get("tool_name") != "kanban_create":
+        raise ValueError(f"unresolved_node_id:{node_id}")
+    copied_args = copy.deepcopy(_object(raw_action.get("arguments")))
+    depends_on = _array(binding.get("depends_on", []))
+    if depends_on:
+        resolved_parents = [_resolved_node_id(created_ids, parent_id) for parent_id in depends_on]
+        if "parents" in copied_args:
+            existing_parents = _array(copied_args["parents"])
+            for existing in existing_parents:
+                existing_ref = _reference(existing)
+                if existing_ref not in resolved_parents:
+                    resolved_parents.append(existing_ref)
+        copied_args["parents"] = resolved_parents
+    return {"tool_name": "kanban_create", "arguments": dict(sorted(copied_args.items()))}
+
+
+def resolve_compiled_actions(
+    actions: Sequence[NativeAction],
+    created_ids: Mapping[str, str],
+) -> list[NativeAction]:
+    """Map symbolic node_ids in compiled actions to real Hermes task IDs (fail-closed)."""
+    resolved_actions: list[NativeAction] = []
+    for action in actions:
+        tool_name = action["tool_name"]
+        args = copy.deepcopy(dict(action["arguments"]))
+        if tool_name == "kanban_link":
+            args["parent_id"] = _resolved_node_id(created_ids, args.get("parent_id"))
+            args["child_id"] = _resolved_node_id(created_ids, args.get("child_id"))
+        elif tool_name == "kanban_create" and "parents" in args:
+            parents = _array(args["parents"])
+            args["parents"] = [
+                _resolved_node_id(created_ids, parent_id)
+                if isinstance(parent_id, str) and parent_id in created_ids
+                else parent_id
+                for parent_id in parents
+            ]
+        resolved_actions.append({"tool_name": tool_name, "arguments": dict(sorted(args.items()))})
+    return resolved_actions
 
 
 def _arguments(operation: str, payload: dict[str, object], request_id: str, board: str) -> NativeAction:
