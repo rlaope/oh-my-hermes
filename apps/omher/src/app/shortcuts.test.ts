@@ -46,11 +46,11 @@ describe("Ctrl+` opens the terminal panel", () => {
 });
 
 describe("cross-platform navigation and tiling shortcuts", () => {
-  it("maps ⌘T / Ctrl+Shift+T to new-shell and keeps ⌘N / Ctrl+N as new-session", () => {
+  it("maps ⌘T / Ctrl+Shift+T and ⌘N / Ctrl+N to new-session", () => {
     expect(shortcutFor(k("n", "KeyN", { metaKey: true }), true)).toEqual({ kind: "new-session" });
     expect(shortcutFor(k("n", "KeyN", { ctrlKey: true }), false)).toEqual({ kind: "new-session" });
-    expect(shortcutFor(k("t", "KeyT", { metaKey: true }), true)).toEqual({ kind: "new-shell" });
-    expect(shortcutFor(k("T", "KeyT", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "new-shell" });
+    expect(shortcutFor(k("t", "KeyT", { metaKey: true }), true)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(k("T", "KeyT", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "new-session" });
     // Ctrl+T without Shift on Win/Linux is left to the terminal/program
     expect(shortcutFor(k("t", "KeyT", { ctrlKey: true }), false)).toBeNull();
   });
@@ -94,7 +94,7 @@ describe("cross-platform navigation and tiling shortcuts", () => {
     // Korean 2-set: ㅔ=KeyP, ㅠ=KeyB, ㅅ=KeyT, ㅏ=KeyK, ㅓ=KeyJ, ㅎ=KeyG
     expect(shortcutFor(k("ㅔ", "KeyP", { metaKey: true }), true)).toEqual({ kind: "goto-picker" });
     expect(shortcutFor(k("ㅠ", "KeyB", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "toggle-sidebar" });
-    expect(shortcutFor(k("ㅅ", "KeyT", { metaKey: true }), true)).toEqual({ kind: "new-shell" });
+    expect(shortcutFor(k("ㅅ", "KeyT", { metaKey: true }), true)).toEqual({ kind: "new-session" });
     expect(shortcutFor(k("ㅏ", "KeyK", { metaKey: true }), true)).toEqual({ kind: "search" });
     expect(shortcutFor(k("ㅓ", "KeyJ", { metaKey: true }), true)).toEqual({ kind: "next-ask" });
     expect(shortcutFor(k("ㅎ", "KeyG", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "graph" });

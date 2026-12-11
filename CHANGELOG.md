@@ -7,6 +7,10 @@ All notable changes will be documented here.
 - **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
   connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
   their own guidance. An image MEDIA line in a thread renders as a picture.
+- **`omh memory review --candidate <id>` no longer reports a decided candidate as pending (#3554).** A rejected,
+  approved, superseded or retired candidate stays inspectable by id: its card now carries its stored `status`,
+  `recommended_action` is `none`, approve and reject are disabled, and `pending_count` counts only candidates that
+  still await review. A pending candidate keeps its actions; no candidate decision changes.
 - **omher: sidebar threads survive a reload or a slow or failing thread list.** The last thread list is shown at
   once from a local cache while the bridge answers; a failed read is retried, and after repeated failures one line
   ("Couldn't load threads · Retry") offers a manual retry without dropping the rows. The thread that was open reopens

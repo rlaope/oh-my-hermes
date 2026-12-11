@@ -71,3 +71,49 @@ for (const inThread of [false, true]) {
     await expect(timeline.getByTestId("thinking-text")).toHaveCount(0);
   });
 }
+
+test("live activity follows underneath interim progress notes with muted left-bar styling and one avatar per turn", async ({ page }) => {
+  await mock("mock.reset");
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  const timeline = page.getByTestId("timeline");
+  const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events: events.map((e) => ({ bot: "kami", ...e })) });
+
+  await emit(
+    { event: "turn.start" },
+    { event: "tool.start", tool_id: "t-prog", name: "terminal", detail: "pnpm test" },
+    { event: "progress", id: "prog-1", text: "Rechecking the four crops first.", already_streamed: false },
+    { event: "progress", id: "prog-2", text: "Next, preparing the dag-ulw plan.", already_streamed: false },
+  );
+
+  const progRows = timeline.getByTestId("bubble-progress");
+  const liveAct = timeline.locator('[data-testid="activity"][data-state="live"]');
+  await expect(progRows).toHaveCount(2);
+  await expect(liveAct).toBeVisible();
+
+  // Live activity row sits directly below the latest interim progress note
+  const [p2Box, actBox] = await Promise.all([progRows.nth(1).boundingBox(), liveAct.boundingBox()]);
+  expect(actBox!.y).toBeGreaterThan(p2Box!.y);
+
+  // Interim progress notes render without a bubble fill and with a left vertical accent border
+  const progStyle = await progRows.first().locator(".b").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { bg: cs.backgroundColor, blw: parseFloat(cs.borderLeftWidth) };
+  });
+  expect(progStyle.bg).toBe("rgba(0, 0, 0, 0)");
+  expect(progStyle.blw).toBeGreaterThanOrEqual(2);
+
+  // Only one visible avatar in the live turn (the ringed face on the live activity row, none on interim progress notes)
+  await expect(progRows.nth(0).locator(".msg-face.blank")).toHaveCount(1);
+  await expect(progRows.nth(1).locator(".msg-face.blank")).toHaveCount(1);
+  await expect(timeline.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
+
+  await emit(
+    { event: "tool.end", tool_id: "t-prog", name: "terminal", ok: true, ms: 40 },
+    { event: "message", id: "prog-final", text: "Crops fixed and plan ready." },
+    { event: "turn.end", outcome: "done" },
+  );
+  await expect(timeline.getByTestId("bubble-bot").last()).toHaveText("Crops fixed and plan ready.");
+  await expect(timeline.getByTestId("bubble-bot").last().locator(".msg-face:not(.blank)")).toHaveCount(1);
+});
