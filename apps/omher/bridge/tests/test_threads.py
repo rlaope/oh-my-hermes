@@ -864,5 +864,41 @@ class Threads(BridgeCase):
             self.assertEqual(bad["error"]["code"], "not_found")
 
 
+class OmherClientLabel(BridgeCase):
+    """A thread's turn goes over a connection that named itself omher (`client.capabilities`), so Hermes stamps the
+    turn and OMH's plugin tells the bot that MEDIA lines render here (`omher_surface.py`)."""
+
+    async def test_a_thread_turn_runs_on_a_connection_named_omher(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            ok(await s.req("chat.send", bot="kami", session=tid, text="draw the chart"))
+            c = env.clients["kami"]
+            names = [i for i, (m, _p) in enumerate(c.calls) if m == "client.capabilities"]
+            sends = [i for i, (m, p) in enumerate(c.calls) if m == "prompt.submit" and p["session_id"] == f"rt-{tid}"]
+            self.assertEqual(c.find("client.capabilities"), [{"client": {"name": "omher", "version": ob.VERSION}}])
+            self.assertTrue(sends and names and names[0] < sends[0], c.calls)
+
+    async def test_a_gateway_that_refuses_the_label_is_asked_again_without_it(self):
+        def caps(params):
+            if "client" in params:
+                raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
+            return {"canonical_clarify_batch": True}
+        async with ThreadEnv(answers={"client.capabilities": caps}) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.send", bot="kami", text="hi"))
+            c = env.clients["kami"]
+            self.assertEqual(c.find("client.capabilities"), [{"client": ob.OMHER_CLIENT}, {}])
+            self.assertIs(env.bridge.conns["kami"].clarify_batch, True)
+            self.assertEqual(c.find("prompt.submit")[-1].get("clarify_batch"), True)
+
+    async def test_an_older_gateway_without_the_method_is_asked_once(self):
+        async with ThreadEnv(lacks=("client.capabilities",)) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.send", bot="kami", text="hi"))
+            self.assertEqual(env.clients["kami"].find("client.capabilities"), [{"client": ob.OMHER_CLIENT}])
+
+
 if __name__ == "__main__":
     unittest.main()
