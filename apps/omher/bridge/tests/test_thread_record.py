@@ -20,8 +20,8 @@ import omher_bridge as ob  # noqa: E402
 from test_bridge import BridgeCase  # noqa: E402
 from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
 
-HOME = "/Users/khope@sionic.ai"
-FOLDER_CHAT = "local-c44a72d5"  # the real case: a home-folder chat opened 11-16, before folder-chats.json existed
+HOME = "/Users/demo"
+FOLDER_CHAT = "local-demo-folder"  # a home-folder chat from before folder-chats.json existed
 
 
 def old_split_writer(home: Path, rec: dict) -> None:
@@ -86,7 +86,7 @@ class ThreadRecord(BridgeCase):
     async def test_unrecorded_prefixed_sessions_are_never_threads(self):
         # every older `omher · ` shape omher's record does not hold: whatever its title or folder, left out
         store = HermesStore()
-        saved(store, FOLDER_CHAT, "omher · khope@sionic.ai", HOME, at=300.0)  # folder-chat-shaped
+        saved(store, FOLDER_CHAT, "omher · demo", HOME, at=300.0)  # folder-chat-shaped
         saved(store, "old-folder-without-cwd", "omher · historical-folder", at=350.0)  # no folder known
         saved(store, "old-folder-retitled", "omher · Revisit the release notes", HOME, at=400.0)  # renamed
         saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=450.0)  # a task title
@@ -114,7 +114,7 @@ class ThreadRecord(BridgeCase):
             self.assertEqual(ob.thread_record_ids(self.home, "kami"), {tid})
             self.assertEqual(ob.read_split_threads(self.home), [])  # a plain thread, not one the bot opened
             ok(await s.req("chat.send", bot="kami", session=tid, text="retry policy for the 502s"))
-        saved(store, FOLDER_CHAT, "omher · khope@sionic.ai", HOME, at=300.0)
+        saved(store, FOLDER_CHAT, "omher · demo", HOME, at=300.0)
         async with ThreadEnv(store) as env2:
             s2 = await self.opened(env2)
             listed = ok(await s2.req("thread.list", bot="kami"))["threads"]
