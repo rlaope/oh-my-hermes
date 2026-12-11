@@ -53,7 +53,7 @@ export abstract class AsciiArt {
 }
 
 export interface ArtKind {
-  name: "torus" | "ripples" | "wings" | "caduceus";
+  name: "torus" | "ripples" | "wings" | "caduceus" | "helmet" | "sandal" | "letter";
   make: (cols: number, rows: number, aspect: number) => AsciiArt;
   fillsScreen: boolean;
 }
@@ -215,7 +215,7 @@ abstract class ProjectedArt extends AsciiArt {
    * wing up about the axis through the viewer (the flap), `sweep` turns it back about the vertical (so the light on
    * it changes as it beats).
    */
-  protected wing(sx: number, sy: number, side: number, size: number, lift: number, sweep: number) {
+  protected wing(sx: number, sy: number, side: number, size: number, lift: number, sweep: number, sz = 0) {
     const cosL = Math.cos(lift);
     const sinL = Math.sin(lift);
     const cosS = Math.cos(sweep);
@@ -239,7 +239,7 @@ abstract class ProjectedArt extends AsciiArt {
         const x1 = u * cosL - v * sinL;
         const y1 = u * sinL + v * cosL;
         const covert = rho < 0.3 ? 1.1 : 1;
-        this.plot(sx + side * x1 * cosS, sy + y1, -x1 * sinS, (0.18 + 0.82 * lit) * seam * (0.7 + 0.3 * rho) * covert);
+        this.plot(sx + side * x1 * cosS, sy + y1, sz - x1 * sinS, (0.18 + 0.82 * lit) * seam * (0.7 + 0.3 * rho) * covert);
       }
     }
   }
@@ -328,11 +328,165 @@ export class AsciiCaduceus extends ProjectedArt {
   }
 }
 
+/** Lit level of a surface with normal (nx, ny, nz) under the one light, 0 when it faces away. */
+function facing(nx: number, ny: number, nz: number) {
+  return Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+}
+
+/** Hermes' winged helmet from the side, facing right: a round cap over a brim, a wing sweeping up and back from it. */
+export class AsciiHelmet extends ProjectedArt {
+  static readonly BEAT_S = 1.2;
+  static readonly TILT = 0.3;
+
+  constructor(cols: number, rows: number, aspect: number) {
+    super(cols, rows, aspect, 2.4, 1.45, 0.42);
+  }
+
+  frame(t: number) {
+    const { lift, sweep, w } = beat(t, AsciiHelmet.BEAT_S);
+    const bob = 0.035 * Math.sin(w + 1.2);
+    const ct = Math.cos(AsciiHelmet.TILT);
+    const st = Math.sin(AsciiHelmet.TILT);
+    // tilted towards the viewer about the x axis, so the brim shows as a thin ellipse
+    const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, base: number, gain: number, hi: number) => {
+      const d = facing(nx, ny * ct + nz * st, -ny * st + nz * ct);
+      this.plot(x + 0.2, y * ct + z * st + bob, -y * st + z * ct, base + gain * d + hi * Math.pow(d, 16));
+    };
+    this.begin();
+    // the cap: half an egg, longer front to back
+    for (let th = 0; th < TAU; th += 0.03) {
+      for (let ph = 0; ph <= Math.PI / 2; ph += 0.03) {
+        const nx = Math.cos(ph) * Math.cos(th);
+        const ny = Math.sin(ph);
+        const nz = Math.cos(ph) * Math.sin(th);
+        put(0.58 * nx, 0.04 + 0.52 * ny, 0.42 * nz, nx, ny, nz, 0.04, 0.8, 0.3);
+      }
+    }
+    // the brim: a flat ring reaching out further in front, its edge lit
+    for (let a = 0; a < TAU; a += 0.01) {
+      const reach = 0.82 + 0.16 * Math.max(0, Math.cos(a));
+      for (let r = 0.5; r <= reach; r += 0.012) {
+        const edge = reach - r < 0.05;
+        put(r * Math.cos(a) * 1.08, 0.03, r * Math.sin(a) * 0.82, 0, 1, 0, edge ? 0.55 : 0.08, edge ? 0.4 : 0.3, 0);
+      }
+    }
+    // a band round the cap's foot
+    for (let a = 0; a < TAU; a += 0.012) {
+      for (let y = 0.05; y <= 0.13; y += 0.02) put(0.585 * Math.cos(a), y, 0.425 * Math.sin(a), Math.cos(a), 0.2, Math.sin(a), 0.5, 0.45, 0);
+    }
+    this.wing(-0.2, 0.36 + bob, -1, 1.1, -0.12 + 0.4 * lift, 0.2 + 0.6 * (sweep - 0.45), -0.4);
+  }
+}
+
+/** Hermes' winged sandal, the talaria, from the side and facing right: straps lit over a dim foot, a wing at the heel. */
+export class AsciiSandal extends ProjectedArt {
+  static readonly BEAT_S = 1.0;
+  static readonly TILT = 0.3;
+
+  constructor(cols: number, rows: number, aspect: number) {
+    super(cols, rows, aspect, 2.2, 1.3, 0.4);
+  }
+
+  frame(t: number) {
+    const { lift, sweep, w } = beat(t, AsciiSandal.BEAT_S);
+    // a running step: the sandal rocks heel to toe and lifts
+    const rock = 0.08 * Math.sin(w);
+    const cr = Math.cos(rock);
+    const sr = Math.sin(rock);
+    const rise = 0.04 * Math.sin(w + 0.8);
+    const ct = Math.cos(AsciiSandal.TILT);
+    const st = Math.sin(AsciiSandal.TILT);
+    // rock about z, then turn the top towards the viewer about x; a strap sits a hair nearer than the foot under it
+    const put = (x: number, y: number, z: number, level: number, near = 0) => {
+      const x1 = x * cr - y * sr;
+      const y1 = x * sr + y * cr;
+      this.plot(x1 + 0.25, y1 * ct + z * st + rise, -y1 * st + z * ct - near, level);
+    };
+    this.begin();
+    for (let x = -0.85; x <= 0.85; x += 0.01) {
+      const u = (x + 0.85) / 1.7;
+      const half = 0.24 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.05 + u * 0.97)), 0.5);
+      const high = 0.08 + 0.3 * Math.pow(1 - u, 1.3);
+      // the sole: a thick slab, its side lit
+      for (let y = -0.12; y <= 0; y += 0.015) put(x, y, -half - 0.03, 0.72);
+      // the foot: dim, lit a little from above
+      for (let b = 0.1; b <= Math.PI - 0.1; b += 0.04) put(x, high * Math.sin(b), -half * Math.cos(b), 0.1 + 0.22 * Math.sin(b));
+      // a strap over the toes and one over the instep
+      if (Math.abs(x - 0.45) < 0.04 || Math.abs(x - 0.05) < 0.04) {
+        for (let b = 0.05; b <= Math.PI - 0.05; b += 0.02) put(x, high * Math.sin(b), -half * Math.cos(b), 0.92, 0.02);
+      }
+    }
+    // the ankle, and the straps that cross round it
+    for (let y = 0.18; y <= 0.95; y += 0.01) {
+      for (let a = 0; a < TAU; a += 0.05) {
+        const x = -0.5 + 0.17 * Math.cos(a);
+        const z = 0.17 * Math.sin(a);
+        const k = y * 9;
+        const strap = Math.abs(Math.sin(k + a / 2)) < 0.22 || Math.abs(Math.sin(k - a / 2)) < 0.22;
+        put(x, y, z, strap ? 0.9 : 0.08 + 0.18 * Math.max(0, -Math.cos(a)), strap ? 0.02 : 0);
+      }
+    }
+    this.wing(-0.56, 0.66, -1, 0.78, 0.3 + 0.45 * lift, 0.2 + 0.6 * (sweep - 0.45), -0.22);
+  }
+}
+
+/** Hermes' errand: a letter flying on two beating wings, the wind streaming past behind it. */
+export class AsciiLetter extends ProjectedArt {
+  static readonly BEAT_S = 0.9;
+  /** The streaks behind it run one dash spacing per beat. */
+  static readonly DASH = 0.36;
+
+  constructor(cols: number, rows: number, aspect: number) {
+    super(cols, rows, aspect, 2.05, 1.45, 0.16);
+  }
+
+  frame(t: number) {
+    const { lift, sweep, w } = beat(t, AsciiLetter.BEAT_S);
+    const bob = 0.05 * Math.sin(w + 1.2);
+    const yaw = 0.25 + 0.06 * Math.sin(w);
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const hw = 0.66;
+    const hh = 0.42;
+    const ox = 0.16;
+    this.begin();
+    // the wind: dashes streaming back from the letter, fainter as they go
+    const phase = (t / AsciiLetter.BEAT_S) % 1;
+    for (const [ly, len] of [
+      [-0.26, 0.7],
+      [-0.08, 0.95],
+      [0.1, 0.6],
+    ]) {
+      for (let x = 0; x <= len; x += 0.01) {
+        const d = (x / AsciiLetter.DASH + phase) % 1;
+        if (d > 0.6) continue;
+        this.plot(ox - hw * cy - 0.06 - x, ly + bob, 0.2, 0.08 + 0.4 * (1 - x / len));
+      }
+    }
+    // the letter: a card turned a little away, its border and the two seams of its flap lit
+    for (let u = -hw; u <= hw; u += 0.008) {
+      for (let v = -hh; v <= hh; v += 0.012) {
+        const border = hw - Math.abs(u) < 0.035 || hh - Math.abs(v) < 0.03;
+        const flap = Math.abs(v - (hh - (hh + 0.06) * (1 - Math.abs(u) / hw))) < 0.03;
+        const under = v < hh - (hh + 0.06) * (1 - Math.abs(u) / hw);
+        const level = border ? 0.95 : flap ? 0.9 : under ? 0.1 : 0.4;
+        // the lines sit a hair nearer, so a cell they share with the card's face shows them
+        this.plot(ox + u * cy, v + bob, u * sy - (border || flap ? 0.03 : 0), level);
+      }
+    }
+    this.wing(ox - 0.5 * cy, hh - 0.04 + bob, -1, 0.55, 0.45 + 0.5 * lift, sweep, -0.5 * sy + 0.02);
+    this.wing(ox + 0.5 * cy, hh - 0.04 + bob, 1, 0.55, 0.45 + 0.5 * lift, sweep, 0.5 * sy + 0.02);
+  }
+}
+
 export const ART_KINDS: readonly ArtKind[] = [
   { name: "torus", make: (c, r, a) => new AsciiTorus(c, r, a), fillsScreen: false },
   { name: "ripples", make: (c, r, a) => new AsciiRipples(c, r, a), fillsScreen: true },
   { name: "wings", make: (c, r, a) => new AsciiWings(c, r, a), fillsScreen: false },
   { name: "caduceus", make: (c, r, a) => new AsciiCaduceus(c, r, a), fillsScreen: false },
+  { name: "helmet", make: (c, r, a) => new AsciiHelmet(c, r, a), fillsScreen: false },
+  { name: "sandal", make: (c, r, a) => new AsciiSandal(c, r, a), fillsScreen: false },
+  { name: "letter", make: (c, r, a) => new AsciiLetter(c, r, a), fillsScreen: false },
 ];
 
 /** A hash of a cell and a tick in [0, 1), the same 32-bit arithmetic as AsciiArt.kt's `noise`. */

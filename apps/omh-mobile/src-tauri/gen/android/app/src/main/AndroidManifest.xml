@@ -102,6 +102,42 @@
             android:resource="@xml/omh_ripples_widget_info" />
         </receiver>
 
+        <receiver
+          android:name=".OmhHelmetWidget"
+          android:label="@string/omh_helmet_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_helmet_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhSandalWidget"
+          android:label="@string/omh_sandal_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_sandal_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhLetterWidget"
+          android:label="@string/omh_letter_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_letter_widget_info" />
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

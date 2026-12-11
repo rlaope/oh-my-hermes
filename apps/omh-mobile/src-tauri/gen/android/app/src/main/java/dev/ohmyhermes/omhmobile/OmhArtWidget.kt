@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
 
 /**
  * The launch splash's arts on the home screen, one widget each (the torus, Hermes' winged orb, his caduceus, the
- * ripples), over the splash's status line ("⠋  omh @ kami · idle").
+ * ripples, his winged helmet, his winged sandal, his flying letter), over the splash's status line
+ * ("⠋  omh @ kami · idle").
  *
  * A widget cannot draw on a clock: the app would have to push a new picture many times a second, which Android neither
  * allows nor should. So each draw renders one loop of the art as `frames` text frames into a ViewFlipper
@@ -35,6 +36,9 @@ abstract class OmhArtWidget internal constructor(private val art: Art) : AppWidg
         WINGS(::AsciiWings, 32),
         CADUCEUS(::AsciiCaduceus, 40),
         RIPPLES(::AsciiRipples, 16),
+        HELMET(::AsciiHelmet, 32),
+        SANDAL(::AsciiSandal, 32),
+        LETTER(::AsciiLetter, 32),
         ;
 
         val splash get() = name.lowercase()
@@ -66,6 +70,9 @@ abstract class OmhArtWidget internal constructor(private val art: Art) : AppWidg
             OmhWingsWidget::class.java to Art.WINGS,
             OmhCaduceusWidget::class.java to Art.CADUCEUS,
             OmhRipplesWidget::class.java to Art.RIPPLES,
+            OmhHelmetWidget::class.java to Art.HELMET,
+            OmhSandalWidget::class.java to Art.SANDAL,
+            OmhLetterWidget::class.java to Art.LETTER,
         )
 
         /** Re-draw every placed art widget (their status line) from the snapshot. */
@@ -143,3 +150,6 @@ class OmhTorusWidget : OmhArtWidget(Art.TORUS)
 class OmhWingsWidget : OmhArtWidget(Art.WINGS)
 class OmhCaduceusWidget : OmhArtWidget(Art.CADUCEUS)
 class OmhRipplesWidget : OmhArtWidget(Art.RIPPLES)
+class OmhHelmetWidget : OmhArtWidget(Art.HELMET)
+class OmhSandalWidget : OmhArtWidget(Art.SANDAL)
+class OmhLetterWidget : OmhArtWidget(Art.LETTER)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ART_KINDS, AsciiCaduceus, AsciiRipples, AsciiTorus, AsciiWings, flightBetween, noise, RAMP } from "./art";
+import { ART_KINDS, AsciiCaduceus, AsciiHelmet, AsciiLetter, AsciiRipples, AsciiSandal, AsciiTorus, AsciiWings, flightBetween, noise, RAMP } from "./art";
 
 const text = (a: { chars: Uint16Array; cols: number }) => {
   const s = String.fromCharCode(...a.chars);
@@ -58,6 +58,9 @@ describe("ripples", () => {
       ["ripples", true],
       ["wings", false],
       ["caduceus", false],
+      ["helmet", false],
+      ["sandal", false],
+      ["letter", false],
     ]);
   });
 });
@@ -101,6 +104,59 @@ describe("AsciiWings and AsciiCaduceus", () => {
     expect(bottom - top).toBeGreaterThan(16);
     a.frame(AsciiCaduceus.TURN_S / 4);
     expect(String.fromCharCode(...a.chars)).not.toBe(first);
+  });
+});
+
+describe("Hermes' helmet, sandal and letter", () => {
+  const arts = [
+    ["helmet", (c: number, r: number) => new AsciiHelmet(c, r, 0.5), AsciiHelmet.BEAT_S],
+    ["sandal", (c: number, r: number) => new AsciiSandal(c, r, 0.5), AsciiSandal.BEAT_S],
+    ["letter", (c: number, r: number) => new AsciiLetter(c, r, 0.5), AsciiLetter.BEAT_S],
+  ] as const;
+  const box = (a: { chars: Uint16Array; cols: number; rows: number }) => {
+    let top = a.rows;
+    let bottom = -1;
+    let leftmost = a.cols;
+    let rightmost = -1;
+    for (let y = 0; y < a.rows; y++)
+      for (let x = 0; x < a.cols; x++)
+        if (a.chars[y * a.cols + x] !== 32) {
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+          leftmost = Math.min(leftmost, x);
+          rightmost = Math.max(rightmost, x);
+        }
+    return { width: rightmost - leftmost + 1, height: bottom - top + 1 };
+  };
+
+  for (const [name, make, beatS] of arts) {
+    it(`${name}: deterministic, fills much of the grid with ramp glyphs, moves with the beat and comes back after one`, () => {
+      const a = make(44, 22);
+      const b = make(44, 22);
+      a.frame(0.3);
+      b.frame(1.7);
+      b.frame(0.3);
+      const first = text(a);
+      expect(text(b)).toBe(first);
+      expect(litCount(a)).toBeGreaterThan(200);
+      for (const ch of first.replace(/[\n ]/g, "")) expect(RAMP).toContain(ch);
+      const { width, height } = box(a);
+      expect(width).toBeGreaterThan(44 * 0.6);
+      expect(height).toBeGreaterThan(22 * 0.45);
+      a.frame(0.3 + beatS / 2);
+      expect(text(a)).not.toBe(first);
+      a.frame(0.3 + beatS);
+      expect(text(a)).toBe(first);
+    });
+  }
+
+  it("each is drawn by name from ART_KINDS", () => {
+    for (const [name] of arts) {
+      const kind = ART_KINDS.find((k) => k.name === name)!;
+      const art = kind.make(30, 14, 0.5);
+      art.frame(0.5);
+      expect(litCount(art)).toBeGreaterThan(80);
+    }
   });
 });
 

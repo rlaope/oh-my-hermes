@@ -236,8 +236,9 @@ screen while there is no snapshot yet. Live monitoring is the app's own screen.
 
 ## The launch splash
 
-While the session's first screen is on its way, the terminal shows a spinning
-ASCII torus or ripples in the app's colours, which morph into the session's
+While the session's first screen is on its way, the terminal shows an ASCII
+art in the app's colours (the torus, the ripples, or one of Hermes' own: his
+winged orb, caduceus, winged helmet, winged sandal or flying letter), which morph into the session's
 first non-blank screen. It is ported from Omalauncher (MIT, Simon Schubert and
 contributors): `ui/terminal/AsciiArt.kt` and `ui/terminal/LaunchSplash.kt`.
 Typing, or 30 seconds with nothing on screen, ends it.

@@ -22,7 +22,7 @@ import kotlin.math.sqrt
  *
  * The torus and the ripples are Omalauncher's (MIT, Copyright (c) 2026 Simon Schubert and contributors;
  * app/src/main/kotlin/dev/omalauncher/ui/terminal/AsciiArt.kt, see THIRD_PARTY_NOTICES.md). The winged orb and the
- * caduceus are omh's own.
+ * caduceus, the helmet, the sandal and the letter are omh's own.
  *
  * `aspect` is a cell's width over its height.
  */
@@ -234,7 +234,7 @@ internal abstract class ProjectedArt(cols: Int, rows: Int, aspect: Float, width:
      * shoulder to above it, longer towards the top, rounded, lit along the shaft and parted at the tips. `lift` turns
      * the wing up about the axis through the viewer (the flap), `sweep` turns it back about the vertical.
      */
-    protected fun wing(sx: Float, sy: Float, side: Float, size: Float, lift: Float, sweep: Float) {
+    protected fun wing(sx: Float, sy: Float, side: Float, size: Float, lift: Float, sweep: Float, sz: Float = 0f) {
         val cosL = cos(lift)
         val sinL = sin(lift)
         val cosS = cos(sweep)
@@ -258,13 +258,16 @@ internal abstract class ProjectedArt(cols: Int, rows: Int, aspect: Float, width:
                     val x1 = u * cosL - v * sinL
                     val y1 = u * sinL + v * cosL
                     val covert = if (rho < 0.3f) 1.1f else 1f
-                    plot(sx + side * x1 * cosS, sy + y1, -x1 * sinS, (0.18f + 0.82f * lit) * seam * (0.7f + 0.3f * rho) * covert)
+                    plot(sx + side * x1 * cosS, sy + y1, sz - x1 * sinS, (0.18f + 0.82f * lit) * seam * (0.7f + 0.3f * rho) * covert)
                 }
                 rho += 0.01f
             }
             phi += 0.008f
         }
     }
+
+    /** Lit level of a surface with normal (nx, ny, nz) under the one light, 0 when it faces away. */
+    protected fun facing(nx: Float, ny: Float, nz: Float) = max(0f, nx * LX + ny * LY + nz * LZ)
 
     protected class Beat(t: Float, period: Float) {
         val w = TAU * t / period
@@ -361,5 +364,175 @@ internal class AsciiCaduceus(cols: Int, rows: Int, aspect: Float) : ProjectedArt
     private companion object {
         const val TURN_S = 3.6f
         const val BEAT_S = 0.9f
+    }
+}
+
+/** Hermes' winged helmet from the side, facing right: a round cap over a brim, a wing sweeping up and back. Two beats a loop. */
+internal class AsciiHelmet(cols: Int, rows: Int, aspect: Float) : ProjectedArt(cols, rows, aspect, 2.4f, 1.45f, 0.42f) {
+    override val loopS = 2 * BEAT_S
+    private val ct = cos(TILT)
+    private val st = sin(TILT)
+    private var bob = 0f
+
+    private fun put(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, base: Float, gain: Float, hi: Float) {
+        val d = facing(nx, ny * ct + nz * st, -ny * st + nz * ct)
+        plot(x + 0.2f, y * ct + z * st + bob, -y * st + z * ct, base + gain * d + hi * d.pow(16))
+    }
+
+    override fun frame(t: Float) {
+        val beat = Beat(t, BEAT_S)
+        bob = 0.035f * sin(beat.w + 1.2f)
+        begin()
+        var th = 0f
+        while (th < TAU) {
+            var ph = 0f
+            while (ph <= PI.toFloat() / 2) {
+                val nx = cos(ph) * cos(th)
+                val ny = sin(ph)
+                val nz = cos(ph) * sin(th)
+                put(0.58f * nx, 0.04f + 0.52f * ny, 0.42f * nz, nx, ny, nz, 0.04f, 0.8f, 0.3f)
+                ph += 0.03f
+            }
+            th += 0.03f
+        }
+        var a = 0f
+        while (a < TAU) {
+            val reach = 0.82f + 0.16f * max(0f, cos(a))
+            var r = 0.5f
+            while (r <= reach) {
+                val edge = reach - r < 0.05f
+                put(r * cos(a) * 1.08f, 0.03f, r * sin(a) * 0.82f, 0f, 1f, 0f, if (edge) 0.55f else 0.08f, if (edge) 0.4f else 0.3f, 0f)
+                r += 0.012f
+            }
+            a += 0.01f
+        }
+        a = 0f
+        while (a < TAU) {
+            var y = 0.05f
+            while (y <= 0.13f) {
+                put(0.585f * cos(a), y, 0.425f * sin(a), cos(a), 0.2f, sin(a), 0.5f, 0.45f, 0f)
+                y += 0.02f
+            }
+            a += 0.012f
+        }
+        wing(-0.2f, 0.36f + bob, -1f, 1.1f, -0.12f + 0.4f * beat.lift, 0.2f + 0.6f * (beat.sweep - 0.45f), -0.4f)
+    }
+
+    private companion object {
+        const val BEAT_S = 1.2f
+        const val TILT = 0.3f
+    }
+}
+
+/** Hermes' winged sandal, the talaria, from the side and facing right: straps lit over a dim foot, a wing at the heel. Two steps a loop. */
+internal class AsciiSandal(cols: Int, rows: Int, aspect: Float) : ProjectedArt(cols, rows, aspect, 2.2f, 1.3f, 0.4f) {
+    override val loopS = 2 * BEAT_S
+    private val ct = cos(TILT)
+    private val st = sin(TILT)
+    private var cr = 1f
+    private var sr = 0f
+    private var rise = 0f
+
+    private fun put(x: Float, y: Float, z: Float, level: Float, near: Float = 0f) {
+        val x1 = x * cr - y * sr
+        val y1 = x * sr + y * cr
+        plot(x1 + 0.25f, y1 * ct + z * st + rise, -y1 * st + z * ct - near, level)
+    }
+
+    override fun frame(t: Float) {
+        val beat = Beat(t, BEAT_S)
+        val rock = 0.08f * sin(beat.w)
+        cr = cos(rock)
+        sr = sin(rock)
+        rise = 0.04f * sin(beat.w + 0.8f)
+        begin()
+        var x = -0.85f
+        while (x <= 0.85f) {
+            val u = (x + 0.85f) / 1.7f
+            val half = 0.24f * sin(PI.toFloat() * min(1f, 0.05f + u * 0.97f)).pow(0.5f)
+            val high = 0.08f + 0.3f * (1 - u).pow(1.3f)
+            var y = -0.12f
+            while (y <= 0f) {
+                put(x, y, -half - 0.03f, 0.72f)
+                y += 0.015f
+            }
+            var b = 0.1f
+            while (b <= PI.toFloat() - 0.1f) {
+                put(x, high * sin(b), -half * cos(b), 0.1f + 0.22f * sin(b))
+                b += 0.04f
+            }
+            if (abs(x - 0.45f) < 0.04f || abs(x - 0.05f) < 0.04f) {
+                b = 0.05f
+                while (b <= PI.toFloat() - 0.05f) {
+                    put(x, high * sin(b), -half * cos(b), 0.92f, 0.02f)
+                    b += 0.02f
+                }
+            }
+            x += 0.01f
+        }
+        var y = 0.18f
+        while (y <= 0.95f) {
+            var a = 0f
+            while (a < TAU) {
+                val k = y * 9
+                val strap = abs(sin(k + a / 2)) < 0.22f || abs(sin(k - a / 2)) < 0.22f
+                put(-0.5f + 0.17f * cos(a), y, 0.17f * sin(a), if (strap) 0.9f else 0.08f + 0.18f * max(0f, -cos(a)), if (strap) 0.02f else 0f)
+                a += 0.05f
+            }
+            y += 0.01f
+        }
+        wing(-0.56f, 0.66f, -1f, 0.78f, 0.3f + 0.45f * beat.lift, 0.2f + 0.6f * (beat.sweep - 0.45f), -0.22f)
+    }
+
+    private companion object {
+        const val BEAT_S = 1.0f
+        const val TILT = 0.3f
+    }
+}
+
+/** Hermes' errand: a letter flying on two beating wings, the wind streaming past behind it. Two beats a loop. */
+internal class AsciiLetter(cols: Int, rows: Int, aspect: Float) : ProjectedArt(cols, rows, aspect, 2.05f, 1.45f, 0.16f) {
+    override val loopS = 2 * BEAT_S
+
+    override fun frame(t: Float) {
+        val beat = Beat(t, BEAT_S)
+        val bob = 0.05f * sin(beat.w + 1.2f)
+        val yaw = 0.25f + 0.06f * sin(beat.w)
+        val cy = cos(yaw)
+        val sy = sin(yaw)
+        val hw = 0.66f
+        val hh = 0.42f
+        val ox = 0.16f
+        begin()
+        val phase = (t / BEAT_S) % 1f
+        for ((ly, len) in STREAKS) {
+            var x = 0f
+            while (x <= len) {
+                val d = (x / DASH + phase) % 1f
+                if (d <= 0.6f) plot(ox - hw * cy - 0.06f - x, ly + bob, 0.2f, 0.08f + 0.4f * (1 - x / len))
+                x += 0.01f
+            }
+        }
+        var u = -hw
+        while (u <= hw) {
+            var v = -hh
+            while (v <= hh) {
+                val seamAt = hh - (hh + 0.06f) * (1 - abs(u) / hw)
+                val border = hw - abs(u) < 0.035f || hh - abs(v) < 0.03f
+                val flap = abs(v - seamAt) < 0.03f
+                val level = if (border) 0.95f else if (flap) 0.9f else if (v < seamAt) 0.1f else 0.4f
+                plot(ox + u * cy, v + bob, u * sy - (if (border || flap) 0.03f else 0f), level)
+                v += 0.012f
+            }
+            u += 0.008f
+        }
+        wing(ox - 0.5f * cy, hh - 0.04f + bob, -1f, 0.55f, 0.45f + 0.5f * beat.lift, beat.sweep, -0.5f * sy + 0.02f)
+        wing(ox + 0.5f * cy, hh - 0.04f + bob, 1f, 0.55f, 0.45f + 0.5f * beat.lift, beat.sweep, 0.5f * sy + 0.02f)
+    }
+
+    private companion object {
+        const val BEAT_S = 0.9f
+        const val DASH = 0.36f
+        val STREAKS = listOf(-0.26f to 0.7f, -0.08f to 0.95f, 0.1f to 0.6f)
     }
 }
