@@ -84,6 +84,9 @@ def pareto_front(trials: list[dict], direction: str) -> list[dict]:
     return sorted(front, key=lambda t: (t["damage"], t["behavior"] if direction == "min" else -t["behavior"]))
 
 
+GAIN_TOLERANCE = 1e-9
+
+
 def gain_of(behavior: float, baseline: float, direction: str) -> float:
     return baseline - behavior if direction == "min" else behavior - baseline
 
@@ -112,7 +115,10 @@ def pick(trials: list[dict], *, direction: str, damage_budget: float, baseline_b
     gain = gain_of(best["behavior"], baseline_behavior, direction)
     report["recommended"] = best
     report["gain"] = round(gain, 9)
-    if gain < min_gain:
+    # Scores are decimal fractions, so a gain equal to min-gain can come out a
+    # few ulps short (0.42 - 0.32 = 0.09999999999999998). Compare with a small
+    # tolerance so the boundary counts as reaching min-gain.
+    if gain < min_gain - GAIN_TOLERANCE:
         report["verdict"] = "reject"
         report["reason"] = f"gain {gain:g} over baseline {baseline_behavior:g} is below min-gain {min_gain:g}"
     else:

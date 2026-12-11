@@ -222,6 +222,18 @@ class ParetoPickTest(ToolkitFixture):
         self.assertEqual(report["recommended"]["trial"], 2)
         self.assertIn("below min-gain", report["reason"])
 
+    def test_gain_equal_to_min_gain_keeps_despite_float_error(self) -> None:
+        # 0.42 - 0.32 and 0.7 - 0.6 are a few ulps below 0.1 in binary floats.
+        low = self.pick("--behavior-direction", "min", "--damage-budget", "0.15", "--baseline-behavior", "0.42",
+                        "--min-gain", "0.10", rows=[{"trial": 1, "behavior": 0.32, "damage": 0.05}])
+        self.assertEqual(low["verdict"], "keep", low["reason"])
+        high = self.pick("--behavior-direction", "max", "--damage-budget", "0.15", "--baseline-behavior", "0.6",
+                         "--min-gain", "0.1", rows=[{"trial": 1, "behavior": 0.7, "damage": 0.05}])
+        self.assertEqual(high["verdict"], "keep", high["reason"])
+        short = self.pick("--behavior-direction", "min", "--damage-budget", "0.15", "--baseline-behavior", "0.42",
+                          "--min-gain", "0.10", rows=[{"trial": 1, "behavior": 0.3201, "damage": 0.05}])
+        self.assertEqual(short["verdict"], "reject")
+
     def test_bad_json_exits_nonzero_and_writes_nothing(self) -> None:
         out = self.dir / "pick.json"
         cases = {"not-json": "[{\"trial\": 1,", "nan": '[{"trial": 1, "behavior": NaN, "damage": 0.1}]',

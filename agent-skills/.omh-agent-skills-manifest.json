@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "4bf3d6e0647cd55b4e86a46d72bb26b79a56a23d978e2ea4bd17494d0c5b0e46",
+  "catalog_revision": "ec4a9d8abb309e590ed024cf62c5e87fa5912221a9a02ef3fcc432ebc940e9ba",
   "files": {
     "omh-accessibility-audit/SKILL.md": "01b41b6815463311a950c558300afeb4e2659a1bba44efcf741568cacac6f1d6",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -145,7 +145,7 @@
     "omh-heretic/SKILL.md": "b4a83198eb9b317abe5e6875c4c483d93b4b602bc3add96573b547f626a33315",
     "omh-heretic/toolkit/README.md": "ca66092f5737b02d43cb06009e8c8f8e6c5881d7ae9f924ce81607733a43128e",
     "omh-heretic/toolkit/scripts/marker_rate.py": "5c8c4b21a769050f7f6bae454834ee61f25b2779a7ca574fb79c5be6af0bd1a9",
-    "omh-heretic/toolkit/scripts/pareto_pick.py": "9deb9e754ab08bd2afbed01245f8aa9aec558c7ffdcb7094460d4d8b2d0cd8a9",
+    "omh-heretic/toolkit/scripts/pareto_pick.py": "b5b25736d999f47daa3f2c526cc251461debe7ffbfb2b5e5e9f01bc9670eb3ae",
     "omh-iac-change/SKILL.md": "40e31a867a780129cf84475d2c64e0e7c1a73dd1c7b1b4b131dc7f107b1fd5ef",
     "omh-iac-change/references/iac-change-method.md": "aab5dacb221b238982fc4b5486a448eda3ae8dcb8a22a841ce37c3d099368237",
     "omh-idea-to-deploy/SKILL.md": "4a4de5ac78dea2385a0ed4c671848a344d88ebc88e0c9b0abea81556e6d9dcc4",
