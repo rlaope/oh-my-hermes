@@ -51,6 +51,11 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     webView.addJavascriptInterface(LaunchBridge(), "omhAndroid")
+    // Keys go to the focused view. A window opened by a tap is in touch mode, where Android focuses no view, and the
+    // WebView takes the focus only from a tap the page lets through: one on the terminal goes to the TUI's mouse
+    // reporting. Opened from a widget straight into the terminal, the page's focused xterm got no keys at all.
+    webView.isFocusableInTouchMode = true
+    webView.post { webView.requestFocus() }
   }
 
   override fun onDestroy() {
