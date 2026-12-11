@@ -127,7 +127,7 @@ test("Terminal is a Settings page after General; omher's own two themes lead the
 test("Dracula picked for dark reaches the open terminal at once and is still there after a restart", async ({ page }) => {
   await open(page);
   await terminalClaude(page);
-  expect((await look(page))?.background).toBe("#0b090d");
+  expect((await look(page))?.background).toBe("#0d0e11");
 
   await settings(page);
   await page.getByTestId("term-theme-dracula").click();
@@ -188,7 +188,7 @@ test("with the app theme on System, an open terminal follows the OS when it goes
   expect(await page.evaluate(() => localStorage.getItem("omher.theme"))).toBeNull();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await terminalClaude(page);
-  expect((await look(page))?.background).toBe("#0b090d");
+  expect((await look(page))?.background).toBe("#0d0e11");
 
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -200,7 +200,7 @@ test("with the app theme on System, an open terminal follows the OS when it goes
   await session(page);
 
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(async () => (await look(page))?.background).toBe("#0b090d");
+  await expect.poll(async () => (await look(page))?.background).toBe("#0d0e11");
 });
 
 /** The colour a word in the open terminal is drawn in (#rrggbb), as the page computed it. */
@@ -471,7 +471,7 @@ test("the preview is a real terminal that shows the pick: sample output, all 16 
       return t ? { bg: t.options.theme?.background, sel: t.getSelection(), rows: t.rows, stdin: t.options.disableStdin, boxBg: getComputedStyle(box).backgroundColor } : null;
     });
   await expect.poll(async () => (await read())?.sel).toBe("src/theme.ts");
-  expect(await read()).toMatchObject({ bg: "#0b090d", rows: 10, stdin: true });
+  expect(await read()).toMatchObject({ bg: "#0d0e11", rows: 10, stdin: true });
   // the cursor shows in the shape picked, though the preview never has the keyboard
   await expect(pv.locator(".xterm-cursor.xterm-cursor-block")).toHaveCount(1);
   await page.getByTestId("term-cursor").getByRole("radio", { name: "Underline" }).click();

@@ -177,7 +177,7 @@ test("a failed step shows red in the details; elapsed ticks each second", async 
     failed.locator(".v").evaluate((e) => getComputedStyle(e).color),
     act.locator("[data-testid=activity-step][data-ok=true] .v").evaluate((e) => getComputedStyle(e).color),
   ]);
-  expect(bad).toBe("rgb(240, 138, 138)"); // --danger (dark)
+  expect(bad).toBe("rgb(242, 130, 134)"); // --danger (dark)
   expect(good).not.toBe(bad);
 });
 

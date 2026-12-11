@@ -7,6 +7,10 @@ All notable changes will be documented here.
 - **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
   connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
   their own guidance. An image MEDIA line in a thread renders as a picture.
+- **omher: sidebar threads survive a reload or a slow or failing thread list.** The last thread list is shown at
+  once from a local cache while the bridge answers; a failed read is retried, and after repeated failures one line
+  ("Couldn't load threads · Retry") offers a manual retry without dropping the rows. The thread that was open reopens
+  after a reload, and a saved sidebar divider keeps the open bot's threads in view (extra rows fold into "N more").
 - **Site: Pages deploys no longer fail when the GitHub star count changes.** Locale patches read the page's own
   baked count through a `{star_count}` placeholder instead of a frozen `5.3k`.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are

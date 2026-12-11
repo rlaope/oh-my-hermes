@@ -250,13 +250,6 @@
   line-height: 16px;
   color: var(--quiet);
 }
-/* the sidebar's readable needs amber (sidebar.css sets it on .act-h only) */
-.act-det {
-  --needs-text: #e9a23b;
-}
-[data-theme="light"] .act-det {
-  --needs-text: #94570a;
-}
 .act-rec.unrecovered {
   color: var(--needs-text);
 }
@@ -320,7 +313,7 @@
   display: block;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--raise);
   cursor: zoom-in;
@@ -357,21 +350,19 @@
   }
 }
 
-/* fan-out card: one per delegate_task, one row per subagent. A 1px line, 8px corners; while it runs the line takes a
-   breath of the accent and a soft glow (dark only), and each running row carries a slow light sweep. Everything that
-   moves stops under prefers-reduced-motion (end of this block). */
+/* fan-out card: one per delegate_task, one row per subagent. Clean solid-matte raised surface with 1px hairline
+   and crisp progress track — no ambient glow or row shimmer sweeps. */
 .sa-card {
   margin: 4px 0 2px;
   /* the approval card's width (cards.css .card): a subagent's ask under its card ends at the same right edge. In a
-     narrow column (the side panel open) it may take the whole column, up to 520px, rather than cut its goals */
+     narrow column (the side panel open) it may take the whole column, up to 560px, rather than cut its goals */
   max-width: max(76%, min(100%, 560px));
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 8px 10px 8px;
+  background: transparent;
+  padding: 8px 10px;
   font-size: 12px;
-  transition:
-    border-color 0.6s ease,
-    box-shadow 0.6s ease;
+  transition: border-color var(--dur-focus) var(--ease-out-quint);
 }
 /* under the turn's line: the card hangs from that line's mark by a thin elbow, so it reads as that turn's work */
 .act > .sa-card {
@@ -387,17 +378,13 @@
   height: 20px;
   border-left: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line-strong);
-  border-bottom-left-radius: 6px;
+  border-bottom-left-radius: var(--r);
 }
 .sa-card[data-state="running"] {
-  border-color: color-mix(in srgb, var(--a2) 24%, var(--line-soft));
-  box-shadow: 0 0 28px -14px color-mix(in srgb, var(--a2) 55%, transparent);
-}
-[data-theme="light"] .sa-card[data-state="running"] {
-  box-shadow: none;
+  border-color: var(--line-strong);
 }
 .sa-card[data-failed] {
-  border-color: color-mix(in srgb, var(--danger) 30%, var(--line-soft));
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
 }
 .sa-head {
   display: flex;
@@ -442,7 +429,7 @@
   font-size: 11px;
   padding: 1px 6px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   transition:
     color 0.15s,
     border-color 0.15s;
@@ -464,8 +451,8 @@
 .sa-bar {
   display: flex;
   gap: 3px;
-  height: 3px;
-  margin: 6px 0 2px;
+  height: 2px;
+  margin: 6px 0 3px;
 }
 .sa-seg {
   position: relative;
@@ -552,30 +539,14 @@
   min-width: 0;
   margin: 0 -6px;
   padding: 5px 6px;
-  border-radius: 6px;
-  animation: sa-in 0.32s ease both;
+  border-radius: var(--r);
+  animation: sa-in 0.24s ease both;
   transition:
-    background-color 0.3s ease,
-    opacity 0.4s ease;
+    background-color var(--dur-focus) var(--ease-out-quint),
+    opacity var(--dur-focus) var(--ease-out-quint);
 }
 .sa-row:hover {
   background: var(--hover);
-}
-/* a running row: a faint accent wash from its face, and a slow light passing over it */
-.sa-row.s-running,
-.sa-row.s-thinking {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--a2) 8%, transparent), transparent 65%);
-}
-.sa-row.s-running::before,
-.sa-row.s-thinking::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(100deg, transparent 35%, color-mix(in srgb, var(--ink) 6%, transparent) 50%, transparent 65%);
-  background-size: 260% 100%;
-  animation: sa-shimmer 3.2s linear infinite;
 }
 .sa-row.s-quiet {
   opacity: 0.78;
@@ -584,20 +555,12 @@
   filter: grayscale(0.7);
 }
 .sa-row.s-failed {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 8%, transparent), transparent 65%);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
 }
 @keyframes sa-in {
   from {
     opacity: 0;
     transform: translateY(3px);
-  }
-}
-@keyframes sa-shimmer {
-  from {
-    background-position: 130% 0;
-  }
-  to {
-    background-position: -30% 0;
   }
 }
 
@@ -613,7 +576,7 @@
   color: var(--muted);
 }
 .sa-face .hn-mk img {
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 .sa-face-m {
   position: absolute;
@@ -707,7 +670,7 @@
 .sa-top:focus-visible {
   outline: 1px solid var(--line-strong, var(--muted));
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 .sa-top:not(:disabled):hover .sa-goal {
   color: var(--ink);
@@ -728,7 +691,7 @@
   flex: none;
   padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   line-height: 17px;
   font-size: 11px;
   color: var(--muted);
@@ -980,7 +943,7 @@
   position: relative;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r);
 }
 .act-tx.error {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
@@ -991,7 +954,7 @@
   gap: 6px;
   min-height: 22px;
   padding: 0 2px 0 8px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--quiet);
 }
 .act-tx.error .act-tx-l {
@@ -1001,7 +964,7 @@
   margin-left: auto;
   padding: 0 6px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: none;
   font: inherit;
   line-height: 16px;

@@ -114,5 +114,101 @@ function suite(name: string, expectedA1: string) {
   });
 }
 
+describe("the default omh cool-slate colour set", () => {
+  const TOKENS: Record<Mode, Record<string, string>> = {
+    dark: { ...block(":root"), ...block('[data-palette="omh"]') },
+    light: { ...block(":root"), ...block('[data-theme="light"]'), ...block('[data-palette="omh"]'), ...block('[data-theme="light"][data-palette="omh"]') },
+  };
+  function rgb(mode: Mode, token: string): Rgb {
+    let v = TOKENS[mode][token];
+    for (let hop = 0; hop < 8 && v?.startsWith("var("); hop++) v = TOKENS[mode][v.slice(4, -1).trim()];
+    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v ?? "");
+    if (!m) throw new Error(`omh ${mode} ${token} is not a hex colour: ${v}`);
+    const hex = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+  }
+
+  it("uses deep neutral charcoal-slate surfaces with zero purple cast (blue >= red, tightly balanced)", () => {
+    for (const s of ["--page", "--bg", "--side", "--raise", "--raise2", "--active-row", "--pop", "--line", "--line-soft", "--line-strong"]) {
+      const [r, g, b] = rgb("dark", s);
+      expect(b, `dark ${s} blue >= red`).toBeGreaterThanOrEqual(r);
+      expect(b, `dark ${s} blue >= green`).toBeGreaterThanOrEqual(g);
+      expect(b - r, `dark ${s} stays neutral (no heavy navy cast)`).toBeLessThanOrEqual(16);
+    }
+  });
+
+  it("adapts the top-left brand mark gradient (--g-mark) between dark and light themes and across colour sets", () => {
+    expect(TOKENS.dark["--g-mark"]).toBeTruthy();
+    expect(TOKENS.light["--g-mark"]).toBeTruthy();
+    expect(TOKENS.light["--g-mark"]).not.toBe(TOKENS.dark["--g-mark"]);
+    for (const pal of ["graphite", "ocean", "forest", "sunset", "rose"]) {
+      const darkMark = block(`[data-palette="${pal}"]`)["--g-mark"];
+      const lightMark = block(`[data-theme="light"][data-palette="${pal}"]`)["--g-mark"];
+      expect(darkMark, `${pal} dark --g-mark`).toBeTruthy();
+      expect(lightMark, `${pal} light --g-mark`).toBeTruthy();
+      expect(lightMark, `${pal} light != dark --g-mark`).not.toBe(darkMark);
+    }
+  });
+
+  it("declares unified semantic status and running tokens on :root and [data-theme=light]", () => {
+    for (const mode of MODES) {
+      for (const tok of ["--term-run", "--needs", "--needs-ink", "--needs-text", "--usage-amber", "--usage-red", "--pr-open", "--pr-merged", "--pr-closed", "--pr-draft"]) {
+        expect(TOKENS[mode][tok], `${mode} ${tok}`).toBeTruthy();
+      }
+    }
+  });
+
+  it.each(MODES)("%s: text reads at 4.5:1 on the chat, the sidebar and raised surfaces", (mode) => {
+    for (const fg of ["--ink", "--body", "--muted"]) {
+      for (const bg of ["--bg", "--side", "--raise", "--raise2", "--bub-bot", "--bub-me"]) {
+        expect(contrast(rgb(mode, fg), rgb(mode, bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it.each(MODES)("%s: quiet 11px text reads at 4.5:1 on --side and --bg", (mode) => {
+    for (const bg of ["--side", "--bg"]) {
+      expect(contrast(rgb(mode, "--quiet"), rgb(mode, bg)), `--quiet on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(MODES)("%s: links, accent ink, and status colours read at 4.5:1 on the chat", (mode) => {
+    for (const fg of ["--link", "--accent", "--ok", "--ok-text", "--danger", "--needs-text", "--warn-text"]) {
+      expect(contrast(rgb(mode, fg), rgb(mode, "--bg")), fg).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const bg of ["--bub-bot", "--bub-me"]) {
+      expect(contrast(rgb(mode, "--link"), rgb(mode, bg)), `--link on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(MODES)("%s: spinner and --term-run read at 4.5:1 on --bg and --side", (mode) => {
+    for (const fg of ["--spin", "--term-run"]) {
+      for (const bg of ["--bg", "--side"]) {
+        expect(contrast(rgb(mode, fg), rgb(mode, bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it.each(MODES)("%s: --on-accent reads at 4.5:1 on every stop of the OMH pink-violet gradient", (mode) => {
+    for (const stop of ["--a1", "--a2", "--a3"]) {
+      expect(contrast(rgb(mode, "--on-accent"), rgb(mode, stop)), stop).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(MODES)("%s: the 16 ANSI colours keep 4.5:1 on --bg, --bub-bot and code blocks", (mode) => {
+    const code = mix(rgb(mode, "--ink"), 5, rgb(mode, "--page"));
+    for (let n = 0; n < 16; n++) {
+      const fg = rgb(mode, `--ansi-${n}`);
+      expect(contrast(fg, rgb(mode, "--bg")), `--ansi-${n} on --bg`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(fg, rgb(mode, "--bub-bot")), `--ansi-${n} on --bub-bot`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(fg, code), `--ansi-${n} on code`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("dark: a live dot in --a3 is told from the stage at 3:1", () => {
+    expect(contrast(rgb("dark", "--a3"), rgb("dark", "--bg"))).toBeGreaterThanOrEqual(3);
+  });
+});
+
 suite("hermes", "#0000f2");
 suite("amethyst", "#6c48b5");

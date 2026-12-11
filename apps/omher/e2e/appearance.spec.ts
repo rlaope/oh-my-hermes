@@ -61,7 +61,7 @@ test("defaults: OMH colours, soft bubbles, small text", async ({ page }) => {
   await expect(html).toHaveAttribute("data-bubbles", "soft");
   await expect(html).toHaveAttribute("data-text", "small");
   expect(await css(page, "bubble-bot", "font-size")).toBe("13px");
-  expect(await css(page, "bubble-bot", "background-color")).toBe("rgb(29, 26, 32)");
+  expect(await css(page, "bubble-bot", "background-color")).toBe("rgb(23, 25, 30)");
 });
 
 test("colour set: picking one repaints your bubble, links, accent, and top-left brand mark", async ({ page }) => {
@@ -130,7 +130,7 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   await expect(page.getByTestId("palette-hint")).toContainText("also changes the backgrounds");
   // dark: the navy stage and sidebar, the brand blue, the tighter corners
   expect([await token("--bg"), await token("--side"), await token("--a1"), await token("--r-sm")]).toEqual(["#0e0e23", "#06061f", "#0000f2", "3px"]);
-  expect(await page.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgb(11, 9, 13)");
+  expect(await page.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgb(13, 14, 17)");
   // the logo keeps its colours
   expect(await token("--l1")).toBe("#a646c4");
   // titles, and only titles, take the set's display face; the font is in the app (no request leaves it)
@@ -152,11 +152,11 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   // the spinner too: dark's lightened blue is 3:1 on white, and the accent block that sets it also matches here
   expect(await token("--spin")).toBe("#0000f2");
 
-  // another set gives every surface back
+  // another set gives every surface back while Oswald stays the default display face for titles and wordmark
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();
   await page.getByTestId("palette-ocean").click();
   expect({ bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") }).toEqual(omh);
-  expect(await face(".head-title")).not.toBe("Oswald");
+  expect(await face(".head-title")).toBe("Oswald");
   await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button, live dots and the brand mark.");
   await expect(page.getByTestId("brand-hermes")).toHaveCount(0);
   await expect(page.locator(".brand b")).toHaveText("omher");
@@ -249,12 +249,18 @@ test("text size changes messages and the composer; every choice survives a reloa
     bubbles: "open",
     text: "large",
     blobs: true,
+    aura: true,
   });
   await page.evaluate(() => sessionStorage.setItem("kept", "1"));
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "forest");
   await expect(page.locator("html")).toHaveAttribute("data-bubbles", "open");
   await expect(page.locator("html")).toHaveAttribute("data-text", "large");
+  await appearance(page);
+  await page.getByTestId("look-aura").click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.locator(".composer-aura")).toHaveCount(0);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("omher.look"))) ?? "{}").aura).toBe(false);
 });
 
 test("a bad saved look falls back to the defaults", async ({ page }) => {
