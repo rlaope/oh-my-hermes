@@ -1,7 +1,8 @@
-"""A thread is what omher's own record holds (`split-threads.json`), never what a row's `omher · ` title says: a folder
-chat from before `folder-chats.json` existed is not a thread, a thread the person made is recorded when it is made and
-listed after a restart, a bot's older threads are taken in once, and the main-chat note lists only threads. No Hermes,
-no network beyond loopback."""
+"""A thread is what omher's own record holds (`split-threads.json`, `threads.json`), never what a row's `omher · `
+title, folder or source says: an older `omher · ` session neither file holds (a folder chat from before
+`folder-chats.json`, one renamed, one with no folder, one with a task title) is not a thread and is never taken in, a
+thread the person made is recorded when it is made and listed after a restart, an older bridge's writer cannot drop
+it, and the main-chat note lists only threads. No Hermes, no network beyond loopback."""
 from __future__ import annotations
 
 import json
@@ -65,136 +66,119 @@ class ThreadRecord(BridgeCase):
         ok(await s.req("chat.open", bot="kami"))
         return s
 
-    async def test_older_threads_are_adopted_once_and_folder_shaped_chats_never(self):
+    async def assert_never_a_thread(self, store: HermesStore, ids: list[str]) -> None:
+        """Two bridge runs: ``ids`` are in no thread list, not in the main-chat note, refused by thread ops and never
+        written into omher's record."""
+        for _ in range(2):  # a restart takes nothing in either
+            async with ThreadEnv(store) as env:
+                s = await self.opened(env)
+                listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+                self.assertEqual([t["thread"] for t in listed if t["thread"] in ids], [])
+                ok(await s.req("chat.send", bot="kami", text="read the open thread note"))
+                sent = env.clients["kami"].find("prompt.submit")[-1]["text"]
+                for sid in ids:
+                    self.assertNotIn(sid, sent)
+                    self.assertEqual((await s.req("thread.open", bot="kami", thread=sid))["error"]["code"],
+                                     "not_found")
+            self.assertEqual(ob.thread_record_ids(self.home, "kami"), set())
+
+    async def test_unrecorded_prefixed_sessions_are_never_threads(self):
+        # every older `omher · ` shape omher's record does not hold: whatever its title or folder, left out
         store = HermesStore()
-        saved(store, FOLDER_CHAT, "omher · khope@sionic.ai", HOME, at=300.0)  # folder-chat-shaped: never a thread
-        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=400.0)  # a task title: an older thread
-        saved(store, "stored-th-fold", "omher · recorded folder chat", HOME, at=450.0)
+        saved(store, FOLDER_CHAT, "omher · khope@sionic.ai", HOME, at=300.0)  # folder-chat-shaped
+        saved(store, "old-folder-without-cwd", "omher · historical-folder", at=350.0)  # no folder known
+        saved(store, "old-folder-retitled", "omher · Revisit the release notes", HOME, at=400.0)  # renamed
+        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=450.0)  # a task title
+        saved(store, "stored-th-fold", "omher · recorded folder chat", HOME, at=480.0)
         ob.record_folder_chat(self.home, "kami", HOME, "stored-th-fold")  # folder.open recorded it
-        async with ThreadEnv(store) as env:
-            s = await self.opened(env)
-            self.assertFalse(ob.threads_adopted(self.home, "kami"))
-            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
-            self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-old", "한도 체크")])
-            self.assertTrue(ob.threads_adopted(self.home, "kami"))
-            self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"stored-th-old"})
-            # the main-chat note names the thread and never the folder chats; thread ops refuse them too
-            ok(await s.req("chat.send", bot="kami", text="hello"))
-            sent = env.clients["kami"].find("prompt.submit")[-1]["text"]
-            self.assertIn(ob.THREAD_HINT_HEAD, sent)
-            self.assertIn("stored-th-old", sent)
-            self.assertNotIn(FOLDER_CHAT, sent)
-            self.assertNotIn("stored-th-fold", sent)
-            for sid in (FOLDER_CHAT, "stored-th-fold"):
-                self.assertEqual((await s.req("thread.open", bot="kami", thread=sid))["error"]["code"], "not_found")
-        # a session titled `omher · ` after the one adoption is not taken in, on this bridge or the next
-        saved(store, "stored-th-later", "omher · renamed elsewhere", "/tmp", at=600.0)
-        async with ThreadEnv(store) as env2:
-            s2 = await self.opened(env2)
-            listed = ok(await s2.req("thread.list", bot="kami"))["threads"]
-            self.assertEqual([t["thread"] for t in listed], ["stored-th-old"])
-            self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"stored-th-old"})
+        await self.assert_never_a_thread(store, [FOLDER_CHAT, "old-folder-without-cwd", "old-folder-retitled",
+                                                 "stored-th-old", "stored-th-fold"])
+        self.assertFalse((self.home / ob.THREADS_FILE).exists())
+
+    async def test_an_unrecorded_renamed_folder_chat_with_a_known_folder_is_not_a_thread(self):
+        # the re-verifier's case: a folder chat saved before folder-chats.json, its folder on disk, renamed in Hermes
+        folder = Path(self.omher.name) / "historical-folder"
+        folder.mkdir()
+        store = HermesStore()
+        saved(store, "old-folder-retitled-qa", "omher · Revisit the release notes", str(folder), at=500.0)
+        await self.assert_never_a_thread(store, ["old-folder-retitled-qa"])
 
     async def test_a_person_made_thread_is_recorded_and_listed_after_a_restart(self):
         store = HermesStore()
+        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=400.0)  # unrecorded: never listed
         async with ThreadEnv(store) as env:
             s = await self.opened(env)
-            self.assertEqual(ok(await s.req("thread.list", bot="kami"))["threads"], [])  # adopted: nothing older
+            self.assertEqual(ok(await s.req("thread.list", bot="kami"))["threads"], [])
             tid = ok(await s.req("thread.create", bot="kami", key="press1"))["thread"]
             self.assertEqual(ob.thread_record_ids(self.home, "kami"), {tid})
             self.assertEqual(ob.read_split_threads(self.home), [])  # a plain thread, not one the bot opened
             ok(await s.req("chat.send", bot="kami", session=tid, text="retry policy for the 502s"))
-        saved(store, FOLDER_CHAT, "omher · khope@sionic.ai", HOME, at=300.0)  # appears after the adoption
+        saved(store, FOLDER_CHAT, "omher · khope@sionic.ai", HOME, at=300.0)
         async with ThreadEnv(store) as env2:
             s2 = await self.opened(env2)
             listed = ok(await s2.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"], t["split"]) for t in listed],
                              [(tid, "retry policy for the 502s", False)])
             ok(await s2.req("thread.open", bot="kami", thread=tid))
+            ok(await s2.req("chat.send", bot="kami", text="hello"))
+            sent = env2.clients["kami"].find("prompt.submit")[-1]["text"]
+            self.assertIn(ob.THREAD_HINT_HEAD, sent)
+            self.assertIn(tid, sent)
+            self.assertNotIn(FOLDER_CHAT, sent)
+            self.assertNotIn("stored-th-old", sent)
 
     async def test_a_recorded_split_thread_is_listed_and_an_unrecorded_one_is_not(self):
         store = HermesStore()
         saved(store, "stored-th-split", "omher · bot task", at=700.0)
         saved(store, "stored-th-stray", "omher · not recorded", at=800.0)
-        ob.adopt_threads(self.home, "kami", set(), done=True)  # the adoption already ran on this computer
         ob.record_split_thread(self.home, {"profile": "kami", "stored": "stored-th-split", "input": "in-1"})
         async with ThreadEnv(store) as env:
             s = await self.opened(env)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["split"]) for t in listed], [("stored-th-split", True)])
 
-    async def test_an_unrecorded_older_session_whose_folder_is_unknown_is_never_adopted(self):
-        # no cwd in Hermes' row and none in state.db: it may be a folder chat from before folder-chats.json, so it is
-        # neither listed nor named in the main-chat note (when unsure, left out); a known-folder task title still is
+    async def test_an_older_bridge_rewriting_split_threads_keeps_person_made_threads(self):
         store = HermesStore()
-        saved(store, "old-folder-without-cwd", "omher · historical-folder", at=500.0)
-        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=400.0)
         async with ThreadEnv(store) as env:
             s = await self.opened(env)
-            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
-            self.assertEqual([t["thread"] for t in listed], ["stored-th-old"])
-            self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"stored-th-old"})
-            ok(await s.req("chat.send", bot="kami", text="verify"))
-            sent = env.clients["kami"].find("prompt.submit")[-1]["text"]
-            self.assertIn("stored-th-old", sent)
-            self.assertNotIn("old-folder-without-cwd", sent)
-            self.assertEqual((await s.req("thread.open", bot="kami", thread="old-folder-without-cwd"))["error"]["code"],
-                             "not_found")
-
-    async def test_an_older_bridge_rewriting_split_threads_keeps_plain_threads_and_the_adoption(self):
-        store = HermesStore()
-        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=400.0)
-        async with ThreadEnv(store) as env:
-            s = await self.opened(env)
-            ok(await s.req("thread.list", bot="kami"))  # adopts stored-th-old and marks kami adopted
             tid = ok(await s.req("thread.create", bot="kami", key="press1"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="retry policy"))
         ob.record_split_thread(self.home, {"profile": "kami", "stored": "s-split", "input": "in-1"})
         # an older omher (base 6a5f3c388) records a split thread: its writer keeps only entries with an input id
         old_split_writer(self.home, {"profile": "kami", "stored": "s-split2", "input": "in-2"})
         self.assertEqual([r["stored"] for r in ob.read_split_threads(self.home)], ["s-split", "s-split2"])
-        self.assertTrue(ob.threads_adopted(self.home, "kami"))
-        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"stored-th-old", tid, "s-split", "s-split2"})
-        saved(store, "stored-th-later", "omher · renamed elsewhere", "/tmp", at=600.0)  # after the adoption
+        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {tid, "s-split", "s-split2"})
         async with ThreadEnv(store) as env2:
             s2 = await self.opened(env2)
             listed = ok(await s2.req("thread.list", bot="kami"))["threads"]
-            self.assertEqual({t["thread"] for t in listed}, {"stored-th-old", tid})  # the adoption did not run again
+            self.assertEqual([t["thread"] for t in listed], [tid])
 
     def test_the_record_files_stay_readable_both_ways(self):
-        # an older file (split threads only, no `adopted`) reads as before; plain threads and the adoption mark go to
-        # their own file, so the split file stays what an older reader and writer know
+        # an older file (split threads only) reads as before; person-made threads go to their own file, so the split
+        # file stays what an older reader and writer know
         self.home.mkdir(parents=True)
         path = self.home / ob.SPLIT_THREADS_FILE
         old = {"profile": "kami", "stored": "s-split", "input": "in-1", "parent": "main", "created_at": 1.0}
         path.write_text(json.dumps({"version": 1, "threads": [old]}))
         self.assertEqual(ob.read_split_threads(self.home), [old])
         self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-split"})
-        self.assertFalse(ob.threads_adopted(self.home, "kami"))
         ob.record_thread(self.home, "kami", "s-plain")
         ob.record_thread(self.home, "kami", "s-plain")  # already recorded: kept once
-        ob.adopt_threads(self.home, "kami", {"s-older"}, done=True)
         self.assertEqual(json.loads(path.read_text()), {"version": 1, "threads": [old]})  # untouched
         plain = self.home / ob.THREADS_FILE
         doc = json.loads(plain.read_text())
-        self.assertEqual(doc["version"], 1)
-        self.assertEqual(doc["adopted"], ["kami"])
-        self.assertEqual([r["stored"] for r in doc["threads"]], ["s-older", "s-plain"])
+        self.assertEqual(set(doc), {"version", "threads"})
+        self.assertEqual([r["stored"] for r in doc["threads"]], ["s-plain"])
         self.assertEqual(ob.read_split_threads(self.home), [old])
-        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-older", "s-split", "s-plain"})
+        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-split", "s-plain"})
         self.assertEqual(ob.thread_record_ids(self.home, "other"), set())
         self.assertEqual(plain.stat().st_mode & 0o777, 0o600)
         # a link in its place is never followed
         plain.unlink()
-        (self.home / "elsewhere.json").write_text(json.dumps({"version": 1, "threads": [], "adopted": ["kami"]}))
+        (self.home / "elsewhere.json").write_text(json.dumps({"version": 1, "threads": [
+            {"profile": "kami", "stored": "s-linked", "created_at": 1.0}]}))
         plain.symlink_to(self.home / "elsewhere.json")
-        self.assertFalse(ob.threads_adopted(self.home, "kami"))
-
-    def test_folder_chat_shape(self):
-        self.assertTrue(ob.folder_chat_shaped("omher · khope@sionic.ai", HOME))
-        self.assertTrue(ob.folder_chat_shaped("omher · khope@sionic.ai", HOME + "/"))
-        self.assertFalse(ob.folder_chat_shaped("omher · 한도 체크", HOME))
-        self.assertFalse(ob.folder_chat_shaped("omher · khope@sionic.ai", ""))
+        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-split"})
 
 
 if __name__ == "__main__":

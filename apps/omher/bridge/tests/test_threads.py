@@ -662,6 +662,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = reboot_rpc
+            for sid in ("stored-th-p1", "stored-th-p2", "stored-th-archived"):  # threads omher made before the reboot
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"], t["cwd"], t["preview"], t["message_count"]) for t in listed], [
                 ("stored-th-p1", "Rebooted task one", "/work/proj1", "first user message", 4),
@@ -707,13 +709,15 @@ class Threads(BridgeCase):
                              "started_at": 1000.0, "message_count": 7, "source": "local",
                              "preview": "", "cwd": None},
                             {"id": "stored-th-live", "title": "omher · Live only",
-                             "started_at": 1200.0, "message_count": 0, "source": "local", "cwd": "/work/live"},
+                             "started_at": 1200.0, "message_count": 0, "source": "local"},
                         ],
                         "scope": "live",
                     }
                 return await real(method, **params)
 
             c.rpc = overlap_rpc
+            for sid in ("stored-th-both", "stored-th-only", "stored-th-live"):
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in listed], ["stored-th-live", "stored-th-both", "stored-th-only"])
             both = next(t for t in listed if t["thread"] == "stored-th-both")
@@ -739,12 +743,13 @@ class Threads(BridgeCase):
                     if params.get("scope") == "stored":
                         return {"sessions": [
                             {"id": "stored-th-fb", "title": "omher · Fallback stored",
-                             "started_at": 500.0, "message_count": 2, "source": "local", "cwd": "/work/fb"},
+                             "started_at": 500.0, "message_count": 2, "source": "local"},
                         ]}
                     return {"sessions": []}
                 return await real(method, **params)
 
             c.rpc = no_picker_rpc
+            ob.record_thread(env.bridge.omher_home, "kami", "stored-th-fb")
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-fb", "Fallback stored")])
 
@@ -761,11 +766,12 @@ class Threads(BridgeCase):
                         raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
                     return {"sessions": [
                         {"id": "stored-th-legacy", "title": "omher · Legacy live",
-                         "started_at": 400.0, "message_count": 1, "source": "tui", "cwd": "/work/legacy"},
+                         "started_at": 400.0, "message_count": 1, "source": "tui"},
                     ]}
                 return await real(method, **params)
 
             c.rpc = no_scope_rpc
+            ob.record_thread(env.bridge.omher_home, "kami", "stored-th-legacy")
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-legacy", "Legacy live")])
 
@@ -856,12 +862,14 @@ class Threads(BridgeCase):
                     if present:
                         rows.append({
                             "id": "stored-th-ext", "title": "omher · Externally archived later",
-                            "started_at": 2000.0, "message_count": 3, "source": "local", "cwd": "/work/ext",
+                            "started_at": 2000.0, "message_count": 3, "source": "local",
                         })
                     return {"sessions": rows, "scope": "stored", "next_cursor": None}
                 return await real(method, **params)
 
             c.rpc = rpc
+            for sid in ("stored-th-ext", "stored-th-int-arch"):
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             first = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in first], ["stored-th-ext"])
             self.assertIn("stored-th-ext", env.bridge.conns["kami"].threads)
