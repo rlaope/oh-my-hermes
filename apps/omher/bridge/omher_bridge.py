@@ -8451,15 +8451,15 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
     return parents, facts
 
 
-def origin_of(session: str, facts: dict[str, dict], follow: bool = True) -> dict | None:
+def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
     """A run's origin for the UI: `{session, kind}` with kind `main` (the bot's own chat), `thread` (one of its
     omher threads, with `title`), `room` (a bot room: `source` and `title`), `cron` (an automation run), `subagent`
-    (a subagent session, with `title`) or `other` (another channel: `source` and `title`). A subagent session is
-    followed up to the session that is no subagent unless `follow` is false (a dag run a subagent started is the
-    subagent's). A session Hermes' compression made one conversation with others also carries `lineage`: every id of
+    (a subagent session whose parent is unknown, with `title`) or `other` (another channel: `source` and `title`). A
+    subagent session is followed up to the session that is no subagent: a run a subagent started belongs where that
+    subagent was spawned (the chat, a room, an automation), like its delegate fan-outs. A session Hermes' compression made one conversation with others also carries `lineage`: every id of
     that conversation, so the run matches the chat on screen whichever of them the app holds."""
     seen = 0
-    while follow and facts.get(session, {}).get("up") and seen < 5:
+    while facts.get(session, {}).get("up") and seen < 5:
         session, seen = facts[session]["up"], seen + 1
     f = facts.get(session)
     if not f or not f.get("source"):
@@ -8727,8 +8727,8 @@ class DagRuns:
             origin = origin_of(parents[d["id"]], facts) if d["id"] in parents else None
             if origin:
                 d["origin"] = origin
-        for _, rec, run in dags:  # the session that started the run, as it is: a subagent's run is the subagent's
-            origin = origin_of(str(rec.get("session_id") or ""), facts, follow=False)
+        for _, rec, run in dags:
+            origin = origin_of(str(rec.get("session_id") or ""), facts)
             if origin:
                 run["origin"] = origin
         out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs), table), path, delegs, now))

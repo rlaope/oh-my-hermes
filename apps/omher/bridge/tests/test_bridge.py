@@ -3582,7 +3582,7 @@ class Runs(unittest.TestCase):
 
     def test_each_dag_run_says_where_it_was_started(self):
         # the session that started the run, read in one batched read-only query: a bot room, an automation, a
-        # subagent (its own, not followed up to the chat that spawned it) and an omher thread
+        # subagent the bot's chat spawned (followed up to that chat), a subagent with no known parent and a thread
         import sqlite3
         with tempfile.TemporaryDirectory() as d:
             prof, dag = _runs_profile(Path(d), [])
@@ -3603,8 +3603,10 @@ class Runs(unittest.TestCase):
             self.assertEqual(got["dag:20261026_134438_3ae70257"], {"session": "20261026_134438_3ae70257", "kind": "room",
                                                                     "source": "bot_room", "title": "Release triage"})
             self.assertEqual(got["dag:20261028_093610_1b12a114"]["kind"], "cron")
-            self.assertEqual(got["dag:20261102_235818_fcfb1bdd"], {"session": "20261102_235818_fcfb1bdd", "kind": "subagent",
-                                                                    "title": "codex helper"})
+            self.assertEqual(got["dag:20261102_235818_fcfb1bdd"], {"session": "main", "kind": "main"})
+            # a subagent whose parent Hermes did not keep stays a subagent
+            self.assertEqual(ob.origin_of("sa", {"sa": {"source": "subagent", "title": "lost helper"}}),
+                             {"session": "sa", "kind": "subagent", "title": "lost helper"})
             self.assertEqual(got["dag:20261108_213859_c9a97486"]["kind"], "thread")
 
     def test_a_state_db_without_session_facts_leaves_runs_without_an_origin(self):
