@@ -3580,6 +3580,41 @@ class Runs(unittest.TestCase):
             self.assertEqual(e.exception.code, "not_found")
             self.assertEqual(_mtimes(dag, prof), before, "a runs read wrote something")
 
+    def test_each_dag_run_says_where_it_was_started(self):
+        # the session that started the run, read in one batched read-only query: a bot room, an automation, a
+        # subagent (its own, not followed up to the chat that spawned it) and an omher thread
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            prof, dag = _runs_profile(Path(d), [])
+            (prof / "state.db").unlink()
+            con = sqlite3.connect(prof / "state.db")
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, parent_session_id TEXT)")
+            con.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?)", [
+                ("20261026_134438_3ae70257", "bot_room", "Release triage", None),
+                ("20261028_093610_1b12a114", "cron", "Morning brief", None),
+                ("main", "local", "Bot Chat", None),
+                ("20261102_235818_fcfb1bdd", "subagent", "codex helper", "main"),
+                ("20261108_213859_c9a97486", "omher", "omher · Fix the login page", None)])
+            con.commit()
+            con.close()
+            before = _mtimes(dag, prof)
+            got = {r["id"].split("/")[0]: r.get("origin") for r in ob.DagRuns().list("kami", prof)}
+            self.assertEqual(_mtimes(dag, prof), before, "the origin read wrote something")
+            self.assertEqual(got["dag:20261026_134438_3ae70257"], {"session": "20261026_134438_3ae70257", "kind": "room",
+                                                                    "source": "bot_room", "title": "Release triage"})
+            self.assertEqual(got["dag:20261028_093610_1b12a114"]["kind"], "cron")
+            self.assertEqual(got["dag:20261102_235818_fcfb1bdd"], {"session": "20261102_235818_fcfb1bdd", "kind": "subagent",
+                                                                    "title": "codex helper"})
+            self.assertEqual(got["dag:20261108_213859_c9a97486"]["kind"], "thread")
+
+    def test_a_state_db_without_session_facts_leaves_runs_without_an_origin(self):
+        # the sessions table has no title column: the runs list as before, with no origin and no error
+        with tempfile.TemporaryDirectory() as d:
+            prof, _ = _runs_profile(Path(d), ["20261028_093610_1b12a114"])
+            runs = ob.DagRuns().list("kami", prof)
+            self.assertEqual([r["state"] for r in runs], ["done"])
+            self.assertNotIn("origin", runs[0])
+
     def test_a_record_cut_mid_write_keeps_the_last_good_parse(self):
         with tempfile.TemporaryDirectory() as d:
             prof, dag = _runs_profile(Path(d), ["20261028_093610_1b12a114"])
@@ -3853,7 +3888,7 @@ class RunsJoin(unittest.TestCase):
             self.assertNotIn("deleg_000000a6", parents)
             got = {i: ob.origin_of(parents[i], facts) for i in ids if i in parents}
             self.assertEqual(got["deleg_000000a1"], {"session": "main", "kind": "main"})
-            self.assertEqual(got["deleg_000000a2"], {"session": "cr", "kind": "auto", "title": "Morning brief"})
+            self.assertEqual(got["deleg_000000a2"], {"session": "cr", "kind": "cron", "title": "Morning brief"})
             self.assertEqual(got["deleg_000000a3"], {"session": "dc", "kind": "other", "source": "discord", "title": "#general thread"})
             # through resumable_subagents (no async row): the child's parent, the thread, named without its prefix
             self.assertEqual(got["deleg_000000a4"], {"session": "th", "kind": "thread", "title": "Fix the login page"})

@@ -90,10 +90,11 @@ export interface AgentRun {
   origin?: RunOrigin;
 }
 
-/** The conversation a run came from: the bot's main chat, one of its threads, an automation, or another channel. */
+/** The conversation a run came from: the bot's main chat, one of its threads, a bot room, an automation, a subagent,
+ *  or another channel. */
 export interface RunOrigin {
   session: string;
-  kind: "main" | "thread" | "auto" | "other";
+  kind: "main" | "thread" | "room" | "cron" | "subagent" | "other";
   title?: string;
   source?: string;
   /** Every session id of that conversation when Hermes compressed it (bridge `thread_lineage`): a run started before

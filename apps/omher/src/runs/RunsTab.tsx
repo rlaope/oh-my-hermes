@@ -75,11 +75,14 @@ export function scopeRuns<T extends { origin?: RunOrigin }>(runs: T[], scope: Ru
   });
 }
 
-/** The origin chip's words: "Main chat", the thread's title, "Automation", or the other channel's name. */
+/** The origin chip's words: "Main chat", the thread's title, "Room", "Automation", "Subagent", or the other
+ *  channel's name. */
 export function originLabel(o: RunOrigin): string {
   if (o.kind === "main") return t("origin.main");
   if (o.kind === "thread") return o.title || t("origin.thread");
-  if (o.kind === "auto") return t("origin.auto");
+  if (o.kind === "room") return t("origin.room");
+  if (o.kind === "cron") return t("origin.auto");
+  if (o.kind === "subagent") return t("origin.subagent");
   return platformName(o.source ?? "");
 }
 

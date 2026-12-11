@@ -177,6 +177,26 @@ describe("This bot › Plans: run cards", () => {
     expect(planCard(runs[2]).stateKey).toBe("graph.run.done");
     expect(planRuns(null)).toEqual([]);
   });
+  it("runs from the bot's chat or threads first, the rest after in list order; a badge only for those started elsewhere", () => {
+    const runs = [
+      sum({ id: "dag:room", origin: { session: "r", kind: "room", source: "bot_room", title: "Triage" } }),
+      sum({ id: "dag:none" }),
+      sum({ id: "dag:main", origin: { session: "m", kind: "main" } }),
+      sum({ id: "dag:cron", origin: { session: "c", kind: "cron", title: "Brief" } }),
+      sum({ id: "dag:th", origin: { session: "t", kind: "thread", title: "Fix it" } }),
+      sum({ id: "dag:sub", origin: { session: "s", kind: "subagent", title: "helper" } }),
+      sum({ id: "dag:dc", origin: { session: "d", kind: "other", source: "discord", title: "#general" } }),
+    ];
+    expect(planRuns(runs).map((r) => r.id)).toEqual(["dag:main", "dag:th", "dag:room", "dag:none", "dag:cron", "dag:sub", "dag:dc"]);
+    const badge = (id: string) => planCard(runs.find((r) => r.id === id)!).origin;
+    expect(badge("dag:main")).toBeUndefined();
+    expect(badge("dag:th")).toBeUndefined();
+    expect(badge("dag:none")).toBeUndefined();
+    expect(badge("dag:room")).toEqual({ kind: "room", key: "origin.room" });
+    expect(badge("dag:cron")).toEqual({ kind: "cron", key: "origin.auto" });
+    expect(badge("dag:sub")).toEqual({ kind: "subagent", key: "origin.subagent" });
+    expect(badge("dag:dc")).toEqual({ kind: "other", key: "origin.other" });
+  });
   it("Done means is the run's criteria; links are each node's PR once, with GitHub's state over the same number", () => {
     const node = (id: string, pr?: RunNode["pr"]): RunNode => ({ id, label: id, deps: [], layer: 0, state: "done", attempts: [], ...(pr ? { pr } : {}) });
     const run = {
