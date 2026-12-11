@@ -190,6 +190,51 @@ class WatchesUnitTests(unittest.TestCase):
         self.assertIn("attempt 2", retry_text)
         self.assertIn("429 rate limit", retry_text)
 
+    def test_watch_detail_reads_local_intent_link(self) -> None:
+        from tempfile import TemporaryDirectory
+        from omh.system.paths import OmhPaths
+        from omh.workflows.recurring_intents import bind_recurring_intent_cron, build_recurring_intent, write_recurring_intent
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = OmhPaths(root / "omh", root / "hermes")
+            intent = bind_recurring_intent_cron(
+                build_recurring_intent("check daily", intent_id="daily-intent"),
+                profile="default", job_id="job-action", bound_by="operator", binding_surface="cli",
+            )
+            write_recurring_intent(paths, intent)
+            with patch("omh.maintenance.cron_proof.cron_proof_payload", return_value=_sample_proof_payload()):
+                view = read_watches(paths.hermes_home, now=NOW, omh_home=paths.omh_home)
+            key = ("default", "job-action")
+            snapshot = BoardSnapshot(BoardView(tab="watches", watch_key=key), (), watches_view=view)
+            text = "\n".join(lines_text(watch_detail_lines(snapshot, key, NOW, 120, DEFAULT_THEME)))
+            self.assertIn("Recurring intent: daily-intent", text)
+            self.assertIn("Drift: paused_mismatch", text)
+
+    def test_only_watch_detail_resolves_the_local_intent_store(self) -> None:
+        from omh.tui.bot_board import read_board
+
+        root = Path("/fixture/hermes")
+        home = Path("/fixture/home")
+        explicit = Path("/fixture/explicit-omh")
+        with (
+            patch("omh.tui.bot_board.board_homes", return_value=("default", [("default", root)])),
+            patch("omh.tui.bot_board.read_messaging", return_value={}),
+            patch("omh.tui.bot_board.read_profile", return_value=Profile("default", root, Gateway("running", True))),
+            patch("omh.tui.bot_board.read_watches", return_value=None) as watches,
+            patch.object(Path, "home", return_value=home),
+        ):
+            browse = BoardView(tab="watches")
+            detail = BoardView(tab="watches", watch_key=("default", "job-action"))
+            read_board({}, browse, NOW)
+            watches.assert_called_once_with(root, now=NOW, omh_home=None)
+            watches.reset_mock()
+            read_board({}, detail, NOW)
+            watches.assert_called_once_with(root, now=NOW, omh_home=home / ".omh")
+            watches.reset_mock()
+            read_board({"OMH_HOME": str(explicit)}, detail, NOW)
+            watches.assert_called_once_with(root, now=NOW, omh_home=explicit)
+
     def test_tabs_hl_filter_esc_and_highlight_preservation_across_refresh(self) -> None:
         views: list[BoardView] = []
         board = BotBoard("bots", show=views.append, clock=lambda: NOW)

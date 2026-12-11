@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Recurring intents can link to an exact Hermes cron job and show drift against it (#3529 by @DanRioDev).**
+  `omh ops recurring-intent-bind <intent> --profile <p> --job-id <id> --bound-by <name>` records a local link (or
+  `--unbind` removes it) outside the revision digest, so older records and their revision ids stay valid. `omh ops
+  recurring-intent-reconcile` compares each link with read-only cron proof and reports `job_missing`,
+  `paused_mismatch`, `unrecorded_executions`, `silent_green_failure`, `open_incident`,
+  `policy_drift_host_no_autopause` and `shared_job_binding`. `--record-observed --observer <name>` attaches only
+  completed or failed runs of the linked job that started after activation and binding and finished before the proof
+  was taken; while two activated intents link the same job, neither takes its runs. `omh watches --detail` and the TUI
+  Watch detail list linked intent ids and drift. Nothing writes Hermes cron.
 - **dag-ulw: the person can set a standing default coding owner for build nodes (#3532 by @brixtonpham, closes
   #3289).** `omh capability-policy default-build-owner <owner>` (`codex`, `claude-code` or a configured executor id
   from `executors.toml`) makes `omh_dag` `define`, `repair` and `extend` export coding nodes (`build` with
