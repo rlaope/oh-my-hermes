@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clampSplit, readSplit, SPLIT_MIN } from "./SideSplit";
+import { clampSplit, openBotRoom, readSplit, SPLIT_MIN } from "./SideSplit";
+import { CUE_PX } from "./edgeFade";
 
 describe("BOTS | TERMINALS split", () => {
   it("is BOTS' share of the two regions, each at least the minimum", () => {
@@ -15,5 +16,12 @@ describe("BOTS | TERMINALS split", () => {
   it("reads only a share between 0 and 1; anything else is auto", () => {
     expect(readSplit("0.42")).toBe(0.42);
     for (const raw of [null, "", "x", "0", "1", "-0.2", "3"]) expect(readSplit(raw)).toBeNull();
+  });
+
+  it("a saved share keeps room for the open bot's row and its first threads, never past TERMINALS' minimum", () => {
+    // head 24 + bot row and three thread rows 150 + the chevron's band
+    expect(openBotRoom(24, 150, 700)).toBe(24 + 150 + CUE_PX);
+    expect(openBotRoom(24, 150, 250)).toBe(250 - SPLIT_MIN);
+    expect(openBotRoom(24, 0, 700)).toBe(0);
   });
 });

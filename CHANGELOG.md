@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: sidebar threads survive a reload or a slow or failing thread list.** The last thread list is shown at
+  once from a local cache while the bridge answers; a failed read is retried, and after repeated failures one line
+  ("Couldn't load threads · Retry") offers a manual retry without dropping the rows. The thread that was open reopens
+  after a reload, and a saved sidebar divider keeps the open bot's threads in view (extra rows fold into "N more").
 - **Site: Pages deploys no longer fail when the GitHub star count changes.** Locale patches read the page's own
   baked count through a `{star_count}` placeholder instead of a frozen `5.3k`.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
