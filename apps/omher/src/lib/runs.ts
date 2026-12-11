@@ -90,10 +90,16 @@ export interface AgentRun {
   origin?: RunOrigin;
 }
 
-/** The conversation a run came from: the bot's main chat, one of its threads, an automation, or another channel. */
+/** The conversation a run came from: the bot's main chat, one of its threads, a bot room, an automation, a subagent,
+ *  or another channel. */
+/** A run origin's kind as this app knows it: an older bridge (a peer on another computer) still sends `auto`
+ *  for what is now `cron`. */
+export const originKind = (o: Pick<RunOrigin, "kind">): RunOrigin["kind"] =>
+  (o.kind as string) === "auto" ? "cron" : o.kind;
+
 export interface RunOrigin {
   session: string;
-  kind: "main" | "thread" | "auto" | "other";
+  kind: "main" | "thread" | "room" | "cron" | "subagent" | "other";
   title?: string;
   source?: string;
   /** Every session id of that conversation when Hermes compressed it (bridge `thread_lineage`): a run started before

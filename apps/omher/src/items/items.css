@@ -153,6 +153,20 @@ button.it-chip:hover {
   color: var(--quiet);
   letter-spacing: 0.02em;
 }
+/* where a plan was started, when not the bot's own chat or a thread: a small muted badge, like the Plans origin chip */
+.it-origin {
+  flex: none;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--muted);
+}
 
 /* ---- This bot › Plans: a bot's dag-ulw runs as cards (PlanCards.tsx) -------------------------------------------- */
 .it-plan {

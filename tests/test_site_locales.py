@@ -168,6 +168,29 @@ class ReviewedModelPatchTests(unittest.TestCase):
                 with self.subTest(locale=locale, case='missing-reference'), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
                     mod.apply_patches(changed, [fallback], 148, expected_source=changed, page_path='/guide/')
 
+    def test_reviewed_patches_follow_any_baked_star_count(self):
+        from stamp_site_counts import compact, stamp
+        mod = renderer()
+        dictionary = {**mod.read_dictionary((ROOT / 'site/i18n.js').read_text(encoding='utf-8')), **mod.read_dictionary((ROOT / 'site/guide/guide-i18n.js').read_text(encoding='utf-8'))}
+        for path, rel in [('/', 'index.html'), ('/guide/', 'guide/index.html')]:
+            source = mod.strip_owned((ROOT / 'site' / rel).read_text(encoding='utf-8'), path)
+            for locale in ['ko', 'ja', 'zh']:
+                catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text(encoding='utf-8'))
+                patches = catalog['pages'][path]['patches']
+                reference = mod.git_blob(ROOT, catalog['source_commit'], 'site/' + rel).decode()
+                for stars in [6600, 12345]:
+                    stamped, n = stamp(source, stars)
+                    self.assertGreater(n, 0)
+                    with self.subTest(path=path, locale=locale, stars=stars):
+                        localized = mod.bake_i18n(stamped, dictionary, locale)
+                        result = mod.apply_patches(localized, patches, 148, expected_source=stamped, reference_source=reference, page_path=path)
+                        self.assertIn(f'data-stars="{stars}">{compact(stars)}<', result)
+                        self.assertNotIn('>5.3k<', result)
+                drifted = stamp(source, 6600)[0].replace('>Start Guide<', '>Quick Start<', 1)
+                self.assertNotEqual(drifted, stamp(source, 6600)[0])
+                with self.subTest(path=path, locale=locale, case='nav-drift'), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
+                    mod.apply_patches(mod.bake_i18n(drifted, dictionary, locale), patches, 148, expected_source=drifted, reference_source=reference, page_path=path)
+
 
 class SpanEditingTests(unittest.TestCase):
     def test_patch_keeps_unrelated_svg_script_and_css_bytes(self):
