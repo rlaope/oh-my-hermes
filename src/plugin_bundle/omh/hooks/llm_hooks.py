@@ -789,24 +789,24 @@ def _next_prompt_instruction(kwargs: dict) -> str:
     """`next_prompt.INSTRUCTION` when this turn asks for an `omh-next` block, else "".
 
     Off by default, and read from the saved choice only (`omh theme suggest`): a
-    terminal's `OMH_SUGGEST` is the OMH TUI's alone, never the gateway's. A detached fork (it names its own session as parent) and a
-    delegated child get nothing, a platform with no surface that strips the
+    terminal's `OMH_SUGGEST` is the OMH TUI's alone, never the gateway's. The
+    platform and parent are checked before any home is read. A detached fork
+    (it names its own session as parent) and a delegated child get nothing, a platform with no surface that strips the
     block while it streams gets nothing, and a local-only setup is `state`
     mode only: no instruction, no token.
     """
-    try:
-        mode = saved_mode(runtime_paths.default_omh_home())
-    except ValueError:  # no attributable home: nothing was opted into here
-        return ""
-    if mode != MODE_HERMES:
-        return ""
-    if not wants_instruction(mode, platform=kwargs.get("platform"),
+    if not wants_instruction(MODE_HERMES, platform=kwargs.get("platform"),
                              parent_session_id=kwargs.get("parent_session_id"), local_only=False):
         return ""
-    posture = read_local_runtime_posture(
-        kwargs.get("hermes_home") or None, model=kwargs.get("model"), provider=kwargs.get("provider"),
-        base_url=kwargs.get("base_url"),
-    )
+    try:  # the same failures `_turn_context` turns into its degradation payload: never this hook's to raise
+        if saved_mode(runtime_paths.plugin_home(kwargs.get("omh_home"))) != MODE_HERMES:
+            return ""
+        posture = read_local_runtime_posture(
+            kwargs.get("hermes_home") or None, model=kwargs.get("model"), provider=kwargs.get("provider"),
+            base_url=kwargs.get("base_url"),
+        )
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+        return ""
     return "" if posture.get("active") else INSTRUCTION
 
 

@@ -1645,6 +1645,20 @@ class NoNetworkClientInSource(unittest.TestCase):
             calls = {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
                      for node in ast.walk(function) if isinstance(node, ast.Call)}
             self.assertEqual({call for call in calls if "submit" in call or "send" in call}, set(), name)
+        # Only `llm_hooks` takes the instruction, and its one reader gates it on the saved mode, never a terminal's env.
+        takers = {p for p, tree in modules.items() for node in ast.walk(tree)
+                  if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "next_prompt"
+                  and any(alias.name == "INSTRUCTION" for alias in node.names)}
+        self.assertEqual(takers, {"src/plugin_bundle/omh/hooks/llm_hooks.py"})
+        hooks = modules["src/plugin_bundle/omh/hooks/llm_hooks.py"]
+        readers = {node.name for node in ast.walk(hooks) if isinstance(node, ast.FunctionDef)
+                   and any(isinstance(n, ast.Name) and n.id == "INSTRUCTION" for n in ast.walk(node))}
+        self.assertEqual(readers, {"_next_prompt_instruction"})
+        reader = next(node for node in ast.walk(hooks)
+                      if isinstance(node, ast.FunctionDef) and node.name == "_next_prompt_instruction")
+        names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
+        self.assertIn("saved_mode", names)
+        self.assertNotIn("suggest_mode", names)
 
     def test_desktop_dag_event_import_surface_and_owner(self) -> None:
         """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.

@@ -6,13 +6,16 @@ All notable changes will be documented here.
 
 - **OMH TUI: opt-in next-prompt suggestion, off by default.** After a reply, the empty composer can show one suggested
   next prompt as ghost text: Tab (or Right) fills the composer, Esc or any other key drops it, and Enter stays yours;
-  nothing is ever sent for you. Turn it on with `omh theme suggest on` (or `OMH_SUGGEST=1`): Hermes is asked, in the
+  nothing is ever sent for you. Turn it on with `omh theme suggest on`: with that saved, Hermes is asked, in the
   same turn, to end its reply with a fenced `omh-next` block, which OMH strips before the reply is kept or shown, so it
   never reaches the transcript, an export, memory or a summary. Without a block the suggestion comes from OMH's own
   state (the session's DAG run, then its plan's next item). `omh theme suggest state` uses OMH's state only, with no
   instruction and no token, for sensitive or local-only setups. Only the saved choice decides whether Hermes is asked;
-  `OMH_SUGGEST` changes the OMH TUI in one terminal only. Hermes' own `hermes --tui` reports the same platform and is
-  asked too. A suggestion starting with `/` or `!` is dropped. An older OMH that writes `<omh_home>/tui/theme.json`
+  `OMH_SUGGEST` changes the OMH TUI in one terminal only (`OMH_SUGGEST=1` over a saved `off` shows state suggestions
+  and asks Hermes for nothing). Hermes' own `hermes --tui` and omher's chats (sessions with no source resolve to
+  `tui`) are asked too, and in omher the raw fence can show while it streams until omher's phase 2. Only a block
+  that ends the reply is stripped; an example block earlier in a reply stays. On a turn whose reply ends in a block,
+  OMH's `transform_llm_output` answers and so wins over other plugins' transforms. A suggestion starting with `/` or `!` is dropped. An older OMH that writes `<omh_home>/tui/theme.json`
   drops the saved `suggest` choice, which then reads as off. The contract (`plugin_bundle/omh/next_prompt.py`) is
   pure and stdlib-only, so the omher composer and other surfaces can reuse it later.
 

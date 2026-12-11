@@ -128,18 +128,23 @@ def clean_suggestion(raw: object) -> str:
 
 
 def split_next_prompt(text: object, *, streaming: bool = False) -> tuple[str, str]:
-    """`text` without its `omh-next` blocks, and the suggestion the last one removed holds ("" when none, or an
-    empty one).
+    """`text` without its `omh-next` block, and the suggestion that block holds ("" when none, or an empty one).
 
-    A block inside another code fence is the reply's own text and stays. A closed block goes; an unclosed one goes
-    only when it holds at most one line (the reply ended inside the block), so a reply that opened a block and went
-    on writing keeps every word. `streaming` hides an unclosed block whatever it holds, for a reply still arriving
-    (`visible_reply`). The newlines that separated a removed block from the reply before it go with it, and only
-    when nothing but whitespace follows the block; nothing else of the reply changes."""
+    Only the block that ends the reply goes, with nothing but whitespace after it: a block earlier in a reply (one
+    that explains this very contract, say) is the reply's own text and stays, as does a block inside another code
+    fence. A closed block goes; an unclosed one goes only when it holds at most one line, so a reply that opened a
+    block and went on writing keeps every word. `streaming` hides every block, closed or not, wherever it is, for a
+    reply still arriving (`visible_reply`): the final text decides what stays. The newlines that separated a removed
+    ending block from the reply before it go with it; nothing else of the reply changes."""
     if not isinstance(text, str) or NEXT_FENCE_INFO not in text:
         return (text if isinstance(text, str) else ""), ""
-    found = [block for block in _blocks(text)
-             if block[3] or streaming or len([line for line in block[2].splitlines() if line.strip()]) <= 1]
+    blocks = _blocks(text)
+    if streaming:
+        found = blocks
+    else:
+        last = blocks[-1:] if blocks and not text[blocks[-1][1]:].strip() else []
+        found = [block for block in last
+                 if block[3] or len([line for line in block[2].splitlines() if line.strip()]) <= 1]
     if not found:
         return text, ""
     kept: list[str] = []
@@ -230,32 +235,14 @@ def wants_instruction(mode: str, *, platform: object, parent_session_id: object,
     return str(platform or "").strip().casefold() in RENDERED_PLATFORMS
 
 
-# What a wrapper session's next action (`omh.wrapper.sessions._next_action_for_session`) suggests the person send;
-# an action that is theirs alone to word (an answer) or that needs nothing from them suggests nothing. A parity
-# test names any action this map does not decide.
-NEXT_ACTION_PROMPTS: dict[str, str] = {
-    "accept_or_revise_plan": "Accept the plan",
-    "answer_clarification": "",
-    "dispatch_to_workflow": "",
-    "prepare_handoff": "Prepare the handoff",
-    "choose_executor": "Choose the executor",
-    "show_prompt_handoff": "Show the handoff",
-    "show_runtime_handoff": "Show the handoff",
-    "revise_plan": "",
-    "cancelled": "",
-    "show_status": "",
-}
-
-
 def state_suggestion(
     *,
     dag_open: bool = False,
     dag_paused: bool = False,
     plan_item: str = "",
-    next_action: str = "",
 ) -> str:
-    """A suggestion from OMH's own state, with no model: a paused DAG run to resume, an open one to go on with, the
-    plan's next item, or a wrapper session's next action; "" when none of them names a next step."""
+    """A suggestion from OMH's own state, with no model: a paused DAG run to resume, an open one to go on with, or
+    the plan's next item; "" when none of them names a next step."""
     if dag_paused:
         return clean_suggestion("Resume the paused run")
     if dag_open:
@@ -263,4 +250,4 @@ def state_suggestion(
     item = clean_suggestion(plan_item)
     if item:
         return clean_suggestion(f"Continue with the next step: {item}") or "Continue with the next step"
-    return clean_suggestion(NEXT_ACTION_PROMPTS.get(next_action, ""))
+    return ""

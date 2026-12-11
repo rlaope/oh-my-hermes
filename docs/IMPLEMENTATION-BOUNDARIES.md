@@ -56,17 +56,24 @@ check-then-use window remains under the per-user temp root.
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner` in
   `tests/test_handoff_safety_contract_enforcement.py`.
 - **Next-prompt suggestion** (scoped exception, owner-approved 2026-12-11 as
-  opt-in, off by default): with `OMH_SUGGEST=1` or `omh theme suggest on`
-  (`hermes` mode), the OMH plugin's `pre_llm_call` adds one instruction to an
+  opt-in, off by default): with `omh theme suggest on` saved (`hermes` mode;
+  `OMH_SUGGEST` changes only the OMH TUI in one terminal), the OMH plugin's
+  `pre_llm_call` adds one instruction to an
   OMH TUI turn (`platform` `tui`, never a delegated child's) asking the model to
   end its reply with a fenced `omh-next` block holding one next prompt in the
   user's language, or none. Only the saved choice decides it (a terminal's
-  `OMH_SUGGEST` is the TUI's alone), and Hermes' own `hermes --tui`, which
-  reports the same `tui` platform, gets it too. It rides the turn Hermes
+  `OMH_SUGGEST` is the TUI's alone), and Hermes' own `hermes --tui` and
+  omher's chats (its bridge opens sessions with no source, which Hermes
+  resolves to `tui`) get it too, where the raw fence can show while it streams
+  until omher reads the contract (phase 2). It rides the turn Hermes
   already makes: OMH makes no model call, and a local-only setup gets no
   instruction (`state` only).
   `transform_llm_output` strips every such block before Hermes persists the
-  reply, so transcripts, exports, memory and summaries never hold it. `state`
+  reply, so transcripts, exports, memory and summaries never hold it. Only the
+  block that ends a reply goes; an example block earlier in a reply stays. On a
+  turn whose reply ends in a block, OMH's `transform_llm_output` returns a
+  string, so it wins over any other plugin's `transform_llm_output` there
+  (Hermes takes the first non-empty answer). `state`
   mode sends no instruction and builds the suggestion from OMH's own state.
   The OMH TUI only fills its empty composer with it (Tab or Right); Esc or any
   other key drops it, a new turn or session makes it stale, and nothing ever
@@ -383,7 +390,8 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   with normal undo. Only `tui/app.py` may import `tui/proofread.py`, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner`.
 - Next-prompt suggestion (scoped exception, owner-approved 2026-12-11, opt-in,
-  off by default): `OMH_SUGGEST` or `omh theme suggest`. `hermes` mode adds one
+  off by default): saved with `omh theme suggest` (`OMH_SUGGEST` changes the
+  OMH TUI in one terminal only). `hermes` mode adds one
   `pre_llm_call` instruction on OMH TUI turns for a fenced `omh-next` block,
   stripped by `transform_llm_output` before the reply is persisted; `state`
   mode spends no token and reads OMH's own state. The TUI only fills its empty

@@ -10,6 +10,49 @@ what a user sees is in [Installation](INSTALLATION.md).
 
 ## Launch and the gateway child
 
+The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
+--tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
+launcher still resolves the profile, resume target, working directory and
+session ownership, then starts OMH's frontend in place of its own. A session
+the person closes there exits with OMH's own code (`CLOSED_EXIT`) instead of
+0, which Hermes' launcher prints no exit summary for (it prints one, naming
+`hermes --tui --resume`, only for 0 and 130); `omh` then prints its exit
+card, with only the `omh` way back, and returns 0. That
+frontend spawns one child at a time, with the interpreter, import path and
+environment the launcher handed it, and speaks the stdio JSON-RPC of Hermes'
+`tui_gateway` to it. The child is `src/tui/attach/gateway_attach.py`, run by
+path on Hermes' interpreter and imported by nothing in OMH. On a Hermes that
+has the shared-gateway attach API (Hermes 9595c3f345 and later refuse the stdio
+entry beside a running gateway) it reaches the profile's gateway as Hermes' own
+Ink TUI does, whether or not one was running: Hermes' `ensure_gateway_runtime`
+finds it or starts it (an unmanaged gateway daemon with idle exit, or the
+gateway service the person installed, which Hermes starts through launchctl or
+systemd), a session ticket comes from the home's private control socket (on
+Windows, where that endpoint is a named pipe, Hermes' own `attach_gateway`
+ensures the gateway and mints the ticket, as Ink's bootstrap does), and
+`websockets.asyncio.client.connect` dials the loopback socket Hermes names. It
+translates between the stdio wire and the gateway's canonical one only where
+they differ (the launch policy riding `session.create`, a detach for a close, a
+rewind as Hermes' revision-fenced `session.mutate`, a steer or a stop carrying
+the execution generation of the turn it acts on, images staged through
+Hermes' `image.attach_bytes`, approvals and clarify questions the gateway asks
+as events, and a command the person typed that the gateway's `slash.exec`
+refuses but runs through a call of its own, `/compress` and `/undo` among
+them, sent as that call, as Ink sends it), and passes everything else as it
+is. On any other Hermes it runs
+Hermes' stdio entry in its own process, as before. Which one is decided by what
+imports in that Hermes, never by an error's wording. When that child exits on
+its own with a failure (never after a normal exit, after the person quits, or
+for a gateway another runtime owns), it spawns it again the same way and
+resumes the session that was open (`session.resume`), at most 3 times in 60 s,
+as Hermes' own TUI does: the open question and those waiting behind it close
+unanswered, a turn that was running is reported lost and never sent again, and
+past that limit it exits as it would without recovery, naming `omh --resume
+<id>` (with `-p` for a named profile) when `omh` launched it, and `hermes --tui`
+otherwise. A reply that shows the gateway no longer speaks the declared
+contract ends the session the same way. The attach refusal still names Hermes'
+own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
+
 ### Proofreading
 
 Proofreading is opt-in. Alt+P explicitly checks the draft. With
@@ -67,7 +110,9 @@ saved `hermes` hides them while Hermes is still asked. The plugin tells
 platforms apart by Hermes' `platform` value alone, and Hermes' own `hermes
 --tui` reports `tui` as the OMH TUI does: with the saved choice `hermes`, its
 turns get the instruction too, and only its final text, not its stream, loses
-the block. After a turn ends complete, the
+the block. So do omher's chats: its bridge opens sessions with no source, which
+Hermes resolves to `tui`, so the raw fence can show in omher's stream until
+omher reads the contract itself (phase 2). After a turn ends complete, the
 TUI shows one suggested next prompt as ghost text in the empty main composer,
 in the placeholder's place. In `hermes` mode it is the reply's own fenced
 `omh-next` block, which the OMH plugin asked for in the same turn and which the
@@ -85,49 +130,6 @@ or in a subagent's view. An IME's committed syllable reaches the composer
 before the key that committed it, so that Tab finds the composer no longer empty
 and does not fill the suggestion. Filling is one `Composer.replace` with its
 undo. Nothing sends the suggestion: Enter stays the person's.
-
-The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
---tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
-launcher still resolves the profile, resume target, working directory and
-session ownership, then starts OMH's frontend in place of its own. A session
-the person closes there exits with OMH's own code (`CLOSED_EXIT`) instead of
-0, which Hermes' launcher prints no exit summary for (it prints one, naming
-`hermes --tui --resume`, only for 0 and 130); `omh` then prints its exit
-card, with only the `omh` way back, and returns 0. That
-frontend spawns one child at a time, with the interpreter, import path and
-environment the launcher handed it, and speaks the stdio JSON-RPC of Hermes'
-`tui_gateway` to it. The child is `src/tui/attach/gateway_attach.py`, run by
-path on Hermes' interpreter and imported by nothing in OMH. On a Hermes that
-has the shared-gateway attach API (Hermes 9595c3f345 and later refuse the stdio
-entry beside a running gateway) it reaches the profile's gateway as Hermes' own
-Ink TUI does, whether or not one was running: Hermes' `ensure_gateway_runtime`
-finds it or starts it (an unmanaged gateway daemon with idle exit, or the
-gateway service the person installed, which Hermes starts through launchctl or
-systemd), a session ticket comes from the home's private control socket (on
-Windows, where that endpoint is a named pipe, Hermes' own `attach_gateway`
-ensures the gateway and mints the ticket, as Ink's bootstrap does), and
-`websockets.asyncio.client.connect` dials the loopback socket Hermes names. It
-translates between the stdio wire and the gateway's canonical one only where
-they differ (the launch policy riding `session.create`, a detach for a close, a
-rewind as Hermes' revision-fenced `session.mutate`, a steer or a stop carrying
-the execution generation of the turn it acts on, images staged through
-Hermes' `image.attach_bytes`, approvals and clarify questions the gateway asks
-as events, and a command the person typed that the gateway's `slash.exec`
-refuses but runs through a call of its own, `/compress` and `/undo` among
-them, sent as that call, as Ink sends it), and passes everything else as it
-is. On any other Hermes it runs
-Hermes' stdio entry in its own process, as before. Which one is decided by what
-imports in that Hermes, never by an error's wording. When that child exits on
-its own with a failure (never after a normal exit, after the person quits, or
-for a gateway another runtime owns), it spawns it again the same way and
-resumes the session that was open (`session.resume`), at most 3 times in 60 s,
-as Hermes' own TUI does: the open question and those waiting behind it close
-unanswered, a turn that was running is reported lost and never sent again, and
-past that limit it exits as it would without recovery, naming `omh --resume
-<id>` (with `-p` for a named profile) when `omh` launched it, and `hermes --tui`
-otherwise. A reply that shows the gateway no longer speaks the declared
-contract ends the session the same way. The attach refusal still names Hermes'
-own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
 
 ## What it sends and answers
 

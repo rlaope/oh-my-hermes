@@ -345,7 +345,15 @@ def cmd_theme_suggest(args: argparse.Namespace) -> int:
     else:
         print(f"  No change: {requested} is already saved.")
     if effective != payload["suggest"]:
-        print(f"  {SUGGEST_ENV} in this terminal makes it {effective} here.")
+        if effective == "off":
+            print(f"  {SUGGEST_ENV} holds the OMH TUI in this terminal off; Hermes is still asked for the block "
+                  "while hermes is saved.")
+        elif payload["suggest"] == "hermes":
+            print(f"  {SUGGEST_ENV} makes the OMH TUI in this terminal show state suggestions; Hermes is still "
+                  "asked for the block because hermes is saved.")
+        else:
+            print(f"  {SUGGEST_ENV} turns the OMH TUI on in this terminal with state suggestions only: Hermes is "
+                  "asked for the block only when `omh theme suggest hermes` is saved.")
     print(_color("Next", "1;32", use_color))
     print("  The OMH TUI reads it when it opens, and the OMH plugin inside Hermes on each turn. With it on, the "
           "TUI shows one suggested next prompt as ghost text in the empty composer after a reply: Tab (or Right) "
