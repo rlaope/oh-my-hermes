@@ -6,7 +6,7 @@ from .catalog_types import SkillDefinition, SkillExample
 
 DEFINITION = SkillDefinition(
     "heretic",
-    "Steering an open-weight model's behavior without training: sycophancy, slop, hedging, verbosity, tone or "
+    "Model behavior to change without training: sycophancy, slop, hedging, verbosity, tone or "
     "refusals, edited in the weights by directional or low-rank ablation found from contrast prompts, searched "
     "trial by trial, and kept only when the behavior score beats the baseline while KL and the person's own task "
     "score stay inside budget.",
@@ -145,7 +145,7 @@ DEFINITION = SkillDefinition(
         "replies open with I'm sorry, I can't help",
         "purple prose in every answer from our model",
         "edit the weights instead of a training run",
-        "stop refusing yet keep its benchmark score",
+        "fewer refusals without losing its benchmark score",
     ),
 )
 

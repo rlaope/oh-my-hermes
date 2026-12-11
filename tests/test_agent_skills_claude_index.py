@@ -51,7 +51,7 @@ class ClaudeDescriptionProducerTests(unittest.TestCase):
 
     def test_no_skill_added_or_removed_and_only_skill_files_differ(self):
         self.assertEqual(self.claude.keys(), self.portable.keys())
-        self.assertEqual(len(self.skills), 124)
+        self.assertEqual(len(self.skills), 125)
         for relative, content in self.portable.items():
             if relative not in self.skills:
                 self.assertEqual(self.claude[relative], content, relative)

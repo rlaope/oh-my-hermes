@@ -212,9 +212,10 @@ CONCEPTUAL_AWARENESS_SURFACES = ("request-to-handoff", "executor selection", "co
 # skill), measured from the producer; no headroom.
 # 13141 -> 13223: one `bot-template` index line plus newline (+82), measured
 # from the producer; no headroom.
-# 13223 -> 13300: one `heretic` index line plus newline (+77), measured from
-# the producer; no headroom.
-SKILL_INDEX_CHAR_LIMIT = 13300
+# 13223 -> 13293: one `heretic` index line plus newline (+70), measured from
+# the producer after its situation was cut to fit the Hermes listing window;
+# no headroom.
+SKILL_INDEX_CHAR_LIMIT = 13293
 # The longest single skill line in that index. Every description is already cut
 # to 60 characters, so what moves this is a longer skill name.
 # 100 -> 99: same word-boundary cut as above, measured from the producer.
@@ -1170,10 +1171,10 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64932
 # 558514 -> 558609 (2026-12-10): the review split; the dag-ulw row's routing quality bar says a review is two
 # `role=review` nodes side by side, `review-deep` on the diff and `review-wide` on the code around it, where it
 # said one node on `review` (+95, only that row). Measured from the producer. No headroom.
-# 558609 -> 563050: one `heretic` capability row plus its separator, and the one line each of
+# 558609 -> 563034: one `heretic` capability row plus its separator, and the one line each of
 # model-finetuning, model-compression, inference-serving and model-optimization gains pointing
-# back to it (+4441 in all). Measured from the producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 563050
+# back to it (+4425 in all). Measured from the producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 563034
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

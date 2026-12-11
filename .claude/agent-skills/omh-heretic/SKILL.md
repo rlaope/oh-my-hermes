@@ -1,6 +1,6 @@
 ---
 name: "omh-heretic"
-description: "[omh] Steering an open-weight model's behavior without training."
+description: "[omh] Model behavior to change without training: sycophancy, slop…"
 license: MIT
 metadata:
   hermes:

@@ -84,11 +84,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping only that line reproduces 934f2285...23b4 / 12978.
         # 13065 -> 13147 and the digest re-derived: bot-template then adds one index line (+82 with its newline);
         # dropping only that line reproduces 35e317fb...c6a2 / 13065.
-        # 13147 -> 13224 and the digest re-derived: heretic adds one index line (+77 with its newline);
+        # 13147 -> 13217 and the digest re-derived: heretic adds one index line (+70 with its newline);
         # dropping only that line reproduces 75024fbf...f75f2f / 13147.
-        self.assertEqual(_digest(legacy), '3ef42b3d024e32618f74aaaa58c65d7dd6806a878f74821721d575fb243d0bd0')
-        self.assertEqual(len('\n'.join(legacy)), 13224)
-        delta = len('\n'.join(lines)) - 13224
+        self.assertEqual(_digest(legacy), 'a7f19d84c36db9f5eca4d9cbbceafcce81f2cadccbd75fa07fc59304e0057cba')
+        self.assertEqual(len('\n'.join(legacy)), 13217)
+        delta = len('\n'.join(lines)) - 13217
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, INDEX_DELTA_CAP)
         # A catalog ratchet is exact; do not carry the old row's unused slack.
@@ -227,11 +227,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 555442 -> 555537 and the digest re-derived: the review split moves the dag-ulw row's routing quality
             # bar (two review nodes, review-deep and review-wide, where it said one on `review`; +95, at
             # FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT); no other row moved, and the pin before it was 9a07210f...d690.
-            # 555537 -> 559978 and 148315 -> 149232, digests re-derived: heretic adds one row to each producer
-            # (+4441 and +917 with separators); dropping only that row reproduces 1680cf56...95cb2 at 555537
+            # 555537 -> 559962 and 148315 -> 149232, digests re-derived: heretic adds one row to each producer
+            # (+4425 and +917 with separators); dropping only that row reproduces 1680cf56...95cb2 at 555537
             # and b8cefdf3...7fbf4 at 148315.
-            (skill_capabilities, 559978, FULL_ROW_DELTA_CAP,
-             '98deb418e60ffbf19b87238a2c352798c7bb53af630dd0ef2b1fd31a3b991feb',
+            (skill_capabilities, 559962, FULL_ROW_DELTA_CAP,
+             'b64e383badb596038d29d6390048e892e3230c84ef95e3cfebf19631bbe3af0e',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 149232, STANDALONE_ROW_DELTA_CAP,
              '99123fd60d5c3e9dd59d1f5bdcc013c725d17b300a92e1cbb53976bc40795c94',
@@ -652,7 +652,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived for heretic: its body joins the legacy set, and inference-serving, model-compression,
         # model-finetuning and model-optimization each gain one line naming it; the pin before it was
         # f164679c...e9598. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '52cac928cf352f9d810c8224ec05480d1530c3d0b5b7b3264317a813efcce744')
+        self.assertEqual(_digest(legacy_hashes), 'f7d1bf6c397b22b7d297049cef0fe0588cbf960f1a7c448001f8345ac9e792ae')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

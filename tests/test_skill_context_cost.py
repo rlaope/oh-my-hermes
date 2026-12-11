@@ -118,7 +118,7 @@ class SkillContextCostTests(unittest.TestCase):
         # line + newline (+87).
         # bot-template then adds its line + newline (+82).
         # heretic then adds its line + newline (+77).
-        self.assertEqual(skill_index_chars(), 13_300)
+        self.assertEqual(skill_index_chars(), 13_293)
         # research and web-research add the shipped `ru` trigger pack's routing
         # signals (+446 and +316 bytes, after its review dropped the everyday
         # and nested phrases) to their pre-feature bodies; the search guidance

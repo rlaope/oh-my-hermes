@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "ec4a9d8abb309e590ed024cf62c5e87fa5912221a9a02ef3fcc432ebc940e9ba",
+  "catalog_revision": "35e5fe547fd94ffdfb024c8557a23e67e97763fd82f4da656ba805e517dacece",
   "files": {
     "omh-accessibility-audit/SKILL.md": "01b41b6815463311a950c558300afeb4e2659a1bba44efcf741568cacac6f1d6",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -142,7 +142,7 @@
     "omh-github-event-ops/SKILL.md": "6dfcc259c2a8109568068775ebf1dba4f2a712d444cacfa259cef8b893066821",
     "omh-github-issue-intake/SKILL.md": "d9a09aa136436dba67a052aa4355cdc05e3e973326feee6218338e2d2d22e496",
     "omh-harness-session-inventory/SKILL.md": "816805878e9e944396119e33c27c2f8cae0aa55221d1444f1a2029988234a86f",
-    "omh-heretic/SKILL.md": "b4a83198eb9b317abe5e6875c4c483d93b4b602bc3add96573b547f626a33315",
+    "omh-heretic/SKILL.md": "9c31015462739c72d40b565c62935ec33594eaef8b262075bf4337b344ae31ff",
     "omh-heretic/toolkit/README.md": "ca66092f5737b02d43cb06009e8c8f8e6c5881d7ae9f924ce81607733a43128e",
     "omh-heretic/toolkit/scripts/marker_rate.py": "5c8c4b21a769050f7f6bae454834ee61f25b2779a7ca574fb79c5be6af0bd1a9",
     "omh-heretic/toolkit/scripts/pareto_pick.py": "b5b25736d999f47daa3f2c526cc251461debe7ffbfb2b5e5e9f01bc9670eb3ae",

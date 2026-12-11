@@ -38,7 +38,7 @@
 }
 },
 {
-"anchors":"10k engineer exhaustion feedback goal good horizon improv iterat known long met permission profil resum star token until yet",
+"anchors":"10k engineer exhaustion feedback goal good horizon improv iterat known long met permission profil resum star stop token until yet",
 "hangul":"계속 고갈 까지 끝까 끝날 돌려 드백 때까 루프 목표 장기 토큰 피드",
 "hangul_anchors":"계속 고갈 까지 끝까 끝날 돌려 드백 때까 루프 목표 장기 토큰 피드",
 "label":"ulw-loop",
@@ -889,7 +889,7 @@
 }
 },
 {
-"anchors":"downtim followup incident last left mortem outag postmortem recur reliability remediation sla slo sre target uptim",
+"anchors":"downtim followup incident last left mortem outag postmortem recur reliability remediation sla slo sre stop target uptim",
 "hangul":"검증 러버 뢰성 리뷰 모템 방지 버짓 분석 비스 사후 서비 스트 신뢰 에러 장애 재발 트모 포스 회고",
 "hangul_anchors":"검증 러버 뢰성 모템 방지 버짓 분석 비스 사후 서비 신뢰 에러 장애 재발 트모 포스 회고",
 "label":"omh-reliability-review",
@@ -1186,7 +1186,7 @@
 }
 },
 {
-"anchors":"abort cancel everyth kill progress",
+"anchors":"abort cancel everyth kill progress stop",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-cancel",
@@ -1519,7 +1519,7 @@
 }
 },
 {
-"anchors":"ai assistant codex cursorrul date generat md tell wrong",
+"anchors":"ai assistant codex cursorrul date generat md stop tell wrong",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-agent-instructions",
@@ -1584,7 +1584,7 @@
 }
 },
 {
-"anchors":"appl bad beta boot cert devic everyon expir fastlan fifty know misbehav month nobody older privacyinfo reach reject replacement resubmit tester testflight today xcprivacy",
+"anchors":"appl bad beta boot cert devic everyon expir fastlan fifty know misbehav month nobody older privacyinfo reach reject replacement resubmit stop tester testflight today xcprivacy",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-mobile-release",
@@ -1867,19 +1867,19 @@
 }
 },
 {
-"anchors":"abliteration agree benchmark decensor everyth heretic instead pros purpl refus reply sorry uncensor weight yet",
+"anchors":"abliteration agree benchmark decensor everyth heretic instead losing pros purpl reply sorry uncensor weight",
 "hangul":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
 "hangul_anchors":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
 "label":"omh-heretic",
 "name":"heretic",
-"situation":"Steering an open-weight model's behavior without training",
+"situation":"Model behavior to change without training",
 "terms":{
-"1":"budget chang damag defin found gate hedg held hold insid kl low person rank search slop stay styl task tone tool unmodifi verbosity",
-"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship contrast decensor everyth fewer free instead keep kept prompt pros purpl reduc refus remov reply say sorry stop suppression sycophantic trial uncensor user vector without yet",
-"3":"direction directional run steer sycophancy",
-"4":"ablation edit open refusal scor weight",
+"1":"budget damag defin found gate hedg held hold insid kl low person rank search slop stay styl task tone tool unmodifi verbosity",
+"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship chang contrast decensor everyth free instead kept losing prompt pros purpl reduc remov reply say sorry steer suppression sycophantic trial uncensor user vector",
+"3":"direction directional open run sycophancy",
+"4":"ablation edit fewer scor weight without",
 "5":"heretic",
-"6":"model train"
+"6":"model refusal train"
 }
 },
 {

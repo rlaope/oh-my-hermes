@@ -9271,7 +9271,7 @@ These surfaces are generated command references, not installed Hermes workflow s
 
 ### heretic
 
-[omh] Steering an open-weight model's behavior without training: sycophancy, slop, hedging, verbosity, tone or refusals, edited in the weights by directional or low-rank ablation found from contrast prompts, searched trial by trial, and kept only when the behavior score beats the baseline while KL and the person's own task score stay inside budget.
+[omh] Model behavior to change without training: sycophancy, slop, hedging, verbosity, tone or refusals, edited in the weights by directional or low-rank ablation found from contrast prompts, searched trial by trial, and kept only when the behavior score beats the baseline while KL and the person's own task score stay inside budget.
 
 - Category: `planning`
 - Phase: `heretic`
