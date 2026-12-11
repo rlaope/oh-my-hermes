@@ -13,6 +13,7 @@ import subprocess
 from typing import Generic, TypeVar
 import uuid
 
+from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .composer import Composer
 from .history import history_path
@@ -87,8 +88,7 @@ def _is_fenced_worker_env(environ: Mapping[str, str]) -> bool:
 
 def _resolve_root(environ: Mapping[str, str]) -> Path:
     history = history_path(environ)
-    home = history.parent.expanduser() if history else Path.home() / ".hermes"
-    base_home = home.parent.parent if home.parent.name == "profiles" else home
+    base_home = hermes_root(history.parent if history else Path.home() / ".hermes")
     return Path(environ.get("HERMES_KANBAN_HOME", "").strip() or base_home).expanduser().absolute()
 
 
