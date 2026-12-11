@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING, Any
 from . import gateway_contract as contract
 from .background import tool_call
 from .keys import BUTTON_LEFT, CHAR, DOWN, ENTER, ESCAPE, LEFT, RIGHT, UP, Key, Mouse, Paste, list_nav_step
-from .layout import Budget, agent_view_cap, is_tiny, max_height
+from .layout import Budget, agent_view_cap, is_tiny, max_height, under_composer
 from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
 from .dag_tree import RUN_KEY, TreeState, bound_node, run_key, tree_lines
 from .panels import (
@@ -300,6 +300,8 @@ class AgentViewMixin:
         self.tree_state = None
         view = self.kanban_focus
         if view is not None and room == 0 and not view.writing:
+            if not view.activity or view.has_active_draft:
+                self.kanban_suspended = view
             self.kanban_focus = view = None
         if view is not None and self._kanban_available() and not view.activity:
             cap = self._inline_kanban_cap(rows, cols, room)
@@ -618,7 +620,13 @@ class AgentViewMixin:
         return max(last_given, left - working)
 
     def _inline_kanban_cap(self, rows: int, cols: int, room: int | None) -> int:
-        cap = max(agent_view_cap(rows, cols, rows // 3), 2)
+        view = self.kanban_focus
+        if view is not None and not view.activity:
+            min_tail = 1 if rows < 20 else 2
+            frame_rows = 3 + under_composer(rows, cols)
+            cap = max(max_height(rows) - frame_rows - min_tail, 2)
+        else:
+            cap = max(agent_view_cap(rows, cols, rows // 3), 2)
         cap = cap if room is None else min(cap, room)
         self.kanban_room = max(0, cap - 1)
         return cap

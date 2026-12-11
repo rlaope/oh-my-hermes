@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
+  page and search past the activity list (archive included), read a ticket's evidence, and capture or edit tickets
+  without losing the chat draft. Browsing reads SQLite read-only; every write runs the stock `hermes kanban` CLI on
+  the pinned board after a fresh read-only recheck (not atomic). Capture defaults to triage; `Ctrl+Q` previews
+  Queue for Hermes and `y` confirms. Claim-sensitive actions (block, schedule, archive, reclaim, reassignment, active
+  review changes) stay copy-only handoffs. Approve & complete and Request review pass OMH's verification and
+  lineage gate first, exactly as `kanban_complete`/`kanban_request_review` do, and the workspace is fenced in cron
+  worker environments as the row actions are. The list shows the verification badge, and the default board's
+  owner and dispatch setting are read from `kanban/boards/default/board.json`, where Hermes writes them.
 - **Recurring intents can link to an exact Hermes cron job and show drift against it (#3529 by @DanRioDev).**
   `omh ops recurring-intent-bind <intent> --profile <p> --job-id <id> --bound-by <name>` records a local link (or
   `--unbind` removes it) outside the revision digest, so older records and their revision ids stay valid. `omh ops
