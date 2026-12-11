@@ -14,13 +14,11 @@ through `hermes_cli.plugin_session.turn_client()`. Only such a turn gets the
 line, so a CLI, TUI or Desktop turn of the same session, a messaging turn, a
 delegated child and a Hermes without `turn_client` get nothing.
 
-Stdlib only and no `omh` import: Hermes loads this directory with its own
-interpreter.
+No `omh` import: Hermes loads this directory with its own interpreter.
+The optional host import happens only when a turn is inspected.
 """
 
 from __future__ import annotations
-
-from importlib import import_module
 
 OMHER_CLIENT_NAME = "omher"
 MEDIA_LINE = (
@@ -32,8 +30,8 @@ MEDIA_LINE = (
 def omher_turn() -> bool:
     """Whether the running turn came from the omher app (its connection's announced client label)."""
     try:
-        turn_client = import_module("hermes_cli.plugin_session").turn_client
-    except (ImportError, AttributeError):
+        from hermes_cli.plugin_session import turn_client
+    except ImportError:
         return False  # outside Hermes, or a Hermes older than turn_client: no label to read
     try:
         client = turn_client()
