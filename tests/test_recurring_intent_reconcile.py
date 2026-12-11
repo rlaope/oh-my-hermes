@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -18,6 +19,8 @@ from omh.workflows.recurring_intents import (
     bind_recurring_intent_cron,
     build_recurring_intent,
     show_recurring_intent,
+    unbind_recurring_intent_cron,
+    update_recurring_intent,
     write_recurring_intent,
 )
 from tests.test_cron_proof import _create_executions_db, _write_jobs
@@ -108,6 +111,36 @@ class RecurringIntentReconcileTests(unittest.TestCase):
         self.assertEqual(updated["lifecycle"]["state"], "paused")
         self.assertEqual([occ["outcome"] for occ in updated["occurrences"]], ["ran", "failed"])
         self.assertEqual([occ["observer_kind"] for occ in updated["occurrences"]], ["approved_runtime_surface"] * 2)
+
+    def test_a_run_finishing_after_the_proof_is_not_recorded(self) -> None:
+        intent = self.intent()
+        with closing(sqlite3.connect(self.home / "cron" / "executions.db")) as conn, conn:
+            conn.execute(
+                "INSERT INTO executions(id, job_id, status, claimed_at, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?)",
+                ("future", "watch", "completed", "2099-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00",
+                 "2099-01-01T00:01:00+00:00"),
+            )
+        proof = cron_proof_payload(self.home)
+        result = reconcile_recurring_intents(self.paths, proof, record_observed=True, observer="operator")
+        self.assertEqual(result["intents"][0]["recorded_run_refs"], ["run-1", "run-2"])
+        stored = show_recurring_intent(self.paths, intent["intent_id"])
+        self.assertNotIn("future", [occ["runtime_run"]["run_ref"] for occ in stored["occurrences"]])
+
+    def test_intents_sharing_one_job_cannot_both_claim_its_runs(self) -> None:
+        first, second = self.intent(), self.intent()
+        proof = cron_proof_payload(self.home)
+        result = reconcile_recurring_intents(self.paths, proof, record_observed=True, observer="operator")
+        for row in result["intents"]:
+            self.assertIn("shared_job_binding", row["drift_flags"])
+            self.assertEqual(row["recorded_run_refs"], [])
+        for intent in (first, second):
+            self.assertEqual(show_recurring_intent(self.paths, intent["intent_id"])["occurrences"], [])
+        update_recurring_intent(self.paths, unbind_recurring_intent_cron(show_recurring_intent(self.paths, second["intent_id"])))
+        result = reconcile_recurring_intents(
+            self.paths, proof, record_observed=True, observer="operator", intent_id=first["intent_id"],
+        )
+        self.assertEqual(result["intents"][0]["recorded_run_refs"], ["run-1", "run-2"])
+        self.assertNotIn("shared_job_binding", result["intents"][0]["drift_flags"])
 
     def test_cli_requires_observer_and_supports_a_single_intent(self) -> None:
         intent = self.intent()

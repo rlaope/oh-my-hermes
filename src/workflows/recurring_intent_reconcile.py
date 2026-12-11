@@ -36,7 +36,9 @@ def _rows(value: Any) -> list[Mapping[str, Any]]:
     return [row for row in value if isinstance(row, Mapping)] if isinstance(value, list) else []
 
 
-def _new_executions(record: dict[str, Any], job: Mapping[str, Any]) -> dict[str, tuple[datetime, str]]:
+def _new_executions(
+    record: dict[str, Any], job: Mapping[str, Any], observed: datetime | None,
+) -> dict[str, tuple[datetime, str]]:
     revision = record["revision"]["revision_id"]
     activation = next((
         entry for entry in reversed(_rows(record["lifecycle"]["transitions"]))
@@ -62,6 +64,9 @@ def _new_executions(record: dict[str, Any], job: Mapping[str, Any]) -> dict[str,
             not isinstance(run_id, str) or not run_id or run_id != run_id.strip() or run_id in linked
             or not isinstance(status, str) or status not in _OUTCOMES
             or started is None or finished is None or not cutoff <= started <= finished
+            # A run the proof says finishes after the proof was taken is not an
+            # observed execution yet (clock skew or a hand-written row).
+            or observed is None or finished > observed
         ):
             continue
         executions[run_id] = (finished, _OUTCOMES[status])
@@ -83,8 +88,15 @@ def _job_evidence(
     return "job_missing", None
 
 
+def _binding_key(record: Mapping[str, Any]) -> tuple[str, str] | None:
+    binding = record.get("cron_binding")
+    if not isinstance(binding, Mapping):
+        return None
+    return str(binding.get("profile", "")), str(binding.get("job_id", ""))
+
+
 def _reconcile_record(
-    record: dict[str, Any], proof: Mapping[str, Any],
+    record: dict[str, Any], proof: Mapping[str, Any], observed: datetime | None, shared: bool = False,
 ) -> tuple[dict[str, Any], dict[str, tuple[datetime, str]]]:
     entry: dict[str, Any] = {"intent_id": record.get("intent_id", ""), "drift_flags": [], "recorded_run_refs": []}
     if validate_recurring_intent(record):
@@ -105,7 +117,11 @@ def _reconcile_record(
     )
     if host_paused != (record["lifecycle"]["state"] == "paused"):
         flags.append("paused_mismatch")
-    pending = _new_executions(record, job)
+    # One Hermes run cannot be the receipt of two intents: while several
+    # activated intents link the same job, none of them may claim its runs.
+    pending = {} if shared else _new_executions(record, job, observed)
+    if shared:
+        flags.append("shared_job_binding")
     if pending:
         flags.append("unrecorded_executions")
     signal = job.get("monitor_signal")
@@ -140,13 +156,23 @@ def reconcile_recurring_intents(
     if record_observed and (not observer.strip() or _instant(observed_at) is None):
         raise ValueError("recording Hermes executions requires a named observer and a valid proof timestamp")
     records = list_recurring_intents_for_reconcile(paths)
+    observed = _instant(observed_at)
+    # Only an activated intent can take a receipt, so a paused intent linked to
+    # the same job is reported but does not block the active one.
+    binding_counts: dict[tuple[str, str], int] = {}
+    for record in records:
+        lifecycle = record.get("lifecycle")
+        if (key := _binding_key(record)) is not None and isinstance(lifecycle, Mapping) \
+                and lifecycle.get("state") == "activated":
+            binding_counts[key] = binding_counts.get(key, 0) + 1
     if intent_id is not None:
         records = [record for record in records if record["intent_id"] == intent_id]
         if not records:
             raise FileNotFoundError(intent_id)
     results = []
     for record in records:
-        entry, pending = _reconcile_record(record, cron_proof)
+        shared = binding_counts.get(_binding_key(record) or ("", ""), 0) > 1
+        entry, pending = _reconcile_record(record, cron_proof, observed, shared)
         if record_observed and pending and record["lifecycle"]["state"] == "activated":
             updated = record
             for run_id, (_, outcome) in pending.items():
@@ -159,7 +185,7 @@ def reconcile_recurring_intents(
                 )
                 entry["recorded_run_refs"].append(run_id)
             update_recurring_intent(paths, updated)
-            after, _ = _reconcile_record(updated, cron_proof)
+            after, _ = _reconcile_record(updated, cron_proof, observed, shared)
             entry = after | {"recorded_run_refs": entry["recorded_run_refs"]}
         results.append(entry)
     return {
