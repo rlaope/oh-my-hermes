@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Site: Pages deploys no longer fail when the GitHub star count changes.** Locale patches read the page's own
+  baked count through a `{star_count}` placeholder instead of a frozen `5.3k`.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
   page and search past the activity list (archive included), read a ticket's evidence, and capture or edit tickets
   without losing the chat draft. Browsing reads SQLite read-only; every write runs the stock `hermes kanban` CLI on
