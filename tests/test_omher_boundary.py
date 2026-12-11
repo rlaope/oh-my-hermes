@@ -1728,7 +1728,9 @@ class DocPins(unittest.TestCase):
         # cron-proof` via rule 43's OMH_READS["cron_proof"], zero page args, never PEER_FORWARD).
         # 96: rule 96 (the opt-in next-prompt suggestion: OMH's own `next_prompt` contract hides and strips the
         # `omh-next` block, `turn.end` offers it by the saved mode, the composer only fills itself with it).
-        self.assertTrue(6 <= len(rules) <= 96, len(rules))
+        # 97: rule 97 (only the app changes the person's own Hermes: the app and its peer links start the bridge with
+        # `--app` and the token in OMHER_BRIDGE_TOKEN; any other bridge on the real home serves GUARDED_READ_OPS only).
+        self.assertTrue(6 <= len(rules) <= 97, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9636,3 +9638,48 @@ class NextPromptIsRule96(unittest.TestCase):
         self.assertEqual(drop.strip(), 'dispatch({ type: "suggestion.drop", bot: key });')
         protocol = (UI_SRC / "lib" / "protocol.ts").read_text(encoding="utf-8")
         self.assertIn('suggestion?: { text: string; source: "hermes" | "state" };', protocol)
+
+
+class RealHomeGuardIsRule97(unittest.TestCase):
+    """Rule 97: only the omher app (and the peer links it opens) changes the person's own Hermes through the bridge;
+    any other bridge on that home serves reads only, and the launch token never rides the argv."""
+
+    RULE_97 = (
+        "97. Only the omher app may change the person's own Hermes through the bridge.",
+        "The app starts its bridge with `--app` and hands it the launch token in `OMHER_BRIDGE_TOKEN`, never on the"
+        " command line,",
+        "every op outside the bridge's `GUARDED_READ_OPS` list is refused with `real_home_guarded`,",
+        "This is a guard against accidents, not a security boundary.",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.bridge = BRIDGE.read_text(encoding="utf-8")
+        cls.shell = (SHELL / "bridge.rs").read_text(encoding="utf-8")
+        cls.peers = (SHELL / "peers.rs").read_text(encoding="utf-8")
+
+    def test_the_doc_states_the_rule(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_97:
+            self.assertIn(_flat(sentence), text)
+
+    def test_the_app_and_peer_launches_pass_app_and_keep_the_token_off_the_argv(self) -> None:
+        args = self.shell.split("pub fn bridge_args(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('"--app".into()', args)
+        self.assertNotIn("--token", args)
+        self.assertIn(".env(BRIDGE_TOKEN_ENV, &token)", self.shell)
+        self.assertIn('pub const BRIDGE_TOKEN_ENV: &str = "OMHER_BRIDGE_TOKEN";', self.shell)
+        script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('--port {remote_port} --app --exit-on-stdin-eof', script)
+
+    def test_the_guard_sits_in_the_one_dispatch_and_reads_only_listed_ops(self) -> None:
+        dispatch = self.bridge.split("    async def _handle_frame(self, ws, raw) -> None:", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn("if self.read_only and frame[\"op\"] not in GUARDED_READ_OPS:", dispatch)
+        self.assertIn('raise BridgeError("real_home_guarded"', dispatch)
+        listed = self.bridge.split("GUARDED_READ_OPS = frozenset({", 1)[1].split("})", 1)[0]
+        for op in ("rooms.create", "rooms.send", "chat.send", "chat.open", "thread.create", "automations.add",
+                   "bots.restart", "bots.create", "plugins.install", "rooms.disband"):
+            self.assertNotIn(f'"{op}"', listed, op)
+        main = self.bridge.split("async def amain(args) -> int:", 1)[1].split("\ndef main(", 1)[0]
+        self.assertIn("read_only = not (args.app or args.allow_real_home) and is_real_hermes_home(home)", main)
+        self.assertIn("brief_setup=not read_only", main)

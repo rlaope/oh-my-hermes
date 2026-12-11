@@ -5,11 +5,11 @@
 // `/` and `$` menu and never gets this picker.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-const SHOTS = process.env.OMHER_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/omher-fable/shots3");
+// screenshots stay in the app's own ignored test-results/, never under anyone's Hermes home
+const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "shots", "omher-fable/shots3");
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

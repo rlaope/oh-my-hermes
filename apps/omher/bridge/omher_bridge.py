@@ -278,6 +278,43 @@ def default_hermes_home(environ=None, platform: str | None = None) -> Path:
     return Path.home() / ".hermes"
 
 
+def is_real_hermes_home(home: Path, environ=None, platform: str | None = None) -> bool:
+    """Whether ``home`` is the person's own Hermes home: the one Hermes uses with no `HERMES_HOME` set (`~/.hermes`,
+    `%LOCALAPPDATA%\\hermes` on Windows). A scratch home a script made elsewhere is not."""
+    environ = dict(os.environ if environ is None else environ)
+    environ.pop("HERMES_HOME", None)
+    platform = sys.platform if platform is None else platform
+    user = (environ.get("HOME") or "").strip()
+    # `Path.home()` reads the process environment, not ``environ``: take HOME from the one given
+    real = Path(user) / ".hermes" if platform != "win32" and user else default_hermes_home(environ, platform)
+    try:
+        return hermes_root_of(Path(home).expanduser()).resolve() == real.expanduser().resolve()
+    except OSError:
+        return True  # unknown is treated as the real home: the guard fails closed
+
+
+# The ops a bridge serves when it was not started by the omher app (or a peer link the app opened) but points at the
+# person's own Hermes home: reads only. Everything else (rooms, threads, chat turns, automations, installs, restarts)
+# is refused with `real_home_guarded`, so a script or an agent driving the page cannot leave rooms, sessions or jobs
+# in the person's Hermes. Ops that may create the bot's Bot Chat on first use (`chat.open`, and the ones that act on
+# the main chat through `_target`) are left out. An accident guard, not a security boundary.
+GUARDED_READ_OPS = frozenset({
+    "hello", "bots.list", "bots.info", "bots.page", "bots.avatar", "bots.platforms", "bots.templates",
+    "bots.kanban_board", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
+    "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
+    "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs",
+    "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
+    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
+    "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
+    "display.thumbnail", "memory.summary", "kanban.list", "kanban.show", "voice.info", "computer.status",
+    "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
+    "subagents.roster", "delegation.status", "apps.list",
+})
+REAL_HOME_REFUSAL = ("{op} would change {home}, the person's own Hermes, and this bridge was not started by the omher "
+                     "app: it serves reads only. Point it at a scratch home (--hermes-home) or, for a person's own "
+                     "deliberate run, start it with --allow-real-home.")
+
+
 def hermes_root_of(home: Path) -> Path:
     """Hermes runs a profile with `HERMES_HOME=<root>/profiles/<name>`. omher shows every bot, so a home that is
     a profile dir (its parent is `profiles` and the root above holds its own config) resolves to that root."""
@@ -13607,8 +13644,10 @@ class Bridge:
                  voice_ticket=None, discord_emoji_request=None, memory_icon_assets=None,
                  connect_timeout: float = CONNECT_TIMEOUT,
                  read_rpc_timeout: float = READ_RPC_TIMEOUT, read_post_timeout: float = READ_POST_TIMEOUT,
-                 peer_call_timeout: float = PEER_CALL_TIMEOUT):
+                 peer_call_timeout: float = PEER_CALL_TIMEOUT, read_only: bool = False):
         self.token = token
+        # a bridge no omher app started, pointed at the person's own Hermes home: reads only (GUARDED_READ_OPS)
+        self.read_only = read_only
         # the one briefing job omher sets up itself (BOUNDARY rule 24): after the first bots.list, once per run
         self.brief_setup = brief_setup
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
@@ -13858,6 +13897,8 @@ class Bridge:
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
+            if self.read_only and frame["op"] not in GUARDED_READ_OPS:
+                raise BridgeError("real_home_guarded", REAL_HOME_REFUSAL.format(op=frame["op"], home=self.home))
             if isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
                 fn = self._peer_op
             out = await fn(frame)
@@ -19860,7 +19901,7 @@ class Bridge:
 
     def _maybe_schedule_discord_emoji_sync(self, bot: dict) -> None:
         name = str(bot.get("name") or "")
-        if not name or name in self._discord_emoji_sync_attempted:
+        if self.read_only or not name or name in self._discord_emoji_sync_attempted:
             return
         self._discord_emoji_sync_attempted.add(name)
         self._spawn(self._auto_sync_discord_emoji(dict(bot)))
@@ -19956,8 +19997,14 @@ def _stop_on_signals(loop, stop: asyncio.Event) -> None:
 
 async def amain(args) -> int:
     # brief_setup: the app's bridge (and each remote one, for its own bots) sets up the Slack briefing once
-    bridge = Bridge(token=args.token, hermes_home=Path(args.hermes_home) if args.hermes_home else None, eager=args.eager,
-                    brief_setup=True)
+    home = Path(args.hermes_home) if args.hermes_home else default_hermes_home()
+    # BOUNDARY rule 97: only the app (and the peer links it opens) may change the person's own Hermes from here
+    read_only = not (args.app or args.allow_real_home) and is_real_hermes_home(home)
+    if read_only:
+        log.warning("serving reads only: %s is the person's own Hermes home and no omher app started this bridge "
+                    "(--app); start it with --hermes-home <scratch> or --allow-real-home", home)
+    bridge = Bridge(token=args.token, hermes_home=home, eager=args.eager, brief_setup=not read_only,
+                    read_only=read_only)
     bridge.announce_media = True
     port = await bridge.start("127.0.0.1", args.port)
     stop = asyncio.Event()
@@ -19979,6 +20026,10 @@ def main(argv=None) -> int:
     ap.add_argument("--hermes-root", default="")
     ap.add_argument("--eager", action="store_true")
     ap.add_argument("--exit-on-stdin-eof", action="store_true")
+    # rule 97: the omher app (and its peer links) pass --app; anything else on the person's own Hermes home reads only
+    ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--allow-real-home", action="store_true",
+                    help="let a bridge the app did not start change the person's own Hermes home")
     args = ap.parse_args(argv)
     if not args.token:
         ap.error("--token is required")

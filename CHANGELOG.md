@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bridge the app did not start can no longer change the person's own Hermes (BOUNDARY rule 97).** A
+  demo-recording script ran `omher_bridge.py --hermes-home ~/.hermes` and clicked Create room through Playwright; nine
+  test rooms, eighteen room sessions and a GitHub issue filed by a room bot were left in the real install. The app
+  now starts its bridge (and a peer link's remote bridge) with `--app`; a bridge started without it on the home Hermes
+  uses by default serves reads only and refuses every other op with `real_home_guarded`, sets up no briefing and syncs
+  no emoji. A scratch `--hermes-home`, or `--allow-real-home`, lifts it. The app also hands the launch token over in
+  `OMHER_BRIDGE_TOKEN` instead of `--token`, so it no longer shows in the process list.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
   page and search past the activity list (archive included), read a ticket's evidence, and capture or edit tickets
   without losing the chat draft. Browsing reads SQLite read-only; every write runs the stock `hermes kanban` CLI on

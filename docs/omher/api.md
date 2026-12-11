@@ -73,6 +73,7 @@ set for a folder chat (absent for the bot's main chat):
 | `busy` | the bot or the resource is in use (a turn runs, another install runs) |
 | `changed` | the thing changed since the client read it (compare-before-write ops) |
 | `internal` | an unexpected failure inside the bridge; the message names it |
+| `real_home_guarded` | this bridge was not started by the omher app and points at the person's own Hermes home, so it serves reads only (BOUNDARY rule 97); start it on a scratch `--hermes-home` |
 
 Other op-specific codes exist (for example `remote_bot`, `no_hermes`, `confirmation_required`, `voice_too_large`).
 A code the gateway itself returns is passed through when it is already snake_case; otherwise it reads
