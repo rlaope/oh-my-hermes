@@ -31,6 +31,8 @@ connection token. Treat it as a local, same-user interface that may still change
   It needs Hermes' Python (the one that can import Hermes). Pointed at the person's own Hermes home (the default
   when `--hermes-home` is not given), a bridge started this way serves reads only and answers every other op with
   `real_home_guarded` (BOUNDARY rule 97); use a scratch home, or `--allow-real-home` for a run the person chose.
+  Such a bridge also attaches only to a gateway that already runs: a read for a stopped bot answers `bot_offline`
+  instead of starting it, and `--eager` is ignored.
   Running it beside an open omher app has not been tested; both bridges would act on the same bots.
 
 ## Frames
