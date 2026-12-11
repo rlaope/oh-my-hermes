@@ -6,12 +6,6 @@
 .acc {
   --acc-in: 13px;
   --acc-text: 49px;
-  --usage-amber: #e3a54a;
-  --usage-red: #f08a8a;
-}
-[data-theme="light"] .acc {
-  --usage-amber: #94600f;
-  --usage-red: #d64545;
 }
 .acc .st-gh {
   padding-left: 0;

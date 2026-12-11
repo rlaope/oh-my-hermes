@@ -4,8 +4,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg, #0b090d);
-  color: var(--body, #dcd6de);
+  background: var(--bg, #0d0e11);
+  color: var(--body, #d6d9e0);
   font-size: 13px;
   /* taller than the window (Details open at the 600px minimum): scroll instead of cutting off the face and buttons */
   overflow-y: auto;
@@ -27,21 +27,21 @@
   gap: 10px;
   max-width: min(720px, calc(100vw - 32px));
   padding: 6px 8px 6px 12px;
-  border: 1px solid var(--line, #29252c);
+  border: 1px solid var(--line, #292c34);
   border-radius: var(--r-sm, 4px);
-  background: var(--raise, #17141a);
-  color: var(--body, #dcd6de);
+  background: var(--raise, #191b20);
+  color: var(--body, #d6d9e0);
   font-size: 12px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 .gate-bar-title {
   flex: none;
   font-weight: 600;
-  color: var(--ink, #f3eff4);
+  color: var(--ink, #f3f4f6);
 }
 .gate-bar-error {
   min-width: 0;
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -61,12 +61,12 @@
 .gate-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--ink, #f3eff4);
+  color: var(--ink, #f3f4f6);
 }
 .gate-error {
   margin: 0;
   font-size: 12px;
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   overflow-wrap: anywhere;
 }
 .gate-retry {
@@ -74,13 +74,13 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--r-sm, 4px);
-  background: var(--seg-on, #3d3843);
-  color: var(--ink, #f3eff4);
+  background: var(--seg-on, #2b2e37);
+  color: var(--ink, #f3f4f6);
   font: inherit;
   cursor: pointer;
 }
 .gate-retry:hover:not(:disabled) {
-  background: var(--raise2, #232026);
+  background: var(--raise2, #22242b);
 }
 .gate-retry:disabled {
   opacity: 0.5;
@@ -100,12 +100,12 @@
 .gate-head {
   font-size: 15px;
   font-weight: 600;
-  color: var(--ink, #f3eff4);
+  color: var(--ink, #f3f4f6);
 }
 .gate-text {
   margin: 0;
   max-width: 100%;
-  color: var(--body, #c9c2cc);
+  color: var(--body, #d6d9e0);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -119,10 +119,10 @@
   right: 6px;
   height: 22px;
   padding: 0 8px;
-  border: 1px solid var(--line, #29252c);
+  border: 1px solid var(--line, #292c34);
   border-radius: var(--r-sm, 4px);
-  background: var(--raise2, #232026);
-  color: var(--body, #dcd6de);
+  background: var(--raise2, #22242b);
+  color: var(--body, #d6d9e0);
   font: 500 12px/1 var(--font, system-ui);
   cursor: pointer;
 }
@@ -135,9 +135,9 @@
   box-sizing: border-box;
   padding: 8px 64px 8px 10px;
   border-radius: var(--r-sm, 4px);
-  background: var(--raise, #1b181e);
-  color: var(--body, #dcd6de);
-  border: 1px solid var(--line, #29252c);
+  background: var(--raise, #191b20);
+  color: var(--body, #d6d9e0);
+  border: 1px solid var(--line, #292c34);
   font: 12px/1.55 var(--mono, ui-monospace, monospace);
   text-align: left;
   /* break at the spaces around the pipe, never inside the URL */
@@ -153,10 +153,10 @@
   margin: 0;
   padding: 8px 10px;
   overflow: auto;
-  border: 1px solid var(--line, #29252c);
+  border: 1px solid var(--line, #292c34);
   border-radius: var(--r-sm, 4px);
-  background: var(--page, #050406);
-  color: var(--body, #dcd6de);
+  background: var(--page, #09090b);
+  color: var(--body, #d6d9e0);
   font: 12px/1.5 var(--mono, ui-monospace, monospace);
   text-align: left;
   white-space: normal;
@@ -192,16 +192,16 @@
   word-break: normal;
 }
 .gate-line--bad {
-  color: var(--danger, #f08a8a);
+  color: var(--danger, #f28286);
 }
 .gate-line--ok {
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
 }
 .gate-tok {
   white-space: pre;
 }
 .gate-error--bad {
-  color: var(--danger, #f08a8a);
+  color: var(--danger, #f28286);
 }
 .gate-actions {
   display: flex;
@@ -215,12 +215,12 @@
   gap: 6px;
   height: 28px;
   padding: 0 18px;
-  background: var(--ink, #f3eff4);
-  color: var(--bg, #0b090d);
+  background: var(--ink, #f3f4f6);
+  color: var(--bg, #0d0e11);
   font-weight: 600;
 }
 .gate-primary:hover:not(:disabled) {
-  background: var(--body, #dcd6de);
+  background: var(--body, #d6d9e0);
 }
 .gate-primary:disabled {
   opacity: 0.7;
@@ -228,8 +228,8 @@
 .gate-quiet {
   height: 28px;
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--line-strong, #3d3640);
-  color: var(--body, #dcd6de);
+  box-shadow: inset 0 0 0 1px var(--line-strong, #3e424e);
+  color: var(--body, #d6d9e0);
 }
 .gate-quiet:hover:not(:disabled) {
   background: var(--hover, rgba(255, 255, 255, 0.03));
@@ -278,12 +278,12 @@
 }
 .gate-remote-at {
   font: 12px var(--mono, ui-monospace, monospace);
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
 }
 .gate-spin-lg {
   width: 14px;
   height: 14px;
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
 }
 /* the updater needs no bridge: its button sits under the gate's actions */
 .gate-upd {
@@ -334,15 +334,15 @@
   display: flex;
   gap: 12px;
   padding: 12px 0;
-  border-top: 1px solid var(--line, #29252c);
+  border-top: 1px solid var(--line, #292c34);
 }
 .gate-step:last-child {
-  border-bottom: 1px solid var(--line, #29252c);
+  border-bottom: 1px solid var(--line, #292c34);
 }
 .gate-step-n {
   flex: none;
   width: 16px;
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   font-variant-numeric: tabular-nums;
   line-height: 20px;
 }
@@ -354,20 +354,20 @@
   flex: 1;
 }
 .gate-step-title {
-  color: var(--ink, #f3eff4);
+  color: var(--ink, #f3f4f6);
   font-weight: 600;
   line-height: 20px;
 }
 .gate-step-text {
   margin: 0;
-  color: var(--body, #c9c2cc);
+  color: var(--body, #d6d9e0);
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .gate-step--next .gate-step-title,
 .gate-step--next .gate-step-text {
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   font-weight: 500;
 }
 .gate-step .gate-actions {
@@ -379,7 +379,7 @@
   height: 2px;
   overflow: hidden;
   border-radius: 1px;
-  background: var(--line, #29252c);
+  background: var(--line, #292c34);
 }
 .gate-progress::after {
   content: "";
@@ -387,7 +387,7 @@
   top: 0;
   bottom: 0;
   width: 30%;
-  background: var(--muted, #9a929d);
+  background: var(--muted, #9ca0ab);
   animation: gate-slide 1.6s ease-in-out infinite;
 }
 @keyframes gate-slide {
@@ -399,7 +399,7 @@
   }
 }
 .gate-latest {
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   font: 12px/18px var(--mono, ui-monospace, monospace);
   white-space: nowrap;
   overflow: hidden;
@@ -410,12 +410,12 @@
   border: 0;
   border-radius: var(--r-sm, 4px);
   background: transparent;
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   font: inherit;
   cursor: pointer;
 }
 .gate-link:hover {
-  color: var(--body, #dcd6de);
+  color: var(--body, #d6d9e0);
 }
 .gate-chev {
   display: inline-block;
@@ -433,7 +433,7 @@
 }
 .gate-details-text {
   margin: 0;
-  color: var(--muted, #9a929d);
+  color: var(--muted, #9ca0ab);
   font-size: 12px;
 }
 .gate-details-row {

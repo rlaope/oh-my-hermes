@@ -581,32 +581,36 @@ function Ended({ rec }: { rec: SessionRec }) {
   );
 }
 
-/** A session that was running when omher restarted and does not continue by itself: one line and Resume, which
- *  starts it again in the same folder (and account). */
+/** A session that was running when omher restarted and does not continue by itself: prominent centered resume card
+ *  (clicking anywhere on the paused terminal or pressing Enter also resumes immediately). */
 function Paused({ rec }: { rec: SessionRec }) {
   // why it did not come back by itself (an oh-my-hermes chat the bridge would not attach again), when known
   const why = rec.error ? rec.error.trim().split("\n").pop() : "";
   return (
-    <div className="ss-ended" role="status" data-testid="session-paused">
-      <span className="ss-ended-t" title={why || undefined}>
+    <div className="ss-paused-card" role="status" data-testid="session-paused">
+      <div className="ss-paused-title" title={why || undefined}>
         {t("resume.paused")}
-        {why ? ` · ${why}` : ""}
-      </span>
+      </div>
+      {why ? <div className="ss-paused-sub">{why}</div> : null}
       {/* a program in this Shell row asked to be started again (Program Resume): Resume runs it in its folder, once */}
       {rec.resumeProgram ? (
-        <span className="ss-ended-t" title={t("resume.programTip", { program: rec.resumeProgram })} data-testid="session-resume-program">
-          {` · ${t("resume.program", { program: rec.resumeProgram })}`}
+        <span className="ss-paused-prog" title={t("resume.programTip", { program: rec.resumeProgram })} data-testid="session-resume-program">
+          {`· ${t("resume.program", { program: rec.resumeProgram })}`}
         </span>
       ) : null}
       <button
         type="button"
-        className="ss-restart"
-        onClick={() => void getSessions().resume(rec.id)}
+        className="ss-resume-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          void getSessions().resume(rec.id);
+        }}
         title={againTip(rec)}
         data-testid="session-resume"
       >
         {t("resume.resume")}
       </button>
+      <div className="ss-paused-hint">{t("resume.clickAnywhere")}</div>
     </div>
   );
 }
@@ -631,12 +635,41 @@ function PausedHistory({ rec }: { rec: SessionRec }) {
   );
 }
 
-/** A restored terminal session that is not running: no terminal is started until the person asks (Resume, or
- *  Restart once it has ended). A paused one shows what it showed before the restart. */
+/** A restored terminal session that is not running: no terminal is started until the person asks (Resume, clicking
+ *  anywhere on the paused pane, pressing Enter, or Restart once it has ended). */
 function TerminalIdle({ rec }: { rec: SessionRec }) {
   const label = agentDef(rec.agent).label;
+  const downAt = useRef<{ x: number; y: number } | null>(null);
   return (
-    <div className="pane ss-chat ss-idle" data-testid="session-idle" data-session={rec.id}>
+    <div
+      className={`pane ss-chat ss-idle${rec.paused ? " is-paused" : ""}`}
+      data-testid="session-idle"
+      data-session={rec.id}
+      tabIndex={rec.paused ? 0 : undefined}
+      onPointerDown={(e) => {
+        if (!rec.paused || e.button !== 0) return;
+        downAt.current = { x: e.clientX, y: e.clientY };
+      }}
+      onClick={(e) => {
+        if (!rec.paused) return;
+        // Let buttons, links, inputs, and TermShare cards handle their own clicks
+        if ((e.target as Element | null)?.closest('button, a, input, textarea, [data-testid="term-share-card"]')) return;
+        // Don't resume if the person dragged to select scrollback text
+        const start = downAt.current;
+        downAt.current = null;
+        if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+        if (window.getSelection()?.toString()) return;
+        void getSessions().resume(rec.id);
+      }}
+      onKeyDown={(e) => {
+        if (!rec.paused) return;
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          void getSessions().resume(rec.id);
+        }
+      }}
+    >
       {rec.paused ? <PausedHistory rec={rec} /> : <div className="chat-empty">{tr("ss.agentEnded", { agent: label })}</div>}
       {rec.paused ? <Paused rec={rec} /> : <Ended rec={rec} />}
       {/* a bot's request waits here too: Deny, or Resume and send (termShare.ts) */}
@@ -987,9 +1020,9 @@ export function SessionView() {
   const closeTip = inSplit ? tr("split.closePane", { name }) : tr("ss.closeNamed", { name });
   return (
     <>
-      <header className={`head${drags ? " ss-head-drag" : ""}`} data-testid="header" data-drag={drags} onPointerDown={termHead ? grab : undefined}>
+      <header className={`head${termHead ? " ss-head-term" : ""}${drags ? " ss-head-drag" : ""}`} data-testid="header" data-drag={drags} onPointerDown={termHead ? grab : undefined}>
         <span className="ss-head-mark">
-          {mode === "terminal" ? <TermRowMark agent={termMarkAgent(rec)} size={18} /> : <AgentMark agent={rec.agent} size={18} />}
+          {mode === "terminal" ? <TermRowMark agent={termMarkAgent(rec)} size={termHead ? 16 : 18} /> : <AgentMark agent={rec.agent} size={18} />}
         </span>
         {/* two boxes that are not there on a wide header (display: contents): on a narrow one with background work
             they let the status, the label and its Stop go under the name (sessions.css) */}

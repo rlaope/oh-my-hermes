@@ -16,6 +16,7 @@ export function Popover({
   className,
   label,
   anchor,
+  maxHeight,
   id,
 }: {
   open: boolean;
@@ -29,6 +30,8 @@ export function Popover({
   label?: string;
   /** Opt-in portal placement for triggers inside scrolling / clipped content. */
   anchor?: RefObject<HTMLElement | null>;
+  /** Optional vertical cap (px) for portal-anchored popovers; defaults to 320. */
+  maxHeight?: number;
   id?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -43,7 +46,7 @@ export function Popover({
       const box = el.getBoundingClientRect();
       setPosition({
         position: "fixed", right: "auto", bottom: "auto",
-        ...popoverPosition(a, box.width, el.scrollHeight + 2, { width: window.innerWidth, height: window.innerHeight }, side),
+        ...popoverPosition(a, box.width, el.scrollHeight + 2, { width: window.innerWidth, height: window.innerHeight }, side, maxHeight),
       });
     };
     update();
@@ -57,7 +60,7 @@ export function Popover({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open, anchor, side]);
+  }, [open, anchor, side, maxHeight]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {

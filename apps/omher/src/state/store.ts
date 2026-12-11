@@ -681,6 +681,8 @@ export interface Look {
   text: TextSize;
   /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
   blobs: boolean;
+  /** Ambient snow/stardust aura around the composer when focused, typing, or running (chat/parts/ComposerAura.tsx). */
+  aura: boolean;
 }
 export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes", "amethyst"];
 export interface Ui {
@@ -925,7 +927,7 @@ const emptyChat = (): Chat => ({
   turnSeq: 0,
 });
 
-const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true };
+const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true, aura: true };
 
 /** The stored look; the colour set it names is in force from here on (a terminal's theme reads it). */
 function readLook(): Look {
@@ -940,9 +942,10 @@ function storedLook(): Look {
     const v = raw ? (JSON.parse(raw) as Partial<Look>) : {};
     return {
       palette: PALETTES.includes(v.palette as Palette) ? (v.palette as Palette) : DEFAULT_LOOK.palette,
-      bubbles: BUBBLE_STYLES.includes(v.bubbles as BubbleStyle) ? (v.bubbles as BubbleStyle) : "soft",
+      bubbles: BUBBLE_STYLES.includes(v.bubbles as BubbleStyle) ? (v.bubbles as BubbleStyle) : DEFAULT_LOOK.bubbles,
       text: v.text === "medium" || v.text === "large" ? v.text : "small",
       blobs: v.blobs !== false,
+      aura: v.aura !== false,
     };
   } catch {
     return { ...DEFAULT_LOOK };

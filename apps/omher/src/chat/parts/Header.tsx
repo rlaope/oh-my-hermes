@@ -29,11 +29,16 @@ export function Header({ bot, chat }: { bot: Bot; chat: Chat | undefined }) {
         title={t("head.details", { key: isMac() ? "⌘." : "Ctrl+." })}
         data-testid="who"
       >
-        <Avatar bot={bot.name} size={26} />
+        <Avatar bot={bot.name} size={20} />
         <span className="head-title">{bot.display_name}</span>
       </button>
       {bot.host && <SshMarker bot={bot} full testId="head-ssh" />}
-      {Places && <Places bot={bot} />}
+      {Places && (
+        <>
+          <span className="th-head-sep" aria-hidden="true">/</span>
+          <Places bot={bot} />
+        </>
+      )}
       <div className="head-right" data-testid="head-right">
         {Picker ? (
           <Picker bot={bot} chat={chat} />

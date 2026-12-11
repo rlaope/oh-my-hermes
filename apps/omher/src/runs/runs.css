@@ -12,35 +12,35 @@
   --panel-w: clamp(460px, calc(100vw - var(--side-w) - 480px), 560px);
 }
 .rn {
-  --rn-amber: #d39b2a;
-  --rn-green: 127, 214, 164;
-  --rn-red: 240, 138, 138;
-  --rn-pink: 240, 124, 196;
-  --rn-violet: 190, 150, 255;
+  --rn-amber: var(--needs-text);
+  --rn-green: 94, 212, 155;
+  --rn-red: 242, 130, 134;
+  --rn-pink: 235, 123, 196;
+  --rn-violet: 190, 121, 208;
   /* a line between two nodes; the same line stepped back while another node is under the pointer; and lit */
-  --rn-edge: #5d5663;
-  --rn-edge-back: #2b272f;
-  --rn-edge-lit: #b3abb7;
+  --rn-edge: #4d5970;
+  --rn-edge-back: #232a38;
+  --rn-edge-lit: #9aa7bc;
   /* under the pointer: a 1px highlight inside a node's top edge and a soft shadow */
-  --bx-hi: rgba(255, 255, 255, 0.07);
+  --bx-hi: rgba(226, 232, 240, 0.07);
   --bx-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-  --bx-ring: #6f6872;
-  /* what waits on the person: the sidebar's needs amber (sidebar.css .side) */
-  --ph-needs: #e9a23b;
+  --bx-ring: #64748b;
+  /* what waits on the person: the unified needs amber */
+  --ph-needs: var(--needs-text);
 }
 [data-theme="light"] .rn {
-  --rn-amber: #96640a;
-  --rn-green: 31, 138, 82;
-  --rn-red: 192, 57, 43;
-  --rn-pink: 196, 54, 127;
-  --rn-violet: 122, 62, 190;
-  --rn-edge: #aaa2af;
-  --rn-edge-back: #e4dfe7;
-  --rn-edge-lit: #5f5765;
+  --rn-amber: var(--needs-text);
+  --rn-green: 22, 124, 75;
+  --rn-red: 196, 52, 59;
+  --rn-pink: 184, 45, 118;
+  --rn-violet: 141, 54, 174;
+  --rn-edge: #9aa7bc;
+  --rn-edge-back: #dfe5ee;
+  --rn-edge-lit: #4e5b70;
   --bx-hi: rgba(255, 255, 255, 0.9);
-  --bx-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --bx-ring: #8e8694;
-  --ph-needs: #94570a; /* the sidebar's light waiting amber (sidebar.css --needs-text) */
+  --bx-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --bx-ring: #7c899e;
+  --ph-needs: var(--needs-text);
 }
 /* the surface a box stands on: its own background is this colour, so a line never shows through a dragged box */
 .rn {
@@ -1225,9 +1225,14 @@
   transition: opacity 1.6s ease;
 }
 .bl-aura i.warm {
-  background: radial-gradient(farthest-side at 50% 100%, rgba(190, 121, 208, 0.19), rgba(190, 121, 208, 0.095) 50%, rgba(190, 121, 208, 0) 100%);
+  background: radial-gradient(
+    farthest-side at 50% 100%,
+    color-mix(in srgb, var(--a2) 22%, transparent),
+    color-mix(in srgb, var(--a1) 11%, transparent) 50%,
+    transparent 100%
+  );
 }
-/* a plan that ended in a failure: the aura cools toward the periwinkle end of the palette, at a lower alpha; no red */
+/* a plan that ended in a failure: the aura cools toward periwinkle, at a lower alpha; no red */
 .bl-aura i.cool {
   opacity: 0;
   background: radial-gradient(farthest-side at 50% 100%, rgba(143, 127, 240, 0.15), rgba(110, 160, 232, 0.07) 50%, rgba(110, 160, 232, 0) 100%);
@@ -1286,10 +1291,24 @@
   will-change: opacity;
 }
 .bl-light.t0::before {
-  background: radial-gradient(circle closest-side, rgba(250, 236, 255, 0.95) 0 13%, rgba(214, 164, 232, 0.72) 22%, rgba(190, 121, 208, 0.3) 42%, rgba(190, 121, 208, 0.1) 68%, rgba(190, 121, 208, 0) 100%);
+  background: radial-gradient(
+    circle closest-side,
+    rgba(255, 245, 255, 0.96) 0 13%,
+    color-mix(in srgb, var(--a1) 74%, #fff) 22%,
+    color-mix(in srgb, var(--a1) 34%, transparent) 44%,
+    color-mix(in srgb, var(--a1) 12%, transparent) 68%,
+    transparent 100%
+  );
 }
 .bl-light.t1::before {
-  background: radial-gradient(circle closest-side, rgba(255, 238, 248, 0.95) 0 13%, rgba(246, 168, 216, 0.72) 22%, rgba(240, 124, 196, 0.3) 42%, rgba(240, 124, 196, 0.1) 68%, rgba(240, 124, 196, 0) 100%);
+  background: radial-gradient(
+    circle closest-side,
+    rgba(255, 245, 252, 0.96) 0 13%,
+    color-mix(in srgb, var(--a2) 74%, #fff) 22%,
+    color-mix(in srgb, var(--a2) 34%, transparent) 44%,
+    color-mix(in srgb, var(--a2) 12%, transparent) 68%,
+    transparent 100%
+  );
 }
 /* on the light panel a light still glows: a white core in a pale tinted halo with a deeper rim, and a faint coloured
    shadow under it, so it reads as a lit point on the pale page and not as an ink dot */

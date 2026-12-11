@@ -43,7 +43,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
     <>
       <header className="head th-head" data-testid="thread-header">
         <button type="button" className="who-btn" onClick={() => void s.openThread(bot.name, null)} title={bot.display_name} data-testid="thread-back">
-          <Avatar bot={bot.name} size={26} />
+          <Avatar bot={bot.name} size={20} />
           <span className="head-title th-head-bot">{bot.display_name}</span>
         </button>
         <span className="th-head-sep" aria-hidden="true">

@@ -164,8 +164,9 @@ export function Sidebar() {
     const cur = getLayoutSnapshot().config;
     void writeLayout({ ...cur, sidebar: { ...cur.sidebar, rail: !cur.sidebar.rail } });
   };
+  const [roomsCollapsed, setRoomsCollapsed] = useState(false);
   // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row
-  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length]);
+  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
 
   return (
     <aside
@@ -313,7 +314,7 @@ export function Sidebar() {
         </nav>
       </section>
       )}
-      {mode === "classic" && !focusTerminals && <RoomsSection needle={needle} />}
+      {mode === "classic" && !focusTerminals && <RoomsSection needle={needle} onCollapsedChange={setRoomsCollapsed} />}
       {mode === "classic" && SESSIONS_ENTRY && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
       {SESSIONS_ENTRY && (mode === "classic" || mode === "spaces") && (
       <section

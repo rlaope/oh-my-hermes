@@ -75,7 +75,7 @@ test("Import from… iTerm2: menu, profile in the preview, Use -> the open termi
   await open(page);
   await terminalClaude(page);
   const before = await termLook(page, ".term-host");
-  expect(before?.bg).toBe("#0b090d");
+  expect(before?.bg).toBe("#0d0e11");
   await settings(page);
   // nothing is read before the button is pressed
   expect(await importCalls(page)).toEqual([]);
@@ -129,7 +129,7 @@ test("a font that is not installed leaves the font as it is; Cancel puts the pre
   await expect(page.getByTestId("term-import-font")).toHaveText("NoSuchFontAnywhere-Regular is not on this computer: the font stays as it is.");
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#fbf8f0");
   await page.getByTestId("term-import-cancel").click();
-  await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#0b090d");
+  await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#0d0e11");
 
   await page.getByTestId("term-import").click();
   await page.getByTestId("term-import-iterm2").click();

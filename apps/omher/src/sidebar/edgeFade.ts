@@ -145,16 +145,24 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }):
         if (cutTop) el.dataset.cutTop = "";
         else delete el.dataset.cutTop;
       };
+      let raf = 0;
+      const schedule = () => {
+        if (!raf) raf = requestAnimationFrame(() => {
+          raf = 0;
+          read();
+        });
+      };
       read();
-      el.addEventListener("scroll", read, { passive: true });
-      const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+      el.addEventListener("scroll", schedule, { passive: true });
+      const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
       ro?.observe(el);
       // rows come and go (threads load, a terminal starts): the list's content changes size, not the list
-      const mo = typeof MutationObserver === "function" ? new MutationObserver(read) : null;
+      const mo = typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
       // and a split card's own height changes (its grip) without a row coming or going
       mo?.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-map-h"] });
       stop.current = () => {
-        el.removeEventListener("scroll", read);
+        if (raf) cancelAnimationFrame(raf);
+        el.removeEventListener("scroll", schedule);
         ro?.disconnect();
         mo?.disconnect();
       };

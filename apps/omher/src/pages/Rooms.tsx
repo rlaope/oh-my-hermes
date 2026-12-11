@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
 import { Markdown } from "../chat/parts/Markdown";
-import { resolveRoomBot } from "../sidebar/RoomsSection";
+import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomSettingsPopover } from "./RoomSettingsPopover";
@@ -147,6 +147,22 @@ export function RoomsPage() {
 
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const pendingSettingsRoomRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onOpenSettings = (e: Event) => {
+      const rid = (e as CustomEvent<string>).detail;
+      if (!rid) return;
+      if (rid === selectedId) {
+        takePendingRoomSettings(rid);
+        setSettingsOpen(true);
+      } else {
+        pendingSettingsRoomRef.current = rid;
+      }
+    };
+    window.addEventListener(OPEN_ROOM_SETTINGS_EVENT, onOpenSettings);
+    return () => window.removeEventListener(OPEN_ROOM_SETTINGS_EVENT, onOpenSettings);
+  }, [selectedId]);
   const [events, setEvents] = useState<RoomEvent[]>([]);
   const [driverStatus, setDriverStatus] = useState<string>("idle");
   const [memberActivity, setMemberActivity] = useState<MemberActivity[]>([]);
@@ -374,7 +390,12 @@ export function RoomsPage() {
     inFlightRef.current = false;
     initialScrolledRef.current = false;
     stickyBottomRef.current = true;
-    setSettingsOpen(false);
+    if ((pendingSettingsRoomRef.current && pendingSettingsRoomRef.current === selectedId) || takePendingRoomSettings(selectedId)) {
+      pendingSettingsRoomRef.current = null;
+      setSettingsOpen(true);
+    } else {
+      setSettingsOpen(false);
+    }
     setReplyTarget(null);
     setStagedAtts([]);
     setMentionAnchor(null);

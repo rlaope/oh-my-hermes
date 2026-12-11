@@ -179,8 +179,21 @@ export function useAutoSplit(bots: RefObject<HTMLElement | null>, terms: RefObje
       apply();
     };
     const mo = new MutationObserver((recs) => {
-      for (const r of recs) if (r.target === side) for (const n of r.addedNodes) if (n instanceof Element) ro.observe(n);
-      now();
+      let sideChanged = false;
+      let subChanged = false;
+      for (const r of recs) {
+        if (r.target === side) {
+          sideChanged = true;
+          for (const n of r.addedNodes) if (n instanceof Element) ro.observe(n);
+        } else if (r.type === "attributes" && r.attributeName === "class") {
+          // Only folder fold (.tg.shut) changes vertical row height; hover/active/working class toggles do not.
+          if (r.target instanceof Element && r.target.classList.contains("tg")) subChanged = true;
+        } else {
+          subChanged = true;
+        }
+      }
+      if (sideChanged) now();
+      else if (subChanged) soon();
     });
     mo.observe(side, { childList: true });
     for (const sec of [b, t]) mo.observe(sec, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-collapsed", "data-map-h"] });

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
-import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
+import { ArrowUp, ChevronDown, CloseIcon, ModelIcon, SourceIcon, StopIcon } from "../../ui";
+import { openModelPicker } from "../../lib/modelPickerEvent";
+import { ComposerAura } from "./ComposerAura";
+import { modelName } from "../../runs/format";
+import { reasoningLabel, sentLevel } from "../model/levels";
 import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone, type Chip } from "./Attach";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
@@ -161,6 +165,8 @@ export function Composer({
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
+  const [typePulse, setTypePulse] = useState(0);
+  const modelBtnRef = useRef<HTMLButtonElement>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(null);
@@ -392,9 +398,36 @@ export function Composer({
     edit(put.text);
   };
   const mic = useVoiceMic({ bot: voice, offline, insert: insertWords, focusBox: () => ref.current?.focus() });
+  const [spark, setSpark] = useState(false);
+  const sparkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const triggerSpark = useCallback(() => {
+    setSpark(false);
+    if (sparkTimer.current) clearTimeout(sparkTimer.current);
+    requestAnimationFrame(() => {
+      setSpark(true);
+      sparkTimer.current = setTimeout(() => setSpark(false), 520);
+    });
+  }, []);
+  useEffect(() => () => { if (sparkTimer.current) clearTimeout(sparkTimer.current); }, []);
+
+  // Quick model pill in the composer's bottom bar (bot chats & threads): opens the model picker directly.
+  const modelBotName = skillsOf ?? bot.name;
+  const chatRec = store.chats[bot.name];
+  const modelOpts = store.models[modelBotName];
+  const isThread = !!skillsOf;
+  const mainModel = isThread ? undefined : modelOpts?.current;
+  const activeModel = isThread ? chatRec?.model || "" : chatRec?.model || mainModel?.model || bot.model;
+  const activeProvider = isThread ? chatRec?.provider || "" : chatRec?.provider || mainModel?.provider || bot.provider;
+  const activeReasoning = chatRec?.reasoning || mainModel?.reasoning || "";
+  const activeWire = chatRec?.reasoning ? chatRec.reasoningWire : mainModel?.reasoning_wire;
+  const sameRoute = !!modelOpts && modelOpts.current.model === activeModel && modelOpts.current.provider === activeProvider;
+  const activeLevels = isThread ? (chatRec?.reasoningLevels ?? (sameRoute ? modelOpts?.reasoning_levels : undefined)) : modelOpts?.reasoning_levels;
+  const activeSent = sentLevel(activeReasoning, activeWire, activeLevels);
+  const showModelChip = skillsOn && !action && !!activeModel;
 
   const send = async () => {
     if (!has || offline || sending) return;
+    triggerSpark();
     const sentDesign = designElements;
     if (threadCmd && onNewThread) {
       if (good.length) return setErr(t("thread.cmdFiles"));
@@ -482,7 +515,11 @@ export function Composer({
             : tx("cmp.skillHint", { example: <code>/plan</code>, bot: bot.display_name })}
         </div>
       )}
-      <div className={`composer${has ? " has" : ""}`} data-testid="composer-box">
+      <div className="composer-stage">
+        {store.ui.look.aura && (
+          <ComposerAura active={focused || has} typing={focused && has} running={running} spark={spark} pulse={typePulse} />
+        )}
+        <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
         {mic.line}
         <Chips chips={chips} onRemove={remove} />
         {err && (
@@ -544,16 +581,7 @@ export function Composer({
             })}
           </div>
         )}
-        <div className="composer-row">
-          {onSendFiles && (
-            <AttachButton
-              disabled={offline || sending}
-              onFiles={add}
-              plugins={pluginsOn ? readPlugins : undefined}
-              onPlugin={addPlugin}
-              onManage={() => store.openPlugins(bot.name)}
-            />
-          )}
+        <div className="composer-input">
           <div className="cm-field">
             <div className="cm-mirror" ref={mirror} aria-hidden="true" data-testid="composer-mirror">
               {tokens.length || picking ? mirrorText(text, tokens, picking && frag ? frag.start : null, anchor) : null}
@@ -579,6 +607,7 @@ export function Composer({
               onChange={(e) => {
                 edit(e.target.value);
                 trackCaret(e.target);
+                setTypePulse((n) => n + 1);
               }}
               onSelect={(e) => trackCaret(e.currentTarget)}
               onScroll={syncMirror}
@@ -686,28 +715,73 @@ export function Composer({
               }}
             />
           </div>
-          {mic.button}
-          {tools}
-          {action ? (
-            action
-          ) : showStop ? (
-            <button type="button" className="send stop" aria-label={t("cmp.stop")} title={t("cmp.stop")} onClick={onStop} data-testid="stop">
-              <StopIcon />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="send"
-              aria-label={t("cmp.send")}
-              title={t("cmp.send")}
-              disabled={!has || offline || sending}
-              onClick={() => void send()}
-              data-testid="send"
-            >
-              <ArrowUp />
-            </button>
-          )}
         </div>
+        <div className="composer-bar">
+          <div className="composer-left">
+            {onSendFiles && (
+              <AttachButton
+                disabled={offline || sending}
+                onFiles={add}
+                plugins={pluginsOn ? readPlugins : undefined}
+                onPlugin={addPlugin}
+                onManage={() => store.openPlugins(bot.name)}
+              />
+            )}
+            {showModelChip && (
+              <button
+                ref={modelBtnRef}
+                type="button"
+                className="composer-model"
+                onClick={() => openModelPicker(bot.name, { anchor: modelBtnRef.current, side: "top", toggle: true })}
+                title={t("mp.title")}
+                data-testid="composer-model"
+              >
+                <ModelIcon model={activeModel} provider={activeProvider} size={13} />
+                <span className="cm-mname">{modelName(activeModel)}</span>
+                {activeSent && <span className="cm-meff">{reasoningLabel(activeSent)}</span>}
+                <ChevronDown />
+              </button>
+            )}
+          </div>
+          <div className="composer-right">
+            {mic.button}
+            {tools}
+            {action ? (
+              action
+            ) : showStop ? (
+              <button type="button" className="send stop" aria-label={t("cmp.stop")} title={t("cmp.stop")} onClick={onStop} data-testid="stop">
+                <StopIcon />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="send"
+                aria-label={t("cmp.send")}
+                title={t("cmp.send")}
+                disabled={!has || offline || sending}
+                onClick={() => void send()}
+                data-testid="send"
+              >
+                <ArrowUp />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {store.ui.look.aura && store.ui.look.palette !== "hermes" && (
+        <button
+          type="button"
+          className="composer-aura-hide"
+          tabIndex={-1}
+          onClick={() => store.setLook({ aura: false })}
+          aria-label={t("look.hideSnowTip")}
+          title={t("look.hideSnowTip")}
+          data-testid="composer-aura-hide"
+        >
+          <span>{t("look.hideSnow")}</span>
+          <CloseIcon />
+        </button>
+      )}
       </div>
       {heldNote && has && (
         <div className="cmp-held" role="note" data-testid="composer-held">

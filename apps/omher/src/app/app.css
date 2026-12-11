@@ -211,7 +211,7 @@
   height: 24px;
   padding: 0 9px;
   border-radius: var(--r-sm);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
   background: var(--raise);
   white-space: nowrap;
@@ -222,7 +222,7 @@
 }
 .details-id span {
   display: block;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--quiet);
   white-space: nowrap;
   overflow: hidden;
@@ -230,24 +230,24 @@
 }
 .details-id span.mono {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* header (shared by chat and settings) */
 .head {
-  height: 52px;
+  height: 44px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 18px 0 16px;
+  gap: 8px;
+  padding: 0 14px;
   flex: none;
   border-bottom: 1px solid var(--line-soft);
 }
 .head-title {
-  font-weight: 600;
+  font-weight: 560;
   color: var(--ink);
-  font-size: 13.5px;
-  letter-spacing: -0.005em;
+  font-size: 13px;
+  letter-spacing: -0.01em;
 }
 /* a page's back arrow sits on the header's left padding, so the title keeps its place beside it */
 .head > .head-back {
