@@ -1014,6 +1014,12 @@ RULES = (
     " keeps its entry.",
     "The bridge never writes a file its reader refuses: when even the kept entries do not fit, the file stays as it was"
     " and that write fails the same way.",
+    # a thread is omher's own record, never its title; older threads taken in once, folder-chat-shaped ones never
+    "A thread the person made with `thread.create` gets an entry in the same file too",
+    "take as a thread only a session that file holds (or one made in this run), never one only its `omher · ` title"
+    " names, so a folder chat, the main chat or a session renamed to that prefix is never a thread.",
+    "except the main chat, a folder chat `folder-chats.json` holds and one titled as `folder.open` titles a folder chat"
+    " (the prefix and its folder's name), and marks the bot done there, so it never runs again.",
     "`folder.open` and `folder.resume` are admitted one at a time per bot, so the cap of open folder chats holds for"
     " requests that overlap, and a `folder.resume` of a stored id already on its way gets that request's answer instead"
     " of a second `session.resume`: nothing is attached twice.",
