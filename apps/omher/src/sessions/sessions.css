@@ -1205,7 +1205,7 @@ body.split-dragging .xterm {
 .ss-paused-card {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: 66%;
   transform: translate(-50%, -50%);
   z-index: 4;
   width: min(360px, calc(100% - 32px));

@@ -171,6 +171,7 @@
 }
 .side-sh {
   font-size: 11px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.05em;
@@ -1927,16 +1928,16 @@ body.row-dragging .bot-w .bot-new {
 
 /* ---- Sidebar Mode Switcher (All | Spaces | Agents) & Space Rail toggle --------------------------------------- */
 .search:has(+ .side-mode) {
-  height: 28px;
-  margin-bottom: 6px;
+  height: 26px;
+  margin-bottom: 4px;
 }
 .side-mode {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 26px;
-  padding: 2px;
-  margin: 0 0 8px;
+  height: 22px;
+  padding: 1px;
+  margin: 0 0 5px;
   border: 0;
   border-radius: var(--r);
   background: var(--raise);
@@ -1946,8 +1947,8 @@ body.row-dragging .bot-w .bot-new {
 .side-mode-btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 22px;
-  line-height: 22px;
+  height: 20px;
+  line-height: 20px;
   padding: 0 6px;
   border: 0;
   border-radius: var(--r-sm);
@@ -1988,8 +1989,8 @@ body.row-dragging .bot-w .bot-new {
 }
 .side-rail-btn {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   margin-left: 2px;
   display: grid;
   place-items: center;

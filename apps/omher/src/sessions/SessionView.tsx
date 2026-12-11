@@ -652,8 +652,9 @@ function TerminalIdle({ rec }: { rec: SessionRec }) {
       }}
       onClick={(e) => {
         if (!rec.paused) return;
-        // Let buttons, links, inputs, and TermShare cards handle their own clicks
-        if ((e.target as Element | null)?.closest('button, a, input, textarea, [data-testid="term-share-card"]')) return;
+        // Keep the dimmed scrollback history read-only (clicking/selecting inside it must not silently resume);
+        // clicking anywhere on the centered Resume card or outside the history resumes immediately.
+        if ((e.target as Element | null)?.closest('button, a, input, textarea, [data-testid="term-share-card"], [data-testid="session-paused-history"]')) return;
         // Don't resume if the person dragged to select scrollback text
         const start = downAt.current;
         downAt.current = null;

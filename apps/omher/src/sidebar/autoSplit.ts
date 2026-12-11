@@ -93,6 +93,26 @@ export function listStops(list: HTMLElement): number[] {
   return stops;
 }
 
+/** True content height of a scrollable sidebar list, independent of its current clientHeight (so setting the parent
+ *  section's height never feeds back into `scrollHeight` when header/chrome has a fractional pixel height). */
+function listContentHeight(el: HTMLElement): number {
+  let give = 0;
+  for (const c of el.querySelectorAll(".split-card")) give += cardGive(c);
+  if (el.scrollHeight > el.clientHeight + 1) return el.scrollHeight + give;
+  const kids = el.children;
+  if (kids.length === 0) return 0;
+  const cs = getComputedStyle(el);
+  const top = el.getBoundingClientRect().top - el.scrollTop;
+  let bottom = top + parseFloat(cs.paddingTop);
+  for (const k of kids) {
+    const kcs = getComputedStyle(k as HTMLElement);
+    if (kcs.position === "absolute" || kcs.position === "fixed" || kcs.display === "none") continue;
+    const b = (k as HTMLElement).getBoundingClientRect().bottom + parseFloat(kcs.marginBottom);
+    if (b > bottom) bottom = b;
+  }
+  return Math.ceil(Math.max(0, bottom - top + parseFloat(cs.paddingBottom))) + give;
+}
+
 /** A section's height with all of it shown, and its list (the part that scrolls). */
 function measure(sec: HTMLElement): { need: number; chrome: number; list: HTMLElement | null } {
   const cs = getComputedStyle(sec);
@@ -106,9 +126,7 @@ function measure(sec: HTMLElement): { need: number; chrome: number; list: HTMLEl
     const m = parseFloat(ccs.marginTop) + parseFloat(ccs.marginBottom);
     if (el.matches(".bot-list, .ss-list")) {
       list = el;
-      let give = 0;
-      for (const c of el.querySelectorAll(".split-card")) give += cardGive(c);
-      listH = el.scrollHeight + give;
+      listH = listContentHeight(el);
       need += listH + m;
     } else need += el.getBoundingClientRect().height + m;
   }
@@ -192,8 +210,7 @@ export function useAutoSplit(bots: RefObject<HTMLElement | null>, terms: RefObje
           subChanged = true;
         }
       }
-      if (sideChanged) now();
-      else if (subChanged) soon();
+      if (sideChanged || subChanged) now();
     });
     mo.observe(side, { childList: true });
     for (const sec of [b, t]) mo.observe(sec, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-collapsed", "data-map-h"] });

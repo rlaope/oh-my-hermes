@@ -358,8 +358,8 @@
      narrow column (the side panel open) it may take the whole column, up to 560px, rather than cut its goals */
   max-width: max(76%, min(100%, 560px));
   border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--raise);
+  border-radius: 8px;
+  background: transparent;
   padding: 8px 10px;
   font-size: 12px;
   transition: border-color var(--dur-focus) var(--ease-out-quint);

@@ -735,7 +735,7 @@
 .msg.a.typing .b {
   display: flex;
   align-items: center;
-  height: calc(var(--fs-msg) * var(--lh-msg) + 18px);
+  height: calc(var(--fs-msg) * var(--lh-msg) + 20px);
   padding: 0 14px;
 }
 /* the live activity line right under the dots: a small gap, so the two read as one live block */
@@ -1013,21 +1013,19 @@
 }
 .composer-aura {
   position: absolute;
-  left: -12px;
-  right: -12px;
-  top: -38px;
-  bottom: -4px;
-  width: calc(100% + 24px);
-  height: calc(100% + 42px);
+  left: -14px;
+  right: -14px;
+  top: -66px;
+  bottom: -6px;
+  width: calc(100% + 28px);
+  height: calc(100% + 72px);
   pointer-events: none;
   z-index: 2;
-  will-change: transform;
-  contain: strict;
 }
 .composer-aura-hide {
   position: absolute;
-  top: -28px;
-  right: 8px;
+  top: -48px;
+  right: 12px;
   z-index: 3;
   height: 24px;
   padding: 0 10px;
@@ -1052,7 +1050,7 @@
 .composer-aura-hide::after {
   content: "";
   position: absolute;
-  inset: -6px -6px -10px;
+  inset: -8px -8px -32px;
 }
 .composer-stage:hover .composer-aura-hide,
 .composer-aura-hide:focus-visible {

@@ -29,7 +29,7 @@ export function Header({ bot, chat }: { bot: Bot; chat: Chat | undefined }) {
         title={t("head.details", { key: isMac() ? "⌘." : "Ctrl+." })}
         data-testid="who"
       >
-        <Avatar bot={bot.name} size={20} />
+        <Avatar bot={bot.name} size={26} />
         <span className="head-title">{bot.display_name}</span>
       </button>
       {bot.host && <SshMarker bot={bot} full testId="head-ssh" />}

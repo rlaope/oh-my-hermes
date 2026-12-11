@@ -517,7 +517,14 @@ export function Composer({
       )}
       <div className="composer-stage">
         {store.ui.look.aura && (
-          <ComposerAura active={focused || has} typing={focused && has} running={running} spark={spark} pulse={typePulse} />
+          <ComposerAura
+            active={focused || has}
+            typing={focused && has}
+            running={running}
+            spark={spark}
+            pulse={typePulse}
+            caretFrac={Math.min(0.92, 0.06 + ((caret ?? text.length) % 72) / 76)}
+          />
         )}
         <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
         {mic.line}

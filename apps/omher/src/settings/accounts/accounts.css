@@ -422,9 +422,11 @@
 }
 .acc-pool-st.exhausted {
   color: var(--usage-amber);
+  white-space: nowrap;
 }
 .acc-pool-st.dead {
   color: var(--usage-red);
+  white-space: nowrap;
 }
 .acc-pool-kind {
   margin-left: auto;
