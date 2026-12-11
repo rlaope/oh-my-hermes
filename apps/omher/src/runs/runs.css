@@ -18,13 +18,13 @@
   --rn-pink: 235, 123, 196;
   --rn-violet: 190, 121, 208;
   /* a line between two nodes; the same line stepped back while another node is under the pointer; and lit */
-  --rn-edge: #4d5970;
-  --rn-edge-back: #232a38;
-  --rn-edge-lit: #9aa7bc;
+  --rn-edge: #535964;
+  --rn-edge-back: #262930;
+  --rn-edge-lit: #9da4b0;
   /* under the pointer: a 1px highlight inside a node's top edge and a soft shadow */
   --bx-hi: rgba(226, 232, 240, 0.07);
   --bx-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-  --bx-ring: #64748b;
+  --bx-ring: #6a707c;
   /* what waits on the person: the unified needs amber */
   --ph-needs: var(--needs-text);
 }
@@ -34,12 +34,12 @@
   --rn-red: 196, 52, 59;
   --rn-pink: 184, 45, 118;
   --rn-violet: 141, 54, 174;
-  --rn-edge: #9aa7bc;
-  --rn-edge-back: #dfe5ee;
-  --rn-edge-lit: #4e5b70;
+  --rn-edge: #a0a6b0;
+  --rn-edge-back: #e2e5ea;
+  --rn-edge-lit: #525864;
   --bx-hi: rgba(255, 255, 255, 0.9);
-  --bx-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
-  --bx-ring: #7c899e;
+  --bx-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --bx-ring: #808692;
   --ph-needs: var(--needs-text);
 }
 /* the surface a box stands on: its own background is this colour, so a line never shows through a dragged box */

@@ -270,12 +270,12 @@
    takes the dots' place and nothing moves; until the answer starts it carries the ringed face in that column */
 .thread > .row-activity.live-line {
   position: relative;
-  padding-block: calc((var(--fs-msg) * var(--lh-msg) + 18px - 30px) / 2);
+  padding-block: calc((var(--fs-msg) * var(--lh-msg) + 20px - 30px) / 2);
 }
 .thread > .row-activity.live-line > .ui-ring-w {
   position: absolute;
   left: 0;
-  top: calc((var(--fs-msg) * var(--lh-msg) + 18px - 28px) / 2);
+  top: calc((var(--fs-msg) * var(--lh-msg) + 20px - 28px) / 2);
 }
 
 /* bubbles: filled both sides, no border, 10px radius */

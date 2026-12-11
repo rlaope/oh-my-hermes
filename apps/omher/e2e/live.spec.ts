@@ -474,7 +474,8 @@ test("chat: a message sent while the answer is written joins that turn: it stays
   // steered into the running turn (messenger style): the bot's live answer now reads under it
   const kinds = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-2).map((r) => r.getAttribute("data-kind")));
   await expect.poll(kinds).toEqual(["user", "streaming"]);
-  expect((await sent.boundingBox())!.y).toBeLessThan((await writing.boundingBox())!.y);
+  const [sb, wb] = await Promise.all([sent.boundingBox(), writing.boundingBox()]);
+  expect(sb!.y).toBeLessThan(wb!.y);
   await emit(ev("kami", "message", { id: "mid-a1", text: "Line one.\nline two." }), ev("kami", "turn.end", { outcome: "done" }));
   await expect(tl.getByTestId("bubble-streaming")).toHaveCount(0);
   // both messages, then the answer: the turn ran no tool, so it leaves no work line between them
