@@ -113,8 +113,10 @@ class ThreadClient(FakeClient):
             self.calls.append((method, params))
             sid = params["session_id"]
             return {"session_id": f"rt-{sid}", "stored_session_id": sid, "running": f"rt-{sid}" in self.running,
-                    "messages": [{"role": "user", "text": "first", "timestamp": 1.0, "row_id": 1},
-                                 {"role": "assistant", "text": "answer", "timestamp": 2.0, "row_id": 2}],
+                    "messages": st.rows.get(sid, {}).get("messages", [
+                        {"role": "user", "text": "first", "timestamp": 1.0, "row_id": 1},
+                        {"role": "assistant", "text": "answer", "timestamp": 2.0, "row_id": 2},
+                    ]),
                     "info": dict(self.thread_info.get(sid, self.model_info)), "execution_generation": 5,
                     "prompts": self.pending_prompts.get(sid, [])}
         if method == "session.resume" and str(params.get("session_id", "")).startswith("rt-stored-th-"):

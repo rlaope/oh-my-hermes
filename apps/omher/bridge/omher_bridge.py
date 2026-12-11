@@ -12654,8 +12654,8 @@ class PeerLink:
         self.hello: dict = {}
         self.rows: list[dict] = []      # the peer's bots.list rows, bare names
         self.running: set[str] = set()  # bare names whose main-chat turn runs now
-        # bare name -> the thread ids the peer's bridge answered for it (thread.create / thread.list / thread.added),
-        # the only `session` values forwarded for that bot; and the (name, thread) pairs whose turn runs now
+        # bare name -> the thread ids the peer's bridge confirmed by reply (thread.create / thread.list)
+        # or announcement (thread.added / thread.split): the only thread `session` values forwarded for that bot.
         self.threads: dict[str, set[str]] = {}
         self.her: dict[str, str] = {}
         self.thread_running: set[tuple[str, str]] = set()
@@ -19561,12 +19561,14 @@ class Bridge:
         accounts) are dropped, and so are events of a session that is not one of that bot's threads (a folder chat
         there: omher opens none)."""
         bot, event = f.get("bot"), f.get("event")
-        if not isinstance(bot, str) or not PEER_BOT.fullmatch(bot):
+        if not isinstance(event, str) or not isinstance(bot, str) or not PEER_BOT.fullmatch(bot):
             return
         if event == "platforms.update":  # this computer says it itself when its own ask lands (rule 45)
             return
         known = link.threads.setdefault(bot, set())
-        if event == "thread.added" and isinstance(f.get("thread"), str):
+        # Bot-created threads announce themselves with thread.split instead of thread.added. Learn the id before
+        # forwarding the event: the desktop shows a clickable row from that event without another thread.list.
+        if event in ("thread.added", "thread.split") and isinstance(f.get("thread"), str):
             known.add(f["thread"])
         elif event == "thread.removed" and isinstance(f.get("thread"), str):
             known.discard(f["thread"])

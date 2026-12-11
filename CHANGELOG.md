@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a work thread a bot on another computer splits off opens when you click it (#3528 by @davidrobertson).**
+  The sidebar row came from the peer's `thread.split` announcement, but the local bridge learned an SSH bot's thread
+  ids only from `thread.added` and RPC replies, so selecting the new row answered `not_found` until another
+  `thread.list`. The local bridge now records the id from `thread.split` for that peer and that bot before passing
+  the event on. Local threads are unchanged and an id the peer never announced is still refused.
 - **Watches: pause, resume, cancel a live run, acknowledge an incident and check health from `omh watches` and the
   TUI (#3531 by @DanRioDev).** `omh watches pause|resume|cancel|ack-incident|doctor [PROFILE:]ID` runs Hermes' own
   `hermes -p <profile> cron ...` with no shell and a 30 s limit; `omh watches run` needs `--foreground`. In Watch
