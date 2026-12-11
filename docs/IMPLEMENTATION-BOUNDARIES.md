@@ -68,9 +68,11 @@ check-then-use window remains under the per-user temp root.
   until omher reads the contract (phase 2). It rides the turn Hermes
   already makes: OMH makes no model call, and a local-only setup gets no
   instruction (`state` only).
-  `transform_llm_output` strips every such block before Hermes persists the
-  reply, so transcripts, exports, memory and summaries never hold it. Only the
-  block that ends a reply goes; an example block earlier in a reply stays. On a
+  `transform_llm_output` strips the block when it ends the reply, as the
+  contract asks, before Hermes persists the reply, so the transcript, exports,
+  memory and summaries read the reply without it. A block that does not end the
+  reply (prose after it, or an earlier one of two) is reply text and stays, as
+  does an example block in a reply that explains the contract. On a
   turn whose reply ends in a block, OMH's `transform_llm_output` returns a
   string, so it wins over any other plugin's `transform_llm_output` there
   (Hermes takes the first non-empty answer). `state`

@@ -255,9 +255,9 @@ def _judged_room_key(kwargs: dict[str, Any]) -> str:
 def transform_llm_output(**kwargs: Any) -> str | None:
     """The reply without its `omh-next` blocks (`next_prompt`), then every other end-of-turn pass over that reply.
 
-    The next-prompt block is never prose: it goes first, whatever the next-prompt setting, so the persisted row,
-    every export, memory and summary read the reply without it, and the passes below see the reply the person
-    reads. When none of them changes it, the stripped reply is this hook's answer. A reply that was nothing but a
+    The next-prompt block that ends a reply is not prose: it goes first, whatever the next-prompt setting, so the
+    persisted row, every export, memory and summary read the reply without it, and the passes below see the reply
+    the person reads. A block that does not end the reply is reply text and stays. When none of them changes it, the stripped reply is this hook's answer. A reply that was nothing but a
     block becomes `BLOCK_ONLY_REPLY`: Hermes reads an empty answer from this hook as "unchanged" and would keep the
     block (`agent/turn_finalizer.py`).
     """
@@ -310,6 +310,12 @@ def _transform_reply(**kwargs: Any) -> str | None:
     answer passes unchanged.
     """
     restored = restore_round_end_answer(session_id=kwargs.get("session_id"), response_text=kwargs.get("response_text"))
+    if restored is not None:
+        # The stashed answer is the model's reply before the round-end check, block and all: it loses its block here,
+        # before any pass below appends to it and the block stops being the reply's end.
+        without = without_next_prompt(restored)
+        if without is not None:
+            restored = without if without.strip() else BLOCK_ONLY_REPLY
     handled, replacement = judged_reply(
         kwargs.get("turn_id"), restored if restored is not None else kwargs.get("response_text"),
         room_key=_judged_room_key(kwargs),

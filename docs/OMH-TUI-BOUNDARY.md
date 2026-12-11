@@ -116,7 +116,8 @@ omher reads the contract itself (phase 2). After a turn ends complete, the
 TUI shows one suggested next prompt as ghost text in the empty main composer,
 in the placeholder's place. In `hermes` mode it is the reply's own fenced
 `omh-next` block, which the OMH plugin asked for in the same turn and which the
-TUI never draws as reply text (`plugin_bundle/omh/next_prompt.py`); without a
+TUI hides while it streams and does not draw once it ends the reply
+(`plugin_bundle/omh/next_prompt.py`); without a
 block, and always in `state` mode, it is built from OMH's state (the session's
 DAG run, then its plan's next item) with no model call. The TUI makes no call
 for it either way.

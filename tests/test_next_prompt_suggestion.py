@@ -143,6 +143,19 @@ class PluginHookTests(unittest.TestCase):
         )
         self.assertEqual(kept, REPLY)
 
+    def test_the_restored_answer_loses_its_block_before_anything_is_appended(self) -> None:
+        # The honest stop appends to the restored answer; were the block still there, it would no longer end the reply
+        # and would be stored.
+        verify_hooks._stash_answer("sess-next-honest", "Answer.\n\n```omh-next\nRun tests\n```\n")
+        stop = "\n\nThe wait failed; I stopped."
+        with patch.object(result_transforms, "honest_stop_output",
+                          side_effect=lambda **kwargs: kwargs["response_text"] + stop):
+            kept = result_transforms.transform_llm_output(
+                session_id="sess-next-honest", response_text=verify_hooks.ROUND_END_SENTINEL, platform="tui",
+                turn_id="t1",
+            )
+        self.assertEqual(kept, "Answer." + stop)
+
     def test_transform_leaves_a_reply_without_a_block_alone(self) -> None:
         self.assertIsNone(result_transforms.transform_llm_output(response_text=REPLY, turn_id="t1", session_id="s1"))
 

@@ -10,9 +10,10 @@ next step:
     Run the tests again
     ```
 
-`transform_llm_output` strips every such block before Hermes persists the
-reply, so it never reaches the stored transcript, an export, memory or a
-summary, and a surface that renders the suggestion reads it from the reply it
+`transform_llm_output` strips the block that ends a reply, as the contract asks,
+before Hermes persists the reply, so the stored transcript, an export, memory
+and a summary read the reply without it (a block with text after it is reply
+text and stays), and a surface that renders the suggestion reads it from the reply it
 streamed (`visible_reply` hides it while it streams). In `state` mode no
 instruction is sent and no token is spent: a surface builds the suggestion
 from OMH's own state (`state_suggestion`).

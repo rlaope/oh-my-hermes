@@ -4245,9 +4245,10 @@ Rules worth knowing:
 - **The next-prompt suggestion is opt-in and off by default.** `omh theme
   suggest on` (the same as `hermes`) asks Hermes, in one instruction on each
   OMH TUI turn, to end its reply with a fenced `omh-next` block holding one
-  next prompt in your language; OMH strips the block before the reply is kept
-  or shown, so it never reaches the transcript, an export, memory or a summary,
-  and costs a few output tokens per turn. Without a block, the suggestion comes
+  next prompt in your language; when the block ends the reply, as asked, OMH
+  strips it before the reply is kept or shown, so the transcript, an export,
+  memory and summaries read the reply without it. A block followed by more
+  text is left as reply text. It costs a few output tokens per turn. Without a block, the suggestion comes
   from OMH's own state (the session's DAG run, then its plan's next item).
   `omh theme suggest state` uses OMH's state only, with no instruction and no
   token: use it on a sensitive or local-only setup. After a reply the empty
