@@ -649,10 +649,15 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # automation-blueprint moves. This branch's pin was
         # cce44c59df59431addb3e36d2b291b25f449b30506b586fabf341494586c08ac, and the base branch's was
         # 2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef. Re-derived from the producer.
+        # The worktree-remediation guidance changes only the automation-blueprint body.
+        # Restoring that body reproduces f164679c...9598; repeated bytes are unchanged.
         # Re-derived for heretic: its body joins the legacy set, and inference-serving, model-compression,
         # model-finetuning and model-optimization each gain one line naming it; the pin before it was
         # f164679c...e9598. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), 'f7d1bf6c397b22b7d297049cef0fe0588cbf960f1a7c448001f8345ac9e792ae')
+        # Merged the watch-controls carry (#3531) into the watch-remediation carry (#3534): both moves
+        # together. This branch's pin was dd081478...4ced, and #3531's was f7d1bf6c...92ae. Re-derived
+        # from the producer.
+        self.assertEqual(_digest(legacy_hashes), 'de2c456c5c84f7bcb1d4d69b3ff8ce5427e490b3bbaaa2efd07006980a2111cd')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

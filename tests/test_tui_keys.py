@@ -86,6 +86,12 @@ class Utf8Tests(unittest.TestCase):
         self.assertEqual(decoder.feed(data[1:2]), [])
         self.assertEqual(decoder.feed(data[2:]), [char("한")])
 
+    def test_an_ime_syllable_committed_with_tab_decodes_before_it(self) -> None:
+        # The next-prompt suggestion's IME rule rests on this order: the syllable reaches the composer first, so
+        # the Tab after it finds a composer that is no longer empty and never fills the suggestion over it.
+        self.assertEqual(decode("한\t".encode()), [char("한"), Key("tab")])
+        self.assertEqual(decode("한\x1b[C".encode()), [char("한"), Key("right")])
+
     def test_every_split_of_mixed_text_agrees(self) -> None:
         events = decode_split_everywhere(self, "a한😀b".encode())
         self.assertEqual(events, [char("a"), char("한"), char("😀"), char("b")])

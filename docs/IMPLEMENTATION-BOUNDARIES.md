@@ -55,6 +55,35 @@ check-then-use window remains under the per-user temp root.
   may import the client, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner` in
   `tests/test_handoff_safety_contract_enforcement.py`.
+- **Next-prompt suggestion** (scoped exception, owner-approved 2026-12-11 as
+  opt-in, off by default): with `omh theme suggest on` saved (`hermes` mode;
+  `OMH_SUGGEST` changes only the OMH TUI in one terminal), the OMH plugin's
+  `pre_llm_call` adds one instruction to an
+  OMH TUI turn (`platform` `tui`, never a delegated child's) asking the model to
+  end its reply with a fenced `omh-next` block holding one next prompt in the
+  user's language, or none. Only the saved choice decides it (a terminal's
+  `OMH_SUGGEST` is the TUI's alone), and Hermes' own `hermes --tui` and
+  omher's chats (its bridge opens sessions with no source, which Hermes
+  resolves to `tui`) get it too, where the raw fence can show while it streams
+  until omher reads the contract (phase 2). It rides the turn Hermes
+  already makes: OMH makes no model call, and a local-only setup gets no
+  instruction (`state` only).
+  `transform_llm_output` strips the block when it ends the reply, as the
+  contract asks, before Hermes persists the reply, so the transcript, exports,
+  memory and summaries read the reply without it. A block that does not end the
+  reply (prose after it, or an earlier one of two) is reply text and stays, as
+  does an example block in a reply that explains the contract. On a
+  turn whose reply ends in a block, OMH's `transform_llm_output` returns a
+  string, so it wins over any other plugin's `transform_llm_output` there
+  (Hermes takes the first non-empty answer). `state`
+  mode sends no instruction and builds the suggestion from OMH's own state.
+  The OMH TUI only fills its empty composer with it (Tab or Right); Esc or any
+  other key drops it, a new turn or session makes it stale, and nothing ever
+  sends it: Enter stays the person's ([OMH TUI Boundary](OMH-TUI-BOUNDARY.md),
+  Next-prompt suggestion). The contract, `src/plugin_bundle/omh/next_prompt.py`,
+  is stdlib-only and pure, pinned by
+  `NoNetworkClientInSource.test_next_prompt_suggestion_is_stdlib_only_and_never_submits`
+  in `tests/test_handoff_safety_contract_enforcement.py`.
 - **`omh_jev_ask`**, a scoped network integration: the plugin tool POSTs
   typed questions to Jev with the user's own key and returns probabilities.
   It runs only when the user's own message for that turn names Jev (a
@@ -275,6 +304,16 @@ check-then-use window remains under the per-user temp root.
   launched it starts the installed generation's `omh --resume <id>`.
   Read [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md) before touching
   `src/tui/`.
+- **Bounded operator watch actions** (`src/tui/watch_actions.py`, in INVARIANT 1's
+  `PROCESS_SPAWN_ALLOWLIST`): invokes Hermes' native cron CLI (`hermes -p
+  <profile> cron ...`) with explicit `-p <profile>` (including `default`),
+  `HERMES_HOME` pinned to the inspected root, `GATEWAY_MARKERS` stripped,
+  `shell=False`, `stdin=DEVNULL`, and a 30s timeout for fast verbs (`pause`,
+  `resume`, `cancel`, `incidents ack`, `doctor`). Refuses all five worker/cron
+  fencing markers, verifies stale preflight checkpoints via
+  `cron_proof_payload()`, distinguishes exit-0 no-ops and `doctor` exit-1
+  findings, and refuses synchronous `cron run` under a 30s cap or from inside
+  the OMH TUI (requiring explicit CLI `foreground=True`).
 - **Auto-resume shell hook** (scoped opt-in exception, the one place OMH
   writes outside its own and Hermes' homes): `omh auto-resume shell install
   [--shell zsh|bash|powershell]`, or a Yes to `omh setup`'s question (default
@@ -362,6 +401,13 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   Accept/skip is explicit per issue; accepted edits use `Composer.replace`
   with normal undo. Only `tui/app.py` may import `tui/proofread.py`, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner`.
+- Next-prompt suggestion (scoped exception, owner-approved 2026-12-11, opt-in,
+  off by default): saved with `omh theme suggest` (`OMH_SUGGEST` changes the
+  OMH TUI in one terminal only). `hermes` mode adds one
+  `pre_llm_call` instruction on OMH TUI turns for a fenced `omh-next` block,
+  stripped by `transform_llm_output` before the reply is persisted; `state`
+  mode spends no token and reads OMH's own state. The TUI only fills its empty
+  composer (Tab or Right); nothing sends it.
 - The `show-reel` toolkit scripts `toolkit/scripts/eleven.py`, `narrate.py`
   (ElevenLabs, by spawning `curl` with the key on stdin) and
   `codex_ref_image.sh` (the user's codex CLI): package data the user runs with
