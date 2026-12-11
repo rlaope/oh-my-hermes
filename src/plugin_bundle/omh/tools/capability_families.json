@@ -67,6 +67,7 @@
    "inference-serving",
    "model-finetuning",
    "model-compression",
+   "heretic",
    "research-brief",
    "market-research",
    "repro-audit",

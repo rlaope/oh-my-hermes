@@ -36,6 +36,7 @@ STORE_TARGETS = {
     "todos/": f"runtime/todos/{KEY}.json",
     "todo.json": "runtime/todo.json",
     "pr_delivery/": "runtime/pr_delivery/grant-0123456789abcdef.json",
+    "kanban_lifecycle/": "runtime/kanban_lifecycle/0123456789abcdef01234567/receipts/t_1a2b3c4d.json",
 }
 
 
