@@ -4,6 +4,24 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Steering an open-weight model's behavior without training now has its own skill, `omh-heretic`.** It covers
+  five lanes: `refusal`, `sycophancy`, `slop`, `hedging` and `verbosity`. "Uncensor this model", "abliteration",
+  "reduce sycophancy in my model" and their Korean phrases (`검열 제거`, `거절 줄이기`, `모델 말투 바꾸기`, ...) reach a
+  plan that defines the behavior with contrast prompt sets (eliciting vs not, with a held-out split) and pairs a
+  behavior score with a damage gate. The damage gate checks first-token KL divergence on harmless prompts against
+  the unmodified baseline, plus the person's own held-out task score. From the search's Pareto front the plan
+  takes the trial with the best behavior inside the damage budget. It keeps a modified model only when the
+  behavior improves by the stated margin on held-out prompts and damage stays within budget. The refusal lane is
+  for open-weight models the person runs on their own hardware. The person supplies the contrast datasets (OMH
+  ships no harmful-prompt set), checks the base licence before publishing, and the model card states the model is
+  refusal-suppressed and how it was scored. The skill bundles an offline, stdlib-only toolkit:
+  `marker_rate.py` scores marker-phrase rates in response openings, baseline vs candidate (presets refusal,
+  sycophancy, slop, hedging, verbose). `pareto_pick.py` returns the Pareto front, the recommended trial and a
+  keep/reject verdict. The weight edit itself runs in a tool the person installs. The method is inspired by
+  p-e-w/heretic (AGPL-3.0); no code was copied. Short phrases that other fields also use (`고객 거절 줄이기`,
+  "uncensor this manga page") stay where they were. `inference-serving`, `model-compression`,
+  `model-finetuning` and `model-optimization` now name the new skill.
+
 ## 5.0.5 - 2026-12-11
 
 - **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
@@ -170,23 +188,6 @@ All notable changes will be documented here.
   retain their fail-open behavior but record only the exception class at debug level, never raw errors, prompts,
   payloads or profile paths. The broad-exception inventory classifies the native plugin guards with these failure
   signals; positive, negative and privacy regressions cover the public skill hook and native helper boundaries.
-- **Steering an open-weight model's behavior without training now has its own skill, `omh-heretic`.** It covers
-  five lanes: `refusal`, `sycophancy`, `slop`, `hedging` and `verbosity`. "Uncensor this model", "abliteration",
-  "reduce sycophancy in my model" and their Korean phrases (`검열 제거`, `거절 줄이기`, `모델 말투 바꾸기`, ...) reach a
-  plan that defines the behavior with contrast prompt sets (eliciting vs not, with a held-out split) and pairs a
-  behavior score with a damage gate. The damage gate checks first-token KL divergence on harmless prompts against
-  the unmodified baseline, plus the person's own held-out task score. From the search's Pareto front the plan
-  takes the trial with the best behavior inside the damage budget. It keeps a modified model only when the
-  behavior improves by the stated margin on held-out prompts and damage stays within budget. The refusal lane is
-  for open-weight models the person runs on their own hardware. The person supplies the contrast datasets (OMH
-  ships no harmful-prompt set), checks the base licence before publishing, and the model card states the model is
-  refusal-suppressed and how it was scored. The skill bundles an offline, stdlib-only toolkit:
-  `marker_rate.py` scores marker-phrase rates in response openings, baseline vs candidate (presets refusal,
-  sycophancy, slop, hedging, verbose). `pareto_pick.py` returns the Pareto front, the recommended trial and a
-  keep/reject verdict. The weight edit itself runs in a tool the person installs. The method is inspired by
-  p-e-w/heretic (AGPL-3.0); no code was copied. Short phrases that other fields also use (`고객 거절 줄이기`,
-  "uncensor this manga page") stay where they were. `inference-serving`, `model-compression`,
-  `model-finetuning` and `model-optimization` now name the new skill.
 
 - **Also in this release, from PRs that merged without a CHANGELOG entry of their own.** In the OMH TUI, Vim
   NORMAL `Space u` opens `/rewind`, `Space y` copies the last reply and `Space d` opens `/diff` (#3493 by
