@@ -43,9 +43,12 @@ from omh.maintenance.kanban_board import kanban_board_payload  # noqa: E402
 from omh.plugin_bundle.omh.hooks import llm_hooks, nudge_budget, session_attendance  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import post_tool_call, pre_tool_call  # noqa: E402
 from omh.plugin_bundle.omh.kanban_board_reader import read_kanban_board, read_kanban_lanes  # noqa: E402
+from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
 from omh.plugin_bundle.omh.kanban_lifecycle import (  # noqa: E402
     KANBAN_LIFECYCLE_STORE_DIR,
+    register_compiled_dag_contracts,
     register_task_contract,
+    validate_verification_argv,
     verify_kanban_task,
     worker_lineage_context_line,
 )
@@ -626,6 +629,119 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         # Outside a dispatched Kanban worker session, worker_lineage_context_line adds 0 chars.
         self.assertEqual(worker_lineage_context_line(omh_home=self.omh_home, hermes_home=self.hermes_home), "")
         _ = llm_hooks  # ensure module imports cleanly with kanban_lifecycle wired
+
+    def _compiled_task_without_create_hook(self, tid: str, *, break_tests: bool = False) -> Path:
+        """A compiled, registered node whose `kanban_create` this session never observed."""
+        plan = compile_dag_plan(
+            {
+                "dag_id": f"oob-{tid}",
+                "nodes": [
+                    {
+                        "node_id": "n",
+                        "title": "Build",
+                        "lane_role": "builder",
+                        "verify_commands": [
+                            {"check_id": "u", "tier": "unit", "argv": ["python3", "-B", "-m", "unittest", "test_app.py"]}
+                        ],
+                    }
+                ],
+            },
+            board="default",
+            profile="builder",
+        )
+        register_compiled_dag_contracts(
+            omh_home=self.omh_home,
+            board="default",
+            dag_id=f"oob-{tid}",
+            node_bindings=plan["node_bindings"],
+            hermes_home=self.hermes_home,
+        )
+        wt = self.root / f"wt-{tid}"
+        _git(self.repo, "worktree", "add", "-b", f"wt/{tid}", str(wt), "HEAD")
+        if break_tests:
+            _commit_file(wt, "app.py", "VALUE = 0\n", "break test")
+        self._exec(
+            "INSERT INTO tasks (id, title, status, assignee, workspace_kind, workspace_path, idempotency_key, current_run_id) "
+            "VALUES (?, 'Build', 'running', 'builder', 'worktree', ?, ?, 1)",
+            (tid, str(wt), plan["node_bindings"]["n"]["idempotency_key"]),
+        )
+        self._exec("INSERT INTO task_runs (id, task_id, profile, status) VALUES (1, ?, 'builder', 'running')", (tid,))
+        return wt
+
+    def test_failed_verify_run_does_not_open_gate_for_out_of_band_task(self) -> None:
+        tid = "t_6666aaaa"
+        self._compiled_task_without_create_hook(tid, break_tests=True)
+        self.assertIsNotNone(self._pre("kanban_complete", {"task_id": tid, "summary": "done"}))
+        receipt = verify_kanban_task(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        self.assertFalse(receipt["ok"])
+        # verify-task wrote a bare binding (run heads only); it must not hide the contract.
+        blocked = self._pre("kanban_complete", {"task_id": tid, "summary": "done"})
+        self.assertIsNotNone(blocked)
+        assert blocked is not None
+        self.assertIn("checks_failed", blocked["message"])
+
+    def test_completion_observer_binding_does_not_open_gate(self) -> None:
+        tid = "t_6666bbbb"
+        self._compiled_task_without_create_hook(tid)
+        # An operator-side review request succeeded; the observer stamps the head into a bare binding.
+        self._post("kanban_request_review", {"task_id": tid, "summary": "s"}, json.dumps({"ok": True}))
+        blocked = self._pre("kanban_complete", {"task_id": tid, "summary": "done"})
+        self.assertIsNotNone(blocked)
+        assert blocked is not None
+        self.assertIn("missing_receipt", blocked["message"])
+
+    def test_verify_task_honours_declared_timeout(self) -> None:
+        tid = "t_6666cccc"
+        wt = self.root / "wt-timeout"
+        _git(self.repo, "worktree", "add", "-b", f"wt/{tid}", str(wt), "HEAD")
+        self._exec(
+            "INSERT INTO tasks (id, title, status, assignee, workspace_kind, workspace_path, current_run_id) "
+            "VALUES (?, 'Slow', 'running', 'builder', 'worktree', ?, 1)",
+            (tid, str(wt)),
+        )
+        self._exec("INSERT INTO task_runs (id, task_id, profile, status) VALUES (1, ?, 'builder', 'running')", (tid,))
+        register_task_contract(
+            omh_home=self.omh_home,
+            board="default",
+            task_id=tid,
+            verify_commands=[
+                {"check_id": "u", "tier": "unit", "timeout_s": 900, "argv": ["python3", "-B", "-m", "unittest", "test_app.py"]}
+            ],
+            hermes_home=self.hermes_home,
+        )
+        seen: list[int] = []
+        real = kanban_lifecycle._evidence_tool.run_verification_command
+
+        def spy(argv, *, workdir, timeout):
+            if argv[0] != "git":
+                seen.append(timeout)
+            return real(argv, workdir=workdir, timeout=timeout)
+
+        with mock.patch.object(kanban_lifecycle._evidence_tool, "run_verification_command", side_effect=spy):
+            receipt = verify_kanban_task(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        self.assertTrue(receipt["ok"])
+        self.assertEqual(seen, [900])
+
+    def test_verify_argv_rejects_git_global_options_and_exec_wrappers(self) -> None:
+        for argv in (
+            ["git", "-c", "user.name=x", "push", "origin"],
+            ["git", "-C", "/tmp", "commit", "-m", "x"],
+            ["git", "--git-dir=/x", "log"],
+            ["env", "sh", "-c", "echo"],
+            ["xargs", "rm"],
+            ["python3.12", "-c", "print(1)"],
+        ):
+            self.assertIsNotNone(validate_verification_argv(argv), argv)
+        for argv in (["git", "diff", "--stat"], ["python3", "-m", "unittest"], ["git", "log", "-1"]):
+            self.assertIsNone(validate_verification_argv(argv), argv)
+
+    def test_compile_refuses_verify_required_without_commands(self) -> None:
+        with self.assertRaisesRegex(ValueError, "verify_required_needs_verify_commands"):
+            compile_dag_plan(
+                {"dag_id": "d", "nodes": [{"node_id": "n", "title": "x", "lane_role": "builder", "verify_required": True}]},
+                board="default",
+                profile="builder",
+            )
 
 
 if __name__ == "__main__":

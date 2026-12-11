@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
+  (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
+  `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
+  `omh coding verify-task` runs them (argv, no shell) in the task's clean git worktree, checks that every parent's
+  commit is in `HEAD`, and records a receipt. For those contracted tasks only, `kanban_complete` and
+  `kanban_request_review` are refused until a passing receipt matches the current run and commit; other Kanban use is
+  unchanged. Board readers, `kanban_show`, `omh hermes kanban` and the TUI Kanban view show the receipt state.
+
 - **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
   a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
   `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.

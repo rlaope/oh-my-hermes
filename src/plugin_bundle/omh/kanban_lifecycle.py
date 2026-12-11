@@ -123,6 +123,12 @@ _FORBIDDEN_PROGRAMS: Final = frozenset(
         "apt-get",
     }
 )
+# Programs that run their arguments as another program (`env sh -c ...`)
+# would carry any forbidden program past the head check above.
+_FORBIDDEN_WRAPPERS: Final = frozenset(
+    {"env", "xargs", "nohup", "nice", "timeout", "time", "command", "exec", "stdbuf", "busybox"}
+)
+_PYTHON_HEAD_RE: Final = re.compile(r"python[0-9.]*")
 _FORBIDDEN_GIT_VERBS: Final = frozenset(
     {
         "push",
@@ -325,17 +331,22 @@ def validate_verification_argv(argv: Sequence[str]) -> str | None:
         if _SHELL_METACHAR_RE.search(token):
             return "shell_metacharacters_not_allowed"
     head = Path(argv[0]).name.lower()
-    if head in _FORBIDDEN_PROGRAMS:
+    if head in _FORBIDDEN_PROGRAMS or head in _FORBIDDEN_WRAPPERS:
         return f"forbidden_program:{head}"
     for token in argv[1:]:
         low = token.lower()
-        if low in {"-c", "--eval", "-e"} and head in {"python", "python3", "node", "perl", "ruby"}:
+        if low in {"-c", "--eval", "-e"} and (_PYTHON_HEAD_RE.fullmatch(head) or head in {"node", "perl", "ruby"}):
             return f"inline_code_not_allowed:{head}"
     if head == "git":
-        words = [tok.lower() for tok in argv[1:] if not tok.startswith("-")]
-        if not words or words[0] in _FORBIDDEN_GIT_VERBS:
-            return f"forbidden_git_verb:{words[0] if words else 'missing'}"
-        if any(tok.startswith(("--config", "--exec-path")) or "alias." in tok or "core." in tok for tok in argv[1:]):
+        # The verb must come first: a global option before it (`-c k=v`,
+        # `-C <dir>`, `--git-dir=...`) both hides the verb from the check
+        # below and can retarget or reconfigure git.
+        if len(argv) < 2 or argv[1].startswith("-"):
+            return "forbidden_git_option"
+        verb = argv[1].lower()
+        if verb in _FORBIDDEN_GIT_VERBS:
+            return f"forbidden_git_verb:{verb}"
+        if any(tok.startswith(("--config", "--exec-path", "--output")) or "alias." in tok or "core." in tok for tok in argv[1:]):
             return "forbidden_git_option"
     return None
 
@@ -648,9 +659,14 @@ def load_task_contract(
         return None
     board_name = _board_slug(board, hermes_home)
     binding = _read_json(_binding_path(omh_home, board_name, clean_tid, hermes_home))
-    if binding is not None:
+    # A binding carries the contract only once `kanban_create` was observed or
+    # the task was registered directly. `verify-task` and the completion
+    # observer also write bare bindings (run heads only); such a binding must
+    # not hide the idempotency-keyed contract, or one failed verify-task run
+    # (or a task created outside this session's hooks) opens the gate.
+    if binding is not None and ("verify_required" in binding or binding.get("verify_commands")):
         return binding
-    idem = idempotency_key.strip()
+    idem = idempotency_key.strip() or str((binding or {}).get("idempotency_key") or "").strip()
     if not idem and hermes_home:
         snap = _read_hermes_task_snapshot(hermes_home, board_name, clean_tid)
         if snap and isinstance(snap.get("idempotency_key"), str):
@@ -658,8 +674,10 @@ def load_task_contract(
     if idem:
         contract = _read_json(_contract_path(omh_home, board_name, idem, hermes_home))
         if contract is not None:
+            if binding is not None:
+                return {**binding, **contract, "parent_task_ids": list(binding.get("parent_task_ids") or [])}
             return contract
-    return None
+    return binding
 
 
 def load_task_receipt(
@@ -903,7 +921,10 @@ def verify_kanban_task(
                 }
             )
             continue
-        timeout_s = min(int(cmd.get("timeout_s") or 60), 180)
+        # The contract's declared timeout (validated 1..86400) is the bound; a
+        # hidden lower cap would time out a slow suite on every run and block
+        # completion for good.
+        timeout_s = int(cmd.get("timeout_s") or 60)
         run = _evidence_tool.run_verification_command(argv, workdir=ws, timeout=timeout_s)
         outcome = str(run.get("outcome") or "")
         exit_code = run.get("exit_code") if isinstance(run.get("exit_code"), int) else -1

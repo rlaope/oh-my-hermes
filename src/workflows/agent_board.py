@@ -419,6 +419,11 @@ def _compile_dag(
             raise ValueError("invalid_boolean")
         if "verify_commands" in node_args:
             node_args["verify_commands"] = [_normalize_verify_command(cmd) for cmd in _array(node_args["verify_commands"])]
+        # A contracted node is gated on a receipt only `verify-task` can mint,
+        # and verify-task refuses a contract with no command, so
+        # `verify_required` alone would block completion for good.
+        if node_args.get("verify_required") is True and not node_args.get("verify_commands"):
+            raise ValueError("verify_required_needs_verify_commands")
 
         depends_by_id[node_id] = depends_on
         args_by_id[node_id] = node_args
