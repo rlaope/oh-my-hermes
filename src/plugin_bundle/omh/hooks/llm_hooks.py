@@ -58,6 +58,7 @@ from ..installed_skills import (
     session_can_load_skills,
 )
 from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read_kanban_lanes
+from ..kanban_lifecycle import worker_lineage_context_line
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..local_runtime import read_local_runtime_posture
@@ -1382,6 +1383,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     )
     if open_run:
         context_parts.append(open_run)
+    # Dispatched Kanban worker reminder: surfaces required parent commit SHAs
+    # and the OMH verify-task command only inside a contracted worker turn
+    # (zero characters on normal sessions).
+    worker_lineage = worker_lineage_context_line(omh_home=omh_home, hermes_home=hermes_home)
+    if worker_lineage:
+        context_parts.append(worker_lineage)
 
     try:
         try:

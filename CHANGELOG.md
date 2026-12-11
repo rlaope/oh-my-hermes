@@ -4,6 +4,31 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
+  (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
+  `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
+  `omh coding verify-task` runs them (argv, no shell) in the task's clean git worktree, checks that every parent's
+  commit is in `HEAD`, and records a receipt. For those contracted tasks only, `kanban_complete` and
+  `kanban_request_review` are refused until a passing receipt matches the current run and commit; other Kanban use is
+  unchanged. Board readers, `kanban_show`, `omh hermes kanban` and the TUI Kanban view show the receipt state.
+- **Steering an open-weight model's behavior without training now has its own skill, `omh-heretic`.** It covers
+  five lanes: `refusal`, `sycophancy`, `slop`, `hedging` and `verbosity`. "Uncensor this model", "abliteration",
+  "reduce sycophancy in my model" and their Korean phrases (`검열 제거`, `거절 줄이기`, `모델 말투 바꾸기`, ...) reach a
+  plan that defines the behavior with contrast prompt sets (eliciting vs not, with a held-out split) and pairs a
+  behavior score with a damage gate. The damage gate checks first-token KL divergence on harmless prompts against
+  the unmodified baseline, plus the person's own held-out task score. From the search's Pareto front the plan
+  takes the trial with the best behavior inside the damage budget. It keeps a modified model only when the
+  behavior improves by the stated margin on held-out prompts and damage stays within budget. The refusal lane is
+  for open-weight models the person runs on their own hardware. The person supplies the contrast datasets (OMH
+  ships no harmful-prompt set), checks the base licence before publishing, and the model card states the model is
+  refusal-suppressed and how it was scored. The skill bundles an offline, stdlib-only toolkit:
+  `marker_rate.py` scores marker-phrase rates in response openings, baseline vs candidate (presets refusal,
+  sycophancy, slop, hedging, verbose). `pareto_pick.py` returns the Pareto front, the recommended trial and a
+  keep/reject verdict. The weight edit itself runs in a tool the person installs. The method is inspired by
+  p-e-w/heretic (AGPL-3.0); no code was copied. Short phrases that other fields also use (`고객 거절 줄이기`,
+  "uncensor this manga page") stay where they were. `inference-serving`, `model-compression`,
+  `model-finetuning` and `model-optimization` now name the new skill.
+
 - **OMH TUI: opt-in next-prompt suggestion, off by default.** After a reply, the empty composer can show one suggested
   next prompt as ghost text: Tab (or Right) fills the composer, Esc or any other key drops it, and Enter stays yours;
   nothing is ever sent for you. Turn it on with `omh theme suggest on`: with that saved, Hermes is asked, in the

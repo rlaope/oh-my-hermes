@@ -657,7 +657,7 @@ def _hermes_workers(paths: OmhPaths, observed_at: str, *, limit: int) -> dict[st
     native = read_hermes_native_subagents(
         paths.hermes_home, now=now, limit=_HERMES_READ_LIMIT, omh_home=paths.omh_home
     )
-    kanban = read_kanban_lanes(paths.hermes_home, now=now, limit=_HERMES_READ_LIMIT)
+    kanban = read_kanban_lanes(paths.hermes_home, now=now, limit=_HERMES_READ_LIMIT, omh_home=paths.omh_home)
     rows: list[dict[str, Any]] = []
     sources: list[dict[str, Any]] = []
     for source, read in ((SOURCE_HERMES_DELEGATES, native), (SOURCE_HERMES_KANBAN, kanban)):

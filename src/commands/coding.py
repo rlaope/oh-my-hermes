@@ -148,6 +148,139 @@ def _read_model_contract_inventory(path_text: str) -> dict[str, object]:
     return value
 
 
+def _read_dag_spec(path_text: str) -> dict[str, object]:
+    from ..workflows.agent_board import MAX_INTAKE_BYTES
+
+    try:
+        if path_text == "-":
+            raw = sys.stdin.read(MAX_INTAKE_BYTES + 1)
+            encoded = raw.encode("utf-8")
+        else:
+            with Path(path_text).expanduser().open("rb") as handle:
+                encoded = handle.read(MAX_INTAKE_BYTES + 1)
+            raw = encoded.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise OmhError("DAG spec is not readable UTF-8 JSON") from exc
+    if len(encoded) > MAX_INTAKE_BYTES:
+        raise OmhError(f"DAG spec exceeds {MAX_INTAKE_BYTES} bytes")
+    try:
+        value = json.loads(
+            raw,
+            object_pairs_hook=_model_contract_json_object,
+            parse_constant=_reject_model_contract_json_constant,
+            parse_float=_parse_finite_model_contract_json_float,
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise OmhError("DAG spec is not valid JSON") from exc
+    if not isinstance(value, dict):
+        raise OmhError("DAG spec must contain a JSON object")
+    return value
+
+
+def cmd_coding_compile_dag(args: argparse.Namespace) -> int:
+    from ..plugin_bundle.omh.kanban_lifecycle import register_compiled_dag_contracts
+    from ..workflows.agent_board import compile_dag_plan
+
+    spec = _read_dag_spec(args.spec)
+    try:
+        plan = compile_dag_plan(spec, board=args.board, profile=args.profile)
+    except ValueError as exc:
+        raise OmhError(str(exc)) from exc
+    if getattr(args, "register", False):
+        paths = _paths(args)
+        raw_bindings = plan.get("node_bindings")
+        bindings = raw_bindings if isinstance(raw_bindings, dict) else {}
+        try:
+            written = register_compiled_dag_contracts(
+                omh_home=paths.omh_home,
+                hermes_home=paths.hermes_home,
+                board=str(plan["board"]),
+                dag_id=str(plan["dag_id"]),
+                node_bindings=bindings,
+            )
+        except (OSError, ValueError) as exc:
+            raise OmhError(str(exc)) from exc
+        plan["contracts_registered"] = len(written)
+    if _wants_json(args):
+        _print_json(plan)
+    else:
+        raw_order = plan.get("topo_order")
+        raw_actions = plan.get("actions")
+        topo_order = raw_order if isinstance(raw_order, list) else []
+        actions = raw_actions if isinstance(raw_actions, list) else []
+        creates = sum(1 for a in actions if isinstance(a, dict) and a.get("tool_name") == "kanban_create")
+        links = sum(1 for a in actions if isinstance(a, dict) and a.get("tool_name") == "kanban_link")
+        print(f"DAG: {plan['dag_id']} (board={plan['board']}, profile={plan['profile']})")
+        print(f"Order: {', '.join(str(item) for item in topo_order)}")
+        print(f"Actions: {len(actions)} ({creates} create, {links} link)")
+        if "contracts_registered" in plan:
+            print(f"Contracts registered: {plan['contracts_registered']}")
+        print(str(plan["claim_boundary"]))
+    return 0
+
+
+def cmd_coding_verify_task(args: argparse.Namespace) -> int:
+    from ..plugin_bundle.omh.kanban_lifecycle import verify_kanban_task
+
+    paths = _paths(args)
+    try:
+        receipt = verify_kanban_task(
+            omh_home=paths.omh_home,
+            hermes_home=paths.hermes_home,
+            board=args.board or "",
+            task_id=args.task_id,
+            run_id=args.run_id,
+            workdir_override=args.workdir,
+        )
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    ok = bool(receipt.get("ok") is True and receipt.get("dirty") is False)
+    if _wants_json(args):
+        _print_json(receipt)
+    else:
+        status_word = "PASSED" if ok else "FAILED"
+        commit_short = str(receipt.get("commit_sha") or "")[:12]
+        reason = str(receipt.get("refusal_reason") or "")
+        detail = f" ({reason})" if reason else ""
+        print(
+            f"Verification {status_word}: task={receipt.get('task_id')} run={receipt.get('run_id')} "
+            f"commit={commit_short}{detail}"
+        )
+    return 0 if ok else 1
+
+
+def add_coding_compile_dag_command(coding_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    compile_dag = coding_sub.add_parser(
+        "compile-dag",
+        help="Compile a declarative DAG JSON spec into deterministic kanban_create + kanban_link plan actions.",
+    )
+    compile_dag.add_argument(
+        "--spec",
+        required=True,
+        help="Path to the DAG JSON spec file, or '-' to read from stdin.",
+    )
+    compile_dag.add_argument("--board", required=True, help="Target Kanban board slug.")
+    compile_dag.add_argument("--profile", required=True, help="Default assignee profile.")
+    compile_dag.add_argument(
+        "--register",
+        action="store_true",
+        help="Persist compiled per-node verification/lineage contracts into OMH's runtime ledger.",
+    )
+    compile_dag.add_argument("--json", action="store_true", help="Emit the compiled DAG plan JSON.")
+    compile_dag.set_defaults(func=cmd_coding_compile_dag)
+
+    verify_task = coding_sub.add_parser(
+        "verify-task",
+        help="Run a Kanban task's registered OMH verification contract and record a commit-bound receipt.",
+    )
+    verify_task.add_argument("--task-id", required=True, help="Hermes Kanban task id (for example t_1a2b3c4d).")
+    verify_task.add_argument("--board", default="", help="Target Kanban board slug (defaults to Hermes current board).")
+    verify_task.add_argument("--run-id", type=int, default=None, help="Explicit run id to bind the receipt to.")
+    verify_task.add_argument("--workdir", default=None, help="Override git worktree path (defaults to task workspace_path).")
+    verify_task.add_argument("--json", action="store_true", help="Emit the verification receipt envelope JSON.")
+    verify_task.set_defaults(func=cmd_coding_verify_task)
+
+
 def cmd_coding_model_contract_audit(args: argparse.Namespace) -> int:
     from ..coding.model_contract_coverage import build_model_contract_coverage, coverage_exit_code
 
@@ -4389,6 +4522,7 @@ def _add_coding_commands(sub) -> None:
 
     add_hermes_child_command(coding_sub)
     add_coding_status_board_command(coding_sub)
+    add_coding_compile_dag_command(coding_sub)
 
     delegate = coding_sub.add_parser("delegate")
     delegate.add_argument("message", nargs="*", help="Coding task description to prepare for executor delegation.")

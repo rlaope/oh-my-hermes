@@ -97,6 +97,7 @@ from typing import Any
 from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
+from .. import runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
@@ -162,7 +163,20 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     if recovered is not None:
         annotated = recovered
         kwargs = {**kwargs, "result": recovered}
-    bounded = transform_kanban_readback(kwargs.get("tool_name"), kwargs.get("result"))
+    raw_omh_home = str(kwargs.get("omh_home", "") or "")
+    if not raw_omh_home and kwargs.get("tool_name") in KANBAN_READBACK_TOOLS:
+        try:
+            raw_omh_home = str(runtime_paths.plugin_home())
+        except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+            raw_omh_home = ""
+    raw_args = kwargs.get("args")
+    kanban_board = str(raw_args.get("board", "") or "") if isinstance(raw_args, dict) else ""
+    bounded = transform_kanban_readback(
+        kwargs.get("tool_name"),
+        kwargs.get("result"),
+        omh_home=raw_omh_home or None,
+        board=kanban_board,
+    )
     if bounded is not None:
         annotated = bounded
         kwargs = {**kwargs, "result": bounded}
