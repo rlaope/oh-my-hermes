@@ -13,6 +13,7 @@ import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand
 import { getDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
+import { suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
 import { insertTranscript } from "../voice/voice";
@@ -54,7 +55,10 @@ const appliedDrafts = new WeakSet<object>();
  * rest of the message as its first message (threadCommand.ts); the token never reaches the bot.
  * ArrowUp on the first line and ArrowDown on the last walk the person's earlier prompts of this chat (promptHistory.ts).
  * With `voice` (a bot's main chat or thread) a microphone records in this window and the bot's own Hermes puts what was
- * said in the draft at the caret, unsent (BOUNDARY rule 54); Enter stops a recording, Escape cancels it. */
+ * said in the draft at the caret, unsent (BOUNDARY rule 54); Enter stops a recording, Escape cancels it.
+ * The opt-in next-prompt suggestion (BOUNDARY rule 96) the chat's last turn offered (`Chat.suggestion`) shows as ghost
+ * text in the mirror layer of the empty box: Tab, or ArrowRight at the end, fills the box with it (never while an IME
+ * composes); Esc or any typing drops it, and so does leaving the chat. It is never sent: Enter stays the person's. */
 export function Composer({
   bot,
   running,
@@ -133,6 +137,10 @@ export function Composer({
   const good = chips.filter((c) => !c.reason);
   const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
+  const suggestion = store.chats[bot.name]?.suggestion ?? "";
+  const dropSuggestion = store.dropSuggestion;
+  // a suggestion is for the chat it came from: leaving the chat (another bot, thread or session) drops it
+  useEffect(() => () => dropSuggestion(bot.name), [dropSuggestion, bot.name]);
   // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
   const recall = useRef<Recall>(null);
   // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
@@ -393,6 +401,18 @@ export function Composer({
   };
   const mic = useVoiceMic({ bot: voice, offline, insert: insertWords, focusBox: () => ref.current?.focus() });
 
+  // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
+  const ghost = suggestion && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
+    ? suggestion
+    : "";
+  /** Tab or ArrowRight on the ghost: the box holds the suggestion, caret at its end, and the suggestion is spent. It
+   *  only fills the box; sending it stays the person's Enter. */
+  const fillSuggestion = () => {
+    placeCaret.current = ghost.length;
+    edit(ghost);
+    dropSuggestion(bot.name);
+  };
+
   const send = async () => {
     if (!has || offline || sending) return;
     const sentDesign = designElements;
@@ -555,8 +575,15 @@ export function Composer({
             />
           )}
           <div className="cm-field">
-            <div className="cm-mirror" ref={mirror} aria-hidden="true" data-testid="composer-mirror">
-              {tokens.length || picking ? mirrorText(text, tokens, picking && frag ? frag.start : null, anchor) : null}
+            <div className={`cm-mirror${ghost ? " ghosted" : ""}`} ref={mirror} aria-hidden="true" data-testid="composer-mirror">
+              {ghost ? (
+                <>
+                  <span className="cm-ghost" data-testid="composer-suggestion">{ghost}</span>
+                  <span className="cm-ghost-k">{t("cmp.suggestKey")}</span>
+                </>
+              ) : tokens.length || picking ? (
+                mirrorText(text, tokens, picking && frag ? frag.start : null, anchor)
+              ) : null}
             </div>
             <textarea
               ref={ref}
@@ -566,17 +593,21 @@ export function Composer({
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
-                offline
-                  ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
-                  : reply
-                    ? t("cmp.replyThere", { bot: bot.display_name })
-                    : asking
-                      ? t("cmp.asking")
-                      : t("cmp.message", { bot: bot.display_name })
+                ghost
+                  ? "" // the mirror draws the suggestion in the placeholder's place
+                  : offline
+                    ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
+                    : reply
+                      ? t("cmp.replyThere", { bot: bot.display_name })
+                      : asking
+                        ? t("cmp.asking")
+                        : t("cmp.message", { bot: bot.display_name })
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}
+              aria-description={ghost ? t("cmp.suggestion", { text: ghost }) : undefined}
               data-testid="composer"
               onChange={(e) => {
+                if (suggestion) dropSuggestion(bot.name); // any typing (an IME's too) drops the suggestion
                 edit(e.target.value);
                 trackCaret(e.target);
               }}
@@ -592,6 +623,13 @@ export function Composer({
               }}
               onKeyDown={(e) => {
                 const composing = imeComposing(e);
+                const key = suggestionKey(e, ghost, composing, e.currentTarget.selectionEnd === e.currentTarget.value.length);
+                if (key) {
+                  e.preventDefault();
+                  if (key === "fill") fillSuggestion();
+                  else dropSuggestion(bot.name);
+                  return;
+                }
                 if (threadPicking && !composing) {
                   // Enter or Tab puts `./thread ` in; Enter on a finished `./thread` sends (a new empty thread)
                   if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && tFrag !== "thread")) && !e.shiftKey) {

@@ -1752,6 +1752,8 @@ export const en = {
   "cmp.replyThere": "Tell {bot} what to post there",
   "cmp.asking": "Answer above, or type to reply",
   "cmp.message": "Message {bot}",
+  "cmp.suggestKey": "Tab to fill",
+  "cmp.suggestion": "Suggested next message: {text}. Tab fills it; nothing is sent.",
   "cmp.stop": "Stop",
   "cmp.send": "Send",
   "att.attach": "Attach",

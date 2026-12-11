@@ -133,3 +133,28 @@
   flex: none;
   color: var(--muted);
 }
+
+/* the opt-in next-prompt suggestion (BOUNDARY rule 96): ghost text in the empty box, drawn under the textarea in its
+   own type and wrapping, with the key that fills it after it */
+.cm-mirror.ghosted {
+  display: flex;
+  align-items: center;
+}
+/* one line: a long suggestion ends in an ellipsis and the key stays in sight */
+.cm-ghost {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--quiet);
+}
+.cm-ghost-k {
+  flex: none;
+  margin-left: 8px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
+}

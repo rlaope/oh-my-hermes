@@ -1726,7 +1726,9 @@ class DocPins(unittest.TestCase):
         # cache in ~/.omher/acp-registry served offline; nothing from it is run, adding goes through rule 11's card).
         # 95: rule 95 (omher reads Hermes' multi-profile cron proof only through OMH's own read-only `omh hermes
         # cron-proof` via rule 43's OMH_READS["cron_proof"], zero page args, never PEER_FORWARD).
-        self.assertTrue(6 <= len(rules) <= 95, len(rules))
+        # 96: rule 96 (the opt-in next-prompt suggestion: OMH's own `next_prompt` contract hides and strips the
+        # `omh-next` block, `turn.end` offers it by the saved mode, the composer only fills itself with it).
+        self.assertTrue(6 <= len(rules) <= 96, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9521,3 +9523,85 @@ class AcpRegistryIsRule94(unittest.TestCase):
         cmd = lib.split("async fn custom_agents_found(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("custom_agents::found_here(&programs)", cmd)
         self.assertNotIn("confirm", cmd)
+
+
+class NextPromptIsRule96(unittest.TestCase):
+    """Rule 96: the opt-in next-prompt suggestion. The bridge reads OMH's own `next_prompt` contract (never a copy,
+    never the instruction), hides the block while a reply streams, strips it from the final text and offers its text on
+    `turn.end` by the saved mode only; the composer only fills its own box with it, and a fill sends nothing."""
+
+    RULE_96 = (
+        "96. omher shows oh-my-hermes' opt-in next-prompt suggestion (`omh theme suggest`, off by default) and never"
+        " sends it.",
+        "The bridge reads OMH's own stdlib-only contract for it (`omh.plugin_bundle.omh.next_prompt`, found as rule 85"
+        " finds `omh`), never a copy; with no OMH that has it, replies pass as they are.",
+        "While a reply streams the bridge hands the page none of an `omh-next` block, nor a last line that may yet open"
+        " one (`visible_reply`);",
+        "The bridge reads only the saved mode, never a terminal's `OMH_SUGGEST`.",
+        "Tab, or ArrowRight at the end, fills the box with it, never while an input method composes; Esc, any typing, a"
+        " new turn and leaving the chat drop it.",
+        "Filling sends nothing and asks the bridge for nothing: the person's Enter sends it through rule 3's one"
+        " `prompt.submit` call site, as any typed message.",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.composer = (UI_SRC / "chat" / "parts" / "Composer.tsx").read_text(encoding="utf-8")
+        cls.keys = (UI_SRC / "chat" / "parts" / "nextPrompt.ts").read_text(encoding="utf-8")
+
+    def test_the_doc_states_rule_96(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_96:
+            self.assertIn(_flat(sentence), text)
+
+    def test_the_bridge_reads_omhs_contract_and_never_the_instruction(self) -> None:
+        imports = [n for n in ast.walk(self.tree) if isinstance(n, ast.ImportFrom)
+                   and any(a.name == "next_prompt" for a in n.names)]
+        self.assertEqual([(n.module, [a.name for a in n.names]) for n in imports],
+                         [("omh.plugin_bundle.omh", ["next_prompt"])])
+        self.assertIsNone(re.search(r"\.INSTRUCTION\b|\bwants_instruction\b|\bsuggest_mode\b|[\"']OMH_SUGGEST[\"']", self.src))
+        self.assertIn("np.saved_mode(omh_home_for(profile))", ast.unparse(self.fns["_next_suggestion"]))
+
+    def test_nothing_of_the_suggestion_sends_or_runs(self) -> None:
+        for name in ("next_prompt_contract", "next_prompt_shown", "_next_prompt", "_next_suggestion"):
+            body = ast.unparse(self.fns[name])
+            for banned in ("prompt.submit", "_call(", ".call(", "subprocess", "Popen", "write_", "open("):
+                self.assertNotIn(banned, body, f"{name}: {banned}")
+        self.assertEqual(self.src.count("prompt.submit"), 1)
+
+    def test_the_turn_end_offers_it_only_after_a_complete_turn(self) -> None:
+        complete = ast.unparse(self.fns["_main_event"]).split("elif typ == 'message.complete':", 1)[1]
+        complete = complete.split("elif typ == 'error':", 1)[0]
+        self.assertIn("text, block = np.split_next_prompt(text)", complete)
+        self.assertIn("block = block or np.split_next_prompt(t.next_raw)[1]", complete)
+        done = complete.split("else:\n", complete.count("else:\n"))[-1]
+        self.assertIn("if np is not None and (not quiet) and (not p.get('partial')) and (not p.get('paused')):", done)
+        self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion)", done)
+        for ended in ("await self._end_turn(conn, 'interrupted', chat=chat)",):
+            self.assertIn(ended, complete)
+        self.assertIn('fields["suggestion"] = suggestion', self.src)
+
+    def test_a_fill_only_fills_the_box(self) -> None:
+        fill = self.composer.split("const fillSuggestion = () => {", 1)[1].split("\n  };", 1)[0]
+        self.assertEqual([line.strip() for line in fill.strip().splitlines()],
+                         ["placeCaret.current = ghost.length;", "edit(ghost);", "dropSuggestion(bot.name);"])
+        branch = self.composer.split("const key = suggestionKey(", 1)[1].split("return;\n                }", 1)[0]
+        self.assertIn('if (key === "fill") fillSuggestion();', branch)
+        self.assertIn("else dropSuggestion(bot.name);", branch)
+        for banned in ("send(", "onSend", "request(", "submit"):
+            self.assertNotIn(banned, branch, banned)
+        code = "\n".join(line for line in self.keys.splitlines() if not line.lstrip().startswith(("//", "/*", "*")))
+        self.assertNotIn('"Enter"', code)
+        self.assertIn("if (!ghost || composing) return null;", code)
+        for banned in ("send", "request", "bridge", "submit"):
+            self.assertNotIn(banned, code, banned)
+
+    def test_the_store_drop_dispatches_only_its_own_action(self) -> None:
+        store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
+        drop = store.split("    dropSuggestion(key) {", 1)[1].split("\n    },", 1)[0]
+        self.assertEqual(drop.strip(), 'dispatch({ type: "suggestion.drop", bot: key });')
+        protocol = (UI_SRC / "lib" / "protocol.ts").read_text(encoding="utf-8")
+        self.assertIn('suggestion?: { text: string; source: "hermes" | "state" };', protocol)

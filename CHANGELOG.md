@@ -45,13 +45,25 @@ All notable changes will be documented here.
   suggest state` uses OMH's state only, with no instruction and no token, for sensitive or local-only setups. Only the
   saved choice decides whether Hermes is asked; `OMH_SUGGEST` changes the OMH TUI in one terminal only
   (`OMH_SUGGEST=1` over a saved `off` shows state suggestions and asks Hermes for nothing). Hermes' own `hermes --tui`
-  and omher's chats (sessions with no source resolve to `tui`) are asked too, and in omher the raw fence can show
-  while it streams until omher's phase 2. A block followed by more text, or an example block earlier in a reply, is
+  and omher's chats (sessions with no source resolve to `tui`) are asked too (omher reads the block itself, below). A
+  block followed by more text, or an example block earlier in a reply, is
   reply text and stays. On a turn whose reply ends in a block, OMH's `transform_llm_output` answers and so wins over
   other plugins' transforms. A suggestion starting with `/` or `!` is dropped. An older OMH that writes
   `<omh_home>/tui/theme.json` drops the saved `suggest` choice, which then reads as off. The contract
   (`plugin_bundle/omh/next_prompt.py`) is pure and stdlib-only, so the omher composer and other surfaces can reuse it
   later.
+
+- **omher: the next-prompt suggestion in the desktop composer (BOUNDARY rule 96).** omher's bridge now reads OMH's own
+  `next_prompt` contract, so a reply in a bot's main chat, thread or folder chat never shows the raw `omh-next` fence:
+  the block is held back while the reply streams and stripped from the final text. With `omh theme suggest on` (or
+  `state`) saved in the OMH home the bot's plugin uses, a turn that ended complete carries the suggestion on `turn.end`
+  (`suggestion: {text, source}`): the reply's own block, else OMH's state (the newest dag run of that chat's session,
+  paused or still open). The empty composer shows it as ghost text with a `Tab to fill` key; Tab, or ArrowRight at the
+  end, fills the box, never during an IME composition; Esc, typing, a new turn or leaving the chat drops it. Nothing is
+  sent for you: omher's single `prompt.submit` call site is unchanged, and Enter stays yours. The same refusals as the
+  TUI apply (one line, at most 120 characters, control characters dropped, no `/` or `!` lead). omher's state fallback
+  reads the dag run only, not the plan's next item the TUI also uses. No compatibility shim: an OMH without the
+  contract asks Hermes for no block, so its replies pass as they are.
 
 ## 5.0.5 - 2026-12-11
 
