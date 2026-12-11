@@ -56,6 +56,7 @@ _APP_COMMANDS = {
     "omh mobile status --json": "status_json",
     "omh mobile status": "status_text",
     "omh mobile session": "session",
+    "omh mobile session --hermes": "session_hermes",
 }
 
 _KEY_TYPE_PREFIXES = ("ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-sha2-")

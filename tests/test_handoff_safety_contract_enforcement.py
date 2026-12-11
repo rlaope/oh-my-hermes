@@ -510,8 +510,11 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "explicit `omh mobile session`, which the omh-mobile phone app runs over SSH on a terminal: one "
         "foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] ; set-option -t omh-mobile "
         "status off` (that session's status line only), or without tmux "
-        "that same OMH TUI launch alone, the same launch as typing `omh` there; `omh mobile ssh-command`, the "
-        "forced command of a key `omh mobile pair` wrote, reaches that same session (or `status`) and nothing "
+        "that same OMH TUI launch alone, the same launch as typing `omh` there; explicit `omh mobile session "
+        "--hermes`: one foreground `tmux new-session -A -s hermes-mobile [-e HERMES_HOME=<home>] <hermes> --tui ; "
+        "set-option -t hermes-mobile status off`, or without tmux `<hermes> --tui` alone (Hermes Agent's own "
+        "TUI, nothing patched); `omh mobile ssh-command`, the "
+        "forced command of a key `omh mobile pair` wrote, reaches those sessions (or `status`) and nothing "
         "else. Never reached from a "
         "prepared-handoff path. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
     ),

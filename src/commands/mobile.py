@@ -2,7 +2,8 @@
 
 App-facing control plane: `status` prints one `omh_mobile_status/v1` payload,
 `session` opens the one tmux session named `omh-mobile` running the OMH TUI, or
-the TUI alone where there is no tmux. `pair` and `unpair` are the person's (or
+the TUI alone where there is no tmux; `session --hermes` does the same for the
+Hermes Agent TUI (`hermes --tui`) in the tmux session `hermes-mobile`. `pair` and `unpair` are the person's (or
 their coding agent's): they add or remove the app's restricted key line in
 `~/.ssh/authorized_keys`, whose forced command is `ssh-command`, which runs
 only the app's own commands.
@@ -21,6 +22,7 @@ from typing import Any
 
 from ..surfaces import mobile_pair
 from ..surfaces.mobile_status import (
+    HERMES_MOBILE_SESSION_NAME,
     MOBILE_SESSION_NAME,
     build_mobile_status_payload,
     read_probe_file,
@@ -30,6 +32,7 @@ from ..surfaces.mobile_status import (
 from .common import _paths, _wants_json
 
 NO_TMUX_NOTE = "omh mobile: tmux is not available here, so this session will not survive a dropped connection."
+NO_HERMES_NOTE = "omh mobile: `hermes` is not on this computer's PATH, so the Hermes Agent TUI cannot open."
 
 
 def cmd_mobile_status(args: argparse.Namespace) -> int:
@@ -42,6 +45,8 @@ def cmd_mobile_status(args: argparse.Namespace) -> int:
 
 
 def cmd_mobile_session(args: argparse.Namespace) -> int:
+    if getattr(args, "hermes", False):
+        return _cmd_hermes_session(args)
     argv, in_tmux = mobile_session_argv(args, platform=sys.platform, which=shutil.which)
     if args.print_command:
         _print_compact_json(argv)
@@ -51,6 +56,21 @@ def cmd_mobile_session(args: argparse.Namespace) -> int:
     return _run_in_this_terminal(argv)
 
 
+def _cmd_hermes_session(args: argparse.Namespace) -> int:
+    session = hermes_session_argv(args, platform=sys.platform, which=shutil.which, environ=os.environ)
+    if session is None:
+        print(NO_HERMES_NOTE, file=sys.stderr, flush=True)
+        return 127
+    argv, in_tmux, home = session
+    if args.print_command:
+        _print_compact_json(argv)
+        return 0
+    if in_tmux:
+        return _run_in_this_terminal(argv)
+    print(NO_TMUX_NOTE, file=sys.stderr, flush=True)
+    return _run_in_this_terminal(argv, env={**os.environ, "HERMES_HOME": home} if home else None)
+
+
 def cmd_mobile_ssh_command(args: argparse.Namespace) -> int:
     """The forced command of a paired key: run the app command `SSH_ORIGINAL_COMMAND` names, refuse anything else."""
     original = os.environ.get("SSH_ORIGINAL_COMMAND")
@@ -58,12 +78,14 @@ def cmd_mobile_ssh_command(args: argparse.Namespace) -> int:
     if action is None:
         asked = "no command" if not original else repr(original[:200])
         print(
-            f"omh mobile: this key runs only `omh mobile status --json` and `omh mobile session` (asked: {asked}).",
+            "omh mobile: this key runs only `omh mobile status --json`, `omh mobile session` and "
+            f"`omh mobile session --hermes` (asked: {asked}).",
             file=sys.stderr,
         )
         return 2
-    if action == "session":
+    if action in {"session", "session_hermes"}:
         args.print_command = False
+        args.hermes = action == "session_hermes"
         return cmd_mobile_session(args)
     args.json = action == "status_json"
     return cmd_mobile_status(args)
@@ -121,6 +143,37 @@ def _print_compact_json(data: object) -> None:
     print(json.dumps(data, sort_keys=True, separators=(",", ":")), flush=True)
 
 
+def hermes_session_argv(
+    args: argparse.Namespace, *, platform: str, which, environ,
+) -> tuple[list[str], bool, str | None] | None:
+    """The command `session --hermes` runs, whether it runs inside tmux, and the Hermes home it gives; None without
+    `hermes` on PATH.
+
+    Hermes Agent's own TUI, `<hermes> --tui`, `<hermes>` the absolute path
+    `hermes` has on this PATH (the login PATH the app's commands run with), as
+    the `hermes-mobile` tmux session: `-A` attaches when it exists, and the
+    `;` tail hides tmux's status line in that session only, as
+    `mobile_session_argv` does for `omh-mobile`. A new tmux session takes the
+    tmux server's environment, not this one, so the Hermes home
+    (`--hermes-home`, else `HERMES_HOME` here) goes in with `-e`; with
+    neither, Hermes picks its own.
+    """
+    hermes = which("hermes")
+    if not hermes:
+        return None
+    tui = [hermes if os.path.isabs(hermes) else os.path.abspath(hermes), "--tui"]
+    home_option = getattr(args, "hermes_home", None) or environ.get("HERMES_HOME")
+    home = os.path.expanduser(str(home_option)) if home_option else None
+    tmux = tmux_path(platform=platform, which=which)
+    if tmux is None:
+        return tui, False, home
+    env = ["-e", f"HERMES_HOME={home}"] if home else []
+    return [
+        tmux, "new-session", "-A", "-s", HERMES_MOBILE_SESSION_NAME, *env, *tui,
+        ";", "set-option", "-t", HERMES_MOBILE_SESSION_NAME, "status", "off",
+    ], True, home
+
+
 def mobile_session_argv(args: argparse.Namespace, *, platform: str, which) -> tuple[list[str], bool]:
     """The command `session` runs, and whether it runs inside tmux.
 
@@ -153,7 +206,7 @@ def _home_options(args: argparse.Namespace) -> list[str]:
     return options
 
 
-def _run_in_this_terminal(argv: list[str]) -> int:
+def _run_in_this_terminal(argv: list[str], env: dict[str, str] | None = None) -> int:
     """Run `argv` on this terminal and return its exit code.
 
     The child inherits the SSH terminal, so tmux (or the TUI) owns it while it
@@ -162,7 +215,7 @@ def _run_in_this_terminal(argv: list[str]) -> int:
     connection's SIGHUP reaches the child on its own.
     """
     try:
-        child = subprocess.Popen(argv)
+        child = subprocess.Popen(argv) if env is None else subprocess.Popen(argv, env=env)
     except OSError as error:
         print(f"omh mobile: could not start {argv[0]} ({error}).", file=sys.stderr)
         return 1
@@ -348,6 +401,12 @@ def _add_mobile_commands(sub) -> None:
         help=f"Attach to or create the tmux session `{MOBILE_SESSION_NAME}` running the OMH TUI.",
     )
     session.add_argument(
+        "--hermes",
+        action="store_true",
+        help="Open the Hermes Agent TUI (`hermes --tui`) instead, in the tmux session "
+        f"`{HERMES_MOBILE_SESSION_NAME}`.",
+    )
+    session.add_argument(
         "--print-command",
         action="store_true",
         help="Print the command it would run as a JSON array and exit.",
@@ -377,7 +436,7 @@ def _add_mobile_commands(sub) -> None:
 
     ssh_command = mobile_sub.add_parser(
         "ssh-command",
-        help="The forced command of a paired key: runs `omh mobile status --json` or `omh mobile session` as "
-        "SSH_ORIGINAL_COMMAND names it, and refuses anything else.",
+        help="The forced command of a paired key: runs `omh mobile status --json`, `omh mobile session` or "
+        "`omh mobile session --hermes` as SSH_ORIGINAL_COMMAND names it, and refuses anything else.",
     )
     ssh_command.set_defaults(func=cmd_mobile_ssh_command)

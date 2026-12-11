@@ -17,8 +17,9 @@ supported: `omh mobile` itself runs there, but the app does not reach it yet.
 | --- | --- | --- |
 | `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary, the mobile session's state and the newest DAG runs. Reads local state only; no network call. |
 | `omh mobile session` | the computer | Attaches to the one mobile session, or creates it: a tmux session named `omh-mobile` running `omh`. |
-| `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the app's key to `~/.ssh/authorized_keys` as one line restricted to the two commands above, and prints what to type into the app. `omh mobile unpair` takes it back out. |
-| SSH client, terminal, splash | the phone | Connects over SSH with the app's own key, runs the two commands above through the login shell, and draws the session in xterm.js. |
+| `omh mobile session --hermes` | the computer | The same for the Hermes Agent TUI: a tmux session named `hermes-mobile` running `hermes --tui` (Hermes session, below). |
+| `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the app's key to `~/.ssh/authorized_keys` as one line restricted to the commands above, and prints what to type into the app. `omh mobile unpair` takes it back out. |
+| SSH client, terminal, splash | the phone | Connects over SSH with the app's own key, runs the commands above through the login shell, and draws the session in xterm.js. |
 | Home-screen widget | the phone | Android AppWidget (iOS WidgetKit is planned). It draws the last status snapshot the app saved and opens the app on the session when tapped. |
 
 ## The link
@@ -63,8 +64,8 @@ link in one step, and says what is left for the person:
    - sshd runs that command whatever the client asked for. The login shell
      gives the app's commands the login PATH (tmux, Hermes), as before.
      `omh mobile ssh-command` reads `SSH_ORIGINAL_COMMAND` and runs `omh mobile
-     status --json`, `omh mobile status` or `omh mobile session` only when it is
-     exactly one of them, bare or in the app's `$SHELL -lc '<command>'` form;
+     status --json`, `omh mobile status`, `omh mobile session` or `omh mobile
+     session --hermes` only when it is exactly one of them, bare or in the app's `$SHELL -lc '<command>'` form;
      anything else (another command, an extra argument, a `;`, no command, an
      sftp request) is refused with exit code 2.
    - `restrict` turns off port, agent and X11 forwarding and `~/.ssh/rc` (and
@@ -149,7 +150,8 @@ whether it was made or attached; the person's tmux config and other sessions
 keep theirs. It assumes tmux
 3.0 or later, which runs a command given as several arguments without a shell.
 
-- There is exactly one mobile session per computer. Opening it again from the
+- There is exactly one mobile session per computer (and one Hermes session,
+  below). Opening it again from the
   phone attaches to the same session, so work keeps running on the computer
   while the phone is away and the phone comes back to the same screen.
 - When the person quits `omh` in it, the session ends; the next open starts a
@@ -158,6 +160,22 @@ keep theirs. It assumes tmux
   without tmux and says on stderr, in one line, that the session will not
   survive a dropped connection. The status
   payload reports `session.tmux_available: false`.
+
+### Hermes session
+
+`omh mobile session --hermes` opens the Hermes Agent TUI instead, for the
+app's gold Hermes widgets: `tmux new-session -A -s hermes-mobile [-e
+HERMES_HOME=<home>] <hermes> --tui \; set-option -t hermes-mobile status off`,
+where `<hermes>` is the absolute path `hermes` has on the login PATH when the
+command runs. It is its own tmux session beside `omh-mobile`, attached and
+ended the same way; the phone has one terminal, so opening one detaches the
+other, which keeps running. `<home>` is `--hermes-home` when it is given, else
+`HERMES_HOME` from the command's environment: a new tmux session takes the tmux
+server's environment, not the SSH client's, so the home is passed with `-e`.
+With neither, Hermes picks its own home. Without tmux it runs `<hermes> --tui`
+alone (with that `HERMES_HOME`) after the same one-line note. Without `hermes`
+on the login PATH it says so on stderr and exits 127. `--print-command` prints
+the argv here too.
 - Windows computers have no tmux; there the command runs the OMH TUI directly
   as above (the app does not reach Windows computers yet).
 

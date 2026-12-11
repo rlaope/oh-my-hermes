@@ -175,7 +175,8 @@ and evidence obvious to a reviewer reading the PR without the chat history.
   - **omh-mobile** (`apps/omh-mobile/`): not core; over the person's own SSH
     it runs `omh mobile status` (local reads, fixed read-only host probes)
     and `omh mobile session` (one foreground tmux session running the OMH
-    TUI), as [docs/OMH-MOBILE.md](docs/OMH-MOBILE.md) states.
+    TUI, or with `--hermes` the Hermes Agent TUI), as
+    [docs/OMH-MOBILE.md](docs/OMH-MOBILE.md) states.
 - No Hermes core patching.
 - Runtime artifacts are local, deterministic, schema-versioned, and
   metadata-only by default.

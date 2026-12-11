@@ -531,6 +531,68 @@ class MobileCliTests(_Homes):
         self.assertNotIn("-g", argv)
         self.assertEqual(argv.count(";"), 1)
 
+    def test_hermes_session_argv_with_tmux_passes_the_home_into_the_new_session(self) -> None:
+        which = {"tmux": "/usr/bin/tmux", "hermes": "/opt/hermes/bin/hermes"}.get
+        args = argparse.Namespace(omh_home=None, hermes_home="/h/profiles/en", scope=None)
+        argv, in_tmux, home = mobile_command.hermes_session_argv(args, platform="linux", which=which, environ={})
+        self.assertTrue(in_tmux)
+        self.assertEqual(home, "/h/profiles/en")
+        self.assertEqual(
+            argv,
+            ["/usr/bin/tmux", "new-session", "-A", "-s", "hermes-mobile", "-e", "HERMES_HOME=/h/profiles/en",
+             "/opt/hermes/bin/hermes", "--tui",
+             ";", "set-option", "-t", "hermes-mobile", "status", "off"],
+        )
+        # without --hermes-home, the HERMES_HOME of the command's environment; with neither, no -e at all
+        args.hermes_home = None
+        argv, _, home = mobile_command.hermes_session_argv(
+            args, platform="linux", which=which, environ={"HERMES_HOME": "/h/env"})
+        self.assertEqual((home, argv[5:7]), ("/h/env", ["-e", "HERMES_HOME=/h/env"]))
+        argv, _, home = mobile_command.hermes_session_argv(args, platform="linux", which=which, environ={})
+        self.assertIsNone(home)
+        self.assertNotIn("-e", argv)
+        self.assertEqual(argv[5:7], ["/opt/hermes/bin/hermes", "--tui"])
+
+    def test_hermes_session_argv_without_tmux_or_hermes(self) -> None:
+        args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None)
+        hermes_only = {"hermes": "/opt/hermes/bin/hermes"}.get
+        self.assertEqual(
+            mobile_command.hermes_session_argv(args, platform="linux", which=hermes_only, environ={}),
+            (["/opt/hermes/bin/hermes", "--tui"], False, None),
+        )
+        self.assertIsNone(mobile_command.hermes_session_argv(args, platform="linux", which=_tmux, environ={}))
+
+    def test_hermes_session_without_hermes_says_so_and_exits_127(self) -> None:
+        with mock.patch("shutil.which", side_effect=_tmux), \
+                mock.patch.object(mobile_command.subprocess, "Popen") as popen:
+            code, stdout, stderr = run_cli([*self.homes(), "mobile", "session", "--hermes"], output_json=False)
+        self.assertEqual(code, 127)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr.strip().splitlines(), [mobile_command.NO_HERMES_NOTE])
+        popen.assert_not_called()
+
+    def test_hermes_session_print_command_and_run(self) -> None:
+        # the tmux this computer would use (tmux_path is None on Windows, so stand it in there too)
+        with mock.patch.object(mobile_command, "tmux_path", return_value="/usr/bin/tmux"), \
+                mock.patch("shutil.which", side_effect={"hermes": "/opt/hermes/bin/hermes"}.get):
+            code, stdout, stderr = run_cli(
+                [*self.homes(), "mobile", "session", "--hermes", "--print-command"], output_json=False)
+        self.assertEqual(code, 0, stderr)
+        argv = json.loads(stdout)
+        self.assertEqual(argv[:7], ["/usr/bin/tmux", "new-session", "-A", "-s", "hermes-mobile", "-e",
+                                    f"HERMES_HOME={self.hermes_home}"])
+        self.assertEqual(argv[argv.index(";"):], [";", "set-option", "-t", "hermes-mobile", "status", "off"])
+        # without tmux: Hermes alone, the home in its environment, after the one-line note
+        child = mock.Mock()
+        child.wait.return_value = 4
+        with mock.patch("shutil.which", side_effect={"hermes": "/opt/hermes/bin/hermes"}.get), \
+                mock.patch.object(mobile_command.subprocess, "Popen", return_value=child) as popen:
+            code, _stdout, stderr = run_cli([*self.homes(), "mobile", "session", "--hermes"], output_json=False)
+        self.assertEqual(code, 4)
+        self.assertEqual(stderr.strip().splitlines(), [mobile_command.NO_TMUX_NOTE])
+        self.assertEqual(popen.call_args.args[0], ["/opt/hermes/bin/hermes", "--tui"])
+        self.assertEqual(popen.call_args.kwargs["env"]["HERMES_HOME"], self.hermes_home)
+
     def test_session_argv_on_windows_skips_tmux(self) -> None:
         args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None)
         argv, in_tmux = mobile_command.mobile_session_argv(args, platform="win32", which=_tmux)

@@ -148,9 +148,17 @@ class AppCommandTests(unittest.TestCase):
         self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile session'"), "session")
         self.assertEqual(mobile_pair.app_command("omh mobile session"), "session")
         self.assertEqual(mobile_pair.app_command("omh mobile status"), "status_text")
+        self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile session --hermes'"), "session_hermes")
+        self.assertEqual(mobile_pair.app_command("omh mobile session --hermes"), "session_hermes")
         for asked in (None, "", "sh", "omh mobile session; id", "$SHELL -lc 'omh mobile session' && id",
                       "$SHELL -lc 'omh mobile pair x'", "omh mobile status --json > /tmp/x", "internal-sftp",
-                      "$SHELL -lc 'omh doctor'"):
+                      "$SHELL -lc 'omh doctor'",
+                      # near misses of the Hermes session: nothing rides along with it
+                      "omh mobile session --hermes; id", "$SHELL -lc 'omh mobile session --hermes; id'",
+                      "omh mobile session --hermes --print-command", "omh mobile session --print-command --hermes",
+                      "omh mobile session  --hermes", "omh mobile session --Hermes", "omh mobile session --hermes=1",
+                      "omh mobile session --hermes-home /tmp", "omh mobile session --hermes && id",
+                      "$SHELL -lc 'omh mobile session --hermes' && id", "hermes --tui"):
             with self.subTest(asked=asked):
                 self.assertIsNone(mobile_pair.app_command(asked))
 
@@ -164,11 +172,19 @@ class AppCommandTests(unittest.TestCase):
             os.environ["SSH_ORIGINAL_COMMAND"] = "$SHELL -lc 'omh mobile session'"
             self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 5)
             self.assertFalse(session.call_args.args[0].print_command)
+            self.assertFalse(session.call_args.args[0].hermes)
+            os.environ["SSH_ORIGINAL_COMMAND"] = "$SHELL -lc 'omh mobile session --hermes'"
+            self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 5)
+            self.assertFalse(session.call_args.args[0].print_command)
+            self.assertTrue(session.call_args.args[0].hermes)
             os.environ["SSH_ORIGINAL_COMMAND"] = "omh mobile session --print-command; id"
             with mock.patch("sys.stderr") as stderr:
                 self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 2)
             self.assertIn("runs only", "".join(call.args[0] for call in stderr.write.call_args_list))
-            self.assertEqual((status.call_count, session.call_count), (1, 1))
+            os.environ["SSH_ORIGINAL_COMMAND"] = "omh mobile session --hermes --print-command"
+            with mock.patch("sys.stderr"):
+                self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 2)
+            self.assertEqual((status.call_count, session.call_count), (1, 2))
 
 
 class PairFileTests(_Home):

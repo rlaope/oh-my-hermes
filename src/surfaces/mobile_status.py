@@ -29,6 +29,8 @@ from ..paths import OmhPaths
 
 MOBILE_STATUS_SCHEMA_VERSION = "omh_mobile_status/v1"
 MOBILE_SESSION_NAME = "omh-mobile"
+# The tmux session `omh mobile session --hermes` opens: the Hermes Agent TUI, beside the omh one.
+HERMES_MOBILE_SESSION_NAME = "hermes-mobile"
 _PROBE_TIMEOUT_SECONDS = 2.0
 
 # (returncode, stdout, stderr), or None when the command could not start or timed out.
