@@ -121,6 +121,7 @@ import time
 from typing import Any
 
 from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
+from ..plugin_bundle.omh.next_prompt import split_next_prompt, visible_reply
 from .a2ui_surface import surface_chart, surface_rows
 from .dag_block import DagBlock, rows as dag_rows
 from .diff_view import DIFF_FILE, FILE_ARROW, DiffLine, diff_rows, parse_inline_diff
@@ -1838,6 +1839,10 @@ class Transcript:
         self.last_taken_blocks: tuple[Block, ...] = ()
         self.painted_block_ids: set[int] = set()
         self.last_completed_assistant: AssistantBlock | None = None
+        # The live reply as it streamed, `omh-next` block and all (`_on_message_delta`): its block shows hidden
+        # (`visible_reply`), and the turn's end reads the suggestion it holds into `next_suggestion` ("" when none).
+        self._streamed_raw = ""
+        self.next_suggestion = ""
         self._taken_any = under_output  # whether any line has been taken (a spacer goes above the next block)
         self._left_out = 0  # blocks `retake_tail` left out: the next take opens with LEFT_OUT_NOTICE
         # The rows `retake_tail` measured for the blocks it keeps, from `_cursor` on, so the take after it does not
@@ -2450,6 +2455,8 @@ class Transcript:
         self._turn_start = len(self.blocks)
         self._turn_active = True
         self.last_completed_assistant = None
+        self.next_suggestion = ""  # a suggestion is the last turn's only
+        self._streamed_raw = ""
         self._steered = False
         self.running = True
 
@@ -2466,7 +2473,11 @@ class Transcript:
         if block is None:
             block = AssistantBlock()
             self._append(block)
-        block.text += text
+            self._streamed_raw = ""
+        elif visible_reply(self._streamed_raw) != block.text:
+            self._streamed_raw = block.text  # something else settled the block meanwhile: stream on from what it shows
+        self._streamed_raw += text
+        block.text = visible_reply(self._streamed_raw)
 
     def _on_message_interim(self, payload: dict[str, Any]) -> None:
         """Commentary the model wrote alongside tool calls: seal it as its own block."""
@@ -2484,7 +2495,13 @@ class Transcript:
         self.last_completed_assistant = None
         turn_active = self._turn_active
         self._turn_active = False
-        text = as_text(payload.get("text"))
+        # The `omh-next` block is never prose: the suggestion is read from the final text, else from what streamed
+        # (Hermes strips the block from the final text it keeps), and neither shows it.
+        text, suggestion = split_next_prompt(as_text(payload.get("text")))
+        live = self._live(AssistantBlock)
+        streamed = split_next_prompt(self._streamed_raw)[1] if live is not None and self._streamed_raw else ""
+        self.next_suggestion = suggestion or streamed
+        self._streamed_raw = ""
         status = as_text(payload.get("status")) or "complete"
         error = as_text(payload.get("error"))
         bare_error = status == "error" and _is_bare_error(text, error)

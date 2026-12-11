@@ -192,6 +192,24 @@ def write_update_check_choice(omh_home: Path, on: bool) -> Path:
     return _write_theme_store(omh_home, "update_check", "on" if on else "off")
 
 
+# The next-prompt suggestion's saved mode (`suggest`, beside the theme): `hermes`, `state`, or `off`. Off by default;
+# `plugin_bundle/omh/next_prompt.py` reads it (inside Hermes too) and `OMH_SUGGEST` in a process wins over it.
+SUGGEST_CHOICES = ("hermes", "state", "off")
+
+
+def read_suggest_choice(omh_home: Path) -> str | None:
+    """`hermes`, `state` or `off` as saved for this OMH home; None when nothing this module wrote says (off, then)."""
+    value = _theme_store_record(omh_home).get("suggest")
+    return value if value in SUGGEST_CHOICES else None
+
+
+def write_suggest_choice(omh_home: Path, mode: str) -> Path:
+    """Save the next-prompt suggestion's mode; the path it was written to. The other choices stay."""
+    if mode not in SUGGEST_CHOICES:
+        raise ValueError(f"the suggestion mode is one of {', '.join(SUGGEST_CHOICES)}, not {mode!r}")
+    return _write_theme_store(omh_home, "suggest", mode)
+
+
 # Where the OMH TUI opens its sessions (`runtime`, beside the theme): `own` (the default), a TUI-only Hermes profile
 # with a gateway of its own (`tui/own_runtime.py`, `TUI_PROFILE`), or `shared`, the Hermes gateway that also serves
 # the bots.
@@ -222,7 +240,7 @@ def write_runtime_choice(omh_home: Path, runtime: str) -> Path:
 
 
 # The keys the one writer (`_write_theme_store`) keeps: every write carries the others over.
-THEME_STORE_KEYS = ("theme", "launch", "wallpaper", "update_check", "runtime")
+THEME_STORE_KEYS = ("theme", "launch", "wallpaper", "update_check", "runtime", "suggest")
 
 
 def _write_theme_store(omh_home: Path, key: str, value: str) -> Path:
