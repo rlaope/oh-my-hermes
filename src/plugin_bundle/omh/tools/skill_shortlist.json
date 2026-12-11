@@ -38,7 +38,7 @@
 }
 },
 {
-"anchors":"10k engineer exhaustion feedback goal good horizon improv iterat known long met permission profil resum star stop token until yet",
+"anchors":"10k engineer exhaustion feedback goal good horizon improv iterat known long met permission profil resum star token until yet",
 "hangul":"계속 고갈 까지 끝까 끝날 돌려 드백 때까 루프 목표 장기 토큰 피드",
 "hangul_anchors":"계속 고갈 까지 끝까 끝날 돌려 드백 때까 루프 목표 장기 토큰 피드",
 "label":"ulw-loop",
@@ -149,7 +149,7 @@
 }
 },
 {
-"anchors":"best citation cite diversity documentation fresh gap guidanc internet latest library official onlin practic pric retrieval say scan still today true upstream",
+"anchors":"best citation cite diversity documentation fresh gap guidanc internet latest library official onlin practic pric retrieval scan still today true upstream",
 "hangul":"검색 색해 서치 웹서 인터 자료 찾아 최신 출처 터넷",
 "hangul_anchors":"검색 색해 서치 웹서 인터 자료 찾아 최신 출처 터넷",
 "label":"omh-web-research",
@@ -200,7 +200,7 @@
 }
 },
 {
-"anchors":"comparison competitiv competitor feedback landscap market pric say scan trend vendor",
+"anchors":"comparison competitiv competitor feedback landscap market pric scan trend vendor",
 "hangul":"고객 근거 데이 드백 서치 이터 자료 조사 추세 피드",
 "hangul_anchors":"고객 근거 데이 드백 서치 이터 자료 조사 추세 피드",
 "label":"omh-research-brief",
@@ -412,7 +412,7 @@
 }
 },
 {
-"anchors":"backlog option prd prioritiz prioritization quarter requirement rice roadmap scor spec tradeoff",
+"anchors":"backlog option prd prioritiz prioritization quarter requirement rice roadmap spec tradeoff",
 "hangul":"구사 기획 드맵 로드 문서 사항 선순 순위 요구 우선 제품 획서",
 "hangul_anchors":"구사 기획 드맵 로드 문서 사항 선순 순위 요구 우선 제품 획서",
 "label":"omh-product-brief",
@@ -889,7 +889,7 @@
 }
 },
 {
-"anchors":"downtim followup incident last left mortem outag postmortem recur reliability remediation sla slo sre stop target uptim",
+"anchors":"downtim followup incident last left mortem outag postmortem recur reliability remediation sla slo sre target uptim",
 "hangul":"검증 러버 뢰성 리뷰 모템 방지 버짓 분석 비스 사후 서비 스트 신뢰 에러 장애 재발 트모 포스 회고",
 "hangul_anchors":"검증 러버 뢰성 모템 방지 버짓 분석 비스 사후 서비 신뢰 에러 장애 재발 트모 포스 회고",
 "label":"omh-reliability-review",
@@ -1171,7 +1171,7 @@
 }
 },
 {
-"anchors":"advisor ai another consult critiqu cross different gemini opinion outsid say second",
+"anchors":"advisor ai another consult critiqu cross different gemini opinion outsid second",
 "hangul":"의견",
 "hangul_anchors":"의견",
 "label":"omh-ask",
@@ -1186,7 +1186,7 @@
 }
 },
 {
-"anchors":"abort cancel everyth kill progress stop",
+"anchors":"abort cancel everyth kill progress",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-cancel",
@@ -1451,7 +1451,7 @@
 }
 },
 {
-"anchors":"branch describ fill put reviewer say word",
+"anchors":"branch describ fill put reviewer word",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-commit-pr-authoring",
@@ -1519,7 +1519,7 @@
 }
 },
 {
-"anchors":"ai assistant codex cursorrul date generat md stop tell wrong",
+"anchors":"ai assistant codex cursorrul date generat md tell wrong",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-agent-instructions",
@@ -1568,7 +1568,7 @@
 }
 },
 {
-"anchors":"actually automatically base botch dpo favor finetun format higher improv lora matter one qlora rated regress reply rlvr say scor sft solv teach thousand train untun well word worth",
+"anchors":"actually automatically base botch dpo favor finetun format higher improv lora matter one qlora rated regress reply rlvr sft solv teach thousand train untun well word worth",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-model-finetuning",
@@ -1584,7 +1584,7 @@
 }
 },
 {
-"anchors":"appl bad beta boot cert devic everyon expir fastlan fifty know misbehav month nobody older privacyinfo reach reject replacement resubmit stop tester testflight today xcprivacy",
+"anchors":"appl bad beta boot cert devic everyon expir fastlan fifty know misbehav month nobody older privacyinfo reach reject replacement resubmit tester testflight today xcprivacy",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-mobile-release",
@@ -1601,7 +1601,7 @@
 }
 },
 {
-"anchors":"access actually auditor bad committee enough entry found happen icfr invoic itgc journal payment person proof pull quarterly re reconciliation reperform reperformanc three unapprov vendor workpaper",
+"anchors":"access actually auditor bad committee enough entry found happen icfr invoic itgc journal payment proof pull quarterly re reconciliation reperform reperformanc three unapprov vendor workpaper",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-internal-audit",
@@ -1785,7 +1785,7 @@
 }
 },
 {
-"anchors":"acc benchmark condition differ evaluation hellaswag identify norm number paper provenanc repro result scor",
+"anchors":"acc benchmark condition differ evaluation hellaswag identify norm number paper provenanc repro result",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-repro-audit",
@@ -1867,6 +1867,22 @@
 }
 },
 {
+"anchors":"abliteration agree benchmark decensor everyth heretic instead pros purpl refus reply sorry uncensor weight yet",
+"hangul":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
+"hangul_anchors":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
+"label":"omh-heretic",
+"name":"heretic",
+"situation":"Steering an open-weight model's behavior without training",
+"terms":{
+"1":"budget chang damag defin found gate hedg held hold insid kl low person rank search slop stay styl task tone tool unmodifi verbosity",
+"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship contrast decensor everyth fewer free instead keep kept prompt pros purpl reduc refus remov reply say sorry stop suppression sycophantic trial uncensor user vector without yet",
+"3":"direction directional run steer sycophancy",
+"4":"ablation edit open refusal scor weight",
+"5":"heretic",
+"6":"model train"
+}
+},
+{
 "anchors":"authoritativ conversion coordinat cover coverag declar declaration differ footprint geojson geospatial measurement pair parcel polygon sum uniqu wrong",
 "hangul":"",
 "hangul_anchors":"",
@@ -1914,7 +1930,7 @@
 }
 },
 {
-"anchors":"autodock box differ energy engin genuin measur mistaken number pdbqt result saved scor tutorial vina",
+"anchors":"autodock box differ energy engin genuin measur mistaken number pdbqt result saved tutorial vina",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-molecular-docking",
@@ -1930,7 +1946,7 @@
 }
 },
 {
-"anchors":"ai based career confirm cv event explanation invitation match opportunity person preferenc preparation requisition saved shortlist submit suitability truthful vacancy",
+"anchors":"ai based career confirm cv event explanation invitation match opportunity preferenc preparation requisition saved shortlist submit suitability truthful vacancy",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-ai-job-search",
@@ -2264,7 +2280,7 @@
 }
 },
 {
-"anchors":"airport bitcoin btc crypto direction exchang forecast game info information krw last live near nearby night pric rate real restaurant scor seoul sport stock timezon today traffic usd weather won york zone",
+"anchors":"airport bitcoin btc crypto direction exchang forecast game info information krw last live near nearby night pric rate real restaurant seoul sport stock timezon today traffic usd weather won york zone",
 "hangul":"가격 간대 결과 경기 길찾 날씨 스포 시간 식당 예보 점수 주가 주변 지도 찾기 코인 포츠 현재 환율",
 "hangul_anchors":"가격 간대 결과 경기 길찾 날씨 스포 시간 식당 예보 점수 주가 주변 지도 찾기 코인 포츠 현재 환율",
 "label":"omh-live-info",
@@ -2349,7 +2365,7 @@
 }
 },
 {
-"anchors":"audio clip demo extract extraction field graphic imag input media meet ocr pars photo pictur podcast pull receipt say screenshot timestamp transcrib transcript transcription video webinar youtub",
+"anchors":"audio clip demo extract extraction field graphic imag input media meet ocr pars photo pictur podcast pull receipt screenshot timestamp transcrib transcript transcription video webinar youtub",
 "hangul":"녹음 디오 라인 린샷 미지 샷에 수증 스크 스탬 스트 영상 영수 오디 요약 유튜 음성 이미 임라 임스 전사 지에 추출 크린 타임 탬프 텍스 튜브 회의",
 "hangul_anchors":"녹음 디오 라인 린샷 미지 샷에 수증 스탬 영상 영수 오디 유튜 음성 이미 임라 임스 전사 지에 추출 크린 타임 탬프 텍스 튜브 회의",
 "label":"omh-media-input",
@@ -2481,7 +2497,7 @@
 }
 },
 {
-"anchors":"bad broken catch consol dangerous empty exception fallback fals green hidden hide hunter ignor mask network nobody propagation say see silent swallow",
+"anchors":"bad broken catch consol dangerous empty exception fallback fals green hidden hide hunter ignor mask network nobody propagation see silent swallow",
 "hangul":"감사 무음 백이 삼킨 삼킴 숨김 숨은 신호 실패 에러 용한 위험 조용 폴백 험한",
 "hangul_anchors":"감사 무음 백이 삼킨 삼킴 숨김 숨은 신호 실패 에러 용한 위험 조용 폴백 험한",
 "label":"omh-failure-signal-audit",
@@ -2498,7 +2514,7 @@
 }
 },
 {
-"anchors":"confidenc confident cross export global habit import instinct ledger lesson pattern promot promotion relearn scor specific",
+"anchors":"confidenc confident cross export global habit import instinct ledger lesson pattern promot promotion relearn specific",
 "hangul":"로젝 본능 스코 승격 전역 젝트 코프 트별 패턴 프로 학습",
 "hangul_anchors":"로젝 본능 스코 승격 전역 젝트 코프 트별 패턴 학습",
 "label":"omh-instinct-ledger",
