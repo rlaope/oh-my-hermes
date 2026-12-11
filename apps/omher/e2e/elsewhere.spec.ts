@@ -191,7 +191,9 @@ test("panel shows the 6 latest sessions, running first, and Show all for the res
   const rows = panel.getByTestId("where-row");
   await expect(rows).toHaveCount(7); // This chat + 6
   await expect(rows.nth(1)).toContainText(/working/); // running first
-  await expect(panel.getByTestId("routines-sec")).toBeInViewport();
+  // Overview leads the Details tab; Routines sits directly below the capped 6-session list
+  await expect(panel.getByTestId("details-overview")).toBeInViewport();
+  await expect(panel.getByTestId("routines-sec")).toBeVisible();
   await panel.getByTestId("where-more").click();
   await expect(rows).toHaveCount(10);
   await expect(panel.getByTestId("where-more")).toHaveText("Show fewer");

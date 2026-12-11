@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem, type Turn } from "../../state/store";
@@ -8,7 +8,7 @@ import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
 import { lastItem, quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
-import { liveFaceRow } from "./liveFace";
+import { liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
@@ -34,8 +34,9 @@ function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | nu
   return null;
 }
 
-/** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run). */
-const botSpoke = (it?: TimelineItem) => it?.kind === "progress" || (it?.kind === "assistant" && !it.command);
+/** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run).
+ *  Interim `progress` notes are muted lines rather than completed bubbles, so the final answer still carries its face. */
+const botSpoke = (it?: TimelineItem) => it?.kind === "assistant" && !it.command;
 
 /** A finished turn that ran no tool and has nothing else to show under its line (thinking, a plan, a fan-out): it
  *  leaves no row at all, never a "Worked for <1s" line. A stopped, ended or failed turn keeps its line. */
@@ -65,7 +66,8 @@ export function Timeline({
   speak?: Bot;
 }) {
   const s = useStore();
-  const items = selectTimeline(s, bot.name);
+  const rawItems = selectTimeline(s, bot.name);
+  const items = useMemo(() => orderTimeline(rawItems), [rawItems]);
   const chat = s.chats[bot.name];
   const notReady = useBotReady(bot.name).status === "not";
   // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
@@ -172,7 +174,15 @@ export function Timeline({
         );
       }
       case "progress":
-        return <Bubble item={{ kind: "assistant", text: it.text }} bot={bot.name} face={!botSpoke(prev)} faceEl={face} progress />;
+        return (
+          <Bubble
+            item={{ kind: "assistant", text: it.text }}
+            bot={bot.name}
+            face={progressShowsFace(items, at, chat?.turn?.id, faceRow)}
+            faceEl={face}
+            progress
+          />
+        );
       case "assistant":
         // the face shows on the first bot bubble after something else (the user, a day line, a card); an automation's
         // answer has its "Watch · <name>" line above it

@@ -237,7 +237,12 @@ body.side-resizing * {
   background: var(--raise2);
 }
 .ss-launcher-dlg .ss-item:focus,
-.ss-launcher-dlg .ss-item:focus-visible {
+.ss-launcher-dlg .ss-item:focus-visible,
+.ss-launcher-dlg .ss-fold:focus,
+.ss-launcher-dlg .ss-fold:focus-visible,
+.ss-launcher-dlg .ss-reg-open:focus,
+.ss-launcher-dlg .ss-reg-open:focus-visible {
+  outline: none;
   background: var(--active-row);
   color: var(--ink);
   box-shadow: inset 2.5px 0 0 var(--accent);
@@ -3019,7 +3024,7 @@ body.split-dragging .xterm {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: min(13vh, 108px);
+  padding-top: min(10vh, 84px);
   background: rgba(0, 0, 0, 0.56);
   animation: ss-launch-fade 120ms ease-out both;
 }
@@ -3039,8 +3044,9 @@ body.split-dragging .xterm {
   position: relative;
   left: auto;
   right: auto;
-  width: min(600px, calc(100vw - 48px));
-  max-height: min(78vh, 660px);
+  width: min(680px, calc(100vw - 48px));
+  min-height: min(360px, 54vh);
+  max-height: min(82vh, 720px);
   display: flex;
   flex-direction: column;
   background: color-mix(in srgb, var(--pop) 97%, var(--bg));
