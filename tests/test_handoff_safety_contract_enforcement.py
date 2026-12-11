@@ -1667,6 +1667,11 @@ class NoNetworkClientInSource(unittest.TestCase):
         names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
         self.assertIn("saved_mode", names)
         self.assertNotIn("suggest_mode", names)
+        # omher's bridge (phase 2) reads the same contract, never the instruction, and still submits from one place.
+        bridge = (REPO_ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        self.assertIn("from omh.plugin_bundle.omh import next_prompt", bridge)
+        self.assertNotIn(".INSTRUCTION", bridge)
+        self.assertEqual(bridge.count("prompt.submit"), 1)
 
     def test_desktop_dag_event_import_surface_and_owner(self) -> None:
         """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.

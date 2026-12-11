@@ -1749,6 +1749,8 @@ export const ko: Record<Key, string> = {
   "cmp.replyThere": "{bot}에게 거기에 올릴 내용을 말하세요",
   "cmp.asking": "위에서 답하거나 입력해서 답하세요",
   "cmp.message": "{bot}에게 메시지",
+  "cmp.suggestKey": "Tab 또는 →로 채우기",
+  "cmp.suggestion": "다음 메시지 제안: {text}. Tab이나 오른쪽 화살표로 입력칸에 넣고 Esc로 닫아요. 보내지는 않아요.",
   "cmp.stop": "멈추기",
   "cmp.send": "보내기",
   "att.attach": "첨부",

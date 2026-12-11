@@ -1198,6 +1198,10 @@
         "session": {
           "optional": true,
           "type": "string"
+        },
+        "suggestion": {
+          "optional": true,
+          "type": "{ text: string; source: \"hermes\" | \"state\" }"
         }
       }
     },

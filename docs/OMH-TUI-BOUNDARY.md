@@ -118,8 +118,9 @@ platforms apart by Hermes' `platform` value alone, and Hermes' own `hermes
 --tui` reports `tui` as the OMH TUI does: with the saved choice `hermes`, its
 turns get the instruction too, and only its final text, not its stream, loses
 the block. So do omher's chats: its bridge opens sessions with no source, which
-Hermes resolves to `tui`, so the raw fence can show in omher's stream until
-omher reads the contract itself (phase 2). After a turn ends complete, the
+Hermes resolves to `tui`, and it reads this same contract, so omher hides the
+block while it streams and offers the suggestion in its own composer, which it
+only fills ([omher Boundary](OMHER-BOUNDARY.md), rule 96). After a turn ends complete, the
 TUI shows one suggested next prompt as ghost text in the empty main composer,
 in the placeholder's place. In `hermes` mode it is the reply's own fenced
 `omh-next` block, which the OMH plugin asked for in the same turn and which the

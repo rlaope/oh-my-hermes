@@ -1749,6 +1749,8 @@ export const zh: Record<Key, string> = {
   "cmp.replyThere": "告诉 {bot} 要在那里发什么",
   "cmp.asking": "在上方回答，或直接输入回复",
   "cmp.message": "给 {bot} 发消息",
+  "cmp.suggestKey": "按 Tab 或 → 填入",
+  "cmp.suggestion": "建议的下一条消息：{text}。按 Tab 或右方向键填入输入框，按 Esc 关闭，不会发送。",
   "cmp.stop": "停止",
   "cmp.send": "发送",
   "att.attach": "添加附件",
