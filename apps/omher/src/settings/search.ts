@@ -67,6 +67,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "look.colour", alias: "look.colourAlias" },
     { title: "look.bubbles", alias: "look.bubblesAlias" },
     { title: "look.size", alias: "look.sizeAlias" },
+    { title: "look.aura", alias: "look.auraAlias" },
     { title: "look.blobs", alias: "look.blobsAlias" },
     { title: "look.her", alias: "look.herAlias" },
     { title: "layout.section", alias: "layout.sectionAlias" },

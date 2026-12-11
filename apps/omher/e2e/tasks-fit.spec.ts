@@ -114,7 +114,7 @@ for (const [w, lang] of [
     await check();
     // the header itself stays one row
     const head = await page.getByTestId("tasks-page").locator("header").evaluate((h) => Math.round(h.getBoundingClientRect().height));
-    expect(head).toBe(52);
+    expect(head).toBe(44);
     // a narrow row keeps its title: at least 40% of the row's text area, labels give way first
     await page.getByTestId("tasks-row-1836").click();
     const withDrawer = await check();

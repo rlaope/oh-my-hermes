@@ -529,7 +529,7 @@ test("the terminal follows the light theme", async ({ page }) => {
   // what shows: the theme background on the scrollable element, through a transparent viewport
   expect(await page.locator(".xterm-viewport").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
   const bg = () => page.locator(".xterm-scrollable-element").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await bg()).toBe("rgb(11, 9, 13)");
+  expect(await bg()).toBe("rgb(13, 14, 17)");
   await page.evaluate(async () => {
     const m = await import(/* @vite-ignore */ "/src/state/store.ts");
     m.getStore().actions.setTheme("light");

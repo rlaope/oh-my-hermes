@@ -20,8 +20,8 @@
   /* the textarea's own type and wrapping (.composer textarea), so every line breaks at the same place */
   font: inherit;
   font-size: var(--fs-msg);
-  line-height: 20px;
-  padding: 5px 0;
+  line-height: 21px;
+  padding: 2px 4px;
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }

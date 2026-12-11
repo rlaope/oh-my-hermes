@@ -155,7 +155,7 @@ describe("omher's own themes under the Hermes colour set", () => {
   it("leave a theme picked from the catalog, and the catalog itself, as they are", () => {
     setPagePalette("hermes");
     expect(termTheme("dark", { ...TERM_DEFAULTS, themeDark: "dracula" }).background).toBe("#282a36");
-    expect(termThemeById("omher-dark")!.theme.background).toBe("#0b090d");
+    expect(termThemeById("omher-dark")!.theme.background).toBe("#0d0e11");
     const dracula = termThemeById("dracula")!;
     expect(termThemeAsDrawn(dracula)).toBe(dracula);
     expect(termThemeAsDrawn(termThemeById("omher-light")!).theme.background).toBe("#ffffff");
@@ -165,7 +165,7 @@ describe("omher's own themes under the Hermes colour set", () => {
   it("stay the set's pair when one colour is edited, and an edit made under another set joins the pair", () => {
     // what Customize colours stores for one changed colour of the theme in force (settings/terminal/TermColors.tsx)
     const edited = { ...TERM_DEFAULTS, themeDark: "edited", edits: { dark: { base: "omher-dark", colors: { cursor: "#ff0000" } }, light: null } };
-    expect(termTheme("dark", edited)).toMatchObject({ background: "#0b090d", foreground: "#dcd6de", cursor: "#ff0000" });
+    expect(termTheme("dark", edited)).toMatchObject({ background: "#0d0e11", foreground: "#d6d9e0", cursor: "#ff0000" });
     setPagePalette("hermes");
     expect(termTheme("dark", edited)).toMatchObject({ background: "#0e0e23", foreground: "#dcdce0", blue: "#8585ff", cursor: "#ff0000" });
     expect(termThemePick("dark", edited)).toMatchObject({ id: "edited", name: "omher Dark", kind: "dark" });
@@ -218,6 +218,28 @@ describe("omher's own themes under the Amethyst colour set", () => {
     setPagePalette("amethyst");
     for (const mode of ["dark", "light"] as const) {
       const th = termTheme(mode, TERM_DEFAULTS) as Record<string, string | undefined>;
+      for (const key of ["background", "foreground", "cursor", "cursorAccent", ...ANSI_NORMAL, ...ANSI_BRIGHT]) expect(th[key], `${mode} ${key}`).toMatch(/^#[0-9a-f]{6}$/);
+      expect(brightIsBrighter(th)).toBe(true);
+      expect(contrast(th.foreground, th.background), `${mode} foreground`).toBeGreaterThanOrEqual(7);
+      for (const hue of ["red", "green", "yellow", "blue", "magenta", "cyan"]) expect(contrast(th[hue], th.background), `${mode} ${hue}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe("omher's default cool-slate themes (omh)", () => {
+  afterEach(() => setPagePalette("omh"));
+  const contrast = (a: string | undefined, b: string | undefined) => {
+    const [hi, lo] = [luminance(a)!, luminance(b)!].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("matches cool-slate tokens and meets WCAG AA contrast on both modes", () => {
+    setPagePalette("omh");
+    const dark = termTheme("dark", TERM_DEFAULTS) as Record<string, string | undefined>;
+    const light = termTheme("light", TERM_DEFAULTS) as Record<string, string | undefined>;
+    expect(dark).toMatchObject({ background: "#0d0e11", foreground: "#d6d9e0", cursor: "#f3f4f6" });
+    expect(light).toMatchObject({ background: "#ffffff", foreground: "#272b35", cursor: "#111318" });
+    for (const [mode, th] of [["dark", dark], ["light", light]] as const) {
       for (const key of ["background", "foreground", "cursor", "cursorAccent", ...ANSI_NORMAL, ...ANSI_BRIGHT]) expect(th[key], `${mode} ${key}`).toMatch(/^#[0-9a-f]{6}$/);
       expect(brightIsBrighter(th)).toBe(true);
       expect(contrast(th.foreground, th.background), `${mode} foreground`).toBeGreaterThanOrEqual(7);

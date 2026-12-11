@@ -21,12 +21,15 @@ import { UpdateButton } from "./UpdateButton";
 import { FirstRunHint } from "../onboarding/FirstRun";
 import { OmhNotice } from "./OmhNotice";
 import { t } from "../i18n";
-import { hiddenThreadUnread, ThreadTree } from "../threads/ThreadTree";
+import { hiddenThreadUnread, ThreadsFailed, ThreadTree } from "../threads/ThreadTree";
 import { Dock } from "./Dock";
 import { useBotsAbove } from "./dockState";
 import { revealBotTop, revealPending, wholeTopOf } from "./revealBot";
 import { useEdgeFade } from "./edgeFade";
-import { SplitDivider, useSideSplit } from "./SideSplit";
+import { SplitDivider, useOpenBotRoom, useSideSplit } from "./SideSplit";
+
+/** The chevron's words for n threads of a cut bot below BOTS' edge (one function, so the list's ref stays put). */
+const hiddenBelowLabel = (n: number) => t("thread.hiddenBelow", { n });
 import { SidebarResizer } from "./SidebarResizer";
 import { useAutoSplit } from "./autoSplit";
 import { GhDashBar, TasksBar } from "../tasks/TasksBar";
@@ -110,13 +113,16 @@ export function Sidebar() {
     return () => clearInterval(id);
   }, []);
   const botList = useRef<HTMLElement>(null);
-  const botNav = useEdgeFade<HTMLElement>(botList);
+  // the chevron under BOTS says how many of a cut bot's threads wait below it ("2 more")
+  const botNav = useEdgeFade<HTMLElement>(botList, hiddenBelowLabel);
   // the dock: the bots scrolled out of view at the top of BOTS (none at the top: no dock)
   const above = useBotsAbove(botList);
   // BOTS | TERMINALS: auto (each takes what its rows need and they share the rest) or the share the person dragged
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
-  const split = useSideSplit(botSec, termSec);
+  // a saved share never hides the open bot's threads: BOTS keeps room for its row and up to 3 of them
+  const openRoom = useOpenBotRoom(botSec, termSec, botList, s.selectedBot);
+  const split = useSideSplit(botSec, termSec, openRoom);
   const layout = useLayoutConfig();
   const focusTerminals = layout.config.view === "focus-terminals";
   const sidebarHidden = layout.config.sidebar.hidden;
@@ -164,8 +170,9 @@ export function Sidebar() {
     const cur = getLayoutSnapshot().config;
     void writeLayout({ ...cur, sidebar: { ...cur.sidebar, rail: !cur.sidebar.rail } });
   };
+  const [roomsCollapsed, setRoomsCollapsed] = useState(false);
   // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row
-  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length]);
+  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
 
   return (
     <aside
@@ -305,6 +312,7 @@ export function Sidebar() {
                   onAll={(on) => setAllThreads((was) => (on ? [...was, b.name] : was.filter((n) => n !== b.name)))}
                 />
               )}
+              {s.threadsFailed[b.name] && <ThreadsFailed bot={b.name} name={b.display_name} />}
             </BotRow>
             );
           })}
@@ -313,7 +321,7 @@ export function Sidebar() {
         </nav>
       </section>
       )}
-      {mode === "classic" && !focusTerminals && <RoomsSection needle={needle} />}
+      {mode === "classic" && !focusTerminals && <RoomsSection needle={needle} onCollapsedChange={setRoomsCollapsed} />}
       {mode === "classic" && SESSIONS_ENTRY && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
       {SESSIONS_ENTRY && (mode === "classic" || mode === "spaces") && (
       <section

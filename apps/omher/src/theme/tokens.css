@@ -5,83 +5,98 @@
 :root {
   color-scheme: dark;
 
-  /* brand: OMH logo (violet-magenta -> hot pink -> coral) and wordmark (lavender -> lime) */
+  /* brand: OMH logo (violet -> magenta-pink -> rose-pink; white ink keeps 4.5:1+ on every stop) */
   --l1: #a646c4;
-  --l2: #d33c8d;
-  --l3: #e0595e;
+  --l2: #c43280;
+  --l3: #c73c68;
   --w1: #be79d0;
-  --w2: #f07cc4;
-  --w3: #f8929a;
-  --w4: #eaaf55;
+  --w2: #f07bc4;
+  --w3: #f492a8;
+  --w4: #e6a944;
   --w5: #ccd465;
   --g-logo: linear-gradient(120deg, var(--l1), var(--l2) 55%, var(--l3));
-  --g-word: linear-gradient(90deg, var(--w1), var(--w2) 30%, var(--w3) 55%, var(--w4) 80%, var(--w5));
+  --g-word: linear-gradient(90deg, var(--w1), var(--w2) 52%, var(--w3));
+  --g-mark: linear-gradient(135deg, #a646c4 0%, #c83585 55%, #d64572 100%);
 
   /* accent: the colour set the person picks (Settings > Appearance). It paints only the accent points:
-     send button, unread badge, live dots, skill chip, spinner, your bubble. The logo never changes. */
+     send button, unread badge, live dots, skill chip, spinner, your bubble, and top-left brand tag. */
   --a1: var(--l1);
   --a2: var(--l2);
   --a3: var(--l3);
   --g-accent: linear-gradient(120deg, var(--a1), var(--a2) 55%, var(--a3));
-  --on-accent: #fff;
+  --on-accent: #ffffff;
   --spin: var(--w1);
+  --term-run: var(--w1);
 
-  /* surfaces */
-  --page: #050406;
-  --bg: #0b090d;
-  --side: #121014;
-  --raise: #1b181e;
-  --raise2: #232026;
-  --line: #29252c;
-  --line-soft: #1c1a1f;
-  --line-strong: #3d3640;
-  --hover: rgba(255, 255, 255, 0.03);
-  --active-row: var(--raise2);
-  --search-bg: var(--raise2);
+  /* surfaces: deep neutral charcoal-slate matte hierarchy (no purple cast, no blue clash with pink accents) */
+  --page: #09090b;
+  --bg: #0d0e11;
+  --side: #131418;
+  --raise: #191b20;
+  --raise2: #22242b;
+  --line: #292c34;
+  --line-soft: #1e2026;
+  --line-strong: #3e424e;
+  --hover: rgba(255, 255, 255, 0.04);
+  --active-row: #202229;
+  --search-bg: var(--raise);
   --grp-bg: var(--side);
-  --pop: #262229;
-  --seg-on: #3d3843;
-  --knob: #c9c2cc;
-  --toggle-off: #2e2a32;
-  --toggle-off-line: #3d3843;
+  --pop: #1b1d23;
+  --seg-on: #2b2e37;
+  --knob: #dcdfe6;
+  --toggle-off: #272a33;
+  --toggle-off-line: #3a3e4a;
 
   /* text */
-  --ink: #f3eff4;
-  --body: #dcd6de;
-  --muted: #9a929d;
+  --ink: #f3f4f6;
+  --body: #d6d9e0;
+  --muted: #9ca0ab;
   /* 4.5:1 or more on --side and --bg: it carries 11px text (row times, date dividers) */
-  --quiet: #8a828d;
-  --ok: #7fd6a4;
+  --quiet: #888d99;
+  --ok: #5ed49b;
   /* --ok as small text (the sidebar's and NowLine's "✓ 4m 12s"): 4.5:1 or more on --side and --bg */
   --ok-text: var(--ok);
-  --warn-text: var(--w4);
-  --danger: #f08a8a;
-  --accent: #f07cc4;
-  --link: #b9b0ff;
+  --warn: #e6a944;
+  --warn-text: #e6a944;
+  --needs: #e6a23c;
+  --needs-ink: #171207;
+  --needs-text: #e6a944;
+  --needs-soft: color-mix(in srgb, var(--needs) 18%, transparent);
+  --usage-amber: #e6a944;
+  --usage-red: #f28286;
+  --danger: #f28286;
+  --accent: #eb7bc4;
+  --link: #9eb5ff;
 
-  /* bubbles: filled on both sides, no border */
-  --bub-bot: #1d1a20;
-  --bub-me: #3c2a3b;
-  --user: #26222a;
+  /* pull request state marks (GitHub semantics) */
+  --pr-open: #3fb950;
+  --pr-merged: #a371f7;
+  --pr-closed: #f85149;
+  --pr-draft: #8b96a8;
+
+  /* bubbles: filled on both sides by default (soft); deep charcoal bot bubble + subtle mauve-charcoal user bubble */
+  --bub-bot: #17191e;
+  --bub-me: #23222b;
+  --user: #22242b;
 
   /* the 16 terminal colours a step's output and a code block's highlighting draw with (src/lib/ansi.ts, Markdown's
      code blocks): each 4.5:1 or more on --bg, a bot bubble and a code block, so black and white read as grays */
-  --ansi-0: #8a828d;
-  --ansi-1: #f08a8a;
-  --ansi-2: #7fd6a4;
-  --ansi-3: #e6c46a;
-  --ansi-4: #7aa7f5;
-  --ansi-5: #d68ae0;
-  --ansi-6: #6fd0d8;
-  --ansi-7: #dcd6de;
-  --ansi-8: #9a929d;
-  --ansi-9: #ff9f9f;
-  --ansi-10: #9be8b9;
-  --ansi-11: #f2da8a;
-  --ansi-12: #9cc0ff;
-  --ansi-13: #e8a8f0;
-  --ansi-14: #93e2e8;
-  --ansi-15: #f3eff4;
+  --ansi-0: #888d99;
+  --ansi-1: #f28286;
+  --ansi-2: #5ed49b;
+  --ansi-3: #e6bc5c;
+  --ansi-4: #7eaaf8;
+  --ansi-5: #d28ce8;
+  --ansi-6: #67cfd8;
+  --ansi-7: #d6d9e0;
+  --ansi-8: #9ca0ab;
+  --ansi-9: #ff9d9f;
+  --ansi-10: #8ee6b7;
+  --ansi-11: #f2d27d;
+  --ansi-12: #9ec2ff;
+  --ansi-13: #e4aaf5;
+  --ansi-14: #8ce2e8;
+  --ansi-15: #f3f4f6;
 
   /* elsewhere source squares */
   --src-discord: #5865f2;
@@ -129,9 +144,9 @@
   /* ui-monospace is Safari's only: Windows gets Cascadia Mono or Consolas by name, not the generic fallback */
   --mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, monospace;
 
-  --shadow: 0 40px 120px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --pop-shadow: 0 18px 48px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.04);
-  --scrollbar: #2c272f;
+  --shadow: 0 32px 96px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --pop-shadow: 0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --scrollbar: #2e313b;
 }
 
 /* the UI language's own CJK fonts first (i18n sets `<html lang>`); Latin text still takes the Latin fonts */
@@ -143,59 +158,77 @@
 }
 
 [data-theme="light"] {
+  --a1: #8c34b0;
+  --a2: #b32872;
+  --a3: #bc315e;
   --spin: var(--accent); /* the wordmark pink is 3:1 on white: a spinner that thin needs more */
+  --term-run: #8d36ae;
+  --g-word: linear-gradient(90deg, #7c2da8, #b32872 55%, #c23562);
+  --g-mark: linear-gradient(135deg, #7c2da8 0%, #ad226d 55%, #bd2f5c 100%);
   color-scheme: light;
 
-  --page: #e8e5ea;
+  --page: #e8eaee;
   --bg: #ffffff;
-  --side: #f7f5f8;
-  --raise: #f2eff3;
-  --raise2: #e9e5eb;
-  --line: #e3dee5;
-  --line-soft: #efecf1;
-  --line-strong: #cbc4cf;
-  --hover: rgba(0, 0, 0, 0.035);
-  --active-row: #ebe7ee;
-  --search-bg: #ebe7ee;
-  --grp-bg: #faf8fb;
+  --side: #f5f6f8;
+  --raise: #eef0f3;
+  --raise2: #e4e7ec;
+  --line: #dadde4;
+  --line-soft: #e8eaef;
+  --line-strong: #c0c5d0;
+  --hover: rgba(17, 19, 24, 0.04);
+  --active-row: #e7e9ee;
+  --search-bg: #eceef2;
+  --grp-bg: #f8f9fa;
   --pop: #ffffff;
   --seg-on: #ffffff;
   --knob: #ffffff;
-  --toggle-off: #d9d3dc;
-  --toggle-off-line: #cbc4cf;
+  --toggle-off: #cfd3dc;
+  --toggle-off-line: #bcc1cc;
 
-  --ink: #19151b;
-  --body: #2c2630;
-  --muted: #605864;
-  --quiet: #756d7a;
-  --ok: #1f8a52;
-  --ok-text: #17743f;
-  --warn-text: #8B5808;
-  --danger: #c0392b;
-  --accent: #c4367f;
-  --link: #5b4fd1;
+  --ink: #111318;
+  --body: #272b35;
+  --muted: #555a66;
+  --quiet: #656b78;
+  --ok: #167c4b;
+  --ok-text: #147244;
+  --warn: #9a6008;
+  --warn-text: #8c5606;
+  --needs: #d48a1c;
+  --needs-ink: #171207;
+  --needs-text: #8c5606;
+  --needs-soft: color-mix(in srgb, var(--needs) 18%, transparent);
+  --usage-amber: #9a6008;
+  --usage-red: #c4343b;
+  --danger: #c4343b;
+  --accent: #b32872;
+  --link: #3b5bcc;
 
-  --bub-bot: #f2f0f4;
-  --bub-me: #f3dcea;
-  --user: #f0edf2;
+  --pr-open: #1a7f37;
+  --pr-merged: #8250df;
+  --pr-closed: #cf222e;
+  --pr-draft: #59636e;
+
+  --bub-bot: #f2f3f6;
+  --bub-me: #eee9f2;
+  --user: #eef0f3;
 
   /* the light theme's 16: darker than a terminal's, so each keeps 4.5:1 on the gray of a code block */
-  --ansi-0: #19151b;
-  --ansi-1: #a82a1e;
-  --ansi-2: #136b3c;
-  --ansi-3: #6e5200;
-  --ansi-4: #1f4fb8;
-  --ansi-5: #8f2a8b;
-  --ansi-6: #0a6670;
-  --ansi-7: #57505b;
-  --ansi-8: #5f5864;
-  --ansi-9: #8f2016;
-  --ansi-10: #105c33;
-  --ansi-11: #5f4700;
-  --ansi-12: #183f96;
-  --ansi-13: #7a2276;
-  --ansi-14: #08575f;
-  --ansi-15: #2c2630;
+  --ansi-0: #111318;
+  --ansi-1: #b52b22;
+  --ansi-2: #126d3e;
+  --ansi-3: #705200;
+  --ansi-4: #1d52bd;
+  --ansi-5: #8d2c8d;
+  --ansi-6: #096772;
+  --ansi-7: #555a66;
+  --ansi-8: #525866;
+  --ansi-9: #962018;
+  --ansi-10: #0e5d34;
+  --ansi-11: #5e4400;
+  --ansi-12: #16429c;
+  --ansi-13: #782378;
+  --ansi-14: #075862;
+  --ansi-15: #272b35;
 
   --src-slack: #d08a1e;
 
@@ -207,92 +240,149 @@
   --sp-4: #1e5ba8;
   --sp-5: #9e315b;
 
-  --shadow: 0 30px 80px rgba(40, 20, 40, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
-  --pop-shadow: 0 12px 32px rgba(40, 20, 40, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.05);
-  --scrollbar: #d6d0d9;
+  --shadow: 0 28px 72px rgba(17, 19, 24, 0.14), 0 0 0 1px rgba(17, 19, 24, 0.08);
+  --pop-shadow: 0 12px 32px rgba(17, 19, 24, 0.12), 0 0 0 1px rgba(17, 19, 24, 0.06);
+  --scrollbar: #cdd1da;
 }
 
 /* ---- colour sets ------------------------------------------------------------------------------
-   Each sets the accent gradient, the brand mark/wordmark gradient, the link colour and your bubble's
-   tint, for dark and light. "omh" is the default above. Selection states stay neutral in accent sets.
-   "hermes" and "amethyst" also redefine surfaces, text and dividers in their own sections below. */
+   Each sets the accent gradient, the brand mark/wordmark gradient, accent ink, the link colour and
+   your bubble's tint, for both dark and light themes so the top-left logo tag adapts to every theme
+   and palette. "hermes" and "amethyst" also redefine surfaces, text and dividers below. */
 
 /* "omh" restated so a swatch inside another set still shows the logo colours */
 [data-palette="omh"] {
   --a1: var(--l1);
   --a2: var(--l2);
   --a3: var(--l3);
+  --g-mark: linear-gradient(135deg, #a646c4 0%, #c83585 55%, #d64572 100%);
+}
+[data-theme="light"][data-palette="omh"] {
+  --a1: #8c34b0;
+  --a2: #b32872;
+  --a3: #bc315e;
+  --g-mark: linear-gradient(135deg, #7c2da8 0%, #ad226d 55%, #bd2f5c 100%);
 }
 [data-palette="graphite"] {
   --a1: #6a707c;
   --a2: #565c67;
   --a3: #454a54;
+  --accent: #b0b6c2;
   --spin: #a3a8b1;
+  --term-run: #a3a8b1;
   --link: #c9cdd4;
-  --bub-me: #34363b;
+  --bub-me: #282a30;
   --g-word: linear-gradient(90deg, #d6dae2, #a8aeb9 55%, #848b97);
+  --g-mark: linear-gradient(135deg, #727986 0%, #565c67 55%, #414650 100%);
 }
 [data-palette="ocean"] {
   --a1: #2457c9;
   --a2: #2f6fe4;
   --a3: #3a7fe0;
+  --accent: #6aaeff;
   --spin: #5ea2f5;
+  --term-run: #5ea2f5;
   --link: #8cbcff;
   --bub-me: #1f3150;
   --g-word: linear-gradient(90deg, #8cbcff, #5ea2f5 55%, #7fd1d6);
+  --g-mark: linear-gradient(135deg, #2457c9 0%, #2f6fe4 55%, #3a8ae8 100%);
 }
 [data-palette="forest"] {
   --a1: #157a51;
   --a2: #1d9160;
   --a3: #3c9d58;
+  --accent: #5ad096;
   --spin: #4cc08a;
+  --term-run: #4cc08a;
   --link: #86d9ab;
   --bub-me: #1d3a2c;
   --g-word: linear-gradient(90deg, #86d9ab, #4cc08a 55%, #a8d870);
+  --g-mark: linear-gradient(135deg, #157a51 0%, #1d9160 55%, #35a064 100%);
 }
 [data-palette="sunset"] {
   --a1: #d2461f;
   --a2: #df6430;
   --a3: #e5873a;
+  --accent: #f4935a;
   --spin: #f2884b;
+  --term-run: #f2884b;
   --link: #ffb48c;
   --bub-me: #45291d;
   --g-word: linear-gradient(90deg, #ffb48c, #f2884b 55%, #eaaf55);
+  --g-mark: linear-gradient(135deg, #c9401a 0%, #df6430 55%, #e5873a 100%);
 }
 [data-palette="rose"] {
   --a1: #c42f66;
   --a2: #d6477c;
   --a3: #de6390;
+  --accent: #f282aa;
   --spin: #ec6a9a;
+  --term-run: #ec6a9a;
   --link: #ffa3c2;
   --bub-me: #45202f;
   --g-word: linear-gradient(90deg, #ffa3c2, #ec6a9a 55%, #e8a0b8);
+  --g-mark: linear-gradient(135deg, #be2b62 0%, #d6477c 55%, #de6390 100%);
 }
 
 [data-theme="light"][data-palette="graphite"] {
+  --a1: #4b515c;
+  --a2: #3d434d;
+  --a3: #30353e;
+  --accent: #444a55;
+  --spin: #444a55;
+  --term-run: #444a55;
   --link: #3f4550;
   --bub-me: #e4e5e8;
   --g-word: linear-gradient(90deg, #3f4550, #565c67 55%, #6a707c);
+  --g-mark: linear-gradient(135deg, #525864 0%, #3d434d 55%, #2e333c 100%);
 }
 [data-theme="light"][data-palette="ocean"] {
+  --a1: #1a47b0;
+  --a2: #2159c8;
+  --a3: #1d6bc2;
+  --accent: #1d5fd1;
+  --spin: #1d5fd1;
+  --term-run: #1d5fd1;
   --link: #1d5fd1;
   --bub-me: #d8e7fa;
   --g-word: linear-gradient(90deg, #1d5fd1, #2f6fe4 55%, #0f7f86);
+  --g-mark: linear-gradient(135deg, #1a47b0 0%, #2159c8 55%, #1274a8 100%);
 }
 [data-theme="light"][data-palette="forest"] {
+  --a1: #106341;
+  --a2: #15784e;
+  --a3: #2a8046;
+  --accent: #16794d;
+  --spin: #16794d;
+  --term-run: #16794d;
   --link: #16794d;
   --bub-me: #d9eedf;
   --g-word: linear-gradient(90deg, #157a51, #1d9160 55%, #3c8d45);
+  --g-mark: linear-gradient(135deg, #106341 0%, #15784e 55%, #2a8046 100%);
 }
 [data-theme="light"][data-palette="sunset"] {
+  --a1: #ad3412;
+  --a2: #be4a1c;
+  --a3: #c4651c;
+  --accent: #b5451a;
+  --spin: #b5451a;
+  --term-run: #b5451a;
   --link: #b5521f;
   --bub-me: #fae4d4;
   --g-word: linear-gradient(90deg, #b5451a, #d25624 55%, #b87414);
+  --g-mark: linear-gradient(135deg, #ad3412 0%, #be4a1c 55%, #c4651c 100%);
 }
 [data-theme="light"][data-palette="rose"] {
+  --a1: #a12051;
+  --a2: #b52d62;
+  --a3: #bd3c6e;
+  --accent: #b8285f;
+  --spin: #b8285f;
+  --term-run: #b8285f;
   --link: #b8285f;
   --bub-me: #f8dce6;
   --g-word: linear-gradient(90deg, #b8285f, #d6477c 55%, #a83c6a);
+  --g-mark: linear-gradient(135deg, #a12051 0%, #b52d62 55%, #bd3c6e 100%);
 }
 
 /* ---- "hermes": Hermes Agent's desktop app ---------------------------------------------------------
@@ -348,9 +438,11 @@
   --ok: #3fd68a;
   --danger: #ff7373;
   --accent: #8585ff;
+  --term-run: #8585ff;
 
   --bub-bot: #151530;
   --user: #1c1c36;
+  --g-mark: linear-gradient(135deg, #0000f2 0%, #1a1aff 55%, #4d4dff 100%);
 
   --shadow: 0 40px 120px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(242, 242, 242, 0.08);
   --pop-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(242, 242, 242, 0.1);
@@ -382,10 +474,12 @@
   --accent: #0000f2;
   --link: #0000f2;
   --spin: #0000f2; /* the accent block's lightened blue is 3:1 on white: a spinner that thin needs more */
+  --term-run: #0000f2;
 
   --bub-bot: #f2f2f2;
   --bub-me: #e0e0fd; /* the blue at 12% on white */
   --user: #eeeeee;
+  --g-mark: linear-gradient(135deg, #0000c8 0%, #0000f2 55%, #3333ff 100%);
 
   --shadow: 0 30px 80px rgba(18, 20, 38, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --pop-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.06);
@@ -433,6 +527,7 @@
   --ok-text: #6fd1a0;
   --danger: #ee868e;
   --accent: #b9a3e9;
+  --term-run: #b9a3e9;
   --g-word: linear-gradient(90deg, #b9a3e9 0%, #ce8fd2 46%, #e0a2ba 78%, #eaaf55 100%);
   --g-mark: linear-gradient(135deg, #b9a3e9 0%, #ce8fd2 52%, #e29eb8 100%);
   --bub-me-grad: linear-gradient(135deg, #211834 0%, #2c1d30 100%);
@@ -477,6 +572,7 @@
   --accent: #6a48b0;
   --link: #5d42a8;
   --spin: #6a48b0;
+  --term-run: #6a48b0;
   --g-word: linear-gradient(90deg, #5c3da3 0%, #883f80 48%, #a84c72 80%, #b07420 100%);
   --g-mark: linear-gradient(135deg, #6441ab 0%, #8b4284 52%, #ae4f74 100%);
   --bub-me-grad: linear-gradient(135deg, #ece5fa 0%, #f5e6f0 100%);
