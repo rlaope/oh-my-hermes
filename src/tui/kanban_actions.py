@@ -10,6 +10,15 @@ import shutil
 import sqlite3
 import subprocess
 
+from ..plugin_bundle.omh.kanban_board_reader import (
+    _evaluate_verification_event,
+    _run_head_sha,
+    _verification_expected_target,
+)
+from ..plugin_bundle.omh.kanban_receipt_store import (
+    load_lifecycle_receipt,
+    load_lifecycle_recorded_head_sha,
+)
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .bot_board import board_homes
 from .history import history_path
@@ -56,6 +65,8 @@ class Ticket:
     model: str = ""
     provider: str = ""
     profiles: tuple[str, ...] = ()
+    verification_status: str = ""
+    verified_commit_sha: str = ""
 
     @property
     def needs_you(self) -> bool:
@@ -96,6 +107,8 @@ class KanbanClient:
         home = history.parent.expanduser() if history else Path.home() / ".hermes"
         self.home = home.parent.parent if home.parent.name == "profiles" else home
         self.root = Path(environ.get("HERMES_KANBAN_HOME", "").strip() or self.home).expanduser().absolute()
+        raw_omh_home = environ.get("OMH_HOME", "").strip()
+        self.omh_home = Path(raw_omh_home).expanduser().absolute() if raw_omh_home else (Path.home() / ".omh")
         self.env = dict(environ)
         self.path = environ.get("PATH")
         # Do not turn a fenced worker environment into an operator environment.
@@ -163,22 +176,126 @@ class KanbanClient:
                     "SELECT id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
                     "model_override,provider_override FROM tasks WHERE id = ?", (ticket_id,),
                 ).fetchall()
+            tables = {
+                row[0]
+                for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            has_runs = "task_runs" in tables
+            has_events = "task_events" in tables
             tickets = []
             for row in rows:
                 if not TASK_ID.fullmatch(row["id"]):
                     continue
                 # Event IDs also distinguish a task that left and re-entered a
                 # status before submit. They are not a compare-and-swap token.
-                event = db.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (row["id"],)).fetchone()[0] if ticket_id else None
+                event = db.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (row["id"],)).fetchone()[0] if (ticket_id and has_events) else None
+                verification_status, verified_commit_sha = self._verification(
+                    db,
+                    row["id"],
+                    has_runs=has_runs,
+                    has_events=has_events,
+                    board=board,
+                    omh_home=self.omh_home,
+                )
                 ticket = Ticket(
                     TicketRef(board, row["id"]), row["title"], row["status"], row["assignee"] or "",
                     row["block_kind"], bool(row["claim_lock"] or row["worker_pid"] or row["current_run_id"]),
                     (*tuple(row)[1:], event), model=row["model_override"] or "", provider=row["provider_override"] or "",
+                    verification_status=verification_status, verified_commit_sha=verified_commit_sha,
                 )
                 tickets.append(self._details(db, ticket) if details else ticket)
             return tickets
         finally:
             db.close()
+
+    @staticmethod
+    def _verification(
+        db: sqlite3.Connection,
+        task_id: str,
+        *,
+        has_runs: bool,
+        has_events: bool,
+        board: str = "default",
+        omh_home: Path | None = None,
+    ) -> tuple[str, str]:
+        ledger_receipt = load_lifecycle_receipt(omh_home, board=board, task_id=task_id) if omh_home else None
+        payload: object = ledger_receipt
+        if payload is None:
+            if not has_events:
+                return ("none", "")
+            ev_row = db.execute(
+                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'verification_receipt' ORDER BY id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if not ev_row or not ev_row[0]:
+                return ("none", "")
+            try:
+                payload = json.loads(ev_row[0]) if isinstance(ev_row[0], str) else ev_row[0]
+            except ValueError:
+                payload = {"raw": ev_row[0]}
+        expected_run_id: int | None = None
+        expected_head_sha = ""
+        if has_runs:
+            run_row = db.execute(
+                "SELECT id, metadata FROM task_runs WHERE task_id = ? ORDER BY COALESCE(started_at, 0) DESC, id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if run_row:
+                raw_run_id = run_row[0]
+                run_metadata = run_row[1]
+                review_req_run_id: int | None = None
+                review_req_head_sha = ""
+                claimed_source_status: dict[int, str] = {}
+                if has_events:
+                    event_cols = {
+                        str(col[1]) for col in db.execute("PRAGMA table_info(task_events)").fetchall()
+                    }
+                    if "run_id" in event_cols:
+                        req_row = db.execute(
+                            "SELECT run_id FROM task_events WHERE task_id = ? AND kind = 'review_requested' "
+                            "AND run_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+                            (task_id,),
+                        ).fetchone()
+                        if req_row and isinstance(req_row[0], int) and not isinstance(req_row[0], bool):
+                            review_req_run_id = req_row[0]
+                            req_run_row = db.execute(
+                                "SELECT metadata FROM task_runs WHERE id = ?",
+                                (review_req_run_id,),
+                            ).fetchone()
+                            if req_run_row:
+                                review_req_head_sha = _run_head_sha(req_run_row[0])
+                        if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool):
+                            claim_row = db.execute(
+                                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'claimed' "
+                                "AND run_id = ? ORDER BY id DESC LIMIT 1",
+                                (task_id, raw_run_id),
+                            ).fetchone()
+                            if claim_row and isinstance(claim_row[0], str) and claim_row[0].strip():
+                                try:
+                                    claim_payload = json.loads(claim_row[0])
+                                except ValueError:
+                                    claim_payload = None
+                                if isinstance(claim_payload, dict) and claim_payload.get("source_status") == "review":
+                                    claimed_source_status[raw_run_id] = "review"
+                expected_run_id, expected_head_sha = _verification_expected_target(
+                    {
+                        "run_id": raw_run_id,
+                        "run_metadata": run_metadata,
+                        "review_requested_run_id": review_req_run_id,
+                        "review_requested_head_sha": review_req_head_sha,
+                        "claimed_source_status": claimed_source_status,
+                    }
+                )
+        if not expected_head_sha and omh_home:
+            expected_head_sha = load_lifecycle_recorded_head_sha(
+                omh_home, board=board, task_id=task_id, run_id=expected_run_id
+            )
+        return _evaluate_verification_event(
+            payload,
+            expected_run_id=expected_run_id,
+            expected_task_id=task_id,
+            expected_head_sha=expected_head_sha,
+        )
 
     @staticmethod
     def _details(db: sqlite3.Connection, ticket: Ticket) -> Ticket:
