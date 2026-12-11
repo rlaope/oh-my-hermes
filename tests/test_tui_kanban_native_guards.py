@@ -668,5 +668,109 @@ class StockHermesOptionalIntegrationTests(unittest.TestCase):
             self.assertEqual(snap3["assignee"], "default")
 
 
+class CarryMainContractTests(unittest.TestCase):
+    """The workspace keeps main's Kanban contracts: lineage gate, worker fence, board.json, verification badge."""
+
+    def setUp(self) -> None:
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-guards-carry-")))
+        self.root, self.omh = tmp / "hermes", tmp / "omh"
+        self.root.mkdir()
+        self.omh.mkdir()
+        db = sqlite3.connect(self.root / "kanban.db")
+        try:
+            db.executescript(SCHEMA_SQL)
+            for tid in ("t_aaaa0001", "t_aaaa0002"):
+                db.execute(
+                    "INSERT INTO tasks (id, title, status, assignee, priority, created_at, workspace_kind, workspace_path) "
+                    "VALUES (?, 'Review me', 'review', 'bot', 0, 1000, 'worktree', ?)",
+                    (tid, str(tmp / "no-workspace")),
+                )
+            db.commit()
+        finally:
+            db.close()
+        self.env = {"HERMES_KANBAN_HOME": str(self.root), "OMH_HOME": str(self.omh), "PATH": "/usr/bin:/bin"}
+
+    def _client(self, env=None) -> GuardedHermesClient:
+        return GuardedHermesClient(env or self.env, kanban_home=str(self.root), hermes_cmd=["hermes-stock"])
+
+    def test_complete_and_request_review_keep_the_lineage_gate(self) -> None:
+        from omh.plugin_bundle.omh.kanban_lifecycle import register_task_contract
+
+        register_task_contract(
+            omh_home=self.omh, board="default", task_id="t_aaaa0001", verify_required=True,
+            verify_commands=[{"check_id": "unit", "tier": "unit", "argv": ["python3", "-B", "-m", "unittest", "t.py"]}],
+            hermes_home=self.root,
+        )
+        client = self._client()
+        done = subprocess.CompletedProcess(["hermes"], 0, stdout="ok", stderr="")
+        for action, args in (("complete", ["--", "t_aaaa0001"]), ("request-review", ["--summary=x", "--", "t_aaaa0001"])):
+            with self.subTest(action=action), patch("omh.tui.kanban_guards.subprocess.run", return_value=done) as run:
+                snap = client.show_snapshot("default", "t_aaaa0001")
+                assert snap is not None
+                receipt = client.execute_guarded("default", action, args, task_id="t_aaaa0001",
+                                                 pin=PreconditionPin.from_snapshot(snap["snapshot"]))
+                run.assert_not_called()
+                self.assertFalse(receipt.ok)
+                self.assertFalse(receipt.db_committed)
+                self.assertIn("verify-task", receipt.message)
+        # A task with no OMH contract still completes as before.
+        with patch("omh.tui.kanban_guards.subprocess.run", return_value=done) as run:
+            snap = client.show_snapshot("default", "t_aaaa0002")
+            assert snap is not None
+            receipt = client.execute_guarded("default", "complete", ["--", "t_aaaa0002"], task_id="t_aaaa0002",
+                                             pin=PreconditionPin.from_snapshot(snap["snapshot"]))
+            run.assert_called_once()
+            self.assertTrue(receipt.ok)
+
+    def test_cron_worker_env_is_fenced_like_the_row_actions(self) -> None:
+        from omh.tui.kanban_operations import KanbanOperationsService
+        from omh.tui.kanban_ticket import TicketMutator
+
+        for marker in ("HERMES_CRON_SESSION", "_HERMES_CRON_WORKER_BOOT"):
+            env = {**self.env, marker: "1"}
+            with self.subTest(marker=marker), patch("omh.tui.kanban_guards.subprocess.run") as run:
+                guarded = self._client(env)
+                self.assertTrue(guarded.fenced)
+                self.assertFalse(guarded.probe_capabilities().supported)
+                res = TicketMutator(guarded, environ=env, root=self.root).capture_triage("default", "from cron")
+                self.assertFalse(res.ok)
+                self.assertTrue(KanbanOperationsService(env, kanban_home=str(self.root), guarded_client=guarded).fenced)
+                run.assert_not_called()
+
+    def test_default_board_metadata_is_read_where_hermes_writes_it(self) -> None:
+        from omh.tui.kanban_query import read_board_info
+
+        meta = self.root / "kanban" / "boards" / "default"
+        meta.mkdir(parents=True)
+        (meta / "board.json").write_text(json.dumps({"default_assignee": "alpha", "dispatch_enabled": False}),
+                                         encoding="utf-8")
+        info = read_board_info(self.root, "default", "default")
+        self.assertEqual(info.default_assignee, "alpha")
+        self.assertIs(info.dispatch_enabled, False)
+        self.assertEqual(info.path, self.root / "kanban.db")
+
+    def test_workspace_page_carries_the_verification_badge(self) -> None:
+        from omh.tui.kanban_actions import KanbanClient, TicketRef
+        from omh.tui.kanban_query import BoardQuery
+
+        db = sqlite3.connect(self.root / "kanban.db")
+        try:
+            db.execute("UPDATE tasks SET current_run_id = 1 WHERE id = 't_aaaa0001'")
+            db.execute("INSERT INTO task_runs (id, task_id, profile, status, started_at) VALUES (1, 't_aaaa0001', 'bot', 'done', 1)")
+            db.execute(
+                "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES ('t_aaaa0001', 1, 'verification_receipt', ?, 1)",
+                (json.dumps({"ok": True, "run_id": 1, "commit_sha": "a" * 40}),),
+            )
+            db.commit()
+        finally:
+            db.close()
+        client = KanbanClient(self.env)
+        expected = client.state(TicketRef("default", "t_aaaa0001")).verification_status
+        self.assertTrue(expected)
+        page = client.query(BoardQuery(board="default", lens="all", limit=10))
+        by_id = {t.ref.id: t.verification_status for t in page.tickets}
+        self.assertEqual(by_id["t_aaaa0001"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,7 +24,7 @@ from typing import Any
 
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .composer import Composer
-from .kanban_actions import IO_ERRORS, SLUG, TASK_ID, Ticket
+from .kanban_actions import IO_ERRORS, SLUG, TASK_ID, WORKER_FENCE_VARS, Ticket
 from .kanban_guards import (
     GuardedHermesClient,
     PreconditionPin,
@@ -49,7 +49,7 @@ from .theme import Theme
 from .width import truncate_line, wrap_line
 
 
-_FENCED_ENV_KEYS = ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB")
+_FENCED_ENV_KEYS = WORKER_FENCE_VARS
 _DISPOSITION_VALUES = (
     "read_only",
     "interactive",

@@ -98,7 +98,9 @@ def _read_board_meta(board_dir: Path) -> tuple[bool, bool | None, str | None]:
 
 def read_board_info(root: Path, slug: str, current_slug: str) -> BoardInfo:
     directory = root if slug == "default" else root / "kanban" / "boards" / slug
-    archived, dispatch_enabled, default_assignee = _read_board_meta(directory)
+    # Hermes keeps every board's board.json under kanban/boards/<slug>/, `default` included; only default's
+    # database stays at the root (`hermes_cli.kanban_db.board_dir`).
+    archived, dispatch_enabled, default_assignee = _read_board_meta(root / "kanban" / "boards" / slug)
     return BoardInfo(
         slug=slug,
         path=directory / "kanban.db",

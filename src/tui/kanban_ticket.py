@@ -20,6 +20,7 @@ from .kanban_actions import (
     IO_ERRORS,
     SLUG,
     TASK_ID,
+    WORKER_FENCE_VARS,
     Action,
     KanbanError,
     Ticket,
@@ -81,10 +82,7 @@ def _clean_env(environ: Mapping[str, str] | None) -> dict[str, str]:
 
 
 def _is_fenced_worker_env(environ: Mapping[str, str]) -> bool:
-    return any(
-        environ.get(key)
-        for key in ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB")
-    )
+    return any(environ.get(key) for key in WORKER_FENCE_VARS)
 
 
 def _resolve_root(environ: Mapping[str, str]) -> Path:

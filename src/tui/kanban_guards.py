@@ -20,12 +20,17 @@ from typing import Any
 
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .history import history_path
-from .kanban_actions import SLUG, TASK_ID
+from .kanban_actions import SLUG, TASK_ID, WORKER_FENCE_VARS
 
 CONTRACT_VERSION = "hermes-kanban-stock-cli-v1"
 EXPECTED_SCHEMA_VERSION = 1
 
-_FENCED_ENV_KEYS = ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB", "HERMES_KANBAN_RUN_ID")
+# The same fence as the row actions (`kanban_actions.WORKER_FENCE_VARS`: workers, delegated children, cron), plus
+# the run id a dispatched worker carries.
+_FENCED_ENV_KEYS = (*WORKER_FENCE_VARS, "HERMES_KANBAN_RUN_ID")
+# The CLI verbs OMH's lineage gate guards for the agent tools `kanban_complete` / `kanban_request_review`
+# (`plugin_bundle/omh/kanban_lifecycle.evaluate_completion_gate`); the workspace must not be a way around it.
+_LIFECYCLE_GATED = {"complete": "kanban_complete", "request-review": "kanban_request_review"}
 _FORBIDDEN_FLAGS = frozenset({"--force", "--delete", "--rm", "--switch", "--reclaim", "--admission", "--board"})
 _PLUGIN_BANNER_RE = re.compile(r"^\[[a-zA-Z0-9_.-]+\]\s+\d+\s+tools?\s+registered\b")
 
@@ -254,6 +259,8 @@ class GuardedHermesClient:
         self.env = dict(environ)
         self.root = _resolve_root(self.env, kanban_home)
         self.env["HERMES_KANBAN_HOME"] = str(self.root)
+        raw_omh_home = self.env.get("OMH_HOME", "").strip()
+        self.omh_home = Path(raw_omh_home).expanduser().absolute() if raw_omh_home else Path.home() / ".omh"
         self.fenced = any(self.env.get(key) for key in _FENCED_ENV_KEYS)
         self.hermes_cmd = tuple(hermes_cmd) if hermes_cmd else None
         self.timeout_s = timeout_s
@@ -647,6 +654,21 @@ class GuardedHermesClient:
                 message="The attachment ID does not belong to this ticket on the pinned board.",
                 db_committed=False, comment_written=False,
             )
+        if (gated_tool := _LIFECYCLE_GATED.get(action)) is not None:
+            # On demand: the gate pulls in the evidence runner, which browsing never needs.
+            from ..plugin_bundle.omh.kanban_lifecycle import evaluate_completion_gate
+
+            allowed, code, detail = evaluate_completion_gate(
+                omh_home=self.omh_home, hermes_home=self.root, board=board, task_id=task_id, tool_name=gated_tool,
+            )
+            if not allowed:
+                return TypedReceipt(
+                    ok=False, outcome="unsupported", action=action, board=board, task_id=task_id,
+                    conflict_code=code,
+                    message=(f"OMH verification gate refused {action} ({code}): {detail}. "
+                             f"Run `omh coding verify-task --board {board} --task-id {task_id}` first."),
+                    before=before_snap, db_committed=False, comment_written=False,
+                )
 
         try:
             proc = self._run_raw("--board", board, action, *args)

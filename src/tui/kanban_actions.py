@@ -371,9 +371,19 @@ class KanbanClient:
         db = connect_readonly(path, timeout=0.25)
         try:
             try:
-                return query_board_sqlite(db, q, info, TASK_ID, Ticket, TicketRef)
+                page = query_board_sqlite(db, q, info, TASK_ID, Ticket, TicketRef)
             except ValueError as error:
                 raise KanbanError(str(error)) from None
+            # The workspace list shows the same verification badge as the row actions (`_read`).
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            tickets = [
+                replace(ticket, **dict(zip(("verification_status", "verified_commit_sha"), self._verification(
+                    db, ticket.ref.id, has_runs="task_runs" in tables, has_events="task_events" in tables,
+                    board=q.board, omh_home=self.omh_home,
+                ))))
+                for ticket in page.tickets
+            ]
+            return replace(page, tickets=tickets)
         finally:
             db.close()
 
