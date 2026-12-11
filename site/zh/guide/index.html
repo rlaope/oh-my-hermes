@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -442,6 +442,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <title>Oh My Hermes 入门指南：安装、模型路由与工作流</title><link rel="canonical" href="https://omher.app/zh/guide/"><meta property="og:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="twitter:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta property="og:description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta name="twitter:description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/guide/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"入门指南","item":"https://omher.app/zh/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
@@ -468,7 +474,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">始终最新</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh 终端界面</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher 桌面应用</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">更多</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">更多</i></a>
 </nav>
 
 <main id="content">
@@ -657,8 +664,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">手机上的 omh-mobile</h2><p class="body" data-i18n="guide.mobile.body">一款通过 SSH 连接你自己一台电脑的 Android 应用。它显示电脑和 OMH 的状态，在手机终端里打开 OMH TUI，状态也会显示在主屏幕小部件上。它不调用任何模型或 API。</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">构建并安装应用</h3><p data-i18n-html="guide.mobile.s1.d">目前还没有应用商店版本，也没有预构建的 APK。在 <code>apps/omh-mobile</code> 里运行 <code>pnpm install</code> 和下面的构建（需要 Android SDK、NDK 和 JDK 17），再用 <code>adb install</code> 安装 APK。</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">复制</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">与电脑配对</h3><p data-i18n="guide.mobile.s2.d">应用的设置页会显示这条带有应用自身密钥的命令。复制后在电脑上运行，或交给那台电脑上的编码代理。</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">固定主机密钥并打开</h3><p data-i18n-html="guide.mobile.s3.d">输入命令打印出的主机、端口和用户，核对指纹后固定。终端会接入 tmux 会话 <code>omh-mobile</code>，手机离开时它也会继续运行。</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">主屏幕小部件</h3><p data-i18n-html="guide.mobile.widgets">18 个 Android 小部件：状态、todo、DAG 运行、会话、仪表和 ASCII 艺术。四个金色 Hermes 小部件会在 <code>hermes-mobile</code> 里打开 Hermes Agent TUI。</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">不在家时</h3><p data-i18n="guide.mobile.away">通往电脑的线路需要你自己准备，比如 Tailscale。应用不开放端口，也不运行中继。</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">暂不支持</h3><p data-i18n="guide.mobile.not">iOS 版暂未提供，应用也连不上 Windows 电脑。电脑需要 macOS 或 Linux、OMH、SSH 服务器和 tmux。</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">安装指南与故障排查</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">其他功能</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">其他功能</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">把编码任务交给 Claude Code 或 Codex，运行中也能随时调整方向。</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">验证状态</h3><p data-i18n="guide.more.evidence">只有测试、审查或 CI 实际通过，运行才算经过验证。</p></div>

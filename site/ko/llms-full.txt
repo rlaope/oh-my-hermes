@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher 다운로드
 
-Hermes Agent 전용 · v5.0.4
+Hermes Agent 전용 · v5.0.5
 
 # AI 동료와 연결되는 ultrawork 에이전트.
 
@@ -265,11 +265,11 @@ ulw-perf
 
 05 Skills
 
-## 148개 skill. 직접 호출할 필요는 없습니다.
+## 149개 skill. 직접 호출할 필요는 없습니다.
 
 router가 맞는 skill을 실행에 불러옵니다.
 
-148개 skill · omh-plan
+149개 skill · omh-plan
 
 10ulw 워크플로
 
@@ -552,6 +552,47 @@ $curl -fsSL https://omher.app/omher | sh
 앱 다운로드
 
 08
+
+## 폰에서 쓰는 omh-mobile
+
+내 컴퓨터 한 대와 SSH로 연결하는 Android 앱입니다. 컴퓨터와 OMH의 상태를 보여 주고, 폰의 터미널에서 OMH TUI를 열며, 상태는 홈 화면 위젯에도 띄웁니다. 모델이나 API는 호출하지 않습니다.
+
+1
+### 앱 빌드와 설치
+
+아직 스토어 등록이나 미리 빌드된 APK는 없습니다. apps/omh-mobile에서 pnpm install과 이 빌드를 실행하고(Android SDK, NDK, JDK 17 필요), APK는 adb install로 설치합니다.
+
+$pnpm tauri android build --debug --apk --target aarch64
+
+2
+### 컴퓨터와 페어링
+
+앱의 설정 화면에 앱 자신의 키가 들어간 이 명령이 나옵니다. 복사해서 컴퓨터에서 실행하거나, 그 컴퓨터의 코딩 에이전트에게 맡기세요.
+
+$omh mobile pair '<key>'
+
+3
+### 호스트 키 고정 후 열기
+
+명령이 출력한 호스트, 포트, 사용자를 입력하고 지문을 비교한 뒤 고정합니다. 터미널은 tmux 세션 omh-mobile에 붙고, 폰이 떠나 있어도 세션은 계속 돕니다.
+
+$omh mobile session
+
+### 홈 화면 위젯
+
+Android 위젯 18개: 상태, todo, DAG 실행, 세션, 게이지, ASCII 아트. 금색 Hermes 위젯 네 개는 hermes-mobile에서 Hermes Agent TUI를 엽니다.
+
+### 집 밖에서
+
+컴퓨터까지 가는 경로는 Tailscale처럼 직접 준비합니다. 앱은 포트를 열지 않고 중계 서버도 두지 않습니다.
+
+### 아직 안 되는 것
+
+iOS는 아직 없고, Windows 컴퓨터에는 연결하지 못합니다. 컴퓨터에는 macOS나 Linux, OMH, SSH 서버, tmux가 필요합니다.
+
+설치 가이드와 문제 해결 ↗
+
+09
 
 ## 그 밖의 기능
 
