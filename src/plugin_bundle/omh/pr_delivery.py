@@ -61,6 +61,7 @@ BLOCKED_SCHEMA_VERSION: Final = "omh_pr_delivery_blocked/v1"
 TURN_ON_COMMAND: Final = "omh capability-policy pr-delivery on"
 TURN_OFF_COMMAND: Final = "omh capability-policy pr-delivery off"
 SHOW_COMMAND: Final = "omh capability-policy pr-delivery show"
+ADOPT_COMMAND: Final = "omh capability-policy pr-delivery adopt"
 
 # The fixed scope, recorded in every grant and compared on every read: a file
 # whose scope says anything else is not this grant and reads as off.
@@ -82,6 +83,9 @@ DEFAULT_BRANCH_PREFIX: Final = "bot/"
 # branch namespace, so it must never be able to name a whole branch.
 _BRANCH_PREFIX: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}/$")
 _RESERVED_PREFIXES: Final = frozenset({"refs/", "heads/", "tags/", "remotes/", "head/"})
+# An upstream a fork PR may target, as the person names it with `on --upstream`: `[github.com/]<owner>/<name>`.
+UPSTREAM_HOST: Final = "github.com"
+_UPSTREAM: Final = re.compile(r"^(?:([A-Za-z0-9.-]+)/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})$")
 
 # A PR URL exactly as `gh pr create` prints it on success.
 PR_URL: Final = re.compile(r"^https://([A-Za-z0-9.-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,9})$")
@@ -109,6 +113,31 @@ REDACTED: Final = "[redacted]"
 def valid_branch_prefix(value: object) -> bool:
     text = str(value or "")
     return bool(_BRANCH_PREFIX.match(text)) and text.lower() not in _RESERVED_PREFIXES
+
+
+def normalize_upstream(value: object) -> str:
+    """`github.com/<owner>/<name>` lowercased for an upstream the person names with `on --upstream`, else "".
+
+    Only github.com: the gate reads the bot's login from gh's github.com entry, so a
+    fork PR into any other host cannot be matched to that login.
+    """
+    match = _UPSTREAM.match(str(value or "").strip())
+    if match is None:
+        return ""
+    host, owner, name = match.groups()
+    if host and host.lower() != UPSTREAM_HOST:
+        return ""
+    return f"{UPSTREAM_HOST}/{owner}/{name}".lower()
+
+
+def upstream_repos(grant: Mapping[str, object]) -> frozenset[str]:
+    """The upstream repositories the person recorded with `on --upstream`, when the grant is on."""
+    if grant.get("state") != "on":
+        return frozenset()
+    raw = grant.get("upstream_repos")
+    if not isinstance(raw, (list, tuple)):
+        return frozenset()
+    return frozenset(name for name in (normalize_upstream(item) for item in raw) if name)
 
 
 def profile_key(hermes_home: str | Path) -> str:
@@ -201,6 +230,7 @@ def _status(on: bool, reason: str, document: Mapping[str, object] | None, path: 
         "reason": reason,
         "branch_prefix": str(recorded.get("branch_prefix") or "") if on else "",
         "granted_at": str(recorded.get("granted_at") or "") if on else "",
+        "upstream_repos": sorted(upstream_repos({"state": "on", **recorded})) if on else [],
         "allowed_actions": list(ALLOWED_ACTIONS) if on else [],
         "never_allowed_actions": list(NEVER_ALLOWED_ACTIONS),
         "turn_on_command": TURN_ON_COMMAND,
@@ -283,27 +313,42 @@ def opened_prs(omh_home: str | Path, hermes_home: str | Path) -> frozenset[tuple
 
 
 def opened_count(omh_home: str | Path, hermes_home: str | Path, session_id: str) -> int:
-    """How many PRs the gate recorded as opened by this session: the per-run cap reads it."""
-    return sum(1 for row in _opened_rows(omh_home, hermes_home) if row.get("session_id") == session_id)
+    """How many PRs the gate recorded as opened by this session: the per-run cap reads it.
+
+    A PR the person adopted is no run's PR, so it never counts; it is told apart
+    by its own `adopted` marker, not by an empty session id, which a one-shot run
+    can have too.
+    """
+    return sum(1 for row in _opened_rows(omh_home, hermes_home)
+               if row.get("session_id") == session_id and row.get("adopted") is not True)
 
 
 def append_opened_pr(
-    omh_home: str | Path, hermes_home: str | Path, *, url: str, head_branch: str, session_id: str
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    *,
+    url: str,
+    head_branch: str,
+    session_id: str,
+    observed_from: str = "the output of the gh pr create call the grant allowed",
+    adopted: bool = False,
 ) -> bool:
-    """Record one PR the gate saw `gh pr create` open under the grant. Never raises."""
+    """Record one PR the gate saw `gh pr create` open under the grant, or that the person adopted. Never raises."""
     parsed = parse_pr_url(url)
     if parsed is None:
         return False
-    row = {
+    row: dict[str, object] = {
         "schema_version": OPENED_PR_SCHEMA_VERSION,
         "url": url.strip(),
         "repository": parsed[0],
         "number": parsed[1],
         "head_branch": head_branch,
         "session_id": session_id,
-        "observed_from": "the output of the gh pr create call the grant allowed",
+        "observed_from": observed_from,
         "recorded_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
+    if adopted:
+        row["adopted"] = True
     line = (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
     try:
         path = opened_prs_path(omh_home, hermes_home)

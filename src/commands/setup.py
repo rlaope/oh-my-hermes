@@ -691,7 +691,49 @@ def cmd_update(args: argparse.Namespace) -> int:
                 print(f"  {line}")
             for hint in restart_hints or ():
                 print(f"  {hint}")
-    return _offer_gateway_restart(args, code)
+    code = _offer_gateway_restart(args, code)
+    if not bool(getattr(args, "dry_run", False)) and hasattr(args, "omh_home"):
+        _migrate_review_split_after_restart(args, code=code, payload=payload, profile_results=profile_results)
+    return code
+
+
+def _review_split_update_blocker(code: int, payload: dict[str, object], profile_results: list[dict[str, object]]) -> str:
+    """Why this update run leaves the review split for later; "" when only the shared gate decides."""
+    if code != 0:
+        return "this update did not finish everywhere"
+    plugin = payload.get("plugin_bundle")
+    if isinstance(plugin, dict) and plugin.get("status") == "host_managed" or any(
+        row.get("status") == "host_managed" for row in profile_results
+    ):
+        return "an OMH plugin is managed by Hermes; update it with `hermes plugins update omh`"
+    return ""
+
+
+def _migrate_review_split_after_restart(
+    args: argparse.Namespace, *, code: int, payload: dict[str, object], profile_results: list[dict[str, object]]
+) -> dict[str, object] | None:
+    """Split a `review` model chain (2026-12-10) after the gateway restart offer, when nothing live would lose it.
+
+    A plugin from before the split rejects a document that names review-deep and drops every override in it. So
+    the write waits on `review_split_gate` (every installed plugin can read it, no gateway runs older code) and on
+    this run having finished: a failed or partial update and a Hermes-managed plugin defer it. The new reader
+    resolves `review` to review-deep in memory meanwhile, and the next `omh update` or `omh model-chains` run that
+    finds it safe writes it.
+    """
+    try:
+        from .model_chains import migrate_review_split, review_split_line
+    except ImportError:  # the update replaced these files under this process: the next command migrates
+        return None
+    paths = _paths(args)
+    omh_home = getattr(paths, "omh_home", None)
+    if omh_home is None:
+        return None
+    blocker = _review_split_update_blocker(code, payload, profile_results)
+    migration = migrate_review_split(omh_home, getattr(paths, "hermes_home", None), unsafe=blocker or None)
+    line = review_split_line(migration, _resolve_language(args))
+    if line:
+        print(line, file=sys.stderr if _wants_json(args) else sys.stdout, flush=True)
+    return migration
 
 
 def _skill_refresh_lines(rows: list[dict[str, str]]) -> list[str]:
@@ -4101,7 +4143,7 @@ def _ask_model_chains_interview(args: argparse.Namespace, paths: OmhPaths, langu
         return
     from .model_chains import model_chains_interview
 
-    model_chains_interview(paths)
+    model_chains_interview(paths, language)
 
 
 def _stdout_is_tty() -> bool:
@@ -4307,6 +4349,7 @@ _PROVIDER_DISPLAY_LABELS: dict[str, str] = {
     "deepseek": "DeepSeek",
     "gemini": "Google Gemini API",
     "google": "Google AI Studio",
+    "google-ai-ultra": "Google AI Ultra plan",
     "kimi-coding": "Moonshot (Kimi)",
     "kimi-coding-cn": "Moonshot (Kimi, China)",
     "openai": "OpenAI (GPT)",
@@ -4640,6 +4683,10 @@ def _ask_provider_entitlements(args: argparse.Namespace, paths: OmhPaths, langua
     excluded = sorted(provider_id for provider_id, _kind, _source in candidates if provider_id not in providers)
     if excluded:
         document["excluded_providers"] = excluded
+    # The Google route the operator picked (`omh model-chains provider
+    # gemini-route`) is not asked here; a rerun keeps it.
+    if existing and "gemini_route" in existing:
+        document["gemini_route"] = existing["gemini_route"]
     # The same writer `omh model-chains provider set` uses: one producer for
     # this document, validated through the reader's own rules, so the
     # interview and the scriptable path cannot drift.
@@ -4754,6 +4801,12 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
     # `--hermes-home` or `--scope project` home -- not whatever HERMES_HOME or
     # ~/.hermes the calling shell points at.
     hermes_env = {**os.environ, "HERMES_HOME": str(paths.hermes_home)}
+    # The operator's Google route (`gemini_route`, providers.json) decides
+    # which route a Gemini plan model resolves to when Hermes serves it on
+    # both the plan and a key; unset keeps the plan, like dispatch does.
+    from ..coding.model_recommendations import recorded_gemini_route
+
+    gemini_route = recorded_gemini_route(paths.omh_home)
     return ModelSetupFlowDependencies(
         discover_local_models=discover_local_models,
         inspect_hermes_model_config=lambda: inspect_hermes_model_config(env=hermes_env),
@@ -4761,7 +4814,9 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
         apply_hermes_model_config=lambda preview, **kwargs: apply_hermes_model_config(
             preview, env=hermes_env, **kwargs
         ),
-        resolve_model_recommendation=resolve_model_recommendation,
+        resolve_model_recommendation=lambda **kwargs: resolve_model_recommendation(
+            gemini_route=gemini_route, **kwargs
+        ),
         ask_yes_no=_ask_yes_no,
         ask=_ask,
         use_color=_use_color,

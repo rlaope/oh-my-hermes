@@ -1040,7 +1040,10 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # named like a template id (release-notes, pr-review) stay off it (+4). Its verification round: deleting,
             # removing, exporting a template and building one in Python stay off it (+4). Its last round: a
             # pr-review and a meeting-to-issues bot template written in Python stay off it (+2).
-            expected=1634,
+            # heretic: a manga page, a news site, a heretic on trial, an antenna array, the assistant's own
+            # reply, customers' refusals, a plain Korean sycophancy ask and a show flat stay off it (+8).
+            # mobile-pair: a car over Bluetooth and headphones stay off it (+2).
+            expected=1642,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1683,7 +1686,10 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # round: a Korean template file edit keeps content-operator and a Korean ask to recommend one reaches it (+2).
             # Its verification round: a Korean ask to delete a template keeps code-review (+1). Its last round: Korean
             # Python code for a pr-review bot template keeps code-review (+1).
-            expected=1498,
+            # heretic: six steering requests (three Korean) reach it, and serving an abliterated model and a
+            # fine-tune so a model refuses less keep inference-serving and model-finetuning (+8).
+            # mobile-pair: one English and one Korean pairing request reach it (+2).
+            expected=1506,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

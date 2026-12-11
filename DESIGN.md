@@ -1,6 +1,14 @@
-# OMH static-site design contract
+# OMH design contract
 
-## Purpose
+## Terminal: quiet operator console
+
+Focus stays on the existing Kanban rows below the composer. Open actions,
+details, and ticket input under the selected row without switching screens.
+Use the activity strip’s focus marker and key hints. Browsing never writes.
+Actions and details are peer paths. Escape steps back to the previous view;
+input for a ticket never changes the chat draft.
+
+## Static site purpose
 
 This file governs the static documentation and marketing site (`site/` and
 `site/styles.css`) only. For the `omher` desktop application UI tokens, themes,

@@ -54,6 +54,7 @@
     "omh-github-event-ops",
     "omh-github-issue-intake",
     "omh-harness-session-inventory",
+    "omh-heretic",
     "omh-iac-change",
     "omh-idea-to-deploy",
     "omh-image-cards",

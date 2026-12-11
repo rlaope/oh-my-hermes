@@ -97,7 +97,14 @@ QUALIFICATION_HOLDS: Final[dict[str, dict[str, object]]] = {
 # change, editorial and unmeasured. GPT-6.2 Astra took every GPT-6 Astra slot
 # and GPT-6.2 Sol every GPT-6.1 Sol slot, each at the same effort, on
 # 2026-11-18 (owner decision), editorial and unmeasured; the `unspecified-high`
-# GPT head's measurement is still of gpt-5.6-sol.
+# GPT head's measurement is still of gpt-5.6-sol. The four Google AI Ultra
+# plan models joined on 2026-12-10 (Gemini 4 Carbon, Hydrogen, Neon, and 3.5
+# Flash-Lite) at the owner's positions, each followed by a non-Google entry;
+# Argon left artistry, visual-engineering, and x-search for them. Editorial
+# and unmeasured. The same day `review` split into `review-deep` (GPT-6.2 Sol,
+# then Claude Opus 5.5, at xhigh; Kimi K3.1 Pro left it) and `review-wide`
+# (Gemini 4 Neon, then Claude Opus 5.5, at high), owner decision, editorial
+# and unmeasured.
 RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "claude-fable-5-2": (
         "categories:architect", "categories:artistry", "categories:capable",
@@ -107,16 +114,26 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "claude-opus-5-5": (
         "categories:architect", "categories:artistry", "categories:capable", "categories:deep",
         "categories:deep-work", "categories:forensics", "categories:google-search",
-        "categories:review", "categories:synthesize", "categories:ultrabrain", "categories:unspecified-high",
-        "categories:visual-engineering", "categories:writing", "last_resort:any", "role_suggestions:main",
+        "categories:review-deep", "categories:review-wide", "categories:synthesize", "categories:ultrabrain",
+        "categories:unspecified-high", "categories:visual-engineering", "categories:writing", "last_resort:any",
+        "role_suggestions:main",
     ),
     "claude-sonnet-5-5": ("categories:unspecified-low", "categories:writing"),
     "deepseek-flash": ("categories:simple-work", "categories:swarm", "categories:unspecified-low"),
+    "gemini-3.5-flash-lite": ("categories:quick", "categories:simple-work", "categories:unspecified-low"),
     "gemini-4-argon": (
-        "categories:artistry", "categories:google-search", "categories:synthesize",
-        "categories:visual-engineering", "categories:writing", "categories:x-search",
+        "categories:google-search", "categories:synthesize", "categories:writing",
         "domain_affinities:x_platform_data",
     ),
+    "gemini-4-carbon": (
+        "categories:architect", "categories:deep", "categories:deep-work", "categories:synthesize",
+        "categories:ultrabrain",
+    ),
+    "gemini-4-hydrogen": (
+        "categories:capable", "categories:unspecified-high", "categories:visual-engineering",
+        "categories:x-search",
+    ),
+    "gemini-4-neon": ("categories:artistry", "categories:deep", "categories:review-wide"),
     "glm-5.3": ("categories:unspecified-low",),
     "glm-5.3-flash": ("categories:quick", "categories:swarm"),
     "gpt-6-luna": ("categories:quick", "categories:simple-work", "categories:swarm"),
@@ -125,7 +142,7 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "gpt-6.2-sol": (
         "categories:capable", "categories:deep", "categories:deep-work", "categories:google-search",
-        "categories:review", "categories:synthesize", "categories:unspecified-high",
+        "categories:review-deep", "categories:synthesize", "categories:unspecified-high",
         "categories:unspecified-low", "last_resort:any", "role_suggestions:main",
     ),
     # Grok 4.7 heads x-search (owner recipe, 2026-10-28), editorial and
@@ -134,7 +151,7 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "grok-build-0.1": ("domain_affinities:x_platform_data",),
     "kimi-k3.1-pro": (
         "categories:architect", "categories:artistry", "categories:capable", "categories:deep",
-        "categories:forensics", "categories:quick", "categories:review", "categories:unspecified-high",
+        "categories:forensics", "categories:quick", "categories:unspecified-high",
         "categories:visual-engineering", "categories:writing", "categories:x-search",
         "domain_affinities:x_platform_data", "role_suggestions:main",
     ),

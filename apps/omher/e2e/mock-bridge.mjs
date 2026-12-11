@@ -131,6 +131,12 @@ const BOT_SEED = [
 // Link chips (e2e/fixtures/links.json): a real answer listing six Slack threads as bare URLs, one answer with a
 // link of every service, and a user message with two links.
 const LINKS = JSON.parse(readFileSync(new URL("./fixtures/links.json", import.meta.url), "utf-8"));
+// The official ACP registry (rule 94) as the real bridge projects it (bridge/tests/fixtures/acp_registry.json through
+// parse_acp_registry) and its sanitized icons. mock.registry {mode: "ok"|"stale"|"fail", noIcon?: [ids]} shapes the
+// next acp.registry / acp.icon answers; mock.reset puts it back to "ok".
+const ACP_REGISTRY = JSON.parse(readFileSync(new URL("./fixtures/acp-registry.json", import.meta.url), "utf-8"));
+const ACP_ICONS = JSON.parse(readFileSync(new URL("./fixtures/acp-registry-icons.json", import.meta.url), "utf-8"));
+let registryMock = { mode: "ok", noIcon: [] };
 // links.places: the channel names the bridge reads from the bot's own Slack / Discord sessions. One of the
 // six channels is left out on purpose, so its chip shows the fallback.
 const LINK_PLACES = {
@@ -361,6 +367,24 @@ const PANEL_TREES = {
 // worktrees removed on disk since the list was read: still listed, but panel.diff fails for them with the code
 // mock.treeGone names (`not_found` once the bridge's scan no longer lists it, `unavailable` inside that scan's 10 s)
 const goneTrees = new Map();
+// rule 93's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
+const shipped = new Map();
+let shipFail = null; // mock.shipFail: the next write of that step fails with git's own words
+const SHIP_REMOTE = { "/w/gateway-keepalive": "acme/gateway", "/w/gateway": "acme/gateway" };
+function shipTree(p) {
+  const w = (PANEL_TREES[needBot(p).name] ?? []).find((t) => t.path === p.path);
+  if (!w) throw new OpError("not_found", "not a worktree this bot worked in");
+  return w;
+}
+function shipState(w) {
+  const s = shipped.get(w.path) ?? {};
+  const block = !w.branch ? "detached" : ["main", "master"].includes(w.branch) ? "protected" : null;
+  return {
+    branch: w.branch || null, commit: (s.sha ?? w.head).slice(0, 7), upstream: s.sent ? `origin/${w.branch}` : null,
+    ahead: s.sent ? 0 : null, behind: s.sent ? 0 : null, changed: s.committed ? 0 : w.dirty ?? 0,
+    remote: "origin", default: "main", github: SHIP_REMOTE[w.path] ?? null, block,
+  };
+}
 const PANEL_DIFF = {
   "/w/gateway-keepalive": {
     scope: "uncommitted",
@@ -388,6 +412,7 @@ const PANEL_DIFF = {
     ].join("\n"),
   },
   "/w/gateway": { scope: "last commit", files: [{ path: "README.md", add: 1, del: 0 }], patch: "a91b0c2 docs: note the 60s upstream limit\n\ndiff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # gateway\n+Upstream closes idle connections after 60s." },
+  "/home/demo/build": { scope: "uncommitted", files: [{ path: "Makefile", add: 1, del: 0 }], patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo ok" },
 };
 
 // Runs tab: what the real bridge's dag_to_run returns for three real (redacted) dag runs plus a live variant
@@ -686,7 +711,7 @@ let submits = [];
 let stagedAttachments = new Map(); // attachment_id -> bot name (single-use, main chat only)
 let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
 // Automations and plugins: what the pages read and change (reset with everything else).
-let automations, plugins, inspected, offlineWrites;
+let automations, automationsProof, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
@@ -1215,6 +1240,8 @@ function reset() {
   memoryReset();
   v1AdoptionReset();
   goneTrees.clear();
+  shipped.clear();
+  shipFail = null;
   usageFixture = "default";
   gitFolders = {};
   skillsLater = { add: [], after: 0 };
@@ -1262,6 +1289,7 @@ function reset() {
   cliTitles = new Map(); // `<agent>:<session id>` -> the title in the agent's own files (cli.title)
   if (DEMO) seedDemo();
   automations = structuredClone(AUTOMATION_SEED);
+  automationsProof = null;
   plugins = { kami: structuredClone(PLUGIN_SEED), friren: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")),
     default: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")), "omh-tui": structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")) };
   inspected = new Map(); // `<bot>:<catalog name>` -> the sha plugins.inspect handed out
@@ -2359,6 +2387,17 @@ const OPS = {
     mockDelegation.paused = p.paused;
     return { supported: true, paused: mockDelegation.paused };
   },
+  "acp.registry": () => {
+    if (registryMock.mode === "fail") throw new OpError("registry_unreachable", "omher could not reach the ACP registry.");
+    const stale = registryMock.mode === "stale";
+    return { agents: structuredClone(ACP_REGISTRY), fetched_at: 1796000000, source: stale ? "cache" : "network", stale, error: stale ? "registry_unreachable" : "" };
+  },
+  "acp.icon": (p) => {
+    const id = String(p.agent ?? "");
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) throw new OpError("bad_request", "An ACP registry agent id is lowercase letters, digits and . _ -.");
+    const icon = !registryMock.noIcon.includes(id) && ACP_ICONS[id];
+    return icon ? { id, ...icon } : { id, svg: "", mono: false };
+  },
   "cloud.machines": () => structuredClone(cloudState),
   "cloud.refresh": () => structuredClone(cloudState),
   "cloud.start": (p) => {
@@ -2685,7 +2724,41 @@ const OPS = {
     const w = (PANEL_TREES[b.name] ?? []).find((t) => t.path === p.path);
     if (!w || goneTrees.get(w.path) === "not_found") throw new OpError("not_found", "not a worktree this bot worked in");
     if (goneTrees.has(w.path)) throw new OpError("unavailable", "git could not read this worktree");
-    return { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
+    const d = { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
+    // after a ship-row commit the tree is clean: the diff is the last commit (tracked files only)
+    if (shipped.get(w.path)?.committed) return { ...d, scope: "last commit", files: d.files.filter((f) => !f.untracked) };
+    return d;
+  },
+  "panel.ship_state": (p) => shipState(shipTree(p)),
+  "panel.commit": (p) => {
+    const w = shipTree(p);
+    const message = needStr(p, "message").trim();
+    if (shipFail === "commit") {
+      shipFail = null;
+      throw new OpError("git_failed", "lint failed: gateway/upstream.py:41 line too long");
+    }
+    if (shipped.get(w.path)?.committed || PANEL_DIFF[w.path]?.scope !== "uncommitted") throw new OpError("git_failed", "nothing to commit, working tree clean");
+    const sha = "c0ffee1";
+    shipped.set(w.path, { committed: true, sha, message, files: p.files ?? null });
+    return { sha, subject: message.split("\n")[0], output: `[${w.branch} ${sha}] ${message.split("\n")[0]}` };
+  },
+  "panel.push": (p) => {
+    const w = shipTree(p);
+    if (shipState(w).block === "protected") throw new OpError("refused", `omher never pushes ${w.branch}: start a feature branch first.`);
+    if (shipFail === "push") {
+      shipFail = null;
+      throw new OpError("git_failed", ` ! [rejected]        ${w.branch} -> ${w.branch} (fetch first)\nerror: failed to push some refs`);
+    }
+    shipped.set(w.path, { ...shipped.get(w.path), sent: true });
+    return { branch: w.branch, remote: "origin", output: `branch '${w.branch}' set up to track 'origin/${w.branch}'.` };
+  },
+  "panel.open_pr": (p) => {
+    const w = shipTree(p);
+    const title = needStr(p, "title");
+    const st = shipState(w);
+    if (!st.github) throw new OpError("refused", "a pull request opens only for a github.com remote");
+    shipped.set(w.path, { ...shipped.get(w.path), pr: { title, body: p.body ?? "" } });
+    return { url: `https://github.com/${st.github}/pull/42`, via: "gh" };
   },
   "media.read": (p) => {
     const b = needBot(p);
@@ -2793,6 +2866,90 @@ const OPS = {
   }),
   // ---- automations: read from every bot's jobs.json; changes only through the bot's cron.manage
   "automations.list": () => ({ automations: automations.map(automationRow) }),
+  "automations.proof": () => {
+    if (automationsProof) return structuredClone(automationsProof);
+    const byBot = new Map();
+    for (const a of automations) {
+      if (!byBot.has(a.bot)) byBot.set(a.bot, []);
+      const health = a.paused
+        ? "paused"
+        : a.watch?.state === "not_readable" || (a.status && !["ok", "success", "done", "completed", "delivered"].includes(String(a.status).toLowerCase()))
+          ? "needs_action"
+          : a.last
+            ? "healthy_quiet"
+            : "never_ran";
+      byBot.get(a.bot).push({
+        id: a.id,
+        name: a.name,
+        enabled: !a.paused,
+        schedule: a.schedule,
+        deliver: a.deliver ?? "local",
+        monitor_script: a.script ?? "",
+        health_state: health,
+        execution_state: a.status ?? "never_ran",
+        delivery_state: a.last ? "delivered" : "none",
+        last_status: a.status ?? "",
+        last_run_at: a.last ? new Date((now() + a.last) * 1000).toISOString() : "",
+        next_run_at: a.next ? new Date((now() + a.next) * 1000).toISOString() : "",
+        failure_streak: health === "needs_action" ? 1 : 0,
+        last_error: a.error ?? "",
+        last_delivery_error: "",
+        paused_at: a.paused ? new Date((now() - 60) * 1000).toISOString() : "",
+        paused_reason: "",
+        retry_pending: null,
+        monitor_signal: a.watch?.state === "not_readable" ? { kind: "unreadable", reason: a.watch?.reason?.code ?? "not_readable", silent_green: false } : null,
+        executions: a.last
+          ? [
+              {
+                id: `exec_${a.id}`,
+                status: a.status ?? "ok",
+                started_at: new Date((now() + a.last) * 1000).toISOString(),
+                delivery_outcome: "delivered",
+                error: a.error ?? undefined,
+              },
+            ]
+          : [],
+        incidents: [],
+      });
+    }
+    const profiles = [...byBot.entries()].map(([profile, jobs]) => ({
+      profile,
+      state: "ok",
+      error: "",
+      deliveries_present: true,
+      deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 },
+      jobs,
+    }));
+    const allJobs = profiles.flatMap((p) => p.jobs);
+    return {
+      omh: "ok",
+      proof: {
+        schema_version: "omh_cron_proof/v1",
+        state: "ok",
+        generated_at: new Date(now() * 1000).toISOString(),
+        truncated: false,
+        proof_boundary: {
+          read_only: true,
+          local_ledger_only: true,
+          missing_row_meaning: "no_recorded_execution",
+          execution_separate_from_delivery: true,
+        },
+        counts: {
+          profiles: profiles.length,
+          jobs: allJobs.length,
+          healthy_quiet: allJobs.filter((j) => j.health_state === "healthy_quiet").length,
+          retrying_transient: allJobs.filter((j) => j.health_state === "retrying_transient").length,
+          needs_action: allJobs.filter((j) => j.health_state === "needs_action").length,
+          paused: allJobs.filter((j) => j.health_state === "paused").length,
+          never_ran: allJobs.filter((j) => j.health_state === "never_ran").length,
+          unreadable: 0,
+          open_incidents: 0,
+          pending_deliveries: 0,
+        },
+        profiles,
+      },
+    };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -3014,6 +3171,10 @@ const OPS = {
     templatesOmh = needStr(p, "omh");
     return {};
   },
+  "mock.automationsProof": (p) => {
+    automationsProof = p.read ?? null;
+    return {};
+  },
   "mock.deleteNext": (p) => {
     deleteNext = needStr(p, "line");
     return {};
@@ -3176,6 +3337,11 @@ const OPS = {
     pluginLoadNext = p.load ?? null;
     return {};
   },
+  "mock.shipFail": (p) => {
+    shipFail = p.step ?? null;
+    return {};
+  },
+  "mock.shipped": () => ({ shipped: Object.fromEntries(shipped) }),
   "mock.treeGone": (p) => {
     goneTrees.set(needStr(p, "path"), p.code === "unavailable" ? "unavailable" : "not_found");
     return {};
@@ -3510,6 +3676,11 @@ const OPS = {
   "mock.reset": () => {
     unmove();
     reset();
+    registryMock = { mode: "ok", noIcon: [] };
+    return {};
+  },
+  "mock.registry": (p) => {
+    registryMock = { mode: ["ok", "stale", "fail"].includes(p.mode) ? p.mode : "ok", noIcon: Array.isArray(p.noIcon) ? p.noIcon.map(String) : [] };
     return {};
   },
   "mock.deviceLog": () => ({

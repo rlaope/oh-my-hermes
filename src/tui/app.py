@@ -308,6 +308,7 @@ from .rewind_picker import RewindPicker, rewind_rows
 from .onboarding import ONBOARDING_NAMES, onboarding_prompt
 from .shortcuts import KeysPager
 from .silent_lead import read_silent_lead
+from .watch_pulse import WatchPulsePoller, watch_chip, watch_pulse_home
 from .launch_card import Facts as LaunchFacts
 from .live_sessions import DROPPED as SESSION_DROPPED
 from .live_sessions import end_state_for_exit, record_end, record_live
@@ -441,6 +442,7 @@ NO_DELEGATION_GRAPH = "No delegation graph: this session has no recent delegated
 if TYPE_CHECKING:
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
+    from .kanban_view import KanbanView
     from . import profile_sessions
     from .session_seen_store import SessionSeenStore
 
@@ -1239,6 +1241,35 @@ def progress_understood(environ: Mapping[str, str]) -> bool:
     if program in PROGRESS_TERMINALS:
         return True
     return not program and any(environ.get(mark) for mark in PROGRESS_ENV_MARKS)
+
+
+# The turn's state as an OSC 7501 Program Status report (`state=<word>:app=omh[:kind=<kind>]`, pairs joined by `:`):
+# herdr-core, the terminal core behind the Herdr app, counts a pane as an agent only from these reports, and Herdr
+# rings and posts its notice when one says `done` while the person looks elsewhere. `herdr.py`'s `herdr pane
+# report-agent` reaches only the older herdr CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core does not set. Written
+# where herdr-core runs the pane (`HC_TERMINAL_ID`), anywhere with OMH_TUI_PROGRAM_STATUS=1, never with =0; on change
+# only, and `state=clear` on the way out (and on a stop) so the pane back at its shell is no agent.
+PROGRAM_STATUS_ENV = "OMH_TUI_PROGRAM_STATUS"
+PROGRAM_STATUS_MARK = "HC_TERMINAL_ID"
+PROGRAM_STATUS_CLEAR = "\x1b]7501;state=clear" + STRING_TERMINATOR
+# What a request waits on, by its method: an approval is permission, a password or a secret is auth, else a question.
+PROGRAM_STATUS_KINDS = {"approval": "permission", "sudo": "auth", "secret": "auth"}
+
+
+def program_status_understood(environ: Mapping[str, str]) -> bool:
+    """Whether to write OSC 7501: OMH_TUI_PROGRAM_STATUS says so (1 on, 0 off), else a herdr-core pane's variable."""
+    chosen = environ.get(PROGRAM_STATUS_ENV, "")
+    if chosen in ("0", "1"):
+        return chosen == "1"
+    return bool(environ.get(PROGRAM_STATUS_MARK))
+
+
+def program_status_sequence(word: str, kind: str = "") -> str:
+    """One OSC 7501 report from app `omh`: `working`, `blocked` (with what it waits on) or `done`; never a msg."""
+    tail = f":kind={kind}" if word == "blocked" and kind else ""
+    return f"\x1b]7501;state={word}:app=omh{tail}" + STRING_TERMINATOR
+
+
 TITLE_DEFAULT = "Hermes"
 TITLE_CHARS = 80
 # How many earlier sessions of this launch `omh`'s session file names (`opened`), newest kept.
@@ -2536,6 +2567,7 @@ class App(ModesMixin, AgentViewMixin):
         pick_model_chains: Callable[..., str] = run_model_chain_picker,
         make_client: Callable[..., GatewayClient] | None = None,
         git: GitWatcher | None = None,
+        watch_pulse: WatchPulsePoller | None = None,
         fetch_latest: Callable[[], str] = fetch_latest,
         contain_faults: bool = False,
         read_clipboard_text: Callable[[], str | None] | None = None,
@@ -2548,6 +2580,7 @@ class App(ModesMixin, AgentViewMixin):
         self.faults = FaultLog()  # shown by /logs after the gateway's stderr
         self.faults.wake = self._wake_loop  # a background thread's exception is said at once (`_take_thread_fault`)
         self.git = git  # the session directory's branch for the row under the info line; None draws no branch
+        self.watch_pulse = watch_pulse  # alert-only cron watch chip off the main thread; None draws no chip
         self.client = client
         # What spawns a gateway again after a crash (`_respawn_gateway`); None: a crash ends the TUI.
         self.make_client = make_client
@@ -2830,6 +2863,9 @@ class App(ModesMixin, AgentViewMixin):
         self.plan_room_collapsed = False  # the plan the slot drew last was its header alone for want of rows
         self.tail_spacer = False  # `_tail` put a blank row above the working row, the first row to give way
         self.badge_cache: tuple[object, tuple[Line, ...]] = (None, ())  # `_badge_forms`' last forms and their key
+        self.kanban_rows: tuple[Mapping[str, Any], ...] = ()
+        self.kanban_focus: KanbanView | None = None
+        self.kanban_room = 0
         self.pager: Pager | None = None
         self.copy_noted_at: float | None = None  # when the pager's footer or `copy_note` started saying what a copy did
         self.copy_note: Notification | None = None  # what a copy on the main screen did, on the notice row meanwhile
@@ -3023,6 +3059,8 @@ class App(ModesMixin, AgentViewMixin):
         self.info_held: tuple[tuple[object, ...], Theme, HudSnapshot | None, tuple[Line, ...], frozenset[Line]] | None = None
         self.title_pushed = False
         self.progress_shown = False  # OSC 9;4 working was the last progress written (`_write_progress`)
+        # The last OSC 7501 report written (`_write_program_status`): its state word and kind; None: nothing reported
+        self.program_status_shown: tuple[str, str] | None = None
         self.herdr = HerdrReporter(self.environ)  # the title's state, told to herdr inside a herdr pane
         self.background_mode = BACKGROUND_AUTO
         self.dirty = True
@@ -3844,6 +3882,8 @@ class App(ModesMixin, AgentViewMixin):
             self.poller.start(self._wake_loop)  # a new HUD snapshot wakes the loop as gateway news does
             if self.git is not None:
                 self.git.start(self._wake_loop)  # so does a branch or a file count that moved
+            if self.watch_pulse is not None:
+                self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
                 if typed:
@@ -3895,11 +3935,14 @@ class App(ModesMixin, AgentViewMixin):
         self._ask_tail_when_due()
         self._poll_view_when_due()
         self._take_hud()
+        self._take_watch_pulse()
         self._take_board()
         self._take_dag_history()
         self._take_dag_resume()
         self._take_diff()
         self._take_profile_sessions()
+        if self.kanban_focus is not None and self.kanban_focus.take():
+            self.dirty = True
         self._take_update_check()
         self._take_proofread()
         self._watch_generation()
@@ -4046,6 +4089,7 @@ class App(ModesMixin, AgentViewMixin):
             finally:
                 self.region.clear(self.size[1])  # the rows on the screen on the terminal's own background
                 self._write_progress(False)  # a turn cut short by the exit (or a last frame that failed) is not left working
+                self._clear_program_status()  # nor left listed as an agent
             if self.title_pushed:
                 self.terminal.write(TITLE_POP)  # the title the shell had
                 self.title_pushed = False
@@ -4059,6 +4103,8 @@ class App(ModesMixin, AgentViewMixin):
                 self.poller.stop()
                 if self.git is not None:
                     self.git.stop()
+                if self.watch_pulse is not None:
+                    self.watch_pulse.stop()
                 if self.board_reader is not None:
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
@@ -5474,6 +5520,7 @@ class App(ModesMixin, AgentViewMixin):
         state = STATE_WAITING if self.slot is not None else STATE_RUNNING if self._busy() else STATE_IDLE
         self.herdr.report(HERDR_STATES[state])
         self._write_progress(state == STATE_RUNNING)
+        self._write_program_status(state)
         words = f"{self.session_title or TITLE_DEFAULT} · {state}"
         if words == self.title_words:
             return  # every frame asks; most change nothing here
@@ -5495,6 +5542,33 @@ class App(ModesMixin, AgentViewMixin):
             return
         self.progress_shown = working
         self.terminal.write(PROGRESS_WORKING if working else PROGRESS_DONE)
+
+    def _write_program_status(self, state: str) -> None:
+        """The title's state as OSC 7501 (`program_status_understood`), on change only: `working` while a turn runs,
+        `blocked` with what an open request waits on, `done` once either ends. Idle before any report says nothing:
+        a launch that has not worked has no turn to call finished."""
+        if not program_status_understood(self.environ):
+            return
+        if state == STATE_RUNNING:
+            shown = ("working", "")
+        elif state == STATE_WAITING:
+            method = self.slot.method if self.slot is not None else ""
+            shown = ("blocked", PROGRAM_STATUS_KINDS.get(method, "question"))
+        elif self.program_status_shown is not None:
+            shown = ("done", "")
+        else:
+            return
+        if shown == self.program_status_shown:
+            return
+        self.program_status_shown = shown
+        self.terminal.write(program_status_sequence(*shown))
+
+    def _clear_program_status(self) -> None:
+        """`state=clear` once anything was reported: a pane back at its shell is no agent (the way out, a stop)."""
+        if self.program_status_shown is None:
+            return
+        self.program_status_shown = None
+        self.terminal.write(PROGRAM_STATUS_CLEAR)
 
     def _watch_turn(self, event_type: str) -> None:
         """Say once when a submitted turn has brought no event it shows, only types the contract does not declare.
@@ -5776,6 +5850,7 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.set_waiting(True)
         self.slot_arm_seconds = REPORTING_SLOT_ARM_SECONDS if self._reports_may_arrive() else SLOT_ARM_SECONDS
         self._settle_list()  # a question has the keys now: the agent list gives them up
+        self._settle_kanban()
         self._alert_question(opened)
         self.composer._drop_pending()
         if opened.wants_text:
@@ -5918,6 +5993,7 @@ class App(ModesMixin, AgentViewMixin):
             self._sync_proofread()
 
     def _on_event_input(self, event: Key | Paste | Mouse) -> None:
+        self._settle_kanban()
         if self._close_stale_chart_pager():
             return  # this input belonged to the old chart, not the composer or its replacement
         if self.proofread_review is not None and not self._proofread_foreground():
@@ -5955,6 +6031,12 @@ class App(ModesMixin, AgentViewMixin):
                 self._step_agent_log(-1 if event.name == LEFT else 1)
             elif not self.pager.handle_key(event, self.size[1]):
                 self._leave_pager()
+            return
+        if self.kanban_focus is not None and self._kanban_available() and (
+            self._kanban_display_key(event) or self._kanban_interrupts(event)
+        ):
+            return  # main's display keys, and Esc's stop while an uncancellable write is in flight
+        if self.kanban_focus is not None and self._kanban_key(event):
             return
         if self.slot is None and self._front_picker() is not None:
             self.composer._drop_pending()  # the picker owns input, including display keys that return below
@@ -6060,7 +6142,7 @@ class App(ModesMixin, AgentViewMixin):
             return
         if self.slot is None and self.list_selected is None and self.tree_selected is None and self._leader_key(event):
             return
-        if self.slot is None and self._agent_list_key(event):
+        if self.slot is None and (self._agent_list_key(event) or self._kanban_key(event)):
             return
         if self.slot is None and (
             self._mode_key(event) or self._effort_key(event) or self._guide_key(event) or self._search_open_key(event)
@@ -6724,6 +6806,7 @@ class App(ModesMixin, AgentViewMixin):
         items.append(("r", "history"))
         items.append(("m", "model"))
         items.append(("b", "bots"))
+        items.append(("w", "watches"))
         if not self._busy() and bool(self.sid):
             items.append(("u", "rewind"))
         if self._has_copyable_reply():
@@ -6861,7 +6944,10 @@ class App(ModesMixin, AgentViewMixin):
         return True
 
     def _board_key(self, event: Key | Paste) -> bool:
-        """Ctrl+S opens the bot board; `/bots` does the same. Raw mode turns IXON off, so the key reaches the TUI."""
+        """Ctrl+S / Space b opens the bot board; Space w opens its Watches tab. Raw mode turns IXON off."""
+        if self._leader_matches(event, "w"):
+            self._watches("")
+            return True
         if not self._leader_matches(event, "b") and (not isinstance(event, Key) or event != Key(CHAR, "s", ctrl=True)):
             return False
         self._bots("")
@@ -7037,6 +7123,7 @@ class App(ModesMixin, AgentViewMixin):
         self._restore_ground()  # the shell's own background while stopped; the first frame after sets it again
         self._restore_cursor_shape()  # likewise the shell's own cursor
         self._write_progress(False)  # the shell's tab is not left working while the TUI is stopped
+        self._clear_program_status()  # nor listed as an agent; the next turn reports again
         if self.title_pushed:
             self.terminal.write(TITLE_POP)
             self.title_pushed, self.shown_title, self.title_words = False, None, ""
@@ -10370,6 +10457,8 @@ class App(ModesMixin, AgentViewMixin):
             "diff": self._diff,
             "dag": self._dag,
             "bots": self._bots,
+            "watches": self._watches,
+            "kanban": self._kanban,
             "copy": self._copy,
             "theme": self._theme,
             "wallpaper": self._wallpaper_command,
@@ -12032,6 +12121,123 @@ class App(ModesMixin, AgentViewMixin):
         self._show_pager(BotBoard("bots", show=reader.show, refresh=reader.refresh, clock=self.wall_clock))
         reader.start(self._wake_loop)
 
+    def _watches(self, arg: str) -> None:
+        """This machine's Hermes cron watches and health, read-only, in the pager (`BotBoard`)."""
+        from .bot_board import BoardReader, BoardView, BotBoard  # on demand, like `_bots`
+
+        if self.board_reader is None:
+            self.board_reader = (self.make_board_reader or BoardReader)(self.environ, clock=self.wall_clock)
+        reader = self.board_reader
+        board = BotBoard(
+            "bots",
+            show=reader.show,
+            refresh=reader.refresh,
+            clock=self.wall_clock,
+            view=BoardView(tab="watches"),
+        )
+        if arg.strip().lower() == "new":
+            board.open_new_watch()
+        self._show_pager(board)
+        reader.start(self._wake_loop)
+        reader.show(board.view)
+
+    def _stage_watch_draft(self, prompt: str) -> None:
+        """Stage a new-watch prompt into the composer in INSERT mode, guarding any live draft."""
+        def apply(draft: Composer, _approved: object = None) -> None:
+            draft.replace(0, len(draft.text), prompt)
+            if draft.vim:
+                draft.set_vim(True)
+            self.dirty = True
+
+        if self._live_draft_nonempty():
+            self._confirm_draft_effect(
+                "Replace the current draft with the new watch prompt?",
+                "Replace draft",
+                apply,
+            )
+            return
+        apply(self._draft())
+
+    def _take_watch_pulse(self) -> None:
+        if self.watch_pulse is not None and self.watch_pulse.take():
+            self.dirty = True
+
+    def _kanban(self, arg: str) -> None:
+        from .kanban_actions import KanbanClient  # on demand: keep startup and bot_board lazy
+        from .kanban_view import KanbanView
+
+        mode = arg.strip().lower()
+        if mode not in ("", "needs"):
+            self.transcript.add_notice("Use /kanban or /kanban needs.")
+            return
+        if not self._kanban_available():
+            self.transcript.add_notice("Kanban needs room beneath the composer.")
+            return
+        self.kanban_focus = KanbanView(KanbanClient(self.environ), self._wake_loop, needs_you=mode == "needs")
+        self.escape_armed = None
+
+    def _kanban_available(self) -> bool:
+        cols, rows = self.size
+        view = self.kanban_focus
+        if view is not None and view.activity:
+            payload = self.hud.payload if self.hud is not None else None
+            if self.roster.agents or graph_is_dag(payload):
+                return False  # the roster or DAG owns the strip now, not an invisible ticket
+        return (self._composer_open() and self.pager is None and self.colon is None and self.proofread_review is None
+                and not self._menu_rows() and self.tell_draft is None and self.agent_steer is None
+                and self.rewind is None and not self.composer.visual and not self.composer.pending
+                and rows >= 7 and not is_tiny(rows, cols))
+
+    def _kanban_can_open(self) -> bool:
+        return self.kanban_focus is None and not self.composer.text and self._kanban_available()
+
+    def _settle_kanban(self) -> None:
+        view = self.kanban_focus
+        if view is not None and not view.writing and not self._kanban_available():
+            self.kanban_focus = None
+
+    def _kanban_display_key(self, event: Key | Paste) -> bool:
+        """Ctrl+L and Ctrl+Z work over the Kanban strip as they do whatever has the keys (`_display_key`); Ctrl+O
+        too, except over open controls, where the details view would close the strip and drop a half-typed reply."""
+        view = self.kanban_focus
+        if view is None or (view.has_controls and isinstance(event, Key) and event.char == "o"):
+            return False
+        return self._display_key(event)
+
+    def _kanban_interrupts(self, event: Key | Paste) -> bool:
+        """Esc while a ticket write is in flight and a turn runs: the write cannot be cancelled and keeps its
+        receipt, so the press does what it does with no strip, which is to stop the turn (`_escape`)."""
+        view = self.kanban_focus
+        if view is None or not view.writing or not isinstance(event, Key) or event.name != ESCAPE:
+            return False
+        return self._busy() and self._escape(event)
+
+    def _kanban_key(self, event: Key | Paste) -> bool:
+        self._settle_kanban()
+        view = self.kanban_focus
+        if view is not None:
+            if not self._kanban_available():
+                return False
+            if not view.handle_key(event, max(self.kanban_room, 1)):
+                self.kanban_focus = None
+            return True
+        if not isinstance(event, Key):
+            return False
+        enter = (event.name == DOWN and not event.ctrl and not event.alt and not event.shift) or (
+            event.char == "n" and list_nav_step(event) == 1
+        )
+        if not enter or not self.kanban_rows or not self._kanban_can_open():
+            return False
+        from .kanban_actions import KanbanClient  # on demand
+        from .kanban_view import KanbanView, activity_tickets
+
+        tickets = activity_tickets(self.kanban_rows)
+        if not tickets:
+            return False
+        self.kanban_focus = KanbanView(KanbanClient(self.environ), self._wake_loop, tickets, activity=True)
+        self.escape_armed = None
+        return True
+
     def _take_board(self) -> None:
         reader = self.board_reader
         snapshot = reader.take() if reader is not None else None
@@ -12596,6 +12802,7 @@ class App(ModesMixin, AgentViewMixin):
         return False
 
     def _leave_pager(self) -> None:
+        pending_draft = getattr(self.pager, "pending_draft", None)
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
         self.log_agent = ""
@@ -12605,6 +12812,8 @@ class App(ModesMixin, AgentViewMixin):
         self.terminal.write(ALT_SCREEN_OFF + self._caret_visibility())
         self._write_owed_transmits()
         self.composer._drop_pending()
+        if isinstance(pending_draft, str) and pending_draft:
+            self._stage_watch_draft(pending_draft)
         if self.redraw_after_pager:
             self.redraw_after_pager = False
             self._full_redraw()
@@ -13159,6 +13368,7 @@ class App(ModesMixin, AgentViewMixin):
         self._close_stale_chart_pager()
         cols, rows = self.size
         self._settle_list()
+        self._settle_kanban()
         self._write_title()
         self._sync_ground()
         self._sync_cursor_shape()
@@ -13230,6 +13440,7 @@ class App(ModesMixin, AgentViewMixin):
                 else self.menu_under  # read after `_slot_lines` made it
             )
         )
+        agent_lines = self._drawn("the agent view", lambda: self._agent_view(cols, rows), cols)
         build = partial(
             build_frame,
             cols=cols,
@@ -13247,7 +13458,7 @@ class App(ModesMixin, AgentViewMixin):
             gap_reserve=1 + int(rows >= TIP_MIN_ROWS),  # the working row and its tip, kept free as the turn ends
             below=below_lines,
             below_caret=(0, colon_col) if colon_active else None,
-            agents=self._drawn("the agent view", lambda: self._agent_view(cols, rows), cols),
+            agents=agent_lines,
             tail_floor=self._working_rows(),
             known_slash=self.known_slash,
             diagnostics=self._proofread_marks(),
@@ -13282,7 +13493,8 @@ class App(ModesMixin, AgentViewMixin):
             # the working rows the ended turn kept: drawn again to fit them, so its last row (the count of what it
             # cannot show) is never the one cut.
             agents = self._drawn("the agent view", lambda: self._agent_view(cols, rows, room), cols)
-            build = partial(build, agents=agents)
+            info = self._drawn("the info line", lambda: [self._info_line(cols)], cols)[0]
+            build = partial(build, agents=agents, info=info)
             frame = build()
         # The agent view gave rows up on the bottom rows (a dag run's layer folded or settled, its run ended and the
         # tree went): the bottom is exactly as tall as what it draws (the owner, 2026-11-04). The region's top moves
@@ -13328,7 +13540,8 @@ class App(ModesMixin, AgentViewMixin):
             frame = padded()
             lower = 0
         self._keep_selection_true(stable, frame.lines)
-        self.region.render(frame.lines, frame.cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
+        cursor = None if self.kanban_focus is not None and self._kanban_available() else frame.cursor
+        self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
         self._flush_pending_transcript_acks(cols, rows)
         self.ambient_at = self.clock()
@@ -13424,7 +13637,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _vim_editing_label(self) -> str:
         """Editing mode and bounded pending Vim grammar when the composer owns keys."""
-        owns = self._composer_open() or (
+        owns = (self._composer_open() and self.kanban_focus is None) or (
             self.picker is not None and self.picker.waiting
             and self.slot is None and self.search is None and self.rewind_picker is None
             and self.model_picker is None and self.list_selected is None and self.tree_selected is None
@@ -13469,6 +13682,8 @@ class App(ModesMixin, AgentViewMixin):
             say, say_style = self._agent_list_say()
         elif self.tree_selected is not None:
             say, say_style = self._tree_say()
+        elif self.kanban_focus is not None and self._kanban_available():
+            say, say_style = self.kanban_focus.inline_hints(), self.theme.hint
         elif self._exit_said():  # over a steer, rewind or tell only after an interrupt (`_exit_said`)
             say = EXIT_HINT
         elif steered is not None:
@@ -13539,6 +13754,11 @@ class App(ModesMixin, AgentViewMixin):
             badge=badge,
             branch=branch_forms(self.git.state, self.theme) if self.git is not None and badge else (),
             background=background,
+            watch=(
+                watch_chip(self.watch_pulse.state.needs_action, self.theme)
+                if self.watch_pulse is not None and badge
+                else ()
+            ),
             right_spare=int(bool(self.session_title)),  # the title goes before the row does (`_compose_info_right`)
             right_full=right_full,
             editing=editing,
@@ -14617,6 +14837,11 @@ def _run(
                     # (`gateway_attach`).
                     git=make_git(cwd) if (cwd := environ.get("HERMES_TUI_CWD") or environ.get("HERMES_CWD")
                                           or environ.get("TERMINAL_CWD")) else None,
+                    watch_pulse=(
+                        WatchPulsePoller(bots_home)
+                        if (bots_home := watch_pulse_home(environ)) is not None
+                        else None
+                    ),
                     fetch_latest=fetch_latest,
                     contain_faults=contain_faults,
                 )

@@ -291,6 +291,7 @@ def cmd_ops_blueprint(args: argparse.Namespace) -> int:
             schedule=args.schedule,
             delivery=args.delivery,
             silence=args.silence,
+            watch_graduation=args.watch_graduation,
             source=args.source,
         )
         written = blueprint if args.dry_run else write_hermes_ops_blueprint(paths, blueprint)
@@ -341,6 +342,7 @@ def cmd_ops_recurring_intent(args: argparse.Namespace) -> int:
             backfill_max_windows=args.backfill_max_windows,
             failure_pause_posture=args.failure_pause_posture,
             failure_pause_threshold=args.failure_pause_threshold,
+            policy_preset=args.policy_preset or None,
             source=args.source,
         )
         written = intent if args.dry_run else write_recurring_intent(paths, intent)
@@ -370,6 +372,7 @@ def cmd_ops_recurring_intent_revise(args: argparse.Namespace) -> int:
             backfill_max_windows=args.backfill_max_windows,
             failure_pause_posture=args.failure_pause_posture or None,
             failure_pause_threshold=args.failure_pause_threshold,
+            policy_preset=args.policy_preset or None,
         )
         written = update_recurring_intent(paths, revised)
     except (FileNotFoundError, ValueError) as exc:
@@ -893,6 +896,11 @@ def _add_recurring_intent_shape_args(parser: argparse.ArgumentParser, *, revisin
         default=None if revising else 0,
         help="Consecutive failures that pause this intent; required by pause_after_consecutive_failures.",
     )
+    parser.add_argument(
+        "--policy-preset",
+        default="",
+        help="Optional opt-in failure-policy preset (e.g. quiet_swe_watch).",
+    )
 
 
 def _add_recurring_intent_json_arg(parser: argparse.ArgumentParser) -> None:
@@ -1017,6 +1025,11 @@ def _add_ops_commands(sub) -> None:
     blueprint.add_argument("--schedule", default="", help="Explicit schedule/cadence hint.")
     blueprint.add_argument("--delivery", default="", help="Explicit delivery target hint.")
     blueprint.add_argument("--silence", default="", help="Explicit silence/no-change policy hint.")
+    blueprint.add_argument(
+        "--watch-graduation",
+        action="store_true",
+        help="Opt into watch-graduation defaults (only_report_changes, [SILENT], continuity=True, suggested_preset=quiet_swe_watch).",
+    )
     blueprint.add_argument("--source", default="", help="Optional metadata source label.")
     blueprint.add_argument("--dry-run", action="store_true", help="Print the prepared blueprint without writing it.")
     blueprint.set_defaults(func=cmd_ops_blueprint)

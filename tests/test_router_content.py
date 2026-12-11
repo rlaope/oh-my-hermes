@@ -335,9 +335,10 @@ class RouterContentTests(unittest.TestCase):
         # 34,040 measured on main 04ea74a2e, +326); the 178-byte allowance is kept.
         # 34,218 -> 34,468: `bot-template` adds its index entry (34,040 -> 34,290
         # measured, +250); the existing allowance is kept, not widened.
-        # 34,468 -> 34,674: `mobile-pair` adds its index entry (34,290 -> 34,496
-        # measured, +206); the existing allowance is kept, not widened.
-        self.assertLess(len(rendered.encode("utf-8")), 34_674)
+        # 34,468 -> 34,836: `heretic` adds its index entry (34,290 -> 34,658
+        # measured, +368); the existing allowance is kept, not widened.
+        # 34,836 -> 35,042: `mobile-pair` adds its index entry (+206 measured).
+        self.assertLess(len(rendered.encode("utf-8")), 35_042)
         for line in rendered.splitlines():
             self.assertLess(len(line.encode("utf-8")), 400, line)
 
@@ -548,11 +549,13 @@ class RouterContentTests(unittest.TestCase):
                 # token (34,250 -> 34,459 measured on main 04ea74a2e, +209).
                 # 34,492 -> 34,641: `bot-template` adds its 133-byte trigger row and
                 # 16-byte operator token (34,459 -> 34,608 measured, +149).
-                # 34,641 -> 34,862: `mobile-pair` adds its trigger row and operator
-                # token (34,608 -> 34,829 measured, +221).
-                limit = 34_862
+                # 34,641 -> 34,807: `heretic` adds its trigger row and planner
+                # token (34,608 -> 34,774 measured, +166); the headroom is kept.
+                # 34,807 -> 35,028: `mobile-pair` adds its trigger row and operator
+                # token (+221 measured).
+                limit = 35_028
             elif template.skill_name == "oh-my-hermes" and template.relative_path == "references/catalog-index.md":
-                limit = 34_674
+                limit = 35_042
             else:
                 limit = 33_100
             self.assertLess(len(template.content.encode("utf-8")), limit, template.relative_path)

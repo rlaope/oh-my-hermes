@@ -1552,6 +1552,93 @@ effort, in both lanes, the shared final order included.
   onboarding machine (no Gemini, Google, or OpenRouter key), so neither the
   served probe nor the pair has run.
 
+### Google AI Ultra plan models (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`; exact contracts, `gemini` family calibration)
+
+- **Surface (official for Hermes, read 2026-12-10):** Hermes Agent
+  v1.0.0's official Google model-provider plugin (catalog entry
+  `plugin-catalog/google.yaml`, version 1.0.2, source
+  `NousResearch/hermes-official-plugins@006253fa6fd7`) registers two
+  providers: `gemini` (a Gemini API key, `GOOGLE_API_KEY` / `GEMINI_API_KEY`)
+  and `google-ai-ultra`, "Sign in with Google (AI Ultra)" (`hermes model`
+  -> Google; legacy ids `google-account`, `solstice`, `solstice-oauth` map to
+  the same kind). The plan serves exactly `gemini-4-hydrogen` (its
+  default), `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`,
+  and the `gemini-flash-lite-latest` pointer; Gemini 4 Argon is a Gemini API
+  key model and is not on the plan. 1,048,576-token context, 65,536 output.
+- **Effort ladders (observed in the plugin's per-model `thinkingLevel`
+  table; any other level is an HTTP 400 on the plan endpoint):** Hydrogen
+  and Neon `low`/`medium`/`high`/`xhigh`, default `high`; Carbon
+  `low`/`medium`/`high`, default `medium`; Flash-Lite
+  `minimal`/`low`/`medium`/`high`, default `low` on the plan (`minimal` on
+  the Gemini API page). On the route, `off` and `minimal` are raised to `low`
+  on the three Gemini 4 models and `off` to `minimal` on Flash-Lite
+  (`floor_raised`). Rungs above the top pass through on record, on the Argon
+  terms, and each contract's `effort_mapping` says what Hermes sends for
+  them (Carbon and Flash-Lite `high`, Hydrogen and Neon `xhigh`). No
+  shipped slot names a rung above a model's top.
+- **Allowance and terms:** every plan model draws on one pooled monthly
+  allowance. A monthly-allowance HTTP 429 pauses every Gemini model on that
+  Google Account with no retry and no silent provider switch; per-minute
+  burst limits are retried by Hermes. A sign-in lasts 7 days with no silent
+  renewal. Requests run under the Gemini API Unpaid Services terms
+  (aistudio.google.com/docs/terms, read 2026-12-10): content and responses
+  are used to improve Google products and machine learning technologies and
+  may be read by human reviewers, with no zero data retention and no stated
+  retention period. The contracts record `training_use:
+  included_by_default` and `retention: not_recorded`, so
+  `omh model-chains show --sensitive` excludes them as
+  `documented_default_trains_on_input`. Google Search grounding, Deep
+  Research, File Search, image generation, and TTS need a Gemini API key.
+- **Placement (owner decision, 2026-12-10; editorial and unmeasured):**
+  Gemini 4 Neon then Carbon lead `deep` at `high`, ahead of the unchanged
+  Opus, Sol, Kimi run. Carbon at `high` also sits just before the last
+  non-Google entry of `ultrabrain`, third in `architect`, and second in
+  `deep-work` and `synthesize`. Hydrogen sits second in `unspecified-high`
+  and `visual-engineering` at `high` and in `capable` at `medium`, and
+  replaced Argon in `x-search` at `high` (ahead of Kimi). Neon replaced
+  Argon at the head of `artistry`. Flash-Lite at `low` sits second in
+  `quick`, `simple-work`, and `unspecified-low`. `google-search` (no Search
+  grounding on the plan) and `swarm` (parallel workers would hit the
+  per-minute limit and the pooled 429 together) name no plan model;
+  `writing`, `forensics`, and `review` (now `review-deep`) name none
+  either; the later `review-wide` lane is led by Neon (see Review split
+  below). The pool rule is
+  pinned in `tests/test_model_recommendations.py`: every plan model has a
+  non-Google entry somewhere behind it. Argon keeps `google-search`,
+  `writing`, `synthesize`, and the `x_platform_data` affinity. Projection
+  labels: (gemini-4-neon, high) heads both `deep` and `artistry`, a new
+  head collision that `deep` wins, so (claude-opus-5-5, high) labels
+  `artistry` from second place; (gemini-4-argon, high) labels `synthesize`
+  and (kimi-k3.1-pro, medium) `writing`.
+  Provider families: `google-ai-ultra`, `google`, `gemini`, `openrouter`,
+  plan first, because the plan is the default Google route. The plugin's API key provider lists Neon, Hydrogen, and Carbon
+  among its own models, so a Gemini API key serves them too (Paid Services
+  terms); Argon's row has no `google-ai-ultra`, so a plan sign-in never
+  counts Argon as served. `provider_detection` maps the `google-ai-ultra`
+  login (a `credential_pool` row with a `manual:loopback_pkce` source) or a
+  `model.provider: google-ai-ultra` config to that kind. At dispatch a plan
+  model goes to Hermes as `delegation.model: <id>`; when the session's own
+  provider cannot serve it and exactly one linked provider can,
+  `omh_delegate_route` pins `delegation.provider: google-ai-ultra` (or
+  `gemini`). With both linked, the owner's rule (2026-12-10) is no
+  hard-coded priority: `gemini_route` in providers.json (`omh model-chains
+  provider gemini-route plan|api-key`) picks the route; unset, the plan
+  serves and the route result and `omh model-chains show` carry
+  `GEMINI_ROUTE_NOTICE`. Set and fallback share the rule, and a
+  `model-providers.json` route for one model still wins; the coding lanes,
+  setup and advisory read the same setting (`recorded_gemini_route`). A
+  malformed value counts as unset with a status warning, never voiding the
+  document. Legacy ids map to the plan from config only; an auth.json row
+  under one is not counted. The 7-day grant end is read from the plugin's
+  `credentials/google_accounts.json` (`refresh_token_expires_at` only;
+  in-home, the `~/.config/hermes/credentials/<hash>/` fallback, or a named
+  profile's root) for the `show` renewal line.
+- **Calibration:** the `gemini` family block applies unchanged; Google's
+  plan guide documents no verbosity, eagerness, or tool-use trait to counter.
+- **Named follow-up:** the plan models at their slotted efforts against the
+  previous chains on `benchmarks/live-model-tools/v1`, through a served
+  `google-ai-ultra` route; no served route existed on the onboarding machine.
+
 ### `grok` (Grok Build 0.1, formerly Grok Code Fast)
 
 - **Generation note (2026-10-01):** xAI retired Grok Code Fast on
@@ -2397,6 +2484,55 @@ gate requires a completed paired run on the intended execution surface.
   earlier turns. OMH can describe these in awareness and refuse the one
   route shape it writes itself; everything else is a Hermes-side change or
   an upstream proposal.
+- **Review split (owner decision, 2026-12-10; editorial and unmeasured)** —
+  the routing-recipe category `review` became two lanes. `review-deep` is
+  diff-level correctness, a different model trying to break the diff:
+  GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh` (Kimi K3.1 Pro left the
+  tail). It holds `review`'s canonical position and label. `review-wide`
+  reads the code around the diff through a 1M-token window (cross-file
+  contracts, call-site regressions, docs and tests that no longer agree):
+  Gemini 4 Neon, then Claude Opus 5.5, at `high`, appended after
+  `synthesize`, so Opus follows the plan model under the pool rule. The
+  Codex lane runs GPT-6.2 Sol at `xhigh` and `high` for the two, the
+  Claude Code lane the ordered Claude chain at the same efforts.
+  `review` stays an accepted alias of `review-deep` for units, scripts,
+  CLI arguments, DAG nodes, and override documents; the `review` ROLE is
+  unchanged and still resolves through `unspecified-high` /
+  `unspecified-low`. Projection: Sol at `xhigh` labels `review-deep`;
+  (kimi-k3.1-pro, xhigh) moves `review` -> `forensics` (third there,
+  fifth in `architect`); `review-wide`'s head is `deep`'s head, an
+  accepted collision `deep` wins, so `review-wide` is a label only a lane
+  routed through `omh_delegate_route` carries. A code review runs both
+  lanes side by side: `dag-ulw` guidance asks for two `role=review` nodes
+  and the MCP `omh_dag_plan` planner adds both review lanes before verify
+  when it has the room. An override document that still names `review` is
+  migrated once by `omh update` and by every `omh model-chains` command
+  (`migrate_review_split` in `src/commands/model_chains.py`): the person's
+  chain becomes `review-deep` unchanged, `review-wide` gets no override so
+  the shipped chain keeps applying and following updates (a copy of
+  `review-deep` when every override is a local model, and `omh_dag_plan`
+  plans no shipped cloud `review-wide` lane on such a machine, nor one
+  for a single implementation lane), the
+  `review` key goes, a `review-deep` or `review-wide` key already present
+  is never overwritten, and an invalid or symlinked document is left
+  untouched with a warning. The write keeps the file mode, refuses when
+  the file changed since it was read, and first copies the document to
+  `model-chains.json.pre-review-split`, which a downgrade restores: a
+  plugin from before the split rejects the migrated document and drops
+  every override in it. For the same reason one gate
+  (`review_split_gate`) holds every write, from `omh update` after its
+  gateway restart offer and from every `omh model-chains` command: each
+  installed plugin bundle (root and bot profiles, Hermes-installed ones
+  included) must carry the split reader and no gateway may still run
+  older code; `omh update` also defers after a partial run or with a
+  Hermes-managed plugin. A Hermes CLI or TUI session started before the
+  update keeps its old reader until restarted and is not detectable from
+  disk. Until
+  then the reader resolves `review` to `review-deep` in memory, as do
+  `omh_delegate_route` (also for a position recorded as `review`),
+  `--recommendations` files and the runtime category import.
+  Named follow-up: both lanes on a review corpus against the single
+  `review` chain they replace.
 - **Fanout dispatch credentials** — `_PROVIDER_ENV` in
   `src/coding/hermes_child_dispatch.py` maps providers (anthropic, openai,
   gemini/google/vertex, qwen, deepseek, upstage, zai, opengateway,

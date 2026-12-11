@@ -25,6 +25,7 @@ from ..coding.model_recommendations import (
     MODEL_CATEGORIES,
     MODEL_RECOMMENDATION_DOMAINS,
     SHIPPED_MODEL_RECOMMENDATIONS,
+    recorded_gemini_route,
     resolve_model_recommendation,
 )
 from ..config_adapter import anchor_external_dir_entry, external_dirs, read_config
@@ -169,17 +170,22 @@ def build_model_routing_status(
         }
         for entry in confirmed
     ]
-    hermes = _hermes_model_status(paths.hermes_config_path, active_models)
+    gemini_route = recorded_gemini_route(paths.omh_home)
+    hermes = _hermes_model_status(paths.hermes_config_path, active_models, gemini_route)
     maestro_categories = {
         category: _recommendation_status(
-            resolve_model_recommendation(owner="maestro", active_models=active_models, category=category),
+            resolve_model_recommendation(
+                owner="maestro", active_models=active_models, category=category, gemini_route=gemini_route
+            ),
             _recommendation_head("categories", category),
         )
         for category in MODEL_CATEGORIES
     }
     maestro_domains = {
         domain: _recommendation_status(
-            resolve_model_recommendation(owner="maestro", active_models=active_models, domain=domain),
+            resolve_model_recommendation(
+                owner="maestro", active_models=active_models, domain=domain, gemini_route=gemini_route
+            ),
             _recommendation_head("domain_affinities", domain),
         )
         for domain in MODEL_RECOMMENDATION_DOMAINS
@@ -271,7 +277,9 @@ def _model_observation_key(entry: dict[str, object]) -> tuple[str, ...]:
     return tuple(str(entry.get(key, "")) for key in ("model_id", "provider", "source", "variant", "timestamp"))
 
 
-def _hermes_model_status(config_path: Path, active_models: list[dict[str, object]]) -> dict[str, object]:
+def _hermes_model_status(
+    config_path: Path, active_models: list[dict[str, object]], gemini_route: str = ""
+) -> dict[str, object]:
     auth = {
         "status": "unobserved",
         "reason": "This offline status surface does not read credentials or contact providers.",
@@ -299,7 +307,9 @@ def _hermes_model_status(config_path: Path, active_models: list[dict[str, object
             "recommendation": None,
             "auth": auth,
         }
-    resolution = resolve_model_recommendation(owner="hermes", active_models=active_models, role_slot="main")
+    resolution = resolve_model_recommendation(
+        owner="hermes", active_models=active_models, role_slot="main", gemini_route=gemini_route
+    )
     return {
         "status": "configured" if aliases else "aliases_unset",
         "config_path": str(config_path),

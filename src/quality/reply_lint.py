@@ -117,6 +117,8 @@ _RECORD_ID_TERMS: tuple[str, ...] = (
     "simple-work",
     "google-search",
     "x-search",
+    "review-deep",
+    "review-wide",
     "unspecified-high",
     "unspecified-low",
     "done_unverified",
@@ -131,7 +133,7 @@ _RECORD_ID_TERMS: tuple[str, ...] = (
 )
 _ORDINARY_CATEGORY_IDS: frozenset[str] = frozenset(
     {
-        "architect", "artistry", "capable", "deep", "deep-work", "forensics", "quick", "review",
+        "architect", "artistry", "capable", "deep", "deep-work", "forensics", "quick",
         "swarm", "synthesize", "writing",
     }
 )
@@ -191,7 +193,10 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_interact_result/v1",
     "omh_jev_ask_record/v1",
     "omh_jev_ask_result/v1",
+    "omh_kanban_contract/v1",
     "omh_kanban_readback/v1",
+    "omh_kanban_receipt_ledger/v1",
+    "omh_kanban_task_binding/v1",
     "omh_lifecycle_projection/v1",
     "omh_loop_result/v1",
     "omh_memory_attention/v1",
@@ -322,6 +327,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH group chat]",
     "[OMH Identity Catalog]",
     "[OMH Identity Warning]",
+    "[OMH kanban lifecycle]",
     "[OMH Plan Follow-on]",
     "[OMH plan todo]",
     "[OMH PR delivery]",

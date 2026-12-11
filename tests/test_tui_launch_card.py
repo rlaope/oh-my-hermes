@@ -819,7 +819,7 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                     joined = "\n".join(texts(lines))
                     self.assertIn("type / to find one", joined)
                     if look == "graphite" or width != 60:
-                        for key in ("/dag-ulw", "/resume", "/theme", "?"):
+                        for key in ("/dag-ulw", "/resume", "/theme", "/bots", "?"):
                             self.assertIn(key, joined)
                     if width <= 60 and room >= 8:
                         self.assertIn("+1 more", joined)  # single-column shows first item + overflow count
@@ -864,6 +864,20 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
         wide = texts(launch_card("spectrum", facts, paint("spectrum"), TILES_STACK_BELOW, 40, skills))
         self.assertIn("session", wide[0])
         self.assertIn("start here", wide[0])
+
+    def test_keys_line_retains_all_essential_keys_in_narrow_boxed_and_ruled_widths(self) -> None:
+        from omh.tui.launch_card import keys_line
+
+        for look in ("spectrum", "graphite"):
+            p = paint(look)
+            for width in (34, 38):
+                with self.subTest(look=look, width=width):
+                    line = keys_line(p, width)
+                    text = line_text(line)
+                    self.assertLessEqual(line_width(line), width)
+                    for key in ("/dag-ulw", "/resume", "/theme", "/bots", "?"):
+                        self.assertIn(key, text)
+            self.assertEqual(line_text(keys_line(p, 34)), "/dag-ulw /resume /theme /bots ?")
 
     def test_launch_picker_detail_toggle_reveals_full_description_at_narrow_widths(self) -> None:
         from omh.tui.keys import CHAR, Key

@@ -360,10 +360,16 @@ MODEL_CATEGORIES: Final[tuple[str, ...]] = (
     # names them, so a unit reaches one only by declaring it.
     "google-search",
     "x-search",
-    "review",
+    # `review-deep` holds the slot `review` held (renamed 2026-12-10, owner
+    # decision), so no canonical position moves; `review` stays an accepted
+    # alias for it (`_CATEGORY_ALIASES`).
+    "review-deep",
     "swarm",
     "forensics",
     "synthesize",
+    # `review-wide` (2026-12-10, owner decision) is appended by the same rule:
+    # the second review lane, reading the code around the diff.
+    "review-wide",
 )
 
 _CATEGORY_ALIASES: Final[dict[str, str]] = {
@@ -377,6 +383,10 @@ _CATEGORY_ALIASES: Final[dict[str, str]] = {
     "visual": "visual-engineering",
     "creative": "artistry",
     "arch": "architect",
+    # The category `review` split into `review-deep` and `review-wide`
+    # (2026-12-10); a unit, script, or CLI argument that still says `review`
+    # gets the diff-level lane it always had.
+    "review": "review-deep",
 }
 _ULW_CATEGORY_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9_-])/?ulw-([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])",
@@ -487,15 +497,18 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         "deep-work": ({"model_id": "gpt-6.2-astra", "reasoning_effort": "high"},),
         # The six routing-recipe categories (2026-10-28) keep the same rule.
         # forensics is the depth category, so it alone earns Astra, at xhigh
-        # like ultrabrain; review and synthesize are frontier-shaped but
+        # like ultrabrain; review-deep and synthesize are frontier-shaped but
         # judged by a second opinion and a merge, so they stay on Sol; the
-        # two search lanes and swarm are cost-tier Sol.
+        # two search lanes and swarm are cost-tier Sol. review-wide
+        # (2026-12-10) is Sol at `high`, the effort the Hermes lane's
+        # review-wide chain names: this profile has no Gemini entry to lead it.
         "google-search": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
         "x-search": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "review": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "xhigh"},),
+        "review-deep": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "xhigh"},),
         "swarm": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
         "forensics": ({"model_id": "gpt-6.2-astra", "reasoning_effort": "xhigh"},),
         "synthesize": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
+        "review-wide": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
     },
     # Claude Code: every frontier category runs the owner-ordered Claude chain
     # (owner decision, 2026-10-13, reversing the 2026-09-06 Fable -> Opus
@@ -533,17 +546,20 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         "capable": _CLAUDE_FRONTIER_CHAIN("medium"),
         "simple-work": ({"model_id": "haiku", "reasoning_effort": ""},),
         "deep-work": _CLAUDE_FRONTIER_CHAIN("high"),
-        # The six routing-recipe categories (2026-10-28): review, forensics
-        # and synthesize are frontier-shaped and run the ordered chain at
-        # xhigh; swarm is a cost-tier pick on the haiku lane; the two search
-        # lanes join the sonnet lanes. Neither search lane gets Claude's own
-        # search grounding from this table -- it names a model, not a tool.
+        # The six routing-recipe categories (2026-10-28): review-deep,
+        # forensics and synthesize are frontier-shaped and run the ordered
+        # chain at xhigh; swarm is a cost-tier pick on the haiku lane; the two
+        # search lanes join the sonnet lanes. Neither search lane gets
+        # Claude's own search grounding from this table -- it names a model,
+        # not a tool. review-wide (2026-12-10) runs the ordered chain at
+        # `high`, the effort the Hermes lane's review-wide chain names.
         "google-search": ({"model_id": "sonnet", "reasoning_effort": ""},),
         "x-search": ({"model_id": "sonnet", "reasoning_effort": ""},),
-        "review": _CLAUDE_FRONTIER_CHAIN("xhigh"),
+        "review-deep": _CLAUDE_FRONTIER_CHAIN("xhigh"),
         "swarm": ({"model_id": "haiku", "reasoning_effort": ""},),
         "forensics": _CLAUDE_FRONTIER_CHAIN("xhigh"),
         "synthesize": _CLAUDE_FRONTIER_CHAIN("xhigh"),
+        "review-wide": _CLAUDE_FRONTIER_CHAIN("high"),
     },
 }
 
@@ -838,8 +854,13 @@ def resolve_model_route(
     local_catalog: Mapping[str, object] | None = None,
     active_models: Iterable[str | Mapping[str, object]] | None = None,
     recommendation_overrides: Mapping[str, object] | None = None,
+    gemini_route: str = "",
 ) -> dict[str, object]:
     """Return the deterministic prepared model route for one executor profile.
+
+    ``gemini_route`` is the operator's Google route (`recorded_gemini_route`):
+    which of the Google AI Ultra plan and a Gemini API key a Hermes-native
+    binding names when both serve a model. Empty keeps the default, the plan.
 
     Four stages, each recorded in `attempted[]`: an explicitly requested model
     wins over every catalog (passthrough, never adjudicated on quality) and is
@@ -1033,6 +1054,7 @@ def resolve_model_route(
             active_models=active_models,
             recommendation_overrides=recommendation_overrides,
             role_reasons=role_reasons,
+            gemini_route=gemini_route,
         )
     options = EXECUTOR_MODEL_OPTIONS.get(profile, ())
     catalog_kind = MODEL_CATALOG_KIND
@@ -1420,6 +1442,7 @@ def _resolve_hermes_recommendation_route(
     active_models: Iterable[str | Mapping[str, object]],
     recommendation_overrides: Mapping[str, object] | None,
     role_reasons: list[str],
+    gemini_route: str = "",
 ) -> dict[str, object]:
     """Resolve Hermes against editorial policy and confirmed active models.
 
@@ -1444,6 +1467,7 @@ def _resolve_hermes_recommendation_route(
             owner="hermes",
             active_models=active,
             explicit_model=requested_model,
+            gemini_route=gemini_route,
             **selector,
         )
         if explicit["status"] != "resolved":
@@ -1513,6 +1537,7 @@ def _resolve_hermes_recommendation_route(
         owner="hermes",
         active_models=active,
         overrides=recommendation_overrides,
+        gemini_route=gemini_route,
         **selector,
     )
     # A derived `ultrabrain` (brain, research depth deep, scale large) with no
@@ -1526,6 +1551,7 @@ def _resolve_hermes_recommendation_route(
             active_models=active,
             overrides=recommendation_overrides,
             category="deep",
+            gemini_route=gemini_route,
         )
         if _has_generative_candidate(deeper, active):
             attempted.append(
@@ -1540,7 +1566,7 @@ def _resolve_hermes_recommendation_route(
             )
             recommendation, category = deeper, "deep"
     chain = (
-        _hermes_recommendation_chain(recommendation, active_models=active)
+        _hermes_recommendation_chain(recommendation, active_models=active, gemini_route=gemini_route)
         if recommendation["status"] == "resolved"
         else []
     )
@@ -1552,6 +1578,7 @@ def _resolve_hermes_recommendation_route(
             base_resolution=recommendation,
             active_models=active,
             recommendation_overrides=recommendation_overrides,
+            gemini_route=gemini_route,
         )
     # Last shaping step on this lane, mirroring the catalog lane: an operator
     # recommendation document is the hand-edited path that reaches here, and a
@@ -1767,6 +1794,7 @@ def _hermes_recommendation_chain(
     resolution: Mapping[str, object],
     *,
     active_models: Iterable[str | Mapping[str, object]],
+    gemini_route: str = "",
 ) -> list[dict[str, object]]:
     """Expand a Hermes binding projection into its eligible editorial order."""
     from .model_recommendations import resolve_model_recommendation
@@ -1785,6 +1813,7 @@ def _hermes_recommendation_chain(
                 owner="hermes",
                 active_models=active,
                 explicit_model=str(alias),
+                gemini_route=gemini_route,
             )
         )
         chain.extend(_recommendation_chain(candidate))
@@ -1799,6 +1828,7 @@ def _stable_domain_recommendation_chain(
     base_resolution: dict[str, object],
     active_models: Iterable[str | Mapping[str, object]],
     recommendation_overrides: Mapping[str, object] | None,
+    gemini_route: str = "",
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     from .model_recommendations import resolve_model_recommendation
 
@@ -1807,10 +1837,12 @@ def _stable_domain_recommendation_chain(
         active_models=active_models,
         domain=domain,
         overrides=recommendation_overrides,
+        gemini_route=gemini_route,
     )
     promoted = _hermes_recommendation_chain(
         domain_resolution,
         active_models=active_models,
+        gemini_route=gemini_route,
     )
     if not promoted:
         attempted.append(

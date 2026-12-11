@@ -320,9 +320,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "forensics",
         )
         self.assertEqual(mixture_category_for("gpt-6-astra", "xhigh", parent_model="kimi-k3"), "")
-        # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review, and
-        # 6.1 Sol labels nothing.
-        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review")
+        # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review-deep
+        # (`review` until the 2026-12-10 split), and 6.1 Sol labels nothing.
+        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review-deep")
         self.assertEqual(mixture_category_for("gpt-6.1-sol", "xhigh", parent_model="kimi-k3"), "")
 
     def test_an_effort_mismatch_with_the_chain_entry_yields_no_category(self):
@@ -383,11 +383,19 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # label reaches a child only through a route-provenance record. The
         # (gpt-6-astra, xhigh) collision of ultrabrain and forensics ended on
         # 2026-11-09, when Fable 5.1 took ultrabrain's head; forensics now
-        # labels its own head. Routing is unaffected; a new collision fails
-        # here by name.
+        # labels its own head. The owner's Google AI Ultra placement
+        # (2026-12-10) adds one: (gemini-4-neon, high) heads deep and
+        # artistry, so artistry's label reaches a child only through a
+        # route-provenance record (or through Opus 5.5 at high, second
+        # there). The review split (2026-12-10) adds another on the same
+        # pair: review-wide's head is deep's head, so review-wide is a label
+        # only a routed lane carries. Routing is unaffected; a new collision
+        # fails here by name.
         accepted = {
+            "artistry": "deep",
             "capable": "writing",
             "synthesize": "architect",
+            "review-wide": "deep",
         }
         for category, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
             alias, effort = chain[0]
@@ -398,14 +406,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 )
 
     def test_a_membership_only_model_falls_back_to_its_first_chain(self):
-        # Kimi K3.1 Pro at medium heads no chain and sits third in both
-        # unspecified-high and writing (fourth in capable); the equal-position
-        # tie goes to the first chain in canonical order. The earlier pin,
+        # Kimi K3.1 Pro at medium heads no chain; since 2026-12-10 it sits
+        # third in writing, fourth in unspecified-high, and fifth in capable,
+        # so the shallowest slot labels it. The earlier pin,
         # (claude-opus-5-5, medium), heads writing since 2026-10-13, so it is
         # no longer a membership-only model.
         self.assertEqual(
             mixture_category_for("kimi-k3.1-pro", "medium", parent_model="gpt-6-astra"),
-            "unspecified-high",
+            "writing",
         )
 
     def test_an_effort_that_matches_no_chain_entry_is_not_attributed(self):
@@ -467,10 +475,13 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         self.assertIs(provider_serves_alias("kimi-k3.1-pro", "anthropic"), False)
         self.assertIs(provider_serves_alias("kimi-k3.1-pro-highspeed", "kimi-coding"), True)
         self.assertIs(provider_serves_alias("kimi-k3.1-pro-highspeed", "zai"), False)
-        # The shipped slots label K3.1 Pro at the efforts K3 carried. Since
-        # 2026-10-28 xhigh projects to review, where K3.1 Pro sits third
-        # against fourth in architect (the shallower slot wins).
-        for effort, category in (("xhigh", "review"), ("medium", "unspecified-high"), ("low", "quick")):
+        # The shipped slots label K3.1 Pro at the efforts K3 carried. From
+        # 2026-10-28 xhigh projected to review, where K3.1 Pro sat third; it
+        # left review-deep on 2026-12-10, so xhigh projects to forensics,
+        # third there against fifth in architect (the shallower slot wins).
+        # Medium projects to writing since 2026-12-10 (third there, fourth in
+        # unspecified-high behind Gemini 4 Hydrogen).
+        for effort, category in (("xhigh", "forensics"), ("medium", "writing"), ("low", "quick")):
             with self.subTest(effort=effort):
                 self.assertEqual(
                     mixture_category_for("moonshotai/kimi-k3.1-pro", effort, parent_model="gpt-6.1-sol"), category
@@ -484,15 +495,17 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
 
     def test_gemini_4_argon_holds_the_gemini_slots_and_3_1_pro_labels_nothing(self):
         # Argon took every Gemini 3.1 Pro slot on 2026-10-28: it heads
-        # google-search at `medium` and artistry at `high`, under every
-        # spelling, and costs out at the 2026-12-01 list price (4/20, cache
+        # google-search at `medium`, and at `high` it labels synthesize, its
+        # one remaining `high` slot since the Google AI Ultra placement
+        # (2026-12-10) gave artistry, visual-engineering, and x-search to plan
+        # models, under every spelling, and costs out at the 2026-12-01 list price (4/20, cache
         # 0.20) with the 0.05 cache ratio. The retired id keeps its price and
         # families for an operator override but labels no category.
         cost = hermes_delegation_module._approximate_cost_usd
         for spelling in ("gemini-4-argon", "google/gemini-4-argon", "gemini-4-argon-2026-10-13"):
             with self.subTest(spelling=spelling):
                 self.assertEqual(mixture_category_for(spelling, "medium", parent_model="gpt-6.1-sol"), "google-search")
-                self.assertEqual(mixture_category_for(spelling, "high", parent_model="gpt-6.1-sol"), "artistry")
+                self.assertEqual(mixture_category_for(spelling, "high", parent_model="gpt-6.1-sol"), "synthesize")
                 self.assertAlmostEqual(cost(spelling, 1_000_000, 1_000_000, 1_000_000), 4.0 + 20.0 + 0.20)
                 self.assertIs(provider_serves_alias(spelling, "google"), True)
                 self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
@@ -614,12 +627,21 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertEqual(
                     cost(f"vendor/{model_id}", 1_000, 1_000, 1_000), cost(model_id, 1_000, 1_000, 1_000)
                 )
-                # None of them borrows a category label from a chain, except
-                # Grok 4.7, which heads x-search since 2026-10-28, and Gemini 4
-                # Argon, which heads artistry since 2026-10-28.
+                # None of them borrows a category label from a chain at `high`,
+                # except Grok 4.7, which heads x-search since 2026-10-28,
+                # Gemini 4 Argon, which closes synthesize at `high`, and the
+                # Google AI Ultra plan models placed on 2026-12-10: Neon at
+                # `high` heads deep, Carbon at `high` sits second there, and
+                # Hydrogen at `high` second in unspecified-high.
                 self.assertEqual(
                     mixture_category_for(model_id, "high", parent_model="gpt-6.1-sol"),
-                    {"grok-4.7": "x-search", "gemini-4-argon": "artistry"}.get(model_id, ""),
+                    {
+                        "grok-4.7": "x-search",
+                        "gemini-4-argon": "synthesize",
+                        "gemini-4-carbon": "deep",
+                        "gemini-4-hydrogen": "unspecified-high",
+                        "gemini-4-neon": "deep",
+                    }.get(model_id, ""),
                 )
 
     def test_gemini_flash_price_steps_on_2027_01_01(self):

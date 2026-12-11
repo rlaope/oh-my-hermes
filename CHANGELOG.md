@@ -4,12 +4,210 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
+  (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
+  `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
+  `omh coding verify-task` runs them (argv, no shell) in the task's clean git worktree, checks that every parent's
+  commit is in `HEAD`, and records a receipt. For those contracted tasks only, `kanban_complete` and
+  `kanban_request_review` are refused until a passing receipt matches the current run and commit; other Kanban use is
+  unchanged. Board readers, `kanban_show`, `omh hermes kanban` and the TUI Kanban view show the receipt state.
+- **Steering an open-weight model's behavior without training now has its own skill, `omh-heretic`.** It covers
+  five lanes: `refusal`, `sycophancy`, `slop`, `hedging` and `verbosity`. "Uncensor this model", "abliteration",
+  "reduce sycophancy in my model" and their Korean phrases (`검열 제거`, `거절 줄이기`, `모델 말투 바꾸기`, ...) reach a
+  plan that defines the behavior with contrast prompt sets (eliciting vs not, with a held-out split) and pairs a
+  behavior score with a damage gate. The damage gate checks first-token KL divergence on harmless prompts against
+  the unmodified baseline, plus the person's own held-out task score. From the search's Pareto front the plan
+  takes the trial with the best behavior inside the damage budget. It keeps a modified model only when the
+  behavior improves by the stated margin on held-out prompts and damage stays within budget. The refusal lane is
+  for open-weight models the person runs on their own hardware. The person supplies the contrast datasets (OMH
+  ships no harmful-prompt set), checks the base licence before publishing, and the model card states the model is
+  refusal-suppressed and how it was scored. The skill bundles an offline, stdlib-only toolkit:
+  `marker_rate.py` scores marker-phrase rates in response openings, baseline vs candidate (presets refusal,
+  sycophancy, slop, hedging, verbose). `pareto_pick.py` returns the Pareto front, the recommended trial and a
+  keep/reject verdict. The weight edit itself runs in a tool the person installs. The method is inspired by
+  p-e-w/heretic (AGPL-3.0); no code was copied. Short phrases that other fields also use (`고객 거절 줄이기`,
+  "uncensor this manga page") stay where they were. `inference-serving`, `model-compression`,
+  `model-finetuning` and `model-optimization` now name the new skill.
+
+## 5.0.5 - 2026-12-11
+
+- **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
+  a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
+  `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.
+  `gh pr create --repo <owner>/<name> --head <gh-login>:<prefix>...` passes only when `<owner>/<name>` is a github.com
+  repository recorded with `omh capability-policy pr-delivery on --upstream <owner>/<name>` and `<gh-login>` is the
+  active `user:` under `github.com` in gh's local `hosts.yml`; any other repository or host is refused. `omh
+  capability-policy pr-delivery adopt <PR URL>`, run by the person outside Hermes, records an existing PR so
+  unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
+  never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
+
+- **Code review now runs two model lanes, `review-deep` and `review-wide`, side by side.** The model-chain
+  category `review` splits in two (owner decision). `review-deep` is diff-level correctness, a different model
+  trying to break the diff: GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh`. `review-wide` reads the code around the
+  diff through a 1M-token window, for cross-file contracts, call-site regressions and docs or tests that no longer
+  agree: Gemini 4 Neon, then Claude Opus 5.5, at `high`. The `dag-ulw` guidance asks for both as two `role=review`
+  nodes, and the MCP `omh_dag_plan` planner adds both review lanes before verify when it has room. `review` keeps
+  working as a name for `review-deep` in units, scripts, DAG nodes and `omh model-chains set review ...`, and the
+  `review` role is unchanged. If your `~/.omh/routing/model-chains.json` names `review`, `omh update` (or the next
+  `omh model-chains` command) moves it once: your chain becomes `review-deep`, `review-wide` gets no entry of its own so
+  the shipped chain (ordered by your providers) keeps applying and keeps following updates (when every chain you set
+  runs on a local model, it gets a copy of your `review-deep` chain instead), and one line says what moved. While any
+  installed OMH plugin (the main home's or a bot profile's, including one Hermes installed) is older than this
+  release, a gateway still runs the old plugin, or the update did not finish, nothing is written and one line says
+  so, because an older plugin cannot read the new file; after updating and restarting, the next `omh update` or `omh
+  model-chains` run finishes it. `omh model-chains set` still writes the one category you name and warns when an
+  older plugin is live. A `review-deep` or `review-wide` chain you already set is never
+  overwritten, a file that is not valid or is a symbolic link is left as it is with a warning, and the file keeps its
+  permissions. Editorial and unmeasured. Before downgrading OMH below this release, restore
+  `~/.omh/routing/model-chains.json.pre-review-split` (the file as it was before the split) over
+  `model-chains.json`: an older plugin rejects a file that names `review-deep` and ignores every chain in it.
+
+- **The Google AI Ultra plan models join the shipped model chains, and a "Sign in with Google (AI Ultra)" login
+  now places them.** Hermes Agent v1.0.0's official Google plugin adds the `google-ai-ultra` provider, which serves
+  Gemini 4 Hydrogen, Neon and Carbon and Gemini 3.5 Flash-Lite from one pooled monthly allowance. Each now has an
+  exact model contract with the plan's effort ladder (no `minimal` on the Gemini 4 models, no `xhigh` on Carbon or
+  Flash-Lite, raised or mapped on record). At the owner's positions, Neon then Carbon lead `deep`; Carbon also
+  joins `ultrabrain`, `architect`, `deep-work` and `synthesize`; Hydrogen joins `unspecified-high`,
+  `visual-engineering`, `capable` and replaces Argon in `x-search`; Neon replaces Argon at the head of `artistry`;
+  Flash-Lite sits second in `quick`, `simple-work` and `unspecified-low`. Because one 429 pauses every plan model
+  on the account, a non-Google model always follows a plan model in a chain. Gemini 4 Argon, which the plan does
+  not serve, keeps `google-search`, `writing` and `synthesize` for Gemini API key users. `google-search` gets no
+  plan model because the plan has no Google Search grounding, and `swarm` none because parallel workers would hit
+  the plan's per-minute limit and pooled 429 together. Provider detection reads a `google-ai-ultra` login or
+  config as its own kind, so `omh model-chains show` lists it among the linked Hermes providers and moves the plan
+  models forward without counting Argon as served; at dispatch `omh_delegate_route` pins
+  `delegation.provider: google-ai-ultra` when it is the one linked provider that serves the model. `omh model-chains provider set <id> google-ai-ultra`
+  records it by hand, and the setup interview labels it "Google AI Ultra plan". The plan runs under Google's
+  Gemini API Unpaid Services terms (training use, human review, no zero data retention), so
+  `omh model-chains show --sensitive` excludes these models as `documented_default_trains_on_input`. A
+  contract that documents training use now reads as a conflict even when no retention period is published.
+  Editorial and unmeasured.
+
+  - **Plan or API key, the operator's pick.** A machine that links both the plan and a Gemini API key has two
+    billing routes for the same models, and OMH no longer refuses to route them: `omh model-chains provider
+    gemini-route plan|api-key|clear` records the choice as `gemini_route` (`plan` or `api_key`) in
+    `~/.omh/routing/providers.json`, and the model-setup skill asks it. Left unset, the plan serves them; the route
+    result (`gemini_route_notice`) and `omh model-chains show` then say "Both Google routes are linked (the Google
+    AI Ultra plan and a Gemini API key); the plan serves the Gemini models. Pick one with ...". Dispatch, the
+    fallback walk, setup, the coding lanes' Hermes-native binding and the advisory recommendations follow the same
+    choice, and one model can still name its own route in `routing/model-providers.json`. A chosen route that is
+    not linked still serves through the other one, with a notice saying so. The field is read leniently: `api-key`
+    is `api_key`, and a null or unknown value counts as unset with a warning in the status and in `show`, while
+    the rest of the document (exclusions included) still applies; `gemini-route` rewrites it. The plugin's legacy
+    provider ids `google-account`, `solstice` and `solstice-oauth` read as the plan when a config selects one, so
+    `model.provider: solstice` is no longer a gateway; a login row stored under one is the plugin's unused pilot
+    row and is not counted.
+  - **7-day sign-in.** `omh model-chains show` reminds that the plan sign-in lasts 7 days with no silent renewal and,
+    when the plugin's account store records it (in the home, the plugin's `~/.config/hermes/credentials/<hash>/`
+    location for a home inside a repository, or a named profile's root), prints when the grant ends or that it has
+    ended. An expired grant
+    still counts as linked (the auth.json pool row stays), so the plan models fail until the next sign-in.
+  - **Artistry label.** Gemini 4 Neon at `high` now heads both `deep` and `artistry`, so a projected Neon `high`
+    entry labels as `deep`; the owner accepted this collision.
+  - **Rollback.** An older OMH refuses a `providers.json` that records the `google-ai-ultra` kind or the
+    `gemini_route` field ("invalid: unsupported fields" or an unknown kind) and ignores the whole document. Before
+    rolling back, run `omh model-chains provider gemini-route clear` and
+    `omh model-chains provider clear google-ai-ultra` (or delete the file and rerun `omh setup`).
+
+- **A Herdr app (herdr-core) pane gets back its own dropped OMH session, not the newest one from its folder.** The
+  terminal key a dropped session is matched by had no herdr-core name, so in the Herdr app it fell back to an outer
+  terminal's id the core inherited (the same in every pane) or to none, and auto-resume chose by folder: after a core
+  restart or a reboot, two OMH panes in one project could reopen each other's sessions. `HC_TERMINAL_ID`, the
+  address herdr-core keeps for a lost terminal's new shell, now keys the session, after `HERDR_PANE_ID` and ahead of
+  the outer terminals' ids.
+
+- **omher 1.2.9.** Multi-Bot Rooms become a place to work in, omher adopts Hermes v1.0.0 (Cloud machines, a live
+  MCP panel, a subagent roster, and an opt-in way for a remote agent to run commands on this computer), the Diff tab
+  can commit, push and open a pull request, and the ACP registry can be browsed.
+  - **Multi-Bot Rooms:** rooms open from the sidebar (a Rooms button beside the threads grid and a section under
+    BOTS) in one full-width page instead of behind Details › Tools; a hosted room can seat served sibling profiles
+    through Hermes' host-scoped `groups.*` grant; a new room is a plain canvas that seats the two most active bots
+    and creates and sends in one step; `@mention` autocomplete with readable handles (`@hermes`, not `@default`),
+    Everyone / Auto / Lead routing, a purpose and shared notes, rename and delete, Continue at the round cap,
+    approve / deny and retry / discard cards, attachments and thread replies; on Hermes 1.0.0 members can be changed
+    while the room lives (2 to 6, revision-fenced); routed, assigned, settled and failed turns show inline; a long log
+    no longer freezes paging, an idle room stops polling and drops its Stop button, and one owner connection per host
+    replaces a handshake per poll (#3476, #3478, #3482, #3483, #3484, #3485, #3499, #3474).
+  - **Hermes v1.0.0:** Settings › General › Hermes Cloud, the TERMINALS sidebar and the ⌘T launcher list Hermes Cloud
+    machines with Refresh, Wake and Connect (BOUNDARY rule 88); the Apps page reads, tests and reloads MCP servers
+    with their env values redacted (rule 90); the Subagents tab lists the profile's running subagents and pauses or
+    resumes new spawns (rule 91); a remote or Cloud agent can run commands on this computer only after you turn it on
+    (off by default, then ask or always), under one-use or per-session grants, and the whole process tree stops on
+    cancel, revoke or quit (rule 92); on an older Hermes each says it is unsupported instead of failing (#3499,
+    #3501, #3502).
+  - **Code and agents:** the Diff tab commits, pushes and opens a pull request from a worktree, each on its own press,
+    never on main, the default branch or a detached HEAD (rule 93); Settings › Agents and the + menu browse the
+    official ACP registry, and omher never installs or runs anything from it (rule 94) (#3504, #3507).
+  - **Automations:** a 4-state health badge on every job (Healthy & quiet, Retrying transiently, Needs your action,
+    Paused), a 10-source watch picker that still only sends one sentence to the bot's chat, and a collapsed Activity &
+    proof drawer that reads `omh hermes cron-proof` (rule 95) (#3523 carrying #3510 by @DanRioDev).
+  - **Usage:** the Codex and Claude meters can read an OpenCodex (`ocx`) account pool, Antigravity shows its real 5h
+    and weekly quota rings, and Settings › Usage hides, orders and picks the source of each sidebar meter; subscription
+    and OAuth use no longer counts as API spend (#3481 for #3480, #3485).
+  - **Terminals and app:** with a remote computer registered, TERMINALS groups by device, then folder, then session,
+    and ⌘T opens a centred launcher with a device rail and `~/.ssh/config` quick connect; Launch at Login on macOS,
+    Linux and Windows, starting in the tray (Settings › General › System); a new Amethyst colour set, and the
+    top-left mark follows every colour set; the omo, omp and OMH marks draw without a square plate (#3488, #3501,
+    #3490).
+  - **Fixes:** a click on a notification brings omher forward and opens the bot, thread or session it was about; a
+    picture sent while the bot works keeps its bubble across a reload and when Hermes takes it from the queue; queued
+    messages survive a reload; one `~` in an answer is plain text again, only `~~two~~` strike through (#3514); Korean
+    IME input works right after an update without reopening the app; Settings › Memory no longer fails on an older or
+    partial omh install; macOS no longer capitalizes the first letter typed into a prompt; a thread whose background
+    subagents still run stays running instead of showing done; session branch, compress and `/btw` follow Hermes
+    v0.23.6's protocol (#3516, #3520, #3489, #3521, #3485, #3474).
+
+- **`omh watches` shows every profile's Hermes cron jobs in four states.** A read-only proof (`omh hermes cron-proof`,
+  `--text` for people) joins each profile's `cron/jobs.json`, execution and incident ledger, delivery queue and the
+  monitor's last output, so a watch whose monitor printed `error reason=...` while Hermes still says `ok` lands under
+  "Needs your action" instead of "Healthy & quiet"; a job with no recorded run says so rather than guessing.
+  `omh ops recurring-intent --policy-preset quiet_swe_watch` fills all five failure-policy decisions at once, and
+  `omh ops blueprint --watch-graduation` prepares a quiet, report-on-change watch; bare calls keep their old
+  defaults, and recurring intents saved before presets existed still validate (#3508 by @DanRioDev).
+- **The OMH TUI tells the Herdr app (herdr-core) when a turn works, waits on you and finishes.** herdr-core counts
+  a pane as an agent only from OSC 7501 Program Status reports, and the existing herdr integration reaches only the
+  older `herdr pane report-agent` CLI (`HERDR_ENV`/`HERDR_PANE_ID`), which herdr-core panes do not set, so an OMH
+  pane in the Herdr app never showed as an agent and never rang when a turn ended. Where `HC_TERMINAL_ID` is set (or
+  anywhere with `OMH_TUI_PROGRAM_STATUS=1`; `=0` turns it off), the TUI writes `working`, `blocked` with what the open
+  request waits on (`permission`, `auth` or `question`) and `done`, on change only and never with a message, and
+  `state=clear` on the way out and at a Ctrl+Z suspend. docs/OMH-TUI-BOUNDARY.md describes it under herdr-core.
+
+- **OMH TUI: Bots & Watches in one read-only board, an alert-only watch chip, and Vim pager keys.** `/bots` now
+  shows on the launch card at every size; `/watches` (also `Space w` in Vim NORMAL, or the `2`/`Tab` tab on the
+  board) groups this machine's Hermes cron watches into Needs your action / Retrying / Healthy & quiet / Paused,
+  with an Activity & proof view per watch and a 10-source template picker that stages a prompt into the composer
+  (it asks before replacing a draft and never schedules anything). The info line shows `! N watches · Ctrl+S` only
+  while a watch needs action, read off the screen's thread and only when a cron ledger changed, including a
+  delivery that fails later. Pagers add Ctrl+D/U/F/B, `gg`, and `/` search with `n`/`N`; pasting into the board's
+  filter and template fields works. (#3509 by @DanRioDev)
+
+- **TUI: act on Kanban tickets from the rows under the composer, without leaving chat.** When the activity strip
+  shows `↓ Kanban`, Down or Ctrl+N on an empty composer focuses the `[bot]` rows in place; `a` opens actions under
+  the row (comment, reply & unblock, send back a parked review, assign, set the next-run model), Enter reads the
+  ticket, and Esc backs out one step keeping the chat draft. `/kanban` and `/kanban needs` list the board or the
+  tickets waiting on a person in the same space, also during a turn. Writes go only through Hermes'
+  `hermes kanban --board <slug> …` CLI (argv, no shell, user text after `--` or as `--reason=`), pinned to the board
+  OMH read; worker environments are refused. Ctrl+O, Ctrl+L and Ctrl+Z keep their meaning over the rows, and Esc
+  still stops a running turn while a ticket write is in flight. (#3511 by @DanRioDev)
 - **Plugin DAG queries and skill telemetry use the active runtime homes instead of silently returning empty data.**
   Both call the existing profile-aware resolver. DAG read failures and non-object responses carry a class-only
   error marker, while a successful empty list stays a success. Optional host, reviewer and telemetry failures
   retain their fail-open behavior but record only the exception class at debug level, never raw errors, prompts,
   payloads or profile paths. The broad-exception inventory classifies the native plugin guards with these failure
   signals; positive, negative and privacy regressions cover the public skill hook and native helper boundaries.
+
+- **Also in this release, from PRs that merged without a CHANGELOG entry of their own.** In the OMH TUI, Vim
+  NORMAL `Space u` opens `/rewind`, `Space y` copies the last reply and `Space d` opens `/diff` (#3493 by
+  @DanRioDev); `Space m` now opens `/model`, `Space Tab` cycles the mode, and `:` opens a command line that keeps the
+  draft (#3497 carrying #3496 by @DanRioDev); the `/rewind` picker previews the highlighted prompt and where the cut
+  falls (#3492 by @DanRioDev); spinner verbs stay English, a provider retry shows its countdown in the working row,
+  and the TUI launch and `omh doctor` warn when a local Claude proxy's OAuth login has expired (#3491). dag-ulw
+  attempts carry lifecycle stage names, `{{handoff}}` and `{{handoff:<node>}}` expand to handoff paths, and VERIFY
+  gets the tool-call history (#3487 by @brixtonpham). Known cloud-proxy providers (CLIProxyAPI, `claude-proxy`) no
+  longer count as local inference or as local-only DAG routes (#3494 by @DanRioDev). The session primer tells every
+  model that small talk, simple questions and settled follow-ups need no skill and no re-read of unchanged files
+  (#3500). The Hermes compatibility gate targets Hermes Agent v1.0.0, and tests pin OMH's unattended PR-delivery
+  guard to every remote write Hermes v1.0.0 blocks (#3498).
 
 ## 5.0.4 - 2026-12-07
 

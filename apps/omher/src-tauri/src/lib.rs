@@ -26,6 +26,7 @@ mod git_branch;
 mod hermes_auth;
 mod keep;
 mod layout;
+mod note_click;
 mod osc7501;
 mod past_chats;
 mod peers;
@@ -383,6 +384,13 @@ async fn custom_agent_bot_preview(label: String, program: String, args: Vec<Stri
     tauri::async_runtime::spawn_blocking(move || custom_agents::bot_preview_here(&label, &program, &args, &install).map_err(|w| format!("why:{}", w.code())))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Settings › Agents' ACP registry browser (BOUNDARY rule 94): whether each bare program name is on the search path
+/// now. Reads file metadata only; runs nothing, writes nothing.
+#[tauri::command]
+async fn custom_agents_found(programs: Vec<String>) -> Result<Vec<bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || custom_agents::found_here(&programs)).await.map_err(|e| e.to_string())
 }
 
 /// The remove confirm: agent `id` leaves omher's own file (a broken entry too).
@@ -1726,6 +1734,7 @@ pub fn run() {
             custom_agent_preview,
             custom_agent_bot_preview,
             custom_agent_confirm,
+            custom_agents_found,
             custom_agent_remove,
             session_start,
             shell_start,
@@ -1903,6 +1912,8 @@ pub fn run() {
             app.manage(layout::LayoutWatcher::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
+            // a click on one of omher's notifications brings the window up and tells the page which note (note_click.rs)
+            note_click::watch(app.handle());
             app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
             let tray_ok = match tray::build(app.handle()) {

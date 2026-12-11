@@ -103,6 +103,8 @@ NEXT_ACTION_LABELS: dict[str, str] = {
     "show_promotion_gate": "showing the checkpoint promotion gate",
     "prepare_compression_plan": "preparing a model compression plan",
     "show_compression_quality_gate": "showing the compression quality gate",
+    "prepare_steering_plan": "preparing a training-free steering plan",
+    "show_steering_damage_gate": "showing the steering damage gate",
     "prepare_mobile_release_plan": "preparing a store release plan",
     "show_rollout_halt": "showing the rollout halt thresholds",
     "prepare_control_test_plan": "preparing a control test plan",

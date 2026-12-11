@@ -84,11 +84,13 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping only that line reproduces 934f2285...23b4 / 12978.
         # 13065 -> 13147 and the digest re-derived: bot-template then adds one index line (+82 with its newline);
         # dropping only that line reproduces 35e317fb...c6a2 / 13065.
-        # 13147 -> 13229 and the digest re-derived: mobile-pair then adds one index line (+82 with its newline);
-        # dropping only that line reproduces 75024fbf...5f2f / 13147.
-        self.assertEqual(_digest(legacy), '865439b089570af7037c3bc0f451cb23a08a72b7b95c0c11a0f71b60565c1c6a')
-        self.assertEqual(len('\n'.join(legacy)), 13229)
-        delta = len('\n'.join(lines)) - 13229
+        # 13147 -> 13217 and the digest re-derived: heretic adds one index line (+70 with its newline);
+        # dropping only that line reproduces 75024fbf...f75f2f / 13147.
+        # 13217 -> 13299 and the digest re-derived: mobile-pair then adds one index line (+82 with its newline);
+        # dropping only that line reproduces a7f19d84...057cba / 13217.
+        self.assertEqual(_digest(legacy), '3e0d20c5fde3d6fa19bde354a84daa40c0613344a43536d4275f71c3b8ef7f84')
+        self.assertEqual(len('\n'.join(legacy)), 13299)
+        delta = len('\n'.join(lines)) - 13299
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, INDEX_DELTA_CAP)
         # A catalog ratchet is exact; do not carry the old row's unused slack.
@@ -224,14 +226,20 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 551032 -> 555442 and the digest re-derived: merged with the bot-template branch, bot-template adds
             # one row to each producer (+4410 and +943 with separators); dropping only that row reproduces
             # 7a56ace7...e763f at 551032 and adad03a4...9d4b at 147372.
-            # 555442 -> 558273 and 148315 -> 149255, digests re-derived: mobile-pair adds one row to each producer
-            # (+2831 and +940 with separators); dropping only that row reproduces 9a07210f...d690 at 555442 and
-            # b8cefdf3...7bf4 at 148315.
-            (skill_capabilities, 558273, FULL_ROW_DELTA_CAP,
-             '9c477829befef3ccbe5434f6dfe2cb82a640f668d55708c3828e0227cce411bb',
+            # 555442 -> 555537 and the digest re-derived: the review split moves the dag-ulw row's routing quality
+            # bar (two review nodes, review-deep and review-wide, where it said one on `review`; +95, at
+            # FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT); no other row moved, and the pin before it was 9a07210f...d690.
+            # 555537 -> 559962 and 148315 -> 149232, digests re-derived: heretic adds one row to each producer
+            # (+4425 and +917 with separators); dropping only that row reproduces 1680cf56...95cb2 at 555537
+            # and b8cefdf3...7fbf4 at 148315.
+            # 559962 -> 562793 and 149232 -> 150172, digests re-derived: mobile-pair adds one row to each producer
+            # (+2831 and +940 with separators); dropping only that row reproduces b64e383b...3af0e at 559962
+            # and 99123fd6...95c94 at 149232.
+            (skill_capabilities, 562793, FULL_ROW_DELTA_CAP,
+             '9924472e99c602e12edcb0f0a3b443f82a3cfbfb3c24fc9c5f588eb7c3cd7b69',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
-            (standalone_skill_capability_items, 149255, STANDALONE_ROW_DELTA_CAP,
-             '07aa60715f69768fd40f9f567bf3904f29fc519e5748bc374512557d5f064d4f',
+            (standalone_skill_capability_items, 150172, STANDALONE_ROW_DELTA_CAP,
+             '70397f430abe3033ed4d1be056d2e3db332bd630fa3c922252efa7ff242f1ec4',
              release.STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
         ):
             with self.subTest(producer=producer.__name__):
@@ -281,11 +289,13 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping both reproduces 6f986a70...d8f7 / 34006.
         # 34215 -> 34364 and the digest re-derived: bot-template then adds its 133-byte trigger row and a 16-byte
         # operator token (+149); dropping both reproduces d76ce202...757e / 34215.
-        # 34364 -> 34585 and the digest re-derived: mobile-pair adds its 206-byte trigger row and a 15-byte
-        # role token (+221); dropping both reproduces ac1a88aa...ef51 / 34364.
-        self.assertEqual(_digest(legacy), 'b2696fde74368b442e5b2744d079103ddf39c6e6e03865f74e72f23f1e052c62')
+        # 34364 -> 34530 and the digest re-derived: heretic adds its 155-byte trigger row and an 11-byte
+        # planner token (+166); dropping both reproduces ac1a88aa...6cef51 / 34364.
+        # 34530 -> 34751 and the digest re-derived: mobile-pair adds its 206-byte trigger row and a 15-byte
+        # role token (+221); dropping both reproduces f87480a4...4c2d611 / 34530.
+        self.assertEqual(_digest(legacy), '5c46941f6bf4fcf97a45a56c1d9cf7acc7dbfe70b0574bd4ef242c778c42215c')
         baseline = len(''.join(legacy).encode())
-        self.assertEqual(baseline, 34585)
+        self.assertEqual(baseline, 34751)
         # 33_100 -> 33_318: main's ru pack and repro-audit (+222 over 32874) used
         # the gate's room and sprite-forge adds its 221-byte row and token; each
         # side alone fit, the merged tree measures 33317. The gate stays exact.
@@ -294,8 +304,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 33_803 -> 34_007: skill-eval's 204 bytes; the gate stays exact.
         # 34_007 -> 34_216: app-work-intake's 209 bytes; the gate stays exact.
         # 34_216 -> 34_365: bot-template's 149 bytes; the gate stays exact.
-        # 34_365 -> 34_586: mobile-pair's 221 bytes; the gate stays exact.
-        self.assertLess(baseline, 34_586)  # The existing content keeps its old gate.
+        # 34_365 -> 34_531: heretic's 166 bytes; the gate stays exact.
+        # 34_531 -> 34_752: mobile-pair's 221 bytes; the gate stays exact.
+        self.assertLess(baseline, 34_752)  # The existing content keeps its old gate.
         self.assertLessEqual(len(registry.encode()) - baseline, REGISTRY_DELTA_CAP)
 
     def test_repeated_growth_is_only_mandatory_rails_and_existing_bodies_survive(self) -> None:
@@ -632,9 +643,26 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Natural-language memory workflow guidance (verbatim/wing/room capture & read, reflect --apply,
         # export-wiki) then updates memory-new and memory-sync only; the pin before it was
         # 5d3ad62b9b12989e0e08c5357386ba754ec251613342da4ae3f3e959b242d48d.
-        # mobile-pair's body joins the legacy set; no existing body moves, and dropping only that body
-        # reproduces f43650fa...efda5. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '241e1d218190d1545e9511b7b31346e67073b8674fe4ef245842cf5b9c2da256')
+        # The Google AI Ultra plan models then move model-setup's chain list, its plan-pool sentence, and
+        # its Gemini sign-in next action; only model-setup moves, and the pin before it was
+        # f43650fa033e399b50b9a44d02a721c6730209db5643ff77b7d52d36474efda5. Re-derived from the producer.
+        # The Google route choice (plan or Gemini API key, `omh model-chains provider gemini-route`) then
+        # joins model-setup's provider next action; only model-setup moves, and the pin before it was
+        # 703bced0b87a22eb47478193e7a38588b4d905517fa082d4d68114edda4e927d. Re-derived from the producer.
+        # The review split then moves model-setup's chain list (review-deep, review-wide) and dag-ulw's review
+        # guidance (two review nodes side by side); only those two move, and the pin before it was
+        # 12b627209f873c4cd8319b33cb574c567bf07b32c3a2b5c07625f331499c200b. Re-derived from the producer.
+        # Merged with the Google AI Ultra branch after its merge with main: automation-blueprint then names the
+        # opt-in quiet_swe_watch preset, the watch-graduation card and read-only `omh hermes cron-proof`; only
+        # automation-blueprint moves. This branch's pin was
+        # cce44c59df59431addb3e36d2b291b25f449b30506b586fabf341494586c08ac, and the base branch's was
+        # 2d41dd4504e81f43c5057c6da2534e15b350d1fd5820fadee507577336becdef. Re-derived from the producer.
+        # Re-derived for heretic: its body joins the legacy set, and inference-serving, model-compression,
+        # model-finetuning and model-optimization each gain one line naming it; the pin before it was
+        # f164679c...e9598. Re-derived from the producer.
+        # mobile-pair's body then joins the legacy set; no existing body moves, and the pin before it was
+        # f7d1bf6c397b22b7d297049cef0fe0588cbf960f1a7c448001f8345ac9e792ae. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), 'e303d75b2aab24b60f844e1be80a9e303a27104df36d8c918da1a7f84f57b032')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -667,9 +695,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping only that body reproduces 92654.
         # 92996 -> 87572: the family-rail split drops the second skill-common-rail pointer from every
         # Runtime Evidence tail and the three shared operator-surface quality-bar lines; measured.
-        # 87572 -> 89094: mobile-pair's Workflow Lane (342) and Runtime Evidence (1180) rails; dropping only
-        # that body reproduces 87572.
-        self.assertEqual(legacy['repeated']['bytes'], 89094)
+        # 87572 -> 87913: heretic's Workflow Lane rail adds 341; dropping only that body reproduces 87572.
+        # 87913 -> 89435: mobile-pair's Workflow Lane (342) and Runtime Evidence (1180) rails; dropping only
+        # that body reproduces 87913.
+        self.assertEqual(legacy['repeated']['bytes'], 89435)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)
@@ -694,7 +723,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         from omh.maintenance.drift import budget_metrics
         expected = {
             'skill_index_line_max_chars': 99,  # Word-boundary cut matching Hermes' clip_skill_description (-1).
-            'plugin_tool_schema_chars': 64892,  # dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645).
+            'plugin_tool_schema_chars': 64932,  # dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645). Then the review split: review-deep and review-wide in both category enums (+40).
             'pre_llm_call_context_chars_max': 6001,  # The pi-family runtime rename (+6), the route-hint dedup (-154), then the console choices line (+409), then its ask-shape rule (+53), then tightened skill_candidate_line (-29).
             'pre_llm_call_context_fallback_chars_max': 7674,  # The same rename (+6), the human-voice primer sentence (+116), the route-hint dedup (-154), then the console choices line (+409), then the mid-turn steer sentence (+117), then the ask-shape rule (+53), then tightened candidate line (-29) and primer scope (+4).
             'awareness_primer_markdown_chars': 4170,  # Human-voice reply sentence (+110), full skill names in the checkpoint (+55), then loadable labels there (+49), on the card and cue lines (+239) and in the lane keys (+78), then the mid-turn steer line (+117).

@@ -1897,6 +1897,260 @@ _GEMINI_4_ARGON: Final[dict[str, object]] = {
     "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
+# The Google AI Ultra plan (Hermes Agent v1.0.0's official Google
+# model-provider plugin 1.0.2, provider `google-ai-ultra`, "Sign in with Google
+# (AI Ultra)") serves exactly these ids against one pooled monthly allowance:
+# `gemini-4-hydrogen` (the plan default), `gemini-4-neon`, `gemini-4-carbon`,
+# `gemini-3.5-flash-lite`, and the `gemini-flash-lite-latest` pointer. Gemini
+# 4 Argon is not on the plan; it stays a Gemini API key model. The four exact
+# contracts below were onboarded on 2026-12-10 from three readings: the
+# Hermes guide (official for the Hermes surface), the plugin source at its
+# catalog pin (observed: the per-model `thinkingLevel` table, each other
+# level an HTTP 400 on the plan endpoint), and Google's Gemini API terms
+# page. Context and output limits are the plan's as Hermes documents them.
+_GOOGLE_AI_ULTRA_SOURCES: Final[tuple[str, ...]] = (
+    "https://hermes-agent.nousresearch.com/docs/guides/google-gemini",
+    "https://github.com/NousResearch/hermes-official-plugins/blob/"
+    "006253fa6fd766b05461b44b28aa613111be701b/google/account.py",
+    "https://github.com/NousResearch/hermes-official-plugins/blob/"
+    "006253fa6fd766b05461b44b28aa613111be701b/google/error_policy.py",
+    "https://aistudio.google.com/docs/terms",
+)
+
+# The data-handling reading for the four plan contracts. The plan's requests
+# run under the Gemini API Unpaid Services terms, which the terms page states
+# use the submitted content and responses "to provide, improve, and develop
+# Google products and services and machine learning technologies", let
+# human reviewers read them, and say "Do not submit sensitive, confidential,
+# or personal information to the Unpaid Services". The page states no
+# retention period for Unpaid Services, so retention stays unread. The same
+# ids on a billing-enabled Gemini API key project are Paid Services, which
+# the page says are not used to improve products; the contract records the
+# unpaid reading because it is the one the plan route always carries and the
+# default for an unbilled key, and the gate keeps declared-sensitive work off
+# both (a paid-key reading would still need a retention value to permit).
+_GOOGLE_AI_ULTRA_DATA_HANDLING: Final[dict[str, object]] = {
+    "training_use": TRAINING_USE_INCLUDED,
+    "retention": RETENTION_NOT_RECORDED,
+    "note": (
+        "the Google AI Ultra plan route (`google-ai-ultra`) always runs under the Gemini API "
+        "Unpaid Services terms: prompts, code context, tool calls, and outputs are used to improve "
+        "Google products and machine learning technologies and may be read by human reviewers, "
+        "with no zero data retention; the terms page states no retention period for Unpaid "
+        "Services, so retention is not recorded; a billing-enabled Gemini API key project is "
+        "under the Paid Services terms instead, which exclude product improvement"
+    ),
+    "account_scope": DATA_HANDLING_ACCOUNT_SCOPE,
+}
+
+_GOOGLE_AI_ULTRA_ALLOWANCE_NOTE: Final[str] = (
+    "on the Google AI Ultra plan every plan model draws on one pooled monthly allowance; a "
+    "monthly-allowance HTTP 429 pauses every Gemini model on that Google Account with no "
+    "automatic retry and no provider switch, so another plan model is not a fallback for it; "
+    "per-minute burst limits are retried by Hermes; the sign-in grant lasts 7 days with no "
+    "silent renewal; Google Search grounding, Deep Research, File Search, image generation, and "
+    "TTS need a Gemini API key; observed in the Hermes guide and the plugin source"
+)
+
+# Gemini 4 Hydrogen: the plan's default model, fast everyday coding and
+# agentic work. Four `thinkingLevel` rungs, `high` the default; `minimal`
+# is an HTTP 400 on Gemini 4, so `off` and `minimal` are raised to `low` on
+# record. `max` and `ultra` are not listed as unsupported, on the Argon
+# terms: no documented rung sits above `xhigh`, and listing them would lower
+# them to the floor; the plugin sends the nearest weaker rung (`xhigh`).
+_GEMINI_4_HYDROGEN: Final[dict[str, object]] = {
+    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+    "model_id": "gemini-4-hydrogen",
+    "reasoning_mode": "thinking",
+    "service_tier": "standard",
+    "family": "gemini",
+    "generation": "gemini-4",
+    "released": "",
+    "rollout": (
+        "served on the Gemini API and on the Google AI Ultra plan, where it is the default "
+        "model; a released id is not account-level readiness evidence"
+    ),
+    "served_ids": {
+        "first_party": "gemini-4-hydrogen",
+        "google_ai_ultra": "gemini-4-hydrogen",
+        "openrouter": "google/gemini-4-hydrogen",
+    },
+    "knowledge_cutoff": "",
+    "context_window_tokens": 1_048_576,
+    "max_input_tokens": 1_048_576,
+    "max_output_tokens": 65_536,
+    "limits_note": "1,048,576 tokens is a unified input and output limit; 65,536 output tokens per request",
+    "reasoning_efforts": ("low", "medium", "high", "xhigh"),
+    "effort_floor": "low",
+    "effort_default": "high",
+    "unsupported_efforts": {
+        "off": "thinking cannot be turned off; Hermes hides thoughts at `low` instead",
+        "minimal": "not a Gemini 4 `thinkingLevel`; the plan endpoint answers HTTP 400",
+    },
+    # Not a vendor table: what Hermes sends for a rung above the ladder
+    # (observed in the plugin source), so the record says what it bought.
+    "effort_mapping": {
+        "max": "xhigh",
+        "ultra": "xhigh",
+        "note": "Hermes sends the nearest weaker plan level; observed in the Hermes source, not a vendor table",
+    },
+    "tool_calling": {
+        "api": "interactions",
+        "note": "stateless streaming tool loops with signed reasoning-step replay",
+    },
+    "unsupported_parameters": (),
+    "runtime_mechanisms": {
+        "thought_signature_passback": "documented_not_observed",
+        "implicit_caching": "documented_not_observed",
+    },
+    "surface_notes": {
+        "google_ai_ultra": _GOOGLE_AI_ULTRA_ALLOWANCE_NOTE,
+        "hermes": (
+            "the plugin's plan table is `low`/`medium`/`high`/`xhigh`, default `high`; an effort "
+            "above `xhigh` is sent as `xhigh`; on a Gemini API key Hermes lifts `high` to `xhigh` "
+            "for an effort above `high` (`GEMINI4_XHIGH_MODELS`); observed in the Hermes source"
+        ),
+    },
+    "documented_traits": (
+        "the plan's default model, for fast everyday coding and agentic work",
+        "`high` is balanced and `xhigh` is maximum reasoning; `minimal` is not supported",
+    ),
+    # Mirrors APPROX_PRICE_PER_MTOK (Gemini API list price, read 2026-11-18);
+    # the plan itself is billed as a subscription allowance, not per token.
+    "pricing_usd_per_mtok": {"input": 1.5, "cached_input": 0.075, "output": 7.5},
+    "data_handling": _GOOGLE_AI_ULTRA_DATA_HANDLING,
+    "sources": _GOOGLE_AI_ULTRA_SOURCES,
+    "sources_read": "2026-12-10",
+    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+}
+
+# Gemini 4 Neon: Hydrogen's ladder and default. Same raise rule.
+_GEMINI_4_NEON: Final[dict[str, object]] = {
+    **_GEMINI_4_HYDROGEN,
+    "model_id": "gemini-4-neon",
+    "rollout": (
+        "served on the Gemini API and on the Google AI Ultra plan; a released id is not "
+        "account-level readiness evidence"
+    ),
+    "served_ids": {
+        "first_party": "gemini-4-neon",
+        "google_ai_ultra": "gemini-4-neon",
+        "openrouter": "google/gemini-4-neon",
+    },
+    "documented_traits": (
+        "`high` is balanced and `xhigh` is maximum reasoning; `minimal` is not supported",
+    ),
+    # Mirrors APPROX_PRICE_PER_MTOK (Gemini API list price, read 2026-11-20).
+    "pricing_usd_per_mtok": {"input": 3.0, "cached_input": 0.15, "output": 15.0},
+}
+
+# Gemini 4 Carbon: the plan's strongest reasoning model, spending more
+# thinking per turn. Three rungs, `medium` the default, `high` the maximum;
+# `minimal` and `xhigh` are HTTP 400 on the plan endpoint. `off` and
+# `minimal` are raised to `low` on record. `xhigh` and above are not listed
+# as unsupported, on the Argon terms (listing them would lower them to the
+# floor `low`); both Hermes paths send `high` for them, and no shipped chain
+# names Carbon above `high`.
+_GEMINI_4_CARBON: Final[dict[str, object]] = {
+    **_GEMINI_4_HYDROGEN,
+    "model_id": "gemini-4-carbon",
+    "released": "2026-11-10",
+    "rollout": (
+        "generally available on the Gemini API since 2026-11-10 and served on the Google AI Ultra "
+        "plan; a released id is not account-level readiness evidence"
+    ),
+    "served_ids": {
+        "first_party": "gemini-4-carbon",
+        "google_ai_ultra": "gemini-4-carbon",
+        "openrouter": "google/gemini-4-carbon",
+    },
+    "reasoning_efforts": ("low", "medium", "high"),
+    "effort_floor": "low",
+    "effort_default": "medium",
+    "unsupported_efforts": {
+        "off": "thinking cannot be turned off; Hermes hides thoughts at `low` instead",
+        "minimal": "not a Gemini 4 `thinkingLevel`; the plan endpoint answers HTTP 400",
+    },
+    "effort_mapping": {
+        "xhigh": "high",
+        "max": "high",
+        "ultra": "high",
+        "note": (
+            "the plan endpoint answers HTTP 400 to `xhigh`; Hermes sends `high` instead on both "
+            "Google paths; observed in the Hermes source, not a vendor table"
+        ),
+    },
+    "surface_notes": {
+        "google_ai_ultra": _GOOGLE_AI_ULTRA_ALLOWANCE_NOTE,
+        "hermes": (
+            "the plugin's plan table is `low`/`medium`/`high`, default `medium`; `xhigh` is an "
+            "HTTP 400 there and Hermes sends `high` for any effort above it, on the plan and on a "
+            "Gemini API key alike; observed in the Hermes source"
+        ),
+    },
+    "documented_traits": (
+        "the strongest reasoning model on the plan; it spends more thinking per turn and so "
+        "more of the shared allowance",
+        "`medium` is balanced and `high` is maximum reasoning; `minimal` and `xhigh` are not "
+        "supported",
+    ),
+    # Mirrors APPROX_PRICE_PER_MTOK (Gemini API list price, read 2026-12-01).
+    "pricing_usd_per_mtok": {"input": 4.0, "cached_input": 0.20, "output": 20.0},
+}
+
+# Gemini 3.5 Flash-Lite: the plan's background-task model (titles,
+# summaries), which spends the least of the shared allowance. `minimal` is
+# its thinking-off rung, so `off` is raised to `minimal` on record. `xhigh`
+# and above are not listed as unsupported, on the Argon terms; the plugin
+# sends `high` for them. The default differs by surface: Hermes' plan table
+# says `low`; the Gemini API pricing page read on 2026-10-28 says `minimal`.
+_GEMINI_3_5_FLASH_LITE: Final[dict[str, object]] = {
+    **_GEMINI_4_HYDROGEN,
+    "model_id": "gemini-3.5-flash-lite",
+    "generation": "gemini-3.5",
+    "released": "2026-07-21",
+    "rollout": (
+        "generally available on the Gemini API since 2026-07-21 and served on the Google AI Ultra "
+        "plan; a released id is not account-level readiness evidence"
+    ),
+    "served_ids": {
+        "first_party": "gemini-3.5-flash-lite",
+        "google_ai_ultra": "gemini-3.5-flash-lite",
+        "openrouter": "google/gemini-3.5-flash-lite",
+    },
+    "limits_note": "1,048,576 input tokens and 65,536 output tokens per request",
+    "reasoning_efforts": ("minimal", "low", "medium", "high"),
+    "effort_floor": "minimal",
+    "effort_default": "minimal",
+    "unsupported_efforts": {
+        "off": "no `none` level; `minimal` is the thinking-off rung",
+    },
+    "effort_mapping": {
+        "xhigh": "high",
+        "max": "high",
+        "ultra": "high",
+        "note": (
+            "the plan endpoint answers HTTP 400 to `xhigh`; Hermes sends `high` instead; observed "
+            "in the Hermes source, not a vendor table"
+        ),
+    },
+    "surface_notes": {
+        "google_ai_ultra": _GOOGLE_AI_ULTRA_ALLOWANCE_NOTE,
+        "hermes": (
+            "the plugin's plan table is `minimal`/`low`/`medium`/`high`, default `low`; `xhigh` is "
+            "an HTTP 400 there and an effort above `high` is sent as `high`; Hermes routes its "
+            "own background tasks (titles, summaries) to Flash-Lite; observed in the Hermes source"
+        ),
+    },
+    "documented_traits": (
+        "the plan's lightweight model; it spends less of the shared allowance than the Gemini 4 "
+        "reasoning models",
+        "`minimal` turns thinking off; `xhigh` is not supported",
+    ),
+    # Mirrors APPROX_PRICE_PER_MTOK (Gemini API list price, read 2026-10-28).
+    "pricing_usd_per_mtok": {"input": 0.30, "cached_input": 0.03, "output": 2.50},
+}
+
 # Grok 4.7 (xAI). Reasoning cannot be disabled and `reasoning_effort` takes
 # `low`, `medium`, `high`, and `xhigh`, with `high` the default, so `off` and
 # `minimal` are raised to `low` on record. `max` is not listed as unsupported,
@@ -2415,6 +2669,10 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "kimi-k3.1-pro": _KIMI_K3_1_PRO,
     "kimi-k3.1-pro-highspeed": _KIMI_K3_1_PRO_HIGHSPEED,
     "gemini-4-argon": _GEMINI_4_ARGON,
+    "gemini-4-hydrogen": _GEMINI_4_HYDROGEN,
+    "gemini-4-neon": _GEMINI_4_NEON,
+    "gemini-4-carbon": _GEMINI_4_CARBON,
+    "gemini-3.5-flash-lite": _GEMINI_3_5_FLASH_LITE,
     "grok-4.7": _GROK_4_7,
     "qwen4-max": _QWEN4_MAX,
     "qwen4-35b-a3b": _QWEN4_35B_A3B,

@@ -85,7 +85,8 @@ DEFINITION = SkillDefinition(
         "Climb the difficulty ladder `quick` -> `unspecified-low` -> `unspecified-high` with a one-line reason per "
         "climb. When one build node's judgement decides the run (a design decision, a root cause, a contested "
         "trade-off), give it `ultrabrain` where your routes serve it, at most one; a graph whose every node is "
-        "`deep` or `deep-work` is a routing failure. A `role=review` node takes category `review` where your routes serve it; a "
+        "`deep` or `deep-work` is a routing failure. Review with two `role=review` nodes side by side, `review-deep` "
+        "on the diff and `review-wide` on the code around it, where your routes serve them; merge both findings. A "
         "`role=baseline` node stays `quick` or `unspecified-low`; a `role=verify` node judges the run goal and "
         "baseline exemptions, so climb the ladder for it; it is not the `ultrabrain` node.",
         # OpenAI "Prompting GPT-6.2 in Codex" (read 2026-11-20): brief like a colleague, say what you'll look for.
@@ -247,8 +248,8 @@ def run_loop_reference() -> str:
    Lint is advice: a partial prompt-marker set, no verification node, a producer the verification node does
    not depend on, a node with no role whose label reads like another (`role_guess:<id>=verify`: give it
    the role; until then it runs as a native build node), a build node whose `write_scope` holds anything
-   but docs with no `review` node in the run (`no_review_node`: add a `role=review` node when the change
-   warrants a separate review, otherwise go on), every node `deep`, more than one
+   but docs with no `review` node in the run (`no_review_node`: add the `review-deep` and `review-wide`
+   review nodes when the change warrants a separate review, otherwise go on), every node `deep`, more than one
    `ultrabrain`, a graph defined with 4+ nodes and no `ultrabrain`, `architect` or `forensics` node
    (`no_judgement_node`: when one node's judgement decides the run, give it `ultrabrain`; otherwise go
    on), and a graph of 5+ nodes where at least 80% of its two or more build nodes sit on one chain

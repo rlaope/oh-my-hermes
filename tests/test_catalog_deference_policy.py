@@ -388,11 +388,15 @@ NON_SKILL_BACKTICKS = frozenset(
 # `bot-template` defers a recurring job of the person's own design to
 # `automation-blueprint` and a wait on one pull request to `github-event-ops`;
 # no sibling gains a line pointing back. Two cases, two pairs, one new owner.
+# `heretic` defers training to `model-finetuning`, shrinking to
+# `model-compression`, serving to `inference-serving` and model onboarding to
+# `model-optimization`, and each of the four gains one line pointing back.
+# Eight cases, eight pairs, one new owner.
 # `mobile-pair` defers a store release to `mobile-release`; no sibling gains a
 # line pointing back. One case, one pair, one new owner.
-EXPECTED_DEFERENCE_CASES = 480
-EXPECTED_DEFERENCE_PAIRS = 507
-EXPECTED_DEFERRING_OWNERS = 143
+EXPECTED_DEFERENCE_CASES = 488
+EXPECTED_DEFERENCE_PAIRS = 515
+EXPECTED_DEFERRING_OWNERS = 144
 
 # The ratchet. Recording a new inversion must be a visible edit to this number,
 # not one more dict line with a plausible sentence attached.

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "f96bef164cdb7611aeeb14b97221fc5b788678ef",
+  "source_commit": "89d1bed4f46cd4dea0700640aacce2b52509b9f3",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -66,8 +66,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "f41b908e82c8ef5b184bb03d306db98ae7e4783bcd9c1e95c7e9947c1cf5f45f",
-        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47"
+        "site/index.html": "93d5c0d2147baa170786833951df4900fbb6f45e2d3c5889f5f80155b6cfcf83",
+        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f"
       },
       "metadata": {
         "title": "Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ",
@@ -338,9 +338,9 @@
         {
           "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
           "expect": {
-            "text": "Eighteen categories, an ordered chain each"
+            "text": "Nineteen categories, an ordered chain each"
           },
-          "text": "18 のカテゴリに、それぞれ順序付きチェーンがあります"
+          "text": "19 のカテゴリに、それぞれ順序付きチェーンがあります"
         },
         {
           "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",
@@ -784,8 +784,8 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "ab660b00a6e52b0eb127dbc721f5ff4a23762c799fc3d35cde38e7922c6b4940",
-        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47",
+        "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
+        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
       "metadata": {
@@ -857,7 +857,7 @@
         {
           "selector": ".g-fall",
           "expect": {
-            "text": "deep Claude Opus 5.5highProvider said no GPT-6.2 SolhighNext in line runs"
+            "text": "deep Gemini 4 NeonhighProvider said no Gemini 4 CarbonhighNext in line runs"
           },
           "attrs": {
             "aria-label": "フォールバックの例"
@@ -904,7 +904,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "e3f1f985ee870f2946ff9cf59195e8bfce08f83017d4fc5e385964fd37484317"
+        "site/desktop/index.html": "2c71c5939efd17d58d710c83ac5a937dc37ea6f04319b53455e5dad2ef1a07c9"
       },
       "metadata": {
         "title": "omher｜Hermes Agent ボットのデスクトップアプリ",
@@ -934,7 +934,7 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "267b51c31b97fa6db762248ccc8ab618fc289d8500bb048b6e218304312df678"
+        "site/features/index.html": "f51287d41459588ef17ffe82576036eae6a4d2c12e8197371667bb06c8fb01d2"
       },
       "metadata": {
         "title": "OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド",
@@ -949,7 +949,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "ee92606fb203f677e3d445f06d18c74227d07b0c9fdb9c12bf0c4a62a4742257"
+        "site/faq/index.html": "1df4a075092664f092b936d7676a856e12edf53a1807b4cb1c788b1a98a098c7"
       },
       "metadata": {
         "title": "Oh My Hermes｜よくある質問",
@@ -1005,7 +1005,7 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "7c373c322fb514e9226a7d8593e9948bd12d089ef1e12aae410e7d9453ec5200"
+        "site/docs/memory/index.html": "79422b728758869ea4d8fa00ae0b309427bb5b70abfbe0d04c5fc49fde202ce9"
       },
       "metadata": {
         "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
@@ -1029,7 +1029,7 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "14f45fb6a0ee23d2f09c9bf50808d23a510b936eac5cfff0b4dff4c20490b3fc"
+        "site/docs/skill-router/index.html": "2287fa38aaccb49da849debbc5875c5da31a742c36c28fe20798a61ccd32ad67"
       },
       "metadata": {
         "title": "OMH スキルルーター｜Hermes Agent のワークフロー選択",
@@ -1053,7 +1053,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "7c854091691ff59b8ef2c96f7bf72dc575b61294298af685db57886f152578a9"
+        "site/docs/plugin/index.html": "3f5a7ad7275c7488d114408e8d4705941f94618bd82ae3323df89b5110f90964"
       },
       "metadata": {
         "title": "OMH プラグイン｜Hermes Agent への導入と互換性",
@@ -1077,7 +1077,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "89b99d0f857d1ac266a4dafa3a1bfd4db0d82322785314ef49ca01c39b4e24b0"
+        "site/docs/tui/index.html": "7957fd34b7c40e74e4238fe859dfc25f520141edcc1db813ff221f02c85dc871"
       },
       "metadata": {
         "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",
@@ -1101,7 +1101,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "a4e3c5f2f2dc4169530e2ee52ef0909f96db4d0b57b489384cd88a24deb2d5f0"
+        "site/docs/dag-ulw/index.html": "594f3e649db4a7730c3ae834fa36cfc0b10a55d8d4cdbe518d7e5aab0dfe6840"
       },
       "metadata": {
         "title": "dag-ulw によるグラフエンジニアリング｜Oh My Hermes",

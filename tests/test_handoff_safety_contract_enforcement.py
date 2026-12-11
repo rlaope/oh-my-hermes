@@ -356,6 +356,10 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "a shared 3-second deadline, and output byte/line caps on a single reader thread; never reached "
         "from a prepared-handoff path."
     ),
+    "src/tui/kanban_actions.py": (
+        "The operator TUI invokes the local Hermes Kanban CLI on a pinned board/ticket; "
+        "fixed action verbs, explicit input, no shell, bounded timeout, worker contexts refused."
+    ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "
         "verbs and flags; only the binary path and pane id come from herdr's pane env. Only inside a "
@@ -2402,6 +2406,25 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "worktree after a symlink is created, to decide whether an allowlisted artifact directory "
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "rev-parse", "HEAD")): (
+        "`git -c core.fsmonitor=false --no-optional-locks rev-parse HEAD` in the Kanban lifecycle "
+        "verifier and completion gate, run through the minimal-environment `run_verification_command` "
+        "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
+        "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
+        "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "requires a clean worktree before and after verification and before completion/review. "
+        "Read-only status check, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
+        "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "verifies that every parent task's committed SHA is an ancestor of the child worktree HEAD "
+        "on stock Hermes. Read-only local ancestry query, not the forbidden `merge` verb; names no "
+        "remote, writes nothing, and OMH never merges branches itself"
     ),
 }
 

@@ -76,6 +76,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "routines.list": ok("bot name only"),
   "tasks.linear": ok("bot name only"),
   "automations.list": ok("no fields"),
+  "automations.proof": ok("no fields"),
   "automations.add": ok("a name, schedule and prompt the person typed"),
   "automations.pause": ok("a job id the server listed"),
   "automations.resume": ok("a job id the server listed"),
@@ -138,6 +139,9 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "cloud.refresh": { send: "never", key: HERE, why: "refreshes this computer's local Hermes Cloud listing via loopback gateway" },
   "cloud.start": { send: "never", key: HERE, why: "wakes a Cloud machine through this computer's local Hermes gateway" },
   "cloud.connect": { send: "never", key: HERE, why: "connects a Cloud machine through this computer's local Hermes gateway" },
+  // rule 94: the ACP registry is read by this computer's bridge and offered for this computer's agents
+  "acp.registry": { send: "never", key: HERE, why: "the agents it lists are added on this computer" },
+  "acp.icon": { send: "never", key: HERE, why: "an icon for this computer's registry browser" },
   // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },
@@ -163,6 +167,12 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "panel.terminal": ok("bot name only"),
   "panel.worktrees": ok("bot name only"),
   "panel.diff": ok("path is a worktree the server listed in panel.worktrees"),
+  // rule 93: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
+  // reads it; the message, title and body are the person's typing
+  "panel.ship_state": ok("path is a worktree the server listed in panel.worktrees"),
+  "panel.commit": ok("path is a worktree the server listed; the message is the person's typing"),
+  "panel.push": ok("path is a worktree the server listed in panel.worktrees"),
+  "panel.open_pr": ok("path is a worktree the server listed; title and body are the person's typing"),
   "media.read": ok("path is a file the bot named in its own answer, on the server"),
   "chat.attach": { send: "never", key: FILES, why: "data_base64 is a file of this computer" },
   "runs.list": ok("bot name only"),

@@ -184,7 +184,7 @@ class EscalationRefusedTest(unittest.TestCase):
             self.assertNotIn("escalations", record["nodes"][0])
 
     def test_a_category_off_the_ladder_cannot_escalate(self) -> None:
-        for category in ("ultrabrain", "review", "deep", "writing"):
+        for category in ("ultrabrain", "review-deep", "review-wide", "deep", "writing"):
             with self.subTest(category=category), homes() as home:
                 record = _record(category)
                 _out(record, 1_000_000.0, home.omh)

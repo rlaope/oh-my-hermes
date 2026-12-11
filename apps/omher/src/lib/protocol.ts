@@ -322,6 +322,26 @@ export interface Routine {
 
 export type ApprovalChoice = "once" | "session" | "always" | "deny";
 
+export type WatchFamily = "channel_watch" | "pr_watch" | "api_watch" | "google_watch" | "vault_watch";
+
+export type WatchState = "ok" | "paused" | "not_readable";
+
+/** Watch facts attached to an `Automation` by `read_automations` (channel_watch, pr_watch, api_watch, google_watch, vault_watch). */
+export interface WatchInfo {
+  name: string;
+  kind?: "watch" | "brief";
+  family?: WatchFamily;
+  source?: "monitor_script" | "script" | null;
+  platform: "slack" | "discord" | null;
+  channels: string[];
+  what: string;
+  interval: string;
+  last_check: number | string | null;
+  last_alert: number | null;
+  state: WatchState;
+  reason: { code: string; channel: string | null } | null;
+}
+
 /** One cron job of a bot for the Automations page (`automations.list`), read from its `cron/jobs.json`. */
 export interface Automation extends Routine {
   bot: string;
@@ -330,6 +350,8 @@ export interface Automation extends Routine {
   prompt: string;
   /** A script job's file name (Hermes runs the script itself, with no prompt and no model); null otherwise. */
   script: string | null;
+  /** A monitor-gated job's pre-check script file name; null otherwise. */
+  monitor_script?: string | null;
   /** Hermes' deliver target: `bot-chat[:<profile>]`, `origin`, `local`, or a `platform:place` target. */
   deliver: string;
   /** Where `origin` lands, when the job was made from a messenger: the platform and place name. */
@@ -337,7 +359,132 @@ export interface Automation extends Routine {
   created_at: number | string | null;
   last_error: string | null;
   repeat: { times: number | null; completed: number };
+  /** Present when the job's `monitor_script` or `script` is one of the 5 watch families. */
+  watch?: WatchInfo | null;
 }
+
+export type CronProofState = "ok" | "no_ledger" | "needs_hermes" | "unreadable" | "refused";
+export type CronProofHealthState =
+  | "healthy_quiet"
+  | "retrying_transient"
+  | "needs_action"
+  | "paused"
+  | "never_ran"
+  | "unreadable";
+
+export interface CronProofExec {
+  id: string;
+  status: string;
+  source?: string;
+  claimed_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  delivery_outcome?: string;
+  scheduled_instant?: string;
+  progress_at?: string;
+  handoff_pending?: boolean;
+  error?: string;
+}
+
+export interface CronProofIncident {
+  id: string;
+  state: string;
+  failure_type: string;
+  error_sig?: string;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  acked_at?: string;
+  alerted_at?: string;
+  closed_at?: string;
+  error?: string;
+}
+
+export interface CronProofRetryPending {
+  attempt: number;
+  at: string;
+  cause: string;
+}
+
+export interface CronProofMonitorSignal {
+  kind: "error" | "stop_watch" | "refused" | "unreadable";
+  reason: string;
+  silent_green: boolean;
+}
+
+export interface CronProofJob {
+  id: string;
+  name: string;
+  enabled: boolean;
+  schedule: string;
+  deliver: string;
+  monitor_script: string;
+  health_state: CronProofHealthState;
+  execution_state: string;
+  delivery_state: string;
+  last_status: string;
+  last_run_at: string;
+  next_run_at: string;
+  failure_streak: number;
+  last_error: string;
+  last_delivery_error: string;
+  paused_at: string;
+  paused_reason: string;
+  retry_pending: CronProofRetryPending | null;
+  monitor_signal: CronProofMonitorSignal | null;
+  executions: CronProofExec[];
+  incidents: CronProofIncident[];
+}
+
+export interface CronProofDeliveriesQueue {
+  pending: number;
+  delivering: number;
+  failed: number;
+  unknown: number;
+}
+
+export interface CronProofProfile {
+  profile: string;
+  state: CronProofState;
+  error: string;
+  deliveries_present: boolean;
+  deliveries_queue: CronProofDeliveriesQueue;
+  jobs: CronProofJob[];
+}
+
+export interface CronProofBoundary {
+  read_only: boolean;
+  local_ledger_only: boolean;
+  missing_row_meaning: string;
+  execution_separate_from_delivery: boolean;
+}
+
+export interface CronProofCounts {
+  profiles: number;
+  jobs: number;
+  healthy_quiet: number;
+  retrying_transient: number;
+  needs_action: number;
+  paused: number;
+  never_ran: number;
+  unreadable: number;
+  open_incidents: number;
+  pending_deliveries: number;
+}
+
+export interface CronProof {
+  schema_version: "omh_cron_proof/v1";
+  state: CronProofState;
+  generated_at: string;
+  truncated: boolean;
+  proof_boundary: CronProofBoundary;
+  counts: CronProofCounts;
+  profiles: CronProofProfile[];
+}
+
+/** `automations.proof`: `missing` when no `omh` is on this computer, `unavailable` when it gave no proof answer. */
+export type CronProofRead =
+  | { omh: "ok"; proof: CronProof }
+  | { omh: "missing" | "unavailable"; proof: null };
 
 /** A curated plugin catalog entry (the bot profile's `cache/plugin-catalog.json`, read-only). */
 export interface CatalogEntry {
@@ -486,6 +633,45 @@ export interface CloudAccount {
   can_create: boolean;
   can_connect: boolean;
   machines: CloudMachine[];
+}
+
+/** One way an official ACP registry agent is distributed, as the bridge checked it (BOUNDARY rule 94). */
+export interface AcpRegistryDistribution {
+  npx?: { package: string; args: string[] };
+  uvx?: { package: string; args: string[] };
+  /** per platform (`darwin-aarch64`, `linux-x86_64`, `windows-x86_64`…): the program's file name, its arguments and
+   *  the archive's https link ("" when it had none) */
+  binary?: Record<string, { program: string; args: string[]; archive: string }>;
+}
+
+/** One agent of the official ACP registry, checked and projected to display fields by the bridge (rule 94). */
+export interface AcpRegistryAgent {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  license: string;
+  website: string;
+  repository: string;
+  distribution: AcpRegistryDistribution;
+}
+
+/** The registry as the bridge read it: from its day-old cache or the network; `stale` when the network failed and
+ *  an older copy is shown (`error` names why). */
+export interface AcpRegistryResult {
+  agents: AcpRegistryAgent[];
+  fetched_at: number;
+  source: "network" | "cache";
+  stale: boolean;
+  error: string;
+}
+
+/** One registry agent's icon, rebuilt from an SVG allow-list; `svg` "" when there is none. `mono`: single-colour,
+ *  drawn in the text colour. */
+export interface AcpRegistryIcon {
+  id: string;
+  svg: string;
+  mono: boolean;
 }
 
 export interface CloudMachinesResult {
@@ -999,6 +1185,9 @@ export interface OpMap {
   "tasks.linear": { params: { bot: string }; result: { configured: boolean; server: string } };
   /** Every bot's cron jobs, each tagged with its bot (read from files; no gateway). */
   "automations.list": { params: Record<string, never>; result: { automations: Automation[] } };
+  /** Read-only multi-profile Hermes cron proof: OMH's `omh hermes cron-proof` through rule 43's runner (BOUNDARY
+   *  rule 95). Takes nothing from the page. */
+  "automations.proof": { params: Record<string, never>; result: CronProofRead };
   /** These four go through the bot's own `cron.manage` (add, pause, resume, remove) and nothing else. `deliver` is
    *  the bot's own chat (`bot-chat:<bot>`) or left out (where the job was made). */
   "automations.add": {
@@ -1274,6 +1463,11 @@ export interface OpMap {
   "cloud.refresh": { params: { account_id?: string }; result: CloudMachinesResult };
   "cloud.start": { params: { agent_id: string; account_id?: string }; result: CloudStartResult };
   "cloud.connect": { params: { agent_id: string; account_id?: string }; result: CloudConnectResult };
+  /** The official ACP registry (BOUNDARY rule 94): one pinned HTTPS read, cached a day, served offline. Nothing in it
+   *  is ever run. */
+  "acp.registry": { params: { refresh?: boolean }; result: AcpRegistryResult };
+  /** One registry agent's icon from the same pinned host, sanitized and cached. */
+  "acp.icon": { params: { agent: string }; result: AcpRegistryIcon };
   /** A bot's backup models (BOUNDARY rule 71), read from its config.yaml: provider and model of each, nothing else. */
   "fallback.get": { params: { bot: string }; result: BackupChain };
   /** `hermes -p <bot> config set fallback_providers <list>` with the whole new list (empty clears it), then read back.
@@ -1329,6 +1523,14 @@ export interface OpMap {
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
+  /** The Diff tab's ship row (BOUNDARY rule 93), each write on its own press: where the worktree stands (no write),
+   *  `git add` + `git commit -F -` (message on stdin), `git push -u <remote> <branch>` (never main, master, the
+   *  remote's default branch or a detached HEAD, never forced), and a pull request through `gh pr create` or the
+   *  github.com compare page. `path` is one of the bot's own worktrees; `files` are names the diff listed. */
+  "panel.ship_state": { params: { bot: string; path: string }; result: ShipState };
+  "panel.commit": { params: { bot: string; path: string; message: string; files?: string[] }; result: ShipCommit };
+  "panel.push": { params: { bot: string; path: string }; result: ShipPush };
+  "panel.open_pr": { params: { bot: string; path: string; title: string; body?: string }; result: ShipPr };
   /** TERMINALS folder headers' git state (BOUNDARY rule 62), on this computer only: a stamp of what git last wrote in
    *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show;
    *  `later`: the bridge's own floor or pool held it back). */
@@ -1567,6 +1769,47 @@ export interface WorktreeDiff {
   files: { path: string; add: number; del: number; untracked?: boolean }[];
   patch: string;
   truncated: boolean;
+}
+
+/** Why a push is refused: a detached HEAD, main or master, the remote's default branch, no such remote, a bad name. */
+export type ShipBlock = "detached" | "protected" | "default" | "no_remote" | "branch";
+
+/** `panel.ship_state`: one worktree's branch and where a push would go. */
+export interface ShipState {
+  /** null when HEAD is detached. */
+  branch: string | null;
+  commit: string | null;
+  upstream: string | null;
+  /** Against the upstream as of the last fetch; null with no upstream. */
+  ahead: number | null;
+  behind: number | null;
+  changed: number;
+  /** The remote a push goes to (the upstream's, else origin); null when it does not exist. */
+  remote: string | null;
+  /** The remote's default branch as git knows it; null when unknown. */
+  default: string | null;
+  /** `owner/repo` when the remote is on github.com, else null (no pull request button). */
+  github: string | null;
+  block: ShipBlock | null;
+}
+
+export interface ShipCommit {
+  sha: string;
+  subject: string;
+  /** git's own output, cut. */
+  output: string;
+}
+
+export interface ShipPush {
+  branch: string;
+  remote: string;
+  output: string;
+}
+
+export interface ShipPr {
+  url: string;
+  /** "gh": created by `gh pr create`; "browser": the compare page to open. */
+  via: "gh" | "browser";
 }
 
 export type Op = keyof OpMap;

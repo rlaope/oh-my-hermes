@@ -8,7 +8,7 @@ from collections import Counter
 from unittest.mock import patch
 
 from _vt_screen import VTScreen
-from omh.tui.keys import CHAR, Key
+from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key
 from omh.tui.pager import HISTORY_BLOCKS_KEPT, HistoryPager, Pager
 from omh.tui.style import Line, Span
 from omh.tui.theme import DEFAULT_THEME as THEME, theme_named
@@ -288,6 +288,97 @@ class HistoryPagerTests(unittest.TestCase):
         screen = VTScreen(10, 40)
         screen.feed(pager.frame(40, 10, THEME))
         self.assertEqual(screen.lines()[-2].rstrip(), "block 99 row 1")
+
+
+class PagerVimNavAndSearchTests(unittest.TestCase):
+    def test_ctrl_dufb_and_idempotent_g_gg(self) -> None:
+        pager = Pager("log", rows(*(f"line {i}" for i in range(60))))
+        # body_rows(21) = 20, half = 10
+        self.assertTrue(pager.handle_key(Key(CHAR, "d", ctrl=True), 21))
+        self.assertEqual(pager.top, 10)
+        self.assertTrue(pager.handle_key(Key(CHAR, "u", ctrl=True), 21))
+        self.assertEqual(pager.top, 0)
+        self.assertTrue(pager.handle_key(Key(CHAR, "f", ctrl=True), 21))
+        self.assertEqual(pager.top, 20)
+        self.assertTrue(pager.handle_key(Key(CHAR, "b", ctrl=True), 21))
+        self.assertEqual(pager.top, 0)
+
+        pager.top = 15
+        self.assertTrue(pager.handle_key(key("g"), 21))
+        self.assertEqual(pager.top, 0)
+        self.assertTrue(pager.handle_key(key("g"), 21))
+        self.assertEqual(pager.top, 0)
+
+    def test_slash_search_n_N_and_esc_clears_before_closing(self) -> None:
+        pager = Pager(
+            "log",
+            rows("alpha 0", "beta 1", "Match first", "gamma 3", "delta 4", "match second", "omega 6"),
+        )
+        self.assertTrue(pager.handle_key(key("/"), 4))
+        self.assertTrue(pager.search_active)
+        for ch in "match":
+            self.assertTrue(pager.handle_key(key(ch), 4))
+        self.assertTrue(pager.handle_key(Key(ENTER), 4))
+        self.assertFalse(pager.search_active)
+        self.assertEqual(pager.top, 2)
+
+        # n / N step through matches and wrap
+        self.assertTrue(pager.handle_key(key("n"), 4))
+        self.assertEqual(pager.top, 4)  # clamped to _last_top(4) = 7 - 3 = 4 (line 5 is visible)
+        self.assertTrue(pager.handle_key(key("N"), 4))
+        self.assertEqual(pager.top, 2)
+
+        # First Esc clears search without closing; second Esc closes pager
+        self.assertTrue(pager.handle_key(Key(ESCAPE), 4))
+        self.assertEqual(pager._search_query, "")
+        self.assertFalse(pager.handle_key(Key(ESCAPE), 4))
+
+    def test_slash_search_backspace_and_cancel_with_esc(self) -> None:
+        pager = Pager("log", rows("foo", "bar", "baz"))
+        self.assertTrue(pager.handle_key(key("/"), 3))
+        self.assertTrue(pager.handle_key(key("b"), 3))
+        self.assertTrue(pager.handle_key(key("x"), 3))
+        self.assertEqual(pager._search_matches, [])
+        self.assertTrue(pager.handle_key(Key(BACKSPACE), 3))
+        self.assertEqual(pager._search_query, "b")
+        self.assertEqual(pager._search_matches, [1, 2])
+        # Esc during typing clears and stays in pager
+        self.assertTrue(pager.handle_key(Key(ESCAPE), 3))
+        self.assertFalse(pager.search_active)
+        self.assertEqual(pager._search_query, "")
+
+    def test_history_pager_opts_out_of_slash_search_and_keeps_ctrl_nav(self) -> None:
+        calls: list[tuple[int, int]] = []
+        items = [[(Span(f"block {i}"),)] for i in range(40)]
+
+        def render(index: int, width: int, _theme: object) -> list[Line]:
+            calls.append((index, width))
+            return items[index]
+
+        pager = HistoryPager("history", count=len(items), render=render)
+        self.assertFalse(pager.SEARCHABLE)
+        pager.frame(80, 11, THEME)  # body_rows = 10
+        seen_before = len(calls)
+        self.assertTrue(pager.handle_key(key("/"), 11))
+        self.assertFalse(pager.search_active)
+        self.assertEqual(len(calls), seen_before)  # no blocks materialized by '/'
+        self.assertTrue(pager.handle_key(Key(CHAR, "d", ctrl=True), 11))
+        self.assertGreater(pager.item, 0)
+        self.assertTrue(pager.handle_key(Key(CHAR, "u", ctrl=True), 11))
+        self.assertEqual(pager.item, 0)
+        self.assertTrue(pager.handle_key(Key(CHAR, "f", ctrl=True), 11))
+        self.assertGreater(pager.item, 0)
+        self.assertTrue(pager.handle_key(Key(CHAR, "b", ctrl=True), 11))
+        self.assertEqual(pager.item, 0)
+
+    def test_searchable_vs_non_searchable_footer_keys(self) -> None:
+        flat = Pager("log", rows("one", "two"))
+        flat_footer = "".join(span.text for line in flat.footer("1-2/2", THEME) for span in line)
+        self.assertIn("/ search", flat_footer)
+
+        hist = HistoryPager("history", count=1, render=lambda _i, _w, _t: [(Span("one"),)])
+        hist_footer = "".join(span.text for line in hist.footer("1-1/1 entries", THEME) for span in line)
+        self.assertNotIn("/ search", hist_footer)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,9 @@ _KIMI = _active("kimi-k3.1-pro", "apitopia", "kimi")
 _OPUS = _active("claude-opus-5-5", "ccapi", "claude")
 _GROK = _active("grok-build-0.1", "xai", "grok")
 _GEMINI = _active("gemini-4-argon", "google", "gemini")
+# Artistry's Gemini entry is Gemini 4 Neon since 2026-12-10 (owner decision),
+# on a Gemini API key here.
+_GEMINI_NEON = _active("gemini-4-neon", "gemini", "gemini")
 # Shipped chain members (the superseded GLM 5.2 Ultrafast and Fable 5
 # entries left the chains on 2026-09-11): the quick head, the entry right
 # behind Opus 5.5 in writing (Opus 5.5 heads it since 2026-10-13), and the
@@ -47,12 +50,62 @@ _SONNET = _active("claude-sonnet-5-5", "ccapi", "claude")
 _CATEGORY_ACTIVE = {
     "quick": _GLM_FLASH,
     "writing": _SONNET,
-    "artistry": _GEMINI,
+    "artistry": _GEMINI_NEON,
     "visual-engineering": _FABLE,
 }
 
 
 class HermesRecommendationRoutingTests(unittest.TestCase):
+    def test_a_plan_model_on_both_google_routes_follows_the_gemini_route(self) -> None:
+        # The plan is first in each plan model's families, so unset it
+        # resolves to the plan; the recorded `api_key` choice moves the key
+        # ahead, like dispatch does (GEMINI_ROUTE_DEFAULT).
+        from omh.coding.model_recommendations import resolve_model_recommendation
+
+        active = [
+            _active("gemini-4-neon", "gemini", "gemini"),
+            _active("gemini-4-neon", "google-ai-ultra", "gemini"),
+        ]
+        picked = {}
+        for route in ("", "plan", "api_key"):
+            result = resolve_model_recommendation(
+                owner="hermes", active_models=active, category="deep", gemini_route=route,
+            )
+            self.assertEqual(result["selected"]["model_alias"], "gemini-4-neon")
+            picked[route] = result["selected"]["provider"]
+        self.assertEqual(picked, {"": "google-ai-ultra", "plan": "google-ai-ultra", "api_key": "gemini"})
+
+    def test_the_coding_lane_binding_follows_the_gemini_route(self) -> None:
+        # The Hermes-native coding lane binds `provider/model_id`; an
+        # `api_key` choice must bind the key, also for an explicit model.
+        active = [
+            _active("gemini-4-neon", "gemini", "gemini"),
+            _active("gemini-4-neon", "google-ai-ultra", "gemini"),
+        ]
+        for route, provider in (("", "google-ai-ultra"), ("plan", "google-ai-ultra"), ("api_key", "gemini")):
+            with self.subTest(route=route):
+                by_category = resolve_model_route(
+                    "hermes", requested_category="deep", active_models=active, gemini_route=route
+                )
+                self.assertEqual(by_category["selected_model"], f"{provider}/gemini-4-neon")
+                explicit = resolve_model_route(
+                    "hermes", requested_model="gemini-4-neon", active_models=active, gemini_route=route
+                )
+                self.assertEqual(explicit["selected_model"], f"{provider}/gemini-4-neon")
+
+    def test_the_coding_handoff_reads_the_recorded_route(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from omh.commands.provider_entitlements import record_gemini_route
+        from omh.coding.model_recommendations import recorded_gemini_route
+
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / ".omh"
+            self.assertEqual(recorded_gemini_route(omh_home), "")
+            record_gemini_route(omh_home, "api_key")
+            self.assertEqual(recorded_gemini_route(omh_home), "api_key")
+
     def test_every_closed_category_has_an_editable_nonempty_editorial_chain(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
         from omh.coding.model_routing import MODEL_CATEGORIES

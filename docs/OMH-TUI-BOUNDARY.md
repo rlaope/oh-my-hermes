@@ -580,6 +580,31 @@ that reasoning, dim, above itself. It writes nothing, sends nothing to the
 gateway, keeps the text only while the question is open, and draws nothing
 when anything is missing or the read fails.
 
+## Kanban actions
+
+Down on an empty composer focuses the existing Kanban activity rows when
+`↓ Kanban` is shown. Actions, details, and replies open beneath the selected
+row. `/kanban` and `/kanban needs` show their lists beneath the composer too.
+Browsing leaves the board unchanged, and ticket input is separate from the
+chat draft.
+
+The inline view (`src/tui/kanban_actions.py` and `src/tui/kanban_view.py`) reads
+the selected board's `kanban.db` in SQLite `mode=ro` off the UI thread and
+never writes SQLite directly. Only Hermes' own `hermes kanban --board <slug> ...`
+CLI makes operator writes (`comment`, `unblock`, `reopen-review`, `assign`,
+`set-model`). OMH runs it off the UI thread, pins `HERMES_KANBAN_HOME` to the
+same root it read from, and refuses to run in a fenced worker environment.
+Approval and archive remain in Hermes.
+
+Before calling the CLI, OMH rereads the selected ticket and proceeds only if
+the ticket still matches the checkpoint and its state still allows the action.
+This is not an atomic compare-and-swap. Hermes can change the ticket between
+the check and the write.
+For `unblock --reason`, a competing status change can leave the reply posted
+without unblocking the ticket. For `reopen-review`, Hermes writes the reason
+after changing status. If either command reports an uncertain outcome, refresh
+and check the status and comments before retrying.
+
 ## Sessions it refuses, and what it writes
 
 It never attaches to a session another runtime owns: when the launcher sets
@@ -755,6 +780,24 @@ reports from then on (measured on herdr 0.9.5: the pane stayed at `working`,
 or left the list); a gateway daemon started from the child would also keep the
 pane's id after the pane closed.
 
+## herdr-core (the Herdr app)
+
+The Herdr desktop app runs its terminals in herdr-core (`hc`), which sets
+`HC_TERMINAL_ID` (not `HERDR_ENV`/`HERDR_PANE_ID`) and counts a pane as an
+agent only from the program's own OSC 7501 Program Status reports; the app
+rings and posts its notice when one says `done` while the person looks
+elsewhere. Where `HC_TERMINAL_ID` is set, or anywhere with
+`OMH_TUI_PROGRAM_STATUS=1` (never with `=0`), the TUI writes the state its
+title shows as `ESC ] 7501 ; state=<word>:app=omh ST`: `working` as the state
+turns `running`, `blocked` with `:kind=permission` (an approval), `:kind=auth`
+(a password or a secret) or `:kind=question` (anything else) while a request
+waits on the person, and `done` once either ends; each time that changes and
+never per frame. Idle before any report says nothing, so a launch with no turn
+yet is not called finished. It never sends a `msg`, so no session text leaves
+the TUI. The way out, and a Ctrl+Z suspend, write `state=clear` once something
+was reported, so the pane back at its shell is no agent. It is state, not a
+ring: `OMH_TUI_BELL=0` leaves it on.
+
 ## Restarting Hermes' gateway
 
 `/gateway restart`, typed by the person or offered once after an update (see
@@ -842,7 +885,7 @@ Every TUI that takes a stored session records it in
 `omh_tui_live_sessions/v1`, written 0600, at most 64 entries): the session id,
 the Hermes home it runs in, the folder, the terminal it runs in as `NAME=value`
 of the first terminal variable set (`OMHER_TERMINAL_LINK`, `CMUX_SURFACE_ID`,
-`HERDR_PANE_ID`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `KITTY_WINDOW_ID`,
+`HERDR_PANE_ID`, `HC_TERMINAL_ID`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `KITTY_WINDOW_ID`,
 `WEZTERM_PANE`, `WT_SESSION`, `OTTY_PANE_ID`, `TMUX_PANE`; only read, no
 terminal's own files are written), the pid and boot of each TUI that holds it
 open, and how the session ended. Nothing said in a session is recorded, and nothing leaves

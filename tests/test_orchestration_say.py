@@ -198,9 +198,9 @@ class RouteHandlerTests(unittest.TestCase):
         self.assertEqual(routed["say"], "This part will run on GLM 5.3 Flash for short tasks.")
         fell_back = self.call(action="fallback", category="quick")
         self.assertEqual(fell_back["status"], "fell_back")
-        self.assertEqual(fell_back["say"], "This part moves to the next model in line: GPT-6 Luna for short tasks.")
+        self.assertEqual(fell_back["say"], "This part moves to the next model in line: Gemini 3.5 Flash-Lite for short tasks.")
         statuses = []
-        for _ in range(3):
+        for _ in range(4):
             statuses.append(self.call(action="fallback", category="quick"))
         self.assertEqual(statuses[-1]["status"], "exhausted_to_inherit")
         self.assertEqual(statuses[-1]["say"], EXHAUSTED_ROUTE_SAY)

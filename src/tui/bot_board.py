@@ -117,7 +117,7 @@ import struct
 import sys
 import threading
 import time
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from ..maintenance.hermes_gateway_formats import LogCache
 from ..plugin_bundle.omh import runtime_paths
@@ -127,7 +127,9 @@ from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .history import history_path
 from .launch_card import _pad
-from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Paste, list_nav_step
+from .keys import (
+    BACKSPACE, CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, Key, Paste, list_nav_step,
+)
 from .markdown import clean_text
 from .pager import Pager
 from .prompts import CHOICE_MARK
@@ -139,8 +141,12 @@ from .width import (
 )
 
 BOARD_TITLE = "Hermes bots"
-BOARD_KEYS = "↑↓ move  Enter open  ← back  r refresh  q close"
-MESSAGE_KEYS = "↑↓ scroll  g/G ends  ← back  r refresh  q close"
+WATCHES_TITLE = "Hermes watches"
+BOARD_KEYS = "↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh  q close"
+WATCHES_KEYS = "↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh  q close"
+MESSAGE_KEYS = "↑↓ scroll  g/G ends  / search  ←/h back  r refresh  q close"
+TEMPLATE_SOURCE_KEYS = "↑↓/1-0 pick source  Enter/l next  ←/h/Esc cancel"
+TEMPLATE_FORM_KEYS = "Tab/↑↓ field  ←/→ interval  Enter stage prompt  Esc back"
 BOARD_REFRESH_SECONDS = 5.0
 ACTIVE_WINDOW_SECONDS = 24 * 3600
 ACTIVE_HOURS = 24
@@ -359,6 +365,7 @@ class Profile:
     omh_records: int | None = None  # record files in the OMH store config.yaml names; None when it names none
     omh: str = ""  # why that store's records could not be counted
     messaging: tuple[PlatformStatus, ...] = ()  # its messaging platforms' states (`gateway_health.bot_platforms`)
+    watch_counts: Mapping[str, int] | None = None  # per-profile watch health counts, when cron jobs exist
 
 
 @dataclass(frozen=True)
@@ -381,10 +388,12 @@ class MessageRow:
 
 @dataclass(frozen=True)
 class BoardView:
-    """What the board shows beyond the profiles: one profile's sessions, and one of its sessions' messages."""
+    """What the board shows: Bots tab (profiles -> sessions -> messages) or Watches tab (list -> detail)."""
 
     profile: str = ""
     session: str = ""
+    tab: Literal["bots", "watches"] = "bots"
+    watch_key: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -396,6 +405,7 @@ class BoardSnapshot:
     messages: tuple[MessageRow, ...] = ()
     problem: str = ""  # why the view's sessions or messages could not be read
     read_at: float = 0.0
+    watches_view: Mapping[str, Any] | None = None
 
 
 # ── where the homes are ───────────────────────────────────────────────────
@@ -979,23 +989,69 @@ def read_messaging(root: Path) -> dict[str, tuple[PlatformStatus, ...]]:
         return {}
 
 
+def read_watches(root: Path, now: float | None = None) -> dict[str, Any] | None:
+    """Each profile's cron watches via `cron_proof_payload` + `build_watches_view`, soft-failing like `read_messaging`."""
+    from ..maintenance.cron_proof import cron_proof_payload
+    from ..maintenance.watch_view import build_watches_view
+
+    try:
+        payload = cron_proof_payload(root, now=now)
+        return build_watches_view(payload)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+
+
+def _profile_watch_counts(watches_view: Mapping[str, Any] | None) -> dict[str, dict[str, int]]:
+    if not watches_view:
+        return {}
+    out: dict[str, dict[str, int]] = {}
+    for prof in watches_view.get("profiles") or ():
+        if not isinstance(prof, Mapping):
+            continue
+        name = str(prof.get("profile") or "")
+        jobs = prof.get("jobs") or ()
+        if not name or not jobs:
+            continue
+        counts = {"total": 0, "needs_action": 0, "retrying_transient": 0, "healthy_quiet": 0, "paused": 0}
+        for job in jobs:
+            if not isinstance(job, Mapping):
+                continue
+            counts["total"] += 1
+            state = str(job.get("consumer_health") or "healthy_quiet")
+            if state in counts:
+                counts[state] += 1
+        if counts["total"]:
+            out[name] = counts
+    return out
+
+
 def read_board(environ: Mapping[str, str], view: BoardView, now: float) -> BoardSnapshot:
-    """Every profile's row, and what `view` opens: one profile's sessions, or one session's messages."""
+    """Every profile's row, watches view, and what `view` opens: one profile's sessions, or one session's messages."""
     current, homes = board_homes(environ)
     messaging = read_messaging(homes[0][1]) if homes else {}
-    profiles = tuple(replace(read_profile(name, home, current, now), messaging=messaging.get(name, ()))
-                     for name, home in homes)
+    watches_view = read_watches(homes[0][1], now=now) if homes else None
+    watch_counts = _profile_watch_counts(watches_view)
+    profiles = tuple(
+        replace(
+            read_profile(name, home, current, now),
+            messaging=messaging.get(name, ()),
+            watch_counts=watch_counts.get(name),
+        )
+        for name, home in homes
+    )
     home = next((home for name, home in homes if name == view.profile), None)
     if not view.profile:
-        return BoardSnapshot(view, profiles, read_at=now)
+        return BoardSnapshot(view, profiles, read_at=now, watches_view=watches_view)
     if home is None:
-        return BoardSnapshot(view, profiles, problem="that profile is gone", read_at=now)
+        return BoardSnapshot(view, profiles, problem="that profile is gone", read_at=now, watches_view=watches_view)
     if view.session:
         messages, session, problem = read_messages(home, view.session)
         listed = (session,) if session is not None else ()
-        return BoardSnapshot(view, profiles, listed, messages=messages, problem=problem, read_at=now)
+        return BoardSnapshot(view, profiles, listed, messages=messages, problem=problem, read_at=now,
+                             watches_view=watches_view)
     sessions, unlisted, problem = read_sessions(home)
-    return BoardSnapshot(view, profiles, sessions, unlisted, problem=problem, read_at=now)
+    return BoardSnapshot(view, profiles, sessions, unlisted, problem=problem, read_at=now,
+                         watches_view=watches_view)
 
 
 class BoardReader:
@@ -1637,6 +1693,27 @@ def _omh_row(profile: Profile, cols: int, theme: Theme) -> Line:
     return _fit(_label("OMH", theme), [(0, "", (Span(profile.omh, theme.muted),))], cols) if profile.omh else ()
 
 
+def _watches_row(profile: Profile, cols: int, theme: Theme) -> Line:
+    counts = profile.watch_counts
+    if not counts or not counts.get("total"):
+        return ()
+    pieces: list[Piece] = []
+    order = (
+        ("needs_action", "action", theme.warn, 0),
+        ("retrying_transient", "retrying", theme.warn, 1),
+        ("paused", "paused", theme.muted, 2),
+        ("healthy_quiet", "quiet", theme.running, 3),
+    )
+    for key, word, style, rank in order:
+        n = int(counts.get(key, 0))
+        if n > 0:
+            sep = " · " if pieces else ""
+            pieces.append((rank, sep, (Span(f"{n} {word}", style),)))
+    if not pieces:
+        return ()
+    return _fit(_label("watches", theme), pieces, cols)
+
+
 def _card_widths(cols: int) -> tuple[list[int], bool, bool]:
     """A card's column widths at `cols`, whether it has a face, and whether its fields sit in two columns (the
     face, then `model` / `now` / `tokens` / `cost` beside `24 h` / `memory` / `user` / `OMH`) or one."""
@@ -1661,7 +1738,8 @@ def bot_box(profile: Profile, served_by: str, highlighted: bool, now: float, wid
     right_width = fields[-1]
     right = [_day_row(profile, now, right_width, theme, charset),
              *(_memory_target_row(memory, right_width, theme, charset) for memory in profile.memory),
-             _omh_row(profile, right_width, theme)]
+             _omh_row(profile, right_width, theme),
+             *([_watches_row(profile, right_width, theme)] if profile.watch_counts else [])]
     if split:
         height = max(len(left), len(right), AVATAR_ROWS)
         columns = [left + [()] * (height - len(left)), right + [()] * (height - len(right))]
@@ -1748,6 +1826,12 @@ def profile_box(profile: Profile, served_by: str, now: float, width: int, theme:
     return _panel(widths, rows, theme.rule, charset, top=top, bottom=bottom, after_first=faced)
 
 
+def _tab_top(active: Literal["bots", "watches"], theme: Theme) -> Line:
+    bots_style = theme.heading if active == "bots" else theme.muted
+    watches_style = theme.heading if active == "watches" else theme.muted
+    return (Span("1 Bots", bots_style), Span(" · ", theme.muted), Span("2 Watches", watches_style))
+
+
 def _board_head(profiles: Sequence[Profile], cols: int, theme: Theme, charset: str) -> list[Line]:
     """The board's title in a box of its own, around what every profile adds up to: gateways up, agents running,
     and the active sessions' tokens and cost."""
@@ -1776,7 +1860,8 @@ def _board_head(profiles: Sequence[Profile], cols: int, theme: Theme, charset: s
             if line_width(_fit((), [*pieces, day], 1 << 20)) <= width:
                 break
         pieces.append(day)
-    return _panel([width], [[_fit((), pieces, width)]], theme.rule, charset, top=((Span(BOARD_TITLE, theme.heading),), ()))
+    return _panel([width], [[_fit((), pieces, width)]], theme.rule, charset,
+                  top=((Span(BOARD_TITLE, theme.heading),), _tab_top("bots", theme)))
 
 
 def profile_lines(
@@ -1947,6 +2032,389 @@ def _find(keys: Sequence[str], key: str, index: int) -> int:
     return min(index, max(len(keys) - 1, 0))
 
 
+def _find_watch(
+    keys: Sequence[tuple[str, str]], key: tuple[str, str] | None, index: int,
+) -> int:
+    if key is not None and key in keys:
+        return keys.index(key)
+    return min(index, max(len(keys) - 1, 0))
+
+
+def _filtered_profiles(profiles: Sequence[Profile], query: str) -> list[Profile]:
+    q = query.strip().lower()
+    if not q:
+        return list(profiles)
+    matched: list[Profile] = []
+    for p in profiles:
+        haystack = " ".join(
+            part for part in (
+                p.name,
+                p.display,
+                p.model,
+                p.newest.model if p.newest else "",
+                p.newest.title if p.newest else "",
+                p.newest.source if p.newest else "",
+            ) if part
+        ).lower()
+        if q in haystack:
+            matched.append(p)
+    return matched
+
+
+def _ordered_watches(watches_view: Mapping[str, Any] | None, query: str = "") -> list[dict[str, Any]]:
+    from ..maintenance.watch_view import CONSUMER_HEALTH_STATES
+
+    if not watches_view:
+        return []
+    groups = watches_view.get("groups") or {}
+    q = query.strip().lower()
+    items: list[dict[str, Any]] = []
+    for state in CONSUMER_HEALTH_STATES:
+        for job in groups.get(state) or ():
+            if not isinstance(job, Mapping):
+                continue
+            if q:
+                haystack = " ".join(
+                    str(job.get(k) or "")
+                    for k in ("profile", "name", "id", "subtext", "inferred_source", "schedule", "consumer_health")
+                ).lower()
+                if q not in haystack:
+                    continue
+            items.append(dict(job))
+    return items
+
+
+def _watch_state_style(state: str, theme: Theme) -> Style:
+    if state == "needs_action":
+        return theme.error
+    if state == "retrying_transient":
+        return theme.warn
+    if state == "healthy_quiet":
+        return theme.running
+    return theme.muted
+
+
+def _filter_bar(query: str, active: bool, theme: Theme) -> Line:
+    cursor = "_" if active else ""
+    if not query and not active:
+        return ()
+    return (
+        Span("Filter: ", theme.label),
+        Span(f"{query}{cursor}", theme.text if query else theme.muted),
+    )
+
+
+def watches_lines(
+    snapshot: BoardSnapshot,
+    selected_key: tuple[str, str] | None,
+    now: float,
+    cols: int,
+    theme: Theme,
+    charset: str = "unicode",
+    *,
+    filter_query: str = "",
+    filter_active: bool = False,
+) -> tuple[list[Line], tuple[int, int], list[tuple[str, str]]]:
+    """Watches tab rows at `cols`, grouped by the 4 consumer health states."""
+    from ..maintenance.watch_view import (
+        CONSUMER_HEALTH_LABELS, CONSUMER_HEALTH_STATES, NEVER_RAN_SUBTEXT, schedule_words,
+    )
+
+    width = max(cols - 4, 1)
+    wv = snapshot.watches_view
+    counts = (wv.get("counts") if wv else None) or {}
+    total_jobs = int(counts.get("jobs", 0))
+    total_profiles = int(counts.get("profiles", 0))
+    pieces: list[Piece] = [
+        (0, "", _figure(str(total_jobs), "watch" if total_jobs == 1 else "watches", theme)),
+        (1, " across ", _figure(str(total_profiles), "profile" if total_profiles == 1 else "profiles", theme)),
+    ]
+    for rank, (key, word, style) in enumerate((
+        ("needs_action", "action", theme.error),
+        ("retrying_transient", "retrying", theme.warn),
+        ("healthy_quiet", "quiet", theme.running),
+        ("paused", "paused", theme.muted),
+    ), start=2):
+        n = int(counts.get(key, 0))
+        if n > 0:
+            pieces.append((rank, " · ", (Span(f"{n} {word}", style),)))
+    lines: list[Line] = _panel(
+        [width], [[_fit((), pieces, width)]], theme.rule, charset,
+        top=((Span(WATCHES_TITLE, theme.heading),), _tab_top("watches", theme)),
+    )
+    fbar = _filter_bar(filter_query, filter_active, theme)
+    if fbar:
+        lines.append(fbar)
+    lines.append(())
+
+    ordered_keys: list[tuple[str, str]] = []
+    if wv is None:
+        lines.append((Span("Could not read cron watches.", theme.warn),))
+        return [truncate_line(line, cols) for line in lines], (0, 0), ordered_keys
+
+    ordered = _ordered_watches(wv, filter_query)
+    if not ordered:
+        msg = "No watches match the filter." if filter_query.strip() else "No watches or cron jobs found. Press n to draft a new watch."
+        lines.append((Span(msg, theme.muted),))
+        return [truncate_line(line, cols) for line in lines], (0, 0), ordered_keys
+
+    by_state: dict[str, list[dict[str, Any]]] = {s: [] for s in CONSUMER_HEALTH_STATES}
+    for job in ordered:
+        st = str(job.get("consumer_health") or "healthy_quiet")
+        by_state.setdefault(st, []).append(job)
+
+    span = (0, 0)
+    for state in CONSUMER_HEALTH_STATES:
+        items = by_state.get(state) or []
+        if not items:
+            continue
+        style = _watch_state_style(state, theme)
+        label = CONSUMER_HEALTH_LABELS.get(state, state)
+        lines.append((Span(f"{label} ({len(items)})", style),))
+        for job in items:
+            prof = str(job.get("profile") or DEFAULT_PROFILE)
+            job_id = str(job.get("id") or "")
+            key = (prof, job_id)
+            ordered_keys.append(key)
+            highlighted = selected_key == key
+            name = str(job.get("name") or job_id or "unknown")
+            sched_raw = str(job.get("schedule") or "").strip()
+            sched = schedule_words(sched_raw) if sched_raw else ""
+            title_parts: list[Span] = [
+                pointer(highlighted, theme),
+                Span(f"[{prof}] ", theme.muted),
+                Span(name, theme.menu_current if highlighted else theme.text),
+            ]
+            if job_id and job_id != name:
+                title_parts.append(Span(f" ({job_id})", theme.muted))
+            if sched:
+                title_parts.append(Span(f" — {sched}", theme.muted))
+            subtext = str(job.get("subtext") or NEVER_RAN_SUBTEXT)
+            first = len(lines)
+            lines.append(tuple(title_parts))
+            lines.append((Span("    ", theme.muted), Span(subtext, style if state in ("needs_action", "retrying_transient") else theme.muted)))
+            if highlighted:
+                span = (first, len(lines) - 1)
+        lines.append(())
+    return [truncate_line(line, cols) for line in lines], span, ordered_keys
+
+
+def _find_watch_job(watches_view: Mapping[str, Any] | None, watch_key: tuple[str, str]) -> dict[str, Any] | None:
+    if not watches_view:
+        return None
+    prof_target, id_target = watch_key
+    for prof in watches_view.get("profiles") or ():
+        if not isinstance(prof, Mapping):
+            continue
+        pname = str(prof.get("profile") or DEFAULT_PROFILE)
+        if pname != prof_target:
+            continue
+        for job in prof.get("jobs") or ():
+            if isinstance(job, Mapping) and str(job.get("id") or "") == id_target:
+                return dict(job)
+    return None
+
+
+def watch_detail_lines(
+    snapshot: BoardSnapshot,
+    watch_key: tuple[str, str],
+    now: float,
+    cols: int,
+    theme: Theme,
+    charset: str = "unicode",
+) -> list[Line]:
+    """Activity & proof detail view for a single cron watch."""
+    from ..maintenance.watch_view import (
+        CONSUMER_HEALTH_LABELS, NEVER_RAN_SUBTEXT, infer_watch_source, reason_words, schedule_words,
+    )
+
+    width = max(cols - 4, 1)
+    job = _find_watch_job(snapshot.watches_view, watch_key)
+    if job is None:
+        return [truncate_line(line, cols) for line in _panel(
+            [width], [[(Span("Watch not found.", theme.warn),)]], theme.rule, charset,
+            top=((Span("Activity & proof", theme.heading),), ()),
+        )]
+
+    prof = str(job.get("profile") or watch_key[0] or DEFAULT_PROFILE)
+    job_id = str(job.get("id") or watch_key[1])
+    name = str(job.get("name") or job_id)
+    c_health = str(job.get("consumer_health") or "healthy_quiet")
+    health_label = CONSUMER_HEALTH_LABELS.get(c_health, c_health)
+    style = _watch_state_style(c_health, theme)
+    subtext = str(job.get("subtext") or NEVER_RAN_SUBTEXT)
+    sched_raw = str(job.get("schedule") or "").strip()
+    sched = schedule_words(sched_raw) if sched_raw else ""
+    exec_state = str(job.get("execution_state") or "no_recorded_execution")
+    deliv_state = str(job.get("delivery_state") or "none")
+
+    summary_rows: list[list[Line]] = [
+        [(Span("State: ", theme.label), Span(health_label, style), Span(f" · {subtext}", theme.muted))],
+        [(Span("Execution: ", theme.label), Span(exec_state, theme.text),
+          Span("  ·  Delivery: ", theme.label), Span(deliv_state, theme.text))],
+    ]
+    if sched:
+        sched_text = f"{sched} ({sched_raw})" if sched_raw and sched != sched_raw else sched
+        summary_rows.append([(Span("Schedule: ", theme.label), Span(sched_text, theme.text))])
+    if job.get("never_ran"):
+        summary_rows.append([(Span("Last run: ", theme.label), Span(NEVER_RAN_SUBTEXT, theme.muted))])
+    elif job.get("last_run_at"):
+        summary_rows.append([(Span("Last run: ", theme.label), Span(str(job["last_run_at"]), theme.text))])
+    if job.get("next_run_at"):
+        summary_rows.append([(Span("Next run: ", theme.label), Span(str(job["next_run_at"]), theme.text))])
+    if job.get("monitor_script"):
+        summary_rows.append([(Span("Monitor: ", theme.label), Span(str(job["monitor_script"]), theme.muted))])
+    if job.get("deliver"):
+        summary_rows.append([(Span("Deliver: ", theme.label), Span(str(job["deliver"]), theme.muted))])
+
+    signal = job.get("monitor_signal")
+    if isinstance(signal, Mapping):
+        kind = str(signal.get("kind") or "").strip()
+        code = str(signal.get("reason") or "").strip()
+        source, family = infer_watch_source(job)
+        words = reason_words(code, platform=source, family=family)
+        tag = "silent-green" if signal.get("silent_green") else (kind or "signal")
+        code_part = f" ({kind}: {code})" if kind and code else (f" ({code or kind})" if (code or kind) else "")
+        summary_rows.append([(
+            Span("Monitor signal: ", theme.label),
+            Span(f"{tag}{code_part} — {words}", theme.warn if signal.get("silent_green") else theme.error),
+        )])
+
+    retry = job.get("retry_pending")
+    if isinstance(retry, Mapping) and (retry.get("at") or retry.get("cause")):
+        attempt = retry.get("attempt", 0)
+        at = str(retry.get("at") or "").strip() or "soon"
+        cause = str(retry.get("cause") or "").strip() or "transient"
+        summary_rows.append([(
+            Span("Retry: ", theme.label),
+            Span(f"attempt {attempt}, next {at} ({cause})", theme.warn),
+        )])
+
+    head = (Span(_text(prof), theme.muted), Span(" › ", theme.muted), Span(_text(name), theme.heading))
+    lines = _panel([width], summary_rows, theme.rule, charset, top=(head, (Span("Activity & proof", theme.muted),)))
+    lines.append(())
+
+    execs = [ex for ex in (job.get("executions") or ()) if isinstance(ex, Mapping)][:5]
+    if not execs:
+        run_rows: list[list[Line]] = [[(Span(NEVER_RAN_SUBTEXT, theme.muted),)]]
+    else:
+        run_rows = []
+        for ex in execs:
+            ex_id = str(ex.get("id") or "?")
+            ex_status = str(ex.get("status") or "unknown")
+            when = str(ex.get("finished_at") or ex.get("started_at") or ex.get("claimed_at") or "").strip()
+            err = " ".join(str(ex.get("error") or "").split())
+            row_spans: list[Span] = [
+                Span(f"{ex_id} ", theme.muted),
+                Span(ex_status, theme.running if ex_status in ("ok", "success", "done", "completed") else theme.warn),
+            ]
+            if when:
+                row_spans.append(Span(f" · {when}", theme.muted))
+            if err:
+                row_spans.append(Span(f" — {err}", theme.error))
+            run_rows.append([tuple(row_spans)])
+    lines += _panel([width], run_rows, theme.rule, charset, top=((Span("Recent runs (last 5 max)", theme.heading),), ()))
+    lines.append(())
+
+    incidents = [inc for inc in (job.get("incidents") or ()) if isinstance(inc, Mapping)][:5]
+    if not incidents:
+        inc_rows: list[list[Line]] = [[(Span("No incidents recorded.", theme.muted),)]]
+    else:
+        inc_rows = []
+        for inc in incidents:
+            inc_id = str(inc.get("id") or "?")
+            inc_state = str(inc.get("state") or "unknown")
+            ftype = str(inc.get("failure_type") or "unknown")
+            err = " ".join(str(inc.get("error") or "").split())
+            row_spans = [
+                Span(f"{inc_id} ", theme.muted),
+                Span(f"[{inc_state}/{ftype}]", theme.warn),
+            ]
+            if err:
+                row_spans.append(Span(f" {err}", theme.error))
+            inc_rows.append([tuple(row_spans)])
+    lines += _panel([width], inc_rows, theme.rule, charset, top=((Span("Incidents (last 5 max)", theme.heading),), ()))
+    return [truncate_line(line, cols) for line in lines]
+
+
+def _template_source_lines(selected_idx: int, cols: int, theme: Theme, charset: str = "unicode") -> list[Line]:
+    from ..maintenance.watch_view import WATCH_SOURCE_META, WATCH_SOURCES
+
+    width = max(cols - 4, 1)
+    rows: list[list[Line]] = []
+    for idx, src in enumerate(WATCH_SOURCES):
+        meta = WATCH_SOURCE_META[src]
+        num = "0" if idx == 9 else str(idx + 1)
+        highlighted = idx == selected_idx
+        rows.append([(
+            pointer(highlighted, theme),
+            Span(f"{num}. ", theme.muted),
+            Span(meta.label, theme.menu_current if highlighted else theme.text),
+            Span(f"  ({meta.target_placeholder})", theme.muted),
+        )])
+    lines = _panel(
+        [width], rows, theme.rule, charset,
+        top=((Span("New watch — pick a source", theme.heading),), (Span("10 sources", theme.muted),)),
+    )
+    return [truncate_line(line, cols) for line in lines]
+
+
+def _template_form_lines(
+    source_idx: int,
+    field_idx: int,
+    target: str,
+    what: str,
+    every_idx: int,
+    cols: int,
+    theme: Theme,
+    charset: str = "unicode",
+) -> list[Line]:
+    from ..maintenance.watch_view import (
+        WATCH_EVERY, WATCH_SOURCE_META, WATCH_SOURCES, build_watch_prompt, schedule_words,
+    )
+
+    src = WATCH_SOURCES[source_idx % len(WATCH_SOURCES)]
+    meta = WATCH_SOURCE_META[src]
+    minutes = WATCH_EVERY[every_idx % len(WATCH_EVERY)]
+    width = max(cols - 4, 1)
+    rows: list[list[Line]] = [
+        [(
+            pointer(field_idx == 0, theme),
+            Span(f"{meta.target_label}: ", theme.label),
+            Span(target if target else meta.target_placeholder, theme.text if target else theme.muted),
+            Span("_" if field_idx == 0 else "", theme.text),
+        )],
+        [(
+            pointer(field_idx == 1, theme),
+            Span("Watch for: ", theme.label),
+            Span(what if what else meta.what_placeholder, theme.text if what else theme.muted),
+            Span("_" if field_idx == 1 else "", theme.text),
+        )],
+        [(
+            pointer(field_idx == 2, theme),
+            Span("Interval: ", theme.label),
+            Span(f"< {schedule_words(f'every {minutes}m')} >", theme.menu_current if field_idx == 2 else theme.text),
+        )],
+    ]
+    lines = _panel(
+        [width], rows, theme.rule, charset,
+        top=((Span(f"New watch — {meta.label}", theme.heading),), (Span("local draft only", theme.muted),)),
+    )
+    lines.append(())
+    prompt = build_watch_prompt(
+        src,
+        target.strip() or meta.target_placeholder,
+        what.strip() or meta.what_placeholder,
+        minutes,
+    )
+    preview_rows = [[row] for row in wrap_line((Span(prompt, theme.text),), max(width - 2, 10))]
+    lines += _panel(
+        [width], preview_rows, theme.rule, charset,
+        top=((Span("Prompt preview (staged into composer)", theme.muted),), ()),
+    )
+    return [truncate_line(line, cols) for line in lines]
+
+
 def _show_nothing(view: BoardView) -> None:
     return None
 
@@ -1969,15 +2437,44 @@ class BotBoard(Pager):
     view: BoardView = field(default_factory=BoardView)
     profile_index: int = 0
     session_index: int = 0
+    watch_index: int = 0
     # What the highlight is on, by name and id: the lists re-sort by activity at every read, so an index alone
     # would slide to another row under the person's Enter.
     highlighted_profile: str = ""
     highlighted_session: str = ""
+    highlighted_watch: tuple[str, str] | None = None
     opened: SessionRow | None = None  # the level-2 row level 3 shows, for its header until its own row is read
+    pending_draft: str | None = None
     _span: tuple[int, int] = field(default=(0, 0), init=False, repr=False, compare=False)
     _head: int = field(default=2, init=False, repr=False, compare=False)  # the first item's row: the header is above
     _follow: bool = field(default=True, init=False, repr=False, compare=False)
     _to_bottom: bool = field(default=False, init=False, repr=False, compare=False)
+    _filter_active: bool = field(default=False, init=False, repr=False, compare=False)
+    _filters: dict[str, str] = field(default_factory=lambda: {"bots": "", "watches": ""}, init=False, repr=False, compare=False)
+    _watch_keys: list[tuple[str, str]] = field(default_factory=list, init=False, repr=False, compare=False)
+    _template_mode: Literal["", "source", "form"] = field(default="", init=False, repr=False, compare=False)
+    _template_source_idx: int = field(default=0, init=False, repr=False, compare=False)
+    _template_field_idx: int = field(default=0, init=False, repr=False, compare=False)
+    _template_target: str = field(default="", init=False, repr=False, compare=False)
+    _template_what: str = field(default="", init=False, repr=False, compare=False)
+    _template_every_idx: int = field(default=0, init=False, repr=False, compare=False)
+
+    def open_new_watch(self) -> None:
+        self._clear_search()
+        self._filter_active = False
+        self._template_mode = "source"
+        self._template_source_idx = 0
+        self._template_field_idx = 0
+        self._template_target = ""
+        self._template_what = ""
+        self._template_every_idx = 0
+        self.top = 0
+
+    def _active_filter(self) -> str:
+        return self._filters.get(self.view.tab, "")
+
+    def _set_active_filter(self, value: str) -> None:
+        self._filters[self.view.tab] = value
 
     def take(self, snapshot: BoardSnapshot) -> None:
         self.snapshot = snapshot
@@ -1987,35 +2484,195 @@ class BotBoard(Pager):
         snapshot = self.snapshot
         return snapshot if snapshot is not None and snapshot.view == self.view else None
 
+    def _visible_profiles(self) -> list[Profile]:
+        if self.snapshot is None:
+            return []
+        return _filtered_profiles(self.snapshot.profiles, self._filters.get("bots", ""))
+
+    def _visible_watch_keys(self) -> list[tuple[str, str]]:
+        if self.snapshot is None:
+            return []
+        items = _ordered_watches(self.snapshot.watches_view, self._filters.get("watches", ""))
+        return [(str(j.get("profile") or DEFAULT_PROFILE), str(j.get("id") or "")) for j in items]
+
     def _count(self) -> int:
         snapshot = self.snapshot
         if snapshot is None:
             return 0
+        if self.view.tab == "watches":
+            if self.view.watch_key is not None:
+                return 0
+            return len(self._visible_watch_keys())
         if self.view.profile:
             current = self._current()
             return len(current.sessions) if current is not None else 0
-        return len(snapshot.profiles)
+        return len(self._visible_profiles())
+
+    def _handle_template_key(self, event: Key) -> bool:
+        from ..maintenance.watch_view import (
+            WATCH_EVERY, WATCH_SOURCE_META, WATCH_SOURCES, build_watch_prompt,
+        )
+
+        char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        if self._template_mode == "source":
+            if event.name in (ESCAPE, LEFT) or char in ("q", "h"):
+                self._template_mode = ""
+                self.top = 0
+                return True
+            if list_nav_step(event) == 1 or char == "j":
+                self._template_source_idx = (self._template_source_idx + 1) % len(WATCH_SOURCES)
+                return True
+            if list_nav_step(event) == -1 or char == "k":
+                self._template_source_idx = (self._template_source_idx - 1) % len(WATCH_SOURCES)
+                return True
+            if char and char in "1234567890":
+                idx = 9 if char == "0" else int(char) - 1
+                if 0 <= idx < len(WATCH_SOURCES):
+                    self._template_source_idx = idx
+                    self._template_mode = "form"
+                    self._template_field_idx = 0
+                    self.top = 0
+                return True
+            if event.name in (ENTER, RIGHT) or char == "l":
+                self._template_mode = "form"
+                self._template_field_idx = 0
+                self.top = 0
+                return True
+            return True
+
+        # _template_mode == "form"
+        if event.name == ESCAPE:
+            self._template_mode = "source"
+            self.top = 0
+            return True
+        if event.name == TAB or list_nav_step(event) == 1:
+            self._template_field_idx = (self._template_field_idx + 1) % 3
+            return True
+        if list_nav_step(event) == -1:
+            self._template_field_idx = (self._template_field_idx - 1) % 3
+            return True
+        if event.name in (LEFT, RIGHT) and self._template_field_idx == 2:
+            delta = 1 if event.name == RIGHT else -1
+            self._template_every_idx = (self._template_every_idx + delta) % len(WATCH_EVERY)
+            return True
+        if event.name == BACKSPACE:
+            if self._template_field_idx == 0:
+                self._template_target = self._template_target[:-1]
+            elif self._template_field_idx == 1:
+                self._template_what = self._template_what[:-1]
+            return True
+        if event.name == ENTER:
+            src = WATCH_SOURCES[self._template_source_idx % len(WATCH_SOURCES)]
+            meta = WATCH_SOURCE_META[src]
+            minutes = WATCH_EVERY[self._template_every_idx % len(WATCH_EVERY)]
+            target = self._template_target.strip() or meta.target_placeholder
+            what = self._template_what.strip() or meta.what_placeholder
+            self.pending_draft = build_watch_prompt(src, target, what, minutes)
+            return False
+        if char and char.isprintable():
+            if self._template_field_idx == 0:
+                self._template_target += char
+            elif self._template_field_idx == 1:
+                self._template_what += char
+        return True
+
+    def _handle_filter_key(self, event: Key) -> bool:
+        char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        if event.name == ESCAPE:
+            self._set_active_filter("")
+            self._filter_active = False
+            self.top = 0
+            self._follow = True
+            return True
+        if event.name == ENTER:
+            self._filter_active = False
+            return True
+        if event.name == BACKSPACE:
+            self._set_active_filter(self._active_filter()[:-1])
+            self.top = 0
+            self._follow = True
+            return True
+        if char and char.isprintable():
+            self._set_active_filter(self._active_filter() + char)
+            self.top = 0
+            self._follow = True
+        return True
+
+    def _paste(self, text: str) -> None:
+        """A bracketed paste types into the template field or the list filter that owns the keys, as one line."""
+        line = "".join(char for char in " ".join(text.splitlines()) if char.isprintable())
+        if not line:
+            return
+        if self._template_mode == "form":
+            if self._template_field_idx == 0:
+                self._template_target += line
+            elif self._template_field_idx == 1:
+                self._template_what += line
+        elif self._filter_active and not self._template_mode:
+            self._set_active_filter(self._active_filter() + line)
+            self.top = 0
+            self._follow = True
+
+    def _switch_tab(self, tab: Literal["bots", "watches"]) -> None:
+        if self.view.tab == tab and not self.view.profile and not self.view.session and self.view.watch_key is None:
+            return
+        self._filter_active = False
+        self._go(BoardView(tab=tab))
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         """One key; False when the person closed the board."""
+        if self.search_active:
+            return super().handle_key(event, rows)
+        if isinstance(event, Paste):
+            self._paste(event.text)
+            return True
         if not isinstance(event, Key):
             return True
+        if self._template_mode:
+            return self._handle_template_key(event)
+        if self._filter_active:
+            return self._handle_filter_key(event)
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
-        if event.name in (ESCAPE, LEFT) or char == "q":
+        ctrl_char = event.char if event.name == CHAR and event.ctrl and not event.alt else ""
+
+        # Esc clears an active detail search or list filter before _back().
+        if event.name == ESCAPE and (self.view.session or self.view.watch_key is not None) and self._search_query:
+            return super().handle_key(event, rows)
+        if event.name == ESCAPE and self._at_list_level() and self._active_filter():
+            self._set_active_filter("")
+            self.top = 0
+            self._follow = True
+            return True
+
+        if event.name in (ESCAPE, LEFT) or char in ("q", "h"):
             return self._back()
         if char == "r":
             self.refresh()
-        elif event.name in (ENTER, RIGHT):
+        elif event.name == TAB and self._at_list_level():
+            self._switch_tab("watches" if self.view.tab == "bots" else "bots")
+        elif char == "1" and self._at_list_level():
+            self._switch_tab("bots")
+        elif char == "2" and self._at_list_level():
+            self._switch_tab("watches")
+        elif char == "/" and self._at_list_level():
+            self._filter_active = True
+        elif char == "n" and self.view.tab == "watches" and self.view.watch_key is None:
+            self.open_new_watch()
+        elif event.name in (ENTER, RIGHT) or char == "l":
             self._open()
-        elif self.view.session:
+        elif self.view.session or self.view.watch_key is not None:
             return super().handle_key(event, rows)
         elif list_nav_step(event) == 1 or char == "j":
             self._move(1)
         elif list_nav_step(event) == -1 or char == "k":
             self._move(-1)
-        elif event.name == PAGE_DOWN:
+        elif ctrl_char == "d":
+            self._move(max(self.body_rows(rows) // 2, 1))
+        elif ctrl_char == "u":
+            self._move(-max(self.body_rows(rows) // 2, 1))
+        elif event.name == PAGE_DOWN or ctrl_char == "f":
             self._move(self.body_rows(rows))
-        elif event.name == PAGE_UP:
+        elif event.name == PAGE_UP or ctrl_char == "b":
             self._move(-self.body_rows(rows))
         elif event.name == HOME or char == "g":
             self._move(-self._count())
@@ -2023,15 +2680,25 @@ class BotBoard(Pager):
             self._move(self._count())
         return True
 
+    def _at_list_level(self) -> bool:
+        if self.view.tab == "watches":
+            return self.view.watch_key is None
+        return not self.view.profile and not self.view.session
+
     def _move(self, step: int) -> None:
         last = max(self._count() - 1, 0)
-        if self.view.profile:
+        if self.view.tab == "watches":
+            keys = self._visible_watch_keys()
+            self.watch_index = min(max(self.watch_index + step, 0), last)
+            if keys:
+                self.highlighted_watch = keys[self.watch_index]
+        elif self.view.profile:
             current = self._current()
             self.session_index = min(max(self.session_index + step, 0), last)
             if current is not None and current.sessions:
                 self.highlighted_session = current.sessions[self.session_index].id
         else:
-            profiles = self.snapshot.profiles if self.snapshot is not None else ()
+            profiles = self._visible_profiles()
             self.profile_index = min(max(self.profile_index + step, 0), last)
             if profiles:
                 self.highlighted_profile = profiles[self.profile_index].name
@@ -2039,11 +2706,22 @@ class BotBoard(Pager):
 
     def _open(self) -> None:
         snapshot = self.snapshot
-        if snapshot is None or self.view.session:
+        if snapshot is None:
+            return
+        if self.view.tab == "watches":
+            if self.view.watch_key is not None:
+                return
+            keys = self._visible_watch_keys()
+            if keys and self.watch_index < len(keys):
+                self.highlighted_watch = keys[self.watch_index]
+                self._go(BoardView(tab="watches", watch_key=self.highlighted_watch))
+            return
+        if self.view.session:
             return
         if not self.view.profile:
-            if self.profile_index < len(snapshot.profiles):
-                self.highlighted_profile = snapshot.profiles[self.profile_index].name
+            profiles = self._visible_profiles()
+            if self.profile_index < len(profiles):
+                self.highlighted_profile = profiles[self.profile_index].name
                 self._go(BoardView(self.highlighted_profile))
                 self.session_index, self.highlighted_session = 0, ""
             return
@@ -2055,6 +2733,11 @@ class BotBoard(Pager):
             self._to_bottom = True
 
     def _back(self) -> bool:
+        if self.view.tab == "watches":
+            if self.view.watch_key is not None:
+                self._go(BoardView(tab="watches"))
+                return True
+            return False
         if self.view.session:
             self._go(BoardView(self.view.profile))
         elif self.view.profile:
@@ -2064,6 +2747,7 @@ class BotBoard(Pager):
         return True
 
     def _go(self, view: BoardView) -> None:
+        self._clear_search()
         self.view = view
         self.top = 0
         self._follow = True
@@ -2072,6 +2756,17 @@ class BotBoard(Pager):
     def _page(self, cols: int, rows: int, theme: Theme) -> tuple[list[Line], str]:
         self._draw(cols, theme)
         body = self.body_rows(rows)
+        if self._template_mode:
+            return super()._page(cols, rows, theme)
+        if self.view.tab == "watches":
+            if self._follow and self.view.watch_key is None and self.snapshot is not None:
+                self._follow = False
+                first, last = self._span
+                if first < self.top:
+                    self.top = 0 if first <= self._head else first
+                elif last >= self.top + body:
+                    self.top = min(first, last - body + 1)
+            return super()._page(cols, rows, theme)
         # Level 1 draws from any snapshot (every one carries the profiles); level 2 waits for its own read.
         drawn = self.snapshot is not None if not self.view.profile else self._current() is not None
         if self._to_bottom and self._current() is not None:
@@ -2087,20 +2782,67 @@ class BotBoard(Pager):
         return super()._page(cols, rows, theme)
 
     def _draw(self, cols: int, theme: Theme) -> None:
+        if self._template_mode == "source":
+            self.lines = _template_source_lines(self._template_source_idx, cols, theme)
+            self._span = (0, 0)
+            return
+        if self._template_mode == "form":
+            self.lines = _template_form_lines(
+                self._template_source_idx,
+                self._template_field_idx,
+                self._template_target,
+                self._template_what,
+                self._template_every_idx,
+                cols,
+                theme,
+            )
+            self._span = (0, 0)
+            return
+
         snapshot = self.snapshot
         now = self.clock()
         if snapshot is None:
             self.lines, self._span = [(Span("Reading…", theme.muted),)], (0, 0)
             return
+
+        if self.view.tab == "watches":
+            if self.view.watch_key is not None:
+                self.lines = watch_detail_lines(snapshot, self.view.watch_key, now, cols, theme)
+                self._span = (0, 0)
+                return
+            keys = self._visible_watch_keys()
+            self.watch_index = _find_watch(keys, self.highlighted_watch, self.watch_index)
+            selected_key = keys[self.watch_index] if keys else None
+            if selected_key is not None:
+                self.highlighted_watch = selected_key
+            self.lines, self._span, self._watch_keys = watches_lines(
+                snapshot,
+                selected_key,
+                now,
+                cols,
+                theme,
+                filter_query=self._filters.get("watches", ""),
+                filter_active=self._filter_active,
+            )
+            self._head = 4
+            return
+
+        visible_profiles = self._visible_profiles()
         self.profile_index = _find(
-            [profile.name for profile in snapshot.profiles], self.highlighted_profile, self.profile_index,
+            [profile.name for profile in visible_profiles], self.highlighted_profile, self.profile_index,
         )
         if not snapshot.profiles and snapshot.problem:
             self.lines, self._span = [(Span(snapshot.problem, theme.warn),)], (0, 0)
             return
         if not self.view.profile:
-            self.lines, self._span = profile_lines(snapshot.profiles, self.profile_index, now, cols, theme)
-            self._head = BOARD_HEAD_ROWS
+            self.lines, self._span = profile_lines(visible_profiles, self.profile_index, now, cols, theme)
+            fbar = _filter_bar(self._filters.get("bots", ""), self._filter_active, theme)
+            if fbar:
+                self.lines = [*self.lines[:BOARD_HEAD_ROWS], fbar, *self.lines[BOARD_HEAD_ROWS:]]
+                self._span = (self._span[0] + 1, self._span[1] + 1)
+                self._head = BOARD_HEAD_ROWS + 1
+            else:
+                self._head = BOARD_HEAD_ROWS
             return
         current = self._current()
         if current is None:
@@ -2114,9 +2856,26 @@ class BotBoard(Pager):
         session = current.sessions[0] if current.sessions else self.opened  # the row as read now, else as opened
         self.lines, self._span = message_lines(current, session, now, cols, theme), (0, 0)
 
+    def _apply_search_footer(self, footer: list[Line], theme: Theme) -> list[Line]:
+        """Keep the bottom read-only status row intact while showing detail search on the keys row."""
+        if len(footer) > 1:
+            return [self._search_footer(theme), *footer[1:]]
+        return super()._apply_search_footer(footer, theme)
+
     def footer(self, position: str, theme: Theme) -> list[Line]:
         """The keys, then the title, where the page is, and how old the reading is."""
-        keys = MESSAGE_KEYS if self.view.session else BOARD_KEYS
+        if self._template_mode == "source":
+            keys = TEMPLATE_SOURCE_KEYS
+        elif self._template_mode == "form":
+            keys = TEMPLATE_FORM_KEYS
+        elif self._filter_active:
+            keys = f"Filter: {self._active_filter()}_  (Enter keep · Esc clear)"
+        elif self.view.tab == "watches":
+            keys = MESSAGE_KEYS if self.view.watch_key is not None else WATCHES_KEYS
+        elif self.view.session:
+            keys = MESSAGE_KEYS
+        else:
+            keys = BOARD_KEYS
         snapshot = self.snapshot
         age = f"read {age_text(snapshot.read_at, self.clock())}" if snapshot is not None else "reading…"
         refresh = f"every {BOARD_REFRESH_SECONDS:g} s"

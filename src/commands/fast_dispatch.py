@@ -83,6 +83,7 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "update": ("setup", "_add_top_level_commands"),
     "update-check": ("update_check", "_add_update_check_commands"),
     "visual": ("visual", "_add_visual_commands"),
+    "watches": ("watches", "_add_watches_commands"),
     "web-qa": ("web_qa", "_add_web_qa_commands"),
     "worktree": ("worktree", "_add_worktree_commands"),
 }
@@ -233,6 +234,9 @@ def _command_module(module: str):
         return loaded
     if module == "visual":
         from . import visual as loaded
+        return loaded
+    if module == "watches":
+        from . import watches as loaded
         return loaded
     if module == "web_qa":
         from . import web_qa as loaded

@@ -17,7 +17,8 @@ from ..plugin_bundle.omh import dag_run
 from ..plugin_bundle.omh.capability_off import disabled_skill_families
 from ..plugin_bundle.omh.delegation_graph import DAG_ACTIVE_STATES, dag_graph_name
 from ..plugin_bundle.omh.delegation_ledger import read_ledger
-from ..plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from ..plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, load_mixture_chain_overrides
+from ..plugin_bundle.omh.local_runtime import is_local_model_id
 from ..plugin_bundle.omh.memory_admission import (
     ALLOWED_SCOPE_KINDS,
     MODEL_CAPTURE_SOURCE,
@@ -964,12 +965,21 @@ _STAGE_LANE_TEMPLATES: dict[str, dict[str, str]] = {
         "write_scope_hint": "isolated worktree (target implementation paths owned by this lane)",
         "verification_gate": "Run targeted tests covering modified paths and record observed exit status.",
     },
+    # The two review lanes (`review` split on 2026-12-10) run side by side on the same implementation lanes, and
+    # verify waits on both: review-deep tries to break the diff, review-wide reads the code around it.
     "review": {
-        "id": "review",
-        "title": "Review diff, contracts, and edge cases",
-        "category": "review",
-        "write_scope_hint": "read-only (diff, contract, and failure-mode review)",
-        "verification_gate": "Confirm changes match scope with no regressions, swallowed errors, or boundary drift.",
+        "id": "review-deep",
+        "title": "Review the diff: bugs and edge cases",
+        "category": "review-deep",
+        "write_scope_hint": "read-only (diff and failure-mode review)",
+        "verification_gate": "Confirm changes match scope with no regressions, swallowed errors, or missed edge cases.",
+    },
+    "review-wide": {
+        "id": "review-wide",
+        "title": "Review the code around the diff: contracts and call sites",
+        "category": "review-wide",
+        "write_scope_hint": "read-only (callers, cross-file contracts, docs, and tests around the diff)",
+        "verification_gate": "Confirm call sites, cross-file contracts, docs, and tests still agree with the change.",
     },
     "verify": {
         "id": "verify",
@@ -1024,7 +1034,7 @@ def _infer_category_for_skills(skills: list[str], *, default: str = "deep") -> s
     if any(token in joined for token in ("threat", "security", "adversarial", "refactor-plan", "architecture")):
         return _canonical_dag_category("ultrabrain")
     if any(token in joined for token in ("review", "audit")):
-        return _canonical_dag_category("review")
+        return _canonical_dag_category("review-deep")
     if any(token in joined for token in ("docs", "content", "writing", "report", "commit-pr", "wiki", "materials")):
         return _canonical_dag_category("writing")
     return _canonical_dag_category(default)
@@ -1060,6 +1070,18 @@ def _dedupe_skills(skills: list[str], *, disabled: frozenset[str] = frozenset())
         seen.add(cleaned)
         ordered.append(cleaned)
     return ordered
+
+
+def _wide_review_lane_allowed(omh_home: object) -> bool:
+    """False on a local-only machine (every override chain runs on a local model) whose review-wide is still shipped.
+
+    The shipped review-wide chain is cloud models, so planning that lane there would add a cloud lane the person's
+    local-only chains never asked for; a review-wide chain the person set (the migration copies review-deep's) runs.
+    """
+    overrides, _status = load_mixture_chain_overrides(omh_home)
+    if not overrides or "review-wide" in overrides:
+        return True
+    return not all(is_local_model_id(model) for chain in overrides.values() for model, _effort in chain)
 
 
 def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> dict[str, Any]:
@@ -1170,8 +1192,12 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                 pre_ids.append(plan_template["id"])
 
         # Reserve tail slots for review (when max_lanes >= 4 and space allows) and verify (always when max_lanes >= 2).
+        # Both review lanes run side by side (review-deep and review-wide) only when that still leaves at least two
+        # implementation slots, and never as a cloud lane on a machine whose every chain runs on a local model.
         include_review = max_lanes >= 4 and (len(lanes) + 3 <= max_lanes)
-        reserved_tail = 2 if include_review else 1
+        include_wide_review = (include_review and max_lanes - len(lanes) - 3 >= 2
+                               and _wide_review_lane_allowed(getattr(paths, "omh_home", None)))
+        reserved_tail = (3 if include_wide_review else 2) if include_review else 1
         available_impl_slots = max(1, max_lanes - len(lanes) - reserved_tail)
 
         impl_deps = list(pre_ids[-1:])
@@ -1216,8 +1242,13 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
             impl_ids.append(deliver_template["id"])
 
         verify_deps = list(impl_ids)
-        if include_review and len(lanes) + 2 <= max_lanes:
-            review_template = _STAGE_LANE_TEMPLATES["review"]
+        review_ids: list[str] = []
+        # review-wide reads across workstreams; with one implementation lane review-deep covers the diff alone.
+        review_lanes = ("review", "review-wide") if include_wide_review and len(impl_ids) >= 2 else ("review",)
+        for review_key in review_lanes if include_review else ():
+            if len(lanes) + 2 > max_lanes:
+                break
+            review_template = _STAGE_LANE_TEMPLATES[review_key]
             review_skills = _dedupe_skills(
                 stage_skills.get("review", []) + ["code-review"],
                 disabled=disabled_names,
@@ -1233,7 +1264,9 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                     "verification_gate": review_template["verification_gate"],
                 }
             )
-            verify_deps = [review_template["id"]]
+            review_ids.append(review_template["id"])
+        if review_ids:
+            verify_deps = review_ids
 
         verify_template = _STAGE_LANE_TEMPLATES["verify"]
         verify_skills = _dedupe_skills(

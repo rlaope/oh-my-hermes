@@ -44,6 +44,7 @@ from .bot_template_cues import (
     bot_template_korean_unanchored,
     bot_template_names_the_job,
 )
+from .heretic_cues import HERETIC_SHARED_PHRASES, heretic_korean_match, heretic_korean_unanchored
 from .skill_eval_cues import (
     SKILL_EVAL_JOB_PHRASES,
     SKILL_EVAL_SHARED_PHRASES,
@@ -478,6 +479,27 @@ _RELEASE_CUT_EXPLICIT_PHRASES = tuple(
 _SKILL_EVAL_EXPLICIT_PHRASES = tuple(
     normalized_phrase(phrase)
     for phrase in (*SKILL_EVAL_JOB_PHRASES, *SKILL_EVAL_SHARED_PHRASES)
+)
+
+# `heretic` names a training-free edit of a model's behavior. Every everyday
+# token its phrases are built from is held back, so only these complete phrases
+# score. The shared phrases ("uncensor", "reduce sycophancy", "heretic") are
+# also said of a page, an email or a person; the everyday-sense check withdraws
+# them before this runs unless they come alone or beside a word of model
+# weights. The Korean phrases pass `heretic_korean_match`.
+_HERETIC_EXPLICIT_PHRASES = tuple(
+    normalized_phrase(phrase)
+    for phrase in (
+        *HERETIC_SHARED_PHRASES,
+        "abliteration",
+        "abliterate",
+        "abliterating",
+        "directional ablation",
+        "refusal suppression",
+        "refusal direction",
+        "training-free steering",
+        "model steering",
+    )
 )
 
 _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = tuple(
@@ -1749,6 +1771,19 @@ _SKILL_POLICIES = {
         wrapper_guidance=(
             "Run `omh skill-eval <dir>` offline with the install root, quote each host row and the count line, list "
             "fixes at their source (not_loaded first), and offer the with/without reference only for a lift question."
+        ),
+    ),
+    "heretic": RecommendationPolicy(
+        next_action="prepare_steering_plan",
+        evidence_boundary=(
+            "A steering plan is not an edited model, a refusal or behavior rate, a KL value or a task score until "
+            "observed; OMH edits no weights and runs no model, and no edited model is kept without the unmodified "
+            "baseline scored on the same held-out prompts and task."
+        ),
+        wrapper_guidance=(
+            "Prepare steering_target/v1 with the lane (a style behavior or `refusal`), scorer and margin; "
+            "contrast_prompt_plan/v1 from the person's prompt sets with a held-out split; steering_damage_gate/v1 "
+            "with KL and the held-out task score for every lane; and steering_trial_pick/v1 from the toolkit scripts."
         ),
     ),
     "bot-template": RecommendationPolicy(
@@ -3482,6 +3517,39 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "will",
         }
     ),
+    # `heretic` is built from "model", "steering", "vector", "remove",
+    # "reduce", "fewer", "less", "refusals", "censorship", "direction" and
+    # "training" -- a steering wheel, an antenna's steering vector, fewer
+    # customer refusals and a less formal email all say them. Only its complete
+    # phrases score. "abliterated" names a model already edited, which is then
+    # quantized or served by its own owner, so it is not credited either.
+    "heretic": frozenset(
+        {
+            "abliterated",
+            "activation",
+            "ablation",
+            "censorship",
+            "direction",
+            "directional",
+            "fewer",
+            "free",
+            "less",
+            "model",
+            "reduce",
+            "refusal",
+            "refusals",
+            "remove",
+            "steering",
+            "suppression",
+            "sycophancy",
+            "sycophantic",
+            "the",
+            "training",
+            "training-free",
+            "vector",
+            "vectors",
+        }
+    ),
     # `internal-audit` is built from "internal", "control", "audit", "test",
     # "sampling", "evidence", "material", "weakness", "significant",
     # "deficiency", "segregation", "duties" and "sox" -- a codebase audit, a
@@ -4886,6 +4954,10 @@ def _score_definition(
         normalized_query
     ):
         return None
+    if explicit_skill != definition.name and definition.name == "heretic" and heretic_korean_unanchored(
+        normalized_query
+    ):
+        return None
 
     if definition.name == explicit_skill:
         score += 12
@@ -5086,6 +5158,9 @@ def _score_definition(
     if definition.name == "bot-template" and _bot_template_explicit_match(normalized_query):
         score += 30
         matched.add("direct:bot_template")
+    if definition.name == "heretic" and _heretic_explicit_match(normalized_query):
+        score += 30
+        matched.add("direct:heretic")
     if definition.name == "data-pipelines" and _data_pipelines_explicit_match(normalized_query):
         score += 30
         matched.add("direct:data_pipelines")
@@ -6011,6 +6086,13 @@ def _skill_eval_explicit_match(normalized_query: str) -> bool:
     if any(phrase_is_spoken(normalized_query, phrase) for phrase in _SKILL_EVAL_EXPLICIT_PHRASES):
         return True
     return skill_eval_korean_match(normalized_query)
+
+
+def _heretic_explicit_match(normalized_query: str) -> bool:
+    """A phrase that names a training-free behavior edit of a model, in English or anchored Korean."""
+    if any(phrase_is_spoken(normalized_query, phrase) for phrase in _HERETIC_EXPLICIT_PHRASES):
+        return True
+    return heretic_korean_match(normalized_query)
 
 
 def _bot_template_explicit_match(normalized_query: str) -> bool:

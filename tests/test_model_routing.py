@@ -954,10 +954,12 @@ class RouteVocabularyPolicyTests(unittest.TestCase):
             "visual-engineering": "high",
             "capable": "medium",
             "deep-work": "high",
-            # The frontier-shaped routing-recipe categories (2026-10-28).
-            "review": "xhigh",
+            # The frontier-shaped routing-recipe categories (2026-10-28), and
+            # review-wide (2026-12-10) one rung lower.
+            "review-deep": "xhigh",
             "forensics": "xhigh",
             "synthesize": "xhigh",
+            "review-wide": "high",
         }
         frontier = {
             category: chain
@@ -1507,7 +1509,8 @@ class IdentityRoutingTests(unittest.TestCase):
 
     def test_identity_and_category_collision(self) -> None:
         # An identity named `review` does not become the `review` category:
-        # the identity chain wins and the category is recorded metadata.
+        # the identity chain wins and the category is recorded metadata, as
+        # the review-deep lane `review` names since the 2026-12-10 split.
         route = resolve_model_route(
             "claude-code",
             requested_category="review",
@@ -1517,7 +1520,7 @@ class IdentityRoutingTests(unittest.TestCase):
         self.assertEqual(route["status"], "routed")
         self.assertEqual(route["provenance"], "identity_chain_head")
         self.assertEqual(route["selected_model"], "gpt-6-astra")
-        self.assertEqual(route["category"], "review")
+        self.assertEqual(route["category"], "review-deep")
         self.assertEqual(route["catalog_kind"], "user_identity_config")
 
     def test_unknown_identity_falls_through_to_existing_chain(self) -> None:

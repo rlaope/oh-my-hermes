@@ -281,7 +281,22 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
     included: the state is the answer."""
     from ..maintenance.kanban_board import kanban_board_payload
 
-    _print_json(kanban_board_payload(_paths(args).hermes_home, board=args.board or ""))
+    paths = _paths(args)
+    _print_json(kanban_board_payload(paths.hermes_home, board=args.board or "", omh_home=paths.omh_home))
+    return 0
+
+
+def cmd_hermes_cron_proof(args: argparse.Namespace) -> int:
+    """Multi-profile Hermes cron execution and delivery proof as JSON (read-only), or text with --text."""
+    from ..maintenance.cron_proof import cron_proof_payload
+
+    payload = cron_proof_payload(_paths(args).hermes_home)
+    if getattr(args, "text", False):
+        from ..maintenance.watch_view import format_watches_text
+
+        print(format_watches_text(payload))
+        return 0
+    _print_json(payload)
     return 0
 
 
@@ -363,6 +378,18 @@ def _add_hermes_commands(sub) -> None:
     )
     kanban.add_argument("--board", default="", help="Board slug; the current board when omitted.")
     kanban.set_defaults(func=cmd_hermes_kanban)
+
+    cron_proof = hermes_sub.add_parser(
+        "cron-proof",
+        help="Print multi-profile Hermes cron execution and delivery proof as JSON (read-only).",
+    )
+    cron_proof.add_argument(
+        "--text",
+        action="store_true",
+        default=False,
+        help="Print a human-readable 4-state summary instead of raw JSON.",
+    )
+    cron_proof.set_defaults(func=cmd_hermes_cron_proof)
 
     retained_context = hermes_sub.add_parser(
         "retained-context",

@@ -1,0 +1,414 @@
+"""Board-pinned operator actions; all local I/O runs off the UI thread."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+import json
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+
+from ..plugin_bundle.omh.kanban_board_reader import (
+    _evaluate_verification_event,
+    _run_head_sha,
+    _verification_expected_target,
+)
+from ..plugin_bundle.omh.kanban_receipt_store import (
+    load_lifecycle_receipt,
+    load_lifecycle_recorded_head_sha,
+)
+from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .bot_board import board_homes
+from .history import history_path
+
+SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+TASK_ID = re.compile(r"t_[0-9a-f]{8}\Z")
+HUMAN_BLOCKS = (None, "", "needs_input", "capability")
+BOARD_LIMIT = 500
+INPUT_LIMIT = 4000
+
+
+IO_ERRORS = (OSError, sqlite3.Error, subprocess.SubprocessError)
+
+
+class KanbanError(ValueError):
+    pass
+
+
+class RefreshRequired(KanbanError):
+    """The snapshot is stale or the outcome cannot safely be retried."""
+
+
+@dataclass(frozen=True)
+class TicketRef:
+    board: str
+    id: str
+
+    def __post_init__(self) -> None:
+        if not SLUG.fullmatch(self.board) or not TASK_ID.fullmatch(self.id):
+            raise KanbanError("Hermes did not supply a full board and ticket ID.")
+
+
+@dataclass(frozen=True)
+class Ticket:
+    ref: TicketRef
+    title: str
+    status: str
+    assignee: str = ""
+    block_kind: str | None = None
+    claimed: bool = False
+    checkpoint: tuple = ()
+    detail: str = ""
+    updates: tuple[str, ...] = ()
+    model: str = ""
+    provider: str = ""
+    profiles: tuple[str, ...] = ()
+    verification_status: str = ""
+    verified_commit_sha: str = ""
+
+    @property
+    def needs_you(self) -> bool:
+        return not self.claimed and self.status == "blocked" and self.block_kind in HUMAN_BLOCKS
+
+
+@dataclass(frozen=True)
+class Action:
+    key: str
+    label: str
+    hint: str
+    field: str
+
+
+COMMENT = Action("comment", "Add comment", "Leave a note without changing status.", "Comment")
+UNBLOCK = Action("unblock", "Reply & unblock", "Post your reply and return this ticket to Hermes' queue.", "Reply")
+SEND_BACK = Action("send_back", "Send back", "Return the ticket to its implementer for changes.", "What needs to change?")
+ASSIGN = Action("assign", "Assign bot", "Hermes may pick up a ready ticket once it has an owner.", "Local profile name")
+MODEL = Action("model", "Set next-run model", "Enter a model ID, provider::model, or none to reset.", "Model override")
+
+
+def actions(ticket: Ticket) -> tuple[Action, ...]:
+    if ticket.claimed or ticket.status in ("running", "archived"):
+        return ()
+    if ticket.status == "review":
+        return (SEND_BACK, COMMENT)
+    if ticket.needs_you:
+        return (UNBLOCK, COMMENT)
+    if ticket.status == "ready":
+        assign = replace(ASSIGN, label="Reassign bot") if ticket.assignee else ASSIGN
+        return (assign, MODEL, COMMENT)
+    return (COMMENT,)
+
+
+class KanbanClient:
+    def __init__(self, environ: Mapping[str, str]) -> None:
+        history = history_path(environ)
+        home = history.parent.expanduser() if history else Path.home() / ".hermes"
+        self.home = home.parent.parent if home.parent.name == "profiles" else home
+        self.root = Path(environ.get("HERMES_KANBAN_HOME", "").strip() or self.home).expanduser().absolute()
+        raw_omh_home = environ.get("OMH_HOME", "").strip()
+        self.omh_home = Path(raw_omh_home).expanduser().absolute() if raw_omh_home else (Path.home() / ".omh")
+        self.env = dict(environ)
+        self.path = environ.get("PATH")
+        # Do not turn a fenced worker environment into an operator environment.
+        self.fenced = any(environ.get(key) for key in (
+            "HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB",
+        ))
+
+    def board(self) -> str:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        current = self.root / "kanban" / "current"
+        saved = ""
+        if current.is_file() and not current.is_symlink():
+            try:
+                with current.open(encoding="utf-8") as stream:
+                    saved = stream.read(128)
+            except (OSError, UnicodeError):
+                pass
+        for candidate in (self.env.get("HERMES_KANBAN_BOARD", ""), saved):
+            slug = candidate.strip().lower()
+            if SLUG.fullmatch(slug):
+                path = self._path(slug)
+                markers = (path, path.with_name("board.json"))
+                if slug == "default" or (not path.parent.is_symlink() and any(
+                    p.is_file() and not p.is_symlink() for p in markers
+                )):
+                    return slug
+        return "default"
+
+    def _path(self, board: str) -> Path:
+        if not SLUG.fullmatch(board):
+            raise KanbanError("Invalid board name.")
+        directory = self.root if board == "default" else self.root / "kanban" / "boards" / board
+        return directory / "kanban.db"
+
+    def _read(self, board: str, ticket_id: str | None = None, *, details: bool = False) -> list[Ticket]:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        path = self._path(board)
+        if path.is_symlink() or path.parent.is_symlink():
+            raise KanbanError("This board's database is a symlink.")
+        if not path.is_file():
+            return []
+        db = connect_readonly(path, timeout=0.25)
+        try:
+            db.row_factory = sqlite3.Row
+            # A single read snapshot binds ticket state and displayed context
+            # to the checkpoint. This is not a lock held across an action.
+            db.execute("BEGIN")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+            required = {"block_kind", "claim_lock", "worker_pid", "current_run_id", "model_override", "provider_override"}
+            if not required <= columns:
+                raise KanbanError("This Hermes version does not expose the Kanban state needed here.")
+            if ticket_id is None:
+                rows = db.execute(
+                    "SELECT id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
+                    "model_override,provider_override "
+                    "FROM tasks WHERE status != 'archived' ORDER BY "
+                    "CASE WHEN status = 'blocked' AND COALESCE(block_kind,'') IN ('','needs_input','capability') "
+                    "THEN 0 WHEN status = 'review' THEN 1 ELSE 2 END, priority DESC, created_at DESC, id LIMIT ?",
+                    (BOARD_LIMIT + 1,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
+                    "model_override,provider_override FROM tasks WHERE id = ?", (ticket_id,),
+                ).fetchall()
+            tables = {
+                row[0]
+                for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            has_runs = "task_runs" in tables
+            has_events = "task_events" in tables
+            tickets = []
+            for row in rows:
+                if not TASK_ID.fullmatch(row["id"]):
+                    continue
+                # Event IDs also distinguish a task that left and re-entered a
+                # status before submit. They are not a compare-and-swap token.
+                event = db.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (row["id"],)).fetchone()[0] if (ticket_id and has_events) else None
+                verification_status, verified_commit_sha = self._verification(
+                    db,
+                    row["id"],
+                    has_runs=has_runs,
+                    has_events=has_events,
+                    board=board,
+                    omh_home=self.omh_home,
+                )
+                ticket = Ticket(
+                    TicketRef(board, row["id"]), row["title"], row["status"], row["assignee"] or "",
+                    row["block_kind"], bool(row["claim_lock"] or row["worker_pid"] or row["current_run_id"]),
+                    (*tuple(row)[1:], event), model=row["model_override"] or "", provider=row["provider_override"] or "",
+                    verification_status=verification_status, verified_commit_sha=verified_commit_sha,
+                )
+                tickets.append(self._details(db, ticket) if details else ticket)
+            return tickets
+        finally:
+            db.close()
+
+    @staticmethod
+    def _verification(
+        db: sqlite3.Connection,
+        task_id: str,
+        *,
+        has_runs: bool,
+        has_events: bool,
+        board: str = "default",
+        omh_home: Path | None = None,
+    ) -> tuple[str, str]:
+        ledger_receipt = load_lifecycle_receipt(omh_home, board=board, task_id=task_id) if omh_home else None
+        payload: object = ledger_receipt
+        if payload is None:
+            if not has_events:
+                return ("none", "")
+            ev_row = db.execute(
+                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'verification_receipt' ORDER BY id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if not ev_row or not ev_row[0]:
+                return ("none", "")
+            try:
+                payload = json.loads(ev_row[0]) if isinstance(ev_row[0], str) else ev_row[0]
+            except ValueError:
+                payload = {"raw": ev_row[0]}
+        expected_run_id: int | None = None
+        expected_head_sha = ""
+        if has_runs:
+            run_row = db.execute(
+                "SELECT id, metadata FROM task_runs WHERE task_id = ? ORDER BY COALESCE(started_at, 0) DESC, id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if run_row:
+                raw_run_id = run_row[0]
+                run_metadata = run_row[1]
+                review_req_run_id: int | None = None
+                review_req_head_sha = ""
+                claimed_source_status: dict[int, str] = {}
+                if has_events:
+                    event_cols = {
+                        str(col[1]) for col in db.execute("PRAGMA table_info(task_events)").fetchall()
+                    }
+                    if "run_id" in event_cols:
+                        req_row = db.execute(
+                            "SELECT run_id FROM task_events WHERE task_id = ? AND kind = 'review_requested' "
+                            "AND run_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+                            (task_id,),
+                        ).fetchone()
+                        if req_row and isinstance(req_row[0], int) and not isinstance(req_row[0], bool):
+                            review_req_run_id = req_row[0]
+                            req_run_row = db.execute(
+                                "SELECT metadata FROM task_runs WHERE id = ?",
+                                (review_req_run_id,),
+                            ).fetchone()
+                            if req_run_row:
+                                review_req_head_sha = _run_head_sha(req_run_row[0])
+                        if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool):
+                            claim_row = db.execute(
+                                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'claimed' "
+                                "AND run_id = ? ORDER BY id DESC LIMIT 1",
+                                (task_id, raw_run_id),
+                            ).fetchone()
+                            if claim_row and isinstance(claim_row[0], str) and claim_row[0].strip():
+                                try:
+                                    claim_payload = json.loads(claim_row[0])
+                                except ValueError:
+                                    claim_payload = None
+                                if isinstance(claim_payload, dict) and claim_payload.get("source_status") == "review":
+                                    claimed_source_status[raw_run_id] = "review"
+                expected_run_id, expected_head_sha = _verification_expected_target(
+                    {
+                        "run_id": raw_run_id,
+                        "run_metadata": run_metadata,
+                        "review_requested_run_id": review_req_run_id,
+                        "review_requested_head_sha": review_req_head_sha,
+                        "claimed_source_status": claimed_source_status,
+                    }
+                )
+        if not expected_head_sha and omh_home:
+            expected_head_sha = load_lifecycle_recorded_head_sha(
+                omh_home, board=board, task_id=task_id, run_id=expected_run_id
+            )
+        return _evaluate_verification_event(
+            payload,
+            expected_run_id=expected_run_id,
+            expected_task_id=task_id,
+            expected_head_sha=expected_head_sha,
+        )
+
+    @staticmethod
+    def _details(db: sqlite3.Connection, ticket: Ticket) -> Ticket:
+        args = (ticket.ref.id,)
+        body, result, failure = db.execute(
+            "SELECT substr(body,1,6000), substr(result,1,6000), substr(last_failure_error,1,6000) "
+            "FROM tasks WHERE id = ?", args,
+        ).fetchone()
+        latest = db.execute(
+            "SELECT substr(summary,1,6000) FROM task_runs WHERE task_id = ? AND COALESCE(summary,'') != '' "
+            "ORDER BY COALESCE(ended_at,started_at) DESC, id DESC LIMIT 1", args,
+        ).fetchone()
+        reason = None
+        if ticket.status == "blocked":
+            block = db.execute(
+                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'blocked' ORDER BY id DESC LIMIT 1",
+                args,
+            ).fetchone()
+            if block and block[0]:
+                try:
+                    payload = json.loads(block[0])
+                except json.JSONDecodeError:
+                    payload = None
+                if isinstance(payload, dict) and isinstance(payload.get("reason"), str):
+                    reason = payload["reason"][:6000]
+        comments = db.execute(
+            "SELECT substr(author,1,80), substr(body,1,600) FROM task_comments WHERE task_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 3", args,
+        ).fetchall()
+        updates = tuple(f"{author}: {text}" for author, text in reversed(comments))
+        text = reason or (latest[0] if latest else None) or result or failure or body or ""
+        return replace(ticket, detail=text, updates=updates)
+
+    def list(self, board: str) -> list[Ticket]:
+        return self._read(board)
+
+    def state(self, ref: TicketRef) -> Ticket:
+        rows = self._read(ref.board, ref.id)
+        if not rows:
+            raise KanbanError("This ticket is no longer on the selected board.")
+        return rows[0]
+
+    def _run(self, ref: TicketRef, *args: str) -> str:
+        binary = shutil.which("hermes", path=self.path)
+        if not binary:
+            raise KanbanError("Hermes was not found on PATH.")
+        result = subprocess.run(
+            [binary, "kanban", "--board", ref.board, *args],
+            # Pin the very same root as the read; the CLI may otherwise resolve
+            # an implicit root differently after loading a profile.
+            env={**self.env, "HERMES_KANBAN_HOME": str(self.root)},
+            stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=30, check=False,
+        )
+        if result.returncode:
+            error = result.stderr.strip().splitlines()
+            raise KanbanError(error[-1][:250] if error else "Hermes refused the request.")
+        return result.stdout
+
+    def profiles(self) -> tuple[str, ...]:
+        _, homes = board_homes({**self.env, "HERMES_HOME": str(self.home)})
+        return tuple(name for name, _ in homes if name != "none" and SLUG.fullmatch(name))
+
+    def show(self, ref: TicketRef) -> Ticket:
+        rows = self._read(ref.board, ref.id, details=True)
+        if not rows:
+            raise KanbanError("This ticket is no longer on the selected board.")
+        ticket = rows[0]
+        return replace(ticket, profiles=self.profiles()) if ticket.status == "ready" and not ticket.claimed else ticket
+
+    def apply(self, shown: Ticket, action: Action, text: str) -> Ticket:
+        ref = shown.ref
+        try:
+            current = self.state(ref)
+        except (OSError, sqlite3.Error, KanbanError) as error:
+            raise RefreshRequired(f"Nothing was submitted. Could not verify the ticket: {error}") from None
+        if current.checkpoint != shown.checkpoint or action not in actions(current):
+            raise RefreshRequired("Ticket changed. Nothing was submitted. Reopen actions to see its new state.")
+        value = text.strip()
+        if not value or len(value) > INPUT_LIMIT or "\x00" in value:
+            raise KanbanError(f"Enter {action.field.lower()} (1–{INPUT_LIMIT} characters).")
+        if action == COMMENT:
+            argv = ("comment", ref.id, "--author", "operator", "--", value)
+        elif action == UNBLOCK:
+            argv = ("unblock", "--reason=" + value, ref.id)
+        elif action == SEND_BACK:
+            argv = ("reopen-review", "--reason=" + value, ref.id)
+        elif action.key == ASSIGN.key:
+            if value == current.assignee:
+                raise KanbanError(f"This ticket is already assigned to {value}.")
+            if value not in self.profiles():
+                raise KanbanError("Enter the name of an installed local Hermes profile.")
+            argv = ("assign", ref.id, value)
+        elif action == MODEL:
+            # Colons occur in ordinary model IDs (for example, vendor/model:free).
+            provider, delim, model = value.partition("::")
+            if not delim:
+                model, provider = provider, ""
+            if (not model or len(value) > 200 or model.startswith("-") or any(ch.isspace() for ch in value)
+                    or (delim and (not SLUG.fullmatch(provider) or model.lower() in {"none", "null"}))):
+                raise KanbanError("Enter a model ID, provider::model, or 'none'.")
+            argv = ("set-model", ref.id, *(("--provider=" + provider,) if provider else ()), model)
+        else:
+            raise KanbanError("This action is not supported by Hermes here.")
+        try:
+            self._run(ref, *argv)
+        except subprocess.TimeoutExpired:
+            raise RefreshRequired("Hermes timed out. Refresh before retrying; the write may have landed.") from None
+        except KanbanError as error:
+            if action in (UNBLOCK, SEND_BACK):
+                raise RefreshRequired(f"{error} Refresh to check status and comments before retrying.") from None
+            raise
+        try:
+            return self.state(ref)
+        except (OSError, sqlite3.Error, KanbanError):
+            raise RefreshRequired("Hermes accepted the action, but the new state could not be read. Refresh before retrying.") from None

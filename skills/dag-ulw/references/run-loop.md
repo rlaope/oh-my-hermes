@@ -25,8 +25,8 @@
    Lint is advice: a partial prompt-marker set, no verification node, a producer the verification node does
    not depend on, a node with no role whose label reads like another (`role_guess:<id>=verify`: give it
    the role; until then it runs as a native build node), a build node whose `write_scope` holds anything
-   but docs with no `review` node in the run (`no_review_node`: add a `role=review` node when the change
-   warrants a separate review, otherwise go on), every node `deep`, more than one
+   but docs with no `review` node in the run (`no_review_node`: add the `review-deep` and `review-wide`
+   review nodes when the change warrants a separate review, otherwise go on), every node `deep`, more than one
    `ultrabrain`, a graph defined with 4+ nodes and no `ultrabrain`, `architect` or `forensics` node
    (`no_judgement_node`: when one node's judgement decides the run, give it `ultrabrain`; otherwise go
    on), and a graph of 5+ nodes where at least 80% of its two or more build nodes sit on one chain

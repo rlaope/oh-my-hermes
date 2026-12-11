@@ -21,6 +21,8 @@ import { busyFor, shortTime } from "../app/time";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import { AgentMark } from "./AgentMark";
+import { RegistryStep } from "./RegistryBrowser";
+import { handRegistry } from "./acpRegistry";
 import { agentDef, agentLabel, draftFolder, folderChoices, folderName, hermesOnly, installLine, isNews, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termDisplayTitle, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { useServerMode } from "../app/remote";
 import { TermRowMark } from "./TermRowMark";
@@ -251,6 +253,8 @@ function NewSessionMenu({
   const [remoteProbe, setRemoteProbe] = useState<RemoteProbe | null>(null);
   const [probing, setProbing] = useState(false);
   const [filter, setFilter] = useState("");
+  // the official ACP registry as a step of this menu (rule 94): the search above filters it
+  const [regStep, setRegStep] = useState(false);
 
   // non-blocking probe whenever a remote computer is picked: populates installed harnesses & tmux badge without blocking clicks
   useEffect(() => {
@@ -541,6 +545,11 @@ function NewSessionMenu({
               setFilter("");
               return;
             }
+            if (regStep) {
+              setRegStep(false);
+              filterRef.current?.focus({ preventScroll: true });
+              return;
+            }
             close("escape");
             return;
           }
@@ -763,7 +772,20 @@ function NewSessionMenu({
         {!isRemoteMode && !currentCloud && agents === null && <div className="ss-empty">{t("ss.lookingAgents")}</div>}
 
         <div ref={list} role="menu" aria-label={t("term.new")} className={`ss-scroll ss-launch-list${more ? " more" : ""}`} data-testid="session-menu-list">
-          {currentCloud ? (
+          {regStep && !isRemoteMode && !currentCloud ? (
+            <RegistryStep
+              query={filter}
+              onBack={() => {
+                setRegStep(false);
+                filterRef.current?.focus({ preventScroll: true });
+              }}
+              onPick={(r) => {
+                close("pick");
+                handRegistry({ query: r.agent.name });
+                getStore().actions.openSettings("agents");
+              }}
+            />
+          ) : currentCloud ? (
             <div className="ss-cloud-card" data-testid={`session-cloud-panel-${currentCloud.machine.id}`}>
               <div className="ss-cloud-head">
                 <span className="ss-cloud-title">
@@ -953,6 +975,24 @@ function NewSessionMenu({
           </button>
         )}
         {!remote && hermesOnly(ss.agents) && <AddOmhLine onPick={() => close("pick")} />}
+        {!remote && !isRemoteMode && !currentCloud && !regStep && (
+          <div className="ss-add-omh" data-testid="session-registry-wrap">
+            <button
+              type="button"
+              className="ss-item ss-add-omh-b"
+              onClick={() => {
+                setRegStep(true);
+                filterRef.current?.focus({ preventScroll: true });
+              }}
+              data-testid="session-registry"
+            >
+              <span className="ss-ic">
+                <SearchIcon />
+              </span>
+              <span className="ss-n">{t("ss.regBrowse")}</span>
+            </button>
+          </div>
+        )}
         <div className="ss-launch-foot">
           <span className="ss-launch-hints">
             {remoteTermsOn && (
