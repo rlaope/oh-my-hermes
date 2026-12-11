@@ -5,7 +5,7 @@ computer over SSH, shows that computer's state and OMH's state, and opens the on
 computer in a terminal on the phone. The product contract is [`docs/OMH-MOBILE.md`](../../docs/OMH-MOBILE.md).
 
 Like omher, it is an app, not part of the `omh` Python package. It makes no model or API call. On the computer it
-runs only two commands, through the login shell:
+runs only two commands, through the login shell (a key paired with `omh mobile pair` can run nothing else):
 
 - `$SHELL -lc 'omh mobile status --json'`: one `omh_mobile_status/v1` payload, every 10 s while the Home screen is
   in front (paused while the app is hidden)
@@ -24,7 +24,7 @@ pnpm install
 pnpm dev            # the page alone in a browser at http://localhost:5217, against the browser mock
 pnpm tauri dev      # the app as a desktop window sized like a phone (390×844)
 pnpm typecheck      # tsc --noEmit
-pnpm test           # vitest: splash maths, status formatting, extra keys
+pnpm test           # vitest: splash maths, status formatting, extra keys, the pair command
 pnpm build          # tsc + vite build into dist/
 
 cd src-tauri
@@ -51,13 +51,20 @@ never on the Tauri path.
 
 ## Linking a computer
 
-1. Open the app. The setup screen shows this install's public key: ed25519, made on the first run and kept in the
-   app's data folder (`id_ed25519`, mode 0600; `id_ed25519.pub` beside it). The app never asks for or stores a
-   password.
-2. On the computer, add that line to `~/.ssh/authorized_keys` ("Copy key" copies it).
-3. Enter the computer's name, host, port (22 by default) and user, then "Save and check the computer".
+1. Open the app. The setup screen shows this install's pair command, `omh mobile pair '<public key>'`; the key is
+   ed25519, made on the first run and kept in the app's data folder (`id_ed25519`, mode 0600; `id_ed25519.pub`
+   beside it). The app never asks for or stores a password.
+2. "Copy command" copies it. Paste it into a terminal on the computer, or give it to a coding agent there ("pair my
+   phone"; the `omh-mobile-pair` skill runs it with `--json`). It adds the key to `~/.ssh/authorized_keys` as one
+   line that may run only `omh mobile status` and `omh mobile session`, says whether the SSH server (Remote Login on
+   macOS) is on and how to turn it on if not, and prints the host candidates, port, user and host key fingerprints.
+   "Copy key" copies the bare public key line, for adding it some other way. The details are in
+   [`docs/OMH-MOBILE.md`](../../docs/OMH-MOBILE.md) (Pairing).
+3. Enter the computer's name, one of the printed hosts, the port (22 by default) and the user, then "Save and check
+   the computer".
 4. The app connects without signing in and shows the computer's host key fingerprint (`SHA256:…`). Compare it with
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the computer and pin it ("Pin and continue").
+   the one `omh mobile pair` printed (or `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the computer) and pin
+   it ("Pin and continue").
 5. Every later connection must show the pinned key. A different key stops the connection and says so on the Home
    screen; the setup screen then shows both fingerprints, and only "Trust the new key" there replaces the pin.
    Pins are kept per host and port. Another host or port is another computer and starts from the fingerprint check;

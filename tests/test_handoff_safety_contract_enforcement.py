@@ -497,13 +497,18 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "explicit `omh mobile status`, which the omh-mobile phone app runs over SSH: fixed read-only "
         "host probes only (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, "
         "`tmux list-sessions -F <format>`), no shell, stdin closed, a two-second timeout each; spawns no "
-        "agent and makes no network call. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
+        "agent and makes no network call. Its `run_probe` also runs the fixed read-only probes of explicit "
+        "`omh mobile pair` (`src/surfaces/mobile_pair.py`: `launchctl print-disabled system`, `systemctl is-active "
+        "ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`). "
+        "Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
     ),
     "src/commands/mobile.py": (
         "explicit `omh mobile session`, which the omh-mobile phone app runs over SSH on a terminal: one "
         "foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] ; set-option -t omh-mobile "
         "status off` (that session's status line only), or without tmux "
-        "that same OMH TUI launch alone, the same launch as typing `omh` there. Never reached from a "
+        "that same OMH TUI launch alone, the same launch as typing `omh` there; `omh mobile ssh-command`, the "
+        "forced command of a key `omh mobile pair` wrote, reaches that same session (or `status`) and nothing "
+        "else. Never reached from a "
         "prepared-handoff path. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
     ),
     "src/quality/evidence_records.py": (

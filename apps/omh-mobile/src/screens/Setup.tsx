@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend } from "../backend";
+import { pairCommand } from "../pair";
 import { asLinkError, type ConfigView, type LinkError, type Probe } from "../types";
 import { ErrorNotice, Icon, Rule } from "../ui";
 
@@ -37,7 +38,7 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
   const [user, setUser] = useState(l?.user ?? "");
   const [key, setKey] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<LinkError | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"command" | "key" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LinkError | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
@@ -106,23 +107,37 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
             <ErrorNotice error={keyError} />
           ) : (
             <>
-              <div className="mono-box">{key ?? "…"}</div>
+              <div className="mono-box">{key ? pairCommand(key) : "…"}</div>
+              <p className="step">Paste this into a terminal on your computer, or give it to your coding agent.</p>
               <p className="step">
-                On the computer, add this line to <code>~/.ssh/authorized_keys</code>.
+                It adds this phone's key to <code>~/.ssh/authorized_keys</code>, allowed only to run omh, and prints the host, user and fingerprint to enter below.
               </p>
               <div className="btn-row">
                 <button
                   className="btn small"
                   disabled={!key}
                   onClick={async () => {
-                    if (key && (await copyText(key))) {
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1800);
+                    if (key && (await copyText(pairCommand(key)))) {
+                      setCopied("command");
+                      setTimeout(() => setCopied(null), 1800);
                     }
                   }}
                 >
-                  {copied ? Icon.check : Icon.copy}
-                  {copied ? "Copied" : "Copy key"}
+                  {copied === "command" ? Icon.check : Icon.copy}
+                  {copied === "command" ? "Copied" : "Copy command"}
+                </button>
+                <button
+                  className="btn small"
+                  disabled={!key}
+                  onClick={async () => {
+                    if (key && (await copyText(key))) {
+                      setCopied("key");
+                      setTimeout(() => setCopied(null), 1800);
+                    }
+                  }}
+                >
+                  {copied === "key" ? Icon.check : Icon.copy}
+                  {copied === "key" ? "Copied" : "Copy key"}
                 </button>
               </div>
             </>
@@ -159,7 +174,7 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
             <div className="title">Check the computer's fingerprint</div>
             <div className="fp-label">this computer shows</div>
             <div className="fp">{probe.fingerprint}</div>
-            <p className="hint">On the computer, this prints its fingerprint. Pin it only if the two match: later connections must show this same key.</p>
+            <p className="hint">Compare it with the fingerprint <code>omh mobile pair</code> printed, or with what this prints on the computer. Pin it only if the two match: later connections must show this same key.</p>
             <div className="cmd">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</div>
             <div className="btn-row">
               <button className="btn primary" disabled={busy} onClick={() => void pin(probe.fingerprint)}>

@@ -1,20 +1,32 @@
-"""`omh mobile`: the two commands the omh-mobile phone app runs over SSH (`docs/OMH-MOBILE.md`).
+"""`omh mobile`: the commands the omh-mobile phone app runs over SSH, and pairing it (`docs/OMH-MOBILE.md`).
 
-App-facing control plane, not a human workflow: `status` prints one
-`omh_mobile_status/v1` payload, `session` opens the one tmux session named
-`omh-mobile` running the OMH TUI, or the TUI alone where there is no tmux.
+App-facing control plane: `status` prints one `omh_mobile_status/v1` payload,
+`session` opens the one tmux session named `omh-mobile` running the OMH TUI, or
+the TUI alone where there is no tmux. `pair` and `unpair` are the person's (or
+their coding agent's): they add or remove the app's restricted key line in
+`~/.ssh/authorized_keys`, whose forced command is `ssh-command`, which runs
+only the app's own commands.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
-from ..surfaces.mobile_status import MOBILE_SESSION_NAME, build_mobile_status_payload, tmux_path
+from ..surfaces import mobile_pair
+from ..surfaces.mobile_status import (
+    MOBILE_SESSION_NAME,
+    build_mobile_status_payload,
+    read_probe_file,
+    run_probe,
+    tmux_path,
+)
 from .common import _paths, _wants_json
 
 NO_TMUX_NOTE = "omh mobile: tmux is not available here, so this session will not survive a dropped connection."
@@ -37,6 +49,71 @@ def cmd_mobile_session(args: argparse.Namespace) -> int:
     if not in_tmux:
         print(NO_TMUX_NOTE, file=sys.stderr, flush=True)
     return _run_in_this_terminal(argv)
+
+
+def cmd_mobile_ssh_command(args: argparse.Namespace) -> int:
+    """The forced command of a paired key: run the app command `SSH_ORIGINAL_COMMAND` names, refuse anything else."""
+    original = os.environ.get("SSH_ORIGINAL_COMMAND")
+    action = mobile_pair.app_command(original)
+    if action is None:
+        asked = "no command" if not original else repr(original[:200])
+        print(
+            f"omh mobile: this key runs only `omh mobile status --json` and `omh mobile session` (asked: {asked}).",
+            file=sys.stderr,
+        )
+        return 2
+    if action == "session":
+        args.print_command = False
+        return cmd_mobile_session(args)
+    args.json = action == "status_json"
+    return cmd_mobile_status(args)
+
+
+def cmd_mobile_pair(args: argparse.Namespace) -> int:
+    home = Path.home()
+    if args.list:
+        if args.key:
+            print("omh mobile pair: --list takes no key.", file=sys.stderr)
+            return 2
+        payload, code = mobile_pair.list_pairs(home=home)
+        _print_payload(args, payload, format_pairs)
+        return code
+    if not args.key:
+        print("omh mobile pair: give the line the app copies, in quotes: omh mobile pair 'ssh-ed25519 AAAA… omh-mobile'",
+              file=sys.stderr)
+        return 2
+    facts = mobile_pair.connect_facts(
+        platform=sys.platform, run=run_probe, read=read_probe_file, node_name=_node_name(),
+        user=mobile_pair.account_name(),
+    )
+    payload, code = mobile_pair.pair(
+        args.key, home=home, invocation=mobile_pair.omh_invocation(sys.executable, _home_options(args)),
+        dry_run=args.dry_run, facts=facts, platform=sys.platform,
+    )
+    _print_payload(args, payload, format_pair)
+    return code
+
+
+def cmd_mobile_unpair(args: argparse.Namespace) -> int:
+    payload, code = mobile_pair.unpair(args.key, home=Path.home(), remove_all=args.all, dry_run=args.dry_run)
+    _print_payload(args, payload, format_unpair)
+    return code
+
+
+def _node_name() -> str:
+    try:
+        return os.uname().nodename
+    except AttributeError:
+        return os.environ.get("COMPUTERNAME", "")
+
+
+def _print_payload(args: argparse.Namespace, payload: dict[str, Any], text) -> None:
+    if _wants_json(args):
+        _print_compact_json(payload)
+        return
+    output = text(payload)
+    stream = sys.stderr if payload.get("error") else sys.stdout
+    print(output, file=stream)
 
 
 def _print_compact_json(data: object) -> None:
@@ -175,6 +252,77 @@ def _session(session: dict[str, Any]) -> str:
     return f"running, {_known(session.get('attached_clients'))} attached, since {_known(session.get('created_at'))}"
 
 
+_HOST_KIND_NOTES = {
+    "local_name": "this network",
+    "host_name": "host name",
+    "lan": "this network",
+    "tailscale_range": "Tailscale or a similar VPN",
+    "other": "",
+}
+
+_PAIR_HEADLINES = {
+    "paired": "Paired: the phone's key is in {path}, allowed only to run omh mobile status and session.",
+    "updated": "Paired: the phone's key in {path} was replaced with the restricted line.",
+    "already_paired": "Already paired: the phone's key is in {path}.",
+}
+
+
+def format_pair(payload: dict[str, Any]) -> str:
+    error = payload.get("error")
+    if error:
+        return f"omh mobile pair: {error['message']}"
+    status = payload["status"]
+    headline = _PAIR_HEADLINES.get(status, status).format(path=payload["authorized_keys"])
+    if payload["dry_run"]:
+        verb = "would add or update" if status in {"paired", "updated"} else "would change nothing in"
+        headline = f"Dry run: {verb} {payload['authorized_keys']}. The line:\n  {payload['line']}"
+    remote = {True: "on", False: "off", None: "unknown"}[payload["remote_login_on"]]
+    lines = [headline, f"SSH server (Remote Login): {remote}", "", "Type these into the app:"]
+    hosts = payload["host_candidates"]
+    if hosts:
+        first, rest = hosts[0], hosts[1:]
+        lines.append(f"  host  {first['host']}")
+        for row in rest:
+            note = _HOST_KIND_NOTES.get(row["kind"], "")
+            lines.append(f"        {row['host']}" + (f"  ({note})" if note else ""))
+    else:
+        lines.append("  host  (this computer's name or address on the phone's network)")
+    lines += [f"  port  {payload['port']}", f"  user  {payload['user']}"]
+    fingerprints = payload["host_key_fingerprints"]
+    if fingerprints:
+        lines += ["", "Pin the computer's key only if the app shows one of these:"]
+        lines += [f"  {row['fingerprint']}  ({row['type']})" for row in fingerprints]
+    steps = payload["next_steps"]
+    if steps:
+        lines += ["", "Next:"] + [f"  - {step}" for step in steps]
+    return "\n".join(lines)
+
+
+def format_pairs(payload: dict[str, Any]) -> str:
+    if payload.get("error"):
+        return f"omh mobile pair: {payload['error']['message']}"
+    rows = payload["pairs"]
+    if not rows:
+        return f"No phone is paired in {payload['authorized_keys']}."
+    lines = [f"Paired phones in {payload['authorized_keys']}:"]
+    for row in rows:
+        kind = "restricted" if row["restricted"] else "NOT restricted (pair it again to restrict it)"
+        lines.append(f"  line {row['line_number']}: {row['fingerprint']}  {kind}")
+    return "\n".join(lines)
+
+
+def format_unpair(payload: dict[str, Any]) -> str:
+    if payload.get("error"):
+        return f"omh mobile unpair: {payload['error']['message']}"
+    removed = payload["removed"]
+    if not removed:
+        return f"No matching phone key is paired in {payload['authorized_keys']}; nothing changed."
+    verb = "Would remove" if payload["dry_run"] else "Removed"
+    lines = [f"{verb} {len(removed)} phone key line(s) from {payload['authorized_keys']}:"]
+    lines += [f"  line {row['line_number']}: {row['fingerprint']}" for row in removed]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # parser
 
@@ -205,3 +353,31 @@ def _add_mobile_commands(sub) -> None:
         help="Print the command it would run as a JSON array and exit.",
     )
     session.set_defaults(func=cmd_mobile_session)
+
+    pair = mobile_sub.add_parser(
+        "pair",
+        help="Add the app's key to ~/.ssh/authorized_keys, allowed only to run the app's commands; print what to "
+        "type into the app.",
+    )
+    pair.add_argument("key", nargs="?", help="The line the app copies: 'ssh-ed25519 AAAA… omh-mobile' (in quotes).")
+    pair.add_argument("--list", action="store_true", help="List the paired phone keys instead.")
+    pair.add_argument("--dry-run", action="store_true", help="Show what would change and change nothing.")
+    pair.add_argument("--json", action="store_true", help="Print one omh_mobile_pair/v1 payload (one line).")
+    pair.set_defaults(func=cmd_mobile_pair)
+
+    unpair = mobile_sub.add_parser(
+        "unpair",
+        help="Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys.",
+    )
+    unpair.add_argument("key", nargs="?", help="The phone's public key line or its SHA256: fingerprint.")
+    unpair.add_argument("--all", action="store_true", help="Remove every line tagged omh-mobile.")
+    unpair.add_argument("--dry-run", action="store_true", help="Show what would be removed and change nothing.")
+    unpair.add_argument("--json", action="store_true", help="Print one omh_mobile_unpair/v1 payload (one line).")
+    unpair.set_defaults(func=cmd_mobile_unpair)
+
+    ssh_command = mobile_sub.add_parser(
+        "ssh-command",
+        help="The forced command of a paired key: runs `omh mobile status --json` or `omh mobile session` as "
+        "SSH_ORIGINAL_COMMAND names it, and refuses anything else.",
+    )
+    ssh_command.set_defaults(func=cmd_mobile_ssh_command)

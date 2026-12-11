@@ -275,8 +275,9 @@ check-then-use window remains under the per-user temp root.
   launched it starts the installed generation's `omh --resume <id>`.
   Read [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md) before touching
   `src/tui/`.
-- **Auto-resume shell hook** (scoped opt-in exception, the one place OMH
-  writes outside its own and Hermes' homes): `omh auto-resume shell install
+- **Auto-resume shell hook** (scoped opt-in exception, one of the two places
+  OMH writes outside its own and Hermes' homes; the other is `omh mobile pair`,
+  under omh-mobile below): `omh auto-resume shell install
   [--shell zsh|bash|powershell]`, or a Yes to `omh setup`'s question (default
   No, asked only on a terminal while the shell's rc exists without the block),
   appends one block between `# >>> omh auto-resume >>>` and `# <<< omh
@@ -322,7 +323,7 @@ check-then-use window remains under the per-user temp root.
   selects `context.engine: omh_local` in Hermes `config.yaml`
   (`OMH_LOCAL_CONTEXT_ENGINE=off` skips registration).
 - **omher** (apps/omher/, the Tauri desktop app for macOS, Windows and Linux) is not part of core omh and nothing in src/ imports it. "omher" names the app only; "OMH" and "oh-my-hermes" name the harness. It shows Hermes bots, one main chat each, and the bot's other sessions read-only; it sends only to a bot's main chat and to folder chats its bridge opened itself, reaches only the person's own loopback gateway through a local bridge, and makes no model or API call itself. Its SESSIONS start only allow-listed local agent CLIs, when the person asks. Every widening is a numbered rule in [docs/OMHER-BOUNDARY.md](OMHER-BOUNDARY.md), pinned by `tests/test_omher_boundary.py`; read it before touching the app.
-- **omh-mobile** (`apps/omh-mobile/`, the phone app for iOS and Android) is not part of core omh and nothing in `src/` imports it. It reaches the person's own computer over SSH with its own key and runs two commands there, described in [docs/OMH-MOBILE.md](OMH-MOBILE.md). `omh mobile status` reads local state only: the standard library, `/proc` and `/sys`, the HUD and menu bar status producers, and fixed read-only probes (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, `tmux list-sessions -F <format>`) with no shell, stdin closed and a two-second timeout each (`src/surfaces/mobile_status.py`, in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST`). `omh mobile session` runs one foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] \; set-option -t omh-mobile status off` on the SSH terminal (the status line off in that session only), or without tmux (always on Windows) that same OMH TUI launch alone, the launch typing `omh` there makes (`src/commands/mobile.py`, in the same allow list). Neither makes a network call, and neither is reached from a prepared-handoff path.
+- **omh-mobile** (`apps/omh-mobile/`, the phone app for iOS and Android) is not part of core omh and nothing in `src/` imports it. It reaches the person's own computer over SSH with its own key and runs two commands there, described in [docs/OMH-MOBILE.md](OMH-MOBILE.md). `omh mobile status` reads local state only: the standard library, `/proc` and `/sys`, the HUD and menu bar status producers, and fixed read-only probes (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, `tmux list-sessions -F <format>`) with no shell, stdin closed and a two-second timeout each (`src/surfaces/mobile_status.py`, in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST`). `omh mobile session` runs one foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] \; set-option -t omh-mobile status off` on the SSH terminal (the status line off in that session only), or without tmux (always on Windows) that same OMH TUI launch alone, the launch typing `omh` there makes (`src/commands/mobile.py`, in the same allow list). Neither makes a network call, and neither is reached from a prepared-handoff path. `omh mobile pair '<public key line>'`, which only the person or the coding agent they asked runs, is the other place OMH writes outside its own and Hermes' homes: it validates one `ssh-ed25519` public key and adds one line tagged `omh-mobile` to `~/.ssh/authorized_keys` (made 0700/0600 when missing, every other line kept byte for byte, written whole to a temporary file and renamed), whose forced command `exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command'` with `restrict,pty` lets that key run only `omh mobile ssh-command`; that command runs `status` or `session` when `SSH_ORIGINAL_COMMAND` is exactly one of the app's commands and refuses everything else. `omh mobile unpair` removes only lines tagged `omh-mobile`. Pairing reads host facts through the same fixed read-only probes (`launchctl print-disabled system`, `systemctl is-active ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`, and `/etc/ssh/ssh_host_*_key.pub`); it opens no connection, runs no sudo, and never edits the SSH server's configuration (`src/surfaces/mobile_pair.py`).
 
 ## Short form
 
@@ -416,6 +417,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   person's own SSH it runs `omh mobile status` (local reads and fixed
   read-only host probes) and `omh mobile session` (one foreground tmux
   session running the OMH TUI); `docs/OMH-MOBILE.md` states both.
+  `omh mobile pair` adds the app's key to `~/.ssh/authorized_keys` as one
+  tagged line restricted to those two commands; `omh mobile unpair` takes
+  only tagged lines back out.
 
 ## Maintenance procedure files
 

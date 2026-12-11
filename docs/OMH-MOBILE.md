@@ -17,6 +17,7 @@ supported: `omh mobile` itself runs there, but the app does not reach it yet.
 | --- | --- | --- |
 | `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary and the mobile session's state. Reads local state only; no network call. |
 | `omh mobile session` | the computer | Attaches to the one mobile session, or creates it: a tmux session named `omh-mobile` running `omh`. |
+| `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the app's key to `~/.ssh/authorized_keys` as one line restricted to the two commands above, and prints what to type into the app. `omh mobile unpair` takes it back out. |
 | SSH client, terminal, splash | the phone | Connects over SSH with the app's own key, runs the two commands above through the login shell, and draws the session in xterm.js. |
 | Home-screen widget | the phone | Android AppWidget (iOS WidgetKit is planned). It draws the last status snapshot the app saved and opens the app on the session when tapped. |
 
@@ -24,9 +25,10 @@ supported: `omh mobile` itself runs there, but the app does not reach it yet.
 
 - One computer per app install: a label, a host, a port and a user.
 - The app makes an ed25519 key on first run and keeps it in its own data
-  folder. It shows the public key once, for the person to add to the
-  computer's `~/.ssh/authorized_keys`. The app never asks for or stores a
-  password.
+  folder. Its "Copy command" button copies one command line,
+  `omh mobile pair 'ssh-ed25519 AAAA… omh-mobile'`, for the person to paste
+  into a terminal on the computer or hand to their coding agent (Pairing,
+  below). The app never asks for or stores a password.
 - The first connection pins the computer's host key (trust on first use) and
   shows its SHA256 fingerprint. A different host key later stops the
   connection and says so; it is never replaced silently.
@@ -36,6 +38,100 @@ supported: `omh mobile` itself runs there, but the app does not reach it yet.
   computers only.
 - Outside the home network, the person brings their own route (Tailscale or
   similar). The app opens no port and runs no relay.
+
+## Pairing
+
+`omh mobile pair '<the line the app copies>'` does the computer's side of the
+link in one step, and says what is left for the person:
+
+1. It accepts exactly one `ssh-ed25519` public key on one line (the app's
+   key type). Options before the key, a second line, or another key type are
+   refused with exit code 2 and nothing is written.
+2. It adds one line to `~/.ssh/authorized_keys`, making `~/.ssh` (0700) and
+   the file (0600) when they are missing. Every other line is kept byte for
+   byte; the file is written whole to a temporary name beside it and renamed
+   (a linked file stays a link and its target is written):
+
+   ```text
+   command="exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command'",restrict,pty ssh-ed25519 AAAA… omh-mobile
+   ```
+
+   - `<python>` is the absolute interpreter of the `omh` that ran `pair`, as
+     `omh mobile session` uses; `[homes]` are the `--omh-home`,
+     `--hermes-home` and `--scope` given to `pair`. After moving the install,
+     pair again: the line is replaced in place.
+   - sshd runs that command whatever the client asked for. The login shell
+     gives the app's commands the login PATH (tmux, Hermes), as before.
+     `omh mobile ssh-command` reads `SSH_ORIGINAL_COMMAND` and runs `omh mobile
+     status --json`, `omh mobile status` or `omh mobile session` only when it is
+     exactly one of them, bare or in the app's `$SHELL -lc '<command>'` form;
+     anything else (another command, an extra argument, a `;`, no command, an
+     sftp request) is refused with exit code 2.
+   - `restrict` turns off port, agent and X11 forwarding and `~/.ssh/rc` (and
+     whatever a later OpenSSH adds to it); `pty` turns the terminal back on,
+     because the session is a TUI. It needs OpenSSH 7.2 or later on the
+     computer.
+   - The comment `omh-mobile` is the tag: `unpair` removes only tagged lines.
+3. Pairing the same key again changes nothing (`already_paired`). A tagged
+   line for the key (an earlier pair, or the raw key pasted by hand) is
+   replaced in place by the restricted line (`updated`). The same key on a line
+   without the tag is the person's: nothing changes and the command exits 1
+   (`conflict`).
+4. It reads, without sudo and without opening any connection, whether the SSH
+   server is on (macOS: `launchctl print-disabled system`; Linux: `systemctl
+   is-active`), and when it is off or unknown says how to turn it on: on macOS
+   System Settings > General > Sharing > Remote Login, or `sudo systemsetup
+   -setremotelogin on`; on Linux installing and starting `openssh-server`. It
+   never runs sudo and never edits `sshd_config`.
+5. It prints what to type into the app: host candidates (the `.local` name on
+   macOS or the host name on Linux, then LAN addresses, then addresses in
+   `100.64.0.0/10`, where Tailscale puts them), the port (22; on Linux the
+   first `Port` in `sshd_config`), the user, and the SHA256 fingerprint of each
+   `/etc/ssh/ssh_host_*_key.pub`, ed25519 first, to compare when the app asks
+   to pin. macOS makes its host keys at the first SSH connection, so before
+   that the list is empty and the next step names `ssh-keygen -lf`.
+
+`--dry-run` reports the same result and changes nothing. `--json` prints one
+line, `omh_mobile_pair/v1`, for a coding agent to read:
+
+```json
+{
+  "schema_version": "omh_mobile_pair/v1",
+  "status": "paired",
+  "dry_run": false,
+  "changed": true,
+  "authorized_keys": "/Users/me/.ssh/authorized_keys",
+  "line_numbers": [3],
+  "key_fingerprint": "SHA256:/dLK1V+o9em4xtL2K+M+ixUoxKfOoHD/MOUeluB7PuM",
+  "line": "command=\"exec $SHELL -lc '/Users/me/.local/share/uv/tools/oh-my-hermes/bin/python -P -m omh.cli mobile ssh-command'\",restrict,pty ssh-ed25519 AAAA… omh-mobile",
+  "host_candidates": [{"host": "studio.local", "kind": "local_name"}, {"host": "192.168.1.20", "kind": "lan"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
+  "port": 22,
+  "user": "me",
+  "host_key_fingerprints": [{"type": "ssh-ed25519", "fingerprint": "SHA256:…", "path": "/etc/ssh/ssh_host_ed25519_key.pub"}],
+  "remote_login_on": true,
+  "next_steps": ["In the app, enter one of the host candidates, the port and the user, then Save and check the computer.", "..."],
+  "error": null
+}
+```
+
+- `status` is `paired`, `updated` or `already_paired` (exit 0), `conflict`,
+  `unsafe_path` or `error` (exit 1), or `invalid_key` (exit 2). On a refusal
+  `error` is `{code, message}` and nothing was written.
+- `remote_login_on` is `null` when it cannot be read without sudo.
+- `next_steps` are the person's: the steps that need sudo or a settings
+  window, a `chmod` when `~/.ssh` or the file is writable by others (sshd
+  would ignore the key), and the fingerprint check.
+
+`omh mobile pair --list` lists the tagged lines (`omh_mobile_pairs/v1`: line
+number, fingerprint, and whether the line is restricted). `omh mobile unpair
+'<key line or SHA256:fingerprint>'` or `omh mobile unpair --all` removes
+tagged lines only (`omh_mobile_unpair/v1`), with the same `--dry-run` and
+`--json`.
+
+A coding agent asked to "pair my phone" follows the `omh-mobile-pair` skill:
+run `omh mobile pair --json '<key>'` with the key the person pasted, report the
+host, port, user and fingerprint, and hand anything that needs sudo or a
+settings window back to the person.
 
 ## One session
 
