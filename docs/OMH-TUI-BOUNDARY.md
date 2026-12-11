@@ -610,6 +610,11 @@ platform's classified state, Hermes' bounded and cleaned reason and the fix,
 never a log line. It reads on one thread for the session, never on the render path,
 and reads nothing while the board is closed.
 
+Watch detail also reads bounded regular recurring intent records from the
+launcher's `OMH_HOME` (or `~/.omh` when unset) on that thread. It shows only linked intent IDs and drift
+labels for the selected watch. No reconciliation is recorded, and the raw
+Hermes cron proof is unchanged.
+
 ## The reasoning before a silent question
 
 When Hermes opens a clarify question, the TUI reads its own session's newest

@@ -70,6 +70,11 @@ from ..research_department import (
     validate_research_department_store,
     write_research_department_plan,
 )
+from ..maintenance.cron_proof import cron_proof_payload
+from ..workflows.recurring_intent_reconcile import (
+    reconcile_recurring_intents,
+    render_recurring_intent_reconcile_text,
+)
 from ..workflows.recurring_intents import (
     ACTIVATION_OBSERVER_KINDS,
     BACKFILL_POSTURES,
@@ -82,6 +87,7 @@ from ..workflows.recurring_intents import (
     OWNER_KINDS,
     RETRY_POSTURES,
     activate_recurring_intent,
+    bind_recurring_intent_cron,
     build_recurring_intent,
     decide_recurring_occurrence,
     list_recurring_intents,
@@ -93,6 +99,7 @@ from ..workflows.recurring_intents import (
     revise_recurring_intent,
     show_recurring_intent,
     summarize_recurring_intent,
+    unbind_recurring_intent_cron,
     update_recurring_intent,
     validate_recurring_intent_store,
     write_recurring_intent,
@@ -416,6 +423,51 @@ def cmd_ops_recurring_intent_occurrence(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     return _emit_recurring_intent(args, paths, written, saved=True)
+
+
+def cmd_ops_recurring_intent_bind(args: argparse.Namespace) -> int:
+    try:
+        paths = _paths(args)
+        current = show_recurring_intent(paths, args.intent_id)
+        if args.unbind:
+            if args.profile is not None or args.job_id is not None or args.bound_by is not None:
+                raise ValueError("--unbind cannot be combined with --profile, --job-id, or --bound-by")
+            linked = unbind_recurring_intent_cron(current)
+        else:
+            if args.job_id is None or args.bound_by is None:
+                raise ValueError("linking an intent requires --job-id and --bound-by")
+            linked = bind_recurring_intent_cron(
+                current,
+                profile="default" if args.profile is None else args.profile,
+                job_id=args.job_id,
+                bound_by=args.bound_by,
+                binding_surface="omh ops recurring-intent-bind",
+            )
+        written = update_recurring_intent(paths, linked)
+    except (FileNotFoundError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    if not _wants_json(args) and args.unbind:
+        print(f"No cron link remains on {args.intent_id}. Hermes cron was not changed.")
+        return 0
+    return _emit_recurring_intent(args, paths, written, saved=True)
+
+
+def cmd_ops_recurring_intent_reconcile(args: argparse.Namespace) -> int:
+    paths = _paths(args)
+    if args.record_observed and not args.observer.strip():
+        raise OmhError("--record-observed requires --observer")
+    try:
+        result = reconcile_recurring_intents(
+            paths, cron_proof_payload(paths.hermes_home), intent_id=args.intent_id,
+            record_observed=args.record_observed, observer=args.observer,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    if _wants_json(args):
+        _print_json(result)
+    else:
+        print(render_recurring_intent_reconcile_text(result))
+    return 0
 
 
 def cmd_ops_recurring_intent_decide(args: argparse.Namespace) -> int:
@@ -1099,6 +1151,26 @@ def _add_ops_commands(sub) -> None:
     recurring_intent_occurrence.add_argument("--attempt", type=int, default=1, help="Attempt number under the retry policy.")
     _add_recurring_intent_json_arg(recurring_intent_occurrence)
     recurring_intent_occurrence.set_defaults(func=cmd_ops_recurring_intent_occurrence)
+
+    recurring_intent_bind = ops_sub.add_parser(
+        "recurring-intent-bind", help="Link or unlink a local intent and a Hermes cron job without changing cron.",
+    )
+    recurring_intent_bind.add_argument("intent_id")
+    recurring_intent_bind.add_argument("--profile", help="Hermes profile id (default: default).")
+    recurring_intent_bind.add_argument("--job-id", help="Exact Hermes cron job ID, not a display name.")
+    recurring_intent_bind.add_argument("--bound-by", help="Operator recording the link.")
+    recurring_intent_bind.add_argument("--unbind", action="store_true", help="Remove the local link only.")
+    _add_recurring_intent_json_arg(recurring_intent_bind)
+    recurring_intent_bind.set_defaults(func=cmd_ops_recurring_intent_bind)
+
+    recurring_intent_reconcile = ops_sub.add_parser(
+        "recurring-intent-reconcile", help="Compare local intents with recorded Hermes cron activity.",
+    )
+    recurring_intent_reconcile.add_argument("--intent-id", help="Inspect one stored intent instead of all intents.")
+    recurring_intent_reconcile.add_argument("--record-observed", action="store_true", help="Link eligible observed runs locally.")
+    recurring_intent_reconcile.add_argument("--observer", default="", help="Required with --record-observed.")
+    _add_recurring_intent_json_arg(recurring_intent_reconcile)
+    recurring_intent_reconcile.set_defaults(func=cmd_ops_recurring_intent_reconcile)
 
     recurring_intent_decide = ops_sub.add_parser(
         "recurring-intent-decide",
