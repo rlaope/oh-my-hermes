@@ -2,7 +2,7 @@
 // bot's `runs.list` (title, state, counts) and, once the card is opened, `runs.get` (Done means = the run's criteria)
 // and `runs.prs` (its nodes' pull requests). Pure: nothing here talks to the bridge.
 import type { Key } from "../i18n";
-import type { AgentRun, AgentRunSummary, NodePr, RunCriterion, RunOrigin, RunState } from "../lib/runs";
+import { originKind, type AgentRun, type AgentRunSummary, type NodePr, type RunCriterion, type RunOrigin, type RunState } from "../lib/runs";
 
 export interface PlanCard {
   id: string;
@@ -42,7 +42,8 @@ export const planRuns = (runs: readonly AgentRunSummary[] | null | undefined): A
 };
 
 export function planCard(r: AgentRunSummary): PlanCard {
-  const key = r.origin ? PLAN_ORIGIN_KEY[r.origin.kind] : undefined;
+  const kind = r.origin ? originKind(r.origin) : undefined;
+  const key = kind ? PLAN_ORIGIN_KEY[kind] : undefined;
   return {
     id: r.id,
     title: r.goal?.trim() || r.title,
@@ -50,7 +51,7 @@ export function planCard(r: AgentRunSummary): PlanCard {
     stateKey: PLAN_STATE_KEY[r.state],
     done: r.counts.done,
     total: r.counts.nodes,
-    ...(r.origin && key ? { origin: { kind: r.origin.kind, key } } : {}),
+    ...(kind && key ? { origin: { kind, key } } : {}),
   };
 }
 

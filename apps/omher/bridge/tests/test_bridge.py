@@ -3604,7 +3604,9 @@ class Runs(unittest.TestCase):
                                                                     "source": "bot_room", "title": "Release triage"})
             self.assertEqual(got["dag:20261028_093610_1b12a114"]["kind"], "cron")
             self.assertEqual(got["dag:20261102_235818_fcfb1bdd"], {"session": "main", "kind": "main"})
-            # a subagent whose parent Hermes did not keep stays a subagent
+            # a subagent whose parent Hermes did not keep stays a subagent, also when the parent row is gone
+            self.assertEqual(ob.origin_of("sa", {"sa": {"source": "subagent", "title": "h", "up": "gone"}, "gone": {}}),
+                             {"session": "sa", "kind": "subagent", "title": "h"})
             self.assertEqual(ob.origin_of("sa", {"sa": {"source": "subagent", "title": "lost helper"}}),
                              {"session": "sa", "kind": "subagent", "title": "lost helper"})
             self.assertEqual(got["dag:20261108_213859_c9a97486"]["kind"], "thread")

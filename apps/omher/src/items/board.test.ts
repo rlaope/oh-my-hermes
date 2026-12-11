@@ -189,6 +189,9 @@ describe("This bot › Plans: run cards", () => {
     ];
     expect(planRuns(runs).map((r) => r.id)).toEqual(["dag:main", "dag:th", "dag:room", "dag:none", "dag:cron", "dag:sub", "dag:dc"]);
     const badge = (id: string) => planCard(runs.find((r) => r.id === id)!).origin;
+    // an older bridge (a peer) still says `auto` for an automation run
+    const legacy = { ...runs[0], origin: { session: "c", kind: "auto" as unknown as "cron" } };
+    expect(planCard(legacy).origin).toEqual({ kind: "cron", key: "origin.auto" });
     expect(badge("dag:main")).toBeUndefined();
     expect(badge("dag:th")).toBeUndefined();
     expect(badge("dag:none")).toBeUndefined();

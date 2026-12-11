@@ -105,9 +105,10 @@ All notable changes will be documented here.
 - **omher: a plan card says where its run was started.** Tasks › Items › This bot used to mix a dag-ulw run that a
   bot room, an automation or a subagent started into the bot's Plans cards as if the person had started it. The
   bridge now names each dag run's origin from its starting session's `source` and title in the profile's `state.db`
-  (opened read-only, one batched query): `main`, `thread`, `room` (`bot_room`), `cron`, `subagent` or `other`; the
+  (opened read-only, batched queries): `main`, `thread`, `room` (`bot_room`), `cron`, `subagent` or `other`; the
   old `auto` kind is now `cron`. A run a subagent started counts where that subagent was spawned, like its fan-outs;
-  only a subagent whose parent is unknown says Subagent. A card started anywhere but the bot's chat or one of its threads carries a small muted badge (Room, Automation,
+  only a subagent whose parent is unknown says Subagent. A Kanban worker's run shows under Elsewhere, and an older
+  bridge's `auto` still reads as Automation. A card started anywhere but the bot's chat or one of its threads carries a small muted badge (Room, Automation,
   Subagent, Elsewhere, in en/ko/ja/zh), and the person's own runs sort first, each part in the list's existing order.
   An unreadable `state.db` leaves the runs without an origin, as before. No new file is read.
 

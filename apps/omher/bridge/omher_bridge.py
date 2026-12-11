@@ -8459,8 +8459,10 @@ def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
     subagent was spawned (the chat, a room, an automation), like its delegate fan-outs. A session Hermes' compression made one conversation with others also carries `lineage`: every id of
     that conversation, so the run matches the chat on screen whichever of them the app holds."""
     seen = 0
-    while facts.get(session, {}).get("up") and seen < 5:
-        session, seen = facts[session]["up"], seen + 1
+    # up to the session that is no subagent; a parent whose row is gone (or a chain past 5 hops) stops at the last
+    # subagent Hermes still knows, which then says subagent
+    while (up := facts.get(session, {}).get("up")) and facts.get(up, {}).get("source") and seen < 5:
+        session, seen = up, seen + 1
     f = facts.get(session)
     if not f or not f.get("source"):
         return None
