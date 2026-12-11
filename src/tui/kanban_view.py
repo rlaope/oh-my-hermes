@@ -33,7 +33,16 @@ def activity_ticket(row: Mapping[str, object]) -> Ticket | None:
         ref = TicketRef(str(row.get("board", "")), str(row.get("full_task_id", "")))
     except KanbanError:
         return None
-    return Ticket(ref, str(row.get("action", "")), str(row.get("native_status", "")), str(row.get("assignee", "")))
+    raw_status = row.get("verification_status", "")
+    raw_sha = row.get("verified_commit_sha", "")
+    return Ticket(
+        ref,
+        str(row.get("action", "")),
+        str(row.get("native_status", "")),
+        str(row.get("assignee", "")),
+        verification_status=str(raw_status) if raw_status is not None else "",
+        verified_commit_sha=str(raw_sha) if raw_sha is not None else "",
+    )
 
 
 def activity_tickets(rows: Sequence[Mapping[str, object]]) -> list[Ticket]:
@@ -320,8 +329,16 @@ class KanbanView:
                 "a actions · Enter details · Esc", "a actions · Esc")
 
     @staticmethod
+    def _verification_badge(status: str) -> str:
+        if status in {"verified", "unverified", "failed"}:
+            return f"[{status}]"
+        return ""
+
+    @staticmethod
     def _ticket_line(item: Ticket, cols: int, tag: str, style: Style, status_style: Style) -> Line:
-        status = f" · {item.status}" if cols >= 36 else ""
+        badge = KanbanView._verification_badge(item.verification_status)
+        badge_suffix = f" {badge}" if badge and cols >= 36 else ""
+        status = f" · {item.status}{badge_suffix}" if cols >= 36 else ""
         title = truncate_line(_line(item.title, style), max(0, cols - len(tag) - len(status)))
         return (Span(tag, style), *title, Span(status, status_style))
 
@@ -390,7 +407,13 @@ class KanbanView:
         assert ticket is not None
         if self.page == "details":
             model = ":".join(filter(None, (ticket.provider, ticket.model)))
-            text = [f"{ticket.status.title()} · {ticket.assignee or 'Unassigned'}"]
+            badge = self._verification_badge(ticket.verification_status)
+            header = f"{ticket.status.title()} · {ticket.assignee or 'Unassigned'}"
+            if badge:
+                header += f" · {badge}"
+            if ticket.verification_status == "verified" and ticket.verified_commit_sha:
+                header += f" ({ticket.verified_commit_sha[:12]})"
+            text = [header]
             if model:
                 text.append(f"Next run: {model}")
             text.extend([ticket.detail or "No ticket notes yet.", *ticket.updates])

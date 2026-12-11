@@ -35,12 +35,14 @@ import time
 from pathlib import Path
 from typing import Any
 
+from datetime import datetime, timezone
 from .hermes_delegation import (
     COMPLETED_LINGER_SECONDS,
     _conversation_session_ids,
     _finite,
     _iso_utc,
 )
+from .kanban_receipt_store import load_lifecycle_receipt, load_lifecycle_recorded_head_sha
 from .sqlite_readonly import connect_readonly
 
 LANE_BACKEND = "kanban"
@@ -287,7 +289,7 @@ def _query_tasks(db: Path, *, now: float, whole_board: bool = False) -> list[dic
         # The correlated subquery is bounded by the outer LIMIT and served by
         # Hermes' own ``idx_runs_task`` index on (task_id, started_at).
         has_runs = _has_table(connection, "task_runs")
-        run_columns = "runs.metadata, runs.started_at" if has_runs else "NULL, NULL"
+        run_columns = "runs.metadata, runs.started_at, runs.id" if has_runs else "NULL, NULL, NULL"
         if whole_board:
             run_columns += (
                 ", runs.outcome, runs.status, runs.ended_at, "
@@ -340,7 +342,7 @@ def _query_tasks(db: Path, *, now: float, whole_board: bool = False) -> list[dic
         "model_override", "provider_override", "reasoning_effort", "session_id",
         "workspace_path",
         *(("completion_contract", "block_kind") if whole_board else ()),
-        "parent_count", "run_metadata", "run_started_at",
+        "parent_count", "run_metadata", "run_started_at", "run_id",
         *(("run_outcome", "run_status", "run_ended_at", "run_count") if whole_board else ()),
     )
     return [dict(zip(keys, row, strict=True)) for row in rows]
@@ -370,7 +372,16 @@ def _query_board_relations(db: Path, task_ids: list[str]) -> dict[str, dict[str,
     board could not be read at all.
     """
     relations: dict[str, dict[str, Any]] = {
-        identity: {"parents": [], "children": [], "blocked_event": {}, "acceptance_event": {}}
+        identity: {
+            "parents": [],
+            "children": [],
+            "blocked_event": {},
+            "acceptance_event": {},
+            "verification_event": {},
+            "review_requested_run_id": None,
+            "review_requested_head_sha": "",
+            "claimed_source_status": {},
+        }
         for identity in task_ids
     }
     if not task_ids:
@@ -398,15 +409,66 @@ def _query_board_relations(db: Path, task_ids: list[str]) -> dict[str, dict[str,
             for task_id, kind, payload in connection.execute(
                 "SELECT e.task_id, e.kind, e.payload FROM task_events e JOIN ("
                 "SELECT task_id, kind, MAX(id) AS id FROM task_events "
-                f"WHERE task_id IN ({marks}) AND kind IN ('blocked', 'block_loop_detected', 'pr_acceptance') "
-                "GROUP BY task_id, CASE WHEN kind = 'pr_acceptance' THEN 1 ELSE 0 END"
+                f"WHERE task_id IN ({marks}) "
+                "AND kind IN ('blocked', 'block_loop_detected', 'pr_acceptance', 'verification_receipt') "
+                "GROUP BY task_id, CASE "
+                "WHEN kind = 'pr_acceptance' THEN 1 "
+                "WHEN kind = 'verification_receipt' THEN 2 "
+                "ELSE 0 END"
                 ") latest ON latest.id = e.id",
                 tuple(task_ids),
             ):
-                key = "acceptance_event" if kind == "pr_acceptance" else "blocked_event"
+                if kind == "pr_acceptance":
+                    key = "acceptance_event"
+                elif kind == "verification_receipt":
+                    key = "verification_event"
+                else:
+                    key = "blocked_event"
                 if task_id in relations:
                     # `event` is the event's own kind; the payload's `kind` is the typed block kind.
                     relations[task_id][key] = {**_event_payload(payload), "event": _text(kind, limit=40)}
+            # Optional host-written review-provenance linkage (FCG-3):
+            # manual/reviewer completion of a reviewed card closes an audit run
+            # distinct from the reviewed implementer run_id carried on the receipt.
+            event_cols = {
+                str(row[1]) for row in connection.execute("PRAGMA table_info(task_events)").fetchall()
+            }
+            if "run_id" in event_cols:
+                review_run_ids: dict[str, int] = {}
+                for task_id, run_id in connection.execute(
+                    "SELECT e.task_id, e.run_id FROM task_events e JOIN ("
+                    "SELECT task_id, MAX(id) AS id FROM task_events "
+                    f"WHERE task_id IN ({marks}) AND kind = 'review_requested' AND run_id IS NOT NULL "
+                    "GROUP BY task_id"
+                    ") latest ON latest.id = e.id",
+                    tuple(task_ids),
+                ):
+                    if task_id in relations and isinstance(run_id, int) and not isinstance(run_id, bool):
+                        relations[task_id]["review_requested_run_id"] = run_id
+                        review_run_ids[task_id] = run_id
+                if review_run_ids and _has_table(connection, "task_runs"):
+                    run_marks = ",".join("?" for _ in review_run_ids)
+                    for run_id, meta in connection.execute(
+                        f"SELECT id, metadata FROM task_runs WHERE id IN ({run_marks})",
+                        tuple(review_run_ids.values()),
+                    ):
+                        sha = _run_head_sha(meta)
+                        if sha:
+                            for tid, req_rid in review_run_ids.items():
+                                if req_rid == run_id:
+                                    relations[tid]["review_requested_head_sha"] = sha
+                for task_id, run_id, payload in connection.execute(
+                    "SELECT e.task_id, e.run_id, e.payload FROM task_events e JOIN ("
+                    "SELECT task_id, MAX(id) AS id FROM task_events "
+                    f"WHERE task_id IN ({marks}) AND kind = 'claimed' AND run_id IS NOT NULL "
+                    "GROUP BY task_id"
+                    ") latest ON latest.id = e.id",
+                    tuple(task_ids),
+                ):
+                    if task_id in relations and isinstance(run_id, int) and not isinstance(run_id, bool):
+                        claimed_payload = _event_payload(payload)
+                        if claimed_payload.get("source_status") == "review":
+                            relations[task_id]["claimed_source_status"][run_id] = "review"
     except sqlite3.Error:
         return None
     finally:
@@ -458,6 +520,7 @@ def read_kanban_board(
     *,
     now: float | None = None,
     board: str = "",
+    omh_home: str | Path | None = None,
 ) -> dict[str, Any]:
     """Every task on one board, for a whole-board view (``omh hermes kanban``).
 
@@ -512,6 +575,22 @@ def read_kanban_board(
         for task in tasks:
             task["lane_state"] = _lane_state(task, now=current)
             task.update(relations.get(str(task["id"]), {}))
+            expected_run_id, expected_head_sha = _verification_expected_target(task)
+            task_id = str(task["id"])
+            if not expected_head_sha and omh_home:
+                expected_head_sha = load_lifecycle_recorded_head_sha(
+                    omh_home, board=board_name, task_id=task_id, run_id=expected_run_id
+                )
+            ledger_receipt = load_lifecycle_receipt(omh_home, board=board_name, task_id=task_id) if omh_home else None
+            receipt_event = ledger_receipt if ledger_receipt is not None else task.get("verification_event")
+            verification_status, verified_commit_sha = _evaluate_verification_event(
+                receipt_event,
+                expected_run_id=expected_run_id,
+                expected_task_id=task_id,
+                expected_head_sha=expected_head_sha,
+            )
+            task["verification_status"] = verification_status
+            task["verified_commit_sha"] = verified_commit_sha
             # A task that never ran has no worker session to look for.
             task["usage"] = (
                 _task_worker_usage(task, root=root, connections=connections)
@@ -794,6 +873,157 @@ def _lane_state(task: dict[str, Any], *, now: float) -> str:
     return "queued"
 
 
+_VERIFICATION_RECEIPT_SCHEMA = "kanban_verification_receipt/v1"
+_SHA1_HEX_RE = re.compile(r"[0-9a-f]{40}")
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+_UTC_ISO_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z")
+_VALID_SNAPSHOT_MODES = frozenset({"detached_commit", "clean_worktree"})
+_VALID_CHECK_TIERS = frozenset({"unit", "integration", "ui_preview"})
+_VALID_CHECK_STATUSES = frozenset({"passed", "failed"})
+
+
+def _valid_verified_at(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    match = _UTC_ISO_RE.fullmatch(value)
+    if match is None:
+        return False
+    year, month, day, hour, minute, second = (int(part) for part in match.groups())
+    try:
+        datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return True
+
+
+def _run_metadata_dict(run_metadata: Any) -> dict[str, Any]:
+    if isinstance(run_metadata, dict):
+        return run_metadata
+    if isinstance(run_metadata, str) and run_metadata.strip():
+        try:
+            decoded = json.loads(run_metadata)
+        except (ValueError, TypeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
+def _run_head_sha(run_metadata: Any) -> str:
+    """Return the 40-hex ``head_sha`` (or ``commit_sha``) from ``runs.metadata`` if present."""
+    data = _run_metadata_dict(run_metadata)
+    for key in ("head_sha", "commit_sha"):
+        candidate = data.get(key)
+        if isinstance(candidate, str) and _SHA1_HEX_RE.fullmatch(candidate):
+            return candidate
+    return ""
+
+
+def _verification_expected_run_id(task: dict[str, Any]) -> int | None:
+    """Resolve the run_id that a verification receipt is expected to match.
+
+    Normally this is the task's latest ``task_runs.id``. When the latest run is
+    a host-recorded review approval or reviewer run (``source_status == 'review'``
+    in the run metadata or the matching ``claimed`` event), Hermes' FCG-3 gate
+    binds verification to the reviewed implementer run recorded on the newest
+    ``review_requested`` event, provided that implementer run predates the
+    review run.
+    """
+    raw_run_id = task.get("run_id")
+    latest_run_id = raw_run_id if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool) else None
+    if latest_run_id is None:
+        return None
+    review_req_run_id = task.get("review_requested_run_id")
+    if (
+        not isinstance(review_req_run_id, int)
+        or isinstance(review_req_run_id, bool)
+        or review_req_run_id >= latest_run_id
+    ):
+        return latest_run_id
+    meta = _run_metadata_dict(task.get("run_metadata"))
+    claimed_sources = task.get("claimed_source_status")
+    is_reviewer_or_manual_approval = (
+        meta.get("source_status") == "review"
+        or (isinstance(claimed_sources, dict) and claimed_sources.get(latest_run_id) == "review")
+    )
+    if is_reviewer_or_manual_approval:
+        return review_req_run_id
+    return latest_run_id
+
+
+def _verification_expected_target(task: dict[str, Any]) -> tuple[int | None, str]:
+    """Return ``(expected_run_id, expected_head_sha)`` for receipt verification."""
+    latest_sha = _run_head_sha(task.get("run_metadata"))
+    expected_run_id = _verification_expected_run_id(task)
+    raw_run_id = task.get("run_id")
+    if latest_sha:
+        return expected_run_id, latest_sha
+    if expected_run_id is not None and expected_run_id != raw_run_id:
+        review_sha = task.get("review_requested_head_sha")
+        if isinstance(review_sha, str) and _SHA1_HEX_RE.fullmatch(review_sha):
+            return expected_run_id, review_sha
+    return expected_run_id, latest_sha
+
+
+def _evaluate_verification_event(
+    event: Any,
+    *,
+    expected_run_id: int | None = None,
+    expected_task_id: str = "",
+    expected_head_sha: str = "",
+) -> tuple[str, str]:
+    """Project a host ``verification_receipt`` event into ``(status, verified_commit_sha)``."""
+    if not isinstance(event, dict) or not event:
+        return ("none", "")
+    if event.get("schema_version") != _VERIFICATION_RECEIPT_SCHEMA:
+        return ("unverified", "")
+    task_id = event.get("task_id")
+    if not isinstance(task_id, str) or not task_id or (expected_task_id and task_id != expected_task_id):
+        return ("unverified", "")
+    run_id = event.get("run_id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool):
+        return ("unverified", "")
+    commit_sha = event.get("commit_sha")
+    if not isinstance(commit_sha, str) or not _SHA1_HEX_RE.fullmatch(commit_sha):
+        return ("unverified", "")
+    if event.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES:
+        return ("unverified", "")
+    checks_digest = event.get("checks_digest")
+    if not isinstance(checks_digest, str) or not _SHA256_HEX_RE.fullmatch(checks_digest):
+        return ("unverified", "")
+    if not _valid_verified_at(event.get("verified_at")):
+        return ("unverified", "")
+    dirty = event.get("dirty")
+    ok = event.get("ok")
+    if not isinstance(dirty, bool) or not isinstance(ok, bool):
+        return ("unverified", "")
+    checks = event.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return ("unverified", "")
+    for check in checks:
+        if not isinstance(check, dict):
+            return ("unverified", "")
+        if not isinstance(check.get("check_id"), str) or not check.get("check_id"):
+            return ("unverified", "")
+        if check.get("tier") not in _VALID_CHECK_TIERS:
+            return ("unverified", "")
+        if check.get("status") not in _VALID_CHECK_STATUSES:
+            return ("unverified", "")
+        exit_code = check.get("exit_code")
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool):
+            return ("unverified", "")
+        if not isinstance(check.get("artifact_refs"), list):
+            return ("unverified", "")
+    if expected_run_id is not None and run_id != expected_run_id:
+        return ("unverified", "")
+    if expected_head_sha and commit_sha != expected_head_sha:
+        return ("unverified", "")
+    if dirty is True or ok is not True:
+        return ("failed", "")
+    if any(check["status"] != "passed" or check["exit_code"] != 0 for check in checks):
+        return ("unverified", "")
+    return ("verified", commit_sha)
+
+
 def _lane_row(
     task: dict[str, Any],
     *,
@@ -801,6 +1031,7 @@ def _lane_row(
     scope: str,
     board: str,
     usage: dict[str, Any] | None = None,
+    omh_home: str | Path | None = None,
 ) -> dict[str, Any]:
     state = _lane_state(task, now=now)
     started = _epoch(task["started_at"])
@@ -823,6 +1054,20 @@ def _lane_row(
     elapsed = max(0.0, frozen_at - started) if started is not None and frozen_at is not None else None
     observed = max(value for value in (created, started, heartbeat, completed) if value is not None)
     model = _text(task["model_override"])
+    expected_run_id, expected_head_sha = _verification_expected_target(task)
+    task_id = str(task["id"])
+    if not expected_head_sha and omh_home:
+        expected_head_sha = load_lifecycle_recorded_head_sha(
+            omh_home, board=board, task_id=task_id, run_id=expected_run_id
+        )
+    ledger_receipt = load_lifecycle_receipt(omh_home, board=board, task_id=task_id) if omh_home else None
+    receipt_event = ledger_receipt if ledger_receipt is not None else task.get("verification_event")
+    verification_status, verified_commit_sha = _evaluate_verification_event(
+        receipt_event,
+        expected_run_id=expected_run_id,
+        expected_task_id=task_id,
+        expected_head_sha=expected_head_sha,
+    )
     row = {
         "scope": scope,
         "state": state,
@@ -851,6 +1096,8 @@ def _lane_row(
         # The dispatcher requeued this row after a failed run; it is waiting
         # for the next tick, not blocked.
         "retry_pending": state == "queued" and bool(_text(task["last_failure_error"])),
+        "verification_status": verification_status,
+        "verified_commit_sha": verified_commit_sha,
     }
     if usage is None:
         return row
@@ -897,6 +1144,7 @@ def read_kanban_lanes(
     session_ids: set[str] | frozenset[str] | None = None,
     board: str = "",
     limit: int = _ROW_LIMIT,
+    omh_home: str | Path | None = None,
 ) -> dict[str, Any]:
     """Project the board's open lanes, owned by the conversation when it can be.
 
@@ -964,18 +1212,21 @@ def read_kanban_lanes(
             payload["queued"] += 1
     bound = max(1, int(limit))
     payload["hidden"] = max(0, len(selected) - bound)
+    displayed = selected[:bound]
+    relations = _query_board_relations(db, [str(task["id"]) for task in displayed]) or {}
     root = hermes_root(hermes_home)
     connections: dict[Path, sqlite3.Connection | None] = {}
     try:
         payload["rows"] = [
             _lane_row(
-                task,
+                {**task, **relations.get(str(task["id"]), {})},
                 now=current,
                 scope=scope,
                 board=board_name,
                 usage=_task_worker_usage(task, root=root, connections=connections),
+                omh_home=omh_home,
             )
-            for task in selected[:bound]
+            for task in displayed
         ]
     finally:
         _close_connections(connections)

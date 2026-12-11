@@ -1,0 +1,1311 @@
+"""Pure-OMH Kanban verification ledger, lineage checks, and fail-closed completion gates.
+
+This module owns the OMH-side unified Kanban execution lifecycle on stock
+Hermes (no Hermes core patch, no new plugin tools, no new subprocess module).
+
+What lives under ``<omh_home>/runtime/kanban_lifecycle/<board_ref>/``:
+  - ``contracts/<idempotency_digest>.json``: declarative verification and
+    lineage contracts registered when OMH compiles a DAG to Kanban tasks.
+  - ``bindings/<task_id>.json``: host-observed bindings from a concrete Hermes
+    task id (``t_xxxxxxxx``) to its contract, declared parent task ids, and
+    recorded completion commit SHAs.
+  - ``receipts/<task_id>.json``: OMH-minted ``kanban_verification_receipt/v1``
+    records written only after OMH runs the contract's verification commands
+    through ``tools/evidence_tool.py::run_verification_command`` against a clean
+    git worktree and verifies that ``HEAD`` stayed unchanged before and after
+    the commands ran.
+
+Authority boundary (stated plainly):
+  - Within Hermes agent sessions where the OMH plugin is loaded,
+    ``pre_tool_call`` fails closed on ``kanban_complete`` and
+    ``kanban_request_review`` whenever a task has a registered OMH verification
+    contract and lacks a matching clean receipt or required parent commit
+    ancestry.
+  - Direct out-of-band operator mutations (for example raw ``hermes kanban``
+    CLI or dashboard moves) happen outside ``pre_tool_call``; OMH read-only
+    surfaces (HUD lanes, board view, TUI, and ``kanban_show`` readback) still
+    project those tasks fail-closed as ``reported done`` / ``unverified``
+    unless a valid matching receipt exists for the task's run and commit.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Final
+
+from .kanban_board_reader import current_board, kanban_db_path
+from .kanban_receipt_store import (
+    KANBAN_LIFECYCLE_STORE_DIR,
+    RECEIPT_SCHEMA_VERSION,
+    lifecycle_board_ref,
+    load_lifecycle_receipt,
+    load_lifecycle_recorded_head_sha,
+)
+from .sqlite_readonly import connect_readonly
+from .tools import evidence_tool as _evidence_tool
+
+CONTRACT_SCHEMA_VERSION: Final = "omh_kanban_contract/v1"
+BINDING_SCHEMA_VERSION: Final = "omh_kanban_task_binding/v1"
+RECEIPT_LEDGER_SCHEMA_VERSION: Final = "omh_kanban_receipt_ledger/v1"
+
+_TASK_ID_RE: Final = re.compile(r"t_[0-9a-f]{8}\Z")
+_SHA1_HEX_RE: Final = re.compile(r"[0-9a-f]{40}\Z")
+_SHA256_HEX_RE: Final = re.compile(r"[0-9a-f]{64}\Z")
+_UTC_ISO_RE: Final = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_VALID_SNAPSHOT_MODES: Final = frozenset({"detached_commit", "clean_worktree"})
+_VALID_CHECK_TIERS: Final = frozenset({"unit", "integration", "ui_preview"})
+_VALID_CHECK_STATUSES: Final = frozenset({"passed", "failed"})
+_VALID_LIFECYCLE_GATED_TOOLS: Final = frozenset({"kanban_complete", "kanban_request_review"})
+_GIT_READ_TIMEOUT_SECONDS: Final = 15
+_MAX_RECORD_BYTES: Final = 262_144
+_MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
+_SECRET_LINE_RE: Final = re.compile(
+    r"(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})"
+)
+_SHELL_METACHAR_RE: Final = re.compile(r"[\n\r;&|`$<>(){}]")
+_FORBIDDEN_PROGRAMS: Final = frozenset(
+    {
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "fish",
+        "ksh",
+        "csh",
+        "tcsh",
+        "pwsh",
+        "powershell",
+        "cmd",
+        "cmd.exe",
+        "gh",
+        "hub",
+        "glab",
+        "tea",
+        "sudo",
+        "su",
+        "doas",
+        "curl",
+        "wget",
+        "http",
+        "ssh",
+        "scp",
+        "sftp",
+        "rsync",
+        "nc",
+        "ncat",
+        "rm",
+        "rmdir",
+        "mv",
+        "cp",
+        "chmod",
+        "chown",
+        "dd",
+        "tee",
+        "ln",
+        "mktemp",
+        "pip",
+        "pip3",
+        "uv",
+        "npm",
+        "pnpm",
+        "yarn",
+        "twine",
+        "brew",
+        "apt",
+        "apt-get",
+    }
+)
+# Programs that run their arguments as another program (`env sh -c ...`)
+# would carry any forbidden program past the head check above.
+_FORBIDDEN_WRAPPERS: Final = frozenset(
+    {"env", "xargs", "nohup", "nice", "timeout", "time", "command", "exec", "stdbuf", "busybox"}
+)
+_PYTHON_HEAD_RE: Final = re.compile(r"python[0-9.]*")
+_FORBIDDEN_GIT_VERBS: Final = frozenset(
+    {
+        "push",
+        "pull",
+        "fetch",
+        "remote",
+        "merge",
+        "rebase",
+        "commit",
+        "reset",
+        "clean",
+        "checkout",
+        "switch",
+        "cherry-pick",
+        "revert",
+        "tag",
+        "branch",
+        "stash",
+        "add",
+        "rm",
+        "mv",
+        "am",
+        "apply",
+        "init",
+        "clone",
+        "worktree",
+        "gc",
+        "prune",
+        "config",
+    }
+)
+
+
+def _utc_now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _canonical_json(payload: object) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _clean_sha(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip().lower()
+    return text if _SHA1_HEX_RE.fullmatch(text) else ""
+
+
+def _clean_task_id(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    return text if _TASK_ID_RE.fullmatch(text) else ""
+
+
+def _board_slug(board: object, hermes_home: str | Path | None = None) -> str:
+    text = str(board or "").strip().lower()
+    if text:
+        return text
+    if hermes_home:
+        return current_board(hermes_home)
+    return "default"
+
+
+def board_ref(board: object, hermes_home: str | Path | None = None) -> str:
+    """Stable filesystem-safe identifier for one board name."""
+    slug = _board_slug(board, hermes_home)
+    return lifecycle_board_ref(slug)
+
+
+def _store_root(omh_home: str | Path, board: object, hermes_home: str | Path | None = None) -> Path:
+    return Path(omh_home).expanduser() / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / board_ref(board, hermes_home)
+
+
+def _contract_path(omh_home: str | Path, board: object, idempotency_key: str, hermes_home: str | Path | None = None) -> Path:
+    return _store_root(omh_home, board, hermes_home) / "contracts" / f"{_sha256_text(idempotency_key)}.json"
+
+
+def _binding_path(omh_home: str | Path, board: object, task_id: str, hermes_home: str | Path | None = None) -> Path:
+    return _store_root(omh_home, board, hermes_home) / "bindings" / f"{task_id}.json"
+
+
+def _receipt_path(omh_home: str | Path, board: object, task_id: str, hermes_home: str | Path | None = None) -> Path:
+    return _store_root(omh_home, board, hermes_home) / "receipts" / f"{task_id}.json"
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size > _MAX_RECORD_BYTES:
+            return None
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("refusing to write kanban lifecycle store through a symlink")
+    rendered = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(rendered)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def normalize_verify_commands(raw_commands: object) -> list[dict[str, Any]]:
+    """Validate and canonicalize a list of declarative verification checks."""
+    if not isinstance(raw_commands, Sequence) or isinstance(raw_commands, (str, bytes)):
+        raise ValueError("verify_commands must be a non-empty list")
+    normalized: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for raw in raw_commands:
+        if not isinstance(raw, Mapping):
+            raise ValueError("each verify_command must be an object")
+        check_id = str(raw.get("check_id") or "").strip()
+        if not check_id or check_id in seen_ids:
+            raise ValueError(f"invalid or duplicate check_id: {check_id!r}")
+        seen_ids.add(check_id)
+        tier = str(raw.get("tier") or "").strip()
+        if tier not in _VALID_CHECK_TIERS:
+            raise ValueError(f"invalid verify_command tier: {tier!r}")
+        argv_raw = raw.get("argv")
+        if not isinstance(argv_raw, Sequence) or isinstance(argv_raw, (str, bytes)) or not argv_raw:
+            raise ValueError(f"verify_command {check_id!r} requires a non-empty argv list")
+        argv: list[str] = []
+        for token in argv_raw:
+            if not isinstance(token, str) or not token.strip():
+                raise ValueError(f"verify_command {check_id!r} contains an invalid argv token")
+            argv.append(token)
+        safety_err = validate_verification_argv(argv)
+        if safety_err:
+            raise ValueError(f"verify_command {check_id!r} rejected: {safety_err}")
+        entry: dict[str, Any] = {"check_id": check_id, "tier": tier, "argv": argv}
+        env_keys_raw = raw.get("env_keys")
+        if env_keys_raw is not None:
+            if not isinstance(env_keys_raw, Sequence) or isinstance(env_keys_raw, (str, bytes)):
+                raise ValueError(f"verify_command {check_id!r} env_keys must be a list of strings")
+            env_keys: list[str] = []
+            for key in env_keys_raw:
+                if not isinstance(key, str) or not key.strip() or "=" in key:
+                    raise ValueError(f"verify_command {check_id!r} contains an invalid env_key")
+                env_keys.append(key.strip())
+            entry["env_keys"] = env_keys
+        timeout_raw = raw.get("timeout_s")
+        if timeout_raw is not None:
+            if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int) or not (1 <= timeout_raw <= 86_400):
+                raise ValueError(f"verify_command {check_id!r} timeout_s must be an int in 1..86400")
+            entry["timeout_s"] = timeout_raw
+        claim_scope = raw.get("claim_scope")
+        if claim_scope is not None:
+            if not isinstance(claim_scope, str) or not claim_scope.strip():
+                raise ValueError(f"verify_command {check_id!r} claim_scope must be a non-empty string")
+            entry["claim_scope"] = claim_scope.strip()
+        normalized.append(entry)
+    if not normalized:
+        raise ValueError("verify_commands must contain at least one check")
+    return normalized
+
+
+def compute_checks_digest(verify_commands: Sequence[Mapping[str, Any]]) -> str:
+    """Deterministic SHA-256 digest over ordered verification commands."""
+    canonical = [
+        {
+            "check_id": str(item.get("check_id") or ""),
+            "tier": str(item.get("tier") or ""),
+            "argv": [str(tok) for tok in item.get("argv", [])],
+            **({"env_keys": [str(k) for k in item["env_keys"]]} if isinstance(item.get("env_keys"), list) else {}),
+            **({"timeout_s": int(item["timeout_s"])} if isinstance(item.get("timeout_s"), int) and not isinstance(item.get("timeout_s"), bool) else {}),
+            **({"claim_scope": str(item["claim_scope"])} if isinstance(item.get("claim_scope"), str) and item["claim_scope"] else {}),
+        }
+        for item in verify_commands
+    ]
+    return _sha256_text(_canonical_json({"schema": "kanban_checks_digest/v1", "checks": canonical}))
+
+
+def validate_verification_argv(argv: Sequence[str]) -> str | None:
+    """Fail-closed command safety check before running a contract verification check."""
+    if not argv:
+        return "empty_command"
+    for token in argv:
+        if not isinstance(token, str) or not token or any(ord(ch) < 32 or ord(ch) == 127 for ch in token):
+            return "invalid_control_character"
+        if _SHELL_METACHAR_RE.search(token):
+            return "shell_metacharacters_not_allowed"
+    head = Path(argv[0]).name.lower()
+    if head in _FORBIDDEN_PROGRAMS or head in _FORBIDDEN_WRAPPERS:
+        return f"forbidden_program:{head}"
+    for token in argv[1:]:
+        low = token.lower()
+        if low in {"-c", "--eval", "-e"} and (_PYTHON_HEAD_RE.fullmatch(head) or head in {"node", "perl", "ruby"}):
+            return f"inline_code_not_allowed:{head}"
+    if head == "git":
+        # The verb must come first: a global option before it (`-c k=v`,
+        # `-C <dir>`, `--git-dir=...`) both hides the verb from the check
+        # below and can retarget or reconfigure git.
+        if len(argv) < 2 or argv[1].startswith("-"):
+            return "forbidden_git_option"
+        verb = argv[1].lower()
+        if verb in _FORBIDDEN_GIT_VERBS:
+            return f"forbidden_git_verb:{verb}"
+        if any(tok.startswith(("--config", "--exec-path", "--output")) or "alias." in tok or "core." in tok for tok in argv[1:]):
+            return "forbidden_git_option"
+    return None
+
+
+def _scrub_excerpt(text: str) -> str:
+    clipped = text.strip()
+    if len(clipped) > _MAX_OUTPUT_EXCERPT_CHARS:
+        clipped = clipped[-_MAX_OUTPUT_EXCERPT_CHARS:]
+    return _SECRET_LINE_RE.sub("[REDACTED]", clipped)
+
+
+def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
+    """Run one bounded read-only git command via the allowlisted evidence runner."""
+    run = _evidence_tool.run_verification_command(argv, workdir=workdir, timeout=_GIT_READ_TIMEOUT_SECONDS)
+    if run.get("outcome") != "exited":
+        return None, str(run.get("output") or "")
+    code = run.get("exit_code")
+    return (code if isinstance(code, int) else None), str(run.get("output") or "")
+
+
+def _git_head_sha(workdir: Path) -> str:
+    code, out = _git_read(workdir, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "HEAD"])
+    if code != 0:
+        return ""
+    return _clean_sha(out.splitlines()[0] if out.splitlines() else "")
+
+
+def _git_is_clean(workdir: Path) -> tuple[bool, str]:
+    code, out = _git_read(
+        workdir,
+        ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
+    )
+    if code != 0:
+        return False, "git_status_failed"
+    if out.strip():
+        return False, "dirty_worktree"
+    return True, ""
+
+
+def _git_is_ancestor(workdir: Path, ancestor_sha: str, descendant_ref: str = "HEAD") -> bool:
+    clean = _clean_sha(ancestor_sha)
+    if not clean:
+        return False
+    code, _ = _git_read(
+        workdir,
+        ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "merge-base", "--is-ancestor", clean, descendant_ref],
+    )
+    return code == 0
+
+
+def register_compiled_dag_contracts(
+    *,
+    omh_home: str | Path,
+    board: str,
+    dag_id: str,
+    node_bindings: Mapping[str, Mapping[str, Any]],
+    hermes_home: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Persist per-node verification/lineage contracts keyed by idempotency_key."""
+    written: list[dict[str, Any]] = []
+    board_name = _board_slug(board, hermes_home)
+    now = _utc_now()
+    for node_id, binding in sorted(node_bindings.items()):
+        idempotency_key = str(binding.get("idempotency_key") or "").strip()
+        if not idempotency_key:
+            continue
+        verify_required = bool(binding.get("verify_required", False))
+        raw_commands = binding.get("verify_commands")
+        commands: list[dict[str, Any]] = []
+        checks_digest = ""
+        if raw_commands:
+            commands = normalize_verify_commands(raw_commands)
+            checks_digest = compute_checks_digest(commands)
+            verify_required = True
+        parent_nodes = [str(p).strip() for p in binding.get("depends_on", []) if isinstance(p, str) and p.strip()]
+        parent_idempotency_keys = [
+            str(node_bindings[p].get("idempotency_key") or "").strip()
+            for p in parent_nodes
+            if p in node_bindings and str(node_bindings[p].get("idempotency_key") or "").strip()
+        ]
+        record: dict[str, Any] = {
+            "schema_version": CONTRACT_SCHEMA_VERSION,
+            "board": board_name,
+            "dag_id": str(dag_id),
+            "node_id": str(node_id),
+            "idempotency_key": idempotency_key,
+            "verify_required": verify_required,
+            "verify_commands": commands,
+            "checks_digest": checks_digest,
+            "depends_on_nodes": parent_nodes,
+            "parent_idempotency_keys": parent_idempotency_keys,
+            "lane_role": str(binding.get("lane_role") or ""),
+            "registered_at": now,
+        }
+        _atomic_write_json(_contract_path(omh_home, board_name, idempotency_key, hermes_home), record)
+        written.append(record)
+    return written
+
+
+def register_task_contract(
+    *,
+    omh_home: str | Path,
+    board: str,
+    task_id: str,
+    verify_required: bool = True,
+    verify_commands: Sequence[Mapping[str, Any]] | None = None,
+    parent_task_ids: Sequence[str] = (),
+    idempotency_key: str = "",
+    dag_id: str = "",
+    node_id: str = "",
+    hermes_home: str | Path | None = None,
+) -> dict[str, Any]:
+    """Directly register or update a task-level verification/lineage contract."""
+    clean_tid = _clean_task_id(task_id)
+    if not clean_tid:
+        raise ValueError(f"invalid task_id: {task_id!r}")
+    board_name = _board_slug(board, hermes_home)
+    commands = normalize_verify_commands(verify_commands) if verify_commands else []
+    if verify_required and not commands:
+        raise ValueError("verify_required=True requires at least one verify_command")
+    checks_digest = compute_checks_digest(commands) if commands else ""
+    existing = _read_json(_binding_path(omh_home, board_name, clean_tid, hermes_home)) or {}
+    parents = sorted({_clean_task_id(p) for p in parent_task_ids if _clean_task_id(p)})
+    record: dict[str, Any] = {
+        **existing,
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "board": board_name,
+        "task_id": clean_tid,
+        "idempotency_key": idempotency_key or str(existing.get("idempotency_key") or ""),
+        "dag_id": dag_id or str(existing.get("dag_id") or ""),
+        "node_id": node_id or str(existing.get("node_id") or ""),
+        "verify_required": bool(verify_required or bool(commands)),
+        "verify_commands": commands,
+        "checks_digest": checks_digest,
+        "parent_task_ids": parents or list(existing.get("parent_task_ids") or []),
+        "updated_at": _utc_now(),
+    }
+    _atomic_write_json(_binding_path(omh_home, board_name, clean_tid, hermes_home), record)
+    return record
+
+
+def bind_created_task_from_tool_result(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    tool_args: Mapping[str, Any],
+    tool_result: object,
+) -> dict[str, Any] | None:
+    """When ``kanban_create`` succeeds, bind the created task_id to any registered DAG contract."""
+    parsed = _parse_tool_result_dict(tool_result)
+    if not parsed or parsed.get("ok") is not True:
+        return None
+    task_id = _clean_task_id(parsed.get("task_id"))
+    if not task_id:
+        return None
+    board_name = _board_slug(tool_args.get("board"), hermes_home)
+    idempotency_key = str(tool_args.get("idempotency_key") or "").strip()
+    contract = _read_json(_contract_path(omh_home, board_name, idempotency_key, hermes_home)) if idempotency_key else None
+    raw_parents = tool_args.get("parents")
+    parent_ids = sorted(
+        {_clean_task_id(p) for p in raw_parents if _clean_task_id(p)}
+        if isinstance(raw_parents, Sequence) and not isinstance(raw_parents, (str, bytes))
+        else set()
+    )
+    if contract is None and not idempotency_key:
+        return None
+    existing = _read_json(_binding_path(omh_home, board_name, task_id, hermes_home)) or {}
+    record: dict[str, Any] = {
+        **existing,
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "board": board_name,
+        "task_id": task_id,
+        "idempotency_key": idempotency_key or str(existing.get("idempotency_key") or ""),
+        "dag_id": str((contract or {}).get("dag_id") or existing.get("dag_id") or ""),
+        "node_id": str((contract or {}).get("node_id") or existing.get("node_id") or ""),
+        "verify_required": bool((contract or {}).get("verify_required", existing.get("verify_required", False))),
+        "verify_commands": list((contract or {}).get("verify_commands") or existing.get("verify_commands") or []),
+        "checks_digest": str((contract or {}).get("checks_digest") or existing.get("checks_digest") or ""),
+        "parent_idempotency_keys": list((contract or {}).get("parent_idempotency_keys") or existing.get("parent_idempotency_keys") or []),
+        "parent_task_ids": sorted(set(existing.get("parent_task_ids") or []) | set(parent_ids)),
+        "updated_at": _utc_now(),
+    }
+    _atomic_write_json(_binding_path(omh_home, board_name, task_id, hermes_home), record)
+    return record
+
+
+def record_linked_parent_from_tool_result(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    tool_args: Mapping[str, Any],
+    tool_result: object,
+) -> dict[str, Any] | None:
+    """Record ``kanban_link(parent_id, child_id)`` edges in the child binding if one exists."""
+    parsed = _parse_tool_result_dict(tool_result)
+    if not parsed or parsed.get("ok") is not True:
+        return None
+    parent_id = _clean_task_id(tool_args.get("parent_id"))
+    child_id = _clean_task_id(tool_args.get("child_id"))
+    if not parent_id or not child_id:
+        return None
+    board_name = _board_slug(tool_args.get("board"), hermes_home)
+    path = _binding_path(omh_home, board_name, child_id, hermes_home)
+    existing = _read_json(path)
+    if existing is None:
+        return None
+    parents = sorted(set(existing.get("parent_task_ids") or []) | {parent_id})
+    existing["parent_task_ids"] = parents
+    existing["updated_at"] = _utc_now()
+    _atomic_write_json(path, existing)
+    return existing
+
+
+def _parse_tool_result_dict(tool_result: object) -> dict[str, Any] | None:
+    if isinstance(tool_result, Mapping):
+        return dict(tool_result)
+    if not isinstance(tool_result, str) or not tool_result.strip():
+        return None
+    text = tool_result.strip()
+    if text.startswith("[OMH board readback]") and "\n" in text:
+        text = text.split("\n", 1)[1].strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _read_hermes_task_snapshot(
+    hermes_home: str | Path,
+    board: str,
+    task_id: str,
+) -> dict[str, Any] | None:
+    """Read one task, its latest run, parents, and review_requested run from stock Hermes DB (read-only)."""
+    clean_tid = _clean_task_id(task_id)
+    if not clean_tid:
+        return None
+    db = kanban_db_path(hermes_home, board)
+    if db is None or not db.is_file():
+        return None
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = connect_readonly(db, timeout=0.25)
+        conn.row_factory = sqlite3.Row
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        select_cols = ["id", "status", "assignee", "workspace_kind", "workspace_path"]
+        for optional in ("branch_name", "idempotency_key", "current_run_id"):
+            if optional in cols:
+                select_cols.append(optional)
+        row = conn.execute(
+            f"SELECT {', '.join(select_cols)} FROM tasks WHERE id = ?",
+            (clean_tid,),
+        ).fetchone()
+        if row is None:
+            return None
+        task = {col: row[col] for col in select_cols}
+        runs = conn.execute(
+            "SELECT id, status, outcome, metadata, started_at, ended_at FROM task_runs WHERE task_id = ? ORDER BY id DESC LIMIT 5",
+            (clean_tid,),
+        ).fetchall()
+        latest_run = dict(runs[0]) if runs else None
+        parents = [
+            str(r[0])
+            for r in conn.execute("SELECT parent_id FROM task_links WHERE child_id = ? ORDER BY parent_id", (clean_tid,)).fetchall()
+            if _clean_task_id(r[0])
+        ]
+        review_req = conn.execute(
+            "SELECT run_id, payload FROM task_events WHERE task_id = ? AND kind = 'review_requested' ORDER BY id DESC LIMIT 1",
+            (clean_tid,),
+        ).fetchone()
+        claimed_src = ""
+        if latest_run is not None:
+            claimed = conn.execute(
+                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'claimed' AND run_id = ? ORDER BY id DESC LIMIT 1",
+                (clean_tid, latest_run["id"]),
+            ).fetchone()
+            if claimed and isinstance(claimed["payload"], str):
+                try:
+                    cp = json.loads(claimed["payload"])
+                    if isinstance(cp, dict) and isinstance(cp.get("source_status"), str):
+                        claimed_src = cp["source_status"]
+                except ValueError:
+                    pass
+        task["latest_run"] = latest_run
+        task["parent_ids"] = parents
+        task["review_requested_run_id"] = int(review_req["run_id"]) if review_req and isinstance(review_req["run_id"], int) else None
+        task["claimed_source_status"] = claimed_src
+        return task
+    except (OSError, sqlite3.Error):
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+
+def load_task_contract(
+    *,
+    omh_home: str | Path,
+    board: str,
+    task_id: str,
+    idempotency_key: str = "",
+    hermes_home: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Resolve the active verification/lineage contract for ``task_id``."""
+    clean_tid = _clean_task_id(task_id)
+    if not clean_tid:
+        return None
+    board_name = _board_slug(board, hermes_home)
+    binding = _read_json(_binding_path(omh_home, board_name, clean_tid, hermes_home))
+    # A binding carries the contract only once `kanban_create` was observed or
+    # the task was registered directly. `verify-task` and the completion
+    # observer also write bare bindings (run heads only); such a binding must
+    # not hide the idempotency-keyed contract, or one failed verify-task run
+    # (or a task created outside this session's hooks) opens the gate.
+    if binding is not None and ("verify_required" in binding or binding.get("verify_commands")):
+        return binding
+    idem = idempotency_key.strip() or str((binding or {}).get("idempotency_key") or "").strip()
+    if not idem and hermes_home:
+        snap = _read_hermes_task_snapshot(hermes_home, board_name, clean_tid)
+        if snap and isinstance(snap.get("idempotency_key"), str):
+            idem = snap["idempotency_key"].strip()
+    if idem:
+        contract = _read_json(_contract_path(omh_home, board_name, idem, hermes_home))
+        if contract is not None:
+            if binding is not None:
+                return {**binding, **contract, "parent_task_ids": list(binding.get("parent_task_ids") or [])}
+            return contract
+    return binding
+
+
+def load_task_receipt(
+    *,
+    omh_home: str | Path,
+    board: str,
+    task_id: str,
+    hermes_home: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Load the latest OMH-minted verification receipt for ``task_id``, if any."""
+    return load_lifecycle_receipt(omh_home, board=_board_slug(board, hermes_home), task_id=task_id)
+
+
+def load_task_recorded_head_sha(
+    *,
+    omh_home: str | Path,
+    board: str,
+    task_id: str,
+    run_id: int | None = None,
+    hermes_home: str | Path | None = None,
+) -> str:
+    """Return the commit SHA observed by OMH for ``task_id`` (optionally scoped to ``run_id``)."""
+    return load_lifecycle_recorded_head_sha(
+        omh_home,
+        board=_board_slug(board, hermes_home),
+        task_id=task_id,
+        run_id=run_id,
+    )
+
+
+def _resolve_target_run_id(snapshot: Mapping[str, Any], *, explicit_run_id: int | None = None) -> int | None:
+    if isinstance(explicit_run_id, int) and not isinstance(explicit_run_id, bool) and explicit_run_id > 0:
+        return explicit_run_id
+    latest = snapshot.get("latest_run")
+    latest_id = latest.get("id") if isinstance(latest, Mapping) else None
+    current_id = snapshot.get("current_run_id")
+    active_id = current_id if isinstance(current_id, int) and not isinstance(current_id, bool) and current_id > 0 else (
+        latest_id if isinstance(latest_id, int) and not isinstance(latest_id, bool) and latest_id > 0 else None
+    )
+    status = str(snapshot.get("status") or "").strip().lower()
+    claimed_src = str(snapshot.get("claimed_source_status") or "").strip().lower()
+    is_review_run = status == "review" or claimed_src == "review"
+    if isinstance(latest, Mapping) and isinstance(latest.get("metadata"), str):
+        try:
+            meta = json.loads(latest["metadata"])
+            if isinstance(meta, dict) and str(meta.get("source_status") or "").strip().lower() == "review":
+                is_review_run = True
+        except ValueError:
+            pass
+    rev_run = snapshot.get("review_requested_run_id")
+    if is_review_run and isinstance(rev_run, int) and not isinstance(rev_run, bool) and rev_run > 0:
+        if active_id is None or rev_run <= active_id:
+            return rev_run
+    return active_id
+
+
+def _resolve_parent_commit_sha(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    board: str,
+    parent_id: str,
+) -> str:
+    snap = _read_hermes_task_snapshot(hermes_home, board, parent_id)
+    if snap is not None:
+        if str(snap.get("status") or "").strip().lower() not in {"done", "review", "archived"}:
+            return ""
+        parent_contract = load_task_contract(
+            omh_home=omh_home,
+            board=board,
+            task_id=parent_id,
+            idempotency_key=str(snap.get("idempotency_key") or ""),
+            hermes_home=hermes_home,
+        )
+        target_run_id = _resolve_target_run_id(snap)
+        if parent_contract and parent_contract.get("verify_required"):
+            receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=parent_id, hermes_home=hermes_home)
+            if (
+                receipt is not None
+                and target_run_id is not None
+                and _receipt_is_structurally_valid(receipt, expected_task_id=parent_id)
+                and receipt.get("run_id") == target_run_id
+                and receipt.get("dirty") is False
+                and receipt.get("ok") is True
+                and all(c.get("status") == "passed" and c.get("exit_code") == 0 for c in receipt.get("checks", []))
+            ):
+                expected_digest = str(parent_contract.get("checks_digest") or "")
+                if not expected_digest and parent_contract.get("verify_commands"):
+                    expected_digest = compute_checks_digest(normalize_verify_commands(parent_contract["verify_commands"]))
+                if expected_digest and receipt.get("checks_digest") == expected_digest:
+                    return _clean_sha(receipt.get("commit_sha"))
+            return ""
+        recorded = load_task_recorded_head_sha(
+            omh_home=omh_home,
+            board=board,
+            task_id=parent_id,
+            run_id=target_run_id,
+            hermes_home=hermes_home,
+        )
+        if recorded:
+            return recorded
+        latest = snap.get("latest_run")
+        if isinstance(latest, Mapping) and isinstance(latest.get("metadata"), str):
+            try:
+                meta = json.loads(latest["metadata"])
+                if isinstance(meta, dict):
+                    sha = _clean_sha(meta.get("head_sha") or meta.get("commit_sha"))
+                    if sha:
+                        return sha
+            except ValueError:
+                pass
+        ws = str(snap.get("workspace_path") or "").strip()
+        if ws and Path(ws).is_dir():
+            return _git_head_sha(Path(ws))
+        return ""
+    return load_task_recorded_head_sha(omh_home=omh_home, board=board, task_id=parent_id, hermes_home=hermes_home)
+
+
+def _check_parent_lineage(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    board: str,
+    workdir: Path,
+    parent_ids: Sequence[str],
+) -> tuple[bool, str, dict[str, str]]:
+    """Verify that every parent's verified/recorded commit is an ancestor of ``workdir`` HEAD."""
+    resolved: dict[str, str] = {}
+    for parent_id in sorted({_clean_task_id(p) for p in parent_ids if _clean_task_id(p)}):
+        parent_sha = _resolve_parent_commit_sha(
+            omh_home=omh_home,
+            hermes_home=hermes_home,
+            board=board,
+            parent_id=parent_id,
+        )
+        if not parent_sha:
+            return False, f"parent_commit_unrecorded:{parent_id}", resolved
+        if not _git_is_ancestor(workdir, parent_sha, "HEAD"):
+            return False, f"parent_lineage_missing:{parent_id}:{parent_sha[:12]}", resolved
+        resolved[parent_id] = parent_sha
+    return True, "", resolved
+
+
+def verify_kanban_task(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    board: str,
+    task_id: str,
+    run_id: int | None = None,
+    workdir_override: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run the registered verification contract for ``task_id`` and persist a host-minted receipt."""
+    clean_tid = _clean_task_id(task_id)
+    if not clean_tid:
+        raise ValueError(f"invalid task_id: {task_id!r}")
+    board_name = _board_slug(board, hermes_home)
+    snapshot = _read_hermes_task_snapshot(hermes_home, board_name, clean_tid)
+    if snapshot is None:
+        raise ValueError(f"task_not_found:{clean_tid}")
+    contract = load_task_contract(
+        omh_home=omh_home,
+        board=board_name,
+        task_id=clean_tid,
+        idempotency_key=str(snapshot.get("idempotency_key") or ""),
+        hermes_home=hermes_home,
+    )
+    if contract is None or not contract.get("verify_commands"):
+        raise ValueError(f"missing_verify_contract:{clean_tid}")
+
+    commands = normalize_verify_commands(contract["verify_commands"])
+    checks_digest = compute_checks_digest(commands)
+    target_run_id = _resolve_target_run_id(snapshot, explicit_run_id=run_id)
+    if target_run_id is None:
+        raise ValueError(f"missing_active_run:{clean_tid}")
+
+    ws_raw = str(workdir_override) if workdir_override is not None else str(snapshot.get("workspace_path") or "")
+    ws = Path(ws_raw).expanduser() if ws_raw else None
+    if ws is None or not ws.is_dir():
+        raise ValueError(f"workspace_unavailable:{clean_tid}")
+
+    head_before = _git_head_sha(ws)
+    if not head_before:
+        raise ValueError(f"git_head_unreadable:{clean_tid}")
+    clean_before, clean_err = _git_is_clean(ws)
+    if not clean_before:
+        return _persist_and_return_receipt(
+            omh_home=omh_home,
+            hermes_home=hermes_home,
+            board=board_name,
+            task_id=clean_tid,
+            run_id=target_run_id,
+            commit_sha=head_before,
+            checks_digest=checks_digest,
+            dirty=True,
+            ok=False,
+            checks=[],
+            lineage_parents={},
+            refusal_reason=clean_err or "dirty_worktree",
+        )
+
+    all_parents = sorted(set(snapshot.get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+    lineage_ok, lineage_err, lineage_parents = _check_parent_lineage(
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+        board=board_name,
+        workdir=ws,
+        parent_ids=all_parents,
+    )
+    if not lineage_ok:
+        return _persist_and_return_receipt(
+            omh_home=omh_home,
+            hermes_home=hermes_home,
+            board=board_name,
+            task_id=clean_tid,
+            run_id=target_run_id,
+            commit_sha=head_before,
+            checks_digest=checks_digest,
+            dirty=False,
+            ok=False,
+            checks=[],
+            lineage_parents=lineage_parents,
+            refusal_reason=lineage_err,
+        )
+
+    check_results: list[dict[str, Any]] = []
+    all_passed = True
+    for cmd in commands:
+        argv = list(cmd["argv"])
+        unsafe = validate_verification_argv(argv)
+        if unsafe is not None:
+            all_passed = False
+            check_results.append(
+                {
+                    "check_id": cmd["check_id"],
+                    "tier": cmd["tier"],
+                    "status": "failed",
+                    "exit_code": -1,
+                    "artifact_refs": [],
+                    "failure_excerpt": unsafe,
+                }
+            )
+            continue
+        # The contract's declared timeout (validated 1..86400) is the bound; a
+        # hidden lower cap would time out a slow suite on every run and block
+        # completion for good.
+        timeout_s = int(cmd.get("timeout_s") or 60)
+        run = _evidence_tool.run_verification_command(argv, workdir=ws, timeout=timeout_s)
+        outcome = str(run.get("outcome") or "")
+        exit_code = run.get("exit_code") if isinstance(run.get("exit_code"), int) else -1
+        output = str(run.get("output") or "")
+        no_tests = _evidence_tool._no_tests_ran(argv, exit_code, output) if outcome == "exited" else False
+        passed = outcome == "exited" and exit_code == 0 and not no_tests
+        if not passed:
+            all_passed = False
+        entry: dict[str, Any] = {
+            "check_id": cmd["check_id"],
+            "tier": cmd["tier"],
+            "status": "passed" if passed else "failed",
+            "exit_code": 0 if passed else (exit_code if exit_code != 0 else 5),
+            "artifact_refs": [],
+        }
+        if not passed:
+            entry["failure_excerpt"] = _scrub_excerpt(output or outcome)
+        check_results.append(entry)
+
+    head_after = _git_head_sha(ws)
+    clean_after, clean_after_err = _git_is_clean(ws)
+    dirty_final = not clean_after or head_after != head_before
+    final_ok = all_passed and not dirty_final and bool(check_results)
+    refusal = ""
+    if not clean_after:
+        refusal = clean_after_err or "worktree_dirtied_during_verification"
+    elif head_after != head_before:
+        refusal = "head_moved_during_verification"
+    elif not all_passed:
+        refusal = "checks_failed"
+
+    return _persist_and_return_receipt(
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+        board=board_name,
+        task_id=clean_tid,
+        run_id=target_run_id,
+        commit_sha=head_before,
+        checks_digest=checks_digest,
+        dirty=dirty_final,
+        ok=final_ok,
+        checks=check_results,
+        lineage_parents=lineage_parents,
+        refusal_reason=refusal,
+    )
+
+
+def _persist_and_return_receipt(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    board: str,
+    task_id: str,
+    run_id: int,
+    commit_sha: str,
+    checks_digest: str,
+    dirty: bool,
+    ok: bool,
+    checks: list[dict[str, Any]],
+    lineage_parents: dict[str, str],
+    refusal_reason: str = "",
+) -> dict[str, Any]:
+    verified_at = _utc_now()
+    receipt: dict[str, Any] = {
+        "schema_version": RECEIPT_SCHEMA_VERSION,
+        "task_id": task_id,
+        "run_id": run_id,
+        "commit_sha": commit_sha,
+        "snapshot_mode": "clean_worktree",
+        "checks_digest": checks_digest,
+        "verified_at": verified_at,
+        "dirty": bool(dirty),
+        "ok": bool(ok),
+        "checks": checks,
+        "lineage_parents": lineage_parents,
+    }
+    if refusal_reason:
+        receipt["refusal_reason"] = refusal_reason
+    envelope = {
+        "schema_version": RECEIPT_LEDGER_SCHEMA_VERSION,
+        "board": board,
+        "task_id": task_id,
+        "recorded_at": verified_at,
+        "receipt": receipt,
+    }
+    _atomic_write_json(_receipt_path(omh_home, board, task_id, hermes_home), envelope)
+
+    # Record run head SHA on binding so downstream children and read-only views can bind strictly.
+    bpath = _binding_path(omh_home, board, task_id, hermes_home)
+    binding = _read_json(bpath) or {
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "board": board,
+        "task_id": task_id,
+    }
+    run_heads = dict(binding.get("run_heads") or {}) if isinstance(binding.get("run_heads"), Mapping) else {}
+    run_heads[str(run_id)] = commit_sha
+    binding["run_heads"] = run_heads
+    if ok and not dirty:
+        binding["last_verified_commit_sha"] = commit_sha
+        binding["last_verified_run_id"] = run_id
+    binding["updated_at"] = verified_at
+    _atomic_write_json(bpath, binding)
+    return receipt
+
+
+def record_completed_task_head_sha(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    board: str,
+    task_id: str,
+) -> str:
+    """After ``kanban_complete`` or ``kanban_request_review`` succeeds, stamp the observed git HEAD."""
+    clean_tid = _clean_task_id(task_id)
+    if not clean_tid:
+        return ""
+    board_name = _board_slug(board, hermes_home)
+    snapshot = _read_hermes_task_snapshot(hermes_home, board_name, clean_tid)
+    if snapshot is None:
+        return ""
+    ws_raw = str(snapshot.get("workspace_path") or "").strip()
+    if not ws_raw or not Path(ws_raw).is_dir():
+        return ""
+    head = _git_head_sha(Path(ws_raw))
+    if not head:
+        return ""
+    bpath = _binding_path(omh_home, board_name, clean_tid, hermes_home)
+    binding = _read_json(bpath) or {
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "board": board_name,
+        "task_id": clean_tid,
+    }
+    run_id = _resolve_target_run_id(snapshot)
+    run_heads = dict(binding.get("run_heads") or {}) if isinstance(binding.get("run_heads"), Mapping) else {}
+    if run_id is not None:
+        run_heads[str(run_id)] = head
+    binding["run_heads"] = run_heads
+    binding["completed_commit_sha"] = head
+    binding["updated_at"] = _utc_now()
+    _atomic_write_json(bpath, binding)
+    return head
+
+
+def _receipt_is_structurally_valid(receipt: Mapping[str, Any], *, expected_task_id: str) -> bool:
+    if receipt.get("schema_version") != RECEIPT_SCHEMA_VERSION:
+        return False
+    if receipt.get("task_id") != expected_task_id:
+        return False
+    run_id = receipt.get("run_id")
+    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+        return False
+    if not _clean_sha(receipt.get("commit_sha")):
+        return False
+    if receipt.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES:
+        return False
+    digest = receipt.get("checks_digest")
+    if not isinstance(digest, str) or not _SHA256_HEX_RE.fullmatch(digest):
+        return False
+    verified_at = receipt.get("verified_at")
+    if not isinstance(verified_at, str) or not _UTC_ISO_RE.fullmatch(verified_at):
+        return False
+    if not isinstance(receipt.get("dirty"), bool) or not isinstance(receipt.get("ok"), bool):
+        return False
+    checks = receipt.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return False
+    for check in checks:
+        if not isinstance(check, Mapping):
+            return False
+        if not isinstance(check.get("check_id"), str) or not check["check_id"]:
+            return False
+        if check.get("tier") not in _VALID_CHECK_TIERS:
+            return False
+        if check.get("status") not in _VALID_CHECK_STATUSES:
+            return False
+        code = check.get("exit_code")
+        if isinstance(code, bool) or not isinstance(code, int):
+            return False
+        refs = check.get("artifact_refs")
+        if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+            return False
+    return True
+
+
+def evaluate_completion_gate(
+    *,
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    board: str,
+    task_id: str,
+    tool_name: str,
+) -> tuple[bool, str, str]:
+    """Fail-closed gate for ``kanban_complete`` / ``kanban_request_review`` on contracted tasks.
+
+    Returns ``(allowed, refusal_code, detail)``. Tasks with no registered OMH
+    verification/lineage contract are unaffected and pass through.
+    """
+    if tool_name not in _VALID_LIFECYCLE_GATED_TOOLS:
+        return True, "", ""
+    clean_tid = _clean_task_id(task_id)
+    if not clean_tid:
+        return True, "", ""
+    board_name = _board_slug(board, hermes_home)
+    snapshot = _read_hermes_task_snapshot(hermes_home, board_name, clean_tid)
+    idem = str(snapshot.get("idempotency_key") or "") if snapshot else ""
+    contract = load_task_contract(
+        omh_home=omh_home,
+        board=board_name,
+        task_id=clean_tid,
+        idempotency_key=idem,
+        hermes_home=hermes_home,
+    )
+    if contract is None or not contract.get("verify_required"):
+        return True, "", ""
+    if snapshot is None:
+        return False, "task_unreadable", f"could not read Hermes task {clean_tid} from board {board_name!r}"
+
+    ws_raw = str(snapshot.get("workspace_path") or "").strip()
+    ws = Path(ws_raw).expanduser() if ws_raw else None
+    if ws is None or not ws.is_dir():
+        return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
+    current_head = _git_head_sha(ws)
+    if not current_head:
+        return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}"
+    clean_now, clean_err = _git_is_clean(ws)
+    if not clean_now:
+        return False, clean_err or "dirty_worktree", f"workspace for {clean_tid} has uncommitted or untracked changes"
+
+    all_parents = sorted(set(snapshot.get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+    lineage_ok, lineage_err, _ = _check_parent_lineage(
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+        board=board_name,
+        workdir=ws,
+        parent_ids=all_parents,
+    )
+    if not lineage_ok:
+        return False, "parent_lineage_missing", f"{clean_tid} failed parent commit ancestry check ({lineage_err})"
+
+    target_run_id = _resolve_target_run_id(snapshot)
+    if target_run_id is None:
+        return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
+
+    receipt = load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
+    if receipt is None:
+        return (
+            False,
+            "missing_receipt",
+            f"no OMH verification receipt recorded for {clean_tid}; run `omh coding verify-task --board {board_name} --task-id {clean_tid}` first",
+        )
+    if not _receipt_is_structurally_valid(receipt, expected_task_id=clean_tid):
+        return False, "malformed_receipt", f"verification receipt for {clean_tid} is malformed"
+    if receipt.get("run_id") != target_run_id:
+        return (
+            False,
+            "stale_receipt_run",
+            f"receipt run_id={receipt.get('run_id')} does not match target run_id={target_run_id}",
+        )
+    if _clean_sha(receipt.get("commit_sha")) != current_head:
+        return (
+            False,
+            "stale_receipt_commit",
+            f"receipt commit_sha={receipt.get('commit_sha')} does not match current HEAD={current_head}",
+        )
+    expected_digest = str(contract.get("checks_digest") or "")
+    if not expected_digest and contract.get("verify_commands"):
+        expected_digest = compute_checks_digest(normalize_verify_commands(contract["verify_commands"]))
+    if not expected_digest or receipt.get("checks_digest") != expected_digest:
+        return False, "checks_digest_mismatch", f"receipt checks_digest does not match registered contract for {clean_tid}"
+    if receipt.get("dirty") is not False:
+        return False, "dirty_worktree", f"verification receipt for {clean_tid} recorded dirty=True"
+    if receipt.get("ok") is not True:
+        return False, "checks_failed", f"verification receipt for {clean_tid} recorded ok=False"
+    if any(c.get("status") != "passed" or c.get("exit_code") != 0 for c in receipt.get("checks", [])):
+        return False, "checks_failed", f"verification receipt for {clean_tid} contains a failed check"
+    return True, "", ""
+
+
+def kanban_lifecycle_pre_tool_directive(
+    *,
+    tool_name: object,
+    tool_input: object,
+    omh_home: str,
+    hermes_home: str,
+) -> dict[str, str] | None:
+    """``pre_tool_call`` directive that fails closed on unverified contracted Kanban completions."""
+    name = str(tool_name or "")
+    if name not in _VALID_LIFECYCLE_GATED_TOOLS or not omh_home or not hermes_home:
+        return None
+    args = tool_input if isinstance(tool_input, Mapping) else {}
+    task_id = _clean_task_id(args.get("task_id")) or _clean_task_id(os.environ.get("HERMES_KANBAN_TASK"))
+    if not task_id:
+        return None
+    board_name = _board_slug(args.get("board"), hermes_home)
+    allowed, code, detail = evaluate_completion_gate(
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+        board=board_name,
+        task_id=task_id,
+        tool_name=name,
+    )
+    if allowed:
+        return None
+    return {
+        "action": "block",
+        "message": (
+            f"OMH blocked `{name}` for {task_id} ({code}): {detail}. "
+            f"Commit clean changes, ensure required parent commits are in HEAD ancestry, "
+            f"and run `omh coding verify-task --board {board_name} --task-id {task_id}` before retrying."
+        ),
+    }
+
+
+def kanban_lifecycle_post_tool_observe(
+    *,
+    tool_name: object,
+    tool_input: object,
+    result: object,
+    status: str,
+    omh_home: str,
+    hermes_home: str,
+) -> None:
+    """Observe successful stock Kanban calls to maintain OMH task bindings and commit lineage."""
+    if not omh_home or not hermes_home or status.strip().lower() == "blocked":
+        return
+    name = str(tool_name or "")
+    args = tool_input if isinstance(tool_input, Mapping) else {}
+    try:
+        if name == "kanban_create":
+            bind_created_task_from_tool_result(
+                omh_home=omh_home,
+                hermes_home=hermes_home,
+                tool_args=args,
+                tool_result=result,
+            )
+        elif name == "kanban_link":
+            record_linked_parent_from_tool_result(
+                omh_home=omh_home,
+                hermes_home=hermes_home,
+                tool_args=args,
+                tool_result=result,
+            )
+        elif name in _VALID_LIFECYCLE_GATED_TOOLS:
+            parsed = _parse_tool_result_dict(result)
+            if parsed is None or parsed.get("ok") is True:
+                task_id = _clean_task_id(args.get("task_id")) or _clean_task_id(os.environ.get("HERMES_KANBAN_TASK"))
+                if task_id:
+                    record_completed_task_head_sha(
+                        omh_home=omh_home,
+                        hermes_home=hermes_home,
+                        board=_board_slug(args.get("board"), hermes_home),
+                        task_id=task_id,
+                    )
+    except (OSError, ValueError, TypeError):
+        return
+
+
+def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path) -> str:
+    """Compact one-line lineage & verification reminder for a dispatched Kanban worker turn."""
+    task_id = _clean_task_id(os.environ.get("HERMES_KANBAN_TASK"))
+    if not task_id or not omh_home or not hermes_home:
+        return ""
+    board_name = _board_slug(os.environ.get("HERMES_KANBAN_BOARD"), hermes_home)
+    snapshot = _read_hermes_task_snapshot(hermes_home, board_name, task_id)
+    idem = str(snapshot.get("idempotency_key") or "") if snapshot else ""
+    contract = load_task_contract(
+        omh_home=omh_home,
+        board=board_name,
+        task_id=task_id,
+        idempotency_key=idem,
+        hermes_home=hermes_home,
+    )
+    if contract is None or not contract.get("verify_required"):
+        return ""
+    all_parents = sorted(set((snapshot or {}).get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+    parent_parts: list[str] = []
+    for pid in all_parents[:4]:
+        sha = _resolve_parent_commit_sha(omh_home=omh_home, hermes_home=hermes_home, board=board_name, parent_id=pid)
+        parent_parts.append(f"{pid}@{sha[:12]}" if sha else f"{pid}@unrecorded")
+    lineage_note = f" Required parent commits in HEAD: {', '.join(parent_parts)}." if parent_parts else ""
+    return (
+        f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires a clean commit and "
+        f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
+    )

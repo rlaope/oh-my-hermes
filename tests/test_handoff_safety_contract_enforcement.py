@@ -2397,6 +2397,25 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
     ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "rev-parse", "HEAD")): (
+        "`git -c core.fsmonitor=false --no-optional-locks rev-parse HEAD` in the Kanban lifecycle "
+        "verifier and completion gate, run through the minimal-environment `run_verification_command` "
+        "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
+        "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
+        "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "requires a clean worktree before and after verification and before completion/review. "
+        "Read-only status check, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
+        "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "verifies that every parent task's committed SHA is an ancestor of the child worktree HEAD "
+        "on stock Hermes. Read-only local ancestry query, not the forbidden `merge` verb; names no "
+        "remote, writes nothing, and OMH never merges branches itself"
+    ),
 }
 
 # The executed forge invocations in `src/`. None is repository authority:
