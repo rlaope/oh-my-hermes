@@ -2,19 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import type { Backend } from "../backend";
+import type { Backend, SessionKind } from "../backend";
 import { ART_KINDS } from "../splash/art";
 import { LaunchSplash } from "../splash/LaunchSplash";
 import { captureLanding, screenHasContent } from "../terminal/landing";
 import { arrowSeq, isTerminalReport, withCtrl } from "../terminal/keys";
 import { Reattach } from "../terminal/reattach";
 import { WriteQueue } from "../terminal/writeQueue";
-import { MONO, SPLASH_COLORS, TERM_THEME } from "../terminal/theme";
+import { HERMES_SPLASH_COLORS, MONO, SPLASH_COLORS, TERM_THEME } from "../terminal/theme";
 import { asLinkError, type LinkError } from "../types";
 import { ErrorNotice, Icon, needsSetup } from "../ui";
 
 interface Props {
   be: Backend;
+  /** omh's mobile session, or the Hermes Agent TUI. */
+  kind: SessionKind;
   label: string;
   /** The art to open the splash on (a tapped art widget's), else a random one. */
   art?: string | null;
@@ -30,14 +32,19 @@ const enc = new TextEncoder();
 const SETTLE_MS = 400;
 const SETTLE_MAX_MS = 3000;
 
-function endedTitle(code: number | null): string {
+function endedTitle(code: number | null, kind: SessionKind): string {
   if (code === null) return "The connection closed";
-  if (code === 127) return "omh is not on the computer";
+  if (code === 127) return kind === "hermes" ? "hermes is not on the computer" : "omh is not on the computer";
   return "The session ended";
 }
 
-function endedText(code: number | null): string {
+function endedText(code: number | null, kind: SessionKind): string {
   if (code === null) return "With tmux on the computer, the session keeps running there; opening it again attaches to it.";
+  if (kind === "hermes") {
+    if (code === 127) return "hermes (or omh) was not found on the computer's login PATH.";
+    if (code === 0) return "Hermes ended. Opening again attaches to hermes-mobile if it is still running.";
+    return `hermes exited (code ${code}). The next open starts a new session.`;
+  }
   if (code === 127) return "omh was not found on the computer's login PATH.";
   if (code === 0) return "The session ended. Opening again attaches to omh-mobile if it is still running.";
   return `omh exited (code ${code}). The next open starts a new session.`;
@@ -56,7 +63,7 @@ const KEYS: { label: string; aria: string; seq?: string; arrow?: "A" | "B" | "C"
   { label: "/", aria: "Slash", seq: "/" },
 ];
 
-export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Props) {
+export function TerminalScreen({ be, kind, label, art, onBack, onSetup, onReopen }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -97,8 +104,8 @@ export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Pr
     const sp = reduced
       ? null
       : new LaunchSplash(canvas, {
-          name: `omh @ ${label}`,
-          colors: SPLASH_COLORS,
+          name: `${kind} @ ${label}`,
+          colors: kind === "hermes" ? HERMES_SPLASH_COLORS : SPLASH_COLORS,
           fontFamily: MONO,
           kind: ART_KINDS.find((k) => k.name === artParam),
           onGone: () => setSplash(false),
@@ -179,6 +186,7 @@ export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Pr
       const opened = { cols: term.cols, rows: term.rows };
       reattach.opened(document.hidden);
       be.sessionOpen(
+        kind,
         opened.cols,
         opened.rows,
         (bytes) => {
@@ -236,7 +244,7 @@ export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Pr
       term.dispose();
       termRef.current = null;
     };
-  }, [be, label]);
+  }, [be, kind, label]);
 
   const press = (k: (typeof KEYS)[number]) => {
     const term = termRef.current;
@@ -258,7 +266,7 @@ export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Pr
           {Icon.back}
         </button>
         <div className="label">
-          <b>omh</b> @ {label}
+          <b className={kind}>{kind}</b> @ {label}
         </div>
       </header>
       <div className="term-wrap" ref={wrapRef} onClick={() => termRef.current?.focus()}>
@@ -287,8 +295,8 @@ export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Pr
         {ended && !error && (
           <div className="term-over">
             <div className="notice">
-              <div className="title">{endedTitle(ended.code)}</div>
-              <p className="hint">{endedText(ended.code)}</p>
+              <div className="title">{endedTitle(ended.code, kind)}</div>
+              <p className="hint">{endedText(ended.code, kind)}</p>
               <div className="btn-row">
                 <button className="btn small" onClick={onReopen}>
                   Open again

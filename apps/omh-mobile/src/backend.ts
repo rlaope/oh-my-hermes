@@ -3,6 +3,9 @@
 
 import type { ConfigView, Link, MobileStatus, Probe } from "./types";
 
+/** What the terminal opens: omh's mobile session, or the Hermes Agent TUI (lib.rs SessionKind). */
+export type SessionKind = "omh" | "hermes";
+
 export interface Backend {
   readonly kind: "tauri" | "mock";
   configGet(): Promise<ConfigView>;
@@ -12,7 +15,7 @@ export interface Backend {
   pinHostKey(fingerprint: string): Promise<ConfigView>;
   status(): Promise<MobileStatus>;
   widgetSnapshotSave(status: MobileStatus): Promise<void>;
-  sessionOpen(cols: number, rows: number, onData: (bytes: Uint8Array) => void, onExit: (code: number | null) => void): Promise<number>;
+  sessionOpen(kind: SessionKind, cols: number, rows: number, onData: (bytes: Uint8Array) => void, onExit: (code: number | null) => void): Promise<number>;
   sessionWrite(id: number, data: Uint8Array): Promise<void>;
   sessionResize(id: number, cols: number, rows: number): Promise<void>;
   sessionClose(id: number): Promise<void>;
@@ -46,13 +49,13 @@ class TauriBackend implements Backend {
   async widgetSnapshotSave(status: MobileStatus) {
     await this.call("widget_snapshot_save", { status });
   }
-  async sessionOpen(cols: number, rows: number, onData: (b: Uint8Array) => void, onExit: (c: number | null) => void) {
+  async sessionOpen(kind: SessionKind, cols: number, rows: number, onData: (b: Uint8Array) => void, onExit: (c: number | null) => void) {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
-    return invoke<number>("session_open", { cols, rows, onData: data, onExit: exit });
+    return invoke<number>("session_open", { kind, cols, rows, onData: data, onExit: exit });
   }
   async sessionWrite(id: number, data: Uint8Array) {
     await this.call("session_write", { id, data: Array.from(data) });

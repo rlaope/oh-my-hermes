@@ -3,7 +3,7 @@
 // `?mock=` picks the state: home (default), nulls, error, setup, mismatch. `?land=<ms>` sets when the mock
 // terminal's first screen arrives (default 2600), `?art=torus|ripples` pins the splash art.
 
-import type { Backend } from "./backend";
+import type { Backend, SessionKind } from "./backend";
 import type { ConfigView, Link, MobileStatus, Probe } from "./types";
 
 export const SAMPLE_STATUS: MobileStatus = {
@@ -55,15 +55,15 @@ const FP_NEW = "SHA256:YW5vdGhlcm1vY2tmaW5nZXJwcmludG5vdHJlYWw";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // The mock terminal's first screen: plain lines, enough glyphs for the splash to land on.
-function mockScreen(cols: number): string {
+function mockScreen(cols: number, kind: SessionKind): string {
   const w = Math.max(20, Math.min(cols, 60)) - 2;
   const bar = "─".repeat(w);
   const row = (s: string) => `│${s.padEnd(w).slice(0, w)}│\r\n`;
   return [
     "\x1b[2J\x1b[H",
-    `\x1b[38;5;141m╭${bar}╮\r\n`,
+    kind === "hermes" ? `\x1b[38;5;220m╭${bar}╮\r\n` : `\x1b[38;5;141m╭${bar}╮\r\n`,
     row(" browser mock (no Tauri)"),
-    row(" omh mobile session"),
+    row(kind === "hermes" ? " omh mobile session --hermes" : " omh mobile session"),
     `╰${bar}╯\x1b[0m\r\n`,
     "\r\n",
     "\x1b[1mtodo\x1b[0m  dh-cli QA hardening  \x1b[32m5/7\x1b[0m\r\n",
@@ -113,12 +113,12 @@ export function mockBackend(q: URLSearchParams): Backend {
       return mode === "nulls" ? NULL_STATUS : SAMPLE_STATUS;
     },
     async widgetSnapshotSave() {},
-    async sessionOpen(cols, _rows, data) {
+    async sessionOpen(kind, cols, _rows, data) {
       session += 1;
       onData = data;
       const id = session;
       setTimeout(() => {
-        if (session === id) onData?.(enc.encode(mockScreen(cols)));
+        if (session === id) onData?.(enc.encode(mockScreen(cols, kind)));
       }, landMs);
       return id;
     },

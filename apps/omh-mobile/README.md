@@ -5,11 +5,13 @@ computer over SSH, shows that computer's state and OMH's state, and opens the on
 computer in a terminal on the phone. The product contract is [`docs/OMH-MOBILE.md`](../../docs/OMH-MOBILE.md).
 
 Like omher, it is an app, not part of the `omh` Python package. It makes no model or API call. On the computer it
-runs only two commands, through the login shell (a key paired with `omh mobile pair` can run nothing else):
+runs only these commands, through the login shell (a key paired with `omh mobile pair` can run nothing else):
 
 - `$SHELL -lc 'omh mobile status --json'`: one `omh_mobile_status/v1` payload, every 10 s while the Home screen is
   in front (paused while the app is hidden)
 - `$SHELL -lc 'omh mobile session'`: in a PTY, the one tmux session `omh-mobile` running `omh`
+- `$SHELL -lc 'omh mobile session --hermes'`: in a PTY, the tmux session `hermes-mobile` running the Hermes Agent TUI
+  (`hermes --tui`), opened from the gold Hermes widgets
 
 Colours, type and corners follow omher's design contract ([`apps/omher/DESIGN.md`](../omher/DESIGN.md)), its
 "amethyst" dark set; the terminal uses omher's amethyst dark terminal theme and the same xterm.js versions.
@@ -111,10 +113,13 @@ hold an SSH connection open.
 `pin_host_key(fingerprint)` (only the key the last probe showed for this host and port), `status` (the payload as
 printed: the first JSON object with its schema_version in the output, so a login banner, a pretty-printed payload or
 a logout line around it do not matter),
-`widget_snapshot_save(status)`, `session_open(cols, rows, onData, onExit)` → id, `session_write(id, data)`,
+`widget_snapshot_save(status)`, `session_open(kind, cols, rows, onData, onExit)` → id (`kind` is `"omh"` or
+`"hermes"`; each maps to one fixed command, `omh mobile session` or `omh mobile session --hermes`, and nothing the
+page sends becomes command text), `session_write(id, data)`,
 `session_resize(id, cols, rows)`, `session_close(id)`. Every error reaches the page as `{kind, message}`.
 
-There is one terminal session: `session_open` closes the phone's previous channel first. Closing or going back
+There is one terminal session: `session_open` closes the phone's previous channel first, of either kind (a Hermes
+widget's tap while omh's terminal is open switches it to the Hermes TUI, and an omh tap switches back). Closing or going back
 detaches; the tmux session keeps running on the computer, and the next open attaches to it. The SSH connection is
 kept open between status polls and the terminal, and opened again once when a command or a session open finds it
 dropped or hung. Android 15 and later cut a background app's network and destroy its sockets, so leaving the app
@@ -132,7 +137,10 @@ for xterm.js, IPC only). `devCsp` is off because Vite's dev server injects an in
 
 While the session's first screen is on its way, a canvas over the terminal draws one of the ASCII arts (picked at
 random, or the tapped art widget's): the torus, the ripples, Hermes' winged orb, his caduceus, his winged helmet, his
-winged sandal or his flying letter, in the app's colours. When the first non-blank screen arrives, every lit cell flies to a glyph of that screen
+winged sandal or his flying letter, in the app's colours. For the Hermes Agent TUI it is drawn in Hermes' own gold
+(`HERMES_SPLASH_COLORS` in `src/terminal/theme.ts`: dark goldenrod, bronze, amber, gold, cornsilk), its brighter
+glyphs glowing amber over a bronze bloom that spreads past the screen's corners and fades as the glyphs fly, gone
+before they land. When the first non-blank screen arrives, every lit cell flies to a glyph of that screen
 (900 ms) and the splash is gone, leaving the real terminal under it. Typing ends it at once (a blank screen fades out
 in 160 ms), and so do 30 s with nothing on screen. With reduced motion set, there is no splash. It is a port of
 Omalauncher's `AsciiArt.kt` and `LaunchSplash.kt` (MIT, Simon Schubert and contributors); see

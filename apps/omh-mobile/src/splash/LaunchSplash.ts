@@ -18,6 +18,11 @@ export const MAX_LANDING = 4000;
 export const INTRO_S = 0.8;
 export const TYPE_FROM_S = 0.4;
 export const COLS = 44;
+/** The glow (SplashColors.glow): glyphs from this light up glow, at most GLOW_CELLS cell heights of blur. */
+export const GLOW_FROM = 0.5;
+export const GLOW_CELLS = 0.9;
+/** The bloom (SplashColors.bloom): its strongest alpha over the background. */
+export const BLOOM_ALPHA = 0.16;
 export const ROWS = 22;
 const STATUS_ROOM = 48;
 const GLYPHS = "01<>/\\|{}[]#%&*+=?";
@@ -45,6 +50,10 @@ export interface SplashColors {
   scramble: string;
   accent: string;
   muted: string;
+  /** A soft glow under the art's brighter glyphs (the Hermes splash); none when unset (omh's). */
+  glow?: string;
+  /** A radial bloom behind the art that spreads over the screen and fades as the glyphs fly; none when unset. */
+  bloom?: string;
 }
 
 export interface SplashOptions {
@@ -91,6 +100,31 @@ function cssOf(c: Rgb): string {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const easeInOutCubic = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const easeOutCubic = (p: number) => 1 - Math.pow(1 - p, 3);
+
+/**
+ * How strongly a glyph of `light` (0..1) glows, 0..1: only the brighter half of the ramp, and in the flight only while
+ * the glyph is still the art's (`p` < 0.3), fading out before it scrambles, so nothing glows when it lands.
+ */
+export function glowAt(light: number, p = 0): number {
+  if (light < GLOW_FROM) return 0;
+  return ((light - GLOW_FROM) / (1 - GLOW_FROM)) * (1 - clamp01(p / 0.3));
+}
+
+/**
+ * The bloom at `t` seconds, `m` into the flight (0..1): its radius as a share of the screen's half-diagonal and its
+ * alpha. It grows in with the art and breathes with it; in the flight it spreads past the screen's corners and fades,
+ * gone (alpha 0) as the glyphs land.
+ */
+export function bloomAt(t: number, m: number): { radius: number; alpha: number } {
+  const grow = easeOutCubic(clamp01(t / INTRO_S));
+  const base = (0.3 + 0.25 * grow) * (1 + 0.05 * Math.sin(t * 2.4));
+  const spread = easeOutCubic(clamp01(m));
+  return {
+    radius: base + (1.5 - base) * spread,
+    alpha: BLOOM_ALPHA * grow * (1 + 0.6 * Math.sin(Math.PI * clamp01(m))) * (1 - clamp01(m)),
+  };
+}
 
 interface Layout {
   w: number;
@@ -267,11 +301,42 @@ export class LaunchSplash {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = this.opts.colors.background;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    if (this.opts.colors.bloom) this.drawBloom(layout, t, morph);
     ctx.textBaseline = "alphabetic";
     if (this.sky) this.drawSky(layout, this.sky, morph);
     else this.drawArt(layout, t);
     this.drawStatus(layout, t, morph);
   };
+
+  private drawBloom(l: Layout, t: number, m: number) {
+    const { alpha, radius } = bloomAt(t, m);
+    if (alpha <= 0.002) return;
+    const { ctx } = this;
+    const cx = l.w / 2;
+    const cy = l.top + (l.cellHeight * l.art.rows) / 2;
+    const r = Math.max(1, radius * Math.hypot(l.w, l.h) / 2);
+    const rgb = parseHex(this.opts.colors.bloom!);
+    const rgba = (a: number) => `rgba(${(rgb >> 16) & 255},${(rgb >> 8) & 255},${rgb & 255},${a})`;
+    ctx.setTransform(l.dpr, 0, 0, l.dpr, 0, 0);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, rgba(alpha));
+    g.addColorStop(0.45, rgba(alpha * 0.45));
+    g.addColorStop(1, rgba(0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, l.w, l.h);
+  }
+
+  /** Set the canvas shadow for a glyph glowing at `strength` (0..1); returns whether one is set. */
+  private glow(l: Layout, strength: number, on: boolean): boolean {
+    const blur = strength > 0 ? Math.round(strength * GLOW_CELLS * l.cellHeight * l.dpr * 2) / 2 : 0;
+    if (blur <= 0) {
+      if (on) this.ctx.shadowBlur = 0;
+      return false;
+    }
+    if (!on) this.ctx.shadowColor = this.opts.colors.glow!;
+    this.ctx.shadowBlur = blur;
+    return true;
+  }
 
   private drawArt(l: Layout, t: number) {
     const { ctx } = this;
@@ -282,6 +347,8 @@ export class LaunchSplash {
     const intro = clamp01(t / INTRO_S);
     const baseline = cellHeight * 0.8;
     const tick = Math.trunc(t * 30);
+    const glows = !!this.opts.colors.glow;
+    let glowing = false;
     let style = "";
     for (let i = 0; i < art.chars.length; i++) {
       if (!art.lit(i)) continue;
@@ -291,19 +358,23 @@ export class LaunchSplash {
       const py = top + y * cellHeight + baseline;
       let ch: string;
       let color: string;
+      let glow = 0;
       if (intro < 1 && noise(x, y, tick) > intro) {
         ch = GLYPHS[Math.trunc(noise(y, x, tick) * GLYPHS.length)];
         color = cssOf(this.scramble);
       } else {
         ch = String.fromCharCode(art.chars[i]);
         color = cssOf(gradient(this.ramp, art.light[i]));
+        if (glows) glow = glowAt(art.light[i]);
       }
+      if (glows) glowing = this.glow(l, glow, glowing);
       if (color !== style) {
         ctx.fillStyle = color;
         style = color;
       }
       ctx.fillText(ch, px, py);
     }
+    if (glowing) ctx.shadowBlur = 0;
   }
 
   private width(font: string, text: string): number {
@@ -324,6 +395,8 @@ export class LaunchSplash {
     const artFont = `${textSize}px ${this.opts.fontFamily}`;
     const landFont = `${landing.textSize}px ${landing.fontFamily}`;
     const tick = Math.trunc(m * 40);
+    const glows = !!this.opts.colors.glow;
+    let glowing = false;
     let font = "";
     let style = "";
     for (let k = 0; k < sky.flight.from.length; k++) {
@@ -357,10 +430,12 @@ export class LaunchSplash {
         ctx.fillStyle = color;
         style = color;
       }
+      if (glows) glowing = this.glow(l, glowAt(sky.light[s], p), glowing);
       const span = land ? landing.cellWidth : cellWidth;
       ctx.setTransform(dpr * k2, 0, 0, dpr * k2, dpr * (x + Math.max(0, (span - w) / 2)), dpr * y);
       ctx.fillText(text, 0, 0);
     }
+    if (glowing) ctx.shadowBlur = 0;
   }
 
   private drawStatus(l: Layout, t: number, morph: number) {

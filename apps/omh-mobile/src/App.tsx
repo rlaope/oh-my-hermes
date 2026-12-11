@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { backend, type Backend } from "./backend";
+import { backend, type Backend, type SessionKind } from "./backend";
 import { Home } from "./screens/Home";
 import { Setup } from "./screens/Setup";
 import { TerminalScreen } from "./screens/Terminal";
@@ -17,7 +17,7 @@ declare global {
   }
 }
 
-/** The screen a widget tap asked for, once ("terminal" or "home"), or null. */
+/** The screen a widget tap asked for, once ("terminal", "hermes" or "home"), or null. */
 function takeLaunchTarget(): string | null {
   try {
     return window.omhAndroid?.takeLaunchTarget() ?? null;
@@ -33,6 +33,13 @@ function takeLaunchArt(): string | null {
   } catch {
     return null;
   }
+}
+
+/** The session a launch target opens: "terminal" is omh's, "hermes" the Hermes Agent TUI; anything else none. */
+function sessionFor(target: string | null): SessionKind | null {
+  if (target === "terminal") return "omh";
+  if (target === "hermes") return "hermes";
+  return null;
 }
 
 // The visible height follows the soft keyboard (the visual viewport), so the terminal and its key bar stay above it.
@@ -55,6 +62,7 @@ export function App() {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
   const [opened, setOpened] = useState(0);
+  const [kind, setKind] = useState<SessionKind>("omh");
   const [art, setArt] = useState<string | null>(null);
   const [fatal, setFatal] = useState<LinkError | null>(null);
   useVisualViewport();
@@ -65,8 +73,10 @@ export function App() {
         const c = await b.configGet();
         setBe(b);
         setConfig(c);
-        const terminal = linked(c) && takeLaunchTarget() === "terminal";
-        if (terminal) {
+        const launched = linked(c) ? sessionFor(takeLaunchTarget()) : null;
+        const terminal = launched !== null;
+        if (launched) {
+          setKind(launched);
           setArt(takeLaunchArt());
           setOpened((n) => n + 1);
         }
@@ -86,14 +96,17 @@ export function App() {
         if (screen === "terminal") setScreen("home");
         return;
       }
-      if (target !== "terminal" || screen === "terminal") return;
+      const launched = sessionFor(target);
+      // the same session already open stays as it is; the other one replaces it (its tmux session keeps running)
+      if (!launched || (screen === "terminal" && launched === kind)) return;
+      setKind(launched);
       setArt(takeLaunchArt());
       setOpened((n) => n + 1);
       setScreen("terminal");
     };
     window.addEventListener("omh-launch", onLaunch);
     return () => window.removeEventListener("omh-launch", onLaunch);
-  }, [config, screen]);
+  }, [config, screen, kind]);
 
   if (fatal)
     return (
@@ -122,6 +135,7 @@ export function App() {
       <TerminalScreen
         key={opened}
         be={be}
+        kind={kind}
         label={config.link?.label ?? "computer"}
         art={art}
         onBack={() => {
@@ -138,6 +152,7 @@ export function App() {
       config={config}
       onSetup={() => setScreen("setup")}
       onOpen={() => {
+        setKind("omh");
         setOpened((n) => n + 1);
         setScreen("terminal");
       }}

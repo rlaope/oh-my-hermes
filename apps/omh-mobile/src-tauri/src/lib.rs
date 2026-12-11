@@ -27,6 +27,26 @@ use ssh::{Connection, Pty, PtyEvent, Target};
 
 pub const STATUS_COMMAND: &str = "omh mobile status --json";
 pub const SESSION_COMMAND: &str = "omh mobile session";
+/// The Hermes Agent TUI in its own tmux session; byte-identical to the key in the computer's allowlist
+/// (src/surfaces/mobile_pair.py, _APP_COMMANDS).
+pub const HERMES_SESSION_COMMAND: &str = "omh mobile session --hermes";
+
+/// What the terminal opens. The page names one of these; only the fixed command each maps to ever reaches the computer.
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionKind {
+    Omh,
+    Hermes,
+}
+
+impl SessionKind {
+    pub fn command(self) -> &'static str {
+        match self {
+            SessionKind::Omh => SESSION_COMMAND,
+            SessionKind::Hermes => HERMES_SESSION_COMMAND,
+        }
+    }
+}
 
 /// The open SSH connection, reused by every status poll and the terminal while it lasts.
 struct Live {
@@ -224,10 +244,11 @@ async fn widget_snapshot_save(state: State<'_, AppState>, status: serde_json::Va
     Ok(SnapshotSaved { path: state.dir.join(widget::SNAPSHOT_FILE).display().to_string(), saved_at: snap.saved_at })
 }
 
-/// Open the mobile session. There is one: opening it again closes the phone's previous channel first (the tmux
-/// session on the computer stays, and the new channel attaches to it).
+/// Open the mobile session: omh's, or the Hermes Agent TUI's (`kind`). There is one channel: opening again, either
+/// kind, closes the phone's previous channel first (the tmux session on the computer stays, and a later open of its
+/// kind attaches to it).
 #[tauri::command]
-async fn session_open(state: State<'_, AppState>, cols: u32, rows: u32, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, LinkError> {
+async fn session_open(state: State<'_, AppState>, kind: SessionKind, cols: u32, rows: u32, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, LinkError> {
     // the id is taken first: when two opens overlap, the one asked for last is the session, whichever finishes first
     let id = state.next_session.fetch_add(1, Ordering::SeqCst);
     state.close_session();
@@ -239,7 +260,7 @@ async fn session_open(state: State<'_, AppState>, cols: u32, rows: u32, on_data:
             let _ = on_exit.send(code);
         }
     };
-    let command = ssh::login_shell(SESSION_COMMAND);
+    let command = ssh::login_shell(kind.command());
     // Like `run`: the kept connection may have died since its last use (Android destroys a background app's sockets,
     // and the page reattaches as soon as it is back), so a channel that cannot open on it gets one fresh connection.
     let conn = state.connection().await?;
@@ -339,6 +360,18 @@ mod tests {
         assert!(e.to_string().contains("usage: omh mobile"), "{e}");
         assert_eq!(read_status(&out(None, "", "")).unwrap_err().kind(), "command_failed");
         assert_eq!(read_status(&out(Some(0), r#"{"schema_version":"omh_mobile_status/v1"}"#, "")).unwrap().status.schema_version, status::SCHEMA);
+    }
+
+    #[test]
+    fn session_kinds_map_to_fixed_commands() {
+        let kind = |s: &str| serde_json::from_value::<SessionKind>(serde_json::Value::String(s.into()));
+        assert_eq!(kind("omh").unwrap().command(), "omh mobile session");
+        assert_eq!(kind("hermes").unwrap().command(), "omh mobile session --hermes");
+        // anything else is refused before a command is built: the page never supplies command text
+        for bad in ["", "Hermes", "omh mobile session", "hermes; id", "terminal"] {
+            assert!(kind(bad).is_err(), "{bad:?} must not be a session kind");
+        }
+        assert_eq!(ssh::login_shell(SessionKind::Hermes.command()), "$SHELL -lc 'omh mobile session --hermes'");
     }
 
     #[test]

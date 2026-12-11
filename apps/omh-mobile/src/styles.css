@@ -560,6 +560,10 @@ p {
   color: var(--brand);
   font-weight: 700;
 }
+/* the Hermes Agent TUI's name in its own gold (src/terminal/theme.ts, HERMES_SPLASH_COLORS) */
+.term-bar .label b.hermes {
+  color: #ffd700;
+}
 .term-wrap {
   position: relative;
   flex: 1;

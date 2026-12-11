@@ -49,6 +49,20 @@ export const SPLASH_COLORS: SplashColors = {
   muted: MUTED,
 };
 
+// The Hermes Agent TUI's own gold (hermes-agent ui-tui/src/theme.ts, DARK_SEEDS: border bronze, accent amber, primary
+// gold, text cornsilk), for the splash that opens it: the ramp runs dark goldenrod → bronze → amber → gold → cornsilk,
+// and the brighter glyphs glow amber over a bronze bloom. The background stays the terminal's, so the flight lands on
+// the TUI without a seam.
+export const HERMES_SPLASH_COLORS: SplashColors = {
+  background: TERM_THEME.background!,
+  ramp: ["#B8860B", "#CD7F32", "#FFBF00", "#FFD700", "#FFF8DC"],
+  scramble: "#5C4314",
+  accent: "#FFD700",
+  muted: "#D8C48E",
+  glow: "#FFBF00",
+  bloom: "#CD7F32",
+};
+
 const ANSI: (keyof ITheme)[] = [
   "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
   "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
