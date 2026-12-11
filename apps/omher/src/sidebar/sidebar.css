@@ -2535,6 +2535,17 @@ body.row-dragging .bot-w .bot-new {
 .side-rooms-elsewhere:focus-visible {
   outline-offset: -2px;
 }
+.side-rooms-chevron {
+  display: inline-flex;
+}
+.side-rooms-elsewhere-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.side-rooms-elsewhere-list[hidden] {
+  display: none;
+}
 .side-room-avatars {
   display: inline-flex;
   align-items: center;

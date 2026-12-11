@@ -157,6 +157,55 @@ class RoomOriginTests(unittest.TestCase):
         self.assertNotIn("r-new", [r["room_id"] for r in ob.read_created_rooms(self.home)])
 
 
+    def test_non_ascii_names_past_the_old_break_stay_readable_and_writable(self) -> None:
+        # `_write_json` escapes non-ASCII: an 80-character Korean name broke the 256 KiB read cap at room 459, an
+        # emoji one at room 249, and every origin vanished with no create able to write again
+        for ch in ("가", "\U0001F600"):
+            for i in range(520):
+                ob.record_created_room(self.home, {"room_id": f"room-{i:010d}", "name": ch * 300, "bot": "default",
+                                                   "created_at": 1e9 + i})
+                self.assertIsNotNone(ob.read_created_rooms(self.home), (ch, i))
+            rows = ob.read_created_rooms(self.home)
+            assert rows is not None
+            self.assertLessEqual(self.record.stat().st_size, ob._ROOMS_CREATED_BYTES)
+            self.assertEqual(rows[-1]["room_id"], "room-0000000519")  # the oldest rows went, the newest stayed
+            self.assertEqual(len(rows[-1]["name"]), ob.ROOMS_CREATED_NAME_MAX)
+            self.assertEqual(ob.created_rooms_since(self.home), 1e9 - 60.0)  # trimming keeps the record's start
+
+    def test_a_record_already_past_the_cap_is_started_over_by_the_next_create(self) -> None:
+        self.record.parent.mkdir(parents=True)
+        self.record.write_text(json.dumps({"version": 1, "since": 5.0,
+                                           "rooms": [{"room_id": "old", "name": "y" * ob._ROOMS_CREATED_BYTES}]}))
+        self.assertIsNone(ob.read_created_rooms(self.home))  # never read past the cap
+        bridge, _ = self._bridge({"groups.create": {"room": {"room_id": "r-new", "name": "N", "members": MEMBERS}}})
+        self._create(bridge, "N")
+        self.assertEqual([r["room_id"] for r in ob.read_created_rooms(self.home) or []], ["r-new"])
+
+    def test_a_failed_write_still_marks_this_runs_room_omher(self) -> None:
+        # a record from an earlier create, then a write that fails: the room this bridge just made must not read as
+        # made elsewhere for the rest of the run
+        ob._write_created_rooms(self.home, [{"room_id": "r0", "name": "x", "bot": "d", "created_at": 1.0}], 0.0)
+        later = 2e9
+        rooms = [{"room_id": "r9", "name": "Ops", "members": MEMBERS, "created_at": later},
+                 {"room_id": "room-script", "name": "Script", "members": MEMBERS, "created_at": later}]
+        bridge, _ = self._bridge({"groups.create": {"room": {"room_id": "r9", "name": "Ops", "members": MEMBERS}},
+                                  "groups.list": {"rooms": rooms}, "groups.disband": {}})
+        real = ob._write_json
+
+        def _fail(*_a, **_k):
+            raise OSError("disk full")
+
+        ob._write_json = _fail  # type: ignore[assignment]
+        self.addCleanup(setattr, ob, "_write_json", real)
+        with self.assertLogs("omher.bridge", level="ERROR"):
+            self._create(bridge)
+        ob._write_json = real  # type: ignore[assignment]
+        self.assertNotIn("r9", [r["room_id"] for r in ob.read_created_rooms(self.home) or []])
+        listed = {r["room_id"]: r.get("origin") for r in asyncio.run(bridge.op_rooms_list({"bot": "default"}))["rooms"]}
+        self.assertEqual(listed, {"r9": "omher", "room-script": "elsewhere"})
+        asyncio.run(bridge.op_rooms_disband({"bot": "default", "room_id": "r9"}))
+        self.assertNotIn("r9", bridge._rooms_made_this_run)
+
 class ElsewhereDisbandedRoomTests(unittest.TestCase):
     SESSIONS = [
         {"id": "s-live", "source": "bot_room", "title": "Group: room-live", "started_at": 3.0},

@@ -6,10 +6,12 @@ All notable changes will be documented here.
 
 - **omher: rooms a script or another client made sit apart from the person's own (BOUNDARY rule 98).** Hermes
   records no maker for a hosted room, so the test rooms a script made looked exactly like the person's. The bridge now
-  adds each room omher creates to `~/.omher/rooms/created.json` (600, newest 500, dropped on disband, never written by
-  a read-only bridge) and `rooms.list` marks each room `origin` `omher` or `elsewhere`; with no readable record it
-  marks none and every room shows as before. The sidebar folds rooms made elsewhere under one collapsed "Made
-  elsewhere (N)" row and the Rooms page gives them a muted "elsewhere" badge. SESSIONS' elsewhere list also drops
+  adds each room omher creates to `~/.omher/rooms/created.json` (600, newest 500 and fewer when non-ASCII names would
+  pass the 256 KiB read cap, names cut to 80 characters, dropped on disband, never written by a read-only bridge) and
+  `rooms.list` marks each room `origin` `omher` or `elsewhere`; a room made in the current run reads as `omher` even
+  when its write failed, and with no readable record it marks none and every room shows as before. The sidebar folds
+  rooms made elsewhere under one collapsed "Made elsewhere (N)" row, open while it holds the selected room or a search
+  is on, and the Rooms page gives them a muted "elsewhere" badge. SESSIONS' elsewhere list also drops
   `bot_room` sessions of rooms Hermes lists as disbanded (`groups.list` with `include_disbanded`, cached 60 s; a failed
   call hides nothing).
 - **omher: a bridge the app did not start can no longer change the person's own Hermes (BOUNDARY rule 97).** A

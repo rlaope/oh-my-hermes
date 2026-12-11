@@ -9699,6 +9699,10 @@ class RoomOriginRecordIsRule98(unittest.TestCase):
         "a bridge that serves reads only (rule 97) writes nothing there, and a write that fails is logged and never"
         " fails the create.",
         "with no record, or one that cannot be read, it marks no origin and the page shows every room as it always did.",
+        "Each stored name is cut to 80 characters and the oldest rooms are dropped until the file fits the 256 KiB a"
+        " read takes,",
+        "a record already past that size is not read and the next create starts it over.",
+        "A room this bridge made in its current run reads as `omher` even when its write failed.",
         "a room Hermes made before the record began (its `since`, set by the first recorded create) or with no creation"
         " time gets no origin, so rooms from an omher before this rule never read as made elsewhere;",
         "when that call fails no row is left out.",

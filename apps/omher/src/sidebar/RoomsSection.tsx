@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
 import { getStore, pickRoomHost, useStore } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
@@ -38,11 +38,15 @@ export function RoomsSection({ needle }: { needle: string }) {
   const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
   const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
   const [elsewhereOpen, setElsewhereOpen] = useState(false);
+  const elsewhereListId = useId();
 
   // Keep 0px vertical footprint until at least one room exists (or matches the active search).
   if (!canHost || rooms.length === 0) return null;
 
   const inRooms = s.ui.view === "rooms";
+  // the group stands open while it holds the selected room (rooms.loaded may pick one made elsewhere) or a search
+  // is on, so neither hides behind a collapsed count
+  const open = elsewhereOpen || !!needle || elsewhere.some((r) => r.room_id === s.ui.roomId);
   const row = (r: Room) => {
     const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
     return (
@@ -96,14 +100,19 @@ export function RoomsSection({ needle }: { needle: string }) {
             <button
               type="button"
               className="side-rooms-elsewhere"
-              aria-expanded={elsewhereOpen}
-              onClick={() => setElsewhereOpen((v) => !v)}
+              aria-expanded={open}
+              aria-controls={elsewhereListId}
+              onClick={() => setElsewhereOpen(!open)}
               data-testid="side-rooms-elsewhere"
             >
-              {elsewhereOpen ? <ChevronDown size={9} /> : <ChevronRight size={9} />}
+              <span className="side-rooms-chevron" aria-hidden="true">
+                {open ? <ChevronDown size={9} /> : <ChevronRight size={9} />}
+              </span>
               <span>{t("rooms.madeElsewhere", { count: elsewhere.length })}</span>
             </button>
-            {elsewhereOpen && elsewhere.map(row)}
+            <div id={elsewhereListId} className="side-rooms-elsewhere-list" hidden={!open}>
+              {open && elsewhere.map(row)}
+            </div>
           </>
         )}
       </nav>

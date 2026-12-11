@@ -13667,12 +13667,15 @@ class Conn:
 # omher's record of the hosted rooms it made itself (BOUNDARY rule 98). Hermes keeps no maker for a room and its
 # `groups.send` speaks as the one desktop user, so a room a script or another client made looks like the person's own.
 # After `groups.create` succeeds the bridge adds {room_id, name, bot, created_at} to `rooms/created.json` in omher's
-# folder (written by `_write_json`: a new 600 temp file replaced over it), the newest ROOMS_CREATED_MAX only.
+# folder (written by `_write_json`: a new 600 temp file replaced over it), the newest ROOMS_CREATED_MAX only, and fewer
+# when their JSON would pass _ROOMS_CREATED_BYTES (the cap the read takes too; `_write_json` escapes non-ASCII, so a
+# Korean name costs 6 bytes a character and an emoji 12), each name cut to ROOMS_CREATED_NAME_MAX characters.
 # No record, or one that cannot be read, is "unknown" (rooms.list marks no origin), never "made elsewhere".
 
 ROOMS_CREATED_FILE = "created.json"
 ROOMS_CREATED_MAX = 500
-_ROOMS_CREATED_BYTES = 256 * 1024
+ROOMS_CREATED_NAME_MAX = 80  # `rooms.create` cuts a new room's name to the same length
+_ROOMS_CREATED_BYTES = 256 * 1024  # what a read takes and what a write may produce
 DISBANDED_ROOMS_TTL = 60.0  # `_elsewhere` runs on a 20 s poll; ask Hermes which rooms are disbanded once a minute
 _GROUP_SESSION_TITLE = re.compile(r"Group: (\S+)")  # a `bot_room` session's title, Hermes' `Group: {room_id}`
 
@@ -13712,21 +13715,37 @@ def created_rooms_since(omher_home: Path) -> float | None:
     return record[1] if record is not None else None
 
 
+def _record_json(data) -> bytes:
+    return json.dumps(data, sort_keys=True).encode("utf-8")  # what `_write_json` writes for it
+
+
 def _write_created_rooms(omher_home: Path, rows: list[dict], since: float) -> None:
+    """Write the record: the newest ROOMS_CREATED_MAX rows, less the oldest until the file fits the read cap."""
+    rows = rows[-ROOMS_CREATED_MAX:]
+    # each row costs its own JSON plus the ", " before it (2 bytes more than the list's n - 1 separators)
+    size = len(_record_json({"version": 1, "since": since, "rooms": []})) + sum(len(_record_json(r)) + 2 for r in rows)
+    start = 0
+    while start < len(rows) and size > _ROOMS_CREATED_BYTES:
+        size -= len(_record_json(rows[start])) + 2
+        start += 1
     _write_json(_created_rooms_path(omher_home).parent, ROOMS_CREATED_FILE,
-                {"version": 1, "since": since, "rooms": rows[-ROOMS_CREATED_MAX:]})
+                {"version": 1, "since": since, "rooms": rows[start:]})
 
 
 def record_created_room(omher_home: Path, row: dict) -> None:
-    """Add one room omher made. Raises OSError when it cannot be written; a record that exists but cannot be read is
-    left as it is rather than replaced by one that would mark every other room as made elsewhere. A new record
-    starts just before this room, so every room Hermes made earlier stays unknown."""
+    """Add one room omher made (its name cut to ROOMS_CREATED_NAME_MAX). Raises OSError when it cannot be written; a
+    record that exists but cannot be read is left as it is rather than replaced by one that would mark every other
+    room as made elsewhere, except a plain file only too big to read (one an older bridge let grow past the cap):
+    that one is started over, unread, as a new record. A new record starts just before this room, so every room
+    Hermes made earlier stays unknown."""
     record = _read_created_record(omher_home)
     if record is None:
         path = _created_rooms_path(omher_home)
-        if path.exists() or path.is_symlink():
+        too_big = path.is_file() and not path.is_symlink() and path.stat().st_size > _ROOMS_CREATED_BYTES
+        if (path.exists() or path.is_symlink()) and not too_big:
             raise OSError(f"{path} cannot be read; left as it is")
         record = ([], None)
+    row = {**row, "name": str(row.get("name") or "")[:ROOMS_CREATED_NAME_MAX]}
     rows, since = record
     if since is None:
         made = row.get("created_at")
@@ -13761,6 +13780,8 @@ class Bridge:
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
         self._split_lock = asyncio.Lock()  # one write of omher's split thread record at a time (`_record_split`)
         self._rooms_record_lock = asyncio.Lock()  # one write of omher's created-rooms record at a time (rule 98)
+        # the rooms this bridge made in this run: rooms.list marks them "omher" even when the record's write failed
+        self._rooms_made_this_run: set[str] = set()
         # per bot: (when asked, the room ids Hermes lists as disbanded) for `_elsewhere`'s bot_room rows
         self._disbanded_rooms: dict[str, tuple[float, frozenset[str]]] = {}
         self._memory_lock = asyncio.Lock()
@@ -17927,10 +17948,11 @@ class Bridge:
 
         res, (seatable, can_edit_members) = await asyncio.gather(self._call_group_rpc(conn, "groups.list"), _caps())
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
-        # rule 98: "omher" for a room omher's record holds, else "elsewhere"; no record (or an unreadable one) is
-        # unknown, so no origin is marked and the page shows the room as it always did
+        # rule 98: "omher" for a room omher's record holds (or this bridge made in this run, should its write have
+        # failed), else "elsewhere"; no record (or an unreadable one) is unknown, so no origin is marked and the page
+        # shows the room as it always did
         record = await asyncio.to_thread(_read_created_record, self.omher_home)
-        made_ids = {r["room_id"] for r in record[0]} if record is not None else None
+        made_ids = {r["room_id"] for r in record[0]} | self._rooms_made_this_run if record is not None else None
         since = record[1] if record is not None else None
         rooms = []
         for r in raw:
@@ -18026,10 +18048,11 @@ class Bridge:
             bot_info = getattr(conn, "bot", None)
             host = str(p.get("bot") or (bot_info.get("name") if isinstance(bot_info, dict) else "") or "")
             row = {"room_id": out["room_id"], "name": out["name"], "bot": host, "created_at": time.time()}
+            self._rooms_made_this_run.add(out["room_id"])
             async with self._rooms_record_lock:
                 try:
                     await asyncio.to_thread(record_created_room, self.omher_home, row)
-                except Exception as e:  # the room is made; it only reads as unknown or elsewhere in the list
+                except Exception as e:  # the room is made; this run still lists it as omher's, a later run may not
                     log.error("room %s NOT recorded in %s: %s", out["room_id"],
                               _created_rooms_path(self.omher_home), e)
         return out
@@ -18437,6 +18460,7 @@ class Bridge:
             conn, "groups.disband", room_id=rid.strip(), cancel_id=f"omher-disband-{uuid.uuid4().hex[:12]}",
         )
         if not self.read_only:
+            self._rooms_made_this_run.discard(rid.strip())
             async with self._rooms_record_lock:
                 try:
                     await asyncio.to_thread(forget_created_room, self.omher_home, rid.strip())
