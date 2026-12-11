@@ -4253,9 +4253,14 @@ Rules worth knowing:
   token: use it on a sensitive or local-only setup. After a reply the empty
   composer shows the suggestion as ghost text: Tab (or Right) fills the
   composer, Esc or any other key drops it, and Enter stays yours: nothing is
-  sent for you. `OMH_SUGGEST=1|state|0` overrides the saved choice in one
-  terminal; the OMH plugin inside Hermes reads the saved choice too, so set it
-  with `omh theme suggest` to have both agree.
+  sent for you. `OMH_SUGGEST=1|state|0` overrides the saved choice for the
+  OMH TUI in one terminal only: the OMH plugin inside Hermes reads the saved
+  choice alone, so `OMH_SUGGEST=0` does not stop Hermes from being asked for
+  the block when the saved choice is `hermes`. Hermes' own `hermes --tui`
+  reports the same platform as the OMH TUI and is asked too. A suggestion that
+  starts with `/` or `!` is dropped, so Tab never fills a command or a shell
+  line. An older OMH that writes `<omh_home>/tui/theme.json` drops `suggest`,
+  which turns the suggestion back off.
 - **Bare `hermes` keeps its own skin.** `display.skin` is yours; OMH reads it
   only for the fallback above and never writes it.
 

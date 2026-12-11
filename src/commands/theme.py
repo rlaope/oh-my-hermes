@@ -351,7 +351,8 @@ def cmd_theme_suggest(args: argparse.Namespace) -> int:
           "TUI shows one suggested next prompt as ghost text in the empty composer after a reply: Tab (or Right) "
           "fills the composer, Esc or any key drops it, and Enter stays yours. `hermes` asks Hermes for it in the "
           "same turn (a few output tokens); `state` builds it from OMH's own state with no token, the mode for a "
-          f"sensitive or local-only setup. {SUGGEST_ENV}=0 holds it off in one terminal.")
+          f"sensitive or local-only setup. {SUGGEST_ENV}=1|state|0 changes the TUI in one terminal only; Hermes is "
+          "asked for the block only when the saved choice is hermes.")
     return 0
 
 

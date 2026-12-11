@@ -7,7 +7,6 @@ from collections.abc import Mapping
 import errno
 from datetime import datetime, timezone
 import hashlib
-import os
 import re
 import sqlite3
 import threading
@@ -62,7 +61,7 @@ from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..local_runtime import read_local_runtime_posture
-from ..next_prompt import INSTRUCTION, MODE_HERMES, suggest_mode, wants_instruction
+from ..next_prompt import INSTRUCTION, MODE_HERMES, saved_mode, wants_instruction
 from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
@@ -789,13 +788,14 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
 def _next_prompt_instruction(kwargs: dict) -> str:
     """`next_prompt.INSTRUCTION` when this turn asks for an `omh-next` block, else "".
 
-    Off by default. A detached fork (it names its own session as parent) and a
+    Off by default, and read from the saved choice only (`omh theme suggest`): a
+    terminal's `OMH_SUGGEST` is the OMH TUI's alone, never the gateway's. A detached fork (it names its own session as parent) and a
     delegated child get nothing, a platform with no surface that strips the
     block while it streams gets nothing, and a local-only setup is `state`
     mode only: no instruction, no token.
     """
     try:
-        mode = suggest_mode(os.environ, runtime_paths.default_omh_home())
+        mode = saved_mode(runtime_paths.default_omh_home())
     except ValueError:  # no attributable home: nothing was opted into here
         return ""
     if mode != MODE_HERMES:

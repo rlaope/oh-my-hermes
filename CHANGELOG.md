@@ -10,7 +10,10 @@ All notable changes will be documented here.
   same turn, to end its reply with a fenced `omh-next` block, which OMH strips before the reply is kept or shown, so it
   never reaches the transcript, an export, memory or a summary. Without a block the suggestion comes from OMH's own
   state (the session's DAG run, then its plan's next item). `omh theme suggest state` uses OMH's state only, with no
-  instruction and no token, for sensitive or local-only setups. The contract (`plugin_bundle/omh/next_prompt.py`) is
+  instruction and no token, for sensitive or local-only setups. Only the saved choice decides whether Hermes is asked;
+  `OMH_SUGGEST` changes the OMH TUI in one terminal only. Hermes' own `hermes --tui` reports the same platform and is
+  asked too. A suggestion starting with `/` or `!` is dropped. An older OMH that writes `<omh_home>/tui/theme.json`
+  drops the saved `suggest` choice, which then reads as off. The contract (`plugin_bundle/omh/next_prompt.py`) is
   pure and stdlib-only, so the omher composer and other surfaces can reuse it later.
 
 ## 5.0.5 - 2026-12-11

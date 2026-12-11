@@ -1639,6 +1639,12 @@ class NoNetworkClientInSource(unittest.TestCase):
         called = {node.func.attr for node in ast.walk(fill)
                   if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
         self.assertEqual(called, {"_live_suggestion", "replace"}, "the fill only fills the composer")
+        # Right's fill (`_edit`), the turn end that arms it and the state read behind it send nothing either.
+        for name in ("_edit", "_arm_suggestion", "_state_suggestion"):
+            function = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef) and node.name == name)
+            calls = {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                     for node in ast.walk(function) if isinstance(node, ast.Call)}
+            self.assertEqual({call for call in calls if "submit" in call or "send" in call}, set(), name)
 
     def test_desktop_dag_event_import_surface_and_owner(self) -> None:
         """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.

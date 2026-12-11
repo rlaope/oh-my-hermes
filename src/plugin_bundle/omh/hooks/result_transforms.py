@@ -100,7 +100,7 @@ from ..engagement_nudges import annotate_engagement_nudge
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
-from ..next_prompt import without_next_prompt
+from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
 from ..output_compactor import compact_large_tool_output
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..syntax_check import annotate_edit_syntax_error
@@ -243,15 +243,23 @@ def transform_llm_output(**kwargs: Any) -> str | None:
 
     The next-prompt block is never prose: it goes first, whatever the next-prompt setting, so the persisted row,
     every export, memory and summary read the reply without it, and the passes below see the reply the person
-    reads. When none of them changes it, the stripped reply is this hook's answer.
+    reads. When none of them changes it, the stripped reply is this hook's answer. A reply that was nothing but a
+    block becomes `BLOCK_ONLY_REPLY`: Hermes reads an empty answer from this hook as "unchanged" and would keep the
+    block (`agent/turn_finalizer.py`).
     """
     stripped = without_next_prompt(kwargs.get("response_text"))
-    if stripped is not None and stripped.strip():
+    if stripped is not None:
+        stripped = stripped if stripped.strip() else BLOCK_ONLY_REPLY
         kwargs = {**kwargs, "response_text": stripped}
-    else:
-        stripped = None
     changed = _transform_reply(**kwargs)
-    return changed if changed is not None else stripped
+    if changed is None:
+        return stripped
+    # A pass can bring back text this hook never saw (the round-end sentinel restores the answer `pre_verify`
+    # stashed, block and all): what is returned never holds a block either.
+    again = without_next_prompt(changed)
+    if again is None:
+        return changed
+    return again if again.strip() else BLOCK_ONLY_REPLY
 
 
 def _transform_reply(**kwargs: Any) -> str | None:

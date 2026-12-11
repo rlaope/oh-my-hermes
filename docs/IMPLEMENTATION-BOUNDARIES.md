@@ -60,8 +60,11 @@ check-then-use window remains under the per-user temp root.
   (`hermes` mode), the OMH plugin's `pre_llm_call` adds one instruction to an
   OMH TUI turn (`platform` `tui`, never a delegated child's) asking the model to
   end its reply with a fenced `omh-next` block holding one next prompt in the
-  user's language, or none. It rides the turn Hermes already makes: OMH makes
-  no model call, and a local-only setup gets no instruction (`state` only).
+  user's language, or none. Only the saved choice decides it (a terminal's
+  `OMH_SUGGEST` is the TUI's alone), and Hermes' own `hermes --tui`, which
+  reports the same `tui` platform, gets it too. It rides the turn Hermes
+  already makes: OMH makes no model call, and a local-only setup gets no
+  instruction (`state` only).
   `transform_llm_output` strips every such block before Hermes persists the
   reply, so transcripts, exports, memory and summaries never hold it. `state`
   mode sends no instruction and builds the suggestion from OMH's own state.

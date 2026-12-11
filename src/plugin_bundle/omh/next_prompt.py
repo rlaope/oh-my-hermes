@@ -35,6 +35,10 @@ NEXT_FENCE_INFO = "omh-next"
 # The most a suggestion may hold after cleaning; a longer one is no suggestion (the model ignored the contract).
 MAX_SUGGESTION_CHARS = 120
 
+# A suggestion that would run something when sent: a slash command, or a `!` line for Hermes' shell. A leading `@`
+# (a path reference) stays: it names a file for the model, as any typed prompt may.
+REFUSED_LEADS = ("/", "!")
+
 SUGGEST_ENV = "OMH_SUGGEST"
 MODE_HERMES = "hermes"  # the model's own block, with the state fallback under it
 MODE_STATE = "state"  # OMH state only: no instruction, no token
@@ -44,6 +48,9 @@ SUGGEST_MODES = (MODE_HERMES, MODE_STATE)
 THEME_STORE_SCHEMA = "omh_tui_theme/v1"
 SUGGEST_KEY = "suggest"
 SUGGEST_OFF = "off"
+
+# What a reply that held nothing but an `omh-next` block is kept as: Hermes treats an empty rewrite as no rewrite.
+BLOCK_ONLY_REPLY = "(No reply text.)"
 
 # The platforms whose surface renders and strips the block while it streams. Phase one: the OMH TUI only.
 RENDERED_PLATFORMS = frozenset({"tui"})
@@ -74,10 +81,10 @@ def _fence_marker(line: str) -> str:
     return ""
 
 
-def _blocks(text: str) -> list[tuple[int, int, str]]:
-    """The `omh-next` blocks outside any other code fence, as (start offset, end offset, body); an unterminated one
-    runs to the end of `text`."""
-    found: list[tuple[int, int, str]] = []
+def _blocks(text: str) -> list[tuple[int, int, str, bool]]:
+    """The `omh-next` blocks outside any other code fence, as (start offset, end offset, body, closed); an
+    unterminated one runs to the end of `text`."""
+    found: list[tuple[int, int, str, bool]] = []
     other = ""  # the marker of the other code fence the walk is inside
     start, body = -1, []
     offset = 0
@@ -85,7 +92,7 @@ def _blocks(text: str) -> list[tuple[int, int, str]]:
         bare = line.rstrip("\r\n")
         if start >= 0:
             if bare.strip() == "```":
-                found.append((start, offset + len(line), "\n".join(body)))
+                found.append((start, offset + len(line), "\n".join(body), True))
                 start, body = -1, []
             else:
                 body.append(bare)
@@ -99,13 +106,13 @@ def _blocks(text: str) -> list[tuple[int, int, str]]:
             other = _fence_marker(bare)
         offset += len(line)
     if start >= 0:
-        found.append((start, len(text), "\n".join(body)))
+        found.append((start, len(text), "\n".join(body), False))
     return found
 
 
 def clean_suggestion(raw: object) -> str:
     """`raw` as one suggestion: its first non-empty line, control and format characters dropped, runs of spaces
-    folded; "" when nothing is left or it is longer than `MAX_SUGGESTION_CHARS`."""
+    folded; "" when nothing is left, it is longer than `MAX_SUGGESTION_CHARS`, or it starts with `/` or `!`."""
     if not isinstance(raw, str):
         return ""
     for line in raw.splitlines():
@@ -113,28 +120,36 @@ def clean_suggestion(raw: object) -> str:
                        if char.isspace() or unicodedata.category(char)[0] != "C")
         words = " ".join(kept.split())
         if words:
-            return words if len(words) <= MAX_SUGGESTION_CHARS else ""
+            # A slash command or a `!` shell line is never a suggestion: Tab and Enter would run it.
+            if words.startswith(REFUSED_LEADS) or len(words) > MAX_SUGGESTION_CHARS:
+                return ""
+            return words
     return ""
 
 
-def split_next_prompt(text: object) -> tuple[str, str]:
-    """`text` without its `omh-next` blocks, and the suggestion the last one holds ("" when none, or an empty one).
+def split_next_prompt(text: object, *, streaming: bool = False) -> tuple[str, str]:
+    """`text` without its `omh-next` blocks, and the suggestion the last one removed holds ("" when none, or an
+    empty one).
 
-    A block inside another code fence is the reply's own text and stays. The reply's trailing blank lines before a
-    removed block go with it; nothing else of the reply changes."""
+    A block inside another code fence is the reply's own text and stays. A closed block goes; an unclosed one goes
+    only when it holds at most one line (the reply ended inside the block), so a reply that opened a block and went
+    on writing keeps every word. `streaming` hides an unclosed block whatever it holds, for a reply still arriving
+    (`visible_reply`). The newlines that separated a removed block from the reply before it go with it, and only
+    when nothing but whitespace follows the block; nothing else of the reply changes."""
     if not isinstance(text, str) or NEXT_FENCE_INFO not in text:
         return (text if isinstance(text, str) else ""), ""
-    found = _blocks(text)
+    found = [block for block in _blocks(text)
+             if block[3] or streaming or len([line for line in block[2].splitlines() if line.strip()]) <= 1]
     if not found:
         return text, ""
-    parts: list[str] = []
+    kept: list[str] = []
     cursor = 0
-    for start, end, _body in found:
-        parts.append(text[cursor:start])
+    for start, end, _body, _closed in found:
+        kept.append(text[cursor:start])
         cursor = end
     rest = text[cursor:]
-    head = "".join(parts)
-    reply = head.rstrip() + ("\n" + rest.lstrip("\r\n") if rest.strip() else "")
+    head = "".join(kept)
+    reply = head + rest if rest.strip() else head.rstrip("\r\n")
     return reply, clean_suggestion(found[-1][2])
 
 
@@ -150,7 +165,7 @@ def visible_reply(text: str) -> str:
     """What a reply still streaming shows: `split_next_prompt`'s reply, and a last, unfinished line that may yet open
     an `omh-next` block held back until it does not."""
     if NEXT_FENCE_INFO in text:
-        text = split_next_prompt(text)[0]
+        text = split_next_prompt(text, streaming=True)[0]
     head, _newline, last = text.rpartition("\n")
     tail = last.strip()
     if len(tail) >= 3 and _FENCE_PREFIX.startswith(tail) and not _inside_other_fence(head):
@@ -185,6 +200,13 @@ def read_suggest_choice(omh_home: Path | str | None) -> str | None:
     return value if value in (*SUGGEST_MODES, SUGGEST_OFF) else None
 
 
+def saved_mode(omh_home: Path | str | None) -> str:
+    """The saved mode alone (`omh theme suggest`): `hermes`, `state`, or "" (off). The OMH plugin inside Hermes reads
+    only this, never a terminal's `OMH_SUGGEST`, so what Hermes is asked for is the saved choice."""
+    saved = read_suggest_choice(omh_home)
+    return saved if saved in SUGGEST_MODES else ""
+
+
 def suggest_mode(environ: Mapping[str, str], omh_home: Path | str | None) -> str:
     """The mode in force: `hermes`, `state`, or "" (off, the default).
 
@@ -197,8 +219,7 @@ def suggest_mode(environ: Mapping[str, str], omh_home: Path | str | None) -> str
         return MODE_HERMES
     if value == MODE_STATE:
         return MODE_STATE
-    saved = read_suggest_choice(omh_home)
-    return saved if saved in SUGGEST_MODES else ""
+    return saved_mode(omh_home)
 
 
 def wants_instruction(mode: str, *, platform: object, parent_session_id: object, local_only: bool) -> bool:
