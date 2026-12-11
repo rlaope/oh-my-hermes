@@ -1983,6 +1983,14 @@ class ActionKeyTests(unittest.TestCase):
         self.assertEqual(composer.handle(Key(TAB, shift=True)), ComposerAction(NONE))
         self.assertEqual(composer.text, "/he")
 
+    def test_tab_and_right_on_an_empty_composer_change_nothing(self) -> None:
+        # The app's next-prompt suggestion takes these two keys on an empty composer: Tab arrives as COMPLETE
+        # (`App._accept_completion` fills it first) and Right moves nothing, so neither key ever edited a thing here.
+        composer = at("", 0)
+        self.assertEqual(composer.handle(Key(TAB)), ComposerAction(COMPLETE))
+        self.assertEqual(composer.handle(Key(RIGHT)), ComposerAction(NONE))
+        self.assertEqual((composer.text, composer.caret), ("", 0))
+
     def test_escape_cancels_and_keeps_the_text(self) -> None:
         composer = at("draft", 5)
         self.assertEqual(composer.handle(Key(ESCAPE)), ComposerAction(CANCEL))

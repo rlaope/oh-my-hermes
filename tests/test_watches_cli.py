@@ -273,6 +273,29 @@ class WatchesCliTests(unittest.TestCase):
             rc = main(argv)
         return rc, out.getvalue(), err.getvalue()
 
+    def test_operator_dispatch_supports_profile_and_json_on_either_side(self) -> None:
+        from unittest.mock import patch
+
+        from omh.tui.watch_actions import WatchActionResult
+
+        with tempfile.TemporaryDirectory() as tmp, patch("omh.tui.watch_actions.WatchActions") as adapter:
+            root = Path(tmp)
+            args = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "watches"]
+            execute = adapter.return_value.execute
+            execute.return_value = WatchActionResult("cancel", "agent", "job-1", None, "noop", False, 0, (), "No-op", "")
+            for suffix in (["--profile", "agent", "--json", "cancel", "job-1"],
+                           ["cancel", "agent:job-1", "--json"],
+                           ["cancel", "job-1", "--profile", "agent", "--json"]):
+                status, out, err = self._run_cli(args + suffix)
+                self.assertEqual(status, 0, err)
+                self.assertEqual(json.loads(out)["status"], "noop")
+                execute.assert_called_with("cancel", "agent", "job-1", incident_id=None, foreground=False)
+            execute.reset_mock()
+            status, _, err = self._run_cli(args + ["run", "job-1"])
+            self.assertNotEqual(status, 0)
+            self.assertIn("--foreground", err)
+            execute.assert_not_called()
+
     def test_detail_joins_intent_without_modifying_the_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

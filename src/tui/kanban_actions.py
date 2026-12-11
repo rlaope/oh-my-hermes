@@ -9,7 +9,17 @@ import re
 import shutil
 import sqlite3
 import subprocess
+from typing import Any
 
+from ..plugin_bundle.omh.kanban_board_reader import (
+    _evaluate_verification_event,
+    _run_head_sha,
+    _verification_expected_target,
+)
+from ..plugin_bundle.omh.kanban_receipt_store import (
+    load_lifecycle_receipt,
+    load_lifecycle_recorded_head_sha,
+)
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .bot_board import board_homes
 from .history import history_path
@@ -19,6 +29,17 @@ TASK_ID = re.compile(r"t_[0-9a-f]{8}\Z")
 HUMAN_BLOCKS = (None, "", "needs_input", "capability")
 BOARD_LIMIT = 500
 INPUT_LIMIT = 4000
+TITLE_LIMIT = 200
+BODY_LIMIT = 16000
+IDEMPOTENCY_KEY_LIMIT = 200
+WORKER_FENCE_VARS = (
+    "HERMES_KANBAN_TASK",
+    "HERMES_DELEGATED_CHILD_CONTEXT",
+    "HERMES_KANBAN_DB",
+    "HERMES_CRON_SESSION",
+    "_HERMES_CRON_WORKER_BOOT",
+)
+GATEWAY_MARKERS = ("_HERMES_GATEWAY", "HERMES_GATEWAY", "HERMES_GATEWAY_MODE")
 
 
 IO_ERRORS = (OSError, sqlite3.Error, subprocess.SubprocessError)
@@ -56,6 +77,8 @@ class Ticket:
     model: str = ""
     provider: str = ""
     profiles: tuple[str, ...] = ()
+    verification_status: str = ""
+    verified_commit_sha: str = ""
 
     @property
     def needs_you(self) -> bool:
@@ -96,12 +119,12 @@ class KanbanClient:
         home = history.parent.expanduser() if history else Path.home() / ".hermes"
         self.home = home.parent.parent if home.parent.name == "profiles" else home
         self.root = Path(environ.get("HERMES_KANBAN_HOME", "").strip() or self.home).expanduser().absolute()
+        raw_omh_home = environ.get("OMH_HOME", "").strip()
+        self.omh_home = Path(raw_omh_home).expanduser().absolute() if raw_omh_home else (Path.home() / ".omh")
         self.env = dict(environ)
         self.path = environ.get("PATH")
         # Do not turn a fenced worker environment into an operator environment.
-        self.fenced = any(environ.get(key) for key in (
-            "HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB",
-        ))
+        self.fenced = any(environ.get(key) for key in WORKER_FENCE_VARS)
 
     def board(self) -> str:
         if self.fenced:
@@ -163,22 +186,126 @@ class KanbanClient:
                     "SELECT id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
                     "model_override,provider_override FROM tasks WHERE id = ?", (ticket_id,),
                 ).fetchall()
+            tables = {
+                row[0]
+                for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            has_runs = "task_runs" in tables
+            has_events = "task_events" in tables
             tickets = []
             for row in rows:
                 if not TASK_ID.fullmatch(row["id"]):
                     continue
                 # Event IDs also distinguish a task that left and re-entered a
                 # status before submit. They are not a compare-and-swap token.
-                event = db.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (row["id"],)).fetchone()[0] if ticket_id else None
+                event = db.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (row["id"],)).fetchone()[0] if (ticket_id and has_events) else None
+                verification_status, verified_commit_sha = self._verification(
+                    db,
+                    row["id"],
+                    has_runs=has_runs,
+                    has_events=has_events,
+                    board=board,
+                    omh_home=self.omh_home,
+                )
                 ticket = Ticket(
                     TicketRef(board, row["id"]), row["title"], row["status"], row["assignee"] or "",
                     row["block_kind"], bool(row["claim_lock"] or row["worker_pid"] or row["current_run_id"]),
                     (*tuple(row)[1:], event), model=row["model_override"] or "", provider=row["provider_override"] or "",
+                    verification_status=verification_status, verified_commit_sha=verified_commit_sha,
                 )
                 tickets.append(self._details(db, ticket) if details else ticket)
             return tickets
         finally:
             db.close()
+
+    @staticmethod
+    def _verification(
+        db: sqlite3.Connection,
+        task_id: str,
+        *,
+        has_runs: bool,
+        has_events: bool,
+        board: str = "default",
+        omh_home: Path | None = None,
+    ) -> tuple[str, str]:
+        ledger_receipt = load_lifecycle_receipt(omh_home, board=board, task_id=task_id) if omh_home else None
+        payload: object = ledger_receipt
+        if payload is None:
+            if not has_events:
+                return ("none", "")
+            ev_row = db.execute(
+                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'verification_receipt' ORDER BY id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if not ev_row or not ev_row[0]:
+                return ("none", "")
+            try:
+                payload = json.loads(ev_row[0]) if isinstance(ev_row[0], str) else ev_row[0]
+            except ValueError:
+                payload = {"raw": ev_row[0]}
+        expected_run_id: int | None = None
+        expected_head_sha = ""
+        if has_runs:
+            run_row = db.execute(
+                "SELECT id, metadata FROM task_runs WHERE task_id = ? ORDER BY COALESCE(started_at, 0) DESC, id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if run_row:
+                raw_run_id = run_row[0]
+                run_metadata = run_row[1]
+                review_req_run_id: int | None = None
+                review_req_head_sha = ""
+                claimed_source_status: dict[int, str] = {}
+                if has_events:
+                    event_cols = {
+                        str(col[1]) for col in db.execute("PRAGMA table_info(task_events)").fetchall()
+                    }
+                    if "run_id" in event_cols:
+                        req_row = db.execute(
+                            "SELECT run_id FROM task_events WHERE task_id = ? AND kind = 'review_requested' "
+                            "AND run_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+                            (task_id,),
+                        ).fetchone()
+                        if req_row and isinstance(req_row[0], int) and not isinstance(req_row[0], bool):
+                            review_req_run_id = req_row[0]
+                            req_run_row = db.execute(
+                                "SELECT metadata FROM task_runs WHERE id = ?",
+                                (review_req_run_id,),
+                            ).fetchone()
+                            if req_run_row:
+                                review_req_head_sha = _run_head_sha(req_run_row[0])
+                        if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool):
+                            claim_row = db.execute(
+                                "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'claimed' "
+                                "AND run_id = ? ORDER BY id DESC LIMIT 1",
+                                (task_id, raw_run_id),
+                            ).fetchone()
+                            if claim_row and isinstance(claim_row[0], str) and claim_row[0].strip():
+                                try:
+                                    claim_payload = json.loads(claim_row[0])
+                                except ValueError:
+                                    claim_payload = None
+                                if isinstance(claim_payload, dict) and claim_payload.get("source_status") == "review":
+                                    claimed_source_status[raw_run_id] = "review"
+                expected_run_id, expected_head_sha = _verification_expected_target(
+                    {
+                        "run_id": raw_run_id,
+                        "run_metadata": run_metadata,
+                        "review_requested_run_id": review_req_run_id,
+                        "review_requested_head_sha": review_req_head_sha,
+                        "claimed_source_status": claimed_source_status,
+                    }
+                )
+        if not expected_head_sha and omh_home:
+            expected_head_sha = load_lifecycle_recorded_head_sha(
+                omh_home, board=board, task_id=task_id, run_id=expected_run_id
+            )
+        return _evaluate_verification_event(
+            payload,
+            expected_run_id=expected_run_id,
+            expected_task_id=task_id,
+            expected_head_sha=expected_head_sha,
+        )
 
     @staticmethod
     def _details(db: sqlite3.Connection, ticket: Ticket) -> Ticket:
@@ -295,3 +422,242 @@ class KanbanClient:
             return self.state(ref)
         except (OSError, sqlite3.Error, KanbanError):
             raise RefreshRequired("Hermes accepted the action, but the new state could not be read. Refresh before retrying.") from None
+
+    def find_task_by_idempotency_key(self, board: str, idempotency_key: str) -> str | None:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        if not SLUG.fullmatch(board):
+            raise KanbanError("Invalid board name.")
+        key = idempotency_key.strip()
+        if not key:
+            return None
+        path = self._path(board)
+        if path.is_symlink() or path.parent.is_symlink():
+            raise KanbanError("This board's database is a symlink.")
+        if not path.is_file():
+            return None
+        db = connect_readonly(path, timeout=0.25)
+        try:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+            if "idempotency_key" not in columns:
+                return None
+            row = db.execute(
+                "SELECT id FROM tasks WHERE idempotency_key = ? AND status != 'archived' "
+                "ORDER BY created_at DESC LIMIT 1",
+                (key,),
+            ).fetchone()
+            if row and TASK_ID.fullmatch(str(row[0])):
+                return str(row[0])
+            return None
+        finally:
+            db.close()
+
+    def validate_worktree_board_and_project(
+        self,
+        board: str,
+        *,
+        project: str | None = None,
+    ) -> dict[str, Any]:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        if not SLUG.fullmatch(board):
+            raise KanbanError("Invalid board name.")
+        db_path = self._path(board)
+        # Hermes keeps every board's board.json under kanban/boards/<slug>/, `default` included,
+        # although the default board's DB stays at <root>/kanban.db (hermes_cli.kanban_db.board_dir).
+        board_json_path = self.root / "kanban" / "boards" / board / "board.json"
+        if (db_path.is_symlink() or db_path.parent.is_symlink() or board_json_path.is_symlink()
+                or board_json_path.parent.is_symlink()):
+            raise KanbanError("This board's storage contains a symlink.")
+        if board != "default" and not (db_path.is_file() or board_json_path.is_file()):
+            raise KanbanError(f"Board {board!r} was not found under {self.root}.")
+
+        board_project_id = ""
+        board_default_workdir = ""
+        if board_json_path.is_file():
+            try:
+                raw_meta = json.loads(board_json_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                raise KanbanError(f"Could not read board metadata for {board!r}: {exc}") from None
+            if not isinstance(raw_meta, dict):
+                raise KanbanError(f"Board metadata for {board!r} is not a JSON object.")
+            board_project_id = str(raw_meta.get("project_id") or "").strip()
+            board_default_workdir = str(raw_meta.get("default_workdir") or "").strip()
+
+        requested_project = (project or "").strip()
+        if requested_project and (any(ch.isspace() for ch in requested_project) or "\x00" in requested_project):
+            raise KanbanError("Invalid project identifier.")
+        effective_project = requested_project or board_project_id
+        if effective_project:
+            projects_db = self.home / "projects.db"
+            if projects_db.is_symlink() or projects_db.parent.is_symlink():
+                raise KanbanError("Hermes projects.db path is a symlink.")
+            if not projects_db.is_file():
+                raise KanbanError(
+                    f"Project {effective_project!r} could not be verified: projects.db not found at {projects_db}."
+                )
+            pdb = connect_readonly(projects_db, timeout=0.25)
+            try:
+                pdb.row_factory = sqlite3.Row
+                cols = {row[1] for row in pdb.execute("PRAGMA table_info(projects)")}
+                if not {"id", "slug", "primary_path"} <= cols:
+                    raise KanbanError("Hermes projects.db does not expose the project fields needed here.")
+                fields = "id, slug, primary_path, archived" if "archived" in cols else "id, slug, primary_path, 0 AS archived"
+                row = pdb.execute(f"SELECT {fields} FROM projects WHERE id = ?", (effective_project,)).fetchone()
+                if row is None and requested_project:
+                    row = pdb.execute(
+                        f"SELECT {fields} FROM projects WHERE slug = ?", (effective_project.lower(),),
+                    ).fetchone()
+                if row is None or row["archived"]:
+                    raise KanbanError(f"Project {effective_project!r} was not found or is archived.")
+                repo_path = str(row["primary_path"] or "").strip()
+                if not repo_path and "project_folders" in {
+                    r[0] for r in pdb.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }:
+                    folder = pdb.execute(
+                        "SELECT path FROM project_folders WHERE project_id = ? ORDER BY is_primary DESC, added_at ASC LIMIT 1",
+                        (row["id"],),
+                    ).fetchone()
+                    if folder:
+                        repo_path = str(folder["path"] or "").strip()
+                if not repo_path or not Path(repo_path).expanduser().is_dir():
+                    raise KanbanError(
+                        f"Project {effective_project!r} has no existing primary repository directory."
+                    )
+                return {
+                    "board": board,
+                    "project_id": str(row["id"]),
+                    "project_slug": str(row["slug"]),
+                    "repo_path": str(Path(repo_path).expanduser()),
+                    "source": "project",
+                }
+            finally:
+                pdb.close()
+
+        if board_default_workdir:
+            workdir = Path(board_default_workdir).expanduser()
+            if not workdir.is_dir():
+                raise KanbanError(f"Board {board!r} default_workdir does not exist: {board_default_workdir}")
+            return {
+                "board": board,
+                "project_id": None,
+                "project_slug": None,
+                "repo_path": str(workdir),
+                "source": "board_default_workdir",
+            }
+
+        raise KanbanError(
+            f"Board {board!r} has no linked project or default_workdir, and no --project was specified. "
+            "Refusing to create an unanchored worktree ticket."
+        )
+
+    def create_triage_worktree_ticket(
+        self,
+        *,
+        board: str,
+        title: str,
+        body: str,
+        idempotency_key: str,
+        project: str | None = None,
+        assignee: str | None = None,
+    ) -> dict[str, Any]:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        clean_title = title.strip()
+        if not clean_title or len(clean_title) > TITLE_LIMIT or "\x00" in clean_title:
+            raise KanbanError(f"Ticket title must be 1-{TITLE_LIMIT} characters.")
+        clean_body = body.strip()
+        if not clean_body or len(clean_body) > BODY_LIMIT or "\x00" in clean_body:
+            raise KanbanError(f"Ticket body must be 1-{BODY_LIMIT} characters.")
+        clean_key = idempotency_key.strip()
+        if (
+            not clean_key
+            or len(clean_key) > IDEMPOTENCY_KEY_LIMIT
+            or "\x00" in clean_key
+            or any(ch.isspace() for ch in clean_key)
+        ):
+            raise KanbanError("Invalid idempotency key.")
+
+        clean_assignee = (assignee or "").strip() or None
+        if clean_assignee is not None:
+            if not SLUG.fullmatch(clean_assignee) or clean_assignee not in self.profiles():
+                raise KanbanError("Enter the name of an installed local Hermes profile for --assignee.")
+
+        try:
+            validated = self.validate_worktree_board_and_project(board, project=project)
+            existing_id = self.find_task_by_idempotency_key(board, clean_key)
+        except sqlite3.Error as exc:
+            # A corrupt or locked projects.db / kanban.db: refuse with a message, never a traceback.
+            raise KanbanError(f"Could not read Hermes project or board metadata: {exc}") from None
+
+        binary = shutil.which("hermes", path=self.path)
+        if not binary:
+            raise KanbanError("Hermes was not found on PATH.")
+
+        argv = [
+            binary,
+            "kanban",
+            "--board",
+            board,
+            "create",
+            clean_title,
+            "--body-file",
+            "-",
+            "--workspace",
+            "worktree",
+            "--triage",
+            "--idempotency-key",
+            clean_key,
+            "--json",
+        ]
+        project_id = validated["project_id"]
+        if project_id is not None:
+            argv.extend(["--project", project_id])
+        if clean_assignee:
+            argv.extend(["--assignee", clean_assignee])
+
+        child_env = {k: v for k, v in self.env.items() if k not in GATEWAY_MARKERS}
+        child_env["HERMES_KANBAN_HOME"] = str(self.root)
+        child_env["HERMES_HOME"] = str(self.home)
+
+        try:
+            result = subprocess.run(
+                argv,
+                env=child_env,
+                input=clean_body,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RefreshRequired("Hermes timed out creating the Kanban ticket. Check the board before retrying.") from None
+
+        if result.returncode:
+            error = result.stderr.strip().splitlines()
+            raise KanbanError(error[-1][:250] if error else "Hermes refused the Kanban ticket request.")
+
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            raise KanbanError("Hermes did not return valid JSON for the created Kanban ticket.") from None
+        if not isinstance(payload, dict) or not TASK_ID.fullmatch(str(payload.get("id") or "")):
+            raise KanbanError("Hermes did not return a valid Kanban ticket ID.")
+        if str(payload.get("workspace_kind") or "") != "worktree":
+            raise KanbanError("Hermes created a non-worktree ticket; expected workspace_kind='worktree'.")
+
+        task_id = str(payload["id"])
+        return {
+            "task_id": task_id,
+            "board": board,
+            "status": str(payload.get("status") or "triage"),
+            "workspace_kind": str(payload.get("workspace_kind") or "worktree"),
+            "workspace_path": payload.get("workspace_path"),
+            "branch_name": payload.get("branch_name"),
+            "project_id": payload.get("project_id") or validated["project_id"],
+            "repo_path": validated["repo_path"],
+            "assignee": str(payload.get("assignee") or ""),
+            "idempotency_key": clean_key,
+            "deduplicated": bool(existing_id and existing_id == task_id),
+        }

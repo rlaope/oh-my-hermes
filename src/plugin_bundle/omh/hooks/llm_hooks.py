@@ -58,8 +58,11 @@ from ..installed_skills import (
     session_can_load_skills,
 )
 from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read_kanban_lanes
+from ..kanban_lifecycle import worker_lineage_context_line
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
+from ..local_runtime import read_local_runtime_posture
+from ..next_prompt import INSTRUCTION, MODE_HERMES, saved_mode, wants_instruction
 from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
@@ -776,9 +779,36 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
 
     The turn's OMH context, plus, in a Slack or Discord room where the model
     judges "be quiet" and "not for me" (`messenger_judgement`), the short
-    marker instruction, inside the same fence.
+    marker instruction, inside the same fence; and, with the opt-in next-prompt
+    suggestion in `hermes` mode, its one-line instruction (`next_prompt`).
     """
-    return _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    payload = _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
+
+
+def _next_prompt_instruction(kwargs: dict) -> str:
+    """`next_prompt.INSTRUCTION` when this turn asks for an `omh-next` block, else "".
+
+    Off by default, and read from the saved choice only (`omh theme suggest`): a
+    terminal's `OMH_SUGGEST` is the OMH TUI's alone, never the gateway's. The
+    platform and parent are checked before any home is read. A detached fork
+    (it names its own session as parent) and a delegated child get nothing, a platform with no surface that strips the
+    block while it streams gets nothing, and a local-only setup is `state`
+    mode only: no instruction, no token.
+    """
+    if not wants_instruction(MODE_HERMES, platform=kwargs.get("platform"),
+                             parent_session_id=kwargs.get("parent_session_id"), local_only=False):
+        return ""
+    try:  # the same failures `_turn_context` turns into its degradation payload: never this hook's to raise
+        if saved_mode(runtime_paths.plugin_home(kwargs.get("omh_home"))) != MODE_HERMES:
+            return ""
+        posture = read_local_runtime_posture(
+            kwargs.get("hermes_home") or None, model=kwargs.get("model"), provider=kwargs.get("provider"),
+            base_url=kwargs.get("base_url"),
+        )
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+        return ""
+    return "" if posture.get("active") else INSTRUCTION
 
 
 def _room_instruction(kwargs: dict) -> str:
@@ -1353,6 +1383,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     )
     if open_run:
         context_parts.append(open_run)
+    # Dispatched Kanban worker reminder: surfaces required parent commit SHAs
+    # and the OMH verify-task command only inside a contracted worker turn
+    # (zero characters on normal sessions).
+    worker_lineage = worker_lineage_context_line(omh_home=omh_home, hermes_home=hermes_home)
+    if worker_lineage:
+        context_parts.append(worker_lineage)
 
     try:
         try:

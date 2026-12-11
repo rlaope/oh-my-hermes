@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oh-my-hermes"
-version = "5.0.4"
+version = "5.0.5"
 description = "Install a Hermes-native skill workflow pack."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -153,6 +153,8 @@ packages = [
   "data_share_review_toolkit/README.md", "data_share_review_toolkit/scripts/residual_scan.py",
   "commit_pr_authoring_toolkit/README.md", "commit_pr_authoring_toolkit/scripts/merge_danger_scan.py",
   "inference_serving_toolkit/README.md", "inference_serving_toolkit/scripts/vram_kv_calc.py",
+  "heretic_toolkit/README.md", "heretic_toolkit/scripts/marker_rate.py",
+  "heretic_toolkit/scripts/pareto_pick.py",
 ]
 "omh.skins" = ["*.yaml"]
 "omh.tui" = ["frontend/dist/*.js", "frontend/dist/package.json"]

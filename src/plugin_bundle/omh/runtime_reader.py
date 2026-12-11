@@ -1127,7 +1127,7 @@ def _ordered_activity_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return running + blocked + done
 
 
-def _hud_kanban_lanes(hermes: Path, session_ref: str) -> dict[str, Any]:
+def _hud_kanban_lanes(hermes: Path, session_ref: str, *, omh_home: Path | None = None) -> dict[str, Any]:
     """Board lanes for the HUD, scoped like the native delegate rows.
 
     The existence check comes first so an install with no board never opens
@@ -1135,9 +1135,9 @@ def _hud_kanban_lanes(hermes: Path, session_ref: str) -> dict[str, Any]:
     """
     db = kanban_db_path(hermes)
     if db is None or not db.is_file():
-        return read_kanban_lanes(hermes, session_ids=set(), limit=ACTIVITY_ROW_LIMIT)
+        return read_kanban_lanes(hermes, session_ids=set(), limit=ACTIVITY_ROW_LIMIT, omh_home=omh_home)
     owners = conversation_session_ids(hermes, session_ref) if session_ref else set()
-    return read_kanban_lanes(hermes, session_ids=owners, limit=ACTIVITY_ROW_LIMIT)
+    return read_kanban_lanes(hermes, session_ids=owners, limit=ACTIVITY_ROW_LIMIT, omh_home=omh_home)
 
 
 def read_omh_hud(
@@ -1329,7 +1329,7 @@ def read_omh_hud(
     # runtime store nor state.db's delegate rows describe. Read-only, and
     # owned by the same conversation identities the native reader owns
     # delegate_task children with; see kanban_board_reader.
-    kanban = _hud_kanban_lanes(hermes, reference if scoped else "")
+    kanban = _hud_kanban_lanes(hermes, reference if scoped else "", omh_home=home)
     payload["kanban"] = {
         "board": kanban["board"],
         "dispatcher_presence": kanban["dispatcher_presence"],

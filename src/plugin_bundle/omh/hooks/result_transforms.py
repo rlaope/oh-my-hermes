@@ -97,9 +97,11 @@ from typing import Any
 from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
+from .. import runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
+from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
 from ..output_compactor import compact_large_tool_output
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..syntax_check import annotate_edit_syntax_error
@@ -161,7 +163,20 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     if recovered is not None:
         annotated = recovered
         kwargs = {**kwargs, "result": recovered}
-    bounded = transform_kanban_readback(kwargs.get("tool_name"), kwargs.get("result"))
+    raw_omh_home = str(kwargs.get("omh_home", "") or "")
+    if not raw_omh_home and kwargs.get("tool_name") in KANBAN_READBACK_TOOLS:
+        try:
+            raw_omh_home = str(runtime_paths.plugin_home())
+        except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+            raw_omh_home = ""
+    raw_args = kwargs.get("args")
+    kanban_board = str(raw_args.get("board", "") or "") if isinstance(raw_args, dict) else ""
+    bounded = transform_kanban_readback(
+        kwargs.get("tool_name"),
+        kwargs.get("result"),
+        omh_home=raw_omh_home or None,
+        board=kanban_board,
+    )
     if bounded is not None:
         annotated = bounded
         kwargs = {**kwargs, "result": bounded}
@@ -238,6 +253,30 @@ def _judged_room_key(kwargs: dict[str, Any]) -> str:
 
 
 def transform_llm_output(**kwargs: Any) -> str | None:
+    """The reply without its `omh-next` blocks (`next_prompt`), then every other end-of-turn pass over that reply.
+
+    The next-prompt block that ends a reply is not prose: it goes first, whatever the next-prompt setting, so the
+    persisted row, every export, memory and summary read the reply without it, and the passes below see the reply
+    the person reads. A block that does not end the reply is reply text and stays. When none of them changes it, the stripped reply is this hook's answer. A reply that was nothing but a
+    block becomes `BLOCK_ONLY_REPLY`: Hermes reads an empty answer from this hook as "unchanged" and would keep the
+    block (`agent/turn_finalizer.py`).
+    """
+    stripped = without_next_prompt(kwargs.get("response_text"))
+    if stripped is not None:
+        stripped = stripped if stripped.strip() else BLOCK_ONLY_REPLY
+        kwargs = {**kwargs, "response_text": stripped}
+    changed = _transform_reply(**kwargs)
+    if changed is None:
+        return stripped
+    # A pass can bring back text this hook never saw (the round-end sentinel restores the answer `pre_verify`
+    # stashed, block and all): what is returned never holds a block either.
+    again = without_next_prompt(changed)
+    if again is None:
+        return changed
+    return again if again.strip() else BLOCK_ONLY_REPLY
+
+
+def _transform_reply(**kwargs: Any) -> str | None:
     """The end-of-turn half of unarmed remote waits, then the delegation snapshot.
 
     Hermes fires this once per turn after the tool loop with ``response_text``,
@@ -258,8 +297,9 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     the consistency check offered (`verify_hooks.ROUND_END_SENTINEL`), it is
     swapped back to the answer the turn stopped with, which `pre_verify`
     stashed. Hermes fires this hook before the final row is persisted, so the
-    stored transcript and every caller get that answer byte for byte. This is
-    one of two places OMH replaces a reply instead of appending to it.
+    stored transcript and every caller get that answer byte for byte. This and
+    the next-prompt strip (`transform_llm_output`) are two of the places OMH
+    replaces a reply instead of appending to it.
 
     Then the judged messenger room (`messenger_judgement`), on the answer the
     sentinel restored, which can itself be a marker: on a turn `pre_llm_call`
@@ -270,6 +310,12 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     answer passes unchanged.
     """
     restored = restore_round_end_answer(session_id=kwargs.get("session_id"), response_text=kwargs.get("response_text"))
+    if restored is not None:
+        # The stashed answer is the model's reply before the round-end check, block and all: it loses its block here,
+        # before any pass below appends to it and the block stops being the reply's end.
+        without = without_next_prompt(restored)
+        if without is not None:
+            restored = without if without.strip() else BLOCK_ONLY_REPLY
     handled, replacement = judged_reply(
         kwargs.get("turn_id"), restored if restored is not None else kwargs.get("response_text"),
         room_key=_judged_room_key(kwargs),
