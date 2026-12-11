@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.5 - 2026-12-11
+
 - **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
   a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
   `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.
@@ -168,6 +170,19 @@ All notable changes will be documented here.
   retain their fail-open behavior but record only the exception class at debug level, never raw errors, prompts,
   payloads or profile paths. The broad-exception inventory classifies the native plugin guards with these failure
   signals; positive, negative and privacy regressions cover the public skill hook and native helper boundaries.
+
+- **Also in this release, from PRs that merged without a CHANGELOG entry of their own.** In the OMH TUI, Vim
+  NORMAL `Space u` opens `/rewind`, `Space y` copies the last reply and `Space d` opens `/diff` (#3493 by
+  @DanRioDev); `Space m` now opens `/model`, `Space Tab` cycles the mode, and `:` opens a command line that keeps the
+  draft (#3497 carrying #3496 by @DanRioDev); the `/rewind` picker previews the highlighted prompt and where the cut
+  falls (#3492 by @DanRioDev); spinner verbs stay English, a provider retry shows its countdown in the working row,
+  and the TUI launch and `omh doctor` warn when a local Claude proxy's OAuth login has expired (#3491). dag-ulw
+  attempts carry lifecycle stage names, `{{handoff}}` and `{{handoff:<node>}}` expand to handoff paths, and VERIFY
+  gets the tool-call history (#3487 by @brixtonpham). Known cloud-proxy providers (CLIProxyAPI, `claude-proxy`) no
+  longer count as local inference or as local-only DAG routes (#3494 by @DanRioDev). The session primer tells every
+  model that small talk, simple questions and settled follow-ups need no skill and no re-read of unchanged files
+  (#3500). The Hermes compatibility gate targets Hermes Agent v1.0.0, and tests pin OMH's unattended PR-delivery
+  guard to every remote write Hermes v1.0.0 blocks (#3498).
 
 ## 5.0.4 - 2026-12-07
 
