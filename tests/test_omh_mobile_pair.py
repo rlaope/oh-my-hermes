@@ -372,6 +372,8 @@ class HostFactTests(unittest.TestCase):
         self.assertFalse(any("Remote Login" in step for step in on))
 
 
+@unittest.skipIf(os.name == "nt", "a Windows interpreter path has backslashes, so pair refuses it as unsafe_path "
+                                    "(the app reaches macOS and Linux computers only)")
 class PairCliTests(_Home):
     def cli(self, *argv: str):
         with mock.patch.object(mobile_command.Path, "home", return_value=self.home), \
