@@ -10,6 +10,13 @@ import {
   RECORD_MAX_BYTES,
   RECORD_MAX_MS,
   RECORD_TYPES,
+  rms,
+  serial,
+  SLICE_MAX_MS,
+  SLICE_MIN_MS,
+  SLICE_PLAIN_MS,
+  SLICE_QUIET_MS,
+  sliceDue,
   VOICE_OK_KEY,
   voiceAllowed,
   voiceFailure,
@@ -21,6 +28,51 @@ const memory = () => {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };
 };
+
+describe("live slices", () => {
+  it("a slice ends at the first pause after the minimum, or at the maximum", () => {
+    expect(sliceDue(SLICE_MIN_MS - 1, SLICE_QUIET_MS * 4)).toBe(false); // too short, however quiet
+    expect(sliceDue(SLICE_MIN_MS, SLICE_QUIET_MS - 1)).toBe(false); // still speaking
+    expect(sliceDue(SLICE_MIN_MS, SLICE_QUIET_MS)).toBe(true);
+    expect(sliceDue(SLICE_MAX_MS - 1, 0)).toBe(false);
+    expect(sliceDue(SLICE_MAX_MS, 0)).toBe(true); // no pause: cut anyway, so the draft keeps filling
+  });
+  it("without a sound level the slices are cut by time", () => {
+    expect(sliceDue(SLICE_PLAIN_MS - 1, null)).toBe(false);
+    expect(sliceDue(SLICE_PLAIN_MS, null)).toBe(true);
+  });
+  it("the level is the root mean square of the samples", () => {
+    expect(rms([])).toBe(0);
+    expect(rms([0, 0, 0])).toBe(0);
+    expect(rms([0.5, -0.5, 0.5, -0.5])).toBeCloseTo(0.5);
+  });
+  it("one lane: a task starts only after the one before it ended, a failure included, in order", async () => {
+    const run = serial();
+    const log: string[] = [];
+    let busy = 0;
+    let most = 0;
+    const task = (name: string, ms: number, fail = false) => () =>
+      new Promise<string>((res, rej) => {
+        busy += 1;
+        most = Math.max(most, busy);
+        log.push(`start ${name}`);
+        setTimeout(() => {
+          busy -= 1;
+          log.push(`end ${name}`);
+          if (fail) rej(new Error(name));
+          else res(name);
+        }, ms);
+      });
+    const a = run(task("a", 20));
+    const b = run(task("b", 5, true));
+    const c = run(task("c", 1));
+    expect(await a).toBe("a");
+    await expect(b).rejects.toThrow("b");
+    expect(await c).toBe("c");
+    expect(most).toBe(1);
+    expect(log).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
+  });
+});
 
 describe("the recording type", () => {
   it("takes the first type the webview records, in Hermes Desktop's order", () => {

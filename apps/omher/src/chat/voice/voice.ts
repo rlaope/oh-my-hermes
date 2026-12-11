@@ -13,6 +13,43 @@ export const RECORD_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"
 export const RECORD_MAX_MS = 3 * 60_000;
 export const RECORD_MAX_BYTES = 20 * 1024 * 1024;
 
+/** Live transcription: while it records, the recording is cut into slices that go to Hermes one by one, so the words
+ *  fill the draft as the person speaks and a stop leaves only the last slice to wait for. Each slice is a whole file of
+ *  its own (a fresh MediaRecorder per slice: a timeslice chunk after the first has no container header, and Hermes
+ *  cannot read it alone). A slice ends at the first pause after SLICE_MIN_MS, or at SLICE_MAX_MS; a webview that gives
+ *  no sound level cuts every SLICE_PLAIN_MS. */
+export const SLICE_MIN_MS = 4000;
+export const SLICE_MAX_MS = 8000;
+export const SLICE_PLAIN_MS = 5000;
+/** How long the level must stay under QUIET_LEVEL (RMS of the samples, -1..1) to count as a pause. */
+export const SLICE_QUIET_MS = 350;
+export const QUIET_LEVEL = 0.015;
+
+/** Whether the running slice ends now: `since` ms into it, quiet for `quietFor` ms (null: no level is known). */
+export function sliceDue(since: number, quietFor: number | null): boolean {
+  if (quietFor === null) return since >= SLICE_PLAIN_MS;
+  return since >= SLICE_MAX_MS || (since >= SLICE_MIN_MS && quietFor >= SLICE_QUIET_MS);
+}
+
+/** The root mean square of a block of samples: the recording's level. */
+export function rms(buf: ArrayLike<number>): number {
+  if (!buf.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+  return Math.sqrt(sum / buf.length);
+}
+
+/** One lane: each task starts only after the one before it has ended (resolved or failed), in the order given. Hermes
+ *  transcribes concurrent requests at once and they slow each other down, so the window never has two at a time. */
+export function serial(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = tail.then(task);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+}
+
 /** The first type the webview records, or "" for its own default (Hermes reads the type the recording reports). */
 export function pickMime(supported: (type: string) => boolean): string {
   for (const type of RECORD_TYPES) {

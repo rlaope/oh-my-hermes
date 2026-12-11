@@ -34,7 +34,8 @@
 // mock.voice {info?, transcript?, provider?, next?, ms?, parts?} (voice, rule 54: `info` merges into what voice.info
 // answers, `transcript` and `provider` are what the next voice.transcribe gives, `next` {op, code, message} makes the
 // next voice.<op> fail with the bridge's code and Hermes' words, `ms` is how long a request takes, `parts` how many
-// parts voice.speak says an answer has),
+// parts voice.speak says an answer has, `transcripts` [..] what the next transcribes give one by one (a live recording's
+// slices) before `transcript` again; it answers `busyMax`, the most voice.transcribe requests that ran at once),
 // mock.botStatus {bot, status} (a bot goes offline or online),
 // mock.manual {bot, on} (a message to that bot, or to its folder chats, starts a turn that runs no script: the test
 // drives it with mock.emit),
@@ -873,7 +874,7 @@ let computerState, computerBots, computerNext, computerMs, computerBusy;
 // Hermes refuses the next set with. mock.fallback seeds or changes one.
 let fallbacks;
 // Voice (voice.*, BOUNDARY rule 54): what voice.info answers, the next transcript, the next failure, and the delay.
-let voiceInfo, voiceTranscript, voiceProvider, voiceNext, voiceMs, voiceParts;
+let voiceInfo, voiceTranscript, voiceProvider, voiceNext, voiceMs, voiceParts, voiceQueue, voiceBusy, voiceBusyMax;
 const VOICE_INFO = () => ({
   supported: true, line: "", stt: { enabled: true, provider: "", where: "auto" }, tts: { provider: "edge", where: "edge" }, text_max: 20000,
 });
@@ -1347,6 +1348,9 @@ function reset() {
   voiceNext = {};
   voiceMs = 150;
   voiceParts = null;
+  voiceQueue = [];
+  voiceBusy = 0;
+  voiceBusyMax = 0;
   notReady = new Map(); // bot -> the sign-in provider that now passes its strict check ("" = none)
   idSeq = 0;
   calls = [];
@@ -2615,7 +2619,10 @@ const OPS = {
     voiceOp(p, "transcribe", () => {
       if (typeof p.data_base64 !== "string" || !p.data_base64) throw new OpError("bad_request", "no recording");
       if (typeof p.mime !== "string" || !/^(audio\/|video\/webm)/.test(p.mime)) throw new OpError("bad_request", "the recording's type is not one Hermes takes");
-      return { transcript: voiceTranscript, provider: voiceProvider };
+      voiceBusy += 1;
+      voiceBusyMax = Math.max(voiceBusyMax, voiceBusy);
+      setTimeout(() => (voiceBusy -= 1), voiceMs);
+      return { transcript: voiceQueue.length ? voiceQueue.shift() : voiceTranscript, provider: voiceProvider };
     }),
   "voice.speak": (p) =>
     voiceOp(p, "speak", () => {
@@ -3548,7 +3555,8 @@ const OPS = {
     if (p.next && typeof p.next === "object") voiceNext[String(p.next.op)] = { code: String(p.next.code), message: String(p.next.message) };
     if (typeof p.ms === "number") voiceMs = p.ms;
     if (typeof p.parts === "number") voiceParts = p.parts;
-    return {};
+    if (Array.isArray(p.transcripts)) voiceQueue = p.transcripts.map(String);
+    return { busyMax: voiceBusyMax };
   },
   "mock.computer": (p) => {
     if (p.status && typeof p.status === "object") Object.assign(computerState, p.status);
