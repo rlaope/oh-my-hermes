@@ -109,6 +109,19 @@ body.side-resizing * {
   pointer-events: none;
   z-index: 1;
 }
+/* the chevron names the open bot's threads it hides ("2 more"), beside it, in the timestamp gray */
+.side-sec[data-more-label]:has(> [data-more="below"], > [data-more="both"], > [data-fade])::after {
+  content: attr(data-more-label);
+  padding-left: calc(50% + 9px);
+  box-sizing: border-box;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.side-sec[data-more-label]:has(> [data-fade])::after {
+  padding-top: 14px; /* on the chevron's line, under the fade */
+}
 .side-sec:has(> [data-fade])::after {
   height: 28px;
   background:
@@ -231,9 +244,16 @@ body.side-resizing * {
 .ss-item.off:hover {
   background: none;
 }
+.ss-item:focus,
 .ss-item:focus-visible {
   outline: none;
   background: var(--raise2);
+}
+.ss-launcher-dlg .ss-item:focus,
+.ss-launcher-dlg .ss-item:focus-visible {
+  background: var(--active-row);
+  color: var(--ink);
+  box-shadow: inset 2.5px 0 0 var(--accent);
 }
 .ss-item:disabled .ss-ic {
   /* the official mark stays as is; "Not installed" in the text says why the row is off */
@@ -571,6 +591,33 @@ body.side-resizing * {
 .ss-head-mark {
   width: 26px;
   height: 26px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+/* Compact terminal header: tight 38px bar gives TUI/CLI panes more vertical rows without cramping controls */
+.head.ss-head-term {
+  height: 38px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+}
+.head.ss-head-term .ss-head-mark {
+  width: 20px;
+  height: 20px;
+}
+.head.ss-head-term .head-title[data-testid="session-title"] {
+  font-size: 13px;
+}
+.head.ss-head-term .ss-head-path,
+.head.ss-head-term .ss-head-st {
+  font-size: 11px;
+}
+.head.ss-head-term .head-right {
+  gap: 4px;
+}
+.head.ss-head-term .ui-ib {
+  width: 24px;
+  height: 24px;
 }
 /* the session's name: it can be a long sentence, so it gives way to the path and the controls */
 .head .head-title[data-testid="session-title"] {
@@ -700,18 +747,7 @@ body.side-resizing * {
 .ss-split-side.dim > .ss-ended {
   opacity: var(--pane-dim);
 }
-/* Active focus border: crisp 2px top edge + subtle perimeter hairline + whisper-soft top ambient wash + 140ms GPU pulse */
-.ss-split[data-focus-border="true"] .ss-split-side.focused::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 28px;
-  z-index: 1;
-  pointer-events: none;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent);
-}
+/* Active focus border: crisp 2px top edge + subtle 1px perimeter hairline (no top gradient wash over TUI line 1) */
 .ss-split[data-focus-border="true"] .ss-split-side.focused::after {
   content: "";
   position: absolute;
@@ -721,7 +757,7 @@ body.side-resizing * {
   opacity: 0.88;
   box-shadow:
     inset 0 2px 0 0 color-mix(in srgb, var(--accent) 82%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line-strong));
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--line-strong));
 }
 .ss-split[data-focus-border="true"] .ss-split-side.focus-pulse::after {
   animation: focus-border-pulse var(--dur-focus) var(--ease-out-quint) both;
@@ -1169,6 +1205,81 @@ body.split-dragging .xterm {
 }
 .ss-restart:hover {
   color: var(--ink);
+}
+/* Paused terminal: prominent centered floating resume card + click anywhere to resume */
+.ss-idle.is-paused {
+  position: relative;
+  cursor: pointer;
+}
+.ss-idle.is-paused:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ss-paused-card {
+  position: absolute;
+  left: 50%;
+  top: 66%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  width: min(360px, calc(100% - 32px));
+  padding: 20px 24px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--pop) 94%, transparent);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+[data-theme="light"] .ss-paused-card {
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+.ss-paused-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ink);
+}
+.ss-paused-sub,
+.ss-paused-prog {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-resume-btn {
+  margin-top: 6px;
+  height: 36px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--g-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: filter 0.12s, transform 0.1s;
+}
+.ss-resume-btn:hover {
+  filter: brightness(1.08);
+}
+.ss-resume-btn:active {
+  transform: scale(0.98);
+}
+[data-palette="hermes"] .ss-resume-btn {
+  background: var(--accent);
+}
+.ss-paused-hint {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--quiet);
 }
 /* an approval or question waits: amber, the app's "needs attention" colour (never the brand gradient) */
 :root {
@@ -2084,20 +2195,7 @@ body.split-dragging .xterm {
   display: grid;
   place-items: center;
 }
-.side,
-.head,
-.dock,
-/* the running colour (a row's lane and spinner, the running dots and counts): omher's brand violet, the wordmark
-   lavender on dark (6.2:1 on the sidebar) and the logo violet on light (4.5:1), never the warning yellow */
-.sd {
-  --term-run: var(--w1);
-}
-[data-theme="light"] .side,
-[data-theme="light"] .head,
-[data-theme="light"] .dock,
-[data-theme="light"] .sd {
-  --term-run: var(--l1);
-}
+/* --term-run is unified in theme/tokens.css (:root / [data-theme="light"]) */
 .tst.busy {
   color: var(--term-run);
 }
@@ -2954,8 +3052,8 @@ body.split-dragging .xterm {
   position: relative;
   left: auto;
   right: auto;
-  width: min(500px, calc(100vw - 32px));
-  max-height: min(70vh, 540px);
+  width: min(600px, calc(100vw - 48px));
+  max-height: min(78vh, 660px);
   display: flex;
   flex-direction: column;
   background: color-mix(in srgb, var(--pop) 97%, var(--bg));

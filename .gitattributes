@@ -113,3 +113,6 @@ apps/omher/src/sessions/term/fixtures/*.bin binary
 # Recorded `hermes auth list` output (the bridge pool parser's fixtures): Hermes ends its listing with a blank line,
 # kept as recorded, so the whitespace gate does not apply to them.
 apps/omher/bridge/tests/fixtures/auth-list/*.txt -whitespace
+
+# Vite-built static preview bundle (contains minified Three.js GLSL shader strings with tabs/trailing spaces).
+site/app-preview/assets/** -whitespace

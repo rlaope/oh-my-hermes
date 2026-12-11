@@ -50,6 +50,7 @@ function snapshot(): ResumeSnap {
       bots: st.bots.map((b) => b.name),
       view: st.ui.view,
       session: st.ui.session,
+      thread: st.ui.thread,
       panelOpen: st.ui.panelOpen,
       panelTab: st.ui.panelTab,
       runsFull: st.ui.panelMax, // the maximised panel (the key predates it)
@@ -113,8 +114,8 @@ function snapshot(): ResumeSnap {
   if (held.length) snap.sessions = [...snap.sessions, ...held];
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
-    const { bot, panelOpen, panelTab, runsFull, runId } = previous;
-    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
+    const { bot, thread, panelOpen, panelTab, runsFull, runId } = previous;
+    return { ...snap, bot, thread, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
   }
   return snap;
 }

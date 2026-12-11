@@ -557,7 +557,17 @@ function NewSessionMenu({
             if (target?.dataset.testid === "session-filter") {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+                const firstItem = list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+                firstItem?.focus({ preventScroll: true });
+                firstItem?.scrollIntoView({ block: "nearest" });
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                const allItems = [...(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+                const lastItem = allItems[allItems.length - 1];
+                lastItem?.focus({ preventScroll: true });
+                lastItem?.scrollIntoView({ block: "nearest" });
                 return;
               }
               if (e.key === "Enter" && !composing(e)) {

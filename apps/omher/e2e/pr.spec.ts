@@ -20,7 +20,7 @@ const WANT: Record<string, [number, string, string] | null> = {
 const COLORS: Record<string, [string, string]> = {
   open: ["rgb(63, 185, 80)", "rgb(26, 127, 55)"],
   merged: ["rgb(163, 113, 247)", "rgb(130, 80, 223)"],
-  draft: ["rgb(145, 152, 161)", "rgb(89, 99, 110)"],
+  draft: ["rgb(139, 150, 168)", "rgb(89, 99, 110)"],
 };
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
