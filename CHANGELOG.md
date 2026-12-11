@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
+  connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
+  their own guidance. An image MEDIA line in a thread renders as a picture.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
   gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
