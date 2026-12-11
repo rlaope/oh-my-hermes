@@ -1867,7 +1867,7 @@
 }
 },
 {
-"anchors":"abliteration agree benchmark decensor everyth heretic instead losing pros purpl reply sorry uncensor weight",
+"anchors":"abliteration agree benchmark decensor everyth heretic instead pros purpl refus reply sorry uncensor weight",
 "hangul":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
 "hangul_anchors":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
 "label":"omh-heretic",
@@ -1875,11 +1875,11 @@
 "situation":"Model behavior to change without training",
 "terms":{
 "1":"budget damag defin found gate hedg held hold insid kl low person rank search slop stay styl task tone tool unmodifi verbosity",
-"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship chang contrast decensor everyth free instead kept losing prompt pros purpl reduc remov reply say sorry steer suppression sycophantic trial uncensor user vector",
+"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship chang contrast decensor everyth fewer free instead keep kept prompt pros purpl reduc refus remov reply say sorry steer suppression sycophantic trial uncensor user vector without",
 "3":"direction directional open run sycophancy",
-"4":"ablation edit fewer scor weight without",
+"4":"ablation edit refusal scor weight",
 "5":"heretic",
-"6":"model refusal train"
+"6":"model train"
 }
 },
 {

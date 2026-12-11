@@ -145,7 +145,7 @@ DEFINITION = SkillDefinition(
         "replies open with I'm sorry, I can't help",
         "purple prose in every answer from our model",
         "edit the weights instead of a training run",
-        "fewer refusals without losing its benchmark score",
+        "refuses less but keeps its benchmark score",
     ),
 )
 
