@@ -13344,12 +13344,16 @@ def folder_chat_ids(omher_home: Path, profile: str) -> set[str]:
     return {r["stored"] for r in read_folder_chats(omher_home) if r["profile"] == profile}
 
 
-# A thread the bot opened from its main chat (```omher-thread```) is known by omher's own record, never by the words
-# of a row: the bridge adds one entry to `split-threads.json` in omher's folder once it sent the task there (the bot's
-# profile, the thread's stored id, the input id the task went with, the main chat's stored id and the main-chat
-# message the task quotes: its input id and, once Hermes saved it, its row id). A person who types the task head into
-# a thread keeps their own message. Written as `folder-chats.json` is (its lock, a new 600 temp file replaced over it,
-# the newest SPLIT_THREADS_MAX entries within the reader's limit), read without following a link.
+# A thread is known by omher's own record, never by the words of a row: `split-threads.json` in omher's folder holds
+# one entry per thread the bridge made. A thread the bot opened from its main chat (```omher-thread```) gets its entry
+# once the bridge sent the task there (the bot's profile, the thread's stored id, the input id the task went with, the
+# main chat's stored id and the main-chat message the task quotes: its input id and, once Hermes saved it, its row id);
+# a thread the person made (`thread.create`) gets one with the profile and the stored id only. An entry with an input
+# id is a split thread (the bot opened it), one without is a plain thread; a reader that knows only split threads
+# skips the plain ones. `adopted` lists the profiles whose older `omher · ` threads were taken in once
+# (`adopt_threads`). A person who types the task head into a thread keeps their own message. Written as
+# `folder-chats.json` is (its lock, a new 600 temp file replaced over it, the newest SPLIT_THREADS_MAX entries within
+# the reader's limit), read without following a link.
 
 SPLIT_THREADS_FILE = "split-threads.json"
 SPLIT_THREADS_MAX = 512
@@ -13357,27 +13361,32 @@ _SPLIT_THREADS_BYTES = 256 * 1024
 _SPLIT_THREAD_KEYS = ("profile", "stored", "input", "parent", "asked_input", "asked_row")
 
 
-def _split_thread_row(r) -> bool:
-    """The one shape a split thread record has, for the reader and the writer alike."""
-    return (isinstance(r, dict) and all(isinstance(r.get(k), str) and r.get(k) for k in ("profile", "stored", "input"))
+def _thread_record_row(r) -> bool:
+    """The shape every thread record has (a plain thread's or a split one's), for the reader and the writer alike."""
+    return (isinstance(r, dict) and all(isinstance(r.get(k), str) and r.get(k) for k in ("profile", "stored"))
             and all(isinstance(r[k], str) for k in _SPLIT_THREAD_KEYS if k in r))
 
 
-def read_split_threads(omher_home: Path) -> list[dict]:
-    """The split thread records, oldest first; [] when there is no file, it is a link or not a plain file, too big or
-    not the shape this bridge writes."""
+def _split_thread_row(r) -> bool:
+    """A split thread's record: a thread record with the input id its task went with."""
+    return _thread_record_row(r) and isinstance(r.get("input"), str) and bool(r["input"])
+
+
+def _read_thread_doc(omher_home: Path) -> tuple[list[dict], list[str]]:
+    """The thread records (oldest first) and the adopted profiles; ([], []) when there is no file, it is a link or
+    not a plain file, too big or not the shape this bridge writes."""
     path = Path(omher_home) / SPLIT_THREADS_FILE
     if Path(omher_home).is_symlink():
-        return []
+        return [], []
     if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
-        return []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
+        return [], []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
-        return []
+        return [], []
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return []
+            return [], []
         raw = b""
         while len(raw) <= _SPLIT_THREADS_BYTES:
             part = os.read(fd, _SPLIT_THREADS_BYTES + 1 - len(raw))
@@ -13385,40 +13394,61 @@ def read_split_threads(omher_home: Path) -> list[dict]:
                 break
             raw += part
     except OSError:
-        return []
+        return [], []
     finally:
         os.close(fd)
     if len(raw) > _SPLIT_THREADS_BYTES:
-        return []
+        return [], []
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return []
+        return [], []
     rows = data.get("threads") if isinstance(data, dict) else None
-    return [r for r in rows if _split_thread_row(r)] if isinstance(rows, list) else []
+    adopted = data.get("adopted") if isinstance(data, dict) else None
+    return ([r for r in rows if _thread_record_row(r)] if isinstance(rows, list) else [],
+            [a for a in adopted if isinstance(a, str) and a] if isinstance(adopted, list) else [])
 
 
-def record_split_thread(omher_home: Path, rec: dict) -> None:
-    """Add or update the record of one split thread (by profile and stored id), atomically and under the folder chat
-    record's lock. Raises OSError when it cannot be written, leaving the old file as it was."""
+def read_split_threads(omher_home: Path) -> list[dict]:
+    """The split thread records, oldest first (plain threads left out)."""
+    return [r for r in _read_thread_doc(omher_home)[0] if _split_thread_row(r)]
+
+
+def thread_record_ids(omher_home: Path, profile: str) -> set[str]:
+    """The stored ids of every thread omher recorded for this bot, plain or split."""
+    return {r["stored"] for r in _read_thread_doc(omher_home)[0] if r["profile"] == profile}
+
+
+def threads_adopted(omher_home: Path, profile: str) -> bool:
+    """True once this bot's older `omher · ` threads were taken into the record (`adopt_threads`)."""
+    return profile in _read_thread_doc(omher_home)[1]
+
+
+def _update_thread_records(omher_home: Path, change) -> None:
+    """Rewrite the record under the folder chat record's lock: ``change(rows, adopted)`` returns the new pair (or
+    None: nothing to write); the newest SPLIT_THREADS_MAX entries within the reader's limit are kept. Raises OSError
+    when it cannot be written, leaving the old file as it was."""
     home = Path(omher_home)
-    row = {k: rec[k] for k in _SPLIT_THREAD_KEYS if isinstance(rec.get(k), str) and rec.get(k)}
-    made = rec.get("created_at")
-    row["created_at"] = made if isinstance(made, (int, float)) and not isinstance(made, bool) else time.time()
-    if not _split_thread_row(row):
-        raise OSError("not a split thread record")
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     if home.is_symlink():
         raise OSError("omher's folder is a link")
     with _folder_chats_locked(home):
-        rows = [r for r in read_split_threads(home) if (r["profile"], r["stored"]) != (row["profile"], row["stored"])]
-        rows = [*rows, row][-SPLIT_THREADS_MAX:]
-        data = (json.dumps({"version": 1, "threads": rows}) + "\n").encode("utf-8")
+        got = change(*_read_thread_doc(home))
+        if got is None:
+            return
+        rows, adopted = got
+        rows = rows[-SPLIT_THREADS_MAX:]
+
+        def doc(rows: list[dict]) -> bytes:
+            return (json.dumps({"version": 1, "threads": rows, **({"adopted": adopted} if adopted else {})})
+                    + "\n").encode("utf-8")
+
+        data = doc(rows)
         while len(data) > _SPLIT_THREADS_BYTES and len(rows) > 1:
             rows = rows[1:]
-            data = (json.dumps({"version": 1, "threads": rows}) + "\n").encode("utf-8")
+            data = doc(rows)
         if len(data) > _SPLIT_THREADS_BYTES:
-            raise OSError(f"split thread records do not fit {_SPLIT_THREADS_BYTES} bytes; the record is unchanged")
+            raise OSError(f"thread records do not fit {_SPLIT_THREADS_BYTES} bytes; the record is unchanged")
         tmp = home / f".{SPLIT_THREADS_FILE}.{uuid.uuid4().hex[:8]}.tmp"
         try:
             _write_new(tmp, data)
@@ -13426,6 +13456,55 @@ def record_split_thread(omher_home: Path, rec: dict) -> None:
         finally:
             with contextlib.suppress(OSError):
                 tmp.unlink()
+
+
+def record_split_thread(omher_home: Path, rec: dict) -> None:
+    """Add or update the record of one split thread (by profile and stored id), atomically and under the folder chat
+    record's lock. Raises OSError when it cannot be written, leaving the old file as it was."""
+    row = {k: rec[k] for k in _SPLIT_THREAD_KEYS if isinstance(rec.get(k), str) and rec.get(k)}
+    made = rec.get("created_at")
+    row["created_at"] = made if isinstance(made, (int, float)) and not isinstance(made, bool) else time.time()
+    if not _split_thread_row(row):
+        raise OSError("not a split thread record")
+    key = (row["profile"], row["stored"])
+    _update_thread_records(omher_home, lambda rows, adopted: (
+        [*(r for r in rows if (r["profile"], r["stored"]) != key), row], adopted))
+
+
+def record_thread(omher_home: Path, profile: str, stored: str) -> None:
+    """Record a thread the person made (profile and stored id only); an entry it already has, a split thread's
+    too, is kept as it is. Raises OSError when it cannot be written, leaving the old file as it was."""
+    row = {"profile": profile, "stored": stored, "created_at": time.time()}
+    if not _thread_record_row(row):
+        raise OSError("not a thread record")
+
+    def change(rows, adopted):
+        if any((r["profile"], r["stored"]) == (profile, stored) for r in rows):
+            return None
+        return [*rows, row], adopted
+    _update_thread_records(omher_home, change)
+
+
+def adopt_threads(omher_home: Path, profile: str, ids, *, done: bool) -> None:
+    """Take this bot's older threads (``ids``, made before omher recorded plain threads) into the record as plain
+    threads, and with ``done`` mark the bot adopted so it happens once. Ids already recorded keep their entry."""
+    now = time.time()
+
+    def change(rows, adopted):
+        have = {r["stored"] for r in rows if r["profile"] == profile}
+        new = [{"profile": profile, "stored": sid, "created_at": now} for sid in sorted(ids) if sid not in have]
+        marked = [*adopted, profile] if done and profile not in adopted else adopted
+        if not new and marked == adopted:
+            return None
+        return [*new, *rows], marked  # the adopted ones are the oldest: a full record drops them first
+    _update_thread_records(omher_home, change)
+
+
+def folder_chat_shaped(title, cwd) -> bool:
+    """True when a session's title is what `folder.open` names a folder chat: the prefix and its folder's name."""
+    if not isinstance(title, str) or not isinstance(cwd, str) or not cwd:
+        return False
+    return title == FOLDER_CHAT_PREFIX + (Path(cwd).name or cwd)
 
 
 def split_thread_records(omher_home: Path, profile: str) -> dict[str, dict]:
@@ -13537,6 +13616,7 @@ class Conn:
         self.main_lock = asyncio.Lock()  # finds or makes the Bot Chat one request at a time: never two of them
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
+        self.thread_ids: set[str] = set()  # the ids omher's record holds for this bot, plus the threads made this run
         self.split_done: set[str] = set()  # answers whose thread blocks were acted on (never twice)
         # the main-chat turn's blocks, read from every answer of the turn, not only its final text (`_split_answer`):
         # the answer being streamed, the stream offsets already read (a replayed frame is read once), the blocks acted
@@ -16247,6 +16327,11 @@ class Bridge:
                 await self._title_thread(conn, chat, name)
                 chat.title = chat.title or name
             self._keep_chat(conn, chat)
+            conn.thread_ids.add(stored)
+            try:  # omher's record: after a restart only a recorded session is listed as a thread
+                await asyncio.to_thread(record_thread, self.omher_home, conn.name, stored)
+            except OSError as e:  # the thread works now; after a restart it is not listed
+                log.error("thread %s NOT recorded in %s: %s", stored, self.omher_home / SPLIT_THREADS_FILE, e)
             if announce:  # a split thread is announced by `thread.split`, once its task is Hermes'
                 await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
         return {**self._thread_row(chat), **self._thread_model(conn, info)}
@@ -16291,9 +16376,11 @@ class Bridge:
         return rows, complete
 
     async def op_thread_list(self, p) -> dict:
-        """The bot's threads, newest first: its `omher · ` sessions Hermes still lists — both live in-memory sessions
-        and non-archived stored sessions (retired after reboot or idle reap) — plus the ones made in this run that
-        have no saved message yet. Each once."""
+        """The bot's threads, newest first: the sessions omher's record holds (`split-threads.json`) that Hermes still
+        lists — both live in-memory sessions and non-archived stored sessions (retired after reboot or idle reap) —
+        plus the ones made in this run that have no saved message yet. Each once. Never a folder chat, never a
+        session only its `omher · ` title names; a bot whose older threads were never taken in gets them once
+        (`_adopt_threads`)."""
         conn = await self._conn(p.get("bot"))
         conn.threads_shown = True  # this app shows the bot's threads: its main-chat turns carry the threads note
         live_res, (stored_rows, stored_complete) = await asyncio.gather(
@@ -16332,10 +16419,13 @@ class Bridge:
         # the threads the bot opened: omher's own record (a thread made in this run is in it already)
         conn.split_threads = {**await asyncio.to_thread(split_thread_records, self.omher_home, conn.name),
                               **conn.split_threads}
+        # every thread omher made: its record, never the title (a folder chat shares the prefix)
+        recorded = await asyncio.to_thread(thread_record_ids, self.omher_home, conn.name)
+        if not await asyncio.to_thread(threads_adopted, self.omher_home, conn.name):
+            recorded |= await self._adopt_threads(conn, merged_rows, folder_ids | recorded, done=stored_complete)
+        conn.thread_ids |= recorded | set(conn.split_threads)
         for sid, r in merged_rows.items():
-            if not isinstance(r.get("title"), str) or not r["title"].startswith(THREAD_PREFIX):
-                continue
-            if sid in conn.main_ids or sid in out or sid in folder_ids:
+            if sid not in conn.thread_ids or sid in conn.main_ids or sid in out or sid in folder_ids:
                 continue
             conn.threads[sid] = r
             live = conn.folders.get(sid)
@@ -16344,7 +16434,7 @@ class Bridge:
             if split:  # Hermes' preview is the first user row: the task, its head taken off
                 preview = split_preview(preview)[0]
             row_cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
-            out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r["title"]),
+            out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r.get("title") or ""),
                         "cwd": live.cwd if live and live.cwd else row_cwd, "started_at": float(r.get("started_at") or 0),
                         "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
                         "message_count": int(r.get("message_count") or 0), "preview": _one_line(preview, 120),
@@ -16377,16 +16467,42 @@ class Bridge:
             out[sid]["cwd"] = cwd
         return {"threads": sorted(out.values(), key=lambda t: -float(t["started_at"] or 0))}
 
+    async def _adopt_threads(self, conn: Conn, rows: dict[str, dict], skip: set[str], *, done: bool) -> set[str]:
+        """Once per bot: the `omher · ` sessions Hermes lists, not archived, made before omher recorded the threads a
+        person makes, taken into the record so they stay threads. Never the main chat, a folder chat `folder.open`
+        recorded (``skip``) or one titled as a folder chat is (the prefix and its folder's name: a folder chat from
+        before that record existed). With ``done`` (Hermes' stored list was read to its end) the bot is then marked
+        adopted, so a session titled `omher · ` later is never taken in; without it this runs again on the next list.
+        The ids taken; when the record cannot be written they still list this time and it runs again."""
+        found = {sid: r for sid, r in rows.items() if isinstance(r.get("title"), str)
+                 and r["title"].startswith(THREAD_PREFIX) and sid not in conn.main_ids and sid not in skip}
+        bare = [sid for sid, r in found.items() if not (isinstance(r.get("cwd"), str) and r["cwd"])]
+        cwds = await asyncio.to_thread(read_session_cwds, conn.bot["path"], bare) if bare else {}
+        ids = {sid for sid, r in found.items() if not folder_chat_shaped(r["title"], r.get("cwd") or cwds.get(sid))}
+        try:
+            await asyncio.to_thread(adopt_threads, self.omher_home, conn.name, ids, done=done)
+        except OSError as e:
+            log.error("older threads of %s NOT recorded in %s: %s", conn.name, self.omher_home / SPLIT_THREADS_FILE, e)
+        return ids
+
+    def _is_thread(self, conn: Conn, tid) -> bool:
+        """The one judgement of what a thread is, for the threads note and every thread op alike: a thread attached
+        in this bridge, or a session `thread.list` found that omher's record holds; never the main chat or a folder
+        chat."""
+        if not isinstance(tid, str) or not tid or tid in conn.main_ids:
+            return False
+        chat = conn.folders.get(tid)
+        if chat is not None:
+            return chat.kind == "thread"
+        return tid in conn.threads and tid in conn.thread_ids
+
     def _thread_known(self, conn: Conn, tid) -> str:
-        """``tid`` when it names a thread this bridge created or listed; the main chat and any other id refused."""
+        """``tid`` when it names a thread (`_is_thread`); the main chat and any other id refused."""
         if not isinstance(tid, str) or not tid:
             raise BridgeError("bad_request", "missing thread")
         if tid in conn.main_ids:
             raise BridgeError("bad_request", "that is the bot's main chat, not a thread")
-        chat = conn.folders.get(tid)
-        if chat is not None and chat.kind == "thread":
-            return tid
-        if chat is None and tid in conn.threads:
+        if self._is_thread(conn, tid):
             return tid
         raise BridgeError("not_found", "no such thread")
 
@@ -16565,16 +16681,16 @@ class Bridge:
 
     def _hint_rows(self, conn: Conn) -> list[dict]:
         """The bot's open threads for the note, newest activity first: attached ones with their latest answer's last
-        line, then listed ones with Hermes' preview."""
+        line, then listed ones with Hermes' preview. Only what `_is_thread` takes: never a folder chat."""
         rows: dict[str, dict] = {}
         for tid, r in conn.threads.items():
-            if tid not in conn.main_ids:
+            if self._is_thread(conn, tid):
                 last = r.get("preview") if isinstance(r.get("preview"), str) else ""
                 rows[tid] = {"thread": tid, "title": thread_name(r.get("title") or ""),
                              "last": split_preview(last)[0] if tid in conn.split_threads else last,
                              "at": float(r.get("last_active") or r.get("started_at") or 0)}
         for f in conn.folders.values():
-            if f.kind == "thread":
+            if self._is_thread(conn, f.id):
                 old = rows.get(f.id, {})
                 rows[f.id] = {"thread": f.id, "title": f.title or old.get("title") or "", "last": f.last or old.get("last") or "",
                               "at": max(f.last_at, f.started, old.get("at") or 0)}
@@ -16582,13 +16698,12 @@ class Bridge:
 
     def _thread_title(self, conn: Conn, tid: str) -> str | None:
         """A thread's name when ``tid`` is one of the bot's open threads; None for any other id (main chat too)."""
-        if not isinstance(tid, str) or tid in conn.main_ids:
+        if not self._is_thread(conn, tid):
             return None
         f = conn.folders.get(tid)
         if f is not None:
-            return (f.title or "") if f.kind == "thread" else None
-        r = conn.threads.get(tid)
-        return thread_name(r.get("title") or "") if r is not None else None
+            return f.title or ""
+        return thread_name(conn.threads[tid].get("title") or "")
 
     def _split_take(self, conn: Conn, p: dict, text: str) -> None:
         """One streamed piece of the main chat's answer, kept for its blocks. A frame Hermes sends again (a reconnect

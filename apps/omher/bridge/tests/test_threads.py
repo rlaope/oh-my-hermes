@@ -69,6 +69,7 @@ class ThreadClient(FakeClient):
         if method == "session.list" and params.get("title") is None:
             self.calls.append((method, params))
             rows = [{k: r[k] for k in ("id", "title", "started_at", "message_count")} | {"source": "tui", "preview": ""}
+                    | ({"cwd": r["cwd"]} if r.get("cwd") else {})
                     for r in st.rows.values() if r["saved"] and not r["archived"]]
             rows.append({"id": MAIN_STORED, "title": "omher · not a thread really", "source": "tui"})  # never listed
             return {"sessions": sorted(rows, key=lambda r: -float(r.get("started_at") or 0))}
