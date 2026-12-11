@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Site: Pages deploys no longer fail when the GitHub star count changes.** Locale patches read the page's own
+  baked count through a `{star_count}` placeholder instead of a frozen `5.3k`.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
   gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
