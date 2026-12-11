@@ -13637,6 +13637,63 @@ class Conn:
         return await self.client.rpc(method, **params)
 
 
+# omher's record of the hosted rooms it made itself (BOUNDARY rule 98). Hermes keeps no maker for a room and its
+# `groups.send` speaks as the one desktop user, so a room a script or another client made looks like the person's own.
+# After `groups.create` succeeds the bridge adds {room_id, name, bot, created_at} to `rooms/created.json` in omher's
+# folder (written by `_write_json`: a new 600 temp file replaced over it), the newest ROOMS_CREATED_MAX only.
+# No record, or one that cannot be read, is "unknown" (rooms.list marks no origin), never "made elsewhere".
+
+ROOMS_CREATED_FILE = "created.json"
+ROOMS_CREATED_MAX = 500
+_ROOMS_CREATED_BYTES = 256 * 1024
+DISBANDED_ROOMS_TTL = 60.0  # `_elsewhere` runs on a 20 s poll; ask Hermes which rooms are disbanded once a minute
+_GROUP_SESSION_TITLE = re.compile(r"Group: (\S+)")  # a `bot_room` session's title, Hermes' `Group: {room_id}`
+
+
+def _created_rooms_path(omher_home: Path) -> Path:
+    return Path(omher_home) / "rooms" / ROOMS_CREATED_FILE
+
+
+def read_created_rooms(omher_home: Path) -> list[dict] | None:
+    """The rooms omher made, oldest first; None when there is no record or it cannot be read (a link, not a plain
+    file, too big or not the shape this bridge writes)."""
+    path = _created_rooms_path(omher_home)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > _ROOMS_CREATED_BYTES:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    rows = data.get("rooms") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("room_id"), str) and r["room_id"]]
+
+
+def _write_created_rooms(omher_home: Path, rows: list[dict]) -> None:
+    _write_json(_created_rooms_path(omher_home).parent, ROOMS_CREATED_FILE,
+                {"version": 1, "rooms": rows[-ROOMS_CREATED_MAX:]})
+
+
+def record_created_room(omher_home: Path, row: dict) -> None:
+    """Add one room omher made. Raises OSError when it cannot be written; a record that exists but cannot be read is
+    left as it is rather than replaced by one that would mark every other room as made elsewhere."""
+    rows = read_created_rooms(omher_home)
+    if rows is None:
+        path = _created_rooms_path(omher_home)
+        if path.exists() or path.is_symlink():
+            raise OSError(f"{path} cannot be read; left as it is")
+        rows = []
+    _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != row["room_id"]] + [row])
+
+
+def forget_created_room(omher_home: Path, room_id: str) -> None:
+    """Drop a disbanded room from the record (nothing to do when it is not there or the record cannot be read)."""
+    rows = read_created_rooms(omher_home)
+    if rows and any(r["room_id"] == room_id for r in rows):
+        _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != room_id])
+
+
 class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
@@ -13652,6 +13709,9 @@ class Bridge:
         self.brief_setup = brief_setup
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
         self._split_lock = asyncio.Lock()  # one write of omher's split thread record at a time (`_record_split`)
+        self._rooms_record_lock = asyncio.Lock()  # one write of omher's created-rooms record at a time (rule 98)
+        # per bot: (when asked, the room ids Hermes lists as disbanded) for `_elsewhere`'s bot_room rows
+        self._disbanded_rooms: dict[str, tuple[float, frozenset[str]]] = {}
         self._memory_lock = asyncio.Lock()
         self._group_owner_lock = asyncio.Lock()
         self._group_owner_closing = False
@@ -17801,6 +17861,10 @@ class Bridge:
 
         res, (seatable, can_edit_members) = await asyncio.gather(self._call_group_rpc(conn, "groups.list"), _caps())
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
+        # rule 98: "omher" for a room omher's record holds, else "elsewhere"; no record (or an unreadable one) is
+        # unknown, so no origin is marked and the page shows the room as it always did
+        made = await asyncio.to_thread(read_created_rooms, self.omher_home)
+        made_ids = {r["room_id"] for r in made} if made is not None else None
         rooms = []
         for r in raw:
             if not isinstance(r, dict):
@@ -17817,6 +17881,8 @@ class Bridge:
             rev = r.get("revision")
             if isinstance(rev, int) and not isinstance(rev, bool):
                 entry["revision"] = rev
+            if made_ids is not None:
+                entry["origin"] = "omher" if rid in made_ids else "elsewhere"
             rooms.append(entry)
         return {"rooms": rooms, "seatable": seatable, "can_edit_members": can_edit_members}
 
@@ -17878,11 +17944,22 @@ class Bridge:
             conn, "groups.create", room_id=rid, name=name.strip()[:80], members=member_objects,
         )
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
-        return {
+        out = {
             "room_id": str(room.get("room_id") or rid),
             "name": str(room.get("name") or name.strip()[:80]),
             "members": self._room_member_names(room.get("members")) or clean_members,
         }
+        if not self.read_only:
+            bot_info = getattr(conn, "bot", None)
+            host = str(p.get("bot") or (bot_info.get("name") if isinstance(bot_info, dict) else "") or "")
+            row = {"room_id": out["room_id"], "name": out["name"], "bot": host, "created_at": time.time()}
+            async with self._rooms_record_lock:
+                try:
+                    await asyncio.to_thread(record_created_room, self.omher_home, row)
+                except Exception as e:  # the room is made; it only reads as unknown or elsewhere in the list
+                    log.error("room %s NOT recorded in %s: %s", out["room_id"],
+                              _created_rooms_path(self.omher_home), e)
+        return out
 
     async def op_rooms_state(self, p) -> dict:
         """Read hosted room state, context, pending actions & live per-bot member_activity via Hermes `groups.state` (rule 87)."""
@@ -18286,6 +18363,13 @@ class Bridge:
         await self._call_group_rpc(
             conn, "groups.disband", room_id=rid.strip(), cancel_id=f"omher-disband-{uuid.uuid4().hex[:12]}",
         )
+        if not self.read_only:
+            async with self._rooms_record_lock:
+                try:
+                    await asyncio.to_thread(forget_created_room, self.omher_home, rid.strip())
+                except Exception as e:  # a stale id in the record names a room Hermes no longer lists
+                    log.error("disbanded room %s NOT dropped from %s: %s", rid.strip(),
+                              _created_rooms_path(self.omher_home), e)
         return {"disbanded": True}
 
     async def op_rooms_context(self, p) -> dict:
@@ -19838,6 +19922,28 @@ class Bridge:
                 raise
         return [r for r in res.get("sessions") or [] if isinstance(r, dict) and r.get("id")]
 
+    async def _disbanded_room_ids(self, conn: Conn) -> frozenset[str]:
+        """The room ids Hermes lists as disbanded for this bot, asked at most once per DISBANDED_ROOMS_TTL; an empty
+        set when the call fails (so `_elsewhere` hides nothing)."""
+        bot_info = getattr(conn, "bot", None)
+        key = str(bot_info.get("name") if isinstance(bot_info, dict) else "") or ""
+        now = self.clock()
+        hit = self._disbanded_rooms.get(key)
+        if hit is not None and now - hit[0] < DISBANDED_ROOMS_TTL:
+            return hit[1]
+        try:
+            res = await self._call_group_rpc(conn, "groups.list", include_disbanded=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return frozenset()
+        raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
+        ids = frozenset(str(r.get("room_id") or r.get("id")) for r in raw
+                        if isinstance(r, dict) and (r.get("room_id") or r.get("id"))
+                        and (r.get("disbanded") or r.get("disbanded_at")))
+        self._disbanded_rooms[key] = (now, ids)
+        return ids
+
     async def _elsewhere(self, conn: Conn) -> list[dict]:
         stored, live, active = await asyncio.gather(
             self._list(conn, limit=60, scope="stored"), self._list(conn, limit=60),
@@ -19858,11 +19964,17 @@ class Bridge:
                     m.setdefault(k, r.get(k))
                 m["last_active"] = r.get("last_active") or m.get("last_active")
                 m["running"] = bool(m.get("running")) or r.get("status") in ("streaming",)
+        # a hosted room's session (`bot_room`, titled `Group: {room_id}`) of a room already disbanded is not shown
+        disbanded = (await self._disbanded_room_ids(conn)
+                     if any(str(r.get("source") or "").lower() == "bot_room" for r in merged.values()) else frozenset())
         out = []
         for sid, r in merged.items():
             source = str(r.get("source") or "").lower()
             title = str(r.get("title") or "").strip()
             if source in LOCAL_SOURCES or sid in conn.main_ids or title == BOT_CHAT_TITLE:
+                continue
+            group = _GROUP_SESSION_TITLE.fullmatch(title) if source == "bot_room" else None
+            if group and group.group(1) in disbanded:
                 continue
             started = float(r.get("started_at") or 0.0)
             out.append({"id": sid, "source": source, "title": title,

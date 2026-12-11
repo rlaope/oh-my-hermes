@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
@@ -38,7 +39,9 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
         rpc_results: dict[str, object],
         bot_name: str = "default",
     ) -> tuple[ob.Bridge, list[tuple[str, dict]]]:
-        bridge = ob.Bridge(token="test")
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bridge = ob.Bridge(token="test", omher_home=Path(tmp.name))  # never the person's own ~/.omher
         calls: list[tuple[str, dict]] = []
         conn = _FakeConn()
 

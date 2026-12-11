@@ -1,9 +1,11 @@
-import { useEffect, useMemo } from "react";
-import type { Bot } from "../lib/protocol";
+import { useEffect, useMemo, useState } from "react";
+import type { Bot, OpMap } from "../lib/protocol";
 import { getStore, pickRoomHost, useStore } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
 import { t } from "../i18n";
-import { Avatar, PlusIcon } from "../ui";
+import { Avatar, ChevronDown, ChevronRight, PlusIcon } from "../ui";
+
+type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
 export function resolveRoomBot(label: string, localBots: readonly Bot[]): string {
   const exact = localBots.find((b) => b.name === label);
@@ -31,11 +33,39 @@ export function RoomsSection({ needle }: { needle: string }) {
     () => (needle ? s.rooms.filter((r) => matchesSearch(needle, r.name, ...r.members)) : s.rooms),
     [s.rooms, needle],
   );
+  // BOUNDARY rule 98: rooms omher made, or of unknown origin, list as always; rooms made elsewhere (a script,
+  // another client) sit under one collapsed row
+  const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
+  const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
+  const [elsewhereOpen, setElsewhereOpen] = useState(false);
 
   // Keep 0px vertical footprint until at least one room exists (or matches the active search).
   if (!canHost || rooms.length === 0) return null;
 
   const inRooms = s.ui.view === "rooms";
+  const row = (r: Room) => {
+    const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
+    return (
+      <button
+        key={r.room_id}
+        type="button"
+        className={`side-room-row${active ? " on" : ""}`}
+        aria-current={active ? "page" : undefined}
+        onClick={() => s.openRooms(r.room_id, { create: false })}
+        data-testid={`side-room-${r.room_id}`}
+      >
+        <span className="side-room-avatars" aria-hidden="true">
+          {r.members.slice(0, 2).map((m, idx) => (
+            <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
+          ))}
+        </span>
+        <span className="side-room-meta">
+          <span className="side-room-name">{r.name}</span>
+          <span className="side-room-sub">{r.members.join(", ")}</span>
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="side-rooms" data-testid="side-rooms">
@@ -60,29 +90,22 @@ export function RoomsSection({ needle }: { needle: string }) {
         </button>
       </div>
       <nav className="side-rooms-list" aria-label={t("rooms.title")}>
-        {rooms.map((r) => {
-          const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
-          return (
+        {own.map(row)}
+        {elsewhere.length > 0 && (
+          <>
             <button
-              key={r.room_id}
               type="button"
-              className={`side-room-row${active ? " on" : ""}`}
-              aria-current={active ? "page" : undefined}
-              onClick={() => s.openRooms(r.room_id, { create: false })}
-              data-testid={`side-room-${r.room_id}`}
+              className="side-rooms-elsewhere"
+              aria-expanded={elsewhereOpen}
+              onClick={() => setElsewhereOpen((v) => !v)}
+              data-testid="side-rooms-elsewhere"
             >
-              <span className="side-room-avatars" aria-hidden="true">
-                {r.members.slice(0, 2).map((m, idx) => (
-                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
-                ))}
-              </span>
-              <span className="side-room-meta">
-                <span className="side-room-name">{r.name}</span>
-                <span className="side-room-sub">{r.members.join(", ")}</span>
-              </span>
+              {elsewhereOpen ? <ChevronDown size={9} /> : <ChevronRight size={9} />}
+              <span>{t("rooms.madeElsewhere", { count: elsewhere.length })}</span>
             </button>
-          );
-        })}
+            {elsewhereOpen && elsewhere.map(row)}
+          </>
+        )}
       </nav>
     </div>
   );

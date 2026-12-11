@@ -3549,6 +3549,8 @@ export const en = {
   "rooms.create": "Create room",
   "rooms.namePh": "Room name (e.g. Release Triage)",
   "rooms.empty": "No hosted rooms yet.",
+  "rooms.madeElsewhere": "Made elsewhere ({count})",
+  "rooms.elsewhereBadge": "elsewhere",
   "rooms.sendPh": "Message this room…",
   "rooms.send": "Send",
   "rooms.stop": "Stop",

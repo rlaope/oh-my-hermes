@@ -2510,6 +2510,31 @@ body.row-dragging .bot-w .bot-new {
 .side-room-row:focus-visible {
   outline-offset: -2px;
 }
+/* rooms made elsewhere (BOUNDARY rule 98): one muted row that expands in place */
+.side-rooms-elsewhere {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r);
+  padding: 4px var(--side-x);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  font: inherit;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.side-rooms-elsewhere:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.side-rooms-elsewhere:focus-visible {
+  outline-offset: -2px;
+}
 .side-room-avatars {
   display: inline-flex;
   align-items: center;
@@ -2547,7 +2572,8 @@ body.row-dragging .bot-w .bot-new {
   .side-rail-btn,
   .ai-row,
   .sr-item,
-  .sr-add {
+  .sr-add,
+  .side-rooms-elsewhere {
     transition: none;
   }
 }

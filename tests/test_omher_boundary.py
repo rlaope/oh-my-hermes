@@ -1730,7 +1730,9 @@ class DocPins(unittest.TestCase):
         # `omh-next` block, `turn.end` offers it by the saved mode, the composer only fills itself with it).
         # 97: rule 97 (only the app changes the person's own Hermes: the app and its peer links start the bridge with
         # `--app` and the token in OMHER_BRIDGE_TOKEN; any other bridge on the real home serves GUARDED_READ_OPS only).
-        self.assertTrue(6 <= len(rules) <= 97, len(rules))
+        # 98: rule 98 (omher's record of the rooms it made, ~/.omher/rooms/created.json: rooms.list marks origin
+        # omher/elsewhere, none when unread; elsewhere rows of disbanded rooms' bot_room sessions are left out).
+        self.assertTrue(6 <= len(rules) <= 98, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9683,3 +9685,41 @@ class RealHomeGuardIsRule97(unittest.TestCase):
         main = self.bridge.split("async def amain(args) -> int:", 1)[1].split("\ndef main(", 1)[0]
         self.assertIn("read_only = not (args.app or args.allow_real_home) and is_real_hermes_home(home)", main)
         self.assertIn("brief_setup=not read_only", main)
+
+
+class RoomOriginRecordIsRule98(unittest.TestCase):
+    """Rule 98: omher records the hosted rooms it made in ~/.omher/rooms/created.json and marks every listed room's
+    origin from it; no readable record means no origin, and elsewhere rows of disbanded rooms are left out."""
+
+    RULE_98 = (
+        "98. omher keeps its own record of the hosted rooms it made, because Hermes keeps no maker for a room.",
+        "`~/.omher/rooms/created.json` (a new 600 temp file replaced over it, the newest 500 rooms only),",
+        "a bridge that serves reads only (rule 97) writes nothing there, and a write that fails is logged and never"
+        " fails the create.",
+        "with no record, or one that cannot be read, it marks no origin and the page shows every room as it always did.",
+        "when that call fails no row is left out.",
+        "The record says only which rooms this omher made, not who made the others.",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.bridge = BRIDGE.read_text(encoding="utf-8")
+
+    def test_the_doc_states_the_rule(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_98:
+            self.assertIn(_flat(sentence), text)
+
+    def test_the_bridge_writes_the_record_as_the_rule_says(self) -> None:
+        self.assertIn('ROOMS_CREATED_FILE = "created.json"', self.bridge)
+        self.assertIn("ROOMS_CREATED_MAX = 500", self.bridge)
+        self.assertIn('return Path(omher_home) / "rooms" / ROOMS_CREATED_FILE', self.bridge)
+        create = self.bridge.split("async def op_rooms_create(self, p) -> dict:", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn("if not self.read_only:", create)
+        self.assertIn("record_created_room", create)
+        self.assertIn("except Exception as e:", create)
+        listed = self.bridge.split("async def op_rooms_list(self, p) -> dict:", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn("if made_ids is not None:", listed)
+        self.assertIn('entry["origin"] = "omher" if rid in made_ids else "elsewhere"', listed)
+        self.assertIn('"groups.list", include_disbanded=True', self.bridge)
+        self.assertIn("DISBANDED_ROOMS_TTL = 60.0", self.bridge)

@@ -3545,6 +3545,8 @@ export const ja: Record<Key, string> = {
   "rooms.create": "ルームを作成",
   "rooms.namePh": "ルーム名（例: リリース確認）",
   "rooms.empty": "まだルームがありません。",
+  "rooms.madeElsewhere": "ほかで作ったルーム ({count})",
+  "rooms.elsewhereBadge": "ほか",
   "rooms.sendPh": "ルームへメッセージを送る…",
   "rooms.send": "送信",
   "rooms.stop": "停止",
