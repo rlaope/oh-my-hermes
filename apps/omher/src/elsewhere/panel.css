@@ -1,8 +1,8 @@
 /* Side panel tabs (Terminal, Schedule, Worktrees, Diff). Same tokens and small radii as the rest of the app;
    selected tab is gray, never the brand gradient. */
 .pn-tabs {
-  gap: 2px;
-  padding: 0 8px 0 8px;
+  gap: 3px;
+  padding: 0 8px;
   justify-content: flex-start;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -17,9 +17,9 @@
   margin-left: 0;
 }
 .pn-tab {
-  height: 26px;
-  padding: 0 7px;
-  border-radius: var(--r-sm);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -27,6 +27,9 @@
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint);
 }
 .pn-tab svg {
   width: 14px;
@@ -39,7 +42,7 @@
   color: var(--ink);
 }
 .pn-tab.on {
-  background: var(--raise2);
+  background: var(--active-row);
   color: var(--ink);
   font-weight: 600;
 }
@@ -62,8 +65,9 @@
   align-items: center;
   gap: 6px;
   margin: 2px 4px 8px;
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--quiet);
 }
@@ -246,11 +250,8 @@
   color: var(--danger);
 }
 .pn-st.warn {
-  color: #d39b2a;
+  color: var(--needs-text);
   font-weight: 600;
-}
-[data-theme="light"] .pn-st.warn {
-  color: #a36d0c;
 }
 
 /* Diff */
@@ -372,7 +373,7 @@
   height: 16px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--bg);
   font: 600 11px/16px var(--mono);
@@ -390,7 +391,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--raise);
-  font-family: var(--sans, inherit);
+  font-family: var(--font);
 }
 .dc-box {
   padding: 6px;
@@ -403,7 +404,7 @@
   resize: vertical;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r);
   background: var(--bg);
   color: var(--ink);
   font: inherit;
@@ -421,7 +422,7 @@
   height: 24px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r);
   background: var(--bg);
   color: var(--ink);
   font-size: 12px;
@@ -503,7 +504,7 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r);
   background: none;
   color: var(--ink);
   text-align: left;

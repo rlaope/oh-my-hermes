@@ -78,16 +78,16 @@ test("select Kami shows history as filled bubbles; switching bots swaps the chat
   await expect(tl.getByText("Thanks. Ping me when the retry fix is up.")).toBeVisible();
   // markdown: inline code inside the bot bubble
   await expect(tl.getByTestId("bubble-bot").locator("code").first()).toHaveText("/v1/responses");
-  // filled bubbles, no border, radius <= 10px
+  // filled soft bubbles by default, deep neutral charcoal bot bubble + subtle mauve-charcoal user bubble
   const style = await tl.getByTestId("bubble-bot").first().locator(".b").evaluate((el) => {
     const cs = getComputedStyle(el);
     return { bg: cs.backgroundColor, border: cs.borderTopWidth, radius: parseFloat(cs.borderTopLeftRadius) };
   });
-  expect(style.bg).toBe("rgb(29, 26, 32)"); // #1d1a20
+  expect(style.bg).toBe("rgb(23, 25, 30)"); // #17191e
   expect(style.border).toBe("0px");
   expect(style.radius).toBeLessThanOrEqual(10);
   const me = await tl.getByTestId("bubble-user").first().locator(".b").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(me).toBe("rgb(60, 42, 59)"); // #3c2a3b (OMH soft tint)
+  expect(me).toBe("rgb(35, 34, 43)"); // #23222b
   await expect(page.getByTestId("header").getByText("Kami", { exact: true })).toBeVisible();
 });
 
@@ -165,7 +165,7 @@ test("theme follows the store; dark and light screenshots", async ({ page }) => 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   const bg = await page.getByTestId("bubble-bot").first().locator(".b").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).toBe("rgb(242, 240, 244)"); // #f2f0f4
+  expect(bg).toBe("rgb(242, 243, 246)"); // #f2f3f6 (neutral slate light bot bubble)
   await page.getByTestId("composer").blur();
   await page.waitForTimeout(400); // let the 0.2s colour transitions settle
   await page.screenshot({ path: join(SHOTS, "shell-light.png") });

@@ -24,7 +24,7 @@ import { modelName } from "../../runs/format";
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { useBotReady } from "../connect/ready";
-import { OPEN_MODEL_PICKER } from "../../lib/modelPickerEvent";
+import { OPEN_MODEL_PICKER, type OpenModelPickerDetail } from "../../lib/modelPickerEvent";
 import { threadKey } from "../../threads/types";
 
 export const slot = "modelPicker";
@@ -83,6 +83,8 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     setListMore(above && below ? "both" : above ? "above" : below ? "below" : "");
   };
   const pillRef = useRef<HTMLButtonElement>(null);
+  const extAnchorRef = useRef<HTMLElement | null>(null);
+  const [anchorSide, setAnchorSide] = useState<"top" | "bottom" | null>(null);
   const rows = useMemo(() => modelRows(opts?.providers ?? []), [opts]);
   const vendors = useMemo(() => vendorsPresent(rows), [rows]);
   const shown = useMemo(() => filterRows(rows, query, vendor), [rows, query, vendor]);
@@ -93,14 +95,33 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   useEffect(() => {
     setOpen(false);
     setNote(null);
+    extAnchorRef.current = null;
+    setAnchorSide(null);
   }, [key]);
   useEffect(() => {
     const onOpen = (e: Event) => {
-      if ((e as CustomEvent<string>).detail === key && !pending) setOpen(true);
+      const raw = (e as CustomEvent<string | OpenModelPickerDetail>).detail;
+      const detail: OpenModelPickerDetail = typeof raw === "string" ? { chat: raw } : raw;
+      if (detail.chat !== key || pending) return;
+      if (detail.anchor) {
+        if (detail.toggle && open && extAnchorRef.current === detail.anchor) {
+          setOpen(false);
+          extAnchorRef.current = null;
+          setAnchorSide(null);
+          return;
+        }
+        extAnchorRef.current = detail.anchor;
+        setAnchorSide(detail.side ?? "top");
+        setOpen(true);
+      } else {
+        extAnchorRef.current = null;
+        setAnchorSide(null);
+        setOpen(true);
+      }
     };
     window.addEventListener(OPEN_MODEL_PICKER, onOpen);
     return () => window.removeEventListener(OPEN_MODEL_PICKER, onOpen);
-  }, [key, pending]);
+  }, [key, pending, open]);
   useEffect(() => {
     if (!open) return;
     setQuery("");
@@ -175,7 +196,11 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         ref={pillRef}
         type="button"
         className={`mp${open ? " on" : ""}`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          extAnchorRef.current = null;
+          setAnchorSide(null);
+          setOpen((v) => !v);
+        }}
         disabled={pending}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -206,12 +231,19 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
       <Popover
         open={open}
         onClose={(why) => {
+          const returnEl = anchorSide ? extAnchorRef.current : pillRef.current;
           setOpen(false);
-          // Esc hands focus back to the model button instead of dropping it on the page.
-          if (why === "escape") pillRef.current?.focus();
+          extAnchorRef.current = null;
+          setAnchorSide(null);
+          // Esc hands focus back to the trigger button instead of dropping it on the page.
+          if (why === "escape") returnEl?.focus();
         }}
         label={t("mp.title")}
         width={320}
+        align={anchorSide ? "left" : "right"}
+        side={anchorSide ?? "bottom"}
+        anchor={anchorSide ? extAnchorRef : undefined}
+        maxHeight={anchorSide ? 540 : undefined}
         className="mp-pop"
       >
         <div data-testid="model-pop" aria-busy={busy} data-empty={empty || undefined}>

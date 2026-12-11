@@ -212,7 +212,7 @@ test("time slot: a busy row counts its elapsed time, an open ask says waiting, a
     }),
   ]);
   expect(wc).toBe(amber);
-  expect(wc).toBe("rgb(233, 162, 59)");
+  expect(wc).toBe("rgb(230, 169, 68)");
 
   await emit(ev("friren", "prompt.expired", { request_id: "ap-t", reason: "timeout" }));
   await expect(time).toHaveText(/^\d+m \d\ds$/);
@@ -233,7 +233,7 @@ test("light: the ring keeps its 2.5px band and deeper stops with no glow; waitin
   expect(g).toEqual({ band: "2.5px", arc: "140deg", filter: "none" });
   await emit(ev("friren", "approval.request", { request_id: "ap-l", title: "Run shell command", command: "ls", choices: ["once", "deny"] }));
   await expect(row.getByTestId("bot-time")).toHaveText("waiting");
-  await expect(row.getByTestId("bot-time")).toHaveCSS("color", "rgb(148, 87, 10)");
+  await expect(row.getByTestId("bot-time")).toHaveCSS("color", "rgb(140, 86, 6)");
   await emit(ev("friren", "prompt.expired", { request_id: "ap-l", reason: "timeout" }), ev("friren", "turn.end", { outcome: "done" }));
 });
 
@@ -474,7 +474,8 @@ test("chat: a message sent while the answer is written joins that turn: it stays
   // steered into the running turn (messenger style): the bot's live answer now reads under it
   const kinds = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-2).map((r) => r.getAttribute("data-kind")));
   await expect.poll(kinds).toEqual(["user", "streaming"]);
-  expect((await sent.boundingBox())!.y).toBeLessThan((await writing.boundingBox())!.y);
+  const [sb, wb] = await Promise.all([sent.boundingBox(), writing.boundingBox()]);
+  expect(sb!.y).toBeLessThan(wb!.y);
   await emit(ev("kami", "message", { id: "mid-a1", text: "Line one.\nline two." }), ev("kami", "turn.end", { outcome: "done" }));
   await expect(tl.getByTestId("bubble-streaming")).toHaveCount(0);
   // both messages, then the answer: the turn ran no tool, so it leaves no work line between them
