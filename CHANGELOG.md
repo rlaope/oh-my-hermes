@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
+  gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
   page and search past the activity list (archive included), read a ticket's evidence, and capture or edit tickets
   without losing the chat draft. Browsing reads SQLite read-only; every write runs the stock `hermes kanban` CLI on
