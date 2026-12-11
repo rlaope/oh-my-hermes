@@ -64,6 +64,11 @@ function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
             <span data-testid="items-plan-count">{t("kv.planCount", { done: card.done, total: card.total })}</span>
           </span>
         </button>
+        {card.origin && (
+          <span className="it-origin" data-testid="items-plan-origin" data-kind={card.origin.kind} title={t("origin.tip", { where: t(card.origin.key) })}>
+            {t(card.origin.key)}
+          </span>
+        )}
         <SourceTag kind="plan" />
         <button type="button" className="it-plan-more" aria-expanded={open} aria-label={t("kv.planMore")} title={t("kv.planMore")} onClick={() => setOpen((v) => !v)} data-testid="items-plan-more">
           <ChevronDown size={10} />
