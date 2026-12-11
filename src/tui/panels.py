@@ -967,6 +967,15 @@ def plan_state(payload: Any) -> str:
     return "done" if plan.status == "all_done" else "open"
 
 
+def plan_next_item(payload: Any) -> str:
+    """The text of the item an open plan is on (the active one, else the first not done); "" without an open plan."""
+    plan = _plan_view(payload) if _valid(payload) else None
+    if plan is None or plan.status == "all_done":
+        return ""
+    item = _current_item(plan)
+    return _safe_text(item.get("text")) if item is not None else ""
+
+
 def plan_text(payload: Any) -> str:
     """The whole plan as text, for `/todos` and a retired plan: its header worded as the panel's, then every item
     under its phase; "" without a plan."""

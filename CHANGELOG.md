@@ -13,6 +13,13 @@ All notable changes will be documented here.
   the person changes it: the command refuses inside a Hermes session, naming an owner needs a yes typed at the
   terminal, and OMH's tool hook refuses the command and any write of the key into `setup-profile.json` in every
   session (`--dry-run` stays open). The dag-ulw reference now lists configured executors as valid owners.
+- **Watches: pause, resume, cancel a live run, acknowledge an incident and check health from `omh watches` and the
+  TUI (#3531 by @DanRioDev).** `omh watches pause|resume|cancel|ack-incident|doctor [PROFILE:]ID` runs Hermes' own
+  `hermes -p <profile> cron ...` with no shell and a 30 s limit; `omh watches run` needs `--foreground`. In Watch
+  detail, `a` opens an action strip under the composer, and `f` / `x` stage a fix or run-once chat draft. The strip
+  rereads the watch before it submits, and only a fresh `y` after the confirmation is painted sends the action; any
+  other key only takes the confirmation back. With nothing armed, Esc or Ctrl+C during a running turn still stops
+  the turn in one press.
 - **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
   (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
   `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
@@ -37,6 +44,23 @@ All notable changes will be documented here.
   p-e-w/heretic (AGPL-3.0); no code was copied. Short phrases that other fields also use (`고객 거절 줄이기`,
   "uncensor this manga page") stay where they were. `inference-serving`, `model-compression`,
   `model-finetuning` and `model-optimization` now name the new skill.
+
+- **OMH TUI: opt-in next-prompt suggestion, off by default.** After a reply, the empty composer can show one suggested
+  next prompt as ghost text: Tab (or Right) fills the composer, Esc or any other key drops it, and Enter stays yours;
+  nothing is ever sent for you. Turn it on with `omh theme suggest on`: with that saved, Hermes is asked, in the same
+  turn, to end its reply with a fenced `omh-next` block. When the block ends the reply, as asked, OMH strips it before
+  the reply is kept or shown, so the transcript, an export, memory and summaries read the reply without it. Without a
+  block the suggestion comes from OMH's own state (the session's DAG run, then its plan's next item). `omh theme
+  suggest state` uses OMH's state only, with no instruction and no token, for sensitive or local-only setups. Only the
+  saved choice decides whether Hermes is asked; `OMH_SUGGEST` changes the OMH TUI in one terminal only
+  (`OMH_SUGGEST=1` over a saved `off` shows state suggestions and asks Hermes for nothing). Hermes' own `hermes --tui`
+  and omher's chats (sessions with no source resolve to `tui`) are asked too, and in omher the raw fence can show
+  while it streams until omher's phase 2. A block followed by more text, or an example block earlier in a reply, is
+  reply text and stays. On a turn whose reply ends in a block, OMH's `transform_llm_output` answers and so wins over
+  other plugins' transforms. A suggestion starting with `/` or `!` is dropped. An older OMH that writes
+  `<omh_home>/tui/theme.json` drops the saved `suggest` choice, which then reads as off. The contract
+  (`plugin_bundle/omh/next_prompt.py`) is pure and stdlib-only, so the omher composer and other surfaces can reuse it
+  later.
 
 ## 5.0.5 - 2026-12-11
 

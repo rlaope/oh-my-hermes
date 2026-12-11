@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from omh.maintenance.watch_view import (
     CONSUMER_HEALTH_LABELS,
@@ -252,6 +252,28 @@ class WatchesUnitTests(unittest.TestCase):
             setup()
             footer_text = "\n".join(lines_text(board.footer("1-10/10", DEFAULT_THEME)))
             self.assertIn("read-only", footer_text)
+
+    def test_watch_detail_hands_off_actions_and_stages_drafts_without_running_them(self) -> None:
+        target = ("default", "job-action")
+        for key in ("a", "f", "x"):
+            with self.subTest(key=key):
+                refresh = Mock()
+                board = BotBoard("bots", view=BoardView(tab="watches", watch_key=target), refresh=refresh)
+                board.take(_sample_snapshot(board.view))
+                self.assertFalse(board.handle_key(Key(CHAR, key), 24))
+                if key == "a":
+                    self.assertEqual(board.pending_watch_action_target, target)
+                    self.assertIsNone(board.pending_draft)
+                else:
+                    self.assertIsNone(board.pending_watch_action_target)
+                    self.assertIn("`job-action`", board.pending_draft or "")
+                    self.assertIn("`default`", board.pending_draft or "")
+                refresh.assert_not_called()
+
+    def test_narrow_watch_detail_keeps_read_only_visible(self) -> None:
+        board = BotBoard("bots", view=BoardView(tab="watches", watch_key=("default", "job-action")))
+        board.take(_sample_snapshot(board.view))
+        self.assertIn("read-only", board.frame(40, 20, DEFAULT_THEME))
 
     def test_watch_detail_slash_search_preserves_keys_and_read_only_footer(self) -> None:
         refreshes = 0
