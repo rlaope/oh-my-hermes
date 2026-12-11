@@ -7,7 +7,7 @@ import type { Bot, BridgeEvent } from "../../lib/protocol";
 import { createStore, getStore, type BridgeLike } from "../../state/store";
 import { clearDrafts } from "../../app/drafts";
 import { Composer } from "./Composer";
-import { suggestionKey, type SuggestionKeyEvent } from "./nextPrompt";
+import { commandLike, suggestionKey, type SuggestionKeyEvent } from "./nextPrompt";
 
 const BOT: Bot = {
   name: "kami",
@@ -49,6 +49,13 @@ describe("suggestionKey", () => {
       expect(suggestionKey(key(k), "go on", true, true)).toBeNull();
       expect(suggestionKey(key(k), "", false, true)).toBeNull();
     }
+  });
+});
+
+describe("commandLike", () => {
+  it("names what this composer would run as a command", () => {
+    for (const text of ["./thread split it", "./thread", "  ./thread go", "$plan the release", "$plan", "/new"]) expect(commandLike(text), text).toBe(true);
+    for (const text of ["Run the tests", "./threads.sh twice", "Use $5 of budget", "Check ./thread.ts"]) expect(commandLike(text), text).toBe(false);
   });
 });
 
@@ -113,6 +120,11 @@ describe("the composer shows it as ghost text in the empty box only", () => {
     expect(html).toContain('data-testid="composer-suggestion"');
     expect(html).toContain("Run the linter next");
     expect(html).toContain('placeholder=""');
+    // the box is described by a visually hidden node (aria-describedby), not aria-description
+    const said = /<span id="([^"]+)" class="cm-ghost-say"/.exec(html);
+    expect(said).not.toBeNull();
+    expect(html).toContain(`aria-describedby="${said![1]}"`);
+    expect(html).not.toContain("aria-description=");
     expect(html).toContain('class="composer"'); // nothing in the box: Send stays off until the person fills it
   });
 
@@ -120,6 +132,15 @@ describe("the composer shows it as ghost text in the empty box only", () => {
     offer();
     for (const props of [{ running: true }, { offline: true }, { asking: true }]) {
       expect(render(props)).not.toContain('data-testid="composer-suggestion"');
+    }
+  });
+
+  it("never shows one this box would run as a command", () => {
+    for (const text of ["./thread split the work", "$plan the release"]) {
+      getStore().dispatch({ type: "event", ev: { event: "turn.end", bot: BOT.name, outcome: "done", suggestion: { text, source: "hermes" } } as BridgeEvent, now: 1 });
+      const html = render();
+      expect(html, text).not.toContain('data-testid="composer-suggestion"');
+      expect(html, text).not.toContain("aria-describedby");
     }
   });
 

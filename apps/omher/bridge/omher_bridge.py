@@ -12902,35 +12902,63 @@ def thread_name(title: str) -> str:
 # final text, and its text goes to the page on `turn.end`, where the composer only ever fills itself with it.
 
 _NEXT_PROMPT: list = []  # the contract once looked up: [module], or [None] when no OMH found has it
+# What the contract must offer the bridge; an OMH without all of it counts as none.
+NEXT_PROMPT_NEEDS = ("split_next_prompt", "saved_mode", "state_suggestion", "MODE_HERMES", "NEXT_FENCE_INFO")
+# A suggestion omher's own composer would take as a command when sent: `./thread` (a new thread, threadCommand.ts)
+# or a `$skill` lead (sent as `/skill`). The contract already refuses `/` and `!`.
+OMHER_COMMAND_LEAD = re.compile(r"\$|\./thread(?=\s|$)")
 
 
 def next_prompt_contract():
     """OMH's `next_prompt` module, the contract of the plugin that asks Hermes for the block, or None when no OMH on
-    this computer has it (then no plugin asks for one either, and replies pass as they are). Looked up once."""
+    this computer has it (then no plugin asks for one either, and replies pass as they are). Looked up once per bridge
+    run: an `omh update` that brings the contract is read when omher starts its bridge again. An OMH that is found but
+    lacks a part of it, or fails to import at all, is cached as none too, so a reply never pays for the lookup twice."""
     if not _NEXT_PROMPT:
         try:
             _ensure_omh_importable()
             from omh.plugin_bundle.omh import next_prompt
-        except ImportError:
+        except Exception:  # a broken or older OMH (ImportError, SyntaxError, ...): pass replies through as they are
+            log.warning("next-prompt contract unavailable", exc_info=True)
+            next_prompt = None
+        if next_prompt is not None and not all(hasattr(next_prompt, name) for name in NEXT_PROMPT_NEEDS):
             next_prompt = None
         _NEXT_PROMPT.append(next_prompt)
     return _NEXT_PROMPT[0]
 
 
 def next_prompt_shown(raw: str, sent: str, np, final: bool = False) -> str:
-    """What the page gets next of a reply: the part of the reply shown so far that `sent` (what it already has) does
-    not hold. `raw` is every piece of the turn streamed so far. While it streams the reply shown is `visible_reply`'s,
-    with a last line of one or two backticks held back too (it may yet open the block, and the page only appends); at
-    the turn's end (`final`) it is `split_next_prompt`'s, which keeps a block that did not end the reply. "" when
-    nothing new shows, or when the reply shown no longer extends what was sent (the final message then carries it)."""
-    if final:
-        shown = np.split_next_prompt(raw)[0]
-    else:
-        shown = np.visible_reply(raw)
+    """What the page gets next of one streamed segment: the part of the segment shown so far that `sent` (what the
+    page already has of it) does not hold; the page only ever appends. At the segment's end (`final`) the segment
+    shown is `split_next_prompt`'s: without the `omh-next` block that ends it, any other block kept as reply text.
+    While it streams only what that can still be is held back: the block that ends the segment so far, closed or still
+    open (it is closed here to ask the contract), and a last line that may yet open one (one or more backticks of
+    "```omh-next"). A block that text followed is reply text and goes out with that text. "" when nothing new shows."""
+    shown = np.split_next_prompt(raw)[0]
+    if not final:
+        closed = raw + "\n```"
+        cut = np.split_next_prompt(closed)[0]
+        if cut != closed:  # a block was still open at the end: held as the ending block it may become
+            shown = cut
         head, _newline, last = shown.rpartition("\n")
         if last.strip() and ("```" + np.NEXT_FENCE_INFO).startswith(last.strip()):
             shown = head
     return shown[len(sent):] if shown.startswith(sent) else ""
+
+
+class NextStream:
+    """Rule 96: one chat's streamed segment, as Hermes sent it (`raw`, `omh-next` block and all) and as the page got
+    it (`sent`); the segment's key and progress id, and the suggestion of the last segment a boundary closed."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self, block: str = "") -> None:
+        self.raw = ""
+        self.sent = ""
+        self.key: tuple | None = None
+        self.seg: str | None = None
+        self.block = block
 
 
 # ---------------------------------------------------------------- the bot opens threads itself (`split`)
@@ -13468,8 +13496,7 @@ class FolderChat:
         self.last_at = 0.0
         self.cli_turns = False  # Hermes runs this chat's turns for a classic CLI viewer (`_cli_viewer`)
         self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
-        self.next_raw = ""  # rule 96: the running turn's reply as Hermes streamed it, `omh-next` block and all
-        self.next_sent = ""  # rule 96: what of it the page got (`next_prompt_shown`)
+        self.next = NextStream()  # rule 96: the reply segment streaming now
 
     @property
     def ids(self) -> set[str]:
@@ -13537,8 +13564,7 @@ class Conn:
         self.queued_seen: dict[str, float] = {}  # queued main-chat admission id -> when this bridge first saw it
         self.cli_turns = False  # Hermes runs the main chat's turns for a classic CLI viewer (`_cli_viewer`)
         self.steered = False  # a `chat.steer` Hermes queued into the main chat's running turn (`_leftover_steer`)
-        self.next_raw = ""  # rule 96: the running turn's reply as Hermes streamed it, `omh-next` block and all
-        self.next_sent = ""  # rule 96: what of it the page got (`next_prompt_shown`)
+        self.next = NextStream()  # rule 96: the reply segment streaming now
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -14245,6 +14271,21 @@ class Bridge:
             fields["session"] = chat.id
         await self.emit(event, conn.name, **fields)
 
+    async def _next_segment_end(self, conn: Conn, chat: FolderChat | None, final: bool = True) -> None:
+        """Rule 96: the segment streamed so far ended (Hermes' boundary, an interim note, a tool call, the turn's end).
+        What of it was held back goes to the page as that segment's, and the next segment streams from nothing. Its
+        suggestion is kept for the turn's end when it may be the final reply (`final`; a tool call's commentary is
+        not)."""
+        t = chat or conn
+        np = _NEXT_PROMPT[0] if _NEXT_PROMPT else None
+        if np is None or not t.next.raw:
+            t.next.reset(t.next.block)
+            return
+        rest = next_prompt_shown(t.next.raw, t.next.sent, np, final=True)
+        if rest:
+            await self._chat_emit(conn, chat, "delta", text=rest, **({"segment_id": t.next.seg} if t.next.seg else {}))
+        t.next.reset(np.split_next_prompt(t.next.raw)[1] if final else "")
+
     async def _next_prompt(self):
         """OMH's `next_prompt` contract (rule 96), looked up off the event loop the first time."""
         return _NEXT_PROMPT[0] if _NEXT_PROMPT else await asyncio.to_thread(next_prompt_contract)
@@ -14259,17 +14300,20 @@ class Bridge:
         mode = np.saved_mode(omh_home_for(profile))
         if not mode:
             return None
-        if mode == np.MODE_HERMES and block:
+        if mode == np.MODE_HERMES and block and not OMHER_COMMAND_LEAD.match(block):
             return {"text": block, "source": "hermes"}
         session = chat.stored_id if chat is not None else (conn.main_stored or conn.main_id)
-        runs = [(rec, run) for _, rec, run in self.runs._dag(conn.name, profile, {session})] if session else []
-        newest = max(runs, key=lambda r: r[1]["updated"], default=None)
+        runs = self.runs._dag(conn.name, profile, {session}) if session else []
+        newest = max(runs, key=lambda r: r[2]["updated"], default=None)
         if newest is None:
             return None
-        rec, run = newest
+        path, rec, run = newest
+        # a `running` run nothing moved for QUIET_RUN is stale, as the Plans tab reads it: not one to go on with
+        now = time.time()
+        run = mark_stale(run, path, self.runs.delegations.list(profile, now=now), now)
         over = run["state"] in ("done", "cancelled")
         text = np.state_suggestion(dag_paused=not over and rec.get("paused_at") is not None,
-                                   dag_open=run["state"] == "running")
+                                   dag_open=run["state"] == "running" and not run.get("stale"))
         return {"text": text, "source": "state"} if text else None
 
     async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None) -> None:
@@ -14277,7 +14321,7 @@ class Bridge:
         t.turn_seen = self.clock()
         if not t.in_turn:
             t.in_turn = True
-            t.next_raw = t.next_sent = ""  # rule 96: a new turn's reply streams from nothing
+            t.next.reset()  # rule 96: a new turn's reply streams from nothing
             await self._chat_emit(conn, chat, "turn.start")
             if chat is None:
                 await self.emit("bot.status", conn.name, status="online", running=True)
@@ -14288,7 +14332,7 @@ class Bridge:
         t = chat or conn
         t.in_turn = False
         t.waking = False
-        t.next_raw = t.next_sent = ""
+        t.next.reset()
         t.turn_seen = self.clock()
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
@@ -14396,6 +14440,7 @@ class Bridge:
             await self._begin_turn(conn, chat)
             if chat is None:
                 self._split_flush(conn)  # the answer before a tool call is an answer of the turn too
+            await self._next_segment_end(conn, chat, final=False)  # rule 96: commentary, not the final reply
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
             context = p.get("context") if isinstance(p.get("context"), str) else ""
@@ -14486,9 +14531,13 @@ class Bridge:
                 if isinstance(text, str) and not p.get("already_streamed"):
                     conn.split_said = text
                     self._split_flush(conn)
-            if text is None and not interim and chat is None:
-                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
+            if text is None and not interim:
+                if chat is None:
+                    self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
+                await self._next_segment_end(conn, chat)  # rule 96: and its held-back rest goes out
                 return
+            if interim:
+                await self._next_segment_end(conn, chat)  # rule 96: the note seals the segment streamed so far
             if not isinstance(text, str) or not (text.strip() if interim else text):
                 return
             # Newer Hermes identifies the stream segment a commentary event seals. Older versions
@@ -14507,9 +14556,13 @@ class Bridge:
                     self._split_take(conn, p, text)
                 np = await self._next_prompt()
                 if np is not None:  # rule 96: the page never sees an `omh-next` block, nor its first backticks
-                    t.next_raw += text
-                    text = next_prompt_shown(t.next_raw, t.next_sent, np)
-                    t.next_sent += text
+                    key = (turn_id, segment) if segment_id else None
+                    if t.next.raw and key is not None and t.next.key is not None and key != t.next.key:
+                        await self._next_segment_end(conn, chat)  # another segment: the last one ended
+                    t.next.key, t.next.seg = key, segment_id
+                    t.next.raw += text
+                    text = next_prompt_shown(t.next.raw, t.next.sent, np)
+                    t.next.sent += text
                     if not text:
                         return
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
@@ -14520,17 +14573,14 @@ class Bridge:
             raw = p.get("text")
             text = raw if isinstance(raw, str) else ""
             # rule 96: the `omh-next` block that ends the reply is no reply text. Its suggestion is read from the final
-            # text, else from what streamed (the OMH plugin strips the block from the text Hermes keeps); a reply that
-            # was the stream gets what was held back of it (a block that did not end the reply is reply text)
+            # text, else from the last segment that streamed (the OMH plugin strips the block from the text Hermes
+            # keeps); that segment gets what was held back of it (a block that did not end it is reply text)
             np = await self._next_prompt()
             block = ""
             if np is not None:
                 text, block = np.split_next_prompt(text)
-                block = block or np.split_next_prompt(t.next_raw)[1]
-                rest = next_prompt_shown(t.next_raw, t.next_sent, np, final=True) if not isinstance(raw, str) else ""
-                if rest:
-                    t.next_sent += rest
-                    await out("delta", text=rest)
+                await self._next_segment_end(conn, chat)
+                block = block or t.next.block
             turn = p.get("persisted_turn") if isinstance(p.get("persisted_turn"), dict) else {}
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")
@@ -14568,14 +14618,16 @@ class Bridge:
                 await self._end_turn(conn, "error", str(p.get("error") or p.get("failure_reason") or "turn failed"), chat=chat)
             else:
                 suggestion = None
-                if np is not None and not quiet and not p.get("partial") and not p.get("paused"):
-                    try:  # a suggestion is extra: its read never costs the page the turn's end
+                try:  # a suggestion is extra: its read never costs the page the turn's end
+                    if np is not None and not quiet and not p.get("partial") and not p.get("paused"):
                         suggestion = await asyncio.to_thread(self._next_suggestion, conn, chat, block, np)
-                    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-                        log.exception("next-prompt suggestion read failed")
-                await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion)
+                except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                    log.exception("next-prompt suggestion read failed")
+                finally:
+                    await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion)
         elif typ == "error":
             if t.in_turn:
+                await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
                 await self._end_turn(conn, "error", str(p.get("message") or "error"), chat=chat)
         elif typ == "approval.request":
             pid = str(p.get("prompt_id") or p.get("request_id") or "")

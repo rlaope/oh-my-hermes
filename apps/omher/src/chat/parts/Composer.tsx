@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
@@ -13,7 +13,7 @@ import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand
 import { getDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
-import { suggestionKey } from "./nextPrompt";
+import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
 import { insertTranscript } from "../voice/voice";
@@ -402,9 +402,12 @@ export function Composer({
   const mic = useVoiceMic({ bot: voice, offline, insert: insertWords, focusBox: () => ref.current?.focus() });
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
-  const ghost = suggestion && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
+  // (never one this box would run as a command: `./thread`, `$skill`)
+  const ghost = suggestion && !commandLike(suggestion) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
     ? suggestion
     : "";
+  // what a screen reader hears about it: a visually hidden node the box points at (aria-describedby)
+  const ghostSay = useId();
   /** Tab or ArrowRight on the ghost: the box holds the suggestion, caret at its end, and the suggestion is spent. It
    *  only fills the box; sending it stays the person's Enter. */
   const fillSuggestion = () => {
@@ -585,6 +588,11 @@ export function Composer({
                 mirrorText(text, tokens, picking && frag ? frag.start : null, anchor)
               ) : null}
             </div>
+            {ghost && (
+              <span id={ghostSay} className="cm-ghost-say" data-testid="composer-suggestion-say">
+                {t("cmp.suggestion", { text: ghost })}
+              </span>
+            )}
             <textarea
               ref={ref}
               rows={1}
@@ -604,7 +612,7 @@ export function Composer({
                         : t("cmp.message", { bot: bot.display_name })
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}
-              aria-description={ghost ? t("cmp.suggestion", { text: ghost }) : undefined}
+              aria-describedby={ghost ? ghostSay : undefined}
               data-testid="composer"
               onChange={(e) => {
                 if (suggestion) dropSuggestion(bot.name); // any typing (an IME's too) drops the suggestion

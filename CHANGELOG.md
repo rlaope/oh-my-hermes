@@ -55,13 +55,19 @@ All notable changes will be documented here.
 
 - **omher: the next-prompt suggestion in the desktop composer (BOUNDARY rule 96).** omher's bridge now reads OMH's own
   `next_prompt` contract, so a reply in a bot's main chat, thread or folder chat never shows the raw `omh-next` fence:
-  the block is held back while the reply streams and stripped from the final text. With `omh theme suggest on` (or
+  each streamed segment holds back only the block that may still end it, releases what it held at the segment's end
+  (a boundary, an interim note, a tool call, an error), and lets a block that text followed through as reply text;
+  the final text loses its ending block. With `omh theme suggest on` (or
   `state`) saved in the OMH home the bot's plugin uses, a turn that ended complete carries the suggestion on `turn.end`
   (`suggestion: {text, source}`): the reply's own block, else OMH's state (the newest dag run of that chat's session,
-  paused or still open). The empty composer shows it as ghost text with a `Tab to fill` key; Tab, or ArrowRight at the
-  end, fills the box, never during an IME composition; Esc, typing, a new turn or leaving the chat drops it. Nothing is
+  paused or still open; a run nothing moved for the Plans tab's quiet time is stale and offers nothing). The empty
+  composer shows it as ghost text with a `Tab or → to fill` key; Tab, or ArrowRight at the end, fills the box, never
+  during an IME composition (while it shows, Tab fills instead of moving focus; Shift+Tab still moves it, and Esc
+  gives Tab back); Esc, typing, a new turn or leaving the chat drops it. Screen readers get it through
+  `aria-describedby`. Nothing is
   sent for you: omher's single `prompt.submit` call site is unchanged, and Enter stays yours. The same refusals as the
-  TUI apply (one line, at most 120 characters, control characters dropped, no `/` or `!` lead). omher's state fallback
+  TUI apply (one line, at most 120 characters, control characters dropped, no `/` or `!` lead), and omher also offers
+  none its composer would run as a command (`./thread`, a `$skill` lead). omher's state fallback
   reads the dag run only, not the plan's next item the TUI also uses. No compatibility shim: an OMH without the
   contract asks Hermes for no block, so its replies pass as they are.
 

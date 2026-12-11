@@ -9534,9 +9534,13 @@ class NextPromptIsRule96(unittest.TestCase):
         "96. omher shows oh-my-hermes' opt-in next-prompt suggestion (`omh theme suggest`, off by default) and never"
         " sends it.",
         "The bridge reads OMH's own stdlib-only contract for it (`omh.plugin_bundle.omh.next_prompt`, found as rule 85"
-        " finds `omh`), never a copy; with no OMH that has it, replies pass as they are.",
-        "While a reply streams the bridge hands the page none of an `omh-next` block, nor a last line that may yet open"
-        " one (`visible_reply`);",
+        " finds `omh`), never a copy; with no OMH that has it, or one that fails to load or lacks a part of it, replies"
+        " pass as they are (looked up once per bridge run).",
+        "while it streams the bridge hands the page none of the `omh-next` block that may still end it, closed or still"
+        " open, nor a last line that may yet open one;",
+        "neither the bridge nor the composer offers one that omher's composer would run as a command when sent,"
+        " `./thread` or a `$skill` lead.",
+        "While the ghost shows, Tab fills instead of moving the focus, as in the OMH TUI",
         "The bridge reads only the saved mode, never a terminal's `OMH_SUGGEST`.",
         "Tab, or ArrowRight at the end, fills the box with it, never while an input method composes; Esc, any typing, a"
         " new turn and leaving the chat drop it.",
@@ -9576,13 +9580,38 @@ class NextPromptIsRule96(unittest.TestCase):
         complete = ast.unparse(self.fns["_main_event"]).split("elif typ == 'message.complete':", 1)[1]
         complete = complete.split("elif typ == 'error':", 1)[0]
         self.assertIn("text, block = np.split_next_prompt(text)", complete)
-        self.assertIn("block = block or np.split_next_prompt(t.next_raw)[1]", complete)
+        self.assertIn("await self._next_segment_end(conn, chat)", complete)
+        self.assertIn("block = block or t.next.block", complete)
+        # the turn ends whatever the suggestion read does
+        self.assertIn("finally:\n", complete)
         done = complete.split("else:\n", complete.count("else:\n"))[-1]
         self.assertIn("if np is not None and (not quiet) and (not p.get('partial')) and (not p.get('paused')):", done)
         self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion)", done)
         for ended in ("await self._end_turn(conn, 'interrupted', chat=chat)",):
             self.assertIn(ended, complete)
         self.assertIn('fields["suggestion"] = suggestion', self.src)
+
+    def test_every_segment_boundary_flushes_the_hold(self) -> None:
+        main = ast.unparse(self.fns["_main_event"])
+        for after in ("elif typ == 'tool.start':", "if text is None and (not interim):", "elif typ == 'error':"):
+            branch = main.split(after, 1)[1][:600]
+            self.assertIn("await self._next_segment_end(conn, chat", branch, after)
+        self.assertRegex(main, r"if interim:\n\s+await self\._next_segment_end\(conn, chat\)\n")
+        self.assertIn("if t.next.raw and key is not None and (t.next.key is not None) and (key != t.next.key):", main)
+
+    def test_omhers_command_leads_and_stale_runs_are_no_suggestion(self) -> None:
+        lead = next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and getattr(n.targets[0], "id", "") == "OMHER_COMMAND_LEAD")
+        assert isinstance(lead, ast.Call)
+        self.assertEqual(ast.literal_eval(lead.args[0]), r"\$|\./thread(?=\s|$)")
+        suggestion = ast.unparse(self.fns["_next_suggestion"])
+        self.assertIn("not OMHER_COMMAND_LEAD.match(block)", suggestion)
+        self.assertIn("mark_stale(run, path,", suggestion)
+        self.assertIn("and (not run.get('stale'))", suggestion)
+        ghost = self.composer.split("const ghost = ", 1)[1].split(";", 1)[0]
+        self.assertIn("!commandLike(suggestion)", ghost)
+        self.assertIn("threadCommand(text)", self.keys)
+        self.assertIn("startsWith(SIGIL)", self.keys)
 
     def test_a_fill_only_fills_the_box(self) -> None:
         fill = self.composer.split("const fillSuggestion = () => {", 1)[1].split("\n  };", 1)[0]
