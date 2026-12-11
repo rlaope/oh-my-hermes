@@ -10,51 +10,6 @@ what a user sees is in [Installation](INSTALLATION.md).
 
 ## Launch and the gateway child
 
-### Proofreading
-
-Proofreading is opt-in. Alt+P explicitly checks the draft. With
-`OMH_PROOFREAD=1`, the main or clarify free-text composer also checks after
-600 ms quiet; any other value, or none, sends nothing until Alt+P. Only
-unprotected draft text is sent to a local LanguageTool server for inline
-underlines (portable SGR 4, including NO_COLOR). Cursor motion alone never starts a check.
-Only plain HTTP to a loopback IP literal is accepted; `localhost` is pinned to
-127.0.0.1. Proxy variables are bypassed and redirects refused. A daemon worker
-allows one pending request with a five-second elapsed deadline, a 512 KiB reply
-limit and a 20,000-character client draft limit. Composer remains I/O-free.
-Masked fields send nothing. Command lines, fenced, indented, inline, multiline
-and unclosed backtick code, image tokens and paste chips are blanked before HTTP
-with UTF-16 widths preserved. Paste contents are never expanded.
-
-Main drafts and clarify free-text fields share diagnostics. Approval and choice
-menus keep their keys, as does pending Vim grammar. Results bind composer object,
-edit/metadata generation, session and question identity. Changed ownership or
-draft discards results immediately, including an ownership change away and back.
-Automatic results never open review or take keys. Alt+P opens only the issue
-containing the cursor, or the immediately preceding issue at its exact end when
-none contains it. Without fresh results it remembers this explicit intent for
-the exact snapshot; editing or changing owner cancels it. Without an issue at
-the cursor it shows a local hint. Enter explicitly accepts the selected replacement
-after the 300 ms arming guard; Cancel and Esc leave text unchanged. A spelling
-issue on one word of letters (accented forms included; a word with an
-apostrophe or hyphen such as `don't` or `e-mail` gets no dictionary action) can
-be added to the private `proofread/dictionary.txt` under the OMH home; without
-an OMH home there is no dictionary. Saved words hide spelling marks, not
-grammar marks, and a correction overlapping a spelling keeps its own mark and
-replacements. Alt+P on the saved spelling offers removal without changing the
-draft. The dictionary is read and saved on a short-lived background thread,
-never on the key or paint path: the first check reads it, later results reread
-it only when the file changed (another window's save included), a save rereads
-under its lock before an atomic replacement, and a file or lock that is not a
-regular file is refused without waiting. A failed save says so on the info line
-and leaves the file and ordinary corrections as they were. Each action closes
-review without advancing elsewhere. Each accepted edit uses Composer.replace
-and its existing undo. No action submits a prompt.
-Unavailable servers leave the draft untouched and produce a quiet inline status,
-with retries backing off from 5 to at most 30 seconds; Alt+P retries immediately.
-One in-flight request finishes before the latest eligible generation is checked.
-No per-keystroke or stale-result transcript notices are added. No server
-installation or startup happens automatically. Only tui/app.py imports the client.
-
 The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
 --tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
 launcher still resolves the profile, resume target, working directory,
@@ -104,6 +59,85 @@ past that limit it exits as it would without recovery, naming `omh --resume
 otherwise. A reply that shows the gateway no longer speaks the declared
 contract ends the session the same way. The attach refusal still names Hermes'
 own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
+
+### Proofreading
+
+Proofreading is opt-in. Alt+P explicitly checks the draft. With
+`OMH_PROOFREAD=1`, the main or clarify free-text composer also checks after
+600 ms quiet; any other value, or none, sends nothing until Alt+P. Only
+unprotected draft text is sent to a local LanguageTool server for inline
+underlines (portable SGR 4, including NO_COLOR). Cursor motion alone never starts a check.
+Only plain HTTP to a loopback IP literal is accepted; `localhost` is pinned to
+127.0.0.1. Proxy variables are bypassed and redirects refused. A daemon worker
+allows one pending request with a five-second elapsed deadline, a 512 KiB reply
+limit and a 20,000-character client draft limit. Composer remains I/O-free.
+Masked fields send nothing. Command lines, fenced, indented, inline, multiline
+and unclosed backtick code, image tokens and paste chips are blanked before HTTP
+with UTF-16 widths preserved. Paste contents are never expanded.
+
+Main drafts and clarify free-text fields share diagnostics. Approval and choice
+menus keep their keys, as does pending Vim grammar. Results bind composer object,
+edit/metadata generation, session and question identity. Changed ownership or
+draft discards results immediately, including an ownership change away and back.
+Automatic results never open review or take keys. Alt+P opens only the issue
+containing the cursor, or the immediately preceding issue at its exact end when
+none contains it. Without fresh results it remembers this explicit intent for
+the exact snapshot; editing or changing owner cancels it. Without an issue at
+the cursor it shows a local hint. Enter explicitly accepts the selected replacement
+after the 300 ms arming guard; Cancel and Esc leave text unchanged. A spelling
+issue on one word of letters (accented forms included; a word with an
+apostrophe or hyphen such as `don't` or `e-mail` gets no dictionary action) can
+be added to the private `proofread/dictionary.txt` under the OMH home; without
+an OMH home there is no dictionary. Saved words hide spelling marks, not
+grammar marks, and a correction overlapping a spelling keeps its own mark and
+replacements. Alt+P on the saved spelling offers removal without changing the
+draft. The dictionary is read and saved on a short-lived background thread,
+never on the key or paint path: the first check reads it, later results reread
+it only when the file changed (another window's save included), a save rereads
+under its lock before an atomic replacement, and a file or lock that is not a
+regular file is refused without waiting. A failed save says so on the info line
+and leaves the file and ordinary corrections as they were. Each action closes
+review without advancing elsewhere. Each accepted edit uses Composer.replace
+and its existing undo. No action submits a prompt.
+Unavailable servers leave the draft untouched and produce a quiet inline status,
+with retries backing off from 5 to at most 30 seconds; Alt+P retries immediately.
+One in-flight request finishes before the latest eligible generation is checked.
+No per-keystroke or stale-result transcript notices are added. No server
+installation or startup happens automatically. Only tui/app.py imports the client.
+
+### Next-prompt suggestion
+
+The next-prompt suggestion is opt-in and off by default: `OMH_SUGGEST=1`
+(`hermes`), `OMH_SUGGEST=state`, or `omh theme suggest on|hermes|state`, with
+`OMH_SUGGEST=0` holding it off in one terminal. `OMH_SUGGEST` is read by the
+TUI in that terminal only: the OMH plugin inside Hermes asks for a block only
+when the saved choice is `hermes`, whatever a terminal says, so `OMH_SUGGEST=1`
+over a saved `off` shows state suggestions only, and `OMH_SUGGEST=0` over a
+saved `hermes` hides them while Hermes is still asked. The plugin tells
+platforms apart by Hermes' `platform` value alone, and Hermes' own `hermes
+--tui` reports `tui` as the OMH TUI does: with the saved choice `hermes`, its
+turns get the instruction too, and only its final text, not its stream, loses
+the block. So do omher's chats: its bridge opens sessions with no source, which
+Hermes resolves to `tui`, so the raw fence can show in omher's stream until
+omher reads the contract itself (phase 2). After a turn ends complete, the
+TUI shows one suggested next prompt as ghost text in the empty main composer,
+in the placeholder's place. In `hermes` mode it is the reply's own fenced
+`omh-next` block, which the OMH plugin asked for in the same turn and which the
+TUI hides while it streams and does not draw once it ends the reply
+(`plugin_bundle/omh/next_prompt.py`); without a
+block, and always in `state` mode, it is built from OMH's state (the session's
+DAG run, then its plan's next item) with no model call. The TUI makes no call
+for it either way.
+
+Tab on the empty composer fills the composer with it, and so does Right; an
+open `/` or `@` menu keeps Tab, as do Vim's leader and the `:` line. Esc
+dismisses it, and any other key drops it. It applies only to the turn it came
+from: a turn that starts or another session drops it, and it does not show
+while a draft, a queued line or an open question is pending, while a turn runs,
+or in a subagent's view. An IME's committed syllable reaches the composer
+before the key that committed it, so that Tab finds the composer no longer empty
+and does not fill the suggestion. Filling is one `Composer.replace` with its
+undo. Nothing sends the suggestion: Enter stays the person's.
 
 ## What it sends and answers
 

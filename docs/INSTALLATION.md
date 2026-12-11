@@ -4221,6 +4221,7 @@ omh theme status             # the active theme, which source decided it, and wh
 omh theme wallpaper off      # the living wallpaper off in every later OMH TUI session (on, or alone to show it)
 omh theme update-check off   # no once-a-day ask of npm for a newer release (on, or alone to show it)
 omh theme runtime shared     # open sessions on the bots' gateway instead of the TUI's own runtime (own, the default; alone to show it)
+omh theme suggest on         # opt-in next-prompt ghost text in the OMH TUI, Tab fills it (off, the default; hermes, state; alone to show it)
 ```
 
 Bare `omh theme` opens a picker: up/down arrows (or `j`/`k`) move the cursor,
@@ -4250,7 +4251,28 @@ Rules worth knowing:
 - **The launch look is saved in the same record.** `/theme` in the OMH TUI
   writes `launch` beside `theme` in `<omh_home>/tui/theme.json`, and
   `/wallpaper` or `omh theme wallpaper` writes `wallpaper` there, and `omh theme update-check`
-  writes `update_check`; each write keeps the others.
+  writes `update_check`, and `omh theme suggest` writes `suggest`; each write
+  keeps the others.
+- **The next-prompt suggestion is opt-in and off by default.** `omh theme
+  suggest on` (the same as `hermes`) asks Hermes, in one instruction on each
+  OMH TUI turn, to end its reply with a fenced `omh-next` block holding one
+  next prompt in your language; when the block ends the reply, as asked, OMH
+  strips it before the reply is kept or shown, so the transcript, an export,
+  memory and summaries read the reply without it. A block followed by more
+  text is left as reply text. It costs a few output tokens per turn. Without a block, the suggestion comes
+  from OMH's own state (the session's DAG run, then its plan's next item).
+  `omh theme suggest state` uses OMH's state only, with no instruction and no
+  token: use it on a sensitive or local-only setup. After a reply the empty
+  composer shows the suggestion as ghost text: Tab (or Right) fills the
+  composer, Esc or any other key drops it, and Enter stays yours: nothing is
+  sent for you. `OMH_SUGGEST=1|state|0` overrides the saved choice for the
+  OMH TUI in one terminal only: the OMH plugin inside Hermes reads the saved
+  choice alone, so `OMH_SUGGEST=0` does not stop Hermes from being asked for
+  the block when the saved choice is `hermes`. Hermes' own `hermes --tui`
+  reports the same platform as the OMH TUI and is asked too. A suggestion that
+  starts with `/` or `!` is dropped, so Tab never fills a command or a shell
+  line. An older OMH that writes `<omh_home>/tui/theme.json` drops `suggest`,
+  which turns the suggestion back off.
 - **Bare `hermes` keeps its own skin.** `display.skin` is yours; OMH reads it
   only for the fallback above and never writes it.
 
