@@ -16,18 +16,21 @@ connection token. Treat it as a local, same-user interface that may still change
 - Every connection must carry the token in the query string: `ws://127.0.0.1:<port>/?token=<token>`. A missing or
   different token is refused with HTTP 403 before the WebSocket opens (compared in constant time).
 - **Where the token comes from.** The desktop shell (`apps/omher/src-tauri/src/bridge.rs`) makes a new random
-  32-hex-character token on every launch, starts the bridge with `--token <token>`, and hands the window the
-  `ws://` URL. The token is not written to any file. A restarted bridge gets a new port and a new token.
+  32-hex-character token on every launch, starts the bridge with `--app` and the token in its environment
+  (`OMHER_BRIDGE_TOKEN`, never on the command line), and hands the window the `ws://` URL. The token is not written
+  to any file. A restarted bridge gets a new port and a new token.
 - **What that means for a third-party client.** There is no documented endpoint, file or command that gives the
-  running app's token to another program. The only ways to get it today read omher's own process state (its
-  memory, or the bridge's command line, which other processes of the same OS user can see). Do not build on that.
-  For development you can start your own bridge with a token you choose:
+  running app's token to another program, and it is not on the bridge's command line. Do not build on reading
+  omher's process state. For development you can start your own bridge with a token you choose:
 
   ```sh
-  python apps/omher/bridge/omher_bridge.py --port 0 --token "$(openssl rand -hex 16)"
+  OMHER_BRIDGE_TOKEN="$(openssl rand -hex 16)" python apps/omher/bridge/omher_bridge.py --port 0 \
+    --hermes-home /path/to/scratch-hermes
   ```
 
-  It needs Hermes' Python (the one that can import Hermes) and acts on the same Hermes home as omher would.
+  It needs Hermes' Python (the one that can import Hermes). Pointed at the person's own Hermes home (the default
+  when `--hermes-home` is not given), a bridge started this way serves reads only and answers every other op with
+  `real_home_guarded` (BOUNDARY rule 97); use a scratch home, or `--allow-real-home` for a run the person chose.
   Running it beside an open omher app has not been tested; both bridges would act on the same bots.
 
 ## Frames

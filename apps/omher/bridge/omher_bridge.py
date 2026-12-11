@@ -2,8 +2,11 @@
 """omher bridge: the UI protocol (01-protocol.md) on a loopback WebSocket, backed by each Hermes
 profile's own gateway through Hermes' ``connect_gateway``.
 
-    python omher_bridge.py --port 0 --token <t> [--exit-on-stdin-eof] [--eager]
-                           [--hermes-home DIR] [--hermes-root DIR]
+    OMHER_BRIDGE_TOKEN=<t> python omher_bridge.py --port 0 [--app] [--allow-real-home] [--exit-on-stdin-eof]
+                           [--eager] [--hermes-home DIR] [--hermes-root DIR]     (or --token <t>)
+
+Without --app (the omher app and its peer links pass it) or --allow-real-home, a bridge on the person's own
+Hermes home serves reads only (BOUNDARY rule 97).
 
 Prints one line ``OMHER_BRIDGE_READY {"port": N}`` on stdout once listening; everything else goes
 to stderr. Binds 127.0.0.1 only and refuses (403) any connection whose ``token`` query parameter

@@ -123,6 +123,7 @@ class LaunchFlags(unittest.TestCase):
             import os
             prev = dict(os.environ)
             os.environ["HOME"] = home
+            os.environ["LOCALAPPDATA"] = home  # Windows: Hermes' default home is %LOCALAPPDATA%\hermes
             os.environ.pop("HERMES_HOME", None)
             try:
                 ob.main(argv)
@@ -135,7 +136,8 @@ class LaunchFlags(unittest.TestCase):
 
     def test_flags(self) -> None:
         with TemporaryDirectory() as home:
-            real = str(Path(home) / ".hermes")
+            # the home Hermes uses with no HERMES_HOME: ~/.hermes, or %LOCALAPPDATA%\hermes on Windows
+            real = str(Path(home) / ("hermes" if sys.platform == "win32" else ".hermes"))
             scratch = str(Path(home) / "scratch")
             self.assertTrue(self._read_only(["--token", "t", "--hermes-home", real], home))
             self.assertTrue(self._read_only(["--token", "t"], home))
