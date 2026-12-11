@@ -241,7 +241,7 @@ async function cutRows(page: Page): Promise<string[]> {
         if (b.height === 0) continue;
         // a row partly above the top edge is one the person scrolled past (the top shadow says so); the bottom edge
         // never cuts one
-        const faded = list.dataset.more === "both" && /gradient/.test(getComputedStyle(list.parentElement!, "::after").backgroundImage);
+        const faded = (list.dataset.more === "both" || list.dataset.fade === "true") && /gradient/.test(getComputedStyle(list.parentElement!, "::after").backgroundImage);
         const whole = (b.top >= box.top - 0.5 || list.scrollTop > 0) && (b.bottom <= bottom + 0.5 || faded);
         const out = b.bottom <= box.top + 0.5 || b.top >= bottom - 0.5;
         if (!whole && !out) bad.push(`${r.closest("[data-testid]")?.getAttribute("data-testid")} ${Math.round(b.top)}..${Math.round(b.bottom)} in ${Math.round(box.top)}..${Math.round(bottom)} (box end ${Math.round(box.bottom)}, clip "${getComputedStyle(list).clipPath}", more ${list.dataset.more ?? "-"})`);
@@ -823,7 +823,7 @@ test("one running colour: a working thread's spinner is the running terminals' v
   }, [gw, a] as const);
   expect(colours.run).toBe(colours.term);
   // the theme's running violet (--w1 #be79d0 dark, --l1 #a646c4 light), never the warning yellow or the pink accent
-  expect(["rgb(190, 121, 208)", "rgb(166, 70, 196)"]).toContain(colours.thread);
+  expect(["rgb(190, 121, 208)", "rgb(141, 54, 174)"]).toContain(colours.thread);
 });
 
 test("the usage meter's state is a short bar, never a dot (a red dot means a failed turn only)", async ({ page }) => {

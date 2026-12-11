@@ -28,7 +28,8 @@ function render(needle: string, roomId: string | null): string {
   return renderToStaticMarkup(<RoomsSection needle={needle} />);
 }
 
-const toggle = (html: string) => /<button[^>]*data-testid="side-rooms-elsewhere"[^>]*>/.exec(html)?.[0] ?? "";
+const button = (html: string, testId: string) => new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`).exec(html)?.[0] ?? "";
+const toggle = (html: string) => button(html, "side-rooms-elsewhere");
 
 beforeEach(() => {
   current = { ...initialState(), openRooms: () => undefined };
@@ -38,15 +39,17 @@ describe("rooms made elsewhere", () => {
   it("fold under one collapsed row while nothing in them is selected or searched", () => {
     const html = render("", "r-own");
     expect(toggle(html)).toContain('aria-expanded="false"');
-    expect(html).toContain('data-testid="side-room-r-own"');
-    expect(html).toContain('data-testid="side-room-r-old"');
-    expect(html).not.toContain('data-testid="side-room-r-script"');
+    expect(html.match(/data-testid="side-room-r-[^"]*"/g)).toEqual([
+      'data-testid="side-room-r-own"',
+      'data-testid="side-room-r-old"',
+    ]);
   });
 
   it("stand open when the selected room is one of them (rooms.loaded may pick it first)", () => {
     const html = render("", "r-script");
     expect(toggle(html)).toContain('aria-expanded="true"');
-    expect(html).toMatch(/class="side-room-row on" aria-current="page"[^>]*data-testid="side-room-r-script"/);
+    expect(button(html, "side-room-r-script")).toContain('aria-current="page"');
+    expect(button(html, "side-room-more-r-script")).toContain('aria-label="Room actions for Script test"');
   });
 
   it("stand open while a search is on, so a match among them shows", () => {

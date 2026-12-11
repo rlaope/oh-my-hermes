@@ -324,13 +324,17 @@
   display: flex;
   flex-direction: column;
   padding: 0;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 28px 72px -18px rgba(0, 0, 0, 0.72);
   overflow: hidden;
 }
 .nb-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px 6px;
+  padding: 16px 20px 10px;
+  border-bottom: 1px solid var(--line-soft);
   flex: none;
 }
 .nb-head .upd-dlg-t {
@@ -362,24 +366,27 @@
   overscroll-behavior: contain;
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
-  gap: 20px;
-  padding: 6px 16px 12px;
+  gap: 24px;
+  padding: 14px 20px 16px;
 }
 .nb-pic {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .nb-big {
-  width: 96px;
-  height: 96px;
-  margin: 2px 0 4px;
+  width: 112px;
+  height: 112px;
+  margin: 2px 0 6px;
+  border-radius: 20px;
+  background: var(--raise);
+  border: 1px solid var(--line);
   display: grid;
   place-items: center;
 }
 .nb-big img {
-  width: 96px;
-  height: 96px;
+  width: 88px;
+  height: 88px;
   object-fit: contain;
 }
 .nb-big img.nb-own {
@@ -429,7 +436,8 @@
   flex: none;
   align-items: center;
   border-top: 1px solid var(--line);
-  padding: 10px 16px;
+  background: var(--side);
+  padding: 12px 20px;
 }
 .nb-links {
   display: flex;
@@ -468,18 +476,20 @@
   height: 40px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 10px;
   border: 1px solid transparent;
   color: var(--muted);
   font-size: 13px;
+  transition: background var(--dur-focus) var(--ease-out-quint), border-color var(--dur-focus) var(--ease-out-quint);
 }
 .nb-face:hover:not(:disabled) {
   background: var(--hover);
+  border-color: var(--line);
 }
 .nb-face.on {
   /* gray in both themes: the page's ink at a low strength */
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
-  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  background: var(--active-row);
+  border-color: var(--line-strong);
 }
 .nb-face img {
   display: block;
@@ -499,23 +509,26 @@
   padding: 0 6px;
 }
 .nb-chip {
-  height: 24px;
-  padding: 0 9px;
-  border-radius: var(--r-sm);
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
   border: 1px solid var(--line);
+  background: var(--raise);
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
+  transition: background var(--dur-focus) var(--ease-out-quint), border-color var(--dur-focus) var(--ease-out-quint), color var(--dur-focus) var(--ease-out-quint);
 }
 .nb-chip:hover {
   color: var(--ink);
   background: var(--hover);
+  border-color: var(--line-strong);
 }
 .nb-chip.on {
-  /* gray in both themes: the page's ink at a low strength */
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
-  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  background: var(--active-row);
+  border-color: var(--line-strong);
   color: var(--ink);
+  font-weight: 500;
 }
 .nb-line {
   font-family: inherit;

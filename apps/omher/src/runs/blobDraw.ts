@@ -9,8 +9,8 @@ import { FAMILY, groundY, lyingSpan, poseOf, TALL, type Blob, type Particle, typ
 
 type RGB = [number, number, number];
 
-/** The faces' eye colour. */
-export const EYE = "#1b1020";
+/** The faces' eye colour: deep charcoal-indigo for crisp contrast on jelly pastels. */
+export const EYE = "#14151c";
 
 export interface BlobColours {
   dark: boolean;
@@ -41,20 +41,20 @@ const lum = (c: RGB) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
 export function readColours(el: Element): BlobColours {
   const st = getComputedStyle(el);
   const get = (name: string, fallback: RGB): RGB => parseColour(st.getPropertyValue(name)) ?? fallback;
-  const side = get("--side", [18, 16, 20]);
+  const side = get("--side", [19, 20, 24]);
   const dark = lum(side) < 0.5;
   const white: RGB = [255, 255, 255];
-  const ink = get("--ink", dark ? [243, 239, 244] : [25, 21, 27]);
-  const pink = parseColour(FAMILY[0][0])!;
+  const ink = get("--ink", dark ? [243, 244, 246] : [17, 19, 24]);
+  const accent = get("--a2", parseColour(FAMILY[0][0])!);
   return {
     dark,
-    shadow: dark ? [0, 0, 0] : mix(ink, white, 0.35),
-    // the motes in the faces' pink, lighter on the dark panel
-    mote: dark ? mix(pink, white, 0.35) : parseColour(FAMILY[0][1])!,
-    cheek: [255, 150, 205],
-    dust: get("--muted", dark ? [154, 146, 157] : [96, 88, 100]),
-    alert: css(get("--rn-amber", [211, 155, 42])),
-    sweat: css(dark ? [150, 205, 245] : parseColour(FAMILY[3][1])!),
+    shadow: dark ? [0, 0, 0] : mix(ink, white, 0.32),
+    // motes follow the active colour set's accent, lifted on dark panels
+    mote: dark ? mix(accent, white, 0.42) : accent,
+    cheek: [255, 138, 198],
+    dust: get("--muted", dark ? [156, 160, 171] : [85, 90, 102]),
+    alert: css(get("--rn-amber", [230, 169, 68])),
+    sweat: css(dark ? [156, 214, 248] : parseColour(FAMILY[3][1])!),
   };
 }
 
@@ -153,17 +153,46 @@ function blob(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, b: Blob, 
   ctx.translate(-px, 0);
   ctx.scale(p.sx, p.sy);
   body(ctx, W, H, b.dir);
-  // the faces' fill: a diagonal gradient, top left to bottom right, then a white sheen at a third across, a quarter down
-  const g = ctx.createLinearGradient(-W / 2, -H, W / 2, 0);
+  // 1. Base diagonal jelly gradient
+  const g = ctx.createLinearGradient(-W * 0.45, -H, W * 0.48, 0);
   g.addColorStop(0, from);
   g.addColorStop(1, to);
   ctx.fillStyle = g;
   ctx.fill();
-  const sheen = ctx.createRadialGradient(-W * 0.18, -H * 0.75, 0, -W * 0.18, -H * 0.75, Math.max(W, H) * 0.6);
-  sheen.addColorStop(0, "rgba(255, 255, 255, 0.38)");
+  // 2. Soft bottom ambient shading for grounded 3D volume
+  const shade = ctx.createLinearGradient(0, -H * 0.42, 0, 0);
+  shade.addColorStop(0, "rgba(10, 10, 18, 0)");
+  shade.addColorStop(1, c.dark ? "rgba(8, 8, 16, 0.24)" : "rgba(24, 20, 38, 0.12)");
+  ctx.fillStyle = shade;
+  ctx.fill();
+  // 3. Soft upper-left translucent glow + inner top rim highlight
+  const sheen = ctx.createRadialGradient(-W * 0.2, -H * 0.78, 0, -W * 0.16, -H * 0.72, Math.max(W, H) * 0.56);
+  sheen.addColorStop(0, "rgba(255, 255, 255, 0.46)");
+  sheen.addColorStop(0.55, "rgba(255, 255, 255, 0.12)");
   sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = sheen;
   ctx.fill();
+  ctx.save();
+  ctx.clip();
+  // Crisp glossy specular pill + companion sparkle dot on the crown
+  ctx.save();
+  ctx.translate(-W * 0.22 + b.dir * W * 0.02, -H * 0.77);
+  ctx.rotate(-0.42);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
+  ctx.beginPath();
+  ctx.ellipse(0, 0, W * 0.13, H * 0.055, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255, 255, 255, 0.42)";
+  ctx.beginPath();
+  ctx.arc(W * 0.17, H * 0.05, Math.max(0.7, W * 0.03), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // Subtle inner rim light along the silhouette edge
+  ctx.strokeStyle = c.dark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.48)";
+  ctx.lineWidth = Math.max(1, W * 0.04);
+  body(ctx, W, H, b.dir);
+  ctx.stroke();
+  ctx.restore();
   face(ctx, p, W, H);
   ctx.restore();
   if (p.mark === "sweat") {
@@ -236,10 +265,14 @@ function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, ey: number,
         ctx.beginPath();
         ctx.ellipse(ex, ey, rx * k, ry * k, 0, 0, Math.PI * 2);
         ctx.fill();
-        // the faces' catchlight: up and to the right
+        // double catchlight: crisp upper-right glint + subtle lower-left bounce
         ctx.fillStyle = "#fff";
         ctx.beginPath();
-        ctx.arc(ex + rx * 0.33 + p.look * rx * 0.15, ey - ry * 0.32, Math.max(0.8, W * 0.024 * k), 0, Math.PI * 2);
+        ctx.arc(ex + rx * 0.32 + p.look * rx * 0.15, ey - ry * 0.32, Math.max(0.85, W * 0.026 * k), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.beginPath();
+        ctx.arc(ex - rx * 0.28 + p.look * rx * 0.1, ey + ry * 0.34, Math.max(0.45, W * 0.013 * k), 0, Math.PI * 2);
         ctx.fill();
         break;
       }
@@ -307,10 +340,15 @@ function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, ey: number,
     }
     if (p.cheeks > 0) {
       const cx = side * W * 0.3 + shift * 0.6;
-      const cy = ey + ry * 1.45;
-      ctx.fillStyle = `rgba(255, 150, 205, ${(0.85 * p.cheeks).toFixed(3)})`;
+      const cy = ey + ry * 1.42;
+      const cr = W * 0.11;
+      const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
+      cg.addColorStop(0, `rgba(255, 138, 198, ${(0.82 * p.cheeks).toFixed(3)})`);
+      cg.addColorStop(0.65, `rgba(255, 138, 198, ${(0.34 * p.cheeks).toFixed(3)})`);
+      cg.addColorStop(1, "rgba(255, 138, 198, 0)");
+      ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, W * 0.09, W * 0.055, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, cr, W * 0.068, 0, 0, Math.PI * 2);
       ctx.fill();
       if (p.cheeks > 0.6) {
         ctx.strokeStyle = `rgba(255, 235, 245, ${Math.min(1, (p.cheeks - 0.6) * 2.5).toFixed(3)})`;
