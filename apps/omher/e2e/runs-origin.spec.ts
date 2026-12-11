@@ -49,7 +49,7 @@ async function rewrite(page: Page, fix: (op: string, result: any) => void) {
 const ORIGINS: Record<string, unknown> = {
   [LIVE]: { session: "main-1", kind: "main" },
   [FAN]: { session: "th-1", kind: "thread", title: "Fix the login page" },
-  [DEDUP]: { session: "cr-1", kind: "auto", title: "Morning brief" },
+  [DEDUP]: { session: "cr-1", kind: "cron", title: "Morning brief" },
   [DAP]: { session: "dc-1", kind: "other", source: "discord", title: "#general" },
 };
 
@@ -98,7 +98,7 @@ test("This chat shows the main chat's plans; All shows every plan with where it 
   await expect(scope.getByTestId("run-scope-all")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("run-row")).toHaveCount(4);
   const chips = await page.getByTestId("run-origin").evaluateAll((els) => els.map((e) => `${e.getAttribute("data-kind")}:${e.textContent}`));
-  expect(chips.sort()).toEqual(["auto:Automation", "main:Main chat", "other:Discord", "thread:Fix the login page"]);
+  expect(chips.sort()).toEqual(["cron:Automation", "main:Main chat", "other:Discord", "thread:Fix the login page"]);
   await expect(page.locator('[data-testid="run-origin"][data-kind="thread"]')).toHaveAttribute("title", "Started from Fix the login page");
   await expect(page.getByTestId("cli-run-list")).toBeVisible();
 });

@@ -8455,12 +8455,16 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
 
 def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
     """A run's origin for the UI: `{session, kind}` with kind `main` (the bot's own chat), `thread` (one of its
-    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`). A session
-    Hermes' compression made one conversation with others also carries `lineage`: every id of that conversation, so
-    the run matches the chat on screen whichever of them the app holds."""
+    omher threads, with `title`), `room` (a bot room: `source` and `title`), `cron` (an automation run), `subagent`
+    (a subagent session whose parent is unknown, with `title`) or `other` (another channel: `source` and `title`). A
+    subagent session is followed up to the session that is no subagent: a run a subagent started belongs where that
+    subagent was spawned (the chat, a room, an automation), like its delegate fan-outs. A session Hermes' compression made one conversation with others also carries `lineage`: every id of
+    that conversation, so the run matches the chat on screen whichever of them the app holds."""
     seen = 0
-    while facts.get(session, {}).get("up") and seen < 5:
-        session, seen = facts[session]["up"], seen + 1
+    # up to the session that is no subagent; a parent whose row is gone (or a chain past 5 hops) stops at the last
+    # subagent Hermes still knows, which then says subagent
+    while (up := facts.get(session, {}).get("up")) and facts.get(up, {}).get("source") and seen < 5:
+        session, seen = up, seen + 1
     f = facts.get(session)
     if not f or not f.get("source"):
         return None
@@ -8469,8 +8473,12 @@ def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
         out = {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
     elif source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
         out = {"session": session, "kind": "main"}
+    elif source == "bot_room":
+        out = {"session": session, "kind": "room", "source": source, "title": _clip(title, ORIGIN_TITLE_MAX)}
     elif source == "cron":
-        out = {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
+        out = {"session": session, "kind": "cron", "title": _clip(title, ORIGIN_TITLE_MAX)}
+    elif source == "subagent":
+        out = {"session": session, "kind": "subagent", "title": _clip(title, ORIGIN_TITLE_MAX)}
     else:
         out = {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
     if f.get("lineage"):

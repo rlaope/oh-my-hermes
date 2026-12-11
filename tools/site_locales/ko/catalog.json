@@ -445,7 +445,7 @@
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k Download app"
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count} Download app"
           },
           "attrs": {
             "aria-label": "주요 메뉴"
@@ -593,7 +593,7 @@
         {
           "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
           "expect": {
-            "text": "5.3k"
+            "text": "{star_count}"
           },
           "attrs": {
             "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
@@ -700,7 +700,7 @@
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k"
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count}"
           },
           "attrs": {
             "aria-label": "주요 메뉴"
@@ -773,7 +773,7 @@
         {
           "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
           "expect": {
-            "text": "5.3k"
+            "text": "{star_count}"
           },
           "attrs": {
             "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
