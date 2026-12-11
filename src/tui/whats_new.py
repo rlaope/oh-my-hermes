@@ -34,6 +34,13 @@ SHORT_HINT = " · /whats-new lists it"
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.5": (
+        "omher: Multi-Bot Rooms in the sidebar, with @mentions and routing",
+        "omher adopts Hermes v1.0.0: Cloud machines, MCP panel, subagents",
+        "Code review runs two model lanes, review-deep and review-wide",
+        "Google AI Ultra models join the chains; Sign in with Google (AI Ultra)",
+        "/watches: Hermes cron watches in four states; Space w opens it",
+    ),
     "5.0.4": (
         "/model adds a 2-pane explorer with Roles, speed stats and inline keys",
         "Long-term memory gains SQLite hybrid search, entity graph & dreaming",
