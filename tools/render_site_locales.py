@@ -219,11 +219,18 @@ def safe_html(value, *, answer=False, partial=False):
     return doc
 
 
-def substitute(value, count):
+def substitute(value, count, stars=None):
     require(isinstance(value, str), "expected string")
     unknown = re.findall(r'\{([a-zA-Z_]+)\}', value)
-    require(all(x == "skill_count" for x in unknown), f"unsupported placeholder: {unknown}")
-    return value.replace("{skill_count}", str(count))
+    require(all(x in {"skill_count", "star_count"} for x in unknown), f"unsupported placeholder: {unknown}")
+    require("{star_count}" not in value or stars is not None, "{star_count} needs one baked star count in the page")
+    return value.replace("{skill_count}", str(count)).replace("{star_count}", stars or "")
+
+
+def baked_stars(doc):
+    """The page's own star text: stamp_site_counts.py bakes a live, volatile value."""
+    values = {doc.text(n) for n in doc.nodes if 'data-stars' in n.attrs or 'data-star-count' in n.attrs}
+    return values.pop() if len(values) == 1 else None
 
 
 def fields(value, required, optional=()):
@@ -237,6 +244,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
     doc = Document(source)
     expected = Document(expected_source or source)
     changes, used, targets = [], set(), []
+    stars = baked_stars(expected)
     for patch in patches:
         fields(patch, {"selector", "expect"}, {"text", "inner_html", "data_tw", "attrs"})
         fields(patch["expect"], {"text"})
@@ -255,7 +263,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
             require(node.tag not in {"body", "main", "svg", "defs", "filter", "path", "g"}, "patch must target a small display node")
             require(node.end_inner - node.inner <= 32768, "patch container is too large")
             require(not any(n.tag == 'svg' for n in doc.nodes if node.inner <= n.start < node.end_inner), 'patch must not copy an SVG container')
-        wanted = normalized(substitute(patch["expect"]["text"], count))
+        wanted = normalized(substitute(patch["expect"]["text"], count, stars))
         if expected.text(before) != wanted:
             accepted_generated_change = False
             if not has_content and reference_source is not None:
@@ -263,11 +271,11 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
                 ref_node = reference.one(patch['selector'])
                 counters = [n for n in reference.nodes if 'data-skn' in n.attrs]
                 ref_count = int(counters[0].attrs['data-skn']) if counters else count
-                ref_wanted = normalized(substitute(patch['expect']['text'], ref_count))
+                ref_wanted = normalized(substitute(patch['expect']['text'], ref_count, baked_stars(reference)))
                 accepted_generated_change = reference.text(ref_node) == ref_wanted and semantic_source(expected_source or source, page_path) == semantic_source(model_reference(reference_source, page_path), page_path)
             require(accepted_generated_change, f"stale patch {patch['selector']}: expected {wanted!r}, observed {expected.text(before)!r}")
         if has_content:
-            value = escape(substitute(patch["text"], count)) if "text" in patch else substitute(patch["inner_html"], count)
+            value = escape(substitute(patch["text"], count, stars)) if "text" in patch else substitute(patch["inner_html"], count, stars)
             safe = safe_html(value, partial=True) if "inner_html" in patch and value else Document(value)
             styles = lambda nodes: sorted(n.attrs['style'] for n in nodes if 'style' in n.attrs)
             require(styles(safe.nodes) == styles(n for n in doc.nodes if node.inner <= n.start < node.end_inner), 'patch changed inline style contract')
@@ -281,7 +289,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
                 tw = patch["data_tw"]
                 require(isinstance(tw, list) and tw, "invalid data_tw")
                 require(all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and x[1] in {"", "dim", "spec"} for x in tw), "invalid data_tw segment")
-                tw = [[substitute(x[0], count), x[1]] for x in tw]
+                tw = [[substitute(x[0], count, stars), x[1]] for x in tw]
                 require(normalized(''.join(x[0] for x in tw)) == plain(value), "data_tw differs from displayed text")
                 attrs["data-tw"] = json.dumps(tw, ensure_ascii=False, separators=(',', ':'))
             elif "data-tw" in node.attrs:
