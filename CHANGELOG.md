@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh memory review --candidate <id>` no longer reports a decided candidate as pending (#3554).** A rejected,
+  approved, superseded or retired candidate stays inspectable by id: its card now carries its stored `status`,
+  `recommended_action` is `none`, approve and reject are disabled, and `pending_count` counts only candidates that
+  still await review. A pending candidate keeps its actions; no candidate decision changes.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
   gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
