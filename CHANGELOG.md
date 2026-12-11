@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: voice input is transcribed while you speak.** The recording is sent in whole-file slices one request at
+  a time, so the draft fills during recording and stopping waits for at most the last slice; slices never pile up
+  when Hermes transcribes slower than speech.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
   gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
