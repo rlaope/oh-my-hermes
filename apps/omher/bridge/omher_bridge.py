@@ -284,14 +284,38 @@ def default_hermes_home(environ=None, platform: str | None = None) -> Path:
 def is_real_hermes_home(home: Path, environ=None, platform: str | None = None) -> bool:
     """Whether ``home`` is the person's own Hermes home: the one Hermes uses with no `HERMES_HOME` set (`~/.hermes`,
     `%LOCALAPPDATA%\\hermes` on Windows). A scratch home a script made elsewhere is not."""
+    process = environ is None
     environ = dict(os.environ if environ is None else environ)
+    real_root = (environ.get("HERMES_REAL_HOME") or "").strip()  # Hermes' own root when it moved HOME per profile
     environ.pop("HERMES_HOME", None)
     platform = sys.platform if platform is None else platform
     user = (environ.get("HOME") or "").strip()
     # `Path.home()` reads the process environment, not ``environ``: take HOME from the one given
-    real = Path(user) / ".hermes" if platform != "win32" and user else default_hermes_home(environ, platform)
+    candidates = [Path(user) / ".hermes" if platform != "win32" and user else default_hermes_home(environ, platform)]
+    if real_root:
+        candidates.append(Path(real_root))
+    if process and platform != "win32":
+        try:  # the account's own home, even when a wrapper changed HOME
+            import pwd
+            candidates.append(Path(pwd.getpwuid(os.getuid()).pw_dir) / ".hermes")
+        except (ImportError, KeyError, OSError):
+            pass
     try:
-        return hermes_root_of(Path(home).expanduser()).resolve() == real.expanduser().resolve()
+        target = Path(home).expanduser()
+        # the root itself, or one of its profiles (`<root>/profiles/<name>`, with or without a root config.yaml); a
+        # scratch home that only happens to sit somewhere below the root (a temp dir) is not the person's
+        probes = [target] + ([target.parent.parent] if target.parent.name == "profiles" else [])
+        for real in candidates:
+            real = real.expanduser()
+            for probe in probes:
+                # the same directory however it is spelled (case, `..`, a link): by inode when both exist, else by
+                # the resolved path
+                if probe.exists() and real.exists():
+                    if os.path.samefile(probe, real):
+                        return True
+                elif probe.resolve() == real.resolve():
+                    return True
+        return False
     except OSError:
         return True  # unknown is treated as the real home: the guard fails closed
 
@@ -13896,7 +13920,7 @@ class Bridge:
         self.port = self.server.sockets[0].getsockname()[1]
         if watch:
             self._spawn(self._watch())
-        if self.eager:
+        if self.eager and not self.read_only:  # rule 97: eager connects would start every profile's gateway
             for bot in discover_bots(self.home):
                 self._spawn(self._eager_connect(bot["name"]))
         return self.port
@@ -14094,6 +14118,16 @@ class Bridge:
                 return conn
             if self.clock() - conn.failed_at < OFFLINE_COOLDOWN and conn.failed_msg:
                 raise BridgeError("bot_offline", conn.failed_msg)
+            if self.read_only and endpoint is None:
+                # rule 97: a read-only bridge dials only a gateway that already runs; `connect_gateway()` with no
+                # endpoint would start the profile's gateway (and its platforms and cron) on the person's own home
+                try:
+                    endpoint = await self.gateway_probe(bot["path"])
+                except Exception as e:  # RecoveryUnsupported or a failed discovery: never fall back to starting one
+                    raise BridgeError("bot_offline", f"{name} is not running; a read-only bridge does not start it"
+                                      f" ({type(e).__name__})") from None
+                if endpoint is None:
+                    raise BridgeError("bot_offline", f"{name} is not running; a read-only bridge does not start it")
             conn.connecting = True
             stack = AsyncExitStack()
             try:
@@ -16823,6 +16857,11 @@ class Bridge:
             title = self._thread_title(conn, route["thread"])
             if title is not None:
                 await self.emit("thread.route", conn.name, thread=route["thread"], title=title, message=mid)
+            return
+        if self.read_only:  # rule 97: these call op_thread_create/op_chat_send directly, past _handle_frame's guard
+            for block in creates:
+                await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage="create",
+                                error=REAL_HOME_REFUSAL.format(op="thread.create", home=self.home))
             return
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
         said = _one_line(asked["text"], SPLIT_ASKED_MAX) if asked else ""
@@ -20177,6 +20216,9 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-real-home", action="store_true",
                     help="let a bridge the app did not start change the person's own Hermes home")
     args = ap.parse_args(argv)
+    # the launch token is not handed down: git, gh, omh, hermes and a gateway this bridge starts (and the agents in it)
+    # would otherwise inherit it from the environment and could drive this bridge
+    os.environ.pop("OMHER_BRIDGE_TOKEN", None)
     if not args.token:
         ap.error("--token is required")
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="omher-bridge %(levelname)s %(message)s")
