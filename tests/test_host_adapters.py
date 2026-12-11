@@ -14,6 +14,9 @@ import unittest
 from _cli_harness import run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
+# A whole-pack install.sh/install.ps1 forks or copies per file; Windows runners
+# take close to a minute for the full pack, so allow three.
+INSTALL_SCRIPT_TIMEOUT = 180
 HOSTS = ("cursor", "claude", "codex", "opencode", "openclaw", "pi", "antigravity")
 
 
@@ -130,7 +133,7 @@ class HostAdapterTests(unittest.TestCase):
                         return {p.relative_to(root).as_posix(): None if p.is_dir() else p.read_bytes() for p in root.rglob("*")}
                     before = snapshot()
                     command = [shell, str(ROOT / f".{host}/install.sh")] if shell == "sh" else [shell, "-NoProfile", "-NonInteractive", "-File", str(ROOT / f".{host}/install.ps1")]
-                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
+                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertEqual(snapshot(), before, result.stderr)
 
@@ -190,7 +193,7 @@ class HostAdapterTests(unittest.TestCase):
                                    "-File", str(ROOT / f".{host}/install.ps1"), *(["-User"] if user else [])]
                     target = (home if user else repo) / (".claude/skills" if host == "claude" else ".agents/skills")
                     for _ in range(2):
-                        result = subprocess.run(command, cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+                        result = subprocess.run(command, cwd=repo, env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(tree(target), expected)
                         self.assertEqual(set(result.stdout.splitlines()[1:]), skills)
@@ -218,7 +221,7 @@ class HostAdapterTests(unittest.TestCase):
                     result = subprocess.run(
                         ["sh", str(ROOT / f".{host}/install.sh"), *(["--user"] if scope == "user" else [])],
                         cwd=script_repo, env={**os.environ, "HOME": str(script_home), "USERPROFILE": str(script_home)},
-                        capture_output=True, text=True, timeout=60,
+                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     # Compare every installed byte, including the managed receipt.
@@ -379,7 +382,7 @@ class HostAdapterTests(unittest.TestCase):
                     shutil.copytree(ROOT / f".{host}", clone / f".{host}", ignore=shutil.ignore_patterns("skills"))
                     tamper(self, clone, mutation, pack_dir(host))
                     result = subprocess.run(command(clone, host), cwd=repo,
-                                            capture_output=True, text=True, timeout=60)
+                                            capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertTrue(result.stderr)
                     self.assertEqual(list(repo.iterdir()), [])
@@ -401,7 +404,7 @@ class HostAdapterTests(unittest.TestCase):
                 shutil.copytree(ROOT / ".cursor", clone / ".cursor")
                 tamper(self, clone, mutation)
                 result = subprocess.run(["sh", str(clone / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=60)
+                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(list(repo.iterdir()), [])
@@ -421,7 +424,7 @@ class HostAdapterTests(unittest.TestCase):
             payload["files"]["OMH-ASK/SKILL.md"] = payload["files"]["omh-ask/SKILL.md"]
             inventory.write_bytes((json.dumps(payload, indent=2, sort_keys=True) + "\n").encode())
             result = subprocess.run(["sh", str(clone / ".cursor/install.sh")], cwd=repo,
-                                    capture_output=True, text=True, timeout=60)
+                                    capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("Duplicate or case-variant source inventory path", result.stderr)
             self.assertEqual(list(repo.iterdir()), [])
@@ -452,7 +455,7 @@ class HostAdapterTests(unittest.TestCase):
         for first, second in (("claude", "cursor"), ("opencode", "claude")):
             with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
                 repo = Path(tmp).resolve()
-                results = [subprocess.run(command(host), cwd=repo, capture_output=True, text=True, timeout=60)
+                results = [subprocess.run(command(host), cwd=repo, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                            for host in (first, second)]
                 for result in results:
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -520,7 +523,7 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertNotIn("to replace them", status["next_action"])
                 self.assertNotEqual(run_cli(command)[0], 0)
                 result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=60)
+                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(f"Foreign/edited support preserved: {relative} (move it aside, then rerun)",
                               result.stderr)
@@ -528,7 +531,7 @@ class HostAdapterTests(unittest.TestCase):
                 # The documented recovery: move the edited file aside, then rerun.
                 support.rename(root / "timeline.py.bak")
                 result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=60)
+                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 code, output, error = run_cli(command + ["--status"])
                 self.assertEqual(json.loads(output)["projection"], "fresh", error)
@@ -551,7 +554,7 @@ class HostAdapterTests(unittest.TestCase):
                 custom.write_bytes(b"custom")
                 env = {**os.environ, "PATH": str(binaries)}
                 result = subprocess.run([shutil.which("sh"), str(ROOT / ".claude/install.sh")], cwd=repo,
-                                        env=env, capture_output=True, text=True, timeout=60)
+                                        env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(custom.read_bytes(), b"custom")
                 installed = tree(custom.parents[1])
@@ -571,13 +574,13 @@ class HostAdapterTests(unittest.TestCase):
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(outside)
                 result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=60)
+                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(list(outside.iterdir()), [])
                 self.assertEqual(list(repo.rglob("SKILL.md")), [link] if relative.endswith("SKILL.md") else [])
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh"), "--invalid"], cwd=tmp,
-                                    capture_output=True, text=True, timeout=60)
+                                    capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 

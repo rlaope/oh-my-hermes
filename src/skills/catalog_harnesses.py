@@ -3409,6 +3409,7 @@ _PRIMARY_HARNESSES = {
     "data-pipelines": "coding-handling",
     "model-finetuning": "research",
     "model-compression": "research",
+    "heretic": "research",
     "skill-eval": "verification-gate",
     "bot-template": "hermes-setup",
     "mobile-release": "app-delivery-loop",

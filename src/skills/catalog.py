@@ -1584,6 +1584,7 @@ SKILL_PACKS: dict[str, tuple[str, ...]] = {
         "inference-serving",
         "model-finetuning",
         "model-compression",
+        "heretic",
         "application-threat-model",
         "security-safety-review",
         "security-event-response",
