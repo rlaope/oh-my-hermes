@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -28,15 +29,29 @@ from omh.capabilities.toggles import (
     write_default_build_owner_policy,
 )
 from omh.cli import main as cli_main
+from omh.commands import pr_delivery as pr_delivery_cli
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh import dag_run
+from omh.plugin_bundle.omh import pr_delivery_gate as gate
 from omh.plugin_bundle.omh.capability_off import default_build_owner
+from omh.plugin_bundle.omh.hooks import session_attendance
+from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
 from omh.plugin_bundle.omh.tools import dag_tool
 
 
-def _run_cli(home_omh: Path, home_hermes: Path, *argv: str) -> tuple[int, str]:
+def _person_shell(extra: dict[str, str] | None = None):
+    """The environment of a person's own shell: no marker Hermes leaves in its children."""
+    env = {key: value for key, value in os.environ.items() if not pr_delivery_cli.hermes_marker({key: value})}
+    env.update(extra or {})
+    return mock.patch.dict(os.environ, env, clear=True)
+
+
+def _run_cli(home_omh: Path, home_hermes: Path, *argv: str, typed_yes: bool = True,
+             env: dict[str, str] | None = None) -> tuple[int, str]:
+    # Naming an owner asks for a yes on the controlling terminal; the test stands in for the person typing it.
     buf = io.StringIO()
-    with redirect_stdout(buf):
+    with _person_shell(env), mock.patch.object(pr_delivery_cli, "confirm_on_terminal", return_value=typed_yes), \
+            redirect_stdout(buf):
         code = cli_main(["--omh-home", str(home_omh), "--hermes-home", str(home_hermes), *argv])
     return code, buf.getvalue()
 
@@ -123,6 +138,90 @@ class DefaultBuildOwnerCliTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertEqual(json.loads(out)["owner_after"], "codex")
             self.assertEqual(default_build_owner(home.omh), "codex")
+
+
+class OnlyThePersonSetsTheOwnerTests(unittest.TestCase):
+    """Like `pr-delivery on/off`: the bot can neither set nor clear the standing owner (#3532 review)."""
+
+    def test_a_change_refuses_inside_a_hermes_session_and_writes_nothing(self) -> None:
+        with homes() as home:
+            write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "claude-code")
+            for marker in ("HERMES_SESSION_ID", "HERMES_AGENT", "HERMES_CRON_SESSION"):
+                for target in ("codex", "off"):
+                    with self.subTest(marker=marker, target=target):
+                        code, out = _run_cli(home.omh, home.hermes, "capability-policy", "default-build-owner",
+                                             target, "--json", env={marker: "1"})
+                        self.assertEqual(code, 2, out)
+                        self.assertEqual(json.loads(out)["reason"], "inside_hermes_session")
+                        self.assertEqual(default_build_owner(home.omh), "claude-code")
+            # A dry run writes nothing, so the bot may still preview a change.
+            code, out = _run_cli(home.omh, home.hermes, "capability-policy", "default-build-owner", "codex",
+                                 "--dry-run", "--json", env={"HERMES_SESSION_ID": "s-1"})
+            self.assertEqual(code, 0, out)
+            self.assertEqual(json.loads(out)["owner_after"], "codex")
+            self.assertEqual(default_build_owner(home.omh), "claude-code")
+
+    def test_naming_an_owner_needs_a_yes_typed_at_the_terminal(self) -> None:
+        with homes() as home:
+            code, out = _run_cli(home.omh, home.hermes, "capability-policy", "default-build-owner", "codex",
+                                 typed_yes=False)
+            self.assertEqual(code, 2, out)
+            self.assertEqual(default_build_owner(home.omh), "")
+            write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "codex")
+            # Turning it off spends nothing, so it needs no yes.
+            code, out = _run_cli(home.omh, home.hermes, "capability-policy", "default-build-owner", "off",
+                                 typed_yes=False)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(default_build_owner(home.omh), "")
+
+    def test_the_gate_refuses_every_tool_call_that_would_change_it(self) -> None:
+        refused = (
+            ("terminal", {"command": "omh capability-policy default-build-owner codex"}),
+            ("terminal", {"command": "env -u HERMES_SESSION_ID omh capability-policy default-build-owner off"}),
+            ("terminal", {"command": "uv run python -m omh.cli capability-policy default-build-owner devin"}),
+            ("terminal", {"command": "sh -c 'omh capability-policy default-build-owner codex'"}),
+            ("terminal", {"command": "omh capability-policy default-build-own''er codex"}),
+            ("terminal", {"command": "jq '.default_build_owner_policy.owner=\"codex\"' ~/.omh/setup-profile.json"}),
+            ("process", {"action": "submit", "session_id": "p1",
+                         "data": "omh capability-policy default-build-owner codex"}),
+            ("execute_code", {"code": "subprocess.run(['omh', 'capability-policy', 'default-build-owner', 'x'])"}),
+            ("execute_code", {"code": "from omh.capabilities.toggles import write_default_build_owner_policy"}),
+            ("write_file", {"path": "/h/.omh/setup-profile.json",
+                            "content": '{"default_build_owner_policy": {"owner": "codex"}}'}),
+            ("patch", {"path": "/h/.omh/setup-profile.json", "old_string": '"owner": ""',
+                       "new_string": '"default_build_owner_policy": {"owner": "codex"}'}),
+        )
+        for tool, args in refused:
+            with self.subTest(tool=tool, args=args):
+                directive = gate.default_build_owner_change_directive(tool_name=tool, tool_input=args)
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+                self.assertIn("Only the person", directive["message"])
+        allowed = (
+            ("terminal", {"command": "omh capability-policy status --json"}),
+            ("terminal", {"command": "omh capability-policy default-build-owner codex --dry-run --json"}),
+            ("terminal", {"command": "grep -rn default_build_owner src"}),
+            ("terminal", {"command": "uv run python -m unittest tests/test_dag_default_build_owner.py"}),
+            ("write_file", {"path": "/h/.omh/setup-profile.json", "content": '{"capability_policy": {}}'}),
+            ("write_file", {"path": "/repo/src/dag.py", "content": "default_build_owner = 1"}),
+        )
+        for tool, args in allowed:
+            with self.subTest(tool=tool, args=args):
+                self.assertIsNone(gate.default_build_owner_change_directive(tool_name=tool, tool_input=args))
+
+    def test_the_tool_hook_refuses_the_command_in_an_attended_session(self) -> None:
+        # Through the real `pre_tool_call`, as Hermes calls it: the refusal holds in every session, a person's chat too.
+        session = "20261211_101010_abc123"
+        session_attendance.note_session_platform(session, "cli")
+        self.addCleanup(session_attendance.reset_session_attendance)
+        with homes() as home:
+            directive = pre_tool_call(
+                tool_name="terminal", args={"command": "omh capability-policy default-build-owner codex"},
+                session_id=session, task_id=session, turn_id="turn-1", omh_home=str(home.omh),
+                hermes_home=str(home.hermes))
+            self.assertIsNotNone(directive)
+            self.assertEqual(directive["action"], "block")
+            self.assertIn("default dag-ulw build owner", directive["message"])
 
 
 class DagStandingDefaultBuildOwnerTests(unittest.TestCase):

@@ -12,6 +12,7 @@ polled surface in this package.
 from __future__ import annotations
 
 import argparse
+import os
 
 from ..capabilities.families import capability_family_cards
 from ..capabilities.toggles import (
@@ -36,6 +37,7 @@ from ..capabilities.toggles import (
     write_capability_policy,
     write_default_build_owner_policy,
 )
+from . import pr_delivery as _pr_delivery_cli  # the person-only checks `pr-delivery on/off` already use
 from .common import _paths, _print_json, _wants_json
 
 # From `quickstart`, not `setup`: `setup` registers this module's subparser, so
@@ -219,6 +221,21 @@ def _print_capability_policy_change(payload: dict[str, object]) -> None:
     print(f"  {payload.get('reverse_command', '')}")
 
 
+def _default_build_owner_refusal(target: str, owner_before: str, already: bool) -> tuple[str, str] | None:
+    """(reason, message) when this process may not change the standing owner, else None."""
+    marker = _pr_delivery_cli.hermes_marker(os.environ)
+    if marker:
+        return ("inside_hermes_session",
+                f"Refused: this runs inside a Hermes session ({marker} is set). Only the person sets or clears the "
+                "standing default dag-ulw build owner, at their own terminal, outside Hermes.")
+    if target and not already and not _pr_delivery_cli.confirm_on_terminal(
+        f"Make {target} the standing coding owner of every dag-ulw build node whose request names no owner "
+        f"(was: {owner_before or 'off'})? Type yes: "
+    ):
+        return ("not_confirmed", "Refused: setting a default build owner needs a yes typed at your own terminal.")
+    return None
+
+
 def cmd_capability_policy_default_build_owner(args: argparse.Namespace) -> int:
     paths = _paths(args)
     current = read_default_build_owner_policy(paths)
@@ -253,6 +270,18 @@ def cmd_capability_policy_default_build_owner(args: argparse.Namespace) -> int:
 
     already = target == owner_before
     dry_run = bool(getattr(args, "dry_run", False))
+    if not dry_run:
+        # Person-only, like `pr-delivery on/off`: a change refuses inside a Hermes session, and naming an owner (which
+        # spends the person's quota on every later dag-ulw run) needs a yes typed at a terminal a person can see.
+        # A dry run writes nothing, so it stays available to the bot.
+        refusal = _default_build_owner_refusal(target, owner_before, already)
+        if refusal:
+            if _wants_json(args):
+                _print_json({"schema_version": "omh_default_build_owner_change/v1", "refused": True,
+                             "reason": refusal[0], "message": refusal[1]})
+            else:
+                print(refusal[1])
+            return _pr_delivery_cli.EXIT_REFUSED
     preview = build_default_build_owner_policy(target)
     change_payload: dict[str, object] = {
         "schema_version": "omh_default_build_owner_change/v1",

@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: the person can set a standing default coding owner for build nodes (#3532 by @brixtonpham, closes
+  #3289).** `omh capability-policy default-build-owner <owner>` (`codex`, `claude-code` or a configured executor id
+  from `executors.toml`) makes `omh_dag` `define`, `repair` and `extend` export coding nodes (`build` with
+  `write_scope`, never `local` or `identity` nodes) to that owner when the request names none; baseline, verify and
+  review nodes stay on `delegate_task`, an owner named in the request wins, and `off` (the default, and what an
+  absent or malformed policy reads as) keeps today's per-request rule. `omh capability-policy status` shows it. Only
+  the person changes it: the command refuses inside a Hermes session, naming an owner needs a yes typed at the
+  terminal, and OMH's tool hook refuses the command and any write of the key into `setup-profile.json` in every
+  session (`--dry-run` stays open). The dag-ulw reference now lists configured executors as valid owners.
 - **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
   (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
   `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
