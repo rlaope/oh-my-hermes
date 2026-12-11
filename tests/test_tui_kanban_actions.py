@@ -16,7 +16,7 @@ from omh.tui.kanban_view import KanbanView
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, UP, Key, Paste
 from omh.tui.panels import HudSnapshot
 from omh.tui.prompts import CHOICE_MARK
-from test_tui_modes import drawn, make_app, type_text
+from test_tui_modes import composer_index, drawn, make_app, type_text
 
 
 READY = Ticket(TicketRef("demo", "t_1234abcd"), "Plan the next release", "ready", profiles=("default", "writer"))
@@ -397,6 +397,8 @@ class KanbanActionsTests(unittest.TestCase):
                 set_hud(app, BLOCKED, READY)
                 before = drawn(app)
                 self.assertIn("↓ Kanban", "\n".join(before))
+                self.assertEqual(before[composer_index(before)].rstrip(), "❯ Ask Hermes anything")
+                self.assertTrue(app.terminal.screen.cursor_visible)
                 row = next(line for line in before if "2345abcd" in line)
                 ready = next(line for line in before if "1234abcd" in line)
                 mark = CHOICE_MARK.strip()
@@ -409,7 +411,8 @@ class KanbanActionsTests(unittest.TestCase):
                 self.assertIsNone(app.pager)
                 self.assertEqual(view.current().ref, BLOCKED.ref)
                 focused = drawn(app)
-                self.assertIn("Ask Hermes anything", "\n".join(focused))
+                self.assertEqual(focused[composer_index(focused)].rstrip(), "  Ask Hermes anything")
+                self.assertFalse(app.terminal.screen.cursor_visible)
                 self.assertIn("Transcript stays in view", "\n".join(focused))
                 self.assertIn(mark + row[1:], focused)
                 self.assertIn(ready, focused)
@@ -441,6 +444,8 @@ class KanbanActionsTests(unittest.TestCase):
                 key(app, ESCAPE)
                 self.assertIsNone(app.kanban_focus)
                 after = drawn(app)
+                self.assertEqual(after[composer_index(after)].rstrip(), "❯ Ask Hermes anything")
+                self.assertTrue(app.terminal.screen.cursor_visible)
                 self.assertIn(row, after)
                 self.assertEqual([line for line in before if "[bot]" in line],
                                  [line for line in after if "[bot]" in line])
