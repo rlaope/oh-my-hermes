@@ -25,6 +25,7 @@ class HermesStore:
         self.rows: dict[str, dict] = {}   # stored id -> {id, title, started_at, message_count, archived}
         self.keys: dict[str, str] = {}    # retry key (request_id, or idempotency_key on the legacy gateway) -> stored id
         self.n = 0
+        self.omher: dict[str, bytes] = {}  # omher's own record files (~/.omher/*.json): a restart keeps them too
 
 
 class ThreadClient(FakeClient):
@@ -140,6 +141,16 @@ class ThreadEnv(Env):
     def __init__(self, store: HermesStore | None = None, **kw):
         super().__init__(**kw)
         self.store = store or HermesStore()
+        for name, data in self.store.omher.items():  # the record files the bridge before this one left
+            self.bridge.omher_home.mkdir(parents=True, exist_ok=True)
+            (self.bridge.omher_home / name).write_bytes(data)
+
+    async def __aexit__(self, *exc):
+        await self.bridge.close()
+        home = self.bridge.omher_home
+        for p in (home.glob("*.json") if home.is_dir() else ()):
+            self.store.omher[p.name] = p.read_bytes()
+        self.tmp.cleanup()
 
     async def factory(self, stack, path: Path):
         name = "default" if path == self.home else path.name
@@ -696,7 +707,7 @@ class Threads(BridgeCase):
                              "started_at": 1000.0, "message_count": 7, "source": "local",
                              "preview": "", "cwd": None},
                             {"id": "stored-th-live", "title": "omher · Live only",
-                             "started_at": 1200.0, "message_count": 0, "source": "local"},
+                             "started_at": 1200.0, "message_count": 0, "source": "local", "cwd": "/work/live"},
                         ],
                         "scope": "live",
                     }
@@ -728,7 +739,7 @@ class Threads(BridgeCase):
                     if params.get("scope") == "stored":
                         return {"sessions": [
                             {"id": "stored-th-fb", "title": "omher · Fallback stored",
-                             "started_at": 500.0, "message_count": 2, "source": "local"},
+                             "started_at": 500.0, "message_count": 2, "source": "local", "cwd": "/work/fb"},
                         ]}
                     return {"sessions": []}
                 return await real(method, **params)
@@ -750,7 +761,7 @@ class Threads(BridgeCase):
                         raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
                     return {"sessions": [
                         {"id": "stored-th-legacy", "title": "omher · Legacy live",
-                         "started_at": 400.0, "message_count": 1, "source": "tui"},
+                         "started_at": 400.0, "message_count": 1, "source": "tui", "cwd": "/work/legacy"},
                     ]}
                 return await real(method, **params)
 
@@ -845,7 +856,7 @@ class Threads(BridgeCase):
                     if present:
                         rows.append({
                             "id": "stored-th-ext", "title": "omher · Externally archived later",
-                            "started_at": 2000.0, "message_count": 3, "source": "local",
+                            "started_at": 2000.0, "message_count": 3, "source": "local", "cwd": "/work/ext",
                         })
                     return {"sessions": rows, "scope": "stored", "next_cursor": None}
                 return await real(method, **params)

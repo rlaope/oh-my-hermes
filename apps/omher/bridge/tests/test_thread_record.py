@@ -22,6 +22,31 @@ HOME = "/Users/khope@sionic.ai"
 FOLDER_CHAT = "local-c44a72d5"  # the real case: a home-folder chat opened 11-16, before folder-chats.json existed
 
 
+def old_split_writer(home: Path, rec: dict) -> None:
+    """The base bridge's (6a5f3c388) `record_split_thread`, cut to what it does to the file: it reads back only the
+    entries with an input id and writes `{"version": 1, "threads": [...]}`, nothing else. A copy, not `git show`, so
+    the test needs no history (CI clones shallow)."""
+    keys = ("profile", "stored", "input", "parent", "asked_input", "asked_row")
+
+    def split_row(r) -> bool:
+        return (isinstance(r, dict) and all(isinstance(r.get(k), str) and r.get(k) for k in ("profile", "stored", "input"))
+                and all(isinstance(r[k], str) for k in keys if k in r))
+
+    row = {k: rec[k] for k in keys if isinstance(rec.get(k), str) and rec.get(k)}
+    row["created_at"] = 2.0
+    path = home / ob.SPLIT_THREADS_FILE
+    with ob._folder_chats_locked(home):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        rows = data["threads"] if isinstance(data, dict) and isinstance(data.get("threads"), list) else []
+        rows = [r for r in rows if split_row(r) and (r["profile"], r["stored"]) != (row["profile"], row["stored"])]
+        tmp = home / f".{ob.SPLIT_THREADS_FILE}.old.tmp"
+        tmp.write_text(json.dumps({"version": 1, "threads": [*rows, row]}) + "\n")
+        tmp.replace(path)
+
+
 def saved(store: HermesStore, sid: str, title: str, cwd: str = "", at: float = 500.0) -> None:
     store.rows[sid] = {"id": sid, "title": title, "started_at": at, "message_count": 2, "archived": False,
                        "saved": True, **({"cwd": cwd} if cwd else {})}
@@ -98,8 +123,47 @@ class ThreadRecord(BridgeCase):
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["split"]) for t in listed], [("stored-th-split", True)])
 
-    def test_the_record_file_stays_readable_both_ways(self):
-        # an older file (split threads only, no `adopted`) reads as before; a newer one keeps the older reader's view
+    async def test_an_unrecorded_older_session_whose_folder_is_unknown_is_never_adopted(self):
+        # no cwd in Hermes' row and none in state.db: it may be a folder chat from before folder-chats.json, so it is
+        # neither listed nor named in the main-chat note (when unsure, left out); a known-folder task title still is
+        store = HermesStore()
+        saved(store, "old-folder-without-cwd", "omher · historical-folder", at=500.0)
+        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=400.0)
+        async with ThreadEnv(store) as env:
+            s = await self.opened(env)
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([t["thread"] for t in listed], ["stored-th-old"])
+            self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"stored-th-old"})
+            ok(await s.req("chat.send", bot="kami", text="verify"))
+            sent = env.clients["kami"].find("prompt.submit")[-1]["text"]
+            self.assertIn("stored-th-old", sent)
+            self.assertNotIn("old-folder-without-cwd", sent)
+            self.assertEqual((await s.req("thread.open", bot="kami", thread="old-folder-without-cwd"))["error"]["code"],
+                             "not_found")
+
+    async def test_an_older_bridge_rewriting_split_threads_keeps_plain_threads_and_the_adoption(self):
+        store = HermesStore()
+        saved(store, "stored-th-old", "omher · 한도 체크", HOME, at=400.0)
+        async with ThreadEnv(store) as env:
+            s = await self.opened(env)
+            ok(await s.req("thread.list", bot="kami"))  # adopts stored-th-old and marks kami adopted
+            tid = ok(await s.req("thread.create", bot="kami", key="press1"))["thread"]
+            ok(await s.req("chat.send", bot="kami", session=tid, text="retry policy"))
+        ob.record_split_thread(self.home, {"profile": "kami", "stored": "s-split", "input": "in-1"})
+        # an older omher (base 6a5f3c388) records a split thread: its writer keeps only entries with an input id
+        old_split_writer(self.home, {"profile": "kami", "stored": "s-split2", "input": "in-2"})
+        self.assertEqual([r["stored"] for r in ob.read_split_threads(self.home)], ["s-split", "s-split2"])
+        self.assertTrue(ob.threads_adopted(self.home, "kami"))
+        self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"stored-th-old", tid, "s-split", "s-split2"})
+        saved(store, "stored-th-later", "omher · renamed elsewhere", "/tmp", at=600.0)  # after the adoption
+        async with ThreadEnv(store) as env2:
+            s2 = await self.opened(env2)
+            listed = ok(await s2.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual({t["thread"] for t in listed}, {"stored-th-old", tid})  # the adoption did not run again
+
+    def test_the_record_files_stay_readable_both_ways(self):
+        # an older file (split threads only, no `adopted`) reads as before; plain threads and the adoption mark go to
+        # their own file, so the split file stays what an older reader and writer know
         self.home.mkdir(parents=True)
         path = self.home / ob.SPLIT_THREADS_FILE
         old = {"profile": "kami", "stored": "s-split", "input": "in-1", "parent": "main", "created_at": 1.0}
@@ -108,16 +172,23 @@ class ThreadRecord(BridgeCase):
         self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-split"})
         self.assertFalse(ob.threads_adopted(self.home, "kami"))
         ob.record_thread(self.home, "kami", "s-plain")
-        ob.record_thread(self.home, "kami", "s-split")  # already recorded: its split entry stays as it is
+        ob.record_thread(self.home, "kami", "s-plain")  # already recorded: kept once
         ob.adopt_threads(self.home, "kami", {"s-older"}, done=True)
-        doc = json.loads(path.read_text())
+        self.assertEqual(json.loads(path.read_text()), {"version": 1, "threads": [old]})  # untouched
+        plain = self.home / ob.THREADS_FILE
+        doc = json.loads(plain.read_text())
         self.assertEqual(doc["version"], 1)
         self.assertEqual(doc["adopted"], ["kami"])
-        self.assertEqual([r["stored"] for r in doc["threads"]], ["s-older", "s-split", "s-plain"])
-        self.assertEqual(ob.read_split_threads(self.home), [old])  # plain entries are not split threads
+        self.assertEqual([r["stored"] for r in doc["threads"]], ["s-older", "s-plain"])
+        self.assertEqual(ob.read_split_threads(self.home), [old])
         self.assertEqual(ob.thread_record_ids(self.home, "kami"), {"s-older", "s-split", "s-plain"})
         self.assertEqual(ob.thread_record_ids(self.home, "other"), set())
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(plain.stat().st_mode & 0o777, 0o600)
+        # a link in its place is never followed
+        plain.unlink()
+        (self.home / "elsewhere.json").write_text(json.dumps({"version": 1, "threads": [], "adopted": ["kami"]}))
+        plain.symlink_to(self.home / "elsewhere.json")
+        self.assertFalse(ob.threads_adopted(self.home, "kami"))
 
     def test_folder_chat_shape(self):
         self.assertTrue(ob.folder_chat_shaped("omher · khope@sionic.ai", HOME))

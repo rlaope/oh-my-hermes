@@ -13344,18 +13344,20 @@ def folder_chat_ids(omher_home: Path, profile: str) -> set[str]:
     return {r["stored"] for r in read_folder_chats(omher_home) if r["profile"] == profile}
 
 
-# A thread is known by omher's own record, never by the words of a row: `split-threads.json` in omher's folder holds
-# one entry per thread the bridge made. A thread the bot opened from its main chat (```omher-thread```) gets its entry
-# once the bridge sent the task there (the bot's profile, the thread's stored id, the input id the task went with, the
-# main chat's stored id and the main-chat message the task quotes: its input id and, once Hermes saved it, its row id);
-# a thread the person made (`thread.create`) gets one with the profile and the stored id only. An entry with an input
-# id is a split thread (the bot opened it), one without is a plain thread; a reader that knows only split threads
-# skips the plain ones. `adopted` lists the profiles whose older `omher · ` threads were taken in once
-# (`adopt_threads`). A person who types the task head into a thread keeps their own message. Written as
+# A thread is known by omher's own record, never by the words of a row. A thread the bot opened from its main chat
+# (```omher-thread```) gets an entry in `split-threads.json` once the bridge sent the task there (the bot's profile,
+# the thread's stored id, the input id the task went with, the main chat's stored id and the main-chat message the
+# task quotes: its input id and, once Hermes saved it, its row id). Every thread `thread.create` made (the person's,
+# and the bot's before its task went out) and the bot's older `omher · ` threads taken in once (`adopt_threads`) get
+# one in `threads.json` (the profile and the stored id only), whose `adopted` lists the profiles that adoption ran
+# for. Two files because an older bridge reads and rewrites `split-threads.json` keeping only entries with an input
+# id: it never opens `threads.json`, so it cannot drop a plain thread or the adoption mark, nor show a plain thread
+# as one the bot opened. A person who types the task head into a thread keeps their own message. Both written as
 # `folder-chats.json` is (its lock, a new 600 temp file replaced over it, the newest SPLIT_THREADS_MAX entries within
 # the reader's limit), read without following a link.
 
 SPLIT_THREADS_FILE = "split-threads.json"
+THREADS_FILE = "threads.json"
 SPLIT_THREADS_MAX = 512
 _SPLIT_THREADS_BYTES = 256 * 1024
 _SPLIT_THREAD_KEYS = ("profile", "stored", "input", "parent", "asked_input", "asked_row")
@@ -13372,10 +13374,10 @@ def _split_thread_row(r) -> bool:
     return _thread_record_row(r) and isinstance(r.get("input"), str) and bool(r["input"])
 
 
-def _read_thread_doc(omher_home: Path) -> tuple[list[dict], list[str]]:
-    """The thread records (oldest first) and the adopted profiles; ([], []) when there is no file, it is a link or
-    not a plain file, too big or not the shape this bridge writes."""
-    path = Path(omher_home) / SPLIT_THREADS_FILE
+def _read_thread_doc(omher_home: Path, name: str = SPLIT_THREADS_FILE) -> tuple[list[dict], list[str]]:
+    """The thread records (oldest first) and the adopted profiles of record file ``name``; ([], []) when there is no
+    file, it is a link or not a plain file, too big or not the shape this bridge writes."""
+    path = Path(omher_home) / name
     if Path(omher_home).is_symlink():
         return [], []
     if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
@@ -13415,25 +13417,26 @@ def read_split_threads(omher_home: Path) -> list[dict]:
 
 
 def thread_record_ids(omher_home: Path, profile: str) -> set[str]:
-    """The stored ids of every thread omher recorded for this bot, plain or split."""
-    return {r["stored"] for r in _read_thread_doc(omher_home)[0] if r["profile"] == profile}
+    """The stored ids of every thread omher recorded for this bot, plain or split (both record files)."""
+    rows = [*_read_thread_doc(omher_home)[0], *_read_thread_doc(omher_home, THREADS_FILE)[0]]
+    return {r["stored"] for r in rows if r["profile"] == profile}
 
 
 def threads_adopted(omher_home: Path, profile: str) -> bool:
     """True once this bot's older `omher · ` threads were taken into the record (`adopt_threads`)."""
-    return profile in _read_thread_doc(omher_home)[1]
+    return profile in _read_thread_doc(omher_home, THREADS_FILE)[1]
 
 
-def _update_thread_records(omher_home: Path, change) -> None:
-    """Rewrite the record under the folder chat record's lock: ``change(rows, adopted)`` returns the new pair (or
-    None: nothing to write); the newest SPLIT_THREADS_MAX entries within the reader's limit are kept. Raises OSError
-    when it cannot be written, leaving the old file as it was."""
+def _update_thread_records(omher_home: Path, change, name: str = SPLIT_THREADS_FILE) -> None:
+    """Rewrite record file ``name`` under the folder chat record's lock: ``change(rows, adopted)`` returns the new
+    pair (or None: nothing to write); the newest SPLIT_THREADS_MAX entries within the reader's limit are kept. Raises
+    OSError when it cannot be written, leaving the old file as it was."""
     home = Path(omher_home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     if home.is_symlink():
         raise OSError("omher's folder is a link")
     with _folder_chats_locked(home):
-        got = change(*_read_thread_doc(home))
+        got = change(*_read_thread_doc(home, name))
         if got is None:
             return
         rows, adopted = got
@@ -13449,10 +13452,10 @@ def _update_thread_records(omher_home: Path, change) -> None:
             data = doc(rows)
         if len(data) > _SPLIT_THREADS_BYTES:
             raise OSError(f"thread records do not fit {_SPLIT_THREADS_BYTES} bytes; the record is unchanged")
-        tmp = home / f".{SPLIT_THREADS_FILE}.{uuid.uuid4().hex[:8]}.tmp"
+        tmp = home / f".{name}.{uuid.uuid4().hex[:8]}.tmp"
         try:
             _write_new(tmp, data)
-            os.replace(tmp, home / SPLIT_THREADS_FILE)
+            os.replace(tmp, home / name)
         finally:
             with contextlib.suppress(OSError):
                 tmp.unlink()
@@ -13472,8 +13475,9 @@ def record_split_thread(omher_home: Path, rec: dict) -> None:
 
 
 def record_thread(omher_home: Path, profile: str, stored: str) -> None:
-    """Record a thread the person made (profile and stored id only); an entry it already has, a split thread's
-    too, is kept as it is. Raises OSError when it cannot be written, leaving the old file as it was."""
+    """Record a thread `thread.create` made in `threads.json` (profile and stored id only; never in
+    `split-threads.json`, which an older bridge rewrites without it); an entry it already has is kept as it is.
+    Raises OSError when it cannot be written, leaving the old file as it was."""
     row = {"profile": profile, "stored": stored, "created_at": time.time()}
     if not _thread_record_row(row):
         raise OSError("not a thread record")
@@ -13482,12 +13486,12 @@ def record_thread(omher_home: Path, profile: str, stored: str) -> None:
         if any((r["profile"], r["stored"]) == (profile, stored) for r in rows):
             return None
         return [*rows, row], adopted
-    _update_thread_records(omher_home, change)
+    _update_thread_records(omher_home, change, THREADS_FILE)
 
 
 def adopt_threads(omher_home: Path, profile: str, ids, *, done: bool) -> None:
-    """Take this bot's older threads (``ids``, made before omher recorded plain threads) into the record as plain
-    threads, and with ``done`` mark the bot adopted so it happens once. Ids already recorded keep their entry."""
+    """Take this bot's older threads (``ids``, made before omher recorded plain threads) into `threads.json` as plain
+    threads, and with ``done`` mark the bot adopted there so it happens once. Ids already recorded keep their entry."""
     now = time.time()
 
     def change(rows, adopted):
@@ -13497,7 +13501,7 @@ def adopt_threads(omher_home: Path, profile: str, ids, *, done: bool) -> None:
         if not new and marked == adopted:
             return None
         return [*new, *rows], marked  # the adopted ones are the oldest: a full record drops them first
-    _update_thread_records(omher_home, change)
+    _update_thread_records(omher_home, change, THREADS_FILE)
 
 
 def folder_chat_shaped(title, cwd) -> bool:
@@ -16331,7 +16335,7 @@ class Bridge:
             try:  # omher's record: after a restart only a recorded session is listed as a thread
                 await asyncio.to_thread(record_thread, self.omher_home, conn.name, stored)
             except OSError as e:  # the thread works now; after a restart it is not listed
-                log.error("thread %s NOT recorded in %s: %s", stored, self.omher_home / SPLIT_THREADS_FILE, e)
+                log.error("thread %s NOT recorded in %s: %s", stored, self.omher_home / THREADS_FILE, e)
             if announce:  # a split thread is announced by `thread.split`, once its task is Hermes'
                 await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
         return {**self._thread_row(chat), **self._thread_model(conn, info)}
@@ -16376,7 +16380,8 @@ class Bridge:
         return rows, complete
 
     async def op_thread_list(self, p) -> dict:
-        """The bot's threads, newest first: the sessions omher's record holds (`split-threads.json`) that Hermes still
+        """The bot's threads, newest first: the sessions omher's record holds (`threads.json`, `split-threads.json`)
+        that Hermes still
         lists — both live in-memory sessions and non-archived stored sessions (retired after reboot or idle reap) —
         plus the ones made in this run that have no saved message yet. Each once. Never a folder chat, never a
         session only its `omher · ` title names; a bot whose older threads were never taken in gets them once
@@ -16470,19 +16475,23 @@ class Bridge:
     async def _adopt_threads(self, conn: Conn, rows: dict[str, dict], skip: set[str], *, done: bool) -> set[str]:
         """Once per bot: the `omher · ` sessions Hermes lists, not archived, made before omher recorded the threads a
         person makes, taken into the record so they stay threads. Never the main chat, a folder chat `folder.open`
-        recorded (``skip``) or one titled as a folder chat is (the prefix and its folder's name: a folder chat from
-        before that record existed). With ``done`` (Hermes' stored list was read to its end) the bot is then marked
-        adopted, so a session titled `omher · ` later is never taken in; without it this runs again on the next list.
+        recorded (``skip``), one titled as a folder chat is (the prefix and its folder's name: a folder chat from
+        before that record existed) or one whose folder is not known (it may be such a folder chat: when unsure, left
+        out). With ``done`` (Hermes' stored list was read to its end) the bot is then marked adopted, so a session
+        titled `omher · ` later is never taken in; without it this runs again on the next list.
         The ids taken; when the record cannot be written they still list this time and it runs again."""
         found = {sid: r for sid, r in rows.items() if isinstance(r.get("title"), str)
                  and r["title"].startswith(THREAD_PREFIX) and sid not in conn.main_ids and sid not in skip}
         bare = [sid for sid, r in found.items() if not (isinstance(r.get("cwd"), str) and r["cwd"])]
         cwds = await asyncio.to_thread(read_session_cwds, conn.bot["path"], bare) if bare else {}
-        ids = {sid for sid, r in found.items() if not folder_chat_shaped(r["title"], r.get("cwd") or cwds.get(sid))}
+        # only with proof it is not a folder chat: a known folder whose name is not its title. One whose folder neither
+        # Hermes' row nor state.db holds may be a folder chat and is left out (Hermes keeps no earlier title to tell)
+        ids = {sid for sid, r in found.items()
+               if (cwd := r.get("cwd") or cwds.get(sid)) and not folder_chat_shaped(r["title"], cwd)}
         try:
             await asyncio.to_thread(adopt_threads, self.omher_home, conn.name, ids, done=done)
         except OSError as e:
-            log.error("older threads of %s NOT recorded in %s: %s", conn.name, self.omher_home / SPLIT_THREADS_FILE, e)
+            log.error("older threads of %s NOT recorded in %s: %s", conn.name, self.omher_home / THREADS_FILE, e)
         return ids
 
     def _is_thread(self, conn: Conn, tid) -> bool:

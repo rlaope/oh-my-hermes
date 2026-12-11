@@ -241,7 +241,8 @@ class FolderResume(BridgeCase):
             conn = await env.bridge._conn("kami")
             conn.folders.clear()
             env.clients["kami"].sessions = [{"id": r["stored"], "title": "omher · web-app", "started_at": 1},
-                                            {"id": THREAD, "title": "omher · Fix the 502", "started_at": 2}]
+                                            {"id": THREAD, "title": "omher · Fix the 502", "started_at": 2,
+                                             "cwd": self.folder}]  # a known folder: an older thread, adopted
             threads = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in threads], [THREAD])
             env.saved([(r["stored"], "tui", "omher · web-app", self.folder)])
