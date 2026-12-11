@@ -50,7 +50,6 @@ class WatchActionStripTests(unittest.TestCase):
         self.strip.handle_key(Key(ESCAPE))
         self.client.execute.assert_not_called()
         self.strip.handle_key(Key(ENTER))
-        self.strip.handle_key(Key(ENTER))
         self.strip.handle_key(Key(CHAR, "y"))
         self.client.execute.assert_not_called()
         self.strip.mark_painted(10)
@@ -64,7 +63,6 @@ class WatchActionStripTests(unittest.TestCase):
 
     def test_stale_snapshot_requires_refresh_and_a_new_confirmation(self) -> None:
         self.client.execute.side_effect = RefreshRequired("Watch state changed. Nothing was submitted.")
-        self.strip.handle_key(Key(ENTER))
         self.strip.handle_key(Key(ENTER))
         self.strip.handle_key(Key(CHAR, "y"))
         self.client.execute.assert_not_called()
@@ -80,6 +78,25 @@ class WatchActionStripTests(unittest.TestCase):
         self.take()
         self.strip.handle_key(Key(ENTER))
         self.client.execute.assert_called_once()
+
+    def test_narrow_confirmation_still_names_the_target(self) -> None:
+        self.strip.handle_key(Key(DOWN))
+        self.strip.handle_key(Key(DOWN))
+        self.strip.handle_key(Key(ENTER))
+        hint = self.strip.inline_hint(40)
+        self.assertIn("Cancel run default:job-action?", hint)
+        self.assertLessEqual(len(hint), 40)
+
+    def test_any_other_key_only_takes_the_confirmation_back(self) -> None:
+        # Pause is armed; a stray Down then y must not submit Cancel run (or anything) without a new Enter.
+        for key in (Key(ENTER), Key(DOWN), Key(CHAR, "r"), Key(CHAR, "c", ctrl=True)):
+            self.strip.handle_key(Key(ENTER))
+            self.strip.mark_painted(10)
+            self.strip.handle_key(key)
+            self.assertIsNone(self.strip.confirming, key)
+            self.assertEqual(self.strip.choice, 0, key)
+            self.strip.handle_key(Key(CHAR, "y", arrived_at=11))
+            self.client.execute.assert_not_called()
 
 
 class WatchActionAppTests(FixtureRoot):
@@ -139,6 +156,40 @@ class WatchActionAppTests(FixtureRoot):
         row = line_text(app._info_line(40))
         self.assertIn("Outcome unknown", row)
         self.assertIn("r refresh", row)
+
+    def test_one_press_stops_a_running_turn_when_nothing_is_armed(self) -> None:
+        for key in (Key(ESCAPE), Key(CHAR, "c", ctrl=True)):
+            app, gateway = make_app(busy=True, environ=self.environ)
+            client = Mock()
+            client.snapshot.return_value = snapshot()
+            ready = Event()
+            strip = WatchActionStrip(client, "default", "job-action", ready.set)
+            self.assertTrue(ready.wait(3))
+            self.assertTrue(strip.take())
+            app.watch_actions = strip
+            app._on_input(Key(ENTER))  # armed: the press only takes the confirmation back
+            app._on_input(key)
+            self.assertEqual([m for m, _ in gateway.calls], [], key)
+            self.assertIsNotNone(app.watch_actions, key)
+            app._on_input(key)  # nothing armed: one press stops the turn, as with no strip
+            self.assertEqual([m for m, _ in gateway.calls], ["session.interrupt"], key)
+            self.assertIsNone(app.watch_actions, key)
+            client.execute.assert_not_called()
+
+    def test_between_turns_ctrl_c_closes_the_strip_and_keeps_the_draft(self) -> None:
+        app, gateway = make_app(environ=self.environ)
+        client = Mock()
+        client.snapshot.return_value = snapshot()
+        ready = Event()
+        strip = WatchActionStrip(client, "default", "job-action", ready.set)
+        self.assertTrue(ready.wait(3))
+        self.assertTrue(strip.take())
+        type_text(app, "keep this draft")
+        app.watch_actions = strip
+        app._on_input(Key(CHAR, "c", ctrl=True))
+        self.assertIsNone(app.watch_actions)
+        self.assertEqual(app.composer.text, "keep this draft")
+        self.assertEqual(gateway.calls, [])
 
     def test_worker_value_error_clears_working_state(self) -> None:
         client = Mock()

@@ -97,9 +97,10 @@ class WatchActionStrip:
     def handle_key(self, event: Key) -> bool:
         """Return false only when the strip should close."""
         char = event.char if event.name == CHAR and not (event.ctrl or event.alt) else ""
+        ctrl_c = event.name == CHAR and event.ctrl and not event.alt and event.char == "c"
         if self.working:
             return True
-        if event.name == ESCAPE or char == "q":
+        if event.name == ESCAPE or char == "q" or ctrl_c:
             if self.confirming is None:
                 return False
             self.disarm()
@@ -114,6 +115,8 @@ class WatchActionStrip:
                 self._start(lambda: self.client.execute(
                     action, self.profile, self.job_id, checkpoint=checkpoint, incident_id=incident,
                 ))
+            elif char != "y":
+                self.disarm()  # any other key only takes the confirmation back, as `SessionPicker.arming` does
         elif char == "r":
             self.refresh()
         elif self.snapshot is not None:
@@ -141,6 +144,7 @@ class WatchActionStrip:
             _, incident = self.confirming
             forms = (
                 f"{label}: {incident or target} · y confirm · Esc back",
+                f"{short} {incident or target}? y · Esc",
                 f"{short}? y confirm · Esc",
             )
         elif self.message:
@@ -153,6 +157,8 @@ class WatchActionStrip:
                 detail = f"{len(self.snapshot.open_incident_ids)} open incident(s)"
             status = f"{health}: {detail}" if detail else health
             forms = (f"{label} · ↑↓ choose · Enter select · q close | {target}: {status}",
+                     f"{label} · ↑↓ choose · Enter select · q close | {target}: {health}",
+                     f"{short} · {target} · ↑↓ · Enter · q",
                      f"{short} · ↑↓ · Enter · q")
         else:
             forms = ("r refresh · q exit",)

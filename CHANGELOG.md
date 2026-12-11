@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Watches: pause, resume, cancel a live run, acknowledge an incident and check health from `omh watches` and the
+  TUI (#3531 by @DanRioDev).** `omh watches pause|resume|cancel|ack-incident|doctor [PROFILE:]ID` runs Hermes' own
+  `hermes -p <profile> cron ...` with no shell and a 30 s limit; `omh watches run` needs `--foreground`. In Watch
+  detail, `a` opens an action strip under the composer, and `f` / `x` stage a fix or run-once chat draft. The strip
+  rereads the watch before it submits, and only a fresh `y` after the confirmation is painted sends the action; any
+  other key only takes the confirmation back. With nothing armed, Esc or Ctrl+C during a running turn still stops
+  the turn in one press.
 - **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
   a PR the person adopted (#3522 by @brixtonpham).** `gh api graphql` with a query that has no `mutation` or
   `subscription` is now a read; `--input`, `-F query=@file`, `-F <name>=@file` and `--hostname` stay refused.

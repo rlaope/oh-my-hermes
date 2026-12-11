@@ -6055,10 +6055,23 @@ class App(ModesMixin, AgentViewMixin):
                 self._leave_pager()
             return
         if self.watch_actions is not None and self._watch_actions_available():
-            if isinstance(event, Key) and not self._display_key(event) and not self.watch_actions.handle_key(event):
-                self.watch_actions = None
-            self.dirty = True
-            return
+            strip = self.watch_actions
+            if strip.confirming is None and isinstance(event, Key) and self._busy() and (
+                event.name == ESCAPE or (event.name == CHAR and event.ctrl and not event.alt and event.char == "c")
+            ):
+                # Nothing armed and a turn running: Esc and Ctrl+C stop it in one press, as on main. The strip steps
+                # aside unless a Hermes call is in flight, whose outcome it still owes. Between turns both only close
+                # the strip (`WatchActionStrip.handle_key`), so a kept chat draft is never cleared by them.
+                if not strip.working:
+                    self.watch_actions = None
+                self.dirty = True
+            else:
+                if not isinstance(event, Key):
+                    strip.disarm()  # a paste only takes a confirmation back, as any other key does
+                elif not self._display_key(event) and not strip.handle_key(event):
+                    self.watch_actions = None
+                self.dirty = True
+                return
         if self.kanban_focus is not None and self._kanban_available() and (
             self._kanban_display_key(event) or self._kanban_interrupts(event)
         ):

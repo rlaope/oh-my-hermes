@@ -273,7 +273,7 @@ RUNS_DURING_TURN = frozenset({
     "diff",  # pages through the active session workspace's read-only Git diff
     "dag",  # pages through the delegation graph the HUD already read
     "bots",  # the read-only bot board
-    "watches",  # the read-only watches tab of the bot board
+    "watches",  # the read-only watches tab, or the watch-action strip, whose Hermes cron calls never touch the turn
     "kanban",  # the Kanban strip under the composer; a ticket write goes to Hermes' board, never into the turn
     "copy",  # copies the last reply to the clipboard
     "theme",  # this terminal's look
