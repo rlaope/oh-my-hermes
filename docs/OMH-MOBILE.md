@@ -11,6 +11,97 @@ The app reaches macOS and Linux computers. It sends every command through a
 POSIX login shell (The link, below), so a Windows computer is planned, not
 supported: `omh mobile` itself runs there, but the app does not reach it yet.
 
+## Install and set up
+
+The steps for a person who wants the app on their phone. The rest of this page
+is the contract behind them.
+
+### What you need
+
+- An Android phone, Android 7.0 or later (`minSdk` 24). iOS is not available
+  yet: the iOS project and its WidgetKit widget need Xcode on the build Mac and
+  are not built.
+- A macOS or Linux computer with OMH installed
+  ([Installation](INSTALLATION.md)), an SSH server (OpenSSH 7.2 or later;
+  Remote Login on macOS) and tmux 3.0 or later. The app does not reach Windows
+  computers yet.
+- A route from the phone to the computer: the same network, or one you bring
+  yourself, such as Tailscale. The app opens no port and runs no relay.
+- To build the app: Node 22+, pnpm, Rust (stable) with the
+  `aarch64-linux-android` target, JDK 17, and the Android SDK and NDK
+  (`ANDROID_HOME`, `NDK_HOME`).
+
+### 1. Install the app
+
+There is no store listing and no prebuilt APK yet. Build a debug APK from a
+checkout of this repository and install it on the phone:
+
+```sh
+cd apps/omh-mobile
+pnpm install
+pnpm tauri android build --debug --apk --target aarch64
+adb install src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+`adb install` needs USB debugging on the phone. You can also copy the APK to
+the phone and open it there.
+
+### 2. Pair the phone with the computer
+
+1. Open the app. The setup screen shows a command,
+   `omh mobile pair '<key>'`, with this install's own key. Tap "Copy command".
+2. Run it in a terminal on the computer, or give it to a coding agent there
+   and ask it to "pair my phone". It adds the key to `~/.ssh/authorized_keys`
+   as one line that can run only the app's commands, says whether the SSH
+   server is on and how to turn it on, and prints the host names, port, user
+   and host key fingerprints to use next.
+3. In the app, enter a name for the computer, one of the printed hosts, the
+   port and the user, then tap "Save and check the computer".
+4. Compare the fingerprint the app shows with the one the command printed,
+   then tap "Pin and continue". The app never asks for a password.
+
+`omh mobile unpair --all` removes the app's keys from `authorized_keys`
+(Pairing, below).
+
+### 3. Open a session
+
+The Home screen shows the computer's state and OMH's state, read every 10
+seconds while it is open. The terminal opens `omh mobile session`: the tmux
+session `omh-mobile` running the OMH TUI. Leaving the app or losing the
+connection detaches; the session keeps running on the computer, and the next
+open attaches to it. The gold Hermes widgets open `omh mobile session
+--hermes` instead: the tmux session `hermes-mobile` running the Hermes Agent
+TUI. Without tmux, the session still opens but ends when the connection drops.
+
+### 4. Add widgets
+
+The launcher's widget list has 18 omh-mobile widgets: `omh` (status),
+`omh fetch`, `omh actions`, `omh todo`, `omh dag`, `omh sessions`,
+`omh gauges`, seven ASCII art widgets (`omh torus`, `omh wings`,
+`omh caduceus`, `omh ripples`, `omh helmet`, `omh sandal`, `omh letter`),
+and four gold Hermes widgets (`hermes caduceus`, `hermes wings`,
+`hermes helmet`, `hermes sandal`) that open the Hermes Agent TUI. Widgets
+never connect: they draw the last status the app saved, so open the app to
+refresh them (Widgets, below).
+
+### Troubleshooting
+
+- **"The computer's host key changed"**: the app stops and does not connect.
+  On the computer, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+  Only when it matches the new fingerprint, tap "Trust the new key" on the
+  setup screen.
+- **"omh is not on the computer"**: the paired key runs the Python of the
+  `omh` that ran `omh mobile pair`. After moving or reinstalling OMH, run the
+  pair command again; it replaces the line in place. For **"hermes is not on
+  the computer"**, `hermes` must be on the login PATH:
+  `$SHELL -lc 'command -v hermes'` should print it.
+- **"The computer refused this phone's key"**: run the pair command again. If
+  it printed a `chmod` step, run that too: sshd ignores a key file that other
+  users can write.
+- **"Can't reach the computer"**: check that the SSH server is on (the pair
+  command says how to turn it on) and that the phone has a route to the
+  computer.
+
 ## What runs where
 
 | Piece | Where | What it does |

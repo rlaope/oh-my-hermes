@@ -36,6 +36,7 @@ references rather than normal user steps.
 | Publish npm/Bun and Homebrew artifacts | [Package-manager distribution](DISTRIBUTION.md) |
 | Configure editable Hermes/Maestro model routing | [Installation: Guided Model Setup](INSTALLATION.md#guided-model-setup) |
 | Install on native Windows, and know what is POSIX-only there | [Installation: Windows](INSTALLATION.md#windows) |
+| Put the omh-mobile phone app on an Android phone and pair it with your computer | [omh-mobile: Install and set up](OMH-MOBILE.md#install-and-set-up) |
 | Understand what OMH is and is not | [Direction](DIRECTION.md) |
 | Understand modules, artifacts, and ownership | [Architecture](ARCHITECTURE.md) |
 | Inspect the runtime-readable capability map | [Capabilities](CAPABILITIES.md) |
