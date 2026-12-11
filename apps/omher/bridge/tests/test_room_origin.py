@@ -85,12 +85,38 @@ class RoomOriginTests(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.record.stat().st_mode), 0o600)
 
+        later = rows[0]["created_at"] + 5  # Hermes lists every room with its creation time
         listing, _ = self._bridge({"groups.list": {"rooms": [
-            {"room_id": made["room_id"], "name": "Ops", "members": MEMBERS},
-            {"room_id": "room-script", "name": "Script", "members": MEMBERS},
+            {"room_id": made["room_id"], "name": "Ops", "members": MEMBERS, "created_at": later},
+            {"room_id": "room-script", "name": "Script", "members": MEMBERS, "created_at": later},
         ]}})
         rooms = asyncio.run(listing.op_rooms_list({"bot": "default"}))["rooms"]
         self.assertEqual([r["origin"] for r in rooms], ["omher", "elsewhere"])
+
+    def test_rooms_from_before_the_record_began_stay_unknown(self) -> None:
+        # an omher from before rule 98 made rooms it never recorded: the first recorded create must not turn every
+        # older room (the person's own included) into "made elsewhere"
+        bridge, _ = self._bridge({
+            "groups.create": lambda **kw: {"room": {"room_id": kw["room_id"], "name": kw["name"], "members": MEMBERS}},
+        })
+        made = self._create(bridge)
+        began = ob.created_rooms_since(self.home)
+        assert began is not None
+        since: float = began
+        listing, _ = self._bridge({"groups.list": {"rooms": [
+            {"room_id": "room-old", "name": "Old", "members": MEMBERS, "created_at": since - 3600},
+            {"room_id": made["room_id"], "name": "Ops", "members": MEMBERS, "created_at": since + 60},
+            {"room_id": "room-script", "name": "Script", "members": MEMBERS, "created_at": since + 120},
+            {"room_id": "room-no-time", "name": "NoTime", "members": MEMBERS},
+        ]}})
+        rooms = {r["room_id"]: r for r in asyncio.run(listing.op_rooms_list({"bot": "default"}))["rooms"]}
+        self.assertNotIn("origin", rooms["room-old"])
+        self.assertEqual(rooms[made["room_id"]]["origin"], "omher")
+        self.assertEqual(rooms["room-script"]["origin"], "elsewhere")
+        self.assertNotIn("origin", rooms["room-no-time"])  # no time from Hermes: unknown, shown as before
+        # disbanding keeps the record's start
+        asyncio.run(bridge.op_rooms_disband({"bot": "default", "room_id": made["room_id"]}))
+        self.assertEqual(ob.created_rooms_since(self.home), since)
 
     def test_no_record_or_an_unreadable_one_marks_no_origin(self) -> None:
         listing, _ = self._bridge({"groups.list": {"rooms": [{"room_id": "r1", "name": "A", "members": MEMBERS}]}})
@@ -120,7 +146,7 @@ class RoomOriginTests(unittest.TestCase):
 
     def test_the_record_keeps_the_newest_500_and_disband_drops_the_id(self) -> None:
         ob._write_created_rooms(self.home, [{"room_id": f"r{i}", "name": "x", "bot": "d", "created_at": 1.0}
-                                            for i in range(500)])
+                                            for i in range(500)], 0.0)
         bridge, _ = self._bridge({"groups.create": {"room": {"room_id": "r-new", "name": "N", "members": MEMBERS}},
                                   "groups.disband": {}})
         self._create(bridge, "N")

@@ -13654,9 +13654,9 @@ def _created_rooms_path(omher_home: Path) -> Path:
     return Path(omher_home) / "rooms" / ROOMS_CREATED_FILE
 
 
-def read_created_rooms(omher_home: Path) -> list[dict] | None:
-    """The rooms omher made, oldest first; None when there is no record or it cannot be read (a link, not a plain
-    file, too big or not the shape this bridge writes)."""
+def _read_created_record(omher_home: Path) -> tuple[list[dict], float | None] | None:
+    """(rooms omher made, oldest first; when the record began), or None when there is no record or it cannot be read
+    (a link, not a plain file, too big or not the shape this bridge writes)."""
     path = _created_rooms_path(omher_home)
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > _ROOMS_CREATED_BYTES:
@@ -13667,31 +13667,55 @@ def read_created_rooms(omher_home: Path) -> list[dict] | None:
     rows = data.get("rooms") if isinstance(data, dict) else None
     if not isinstance(rows, list):
         return None
-    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("room_id"), str) and r["room_id"]]
+    since = data.get("since")
+    since = float(since) if isinstance(since, (int, float)) and not isinstance(since, bool) else None
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("room_id"), str) and r["room_id"]], since
 
 
-def _write_created_rooms(omher_home: Path, rows: list[dict]) -> None:
+def read_created_rooms(omher_home: Path) -> list[dict] | None:
+    """The rooms omher made, oldest first; None when there is no record or it cannot be read."""
+    record = _read_created_record(omher_home)
+    return record[0] if record is not None else None
+
+
+def created_rooms_since(omher_home: Path) -> float | None:
+    """When the record began: a room Hermes made before it is unknown, not made elsewhere (an omher from before
+    rule 98 made rooms it never recorded). None when the record has no start or cannot be read."""
+    record = _read_created_record(omher_home)
+    return record[1] if record is not None else None
+
+
+def _write_created_rooms(omher_home: Path, rows: list[dict], since: float) -> None:
     _write_json(_created_rooms_path(omher_home).parent, ROOMS_CREATED_FILE,
-                {"version": 1, "rooms": rows[-ROOMS_CREATED_MAX:]})
+                {"version": 1, "since": since, "rooms": rows[-ROOMS_CREATED_MAX:]})
 
 
 def record_created_room(omher_home: Path, row: dict) -> None:
     """Add one room omher made. Raises OSError when it cannot be written; a record that exists but cannot be read is
-    left as it is rather than replaced by one that would mark every other room as made elsewhere."""
-    rows = read_created_rooms(omher_home)
-    if rows is None:
+    left as it is rather than replaced by one that would mark every other room as made elsewhere. A new record
+    starts just before this room, so every room Hermes made earlier stays unknown."""
+    record = _read_created_record(omher_home)
+    if record is None:
         path = _created_rooms_path(omher_home)
         if path.exists() or path.is_symlink():
             raise OSError(f"{path} cannot be read; left as it is")
-        rows = []
-    _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != row["room_id"]] + [row])
+        record = ([], None)
+    rows, since = record
+    if since is None:
+        made = row.get("created_at")
+        since = (float(made) if isinstance(made, (int, float)) and not isinstance(made, bool) else time.time()) - 60.0
+    _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != row["room_id"]] + [row], since)
 
 
 def forget_created_room(omher_home: Path, room_id: str) -> None:
     """Drop a disbanded room from the record (nothing to do when it is not there or the record cannot be read)."""
-    rows = read_created_rooms(omher_home)
-    if rows and any(r["room_id"] == room_id for r in rows):
-        _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != room_id])
+    record = _read_created_record(omher_home)
+    if record is None:
+        return
+    rows, since = record
+    if any(r["room_id"] == room_id for r in rows):
+        _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != room_id],
+                             since if since is not None else time.time())
 
 
 class Bridge:
@@ -17863,8 +17887,9 @@ class Bridge:
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
         # rule 98: "omher" for a room omher's record holds, else "elsewhere"; no record (or an unreadable one) is
         # unknown, so no origin is marked and the page shows the room as it always did
-        made = await asyncio.to_thread(read_created_rooms, self.omher_home)
-        made_ids = {r["room_id"] for r in made} if made is not None else None
+        record = await asyncio.to_thread(_read_created_record, self.omher_home)
+        made_ids = {r["room_id"] for r in record[0]} if record is not None else None
+        since = record[1] if record is not None else None
         rooms = []
         for r in raw:
             if not isinstance(r, dict):
@@ -17882,7 +17907,13 @@ class Bridge:
             if isinstance(rev, int) and not isinstance(rev, bool):
                 entry["revision"] = rev
             if made_ids is not None:
-                entry["origin"] = "omher" if rid in made_ids else "elsewhere"
+                made_at = r.get("created_at")
+                older = (since is None or not isinstance(made_at, (int, float)) or isinstance(made_at, bool)
+                         or made_at < since)
+                if rid in made_ids:
+                    entry["origin"] = "omher"
+                elif not older:  # a room from before the record began stays unknown (no origin)
+                    entry["origin"] = "elsewhere"
             rooms.append(entry)
         return {"rooms": rooms, "seatable": seatable, "can_edit_members": can_edit_members}
 

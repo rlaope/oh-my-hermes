@@ -9697,6 +9697,8 @@ class RoomOriginRecordIsRule98(unittest.TestCase):
         "a bridge that serves reads only (rule 97) writes nothing there, and a write that fails is logged and never"
         " fails the create.",
         "with no record, or one that cannot be read, it marks no origin and the page shows every room as it always did.",
+        "a room Hermes made before the record began (its `since`, set by the first recorded create) or with no creation"
+        " time gets no origin, so rooms from an omher before this rule never read as made elsewhere;",
         "when that call fails no row is left out.",
         "The record says only which rooms this omher made, not who made the others.",
     )
@@ -9720,6 +9722,9 @@ class RoomOriginRecordIsRule98(unittest.TestCase):
         self.assertIn("except Exception as e:", create)
         listed = self.bridge.split("async def op_rooms_list(self, p) -> dict:", 1)[1].split("\n    async def ", 1)[0]
         self.assertIn("if made_ids is not None:", listed)
-        self.assertIn('entry["origin"] = "omher" if rid in made_ids else "elsewhere"', listed)
+        self.assertIn('entry["origin"] = "omher"', listed)
+        # a room from before the record began (or with no creation time) is unknown, never "made elsewhere"
+        self.assertIn('elif not older:', listed)
+        self.assertIn("made_at < since", listed)
         self.assertIn('"groups.list", include_disbanded=True', self.bridge)
         self.assertIn("DISBANDED_ROOMS_TTL = 60.0", self.bridge)
