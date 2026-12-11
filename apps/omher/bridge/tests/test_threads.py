@@ -73,6 +73,9 @@ class ThreadClient(FakeClient):
                     | ({"cwd": r["cwd"]} if r.get("cwd") else {})
                     for r in st.rows.values() if r["saved"] and not r["archived"]]
             rows.append({"id": MAIN_STORED, "title": "omher · not a thread really", "source": "tui"})  # never listed
+            q = params.get("query")
+            if isinstance(q, str) and q:  # Hermes' stored search: only titles or ids containing it
+                rows = [r for r in rows if q in str(r.get("title") or "") or q in str(r["id"])]
             return {"sessions": sorted(rows, key=lambda r: -float(r.get("started_at") or 0))}
         if method == "prompt.submit" and params["session_id"].startswith("rt-stored-th-"):
             self.calls.append((method, params))

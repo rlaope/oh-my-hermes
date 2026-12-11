@@ -11436,6 +11436,38 @@ def read_thread_rows(profile_dir: Path, session_id: str) -> list[dict]:
     return out
 
 
+def read_recorded_session_rows(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
+    """Per id in ``ids``: the saved session's row (`title`, `started_at`, `message_count`, `cwd`) when the profile's
+    state.db holds it and it is neither archived nor hidden (a column the db lacks counts as not set). Read-only;
+    {} without a state.db. Nothing is written. `thread.list` asks this only for ids omher's record holds that the
+    stored search missed: Hermes' search matches the title, and a thread's title can lose the `omher · ` prefix."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not ids or not db.is_file():
+        return {}
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "id" not in cols:
+                return {}
+            pick = [c for c in ("title", "started_at", "message_count", "cwd") if c in cols]
+            gone = " AND ".join(f"COALESCE({c}, 0) = 0" for c in ("archived", "hidden") if c in cols) or "1"
+            found: dict[str, dict] = {}
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                sql = (f"SELECT {', '.join(['id', *pick])} FROM sessions "
+                       f"WHERE id IN ({','.join('?' * len(chunk))}) AND {gone}")
+                for r in con.execute(sql, chunk).fetchall():
+                    row = {"id": str(r[0]), **dict(zip(pick, r[1:]))}
+                    found[row["id"]] = {k: v for k, v in row.items() if v is not None}
+            return found
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+
+
 def read_session_title(profile_dir: Path, session_id: str) -> tuple[str, str] | None:
     """One session's saved title and folder (`sessions.title`, `sessions.cwd`) from the profile's state.db, opened
     read-only; None when it has no such row (or no state.db). Nothing is written."""
@@ -16394,6 +16426,13 @@ class Bridge:
         # every thread omher made: its record, never the title (a folder chat shares the prefix)
         recorded = await asyncio.to_thread(thread_record_ids, self.omher_home, conn.name)
         conn.thread_ids |= recorded | set(conn.split_threads)
+        # Hermes' stored search matches the title: a recorded thread whose title lost the prefix (renamed in Hermes,
+        # or by its titler) is missing from it, so the record's ids are read back from the profile's state.db
+        missing = [sid for sid in conn.thread_ids
+                   if sid not in merged_rows and sid not in archived_ids and sid not in conn.main_ids]
+        if missing:
+            for sid, r in (await asyncio.to_thread(read_recorded_session_rows, conn.bot["path"], missing)).items():
+                merged_rows[sid] = {**r, "preview": ""}
         for sid, r in merged_rows.items():
             if sid not in conn.thread_ids or sid in conn.main_ids or sid in out or sid in folder_ids:
                 continue

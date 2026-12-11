@@ -127,6 +127,41 @@ class ThreadRecord(BridgeCase):
             self.assertNotIn(FOLDER_CHAT, sent)
             self.assertNotIn("stored-th-old", sent)
 
+    async def test_a_recorded_thread_whose_title_lost_the_prefix_is_listed_after_a_restart(self):
+        # the re-verifier's case: Hermes' stored search matches the title, so a recorded thread renamed without the
+        # `omher · ` prefix is not in it; the record still makes it a thread, its row read from state.db (read-only)
+        import sqlite3
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s = await self.opened(env)
+            tid = ok(await s.req("thread.create", bot="kami", key="press1"))["thread"]
+            ok(await s.req("chat.send", bot="kami", session=tid, text="retry policy for the 502s"))
+        # renamed in Hermes (no prefix any more) and not live after the restart: neither the live list nor the stored
+        # search (it matches the title) returns it; only the profile's state.db holds it
+        store.rows[tid]["title"] = "Retry policy (renamed)"
+        store.rows[tid]["saved"] = False
+        ob.record_thread(self.home, "kami", "stored-th-hidden")  # recorded, but hidden in Hermes: never listed
+        async with ThreadEnv(store) as env2:
+            db = env2.home / "profiles" / "kami" / "state.db"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, started_at REAL, message_count INT,"
+                        " cwd TEXT, archived INT, hidden INT)")
+            con.execute("INSERT INTO sessions VALUES (?, ?, 900.0, 3, '/work/x', 0, 0)", (tid, "Retry policy (renamed)"))
+            con.execute("INSERT INTO sessions VALUES ('stored-th-hidden', 'Hidden one', 600.0, 2, NULL, 0, 1)")
+            con.execute("INSERT INTO sessions VALUES (?, 'Bot Chat', 1.0, 1, NULL, 0, 0)", (FOLDER_CHAT,))
+            con.commit()
+            con.close()
+            s2 = await self.opened(env2)
+            listed = ok(await s2.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([(t["thread"], t["title"], t["cwd"]) for t in listed],
+                             [(tid, "Retry policy (renamed)", "/work/x")])
+            ok(await s2.req("chat.send", bot="kami", text="hello"))
+            sent = env2.clients["kami"].find("prompt.submit")[-1]["text"]
+            self.assertIn(tid, sent)
+            self.assertNotIn("stored-th-hidden", sent)
+            self.assertNotIn(FOLDER_CHAT, sent)
+            ok(await s2.req("thread.open", bot="kami", thread=tid))
+
     async def test_a_recorded_split_thread_is_listed_and_an_unrecorded_one_is_not(self):
         store = HermesStore()
         saved(store, "stored-th-split", "omher · bot task", at=700.0)
