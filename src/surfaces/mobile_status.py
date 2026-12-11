@@ -1,8 +1,9 @@
 """`omh_mobile_status/v1`: what the omh-mobile phone app shows about the computer it links to.
 
 One payload with the host, its CPU, memory, disk and battery, a projection of
-the HUD payload, a projection of the menu bar status payload, and the state of
-the one tmux session `omh mobile session` opens (`docs/OMH-MOBILE.md`).
+the HUD payload, a projection of the menu bar status payload, the state of
+the one tmux session `omh mobile session` opens, and the newest DAG runs
+(`docs/OMH-MOBILE.md`).
 
 Everything is read on this computer: files under `/proc` and `/sys`, the
 standard library, and a few fixed read-only commands (`sysctl`, `vm_stat`,
@@ -16,6 +17,7 @@ import os
 import platform as platform_module
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
@@ -88,6 +90,7 @@ def build_mobile_status_payload(
         "omh": omh_projection(build_hud_payload(paths)),
         "runs": runs_projection(build_menubar_status_payload(paths)),
         "session": session_snapshot(platform=platform, run=run, which=which),
+        "dag": dag_projection(paths),
     }
 
 
@@ -419,15 +422,32 @@ def omh_projection(hud: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# The most list rows (todo items, DAG nodes) the payload carries, and the longest text of one: a phone widget shows
+# a handful, and the payload stays one short line.
+MOBILE_LIST_LIMIT = 12
+_TEXT_LIMIT = 160
+
+
+def _text(value: Any) -> str | None:
+    return value[:_TEXT_LIMIT] if isinstance(value, str) and value.strip() else None
+
+
 def _todo_projection(todo: Any) -> dict[str, Any] | None:
     if not isinstance(todo, dict) or todo.get("status") in (None, "", "absent"):
         return None
     counts = todo.get("counts") if isinstance(todo.get("counts"), dict) else {}
+    items = todo.get("items") if isinstance(todo.get("items"), list) else []
     return {
         "title": todo.get("title") or None,
         "done": counts.get("done") if isinstance(counts.get("done"), int) else None,
         "total": counts.get("total") if isinstance(counts.get("total"), int) else None,
         "status": todo.get("status"),
+        "items": [
+            {"text": _text(item.get("text")), "state": _text(item.get("state")), "phase": _text(item.get("phase"))}
+            for item in items
+            if isinstance(item, dict) and _text(item.get("text"))
+        ][:MOBILE_LIST_LIMIT],
+        "updated_at": _text(todo.get("updated_at")),
     }
 
 
@@ -450,6 +470,52 @@ def runs_projection(menubar: dict[str, Any]) -> dict[str, Any]:
         ),
         "evidence_boundary": menubar.get("evidence_boundary") or None,
     }
+
+
+# ---------------------------------------------------------------------------
+# DAG runs: the Desktop pane's run list, newest first
+
+MOBILE_DAG_RUNS = 3
+DAG_CLAIM_BOUNDARY = (
+    "omh_dag run records as OMH's run store and Hermes' sessions report them (the Desktop pane's run list). "
+    "Counts are node states, not execution, verification, review, CI or merge evidence."
+)
+
+
+def dag_projection(paths: OmhPaths, *, limit: int = MOBILE_DAG_RUNS) -> dict[str, Any] | None:
+    """The newest `omh_dag` runs of this OMH home with their node counts, or None when there are none or none could
+    be read."""
+    from ..plugin_bundle.omh.desktop_runs import list_runs
+
+    try:
+        listed = list_runs(Path(paths.omh_home), Path(paths.hermes_home), limit=limit)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+    runs = [run_projection(entry) for entry in listed.get("runs") or [] if isinstance(entry, dict)]
+    if not runs:
+        return None
+    return {"runs": runs[:limit], "claim_boundary": DAG_CLAIM_BOUNDARY}
+
+
+def run_projection(entry: dict[str, Any]) -> dict[str, Any]:
+    counts = entry.get("counts") if isinstance(entry.get("counts"), dict) else {}
+    return {
+        "run": _text(entry.get("run")),
+        "title": _text(entry.get("title")),
+        "state": _text(entry.get("state")),
+        "verdict": _text(entry.get("verdict")),
+        "counts": {
+            key: counts.get(key) if isinstance(counts.get(key), int) and not isinstance(counts.get(key), bool) else None
+            for key in ("total", "done", "running", "failed", "waiting")
+        },
+        "updated_at": _seconds_to_iso(entry.get("updated")),
+    }
+
+
+def _seconds_to_iso(value: Any) -> str | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value or value <= 0:
+        return None
+    return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------------------------------------------------------------------

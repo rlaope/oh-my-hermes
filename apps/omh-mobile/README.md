@@ -152,8 +152,8 @@ What the generated project adds, all under `app/src/main`:
 
 - `MainActivity.kt`: dark system bars, and the page kept clear of the status bar, navigation bar and soft keyboard
   (edge to edge, Android no longer shrinks the window for the keyboard). It reads the widget's launch request and
-  hands it to the page as `window.omhAndroid.takeLaunchTarget()` (`"terminal"` once, then null), with an
-  `omh-launch` window event when the app was already open; `src/App.tsx` opens the terminal on it. The activity is
+  hands it to the page as `window.omhAndroid.takeLaunchTarget()` (`"terminal"` or `"home"` once, then null), with an
+  `omh-launch` window event when the app was already open; `src/App.tsx` opens the terminal or Home on it. The activity is
   exported for the launcher, so a request counts only with the per-install token the widget's tap carries (kept in
   the app's private preferences); any other app's `OPEN` extra is ignored. It also watches the data folder and
   re-draws the widget each time the app saves `widget-snapshot.json`.
@@ -184,6 +184,19 @@ What the generated project adds, all under `app/src/main`:
   it; the app does no work between draws and the widgets have no periodic update. `AsciiArt.kt` carries the same maths
   as `src/splash/art.ts` (the torus and ripples are Omalauncher's; the others are omh's own), with each
   art's motion closing on itself over its loop.
+- `OmhListWidget.kt`, `res/layout/omh_list_widget.xml`, `res/xml/omh_{todo,dag,sessions,gauges}_widget_info.xml`:
+  text widgets over the same snapshot, each "omh <part> @ label" with the snapshot's age, then one-line rows that are
+  left out when the height runs short. omh todo (4×2, down to 2×2): the plan's count, freshness and title, then its
+  rows marked done ✓, active ▸, pending · or skipped –, and "+N more" past what fits. omh dag (4×2, down to 2×2): the
+  newest DAG runs (up to three), each its title, state and verdict over a meter of its nodes done, with the running
+  and failed counts. omh sessions (4×2, down to 2×2): Hermes' live, open and total sessions, omh live or idle with its open calls,
+  the omh-mobile tmux session and how long it has run, and the selected coding run. omh gauges (2×2, or 2×1): CPU
+  load per core, memory, disk and battery as one-line meters, toned at the status widget's thresholds, and memory
+  in GiB. A part the snapshot lacks says so (no plan, no DAG run yet, or a computer on an older omh), never a 0.
+- `OmhActionsWidget.kt`, `res/layout/omh_actions_widget.xml`, `res/xml/omh_actions_widget_info.xml`: omh actions
+  (4×1), a status line ("omh @ label · idle · session 1 attached") over two buttons: "❯ omh" opens the terminal,
+  "status" opens Home (the app's status screen, whose poll saves a fresh snapshot for every widget). Before a computer
+  is linked both open the app.
 - `WidgetData.kt`: what the widgets share (reading the snapshot, the computer's name, the tap that opens the
   app). Each saved snapshot re-draws all of them, and so does the status widget's age alarm. A force stop (Settings,
   `am force-stop`) cancels the app's taps, and Android 15 then draws its widgets as gray placeholders: the first tap

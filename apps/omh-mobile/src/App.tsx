@@ -17,7 +17,7 @@ declare global {
   }
 }
 
-/** The screen a widget tap asked for, once ("terminal"), or null. */
+/** The screen a widget tap asked for, once ("terminal" or "home"), or null. */
 function takeLaunchTarget(): string | null {
   try {
     return window.omhAndroid?.takeLaunchTarget() ?? null;
@@ -79,7 +79,14 @@ export function App() {
   useEffect(() => {
     const onLaunch = () => {
       const target = takeLaunchTarget();
-      if (target !== "terminal" || !config || !linked(config) || screen === "terminal") return;
+      if (!config || !linked(config)) return;
+      if (target === "home") {
+        // the actions widget's "status": back to Home (the terminal detaches; the session keeps running)
+        setArt(null);
+        if (screen === "terminal") setScreen("home");
+        return;
+      }
+      if (target !== "terminal" || screen === "terminal") return;
       setArt(takeLaunchArt());
       setOpened((n) => n + 1);
       setScreen("terminal");

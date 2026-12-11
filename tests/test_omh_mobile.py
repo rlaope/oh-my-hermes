@@ -51,7 +51,7 @@ PMSET_DISCHARGING = (
 )
 PMSET_DESKTOP = "Now drawing from 'AC Power'\n"
 
-TOP_LEVEL_KEYS = {"schema_version", "generated_at", "host", "system", "omh", "runs", "session"}
+TOP_LEVEL_KEYS = {"schema_version", "generated_at", "host", "system", "omh", "runs", "session", "dag"}
 HOST_KEYS = {"name", "os", "os_version", "arch", "uptime_seconds"}
 SYSTEM_KEYS = {"cpu", "memory", "disk", "battery"}
 OMH_KEYS = {
@@ -314,9 +314,32 @@ class ProjectionTests(unittest.TestCase):
         }
         projected = mobile_status.omh_projection(hud)
         self.assertEqual(set(projected), OMH_KEYS)
-        self.assertEqual(projected["todo"], {"title": "Ship", "done": 1, "total": 3, "status": "active"})
+        self.assertEqual(
+            projected["todo"],
+            {"title": "Ship", "done": 1, "total": 3, "status": "active", "items": [], "updated_at": None},
+        )
         self.assertEqual(projected["open_call_count"], 2)
         self.assertEqual(projected["evidence_boundary"], "HUD is metadata-only.")
+
+    def test_todo_items_are_the_huds_rows_bounded(self) -> None:
+        items = [{"phase": "I. Scope", "state": "done", "text": "Read the repo"}]
+        items += [{"phase": "", "state": "pending", "text": f"step {n}"} for n in range(20)]
+        projected = mobile_status.omh_projection({"todo": {
+            "status": "active", "title": "Ship", "counts": {"done": 1, "total": 21}, "items": items,
+            "updated_at": "2026-12-09T02:59:00Z",
+        }})
+        todo = projected["todo"]
+        self.assertEqual(todo["updated_at"], "2026-12-09T02:59:00Z")
+        self.assertEqual(len(todo["items"]), mobile_status.MOBILE_LIST_LIMIT)
+        self.assertEqual(todo["items"][0], {"text": "Read the repo", "state": "done", "phase": "I. Scope"})
+        # an empty phase is null, not ""
+        self.assertEqual(todo["items"][1], {"text": "step 0", "state": "pending", "phase": None})
+
+    def test_todo_rows_skip_blank_and_malformed_items_and_cap_text(self) -> None:
+        projected = mobile_status.omh_projection({"todo": {
+            "status": "active", "items": [{"text": "  "}, "row", {"text": "x" * 500, "state": 3}],
+        }})
+        self.assertEqual(projected["todo"]["items"], [{"text": "x" * 160, "state": None, "phase": None}])
 
     def test_omh_projection_of_an_empty_hud_is_null_not_zero(self) -> None:
         projected = mobile_status.omh_projection({"todo": {"status": "absent"}})
@@ -345,6 +368,44 @@ class ProjectionTests(unittest.TestCase):
         })
         self.assertIsNone(projected["hermes_sessions"])
         self.assertIsNone(projected["coding_run"])
+
+
+class DagProjectionTests(unittest.TestCase):
+    PATHS = resolve_paths("/nonexistent/omh", "/nonexistent/hermes")
+
+    def listed(self, runs: list[object]):
+        return mock.patch(
+            "omh.plugin_bundle.omh.desktop_runs.list_runs", return_value={"runs": runs, "truncated": False},
+        )
+
+    def test_newest_runs_with_their_counts(self) -> None:
+        entry = {
+            "key": "k", "run": "hermes-docs", "title": "hermes-docs", "goal": "Write the docs", "state": "running",
+            "counts": {"total": 4, "done": 2, "running": 1, "out": 0, "failed": 0, "parked": 0, "waiting": 1},
+            "started": 1796956565.7, "updated": 1796956721.0, "ended": None, "session": "s", "verdict": "verified",
+        }
+        with self.listed([entry, {**entry, "run": "older"}]) as listed:
+            dag = mobile_status.dag_projection(self.PATHS, limit=1)
+        self.assertEqual(listed.call_args.kwargs["limit"], 1)
+        self.assertEqual(dag["claim_boundary"], mobile_status.DAG_CLAIM_BOUNDARY)
+        self.assertEqual(dag["runs"], [{
+            "run": "hermes-docs", "title": "hermes-docs", "state": "running", "verdict": "verified",
+            "counts": {"total": 4, "done": 2, "running": 1, "failed": 0, "waiting": 1},
+            "updated_at": "2026-12-11T02:38:41Z",
+        }])
+
+    def test_unknown_values_are_null_not_zero(self) -> None:
+        with self.listed([{"run": "r", "counts": {"total": True, "done": "3"}, "updated": None}]):
+            run = mobile_status.dag_projection(self.PATHS)["runs"][0]
+        self.assertEqual(run["counts"], {"total": None, "done": None, "running": None, "failed": None, "waiting": None})
+        self.assertIsNone(run["updated_at"])
+        self.assertIsNone(run["verdict"])
+
+    def test_no_runs_or_an_unreadable_store_is_null(self) -> None:
+        with self.listed([]):
+            self.assertIsNone(mobile_status.dag_projection(self.PATHS))
+        with mock.patch("omh.plugin_bundle.omh.desktop_runs.list_runs", side_effect=OSError("gone")):
+            self.assertIsNone(mobile_status.dag_projection(self.PATHS))
 
 
 class _Homes(unittest.TestCase):
@@ -379,6 +440,7 @@ class PayloadTests(_Homes):
         # An empty OMH home: no todo, no observed Hermes sessions; nulls, not zeros.
         self.assertIsNone(payload["omh"]["todo"])
         self.assertIsNone(payload["runs"]["hermes_sessions"])
+        self.assertIsNone(payload["dag"])
         json.loads(json.dumps(payload))
 
     def test_hud_line_is_the_line_omh_hud_prints(self) -> None:

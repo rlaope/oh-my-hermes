@@ -44,6 +44,27 @@
     <string name="omh_letter_widget_label">omh letter</string>
     <string name="omh_letter_widget_description">Hermes\' errand: a letter flying on its wings</string>
     <string name="omh_letter_preview" translatable="false">"                              \n                              \n        !!              ##    \n      !*!!              #*#   \n      *=!==            =**##  \n      **$$$$$$$$$$$$$$$$$**#  \n        $$$$$::::::::$$$$$    \n,, ~~: ;$,,$$$$$::$$$$$,$$    \n~~ ::: ;$,,,,,$$$$$$,,,,$$    \n        $,,,,,,,,,,,,,,,$$    \n-- ~:: ;$,,,,,,,,,,,,,$$$$    \n        $$$$$$$$$$$$$$$$$$    \n                              \n                              \n\n⠋  omh"</string>
+    <string name="omh_actions_widget_label">omh actions</string>
+    <string name="omh_actions_widget_description">Open the terminal or the computer\'s status in one tap</string>
+    <string name="omh_actions_open_terminal" translatable="false">❯ omh</string>
+    <string name="omh_actions_open_status" translatable="false">status</string>
+    <string name="omh_todo_widget_label">omh todo</string>
+    <string name="omh_todo_widget_description">The plan\'s todo list on the computer</string>
+    <string name="omh_dag_widget_label">omh dag</string>
+    <string name="omh_dag_widget_description">The newest DAG runs and how far each got</string>
+    <string name="omh_sessions_widget_label">omh sessions</string>
+    <string name="omh_sessions_widget_description">Hermes sessions, omh activity and the mobile session</string>
+    <string name="omh_gauges_widget_label">omh gauges</string>
+    <string name="omh_gauges_widget_description">CPU, memory, disk and battery as small meters</string>
+    <!-- the list widgets before their first draw and in the picker: their labels, no values -->
+    <string name="omh_todo_preview_title" translatable="false">omh todo</string>
+    <string name="omh_todo_preview_lines" translatable="false">"—/—\n· —\n· —\n· —"</string>
+    <string name="omh_dag_preview_title" translatable="false">omh dag</string>
+    <string name="omh_dag_preview_lines" translatable="false">"—\n—/— ■■■■■■■■■■■■\n—\n—/— ■■■■■■■■■■■■"</string>
+    <string name="omh_sessions_preview_title" translatable="false">omh sessions</string>
+    <string name="omh_sessions_preview_lines" translatable="false">"hermes —\nomh    —\ntmux   —\nrun    —"</string>
+    <string name="omh_gauges_preview_title" translatable="false">omh system</string>
+    <string name="omh_gauges_preview_lines" translatable="false">"cpu      — ■■■■■■■■■■\nmem      — ■■■■■■■■■■\ndisk     — ■■■■■■■■■■\nbat      — ■■■■■■■■■■"</string>
     <!-- the torus widget's picker still: one frame of AsciiTorus (30×13, a 0.9, b 0.5) -->
     <string name="omh_torus_preview" translatable="false">"     $$$$$$$$$$$###$#$$$      \n    $$$$$################     \n  $$########***********##*    \n #######****!!!!===!!!!!**    \n ###*****!!===;;:::;;==!!*    \n *****!!!==;;~-  -~::;;=!!    \n ****!!!==;:    #*;;;;===!    \n !!!!!!==;;;*$@@$$*!!!===     \n  !!!!=====!*#$$$##**!!=      \n   ======!!**###$##*!=        \n     ;====!!*****!!;          \n           ::                 \n                              \n\n⠋  omh"</string>
 
@@ -91,6 +112,18 @@
         <item name="android:maxLines">1</item>
         <item name="android:textColor">@color/omh_ink</item>
         <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- a button of the actions widget: half the row each, a monospace label -->
+    <style name="OmhWidgetButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textSize">13sp</item>
         <item name="android:textStyle">bold</item>
     </style>
 

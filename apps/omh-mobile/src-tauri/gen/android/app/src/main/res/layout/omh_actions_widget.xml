@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The actions widget (OmhActionsWidget.kt): a status line over two buttons, the terminal and the status screen. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/omh_widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
+
+    <TextView
+        android:id="@+id/summary"
+        style="@style/OmhFetchLine"
+        android:text="@string/omh_widget_label"
+        android:textColor="@color/omh_brand" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/open_terminal"
+            style="@style/OmhWidgetButton"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/omh_widget_button_primary"
+            android:text="@string/omh_actions_open_terminal"
+            android:textColor="@color/omh_page" />
+
+        <TextView
+            android:id="@+id/open_status"
+            style="@style/OmhWidgetButton"
+            android:background="@drawable/omh_widget_button"
+            android:text="@string/omh_actions_open_status"
+            android:textColor="@color/omh_ink" />
+    </LinearLayout>
+</LinearLayout>

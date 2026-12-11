@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4×1: one status line over two buttons. Nothing to refresh but the line, which the app re-draws with each snapshot. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/omh_actions_widget_description"
+    android:initialLayout="@layout/omh_actions_widget"
+    android:previewLayout="@layout/omh_actions_widget"
+    android:minWidth="250dp"
+    android:minHeight="50dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="1"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="50dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

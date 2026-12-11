@@ -138,6 +138,66 @@
             android:resource="@xml/omh_letter_widget_info" />
         </receiver>
 
+        <receiver
+          android:name=".OmhActionsWidget"
+          android:label="@string/omh_actions_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_actions_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhTodoWidget"
+          android:label="@string/omh_todo_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_todo_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhDagWidget"
+          android:label="@string/omh_dag_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_dag_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhSessionsWidget"
+          android:label="@string/omh_sessions_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_sessions_widget_info" />
+        </receiver>
+
+        <receiver
+          android:name=".OmhGaugesWidget"
+          android:label="@string/omh_gauges_widget_label"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+          </intent-filter>
+          <meta-data
+            android:name="android.appwidget.provider"
+            android:resource="@xml/omh_gauges_widget_info" />
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

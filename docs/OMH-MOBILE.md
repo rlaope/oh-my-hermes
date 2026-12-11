@@ -15,7 +15,7 @@ supported: `omh mobile` itself runs there, but the app does not reach it yet.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary and the mobile session's state. Reads local state only; no network call. |
+| `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary, the mobile session's state and the newest DAG runs. Reads local state only; no network call. |
 | `omh mobile session` | the computer | Attaches to the one mobile session, or creates it: a tmux session named `omh-mobile` running `omh`. |
 | `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the app's key to `~/.ssh/authorized_keys` as one line restricted to the two commands above, and prints what to type into the app. `omh mobile unpair` takes it back out. |
 | SSH client, terminal, splash | the phone | Connects over SSH with the app's own key, runs the two commands above through the login shell, and draws the session in xterm.js. |
@@ -184,7 +184,11 @@ Every field that the computer cannot observe is `null`, never `0` or `false`.
     "active": false,
     "live": false,
     "open_call_count": 0,
-    "todo": {"title": "dh-cli QA hardening", "done": 7, "total": 7, "status": "stale"},
+    "todo": {
+      "title": "dh-cli QA hardening", "done": 7, "total": 7, "status": "stale",
+      "items": [{"text": "Inspect repository state, workloads, scope, and AGENTS.md constraints", "state": "done", "phase": "I. Scope"}],
+      "updated_at": "2026-09-04T07:28:46.289134Z"
+    },
     "hud_line": "[omh] v5.0.4 | plugin:ready | target:single | coding-agent:not-selected | cache:56%",
     "hud_schema": "omh_hud/v1",
     "evidence_boundary": "HUD is metadata-only. ..."
@@ -197,12 +201,29 @@ Every field that the computer cannot observe is `null`, never `0` or `false`.
     "coding_run": {"run_id": "fanout-...", "name": "Generic coding agent", "status": "not_observed", "status_label": "Not observed"},
     "evidence_boundary": "menubar_status/v2 combines read-only Hermes state.db session observation ..."
   },
-  "session": {"name": "omh-mobile", "tmux_available": true, "exists": true, "attached_clients": 1, "created_at": "2026-12-09T02:40:00Z"}
+  "session": {"name": "omh-mobile", "tmux_available": true, "exists": true, "attached_clients": 1, "created_at": "2026-12-09T02:40:00Z"},
+  "dag": {
+    "runs": [
+      {"run": "hermes-docs", "title": "hermes-docs", "state": "done", "verdict": "verified",
+       "counts": {"total": 4, "done": 4, "running": 0, "failed": 0, "waiting": 0}, "updated_at": "2026-12-11T02:38:41Z"}
+    ],
+    "claim_boundary": "omh_dag run records as OMH's run store and Hermes' sessions report them ..."
+  }
 }
 ```
 
 - `system.battery` is `null` on a computer without a battery or where it
   cannot be read.
+- `omh.todo.items` are the plan's rows as the HUD lists them, at most 12, each
+  text cut at 160 characters; `omh.todo.updated_at` is when the plan last
+  changed. Both were added within `omh_mobile_status/v1`: a reader treats them
+  as absent on a computer whose omh predates them.
+- `dag` is the newest `omh_dag` runs of this OMH home, at most three, newest
+  change first, as the Desktop pane's run list reads them
+  (`plugin_bundle/omh/desktop_runs.list_runs`): each run's state, verdict once
+  its criteria were judged, and node counts. It is `null` when there is no run
+  or the run store could not be read, and absent from a computer whose omh
+  predates it.
 - `omh.todo` is `null` when no plan todo is recorded; `runs.hermes_sessions`
   is `null` when Hermes' session store was not observed; `runs.coding_run` is
   `null` when the menu bar status selected no run.
@@ -212,7 +233,9 @@ Every field that the computer cannot observe is `null`, never `0` or `false`.
 - Memory and disk carry bytes, not percentages: the app divides for display.
 - `omh` is a projection of `omh hud --json`; `runs` is a projection of
   `omh menubar status --json`. Neither adds a claim of its own: each carries
-  the `evidence_boundary` of the payload it comes from.
+  the `evidence_boundary` of the payload it comes from. `dag` carries its own
+  `claim_boundary`: node counts are run records, not execution, verification,
+  review, CI or merge evidence.
 - The host probes are the standard library, `/proc` and `/sys` on Linux,
   kernel32 on Windows, and on macOS `sysctl`, `vm_stat` and `pmset`, each
   with no shell and a two-second timeout. macOS memory used is active, wired
@@ -228,8 +251,13 @@ widget draws that snapshot with its age. A `null` is drawn as a dash, never as
 `0`. Tapping the widget opens the app on the terminal session, or on its first
 screen while there is no snapshot yet. Live monitoring is the app's own screen.
 
-- Android (AppWidget): the app re-draws the widget whenever it saves a
-  snapshot; otherwise Android updates it every 30 minutes, the shortest period
+- Android (AppWidget): the status card, a neofetch card, seven animated ASCII
+  arts (torus, ripples, Hermes' winged orb, caduceus, winged helmet, winged
+  sandal, flying letter; a tap opens the splash on that art), text widgets for
+  the plan's todo rows, the newest DAG runs, the sessions and compact system
+  gauges, and an actions widget with buttons for the terminal and the status
+  screen (`apps/omh-mobile/README.md`, Android). The app re-draws every widget
+  whenever it saves a snapshot; otherwise Android updates it every 30 minutes, the shortest period
   it allows. A snapshot older than two minutes is marked stale.
 - iOS (WidgetKit): planned. Building it needs Xcode on the build Mac, and iOS
   decides its own refresh schedule (about every 15 minutes or more).

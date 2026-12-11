@@ -12,7 +12,8 @@ import java.util.TimeZone
 /*
  * What every home-screen widget shares: the snapshot file the app writes (src-tauri/src/widget.rs), its JSON reading,
  * and the tap that opens the app. The widgets themselves are OmhWidget (status meters), OmhFetchWidget (neofetch-style
- * facts) and the OmhArtWidget family (the launch splash's arts).
+ * facts), the OmhArtWidget family (the launch splash's arts), the OmhListWidget family (todo, DAG runs, sessions,
+ * gauges) and OmhActionsWidget (buttons).
  */
 
 internal const val SNAPSHOT_SCHEMA = "omh_mobile_widget_snapshot/v1"
@@ -31,6 +32,8 @@ internal fun refreshAllWidgets(context: Context) {
     OmhWidget.refresh(context)
     OmhFetchWidget.refresh(context)
     OmhArtWidget.refreshAll(context)
+    OmhListWidget.refreshAll(context)
+    OmhActionsWidget.refresh(context)
 }
 
 /** "omh @ kami": the link's label, else the computer's own name. */
@@ -41,13 +44,27 @@ internal fun computerName(snap: JSONObject?): String? =
  * Tapping opens the app; with a snapshot (a linked computer) it opens straight into the terminal, and an art widget
  * names its art so the splash opens on it. One request code per art, or the intents would replace each other.
  */
-internal fun openIntent(context: Context, terminal: Boolean, art: String? = null): PendingIntent {
+internal fun openIntent(context: Context, terminal: Boolean, art: String? = null): PendingIntent =
+    if (terminal) launchIntent(context, OmhWidget.OPEN_TERMINAL, art) else appIntent(context)
+
+/** The app as the launcher opens it: on the screen it was on, or its first one. */
+internal fun appIntent(context: Context): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (terminal) {
-        intent.putExtra(OmhWidget.EXTRA_OPEN, OmhWidget.OPEN_TERMINAL).putExtra(OmhWidget.EXTRA_TOKEN, OmhWidget.launchToken(context))
-        if (art != null) intent.putExtra(OmhWidget.EXTRA_ART, art)
+    return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+}
+
+/**
+ * The app on `target` (OmhWidget.OPEN_TERMINAL or OPEN_HOME), with the widget's token; `art` names the splash's art.
+ * Each target and art has its own request code, or the intents would replace each other.
+ */
+internal fun launchIntent(context: Context, target: String, art: String? = null): PendingIntent {
+    val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .putExtra(OmhWidget.EXTRA_OPEN, target).putExtra(OmhWidget.EXTRA_TOKEN, OmhWidget.launchToken(context))
+    if (art != null) intent.putExtra(OmhWidget.EXTRA_ART, art)
+    val code = when (target) {
+        OmhWidget.OPEN_HOME -> 100
+        else -> 1 + (OmhArtWidget.Art.entries.indexOfFirst { it.splash == art } + 1)
     }
-    val code = if (!terminal) 0 else 1 + (OmhArtWidget.Art.entries.indexOfFirst { it.splash == art } + 1)
     return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 

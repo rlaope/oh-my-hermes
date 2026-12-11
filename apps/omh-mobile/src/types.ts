@@ -68,7 +68,15 @@ export interface MobileStatus {
     active: N<boolean>;
     live: N<boolean>;
     open_call_count: N<number>;
-    todo: N<{ title: N<string>; done: N<number>; total: N<number>; status: N<string> }>;
+    todo: N<{
+      title: N<string>;
+      done: N<number>;
+      total: N<number>;
+      status: N<string>;
+      /** The plan's rows, at most 12 (absent from computers on an older omh). */
+      items?: { text: N<string>; state: N<string>; phase: N<string> }[];
+      updated_at?: N<string>;
+    }>;
     hud_line: N<string>;
     hud_schema: N<string>;
     evidence_boundary: N<string>;
@@ -82,4 +90,16 @@ export interface MobileStatus {
     evidence_boundary: N<string>;
   }>;
   session: N<{ name: N<string>; tmux_available: N<boolean>; exists: N<boolean>; attached_clients: N<number>; created_at: N<string> }>;
+  /** The newest omh_dag runs, at most 3 (absent from computers on an older omh, null when there are none). */
+  dag?: N<{
+    runs: {
+      run: N<string>;
+      title: N<string>;
+      state: N<string>;
+      verdict: N<string>;
+      counts: { total: N<number>; done: N<number>; running: N<number>; failed: N<number>; waiting: N<number> };
+      updated_at: N<string>;
+    }[];
+    claim_boundary: N<string>;
+  }>;
 }
