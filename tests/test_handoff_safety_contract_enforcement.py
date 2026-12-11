@@ -368,6 +368,16 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "30s timeout, fenced worker/cron envs refused, and `run` refused without explicit CLI "
         "`foreground=True` (never under a 30s cap or from inside the TUI)."
     ),
+    "src/tui/kanban_guards.py": (
+        "The operator TUI invokes the local stock Hermes Kanban CLI on a pinned board/ticket "
+        "after read-only SQLite snapshot verification, with no shell, DEVNULL stdin, "
+        "bounded timeout, and worker contexts refused; never reached from a prepared-handoff path."
+    ),
+    "src/tui/kanban_ticket.py": (
+        "Imports `subprocess` only to catch `SubprocessError` / `TimeoutExpired` from `GuardedHermesClient` "
+        "when reading diagnostics or running guarded ticket shaping/triage writes in the operator TUI; "
+        "never spawns processes directly or from a prepared-handoff path."
+    ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "
         "verbs and flags; only the binary path and pane id come from herdr's pane env. Only inside a "

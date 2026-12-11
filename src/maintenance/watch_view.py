@@ -480,8 +480,9 @@ def build_watches_view(
     *,
     profile: str | None = None,
     health: str | None = None,
+    intent_links: Mapping[tuple[str, str], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Build a 4-state grouped watch view from a `cron_proof_payload` dict."""
+    """Build a 4-state view; optionally add local intent links without changing the proof."""
     if health is not None and health not in HEALTH_FILTER_CHOICES:
         raise ValueError(
             f"Unsupported health filter {health!r}; expected one of {HEALTH_FILTER_CHOICES}"
@@ -513,6 +514,8 @@ def build_watches_view(
             if not isinstance(raw_job, Mapping):
                 continue
             annotated = _annotate_job(prof_name, raw_job)
+            if intent_links and (links := intent_links.get((prof_name, str(raw_job.get("id") or "")))):
+                annotated["intent_links"] = links
             c_health = annotated["consumer_health"]
             raw_health = str(raw_job.get("health_state") or "").strip().lower()
             if health is not None:
@@ -555,8 +558,20 @@ def build_watches_view(
     }
 
 
+def watch_intent_detail_rows(job: Mapping[str, Any]) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for link in job.get("intent_links") or []:
+        rows.append(("Recurring intent", link["intent_id"]))
+        flags = link["drift_flags"]
+        if flags:
+            rows.extend(("Drift", flag) for flag in flags)
+        elif link["state"] == "proof_unavailable":
+            rows.append(("Drift", "Cron proof unavailable"))
+    return rows
+
+
 def _format_job_detail_lines(job: Mapping[str, Any]) -> list[str]:
-    lines: list[str] = []
+    lines = [f"    {label}: {value}" for label, value in watch_intent_detail_rows(job)]
     exec_state = str(job.get("execution_state") or "no_recorded_execution")
     deliv_state = str(job.get("delivery_state") or "none")
     lines.append(f"    Execution: {exec_state} | Delivery: {deliv_state}")

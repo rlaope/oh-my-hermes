@@ -610,6 +610,11 @@ platform's classified state, Hermes' bounded and cleaned reason and the fix,
 never a log line. It reads on one thread for the session, never on the render path,
 and reads nothing while the board is closed.
 
+Watch detail also reads bounded regular recurring intent records from the
+launcher's `OMH_HOME` (or `~/.omh` when unset) on that thread. It shows only linked intent IDs and drift
+labels for the selected watch. No reconciliation is recorded, and the raw
+Hermes cron proof is unchanged.
+
 ## The reasoning before a silent question
 
 When Hermes opens a clarify question, the TUI reads its own session's newest
@@ -624,28 +629,50 @@ when anything is missing or the read fails.
 
 ## Kanban actions
 
-Down on an empty composer focuses the existing Kanban activity rows when
-`↓ Kanban` is shown. Actions, details, and replies open beneath the selected
-row. `/kanban` and `/kanban needs` show their lists beneath the composer too.
-Browsing leaves the board unchanged, and ticket input is separate from the
-chat draft.
+Down or Ctrl+N on an empty composer focuses the existing Kanban activity rows
+when `↓ Kanban` is shown. Actions (`a`), read-only details (`Enter`), and
+replies open beneath the selected row without an alternate screen. `/kanban`,
+`/kanban needs`, and `/kanban resume` open or resume the inline board workspace
+beneath the composer (`Tab`/`n` lenses, `b` local board pin, `/` search across
+active and archived tickets, `f` status filter, `c` triage capture without
+dispatch, `o` board/worker operations, `?` help, `r` refresh). Local board
+pinning and browsing never change Hermes' global `kanban/current` board, and
+ticket input/drafts stay separate from the chat composer (surviving refresh,
+resize, and preemption with explicit `/kanban resume`).
 
-The inline view (`src/tui/kanban_actions.py` and `src/tui/kanban_view.py`) reads
-the selected board's `kanban.db` in SQLite `mode=ro` off the UI thread and
-never writes SQLite directly. Only Hermes' own `hermes kanban --board <slug> ...`
-CLI makes operator writes (`comment`, `unblock`, `reopen-review`, `assign`,
-`set-model`). OMH runs it off the UI thread, pins `HERMES_KANBAN_HOME` to the
-same root it read from, and refuses to run in a fenced worker environment.
-Approval and archive remain in Hermes.
+The inline views (`src/tui/kanban_actions.py`, `src/tui/kanban_query.py`,
+`src/tui/kanban_view.py`, and `src/tui/kanban_ticket.py`) read the selected
+board's `kanban.db` (and symlink-checked local attachments/logs) in SQLite
+`mode=ro` off the UI thread with bounded slices and never write SQLite directly.
+Ticket drilldown shows a command for live diagnostics rather than running it
+from browsing: stock Hermes diagnostics can initialize or migrate a board.
 
-Before calling the CLI, OMH rereads the selected ticket and proceeds only if
-the ticket still matches the checkpoint and its state still allows the action.
-This is not an atomic compare-and-swap. Hermes can change the ticket between
-the check and the write.
-For `unblock --reason`, a competing status change can leave the reply posted
-without unblocking the ticket. For `reopen-review`, Hermes writes the reason
-after changing status. If either command reports an uncertain outcome, refresh
-and check the status and comments before retrying.
+`Ctrl+Q` in the capture form opens a read-only **Queue for Hermes** preview.
+Only `y` confirms it. OMH rechecks the draft and the board state it could read
+before calling stock `hermes kanban create`. The preview estimates initial
+status; Hermes resolves its configured default owner at creation. OMH reports
+the returned status and owner, not whether a worker launched.
+
+Only Hermes' own stock `hermes kanban --board <slug> ...` CLI makes operator
+writes, invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same
+root as the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker
+environments refused:
+
+- **Snapshot-checked writes (`src/tui/kanban_guards.py`,
+  `src/tui/kanban_lifecycle.py`, `src/tui/kanban_ticket.py`,
+  `src/tui/kanban_operations.py`)**: `GuardedHermesClient` snapshots the ticket
+  from read-only SQLite (`PreconditionPin`) and re-verifies status, revision,
+  claim, and parent links immediately before invoking stock `hermes kanban`
+  subcommands. This is an OMH pre-submit check, not a SQLite lock held across
+  the CLI call. A timeout or incomplete result calls for refresh, never an
+  automatic retry. OMH never falls back to `--force`, `--delete`, `--rm`, or
+  `--switch`.
+- **Actions OMH does not run**: Stock Hermes cannot safely bind certain
+  lifecycle writes to the run the operator saw. OMH does not run block,
+  schedule, archive, reclaim, worker reassign, or active-review request
+  changes inline. The operations menu provides copy-only commands for worker
+  recovery and archive, as well as board administration. Per-task reasoning
+  effort and archive restore are unavailable.
 
 ## Watch actions
 
