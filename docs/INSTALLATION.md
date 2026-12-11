@@ -402,14 +402,15 @@ leave for Cursor and opencode, and [removal](AGENT-SKILLS.md#removal).
 
 ### Open the terminal, and come back to a session
 
-Bare `omh` opens the OMH TUI (described below), and three Hermes session flags
-pass straight through on that bare launch:
+Bare `omh` opens the OMH TUI (described below), and these Hermes session
+flags pass straight through on that bare launch:
 
 ```sh
 omh --resume <session-id>    # reopen one session by id (short form: -r)
 omh --resume                 # open the TUI on the session picker, to choose one
 omh --continue               # continue the most recent session (short form: -c)
 omh -p <profile>             # open a bot profile's own home
+omh -w                       # open a fresh session in an isolated git worktree (--worktree)
 ```
 
 A bare `omh --resume` passes no id to Hermes: the OMH TUI starts as plain `omh`
@@ -421,6 +422,13 @@ new session, and its own `/resume` picks one.
 They are a bare-launch surface only. Passing one together with a subcommand
 is an error naming the flag, never a silent no-op, because dropping `-p`
 would run that subcommand against a different profile than you selected.
+
+`-w` / `--worktree` opens a fresh session in a new worktree, so it rejects
+`--resume` and `--continue`, skips dropped-session auto-resume, and is
+omitted on update relaunch (where `--resume <id>` already points to that
+session's worktree). On normal close, an `omh -w` session exits `0` instead of
+`CLOSED_EXIT` so Hermes runs its dirty/unpushed `keep / archive / discard`
+prompt and clean-worktree removal before OMH prints its exit card.
 
 When you close the session (`/quit`, `/exit`, Ctrl+C twice, Ctrl+D), OMH
 prints a short card for the session that was open, and only the `omh` way
@@ -1578,6 +1586,9 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
 | Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
 | ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
+| a / f / x | In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only |
+| ↑ / ↓, Enter, y, Esc / q | In watch actions, choose and select, confirm after the prompt appears, or go back |
+| e | In a watch that needs action, prepare a worktree fix draft without creating a ticket |
 | ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
 | Tab / n, b, /, f, c, o, ?, r | In `/kanban`, `/kanban needs`, or `/kanban resume`, cycle lenses, pin a board, search, filter by status, capture triage, open board/worker ops, show help, or refresh |
 | j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, bot-board detail) also support / line search and n / N (Esc clears search before closing) |
@@ -4220,6 +4231,7 @@ omh theme status             # the active theme, which source decided it, and wh
 omh theme wallpaper off      # the living wallpaper off in every later OMH TUI session (on, or alone to show it)
 omh theme update-check off   # no once-a-day ask of npm for a newer release (on, or alone to show it)
 omh theme runtime shared     # open sessions on the bots' gateway instead of the TUI's own runtime (own, the default; alone to show it)
+omh theme suggest on         # opt-in next-prompt ghost text in the OMH TUI, Tab fills it (off, the default; hermes, state; alone to show it)
 ```
 
 Bare `omh theme` opens a picker: up/down arrows (or `j`/`k`) move the cursor,
@@ -4249,7 +4261,28 @@ Rules worth knowing:
 - **The launch look is saved in the same record.** `/theme` in the OMH TUI
   writes `launch` beside `theme` in `<omh_home>/tui/theme.json`, and
   `/wallpaper` or `omh theme wallpaper` writes `wallpaper` there, and `omh theme update-check`
-  writes `update_check`; each write keeps the others.
+  writes `update_check`, and `omh theme suggest` writes `suggest`; each write
+  keeps the others.
+- **The next-prompt suggestion is opt-in and off by default.** `omh theme
+  suggest on` (the same as `hermes`) asks Hermes, in one instruction on each
+  OMH TUI turn, to end its reply with a fenced `omh-next` block holding one
+  next prompt in your language; when the block ends the reply, as asked, OMH
+  strips it before the reply is kept or shown, so the transcript, an export,
+  memory and summaries read the reply without it. A block followed by more
+  text is left as reply text. It costs a few output tokens per turn. Without a block, the suggestion comes
+  from OMH's own state (the session's DAG run, then its plan's next item).
+  `omh theme suggest state` uses OMH's state only, with no instruction and no
+  token: use it on a sensitive or local-only setup. After a reply the empty
+  composer shows the suggestion as ghost text: Tab (or Right) fills the
+  composer, Esc or any other key drops it, and Enter stays yours: nothing is
+  sent for you. `OMH_SUGGEST=1|state|0` overrides the saved choice for the
+  OMH TUI in one terminal only: the OMH plugin inside Hermes reads the saved
+  choice alone, so `OMH_SUGGEST=0` does not stop Hermes from being asked for
+  the block when the saved choice is `hermes`. Hermes' own `hermes --tui`
+  reports the same platform as the OMH TUI and is asked too. A suggestion that
+  starts with `/` or `!` is dropped, so Tab never fills a command or a shell
+  line. An older OMH that writes `<omh_home>/tui/theme.json` drops `suggest`,
+  which turns the suggestion back off.
 - **Bare `hermes` keeps its own skin.** `display.skin` is yours; OMH reads it
   only for the fallback above and never writes it.
 

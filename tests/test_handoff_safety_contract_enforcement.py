@@ -357,8 +357,16 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "from a prepared-handoff path."
     ),
     "src/tui/kanban_actions.py": (
-        "The operator TUI invokes the local Hermes Kanban CLI on a pinned board/ticket; "
-        "fixed action verbs, explicit input, no shell, bounded timeout, worker contexts refused."
+        "The operator TUI and explicit `omh watches remediate --create-ticket` invoke the local "
+        "Hermes Kanban CLI on a pinned board/ticket; fixed action verbs, explicit input, no shell, "
+        "bounded timeout, worker contexts refused."
+    ),
+    "src/tui/watch_actions.py": (
+        "Bounded operator watch actions (`hermes -p <profile> cron ...`): fixed fast verbs "
+        "(`pause`, `resume`, `cancel`, `incidents ack`, `doctor`) with explicit `-p <profile>` "
+        "(including `default`), root `HERMES_HOME`, stripped `GATEWAY_MARKERS`, no shell, stdin closed, "
+        "30s timeout, fenced worker/cron envs refused, and `run` refused without explicit CLI "
+        "`foreground=True` (never under a 30s cap or from inside the TUI)."
     ),
     "src/tui/kanban_guards.py": (
         "The operator TUI invokes the local stock Hermes Kanban CLI on a pinned board/ticket "
@@ -1635,6 +1643,41 @@ class NoNetworkClientInSource(unittest.TestCase):
         self.assertEqual({p for p, tree in modules.items()
                           if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/tui/app.py"})
 
+    def test_next_prompt_suggestion_is_stdlib_only_and_never_submits(self) -> None:
+        """The opt-in next-prompt suggestion (`docs/IMPLEMENTATION-BOUNDARIES.md`): its contract opens no
+        connection and imports nothing beyond its own stdlib list, and the TUI's fill puts the text in the composer
+        only; sending it stays the person's Enter."""
+        modules = dict(_source_modules())
+        path = "src/plugin_bundle/omh/next_prompt.py"
+        imports = {module for module, _names, _lineno in _imported_modules(modules[path]) if module}
+        self.assertEqual(imports, {"__future__", "collections.abc", "json", "pathlib", "unicodedata"})
+        app = modules["src/tui/app.py"]
+        fill = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef)
+                    and node.name == "_fill_suggestion")
+        called = {node.func.attr for node in ast.walk(fill)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        self.assertEqual(called, {"_live_suggestion", "replace"}, "the fill only fills the composer")
+        # Right's fill (`_edit`), the turn end that arms it and the state read behind it send nothing either.
+        for name in ("_edit", "_arm_suggestion", "_state_suggestion"):
+            function = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef) and node.name == name)
+            calls = {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                     for node in ast.walk(function) if isinstance(node, ast.Call)}
+            self.assertEqual({call for call in calls if "submit" in call or "send" in call}, set(), name)
+        # Only `llm_hooks` takes the instruction, and its one reader gates it on the saved mode, never a terminal's env.
+        takers = {p for p, tree in modules.items() for node in ast.walk(tree)
+                  if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "next_prompt"
+                  and any(alias.name == "INSTRUCTION" for alias in node.names)}
+        self.assertEqual(takers, {"src/plugin_bundle/omh/hooks/llm_hooks.py"})
+        hooks = modules["src/plugin_bundle/omh/hooks/llm_hooks.py"]
+        readers = {node.name for node in ast.walk(hooks) if isinstance(node, ast.FunctionDef)
+                   and any(isinstance(n, ast.Name) and n.id == "INSTRUCTION" for n in ast.walk(node))}
+        self.assertEqual(readers, {"_next_prompt_instruction"})
+        reader = next(node for node in ast.walk(hooks)
+                      if isinstance(node, ast.FunctionDef) and node.name == "_next_prompt_instruction")
+        names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
+        self.assertIn("saved_mode", names)
+        self.assertNotIn("suggest_mode", names)
+
     def test_desktop_dag_event_import_surface_and_owner(self) -> None:
         """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.
 
@@ -2398,6 +2441,25 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "worktree after a symlink is created, to decide whether an allowlisted artifact directory "
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "rev-parse", "HEAD")): (
+        "`git -c core.fsmonitor=false --no-optional-locks rev-parse HEAD` in the Kanban lifecycle "
+        "verifier and completion gate, run through the minimal-environment `run_verification_command` "
+        "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
+        "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
+        "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "requires a clean worktree before and after verification and before completion/review. "
+        "Read-only status check, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
+        "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "verifies that every parent task's committed SHA is an ancestor of the child worktree HEAD "
+        "on stock Hermes. Read-only local ancestry query, not the forbidden `merge` verb; names no "
+        "remote, writes nothing, and OMH never merges branches itself"
     ),
 }
 

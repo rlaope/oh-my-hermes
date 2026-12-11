@@ -184,6 +184,13 @@ FROZEN_HANGUL_TRIGGERS_BY_SKILL: dict[str, int] = {
     # distills its know-how, so it counts only beside a weight word, a
     # parameter count or 모델. A narrowing that costs an entry.
     "model-compression": 5,
+    # 0 -> 4 (2026-12-11, new skill): heretic ships with Korean phrases that
+    # name a model beside the job (모델 검열 제거, 모델 거절 줄이기, 모델 말투
+    # 바꾸기, 학습 없이 모델 동작 수정), with the English base corpus in the same
+    # commit. 검열 제거 and 거절 줄이기 said alone, and 아첨 줄이기 beside a
+    # word of a model, go through `heretic_korean_match`, not the pack, so
+    # 고객 거절 줄이기 and a plain 아첨 줄여줘 stay off it.
+    "heretic": 4,
     "model-setup": 10,  # +3 (모델 세팅/모델 체인/카테고리별 모델): chain-interview vocabulary, owner request 2026-08-21
     "morning-brief": 4,
     "oh-my-hermes": 2,

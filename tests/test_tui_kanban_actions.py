@@ -594,5 +594,102 @@ class RealHermesKanbanTests(unittest.TestCase):
         self.assertTrue(any("--a literal comment" in note for note in client.show(ref).updates))
 
 
+class TuiVerificationBadgeTests(unittest.TestCase):
+    """ORP-3: TUI renders verification_status badges from in-memory fields only."""
+
+    def test_activity_ticket_and_view_render_verification_badges(self) -> None:
+        from omh.tui.kanban_view import KanbanView, activity_ticket
+        from omh.tui.theme import DEFAULT_THEME
+
+        def line_text(line) -> str:
+            return "".join(span.text for span in line)
+
+        for status in ("verified", "unverified", "failed"):
+            row = {
+                "lane_backend": "kanban",
+                "board": "demo",
+                "full_task_id": "t_1a2b3c4d",
+                "action": "Verify receipt",
+                "native_status": "review",
+                "assignee": "mbot",
+                "verification_status": status,
+                "verified_commit_sha": "0123456789abcdef0123456789abcdef01234567",
+            }
+            ticket = activity_ticket(row)
+            self.assertIsNotNone(ticket)
+            assert ticket is not None
+            self.assertEqual(ticket.verification_status, status)
+            rendered = line_text(
+                KanbanView._ticket_line(ticket, 80, "  › [bot] ", DEFAULT_THEME.text, DEFAULT_THEME.hint)
+            )
+            self.assertIn(f"[{status}]", rendered)
+
+            view = KanbanView(KanbanClient({}), lambda: None, [ticket], activity=True)
+            view.page = "details"
+            view.selected = ticket
+            detail_text = "\n".join(line_text(line) for line in view.inline_lines(80, 10, DEFAULT_THEME))
+            self.assertIn(f"[{status}]", detail_text)
+            if status == "verified":
+                self.assertIn("0123456789ab", detail_text)
+
+    def test_kanban_client_read_projects_verification_receipt_readonly(self) -> None:
+        from pathlib import Path
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "kanban" / "boards" / "demo" / "kanban.db"
+            db_path.parent.mkdir(parents=True)
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.execute(
+                    "CREATE TABLE tasks ("
+                    "id TEXT PRIMARY KEY, title TEXT, status TEXT, assignee TEXT, "
+                    "block_kind TEXT, claim_lock TEXT, worker_pid INTEGER, current_run_id INTEGER, "
+                    "model_override TEXT, provider_override TEXT, priority INTEGER DEFAULT 0, "
+                    "created_at REAL DEFAULT 1.0, updated_at REAL DEFAULT 1.0)"
+                )
+                conn.execute(
+                    "CREATE TABLE task_runs (id INTEGER PRIMARY KEY, task_id TEXT, started_at REAL, metadata TEXT)"
+                )
+                conn.execute(
+                    "CREATE TABLE task_events (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, kind TEXT, payload TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO tasks (id, title, status, assignee, current_run_id, updated_at) "
+                    "VALUES ('t_1a2b3c4d', 'Verified', 'done', 'mbot', 7, 1.0)"
+                )
+                conn.execute(
+                    "INSERT INTO task_runs (id, task_id, started_at, metadata) VALUES (7, 't_1a2b3c4d', 1.0, ?)",
+                    (json.dumps({"head_sha": "0123456789abcdef0123456789abcdef01234567"}),),
+                )
+                receipt = {
+                    "schema_version": "kanban_verification_receipt/v1",
+                    "task_id": "t_1a2b3c4d",
+                    "run_id": 7,
+                    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+                    "snapshot_mode": "detached_commit",
+                    "dirty": False,
+                    "checks_digest": "a" * 64,
+                    "checks": [{
+                        "check_id": "unit", "tier": "unit", "exit_code": 0,
+                        "duration_ms": 10, "status": "passed", "artifact_refs": [],
+                    }],
+                    "ok": True,
+                    "verified_at": "2026-12-10T10:00:00Z",
+                }
+                conn.execute(
+                    "INSERT INTO task_events (task_id, kind, payload) VALUES ('t_1a2b3c4d', 'verification_receipt', ?)",
+                    (json.dumps(receipt),),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            client = KanbanClient({"HERMES_KANBAN_HOME": tmp})
+            tickets = client.list("demo")
+            self.assertEqual(len(tickets), 1)
+            self.assertEqual(tickets[0].verification_status, "verified")
+            self.assertEqual(tickets[0].verified_commit_sha, "0123456789abcdef0123456789abcdef01234567")
+
+
 if __name__ == "__main__":
     unittest.main()

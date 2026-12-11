@@ -58,6 +58,7 @@ from .systematic_review_skill import DEFINITION as SYSTEMATIC_REVIEW_DEFINITION
 from .model_compression_skill import DEFINITION as MODEL_COMPRESSION_DEFINITION
 from .skill_eval_skill import DEFINITION as SKILL_EVAL_DEFINITION
 from .bot_template_skill import DEFINITION as BOT_TEMPLATE_DEFINITION
+from .heretic_skill import DEFINITION as HERETIC_DEFINITION
 from .dag_ulw_skill import DEFINITION as DAG_ULW_DEFINITION
 from .decision_prototype_skill import DEFINITION as DECISION_PROTOTYPE_DEFINITION
 from .jev_skills import JEV_DEFINITIONS
@@ -7101,6 +7102,7 @@ _DEFINITIONS = [
             ),
             "Map overlap, missed-run, retry, backfill, and failure-pause onto what Hermes cron does natively and say which choices it cannot honour, so nobody is asked for a policy the runtime ignores; the map is in `references/recurring-surface-choice.md`.",
             f"After activation, read status from Hermes, not from the blueprint: `{NATIVE_CRON_TOOL}` list (state, last_status, next_run_at), `hermes cron runs`, open `hermes cron incidents` (detected or alerted), and read-only `omh hermes cron-proof`.",
+            "When a failing watch needs a code fix, use `omh watches remediate PROFILE:JOB_ID` to inspect a prepared handoff. Open `omh -w` from the intended repository only after confirming it is the right one. The packet is `prepared_not_observed`: it proves no worktree, execution, or fix. Create a Kanban triage ticket only on explicit request.",
             "Expose whether a no-agent watchdog is a candidate without claiming it exists or ran.",
             "A wait on one pull request's checks or review is a monitor job, not a recurring agent run: follow the PR watch recipe in `omh-github-event-ops` (`skill_view(name='omh-github-event-ops', file_path='references/pr-watch.md')`), whose monitor script wakes the agent only when the PR's settled state changes and whose deadline and repeat count end the job.",
             "When the person asks to be told when new mail matches a filter (Gmail), a calendar event is about to start (Google Calendar), a Notion page or database changes, a Linear or Jira issue is assigned to them, an Obsidian vault folder changes, or a Sentry issue opens, follow `references/monitor-recipes.md`: install that recipe's script from `toolkit/monitors/` as the job's monitor script, so the agent wakes only when the script's output changes, and create the job paused until the person confirms.",
@@ -8612,6 +8614,7 @@ _DEFINITIONS = [
             "The question is whether a coding runtime/executor can run at all; use `executor-runtime-readiness`.",
             "The goal is application or system performance rather than the serving endpoint itself; use `ultraperf`.",
             "The ask is producing the smaller weights -- GPTQ or AWQ calibration, pruning, or a distilled student -- and proving they still do the task; use `model-compression`.",
+            "The ask is changing the model's behavior -- sycophancy, slop, refusals -- by editing its weights without training; use `heretic`.",
         ),
         good_example=SkillExample(
             prompt="Serve Qwen on our two A100s for the team and tell me if prefix caching is worth turning on.",
@@ -8717,6 +8720,7 @@ _DEFINITIONS = [
             "The goal is measurable performance of an application or system, not model handling; use `ultraperf`.",
             "The user wants benchmark-superiority or provider-readiness claims without measurements; decline the claim and offer the measurement plan from this skill's checklist.",
             "Making a model's weights smaller or cheaper by quantization, pruning or distillation into a student; use `model-compression`.",
+            "Changing an open-weight model's style or refusal behavior by a training-free weight edit; use `heretic`.",
             "Serving a model behind an endpoint, or benchmarking that endpoint; use `inference-serving`.",
             "Training a model on your own data with SFT, DPO or a LoRA adapter; use `model-finetuning`.",
         ),
@@ -11859,6 +11863,7 @@ _DEFINITIONS.append(
             "The ask is building an application on top of a hosted model -- RAG, structured output, prompt versions; use `llm-app-dev`.",
             "The ask is learning from an OMH run, a missed route, or a skill improvement candidate; use `workflow-learning`.",
             "The ask is a smaller or cheaper copy of an existing network -- quantization, pruning, or distillation into a student whose goal is size; use `model-compression`.",
+            "The ask is removing a behavior such as sycophancy or refusals without a training run, by ablating a direction in the weights; use `heretic`.",
         ),
         good_example=SkillExample(
             prompt="should we fine-tune a model for our support replies or is a better prompt enough",
@@ -12606,6 +12611,7 @@ _DEFINITIONS.extend(
         MODEL_COMPRESSION_DEFINITION,
         SKILL_EVAL_DEFINITION,
         BOT_TEMPLATE_DEFINITION,
+        HERETIC_DEFINITION,
         GEOSPATIAL_ANALYSIS_DEFINITION,
         SPRITE_FORGE_DEFINITION,
         BIOMEDICAL_EVIDENCE_DEFINITION,

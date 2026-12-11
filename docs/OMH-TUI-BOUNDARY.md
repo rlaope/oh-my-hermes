@@ -10,6 +10,56 @@ what a user sees is in [Installation](INSTALLATION.md).
 
 ## Launch and the gateway child
 
+The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
+--tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
+launcher still resolves the profile, resume target, working directory,
+worktree (`-w` / `--worktree`), and session ownership, then starts OMH's
+frontend in place of its own. A session the person closes there exits with
+OMH's own code (`CLOSED_EXIT`) instead of 0, which Hermes' launcher prints no
+exit summary for (it prints one, naming `hermes --tui --resume`, only for 0 and
+130); `omh` then prints its exit card, with only the `omh` way back, and
+returns 0. When launched with `-w` / `--worktree`, `omh` forwards `--worktree` to
+`hermes --tui` (rejecting `--resume` and `--continue`, skipping dropped-session
+auto-resume and claiming, and omitting `--worktree` on update relaunch) and
+sets `OMH_TUI_WORKTREE_LAUNCH=1` (`WORKTREE_LAUNCH_ENV`). Normal close then
+exits `0` instead of `CLOSED_EXIT`, so Hermes' launcher runs
+`session_worktree.finish(..., ask=True)` for clean-worktree removal or its
+`keep / archive / discard` prompt before `omh` prints its exit card. That
+frontend spawns one child at a time, with the interpreter, import path and
+environment the launcher handed it, and speaks the stdio JSON-RPC of Hermes'
+`tui_gateway` to it. The child is `src/tui/attach/gateway_attach.py`, run by
+path on Hermes' interpreter and imported by nothing in OMH. On a Hermes that
+has the shared-gateway attach API (Hermes 9595c3f345 and later refuse the stdio
+entry beside a running gateway) it reaches the profile's gateway as Hermes' own
+Ink TUI does, whether or not one was running: Hermes' `ensure_gateway_runtime`
+finds it or starts it (an unmanaged gateway daemon with idle exit, or the
+gateway service the person installed, which Hermes starts through launchctl or
+systemd), a session ticket comes from the home's private control socket (on
+Windows, where that endpoint is a named pipe, Hermes' own `attach_gateway`
+ensures the gateway and mints the ticket, as Ink's bootstrap does), and
+`websockets.asyncio.client.connect` dials the loopback socket Hermes names. It
+translates between the stdio wire and the gateway's canonical one only where
+they differ (the launch policy riding `session.create`, a detach for a close, a
+rewind as Hermes' revision-fenced `session.mutate`, a steer or a stop carrying
+the execution generation of the turn it acts on, images staged through
+Hermes' `image.attach_bytes`, approvals and clarify questions the gateway asks
+as events, and a command the person typed that the gateway's `slash.exec`
+refuses but runs through a call of its own, `/compress` and `/undo` among
+them, sent as that call, as Ink sends it), and passes everything else as it
+is. On any other Hermes it runs
+Hermes' stdio entry in its own process, as before. Which one is decided by what
+imports in that Hermes, never by an error's wording. When that child exits on
+its own with a failure (never after a normal exit, after the person quits, or
+for a gateway another runtime owns), it spawns it again the same way and
+resumes the session that was open (`session.resume`), at most 3 times in 60 s,
+as Hermes' own TUI does: the open question and those waiting behind it close
+unanswered, a turn that was running is reported lost and never sent again, and
+past that limit it exits as it would without recovery, naming `omh --resume
+<id>` (with `-p` for a named profile) when `omh` launched it, and `hermes --tui`
+otherwise. A reply that shows the gateway no longer speaks the declared
+contract ends the session the same way. The attach refusal still names Hermes'
+own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
+
 ### Proofreading
 
 Proofreading is opt-in. Alt+P explicitly checks the draft. With
@@ -55,48 +105,39 @@ One in-flight request finishes before the latest eligible generation is checked.
 No per-keystroke or stale-result transcript notices are added. No server
 installation or startup happens automatically. Only tui/app.py imports the client.
 
-The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
---tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
-launcher still resolves the profile, resume target, working directory and
-session ownership, then starts OMH's frontend in place of its own. A session
-the person closes there exits with OMH's own code (`CLOSED_EXIT`) instead of
-0, which Hermes' launcher prints no exit summary for (it prints one, naming
-`hermes --tui --resume`, only for 0 and 130); `omh` then prints its exit
-card, with only the `omh` way back, and returns 0. That
-frontend spawns one child at a time, with the interpreter, import path and
-environment the launcher handed it, and speaks the stdio JSON-RPC of Hermes'
-`tui_gateway` to it. The child is `src/tui/attach/gateway_attach.py`, run by
-path on Hermes' interpreter and imported by nothing in OMH. On a Hermes that
-has the shared-gateway attach API (Hermes 9595c3f345 and later refuse the stdio
-entry beside a running gateway) it reaches the profile's gateway as Hermes' own
-Ink TUI does, whether or not one was running: Hermes' `ensure_gateway_runtime`
-finds it or starts it (an unmanaged gateway daemon with idle exit, or the
-gateway service the person installed, which Hermes starts through launchctl or
-systemd), a session ticket comes from the home's private control socket (on
-Windows, where that endpoint is a named pipe, Hermes' own `attach_gateway`
-ensures the gateway and mints the ticket, as Ink's bootstrap does), and
-`websockets.asyncio.client.connect` dials the loopback socket Hermes names. It
-translates between the stdio wire and the gateway's canonical one only where
-they differ (the launch policy riding `session.create`, a detach for a close, a
-rewind as Hermes' revision-fenced `session.mutate`, a steer or a stop carrying
-the execution generation of the turn it acts on, images staged through
-Hermes' `image.attach_bytes`, approvals and clarify questions the gateway asks
-as events, and a command the person typed that the gateway's `slash.exec`
-refuses but runs through a call of its own, `/compress` and `/undo` among
-them, sent as that call, as Ink sends it), and passes everything else as it
-is. On any other Hermes it runs
-Hermes' stdio entry in its own process, as before. Which one is decided by what
-imports in that Hermes, never by an error's wording. When that child exits on
-its own with a failure (never after a normal exit, after the person quits, or
-for a gateway another runtime owns), it spawns it again the same way and
-resumes the session that was open (`session.resume`), at most 3 times in 60 s,
-as Hermes' own TUI does: the open question and those waiting behind it close
-unanswered, a turn that was running is reported lost and never sent again, and
-past that limit it exits as it would without recovery, naming `omh --resume
-<id>` (with `-p` for a named profile) when `omh` launched it, and `hermes --tui`
-otherwise. A reply that shows the gateway no longer speaks the declared
-contract ends the session the same way. The attach refusal still names Hermes'
-own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
+### Next-prompt suggestion
+
+The next-prompt suggestion is opt-in and off by default: `OMH_SUGGEST=1`
+(`hermes`), `OMH_SUGGEST=state`, or `omh theme suggest on|hermes|state`, with
+`OMH_SUGGEST=0` holding it off in one terminal. `OMH_SUGGEST` is read by the
+TUI in that terminal only: the OMH plugin inside Hermes asks for a block only
+when the saved choice is `hermes`, whatever a terminal says, so `OMH_SUGGEST=1`
+over a saved `off` shows state suggestions only, and `OMH_SUGGEST=0` over a
+saved `hermes` hides them while Hermes is still asked. The plugin tells
+platforms apart by Hermes' `platform` value alone, and Hermes' own `hermes
+--tui` reports `tui` as the OMH TUI does: with the saved choice `hermes`, its
+turns get the instruction too, and only its final text, not its stream, loses
+the block. So do omher's chats: its bridge opens sessions with no source, which
+Hermes resolves to `tui`, so the raw fence can show in omher's stream until
+omher reads the contract itself (phase 2). After a turn ends complete, the
+TUI shows one suggested next prompt as ghost text in the empty main composer,
+in the placeholder's place. In `hermes` mode it is the reply's own fenced
+`omh-next` block, which the OMH plugin asked for in the same turn and which the
+TUI hides while it streams and does not draw once it ends the reply
+(`plugin_bundle/omh/next_prompt.py`); without a
+block, and always in `state` mode, it is built from OMH's state (the session's
+DAG run, then its plan's next item) with no model call. The TUI makes no call
+for it either way.
+
+Tab on the empty composer fills the composer with it, and so does Right; an
+open `/` or `@` menu keeps Tab, as do Vim's leader and the `:` line. Esc
+dismisses it, and any other key drops it. It applies only to the turn it came
+from: a turn that starts or another session drops it, and it does not show
+while a draft, a queued line or an open question is pending, while a turn runs,
+or in a subagent's view. An IME's committed syllable reaches the composer
+before the key that committed it, so that Tab finds the composer no longer empty
+and does not fill the suggestion. Filling is one `Composer.replace` with its
+undo. Nothing sends the suggestion: Enter stays the person's.
 
 ## What it sends and answers
 
@@ -626,6 +667,41 @@ environments refused:
   changes inline. The operations menu provides copy-only commands for worker
   recovery and archive, as well as board administration. Per-task reasoning
   effort and archive restore are unavailable.
+
+## Watch actions
+
+The strip has keyboard focus without changing the chat draft. Enter selects an
+operation. Only a fresh `y` after the confirmation is painted submits it; Esc
+returns without submitting, and any other key only takes the confirmation back.
+With nothing armed, Esc or Ctrl+C during a running turn stops the turn in one
+press, as without the strip. Losing focus or resizing disarms confirmation.
+The narrow strip keeps the short outcome and refresh key visible.
+
+`src/tui/watch_actions.py` is the bounded operator adapter for Hermes' native
+cron CLI (`hermes -p <profile> cron ...`). Before mutating, it reads the watch
+target read-only through `cron_proof_payload()` (`src/maintenance/cron_proof.py`)
+and never writes `jobs.json`, `executions.db`, or incident state directly.
+
+- Fast verbs (`pause`, `resume`, `cancel`, `incidents ack`, `doctor`) run with
+  `shell=False`, `stdin=DEVNULL`, `timeout=30`, explicit `-p <profile>`
+  (including `-p default`), `HERMES_HOME` pinned to the inspected root, and
+  `GATEWAY_MARKERS` stripped from the child environment.
+- It refuses to run whenever any worker or cron fencing marker is set
+  (`HERMES_KANBAN_TASK`, `HERMES_DELEGATED_CHILD_CONTEXT`, `HERMES_KANBAN_DB`,
+  `HERMES_CRON_SESSION`, `_HERMES_CRON_WORKER_BOOT`).
+- Before executing a job-targeted fast verb with a checkpoint, it rereads
+  `cron_proof_payload()` and raises `RefreshRequired` if the job's state moved;
+  this preflight is not an atomic compare-and-swap against concurrent Hermes
+  cron writes.
+- Post-write verification distinguishes real mutations from Hermes exit-0 no-ops
+  (`cancel` "Nothing to cancel", `incidents ack` "not found or already closed",
+  and unchanged `pause`/`resume` enabled state), and treats `cron doctor` exit 1
+  with findings as `status="findings"` rather than a crash.
+- Synchronous `hermes -p <profile> cron run <job_id>` is refused under a 30s
+  timeout and refused whenever running inside the OMH TUI
+  (`OMH_TUI_SESSION_FILE`); it requires explicit `foreground=True` from a CLI
+  surface because Hermes executes `cron run` inline up to `HERMES_CRON_TIMEOUT`
+  (600s default).
 
 ## Sessions it refuses, and what it writes
 

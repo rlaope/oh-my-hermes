@@ -126,6 +126,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TextIO
 from concurrent.futures import Future
 
 from ..plugin_bundle.omh.hud_text import elapsed_text
+from ..plugin_bundle.omh.next_prompt import MODE_HERMES, state_suggestion, suggest_mode
 from ..commands.theme_picker import (
     KEY_DOWN,
     KEY_ENTER,
@@ -151,7 +152,7 @@ from ..skin_pack import (
     write_wallpaper_choice,
 )
 from . import gateway_contract as contract
-from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
+from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, NOTHING, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
 from .frame import INFO_INSET, MODE_ACCEPT, MODE_ACCEPT_PLAN, MODE_NORMAL, MODE_PLAN, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
 from .git_status import GitWatcher
 from .inline_image import MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, preview_from
@@ -211,7 +212,7 @@ from .keys import (
 from .generation_watch import GenerationWatch, watch_for
 from .launch import (
     CLOSED_EXIT, ONBOARD_ENV, ONBOARD_LANG_ENV, PICK_SESSION_ENV, RELAUNCH_EXIT, RELAUNCH_FILE_ENV, RUNTIME_ENV, RUNTIME_OWN_VALUE,
-    SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN, request_fallback, request_relaunch,
+    SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN, WORKTREE_LAUNCH_ENV, request_fallback, request_relaunch,
 )
 from .agent_view import (
     AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin, pause_dag_run, resume_dag_run,
@@ -275,6 +276,7 @@ from .panels import (
     graph_is_dag,
     hud_chips,
     panel_lines,
+    plan_next_item,
     plan_room_collapsed,
     plan_state,
     plan_text,
@@ -443,6 +445,7 @@ if TYPE_CHECKING:
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
     from .kanban_view import KanbanView
+    from .watch_action_view import WatchActionStrip
     from . import profile_sessions
     from .session_seen_store import SessionSeenStore
 
@@ -766,6 +769,9 @@ LOGO_MIN_ROWS = 24
 LAST_SESSION_LIMIT = 3
 LAST_SESSION_NOTICE = "last session: {label} · /resume {id} reopens it"
 PLACEHOLDER = "Ask Hermes anything"
+# The opt-in next-prompt suggestion (`plugin_bundle/omh/next_prompt.py`) as the empty composer's ghost text: Tab, or
+# Right, fills the composer with it; it is never sent for the person.
+SUGGESTION_PLACEHOLDER = "{text}  · Tab"
 # The launch card (`launch_card`): none (a resumed session, or after /new or a switch), live in the region until the
 # first prompt is sent, then kept in scrollback above it, and printed again under the banner by a full redraw.
 CARD_NONE = "none"
@@ -2823,6 +2829,11 @@ class App(ModesMixin, AgentViewMixin):
         # person's own last prompt (AUTO_CONTINUE_LIMIT).
         self.auto_continue: tuple[str, float] | None = None
         self.auto_continues = 0
+        # The opt-in next-prompt suggestion (`OMH_SUGGEST`, `omh theme suggest`; off by default): its mode, read once,
+        # and the suggestion the last turn's end armed, with the session it is for; None when there is none. A turn
+        # that starts, another session, Esc and any key but Tab or Right drop it; it only ever fills the composer.
+        self.suggest_mode = suggest_mode(self.environ, self._omh_home())
+        self.suggestion: tuple[str, str] | None = None
         # The running turn is one this TUI submitted (a prompt was out at its `message.start`): only such a turn goes on
         # by itself. Another client's Stop on a shared gateway, or Hermes' voice barge-in, ends one the TUI never sent.
         self.turn_ours = False
@@ -2866,6 +2877,7 @@ class App(ModesMixin, AgentViewMixin):
         self.kanban_rows: tuple[Mapping[str, Any], ...] = ()
         self.kanban_focus: KanbanView | None = None
         self.kanban_suspended: KanbanView | None = None
+        self.watch_actions: WatchActionStrip | None = None
         self.kanban_room = 0
         self.pager: Pager | None = None
         self.copy_noted_at: float | None = None  # when the pager's footer or `copy_note` started saying what a copy did
@@ -3937,6 +3949,18 @@ class App(ModesMixin, AgentViewMixin):
         self._poll_view_when_due()
         self._take_hud()
         self._take_watch_pulse()
+        if self.watch_actions is not None and self.watch_actions.take():
+            result = self.watch_actions.result
+            if result is not None:
+                if self.watch_pulse is not None:
+                    self.watch_pulse.refresh()
+                # Only the adapter's bounded, terminal-clean result belongs in the main view.
+                from .markdown import clean_text
+
+                self.transcript.add_notice(clean_text(result.summary)[:400])
+                for finding in result.findings[1:5]:
+                    self.transcript.add_notice(clean_text(finding)[:400])
+            self.dirty = True
         self._take_board()
         self._take_dag_history()
         self._take_dag_resume()
@@ -3966,6 +3990,10 @@ class App(ModesMixin, AgentViewMixin):
         if data:
             self.input_at = self.clock()
             events = self.decoder.feed(data)
+            if self.watch_actions is not None and (
+                self.decoder.unfocused_at is not None or b"\x1b[O" in data
+            ):
+                self.watch_actions.disarm()
         elif self.clock() - self.input_at >= self.flush_silence:
             # A report the terminal sent before an off may still be on its way: the decoder waits for it.
             events = self.decoder.flush(self._report_may_follow(), self.mouse_off_at)
@@ -4830,6 +4858,8 @@ class App(ModesMixin, AgentViewMixin):
             return RELAUNCH_AFTER_TURN
         if self.gateway_restart is not None or self.respawn_reason:
             return RELAUNCH_AFTER_GATEWAY
+        if self.watch_actions is not None and self.watch_actions.working:
+            return ""
         if self.slot is not None or self._switching() or self.pager is not None or self.chains_open or any(
                 (self.picker, self.model_picker, self.launch_picker, self.rewind_picker)):
             return ""
@@ -5357,6 +5387,7 @@ class App(ModesMixin, AgentViewMixin):
                 self.bg_done = None  # the session is awake: the row's offer was for an idle one
                 # A turn started (this TUI's prompt, another client's): a `continue` that waited is not sent into it.
                 self.auto_continue, self.auto_continue_out = None, False
+                self.suggestion = None  # a suggestion is for the turn it came from, never one running
                 self.hermes_next_due = None  # Hermes' next prompt, or any turn: the queue goes at its end
                 self.turn_ours = self.turn_pending
                 self._note_turn(TURN_OPEN)  # its end, once seen, says how it ended (`turn_ends`)
@@ -5378,6 +5409,7 @@ class App(ModesMixin, AgentViewMixin):
                 self._alert_turn_end(seconds)
                 self._turn_ended(failed=isinstance(payload, Mapping) and as_text(payload.get("status")) == "error",
                                  steer_next=steer_next)
+                self._arm_suggestion(payload)
                 assistant_block = self.transcript.last_completed_assistant
                 self.transcript.last_completed_assistant = None
                 persisted = payload.get("persisted_turn") if isinstance(payload, Mapping) else None
@@ -5997,6 +6029,8 @@ class App(ModesMixin, AgentViewMixin):
 
     def _on_event_input(self, event: Key | Paste | Mouse) -> None:
         self._settle_kanban()
+        if self.watch_actions is not None and not self._watch_actions_available():
+            self.watch_actions.disarm()
         if self._close_stale_chart_pager():
             return  # this input belonged to the old chart, not the composer or its replacement
         if self.proofread_review is not None and not self._proofread_foreground():
@@ -6035,6 +6069,24 @@ class App(ModesMixin, AgentViewMixin):
             elif not self.pager.handle_key(event, self.size[1]):
                 self._leave_pager()
             return
+        if self.watch_actions is not None and self._watch_actions_available():
+            strip = self.watch_actions
+            if strip.confirming is None and isinstance(event, Key) and self._busy() and (
+                event.name == ESCAPE or (event.name == CHAR and event.ctrl and not event.alt and event.char == "c")
+            ):
+                # Nothing armed and a turn running: Esc and Ctrl+C stop it in one press, as on main. The strip steps
+                # aside unless a Hermes call is in flight, whose outcome it still owes. Between turns both only close
+                # the strip (`WatchActionStrip.handle_key`), so a kept chat draft is never cleared by them.
+                if not strip.working:
+                    self.watch_actions = None
+                self.dirty = True
+            else:
+                if not isinstance(event, Key):
+                    strip.disarm()  # a paste only takes a confirmation back, as any other key does
+                elif not self._display_key(event) and not strip.handle_key(event):
+                    self.watch_actions = None
+                self.dirty = True
+                return
         if self.kanban_focus is not None and self._kanban_available() and (
             self._kanban_display_key(event) or self._kanban_interrupts(event)
         ):
@@ -6578,6 +6630,12 @@ class App(ModesMixin, AgentViewMixin):
     def _edit(self, composer: Composer, event: Key | Paste) -> ComposerAction:
         """`event` to `composer`, the person's own key: an edit reopens the `/` menu at its top; a history recall keeps
         it closed over the recalled text (`menu_closed`) until the next edit."""
+        if composer is self.composer and self.suggestion is not None:
+            bare = isinstance(event, Key) and not (event.ctrl or event.alt or event.shift or event.reported_shift)
+            if bare and event.name == RIGHT and self._fill_suggestion():  # type: ignore[union-attr]
+                return NOTHING
+            if not (bare and event.name == TAB):  # type: ignore[union-attr]
+                self.suggestion = None  # any key but Tab, which fills it (`_accept_completion`), drops it
         before, editing, visual = composer.text, composer.normal, composer.visual
         before_history = composer.history_index
         action = composer.handle(event)
@@ -7117,6 +7175,8 @@ class App(ModesMixin, AgentViewMixin):
         """
         if getattr(signal, "SIGTSTP", None) is None:
             return
+        if self.watch_actions is not None:
+            self.watch_actions.disarm()
         self._set_mouse(False)
         self.selection.forget()  # its rows are painted as they were flushed (`LiveRegion.clear`); the next region has none
         # The session's rows on the screen go back on the terminal's own background (and on a standard terminal follow
@@ -7200,6 +7260,9 @@ class App(ModesMixin, AgentViewMixin):
             return True
         if self._menu_entries():
             self.menu_closed = self.composer.text
+            return True
+        if self._live_suggestion():
+            self.suggestion = None  # dismissed: Esc does nothing else this press
             return True
         if self._chart_dock() is not None:
             self._screen_transcript().freeze_chart()
@@ -8549,6 +8612,8 @@ class App(ModesMixin, AgentViewMixin):
         return True
 
     def _accept_completion(self) -> None:
+        if self._fill_suggestion():  # an empty composer only, so an open `/` or `@` menu keeps Tab
+            return
         entries, token = self._menu_entries(), self._menu_token()
         if entries and token is not None:
             # Only the token is replaced; the text on both sides stays. A space already after it is the one the
@@ -9348,6 +9413,55 @@ class App(ModesMixin, AgentViewMixin):
         """The person did something that moves past the waiting `continue`: it is not sent, and a notice says why."""
         if self.auto_continue is not None:
             self._hold_auto_continue(why)
+
+    def _arm_suggestion(self, payload: Any) -> None:
+        """At a `message.complete`: the next-prompt suggestion for this session, while the feature is on (off by
+        default) and the turn completed. `hermes` mode takes the reply's own `omh-next` block (`Transcript.
+        next_suggestion`), else, as `state` mode always does, one built from OMH's state with no model call.
+        It shows only while the person's own state leaves it room (`_live_suggestion`)."""
+        self.suggestion = None
+        if not self.suggest_mode or not self.sid or not isinstance(payload, Mapping):
+            return
+        status = as_text(payload.get("status")) or "complete"
+        if status != "complete" or payload.get("partial") or payload.get("paused"):
+            return
+        text = self.transcript.next_suggestion if self.suggest_mode == MODE_HERMES else ""
+        if not text:
+            text = self._state_suggestion()
+        if text:
+            self.suggestion = (text, self.stored_id or self.sid)
+
+    def _state_suggestion(self) -> str:
+        """A suggestion from OMH's own state for this session: its DAG run (paused, or open), else its plan's next item."""
+        graph = self._read_dag_graph()
+        payload = self.hud.payload if self.hud is not None else None
+        return state_suggestion(
+            dag_open=bool(graph and graph.get("dag_open")), dag_paused=bool(graph and graph.get("dag_paused")),
+            plan_item=plan_next_item(payload),
+        )
+
+    def _live_suggestion(self) -> str:
+        """The suggestion the empty main composer shows, or "": only for the session it came from, between turns, with
+        the composer the person's (no question, picker, view or redirect), and nothing of theirs pending (a draft, a
+        queued line, an open question: `_auto_continue_held`)."""
+        if self.suggestion is None:
+            return ""
+        text, session = self.suggestion
+        if not self.sid or session != (self.stored_id or self.sid) or self.composer.text or self.composer.normal:
+            return ""
+        if self.viewing is not None or self.tell_draft is not None or not self._composer_open() or self._busy():
+            return ""
+        return "" if self._auto_continue_held() else text
+
+    def _fill_suggestion(self) -> bool:
+        """Tab or Right on the empty composer: the live suggestion fills it (one undo step) and is spent; True when it
+        did. Nothing is sent: Enter stays the person's."""
+        text = self._live_suggestion()
+        if not text:
+            return False
+        self.suggestion = None
+        self.composer.replace(0, 0, text)
+        return True
 
     def _give_back_prompt(self, text: str, images: Sequence[Attachment] = ()) -> None:
         """A prompt that never went goes back to the draft (`_give_back`); the TUI's own `continue` is no draft of the
@@ -12125,7 +12239,15 @@ class App(ModesMixin, AgentViewMixin):
         reader.start(self._wake_loop)
 
     def _watches(self, arg: str) -> None:
-        """This machine's Hermes cron watches and health, read-only, in the pager (`BotBoard`)."""
+        """Browse watches or open an explicitly targeted action strip."""
+        mode, _, target = arg.strip().partition(" ")
+        if mode.lower() == "act":
+            profile, sep, job_id = target.strip().partition(":")
+            if not sep or not profile or not job_id:
+                self.transcript.add_notice("Use /watches act PROFILE:JOB_ID, or press a in Watch detail.")
+                return
+            self._open_watch_actions(profile, job_id)
+            return
         from .bot_board import BoardReader, BoardView, BotBoard  # on demand, like `_bots`
 
         if self.board_reader is None:
@@ -12144,6 +12266,28 @@ class App(ModesMixin, AgentViewMixin):
         reader.start(self._wake_loop)
         reader.show(board.view)
 
+    def _watch_actions_available(self) -> bool:
+        return self.size[0] >= 40 and self._kanban_available() and self.kanban_focus is None
+
+    def _open_watch_actions(self, profile: str, job_id: str) -> None:
+        if not self._watch_actions_available():
+            self.transcript.add_notice("Watch actions need a terminal at least 40 columns wide and room beneath the composer.")
+            return
+        if self.watch_actions is not None and self.watch_actions.working:
+            self.transcript.add_notice("A watch action is already in progress.")
+            return
+        from .launch import BOTS_HOME_ENV
+        from .watch_action_view import WatchActionStrip
+        from .watch_actions import WatchActions
+
+        root = self.environ.get(BOTS_HOME_ENV) or self.environ.get("HERMES_HOME")
+        if not root:
+            self.transcript.add_notice("The Hermes home for watch actions is unavailable.")
+            return
+        self.watch_actions = WatchActionStrip(WatchActions(Path(root), self.environ), profile, job_id, self._wake_loop)
+        self.escape_armed = None
+        self.dirty = True
+
     def _stage_watch_draft(self, prompt: str) -> None:
         """Stage a new-watch prompt into the composer in INSERT mode, guarding any live draft."""
         def apply(draft: Composer, _approved: object = None) -> None:
@@ -12154,7 +12298,7 @@ class App(ModesMixin, AgentViewMixin):
 
         if self._live_draft_nonempty():
             self._confirm_draft_effect(
-                "Replace the current draft with the new watch prompt?",
+                "Replace the current draft with the watch prompt?",
                 "Replace draft",
                 apply,
             )
@@ -12882,6 +13026,8 @@ class App(ModesMixin, AgentViewMixin):
         one saved on the way in. It is no agent's log: `_open_agent_log` names
         the agent once this returns.
         """
+        if self.watch_actions is not None:
+            self.watch_actions.disarm()
         if self.pager is None:
             self.terminal.write(ALT_SCREEN_ON)
         self._drop_selection()  # the main screen comes back with it, and the next frame there paints it off
@@ -12900,6 +13046,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _leave_pager(self) -> None:
         pending_draft = getattr(self.pager, "pending_draft", None)
+        watch_target = getattr(self.pager, "pending_watch_action_target", None)
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
         self.log_agent = ""
@@ -12911,6 +13058,8 @@ class App(ModesMixin, AgentViewMixin):
         self.composer._drop_pending()
         if isinstance(pending_draft, str) and pending_draft:
             self._stage_watch_draft(pending_draft)
+        if watch_target is not None:
+            self._open_watch_actions(*watch_target)
         if self.redraw_after_pager:
             self.redraw_after_pager = False
             self._full_redraw()
@@ -12933,6 +13082,8 @@ class App(ModesMixin, AgentViewMixin):
         self.selection.forget()
         self.selected_lines = {}
         self.region.forget_marks()
+        if self.watch_actions is not None:
+            self.watch_actions.disarm()
         self._take_size()
         self.dirty = True
         if self.pager is not None:
@@ -13466,6 +13617,9 @@ class App(ModesMixin, AgentViewMixin):
         cols, rows = self.size
         self._settle_list()
         self._settle_kanban()
+        watch_strip = self.watch_actions if self._watch_actions_available() else None
+        if watch_strip is None and self.watch_actions is not None:
+            self.watch_actions.disarm()
         self._write_title()
         self._sync_ground()
         self._sync_cursor_shape()
@@ -13637,9 +13791,11 @@ class App(ModesMixin, AgentViewMixin):
             frame = padded()
             lower = 0
         self._keep_selection_true(stable, frame.lines)
-        cursor = None if self.kanban_focus is not None and self._kanban_available() else frame.cursor
+        cursor = None if watch_strip or (self.kanban_focus is not None and self._kanban_available()) else frame.cursor
         self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
+        if watch_strip is not None and frame.budget.info and self.decoder.unfocused_at is None:
+            watch_strip.mark_painted(self.clock())
         self._flush_pending_transcript_acks(cols, rows)
         self.ambient_at = self.clock()
         self.frame_budget = frame.budget
@@ -13692,6 +13848,9 @@ class App(ModesMixin, AgentViewMixin):
         """What an empty composer says: `Message @<name>…` while a subagent's session is on screen."""
         if self.tell_draft is not None:
             return TELL_PLACEHOLDER
+        suggestion = self._live_suggestion()
+        if suggestion:
+            return SUGGESTION_PLACEHOLDER.format(text=suggestion)
         return VIEW_PLACEHOLDER.format(name=self.viewing.name) if self.viewing is not None else PLACEHOLDER
 
     def _screen_transcript(self) -> Transcript:
@@ -13759,6 +13918,10 @@ class App(ModesMixin, AgentViewMixin):
         shows the agents itself, and the line says its keys. The line starts `_info_inset()` cells in.
         """
         inset = self._info_inset()
+        if self.watch_actions is not None and self._watch_actions_available():
+            label = "Watch · "
+            hint = self.watch_actions.inline_hint(max(0, cols - inset - cell_width(label)))
+            return (Span(" " * inset), Span(label, self.theme.menu_current), Span(hint, self.theme.text))
         say: str | tuple[str, ...] = ""
         say_style = None
         armed = self.escape_armed
@@ -15020,7 +15183,7 @@ def _run(
                 spawned_client.close(grace=CLOSE_GRACE_SECONDS, terminate_grace=TERMINATE_GRACE_SECONDS)
     if app.farewell:
         _say(stderr, app.farewell)
-    return CLOSED_EXIT if code == 0 and environ.get(SESSION_FILE_ENV) else code
+    return CLOSED_EXIT if code == 0 and environ.get(SESSION_FILE_ENV) and not environ.get(WORKTREE_LAUNCH_ENV) else code
 
 
 def main(
