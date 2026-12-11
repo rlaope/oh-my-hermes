@@ -332,6 +332,40 @@ class WatchRemediationTests(unittest.TestCase):
             with self.assertRaisesRegex(KanbanError, "not found or is archived"):
                 client.validate_worktree_board_and_project("default", project="match")
 
+    def test_default_board_metadata_is_read_where_hermes_writes_it(self) -> None:
+        # Hermes keeps the default board's board.json at <root>/kanban/boards/default/, not beside <root>/kanban.db.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hermes"
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            _create_kanban_db(root / "kanban.db")
+            meta = root / "kanban" / "boards" / "default" / "board.json"
+            meta.parent.mkdir(parents=True)
+            meta.write_text(json.dumps({"default_workdir": str(repo)}), encoding="utf-8")
+            client = KanbanClient({"HERMES_HOME": str(root), "HERMES_KANBAN_HOME": str(root)})
+            ok = client.validate_worktree_board_and_project("default")
+            self.assertEqual(ok["source"], "board_default_workdir")
+            self.assertEqual(ok["repo_path"], str(repo))
+
+    def test_unreadable_projects_db_refuses_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hermes"
+            root.mkdir()
+            _create_kanban_db(root / "kanban.db")
+            (root / "projects.db").write_bytes(b"not a sqlite database" * 64)
+            client = KanbanClient({"HERMES_HOME": str(root), "HERMES_KANBAN_HOME": str(root)})
+            with (
+                patch("omh.tui.kanban_actions.subprocess.run", side_effect=AssertionError("must not spawn")),
+                self.assertRaisesRegex(KanbanError, "Could not read Hermes project or board metadata"),
+            ):
+                client.create_triage_worktree_ticket(
+                    board="default",
+                    title="Test",
+                    body="Body",
+                    idempotency_key="watch-remediate:default:j1:inc_1",
+                    project="omh",
+                )
+
     def test_create_triage_worktree_ticket_scrubs_gateway_and_detects_dedup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "hermes"

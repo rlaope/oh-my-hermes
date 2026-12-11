@@ -807,8 +807,9 @@ def _installer_generation() -> Path | None:
 def _relaunch_argv(args: argparse.Namespace, closed: tuple[str, str, tuple[str, ...]]) -> list[str]:
     """The bare launch that reopens the session the TUI left for an update: this launch's homes, scope and profile,
     then `--resume <id>`; no `--resume` when nothing was said in it (Hermes keeps no such session to reopen) or the
-    TUI recorded none, so a new session opens as at the first launch. `--continue` and `--worktree` are not carried:
-    `--resume <id>` already points to the session and its recorded worktree cwd."""
+    TUI recorded none, so a new session opens as at the first launch. `--continue` is not carried, and `--worktree`
+    only when no `--resume` is: `--resume <id>` already points to the session and its recorded worktree cwd, while a
+    new session from `omh -w` must open in a new worktree again, not in the checkout `omh` was started from."""
     argv: list[str] = []
     for value, flag in ((args.omh_home, "--omh-home"), (args.hermes_home, "--hermes-home"),
                         (getattr(args, "scope", None), "--scope"), (getattr(args, "tui_profile", None), "--profile")):
@@ -817,6 +818,8 @@ def _relaunch_argv(args: argparse.Namespace, closed: tuple[str, str, tuple[str, 
     session_id, hermes_home, _earlier = closed
     if session_id and not _nothing_said(Path(hermes_home) / "state.db", session_id, args):
         argv += ["--resume", session_id]
+    elif getattr(args, "tui_worktree", None):
+        argv.append("--worktree")
     return argv
 
 

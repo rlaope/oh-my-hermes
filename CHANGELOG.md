@@ -14,6 +14,15 @@ All notable changes will be documented here.
   unattended runs may comment on it (never merge, close or force-push). Adopted records carry `"adopted": true` and
   never count against a run's one-PR cap, which still holds for a one-shot run without a session id.
 
+- **`omh -w` opens the terminal in a Hermes worktree, and a failing watch can be turned into a worktree fix or a
+  deduplicated triage ticket (#3534 by @DanRioDev).** Bare `omh -w`/`--worktree` passes `--worktree` to Hermes,
+  refuses `--resume`, `--continue` and subcommands, skips auto-resume, and exits 0 instead of 77 on a clean quit so
+  Hermes asks keep / archive / discard for a dirty or unpushed worktree; plain `omh` still exits 77. An update
+  relaunch of a new `-w` session opens in a new worktree again. `omh watches remediate PROFILE:JOB_ID` prepares a
+  read-only remediation packet for a `needs_action` watch; only `--create-ticket` runs `hermes kanban create
+  --workspace worktree --triage --idempotency-key ...` (body on stdin, no shell), after checking the project in
+  `projects.db` read-only. In the watch detail, `e` stages that prompt in the draft without writing anything.
+
 - **Code review now runs two model lanes, `review-deep` and `review-wide`, side by side.** The model-chain
   category `review` splits in two (owner decision). `review-deep` is diff-level correctness, a different model
   trying to break the diff: GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh`. `review-wide` reads the code around the

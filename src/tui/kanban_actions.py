@@ -346,8 +346,11 @@ class KanbanClient:
         if not SLUG.fullmatch(board):
             raise KanbanError("Invalid board name.")
         db_path = self._path(board)
-        board_json_path = db_path.with_name("board.json")
-        if db_path.is_symlink() or db_path.parent.is_symlink() or board_json_path.is_symlink():
+        # Hermes keeps every board's board.json under kanban/boards/<slug>/, `default` included,
+        # although the default board's DB stays at <root>/kanban.db (hermes_cli.kanban_db.board_dir).
+        board_json_path = self.root / "kanban" / "boards" / board / "board.json"
+        if (db_path.is_symlink() or db_path.parent.is_symlink() or board_json_path.is_symlink()
+                or board_json_path.parent.is_symlink()):
             raise KanbanError("This board's storage contains a symlink.")
         if board != "default" and not (db_path.is_file() or board_json_path.is_file()):
             raise KanbanError(f"Board {board!r} was not found under {self.root}.")
@@ -463,8 +466,12 @@ class KanbanClient:
             if not SLUG.fullmatch(clean_assignee) or clean_assignee not in self.profiles():
                 raise KanbanError("Enter the name of an installed local Hermes profile for --assignee.")
 
-        validated = self.validate_worktree_board_and_project(board, project=project)
-        existing_id = self.find_task_by_idempotency_key(board, clean_key)
+        try:
+            validated = self.validate_worktree_board_and_project(board, project=project)
+            existing_id = self.find_task_by_idempotency_key(board, clean_key)
+        except sqlite3.Error as exc:
+            # A corrupt or locked projects.db / kanban.db: refuse with a message, never a traceback.
+            raise KanbanError(f"Could not read Hermes project or board metadata: {exc}") from None
 
         binary = shutil.which("hermes", path=self.path)
         if not binary:

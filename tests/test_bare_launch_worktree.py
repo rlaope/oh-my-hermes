@@ -113,6 +113,18 @@ class BareLaunchWorktreeLifecycleTests(unittest.TestCase):
                 ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "--profile", "work", "--resume", "sess-1"],
             )
 
+    def test_relaunch_argv_keeps_worktree_for_a_new_session(self) -> None:
+        # Nothing said before the update (or no session recorded): the relaunch opens a new session, which must
+        # land in a new worktree again rather than in the checkout `omh -w` was started from.
+        args = bare_launch_args(["-w", "-p", "work"])
+        self.assertIsNotNone(args)
+        self.assertEqual(_relaunch_argv(args, ("", "", ())), ["--profile", "work", "--worktree"])
+        with patch.object(bare_launch, "_nothing_said", return_value=True):
+            self.assertEqual(_relaunch_argv(args, ("sess-1", "/h", ())), ["--profile", "work", "--worktree"])
+        plain = bare_launch_args(["-p", "work"])
+        self.assertIsNotNone(plain)
+        self.assertEqual(_relaunch_argv(plain, ("", "", ())), ["--profile", "work"])
+
     def test_worktree_launch_env_contract(self) -> None:
         self.assertIn(WORKTREE_LAUNCH_ENV, TUI_LAUNCH_ENV_NAMES)
         with TemporaryDirectory() as tmp:
