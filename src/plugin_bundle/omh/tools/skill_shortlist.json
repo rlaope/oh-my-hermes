@@ -1247,6 +1247,23 @@
 }
 },
 {
+"anchors":"computer gave hook laptop mac past reach",
+"hangul":"모바 바일 어링 연결 페어",
+"hangul_anchors":"모바 바일 어링 연결 페어",
+"label":"omh-mobile-pair",
+"name":"mobile-pair",
+"situation":"Pairing the omh-mobile phone app",
+"terms":{
+"1":"ask copy ed25519 enter fingerprint host line person port public report run user want",
+"2":"connect gave hook laptop mac reach set ssh",
+"3":"computer past",
+"4":"key",
+"5":"link",
+"6":"app phon",
+"7":"mobil pair"
+}
+},
+{
 "anchors":"activ elaps long",
 "hangul":"델로 돌고 모델 뭐가 실행 작업 중인",
 "hangul_anchors":"델로 돌고 모델 뭐가 실행 작업 중인",
@@ -1601,7 +1618,7 @@
 }
 },
 {
-"anchors":"access actually auditor bad committee enough entry found happen icfr invoic itgc journal payment person proof pull quarterly re reconciliation reperform reperformanc three unapprov vendor workpaper",
+"anchors":"access actually auditor bad committee enough entry found happen icfr invoic itgc journal payment proof pull quarterly re reconciliation reperform reperformanc three unapprov vendor workpaper",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-internal-audit",
@@ -1930,7 +1947,7 @@
 }
 },
 {
-"anchors":"ai based career confirm cv event explanation invitation match opportunity person preferenc preparation requisition saved shortlist submit suitability truthful vacancy",
+"anchors":"ai based career confirm cv event explanation invitation match opportunity preferenc preparation requisition saved shortlist submit suitability truthful vacancy",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-ai-job-search",

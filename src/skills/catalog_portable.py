@@ -220,6 +220,8 @@ _PORTABILITY: dict[str, str] = {
     'omh-doctor': PORTABILITY_HERMES_ONLY,
     # expected_outputs remove/retain managed Hermes skills and reverse capability policy.
     'omh-capability-toggle': PORTABILITY_HERMES_ONLY,
+    # required_inputs: the pasted app key; expected_outputs come from `omh mobile pair --json` (omh_mobile_pair/v1), a local CLI any coding agent on the computer can run.
+    'omh-mobile-pair': PORTABILITY_REQUIRES_OMH_CLI,
     # required_inputs are local coding artifacts; expected_outputs read per-unit runtime/model and observed accounting.
     'omh-running-work-board': PORTABILITY_REQUIRES_OMH_CLI,
     # expected_outputs configure native role aliases/providers or Maestro recommendations.

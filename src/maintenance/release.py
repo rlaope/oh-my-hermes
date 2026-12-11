@@ -212,7 +212,9 @@ CONCEPTUAL_AWARENESS_SURFACES = ("request-to-handoff", "executor selection", "co
 # skill), measured from the producer; no headroom.
 # 13141 -> 13223: one `bot-template` index line plus newline (+82), measured
 # from the producer; no headroom.
-SKILL_INDEX_CHAR_LIMIT = 13223
+# 13223 -> 13305: one `mobile-pair` index line plus newline (+82), measured
+# from the producer; no headroom.
+SKILL_INDEX_CHAR_LIMIT = 13305
 # The longest single skill line in that index. Every description is already cut
 # to 60 characters, so what moves this is a longer skill name.
 # 100 -> 99: same word-boundary cut as above, measured from the producer.
@@ -1160,7 +1162,9 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64892
 # 554104 -> 558514: merged with the bot-template branch, one `bot-template` capability row (4408)
 # plus its separator (+4410); dropping only that row reproduces 554104. Measured from the producer.
 # No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 558514
+# 558514 -> 561345: one `mobile-pair` capability row plus its separator (+2831), measured from the
+# producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 561345
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three
@@ -1278,7 +1282,9 @@ FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # separator (+952); its three recipes stay in on-demand references.
 # 148307 -> 149250: one 941-character standalone `bot-template` row plus
 # separator (+943); the templates stay in its on-demand reference.
-STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 149250
+# 149250 -> 150190: one 938-character standalone `mobile-pair` row plus
+# separator (+940), measured from the producer.
+STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 150190
 STANDALONE_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 2200
 # ULW fold context ceiling (issue #954, PR D). The limit is the pre-D measured
 # value of the full profile's `skill_body` chars on `main` @ acb9a060, in the

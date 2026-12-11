@@ -323,7 +323,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             describe="Chat card coverage cases",
             live=_chat_card_case_count,
             # show-reel adds one dedicated production card.
-            expected=91,
+            expected=92,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -336,7 +336,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             live=_route_hint_case_count,
             # show-reel adds one coverage hint and seven fixback alignment
             # cases for operations, the static-reference owner and ko/ja/zh.
-            expected=218,
+            expected=219,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -1040,7 +1040,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # named like a template id (release-notes, pr-review) stay off it (+4). Its verification round: deleting,
             # removing, exporting a template and building one in Python stay off it (+4). Its last round: a
             # pr-review and a meeting-to-issues bot template written in Python stay off it (+2).
-            expected=1632,
+            expected=1634,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1683,7 +1683,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # round: a Korean template file edit keeps content-operator and a Korean ask to recommend one reaches it (+2).
             # Its verification round: a Korean ask to delete a template keeps code-review (+1). Its last round: Korean
             # Python code for a pr-review bot template keeps code-review (+1).
-            expected=1496,
+            expected=1498,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

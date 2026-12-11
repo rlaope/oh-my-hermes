@@ -520,6 +520,7 @@ VISIBLE_ACTIONS = (
     "prepare_review_or_followup_handoff",
     "run_local_operator_check",
     "apply_capability_toggle",
+    "run_mobile_pair",
     "show_running_work_board",
     "declare_plan_checklist",
     "show_achievements_summary",
@@ -725,6 +726,7 @@ _DIRECT_WORKFLOW_SKILLS = {
     # `omh-plan` because it needs a safe plan first", so asking to turn memory
     # off got a planning card instead of the toggle.
     "capability-toggle",
+    "mobile-pair",
     "running-work-board",
     "todo-checklist",
     *_RETAINED_DELEGATION_SKILLS,
@@ -1109,6 +1111,7 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "prepare_review_or_followup_handoff": ("prepare_review_or_followup_handoff", "Prepare review"),
     "run_local_operator_check": ("run_local_operator_check", "Show local check"),
     "apply_capability_toggle": ("apply_capability_toggle", "Show capability policy"),
+    "run_mobile_pair": ("run_mobile_pair", "Pair the phone"),
     "show_running_work_board": ("show_running_work_board", "Show running work"),
     "declare_plan_checklist": ("declare_plan_checklist", "Declare checklist"),
     "show_achievements_summary": ("show_achievements_summary", "Show achievements"),
@@ -4574,6 +4577,32 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
             ),
             "actions": [
                 {"id": "apply_capability_toggle", "label": "Show capability policy", "style": "primary"},
+            ],
+        },
+        "mobile-pair": {
+            "kind": "mobile_pair",
+            "headline": "I can pair the omh-mobile app on your phone with this computer.",
+            "body": (
+                "I will run `omh mobile pair --json` with the key line the app copies, which lets that key sign in "
+                "over SSH only to run omh's mobile commands, then give you the host, port, user and fingerprint to "
+                "enter in the app. Turning on Remote Login or anything else that needs administrator rights stays "
+                "yours."
+            ),
+            "phase": "mobile_pair_prepared",
+            "next_action": "run_mobile_pair",
+            "artifact_schema": "omh_mobile_pair/v1",
+            "evidence_not_observed": [
+                "SSH key line write",
+                "SSH server running",
+                "the phone connecting",
+                "host key pinned in the app",
+            ],
+            "claim_boundary_suffix": (
+                "It prepares the computer's side of the link; it is not evidence that the phone connected, that "
+                "Remote Login is on, or that the host key was pinned."
+            ),
+            "actions": [
+                {"id": "run_mobile_pair", "label": "Pair the phone", "style": "primary"},
             ],
         },
         "running-work-board": {

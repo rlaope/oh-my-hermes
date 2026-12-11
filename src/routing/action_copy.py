@@ -188,6 +188,7 @@ NEXT_ACTION_LABELS: dict[str, str] = {
     "run_hermes_research": "starting source-backed Hermes research",
     "run_local_operator_check": "running the local operator check",
     "apply_capability_toggle": "turning an OMH capability family on or off",
+    "run_mobile_pair": "pairing the omh-mobile phone app with this computer",
     "show_running_work_board": "showing the running work board",
     "declare_plan_checklist": "declaring the plan checklist",
     "prepare_wiki_blueprint": "preparing the wiki blueprint",
