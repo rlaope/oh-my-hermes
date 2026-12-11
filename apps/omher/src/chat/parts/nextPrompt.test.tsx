@@ -8,6 +8,7 @@ import { createStore, getStore, type BridgeLike } from "../../state/store";
 import { clearDrafts } from "../../app/drafts";
 import { Composer } from "./Composer";
 import { commandLike, suggestionKey, type SuggestionKeyEvent } from "./nextPrompt";
+import { toWire } from "./skillTokens";
 
 const BOT: Bot = {
   name: "kami",
@@ -54,8 +55,17 @@ describe("suggestionKey", () => {
 
 describe("commandLike", () => {
   it("names what this composer would run as a command", () => {
-    for (const text of ["./thread split it", "./thread", "  ./thread go", "$plan the release", "$plan", "/new"]) expect(commandLike(text), text).toBe(true);
-    for (const text of ["Run the tests", "./threads.sh twice", "Use $5 of budget", "Check ./thread.ts"]) expect(commandLike(text), text).toBe(false);
+    for (const text of ["./thread split it", "./thread", "  ./thread go", "$plan the release", "$plan", "/new"]) expect(commandLike(text, []), text).toBe(true);
+    for (const text of ["Run the tests", "./threads.sh twice", "Use $5 of budget", "Check ./thread.ts"]) expect(commandLike(text, []), text).toBe(false);
+  });
+
+  it("refuses a skill token anywhere, which sending would lift to a leading /skill", () => {
+    expect(toWire("Please run $deploy now", ["deploy"])).toBe("/deploy Please run now");
+    expect(commandLike("Please run $deploy now", ["deploy"])).toBe(true);
+    // not a skill of this bot, a shell variable, or inside code: sent as typed, so offered
+    expect(commandLike("Please run $deploy now", ["plan"])).toBe(false);
+    expect(commandLike("Print $HOME first", ["deploy"])).toBe(false);
+    expect(commandLike("Run `echo $deploy` first", ["deploy"])).toBe(false);
   });
 });
 

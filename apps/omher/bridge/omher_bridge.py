@@ -12948,17 +12948,19 @@ def next_prompt_shown(raw: str, sent: str, np, final: bool = False) -> str:
 
 class NextStream:
     """Rule 96: one chat's streamed segment, as Hermes sent it (`raw`, `omh-next` block and all) and as the page got
-    it (`sent`); the segment's key and progress id, and the suggestion of the last segment a boundary closed."""
+    it (`sent`); the segment's key and progress id, and of the last segment a boundary closed as a possible final
+    reply, its suggestion (`block`) and its reply text without the block (`said`)."""
 
     def __init__(self) -> None:
         self.reset()
 
-    def reset(self, block: str = "") -> None:
+    def reset(self, block: str = "", said: str = "") -> None:
         self.raw = ""
         self.sent = ""
         self.key: tuple | None = None
         self.seg: str | None = None
         self.block = block
+        self.said = said
 
 
 # ---------------------------------------------------------------- the bot opens threads itself (`split`)
@@ -14274,17 +14276,18 @@ class Bridge:
     async def _next_segment_end(self, conn: Conn, chat: FolderChat | None, final: bool = True) -> None:
         """Rule 96: the segment streamed so far ended (Hermes' boundary, an interim note, a tool call, the turn's end).
         What of it was held back goes to the page as that segment's, and the next segment streams from nothing. Its
-        suggestion is kept for the turn's end when it may be the final reply (`final`; a tool call's commentary is
-        not)."""
+        suggestion is kept for the turn's end when it may be the final reply (`final`); a tool call's commentary is not,
+        and it drops what an earlier boundary kept as well."""
         t = chat or conn
         np = _NEXT_PROMPT[0] if _NEXT_PROMPT else None
         if np is None or not t.next.raw:
-            t.next.reset(t.next.block)
+            t.next.reset(t.next.block, t.next.said) if final else t.next.reset()
             return
         rest = next_prompt_shown(t.next.raw, t.next.sent, np, final=True)
         if rest:
             await self._chat_emit(conn, chat, "delta", text=rest, **({"segment_id": t.next.seg} if t.next.seg else {}))
-        t.next.reset(np.split_next_prompt(t.next.raw)[1] if final else "")
+        said, block = np.split_next_prompt(t.next.raw)
+        t.next.reset(block, said) if final else t.next.reset()
 
     async def _next_prompt(self):
         """OMH's `next_prompt` contract (rule 96), looked up off the event loop the first time."""
@@ -14580,7 +14583,9 @@ class Bridge:
             if np is not None:
                 text, block = np.split_next_prompt(text)
                 await self._next_segment_end(conn, chat)
-                block = block or t.next.block
+                # the kept block is the final reply's only when the final reply is that segment (no text, or its text)
+                if not isinstance(raw, str) or text.strip() == t.next.said.strip():
+                    block = block or t.next.block
             turn = p.get("persisted_turn") if isinstance(p.get("persisted_turn"), dict) else {}
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")

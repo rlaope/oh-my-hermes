@@ -403,7 +403,7 @@ export function Composer({
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
-  const ghost = suggestion && !commandLike(suggestion) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
+  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
     ? suggestion
     : "";
   // what a screen reader hears about it: a visually hidden node the box points at (aria-describedby)

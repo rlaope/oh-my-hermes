@@ -3,14 +3,15 @@
 // nothing is ever sent, Enter stays the person's.
 
 import { commandQuery } from "./commands";
-import { SIGIL } from "./skillTokens";
+import { findTokens, SIGIL } from "./skillTokens";
 import { threadCommand } from "./threadCommand";
 
-/** A suggestion this composer would take as a command when sent: `./thread` (a new thread), a `$skill` lead (sent as
- *  `/skill`) or a whole `/` or `$` word (the command menu). Such a suggestion is not shown; the bridge refuses the
- *  same leads, and OMH's contract already refuses `/` and `!`. */
-export function commandLike(text: string): boolean {
-  return !!threadCommand(text) || text.trimStart().startsWith(SIGIL) || !!commandQuery(text);
+/** A suggestion this composer would take as a command when sent: `./thread` (a new thread), a `$` lead, a `$skill`
+ *  token anywhere in it (`toWire` lifts it to a leading `/skill`; `names` are the bot's skills) or a whole `/` or `$`
+ *  word (the command menu). Such a suggestion is not shown; the bridge refuses the same leads, and OMH's contract
+ *  already refuses `/` and `!`. */
+export function commandLike(text: string, names: readonly string[]): boolean {
+  return !!threadCommand(text) || text.trimStart().startsWith(SIGIL) || findTokens(text, names).length > 0 || !!commandQuery(text);
 }
 
 /** The parts of a key event the suggestion reads (a React or DOM KeyboardEvent). */

@@ -271,6 +271,23 @@ class TurnEnd(BridgeCase):
         ev = await self.turn("hermes", frames)
         self.assertNotIn("suggestion", self.end(ev))
 
+    async def test_a_commentary_block_never_reaches_a_final_that_comes_as_a_string(self):
+        # review: commentary sealed by a boundary, then a tool call, then a final reply that only arrives as text
+        commentary = "Looking first.\n\n```omh-next\nToo early\n```"
+        sealed = [
+            [("message.delta", {"text": commentary}), ("message.delta", {"text": None})],
+            [("message.delta", {"text": commentary, "turn_id": "t1", "segment": 0}),
+             ("message.interim", {"text": commentary, "already_streamed": True, "turn_id": "t1", "segment": 0})],
+        ]
+        for frames in sealed:
+            for between in ([("tool.start", {"tool_id": "t", "name": "terminal", "args": {"command": "ls"}})], []):
+                ev = await self.turn("hermes", [*frames, *between, ("message.complete", {"text": "All done."})])
+                self.assertNotIn("suggestion", self.end(ev), (frames[-1][0], bool(between)))
+        # the segment a boundary sealed is the final reply when the final text is that segment: its block stands
+        ev = await self.turn("hermes", [("message.delta", {"text": REPLY}), ("message.delta", {"text": None}),
+                                        ("message.complete", {"text": "Done: the tests pass."})])
+        self.assertEqual(self.end(ev)["suggestion"], {"text": "Run the linter next", "source": "hermes"})
+
     async def test_a_mid_reply_block_reaches_the_page_on_a_streamed_reply(self):
         chunks = ["The format:\n", "```omh-next\nRun tests\n```\n", "That is all.\n"]
         ev = await self.turn("hermes", [*(("message.delta", {"text": c}) for c in chunks),

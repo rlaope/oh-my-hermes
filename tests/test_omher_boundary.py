@@ -9609,9 +9609,11 @@ class NextPromptIsRule96(unittest.TestCase):
         self.assertIn("mark_stale(run, path,", suggestion)
         self.assertIn("and (not run.get('stale'))", suggestion)
         ghost = self.composer.split("const ghost = ", 1)[1].split(";", 1)[0]
-        self.assertIn("!commandLike(suggestion)", ghost)
+        self.assertIn("!commandLike(suggestion, names)", ghost)
         self.assertIn("threadCommand(text)", self.keys)
         self.assertIn("startsWith(SIGIL)", self.keys)
+        # a `$skill` token anywhere: toWire would lift it to a leading `/skill` on send
+        self.assertIn("findTokens(text, names).length > 0", self.keys)
 
     def test_a_fill_only_fills_the_box(self) -> None:
         fill = self.composer.split("const fillSuggestion = () => {", 1)[1].split("\n  };", 1)[0]
