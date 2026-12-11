@@ -132,5 +132,74 @@ class KanbanWordParity(unittest.TestCase):
                          "re-derive with OMH_WRITE_KANBAN_FIXTURE=1 and run kanbanBoard.test.ts")
 
 
+class VerificationReceiptGoldenParityTests(unittest.TestCase):
+    """VRC-6 / ORP-1..3: 6 golden fixtures match across board_reader, readback, and TUI."""
+
+    _COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567"
+    _STALE_SHA = "1111111111111111111111111111111111111111"
+
+    def test_golden_fixtures_parity_across_reader_readback_and_tui(self) -> None:
+        from omh.plugin_bundle.omh.kanban_readback import KANBAN_READBACK_KEY, transform_kanban_readback
+        from omh.tui.kanban_view import activity_ticket
+
+        def receipt(run_id=42, commit_sha=None, snapshot_mode="detached_commit", dirty=False, ok=True, status="passed", exit_code=0):
+            return {
+                "schema_version": "kanban_verification_receipt/v1",
+                "task_id": "t_1a2b3c4d",
+                "run_id": run_id,
+                "commit_sha": commit_sha or self._COMMIT_SHA,
+                "snapshot_mode": snapshot_mode,
+                "dirty": dirty,
+                "checks_digest": "a" * 64,
+                "checks": [{
+                    "check_id": "unit_tests",
+                    "tier": "unit",
+                    "exit_code": exit_code,
+                    "duration_ms": 1240,
+                    "status": status,
+                    "artifact_refs": [] if ok else ["attachments/t_1a2b3c4d/run_42_unit_tests.log"],
+                }],
+                "ok": ok,
+                "verified_at": "2026-12-10T12:00:00Z",
+            }
+
+        cases = [
+            ("valid_pass", receipt(), "verified", "verified"),
+            ("check_fail", receipt(ok=False, status="failed", exit_code=1), "failed", "reported done"),
+            ("dirty_rejected", receipt(snapshot_mode="clean_worktree", dirty=True, ok=False), "failed", "reported done"),
+            ("contradictory_ok_failed_status", receipt(ok=True, status="failed", exit_code=1), "unverified", "reported done"),
+            ("contradictory_ok_nonzero_exit", receipt(ok=True, status="passed", exit_code=1), "unverified", "reported done"),
+            ("stale_run_id", receipt(run_id=41), "unverified", "reported done"),
+            ("stale_commit_sha", receipt(commit_sha=self._STALE_SHA), "unverified", "reported done"),
+            ("spoofed_metadata", None, "none", "reported done"),
+        ]
+        for name, ev, expected_lane_status, expected_readback_conf in cases:
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory() as tmp:
+                hermes = Path(tmp)
+                runs = [{"id": 42, "task_id": "t_1a2b3c4d", "status": "completed", "started_at": NOW - 20, "outcome": "completed",
+                         "metadata": json.dumps({"verification_receipt": receipt()}) if ev is None else json.dumps({"head_sha": self._COMMIT_SHA})}]
+                events = [("t_1a2b3c4d", "verification_receipt", ev)] if ev else []
+                build(hermes / "kanban.db", tasks=[{"id": "t_1a2b3c4d", "title": "Golden", "status": "review", "created_at": NOW - 30, "started_at": NOW - 20}], runs=runs, events=events)
+                lanes = read_kanban_lanes(hermes, now=NOW)
+                row = lanes["rows"][0]
+                self.assertEqual(row["verification_status"], expected_lane_status)
+                ticket = activity_ticket(row)
+                self.assertIsNotNone(ticket)
+                assert ticket is not None
+                self.assertEqual(ticket.verification_status, expected_lane_status)
+
+                show_json = json.dumps({
+                    "ok": True,
+                    "task": {"id": "t_1a2b3c4d", "title": "Golden", "status": "done"},
+                    "runs": [{"id": 42, "task_id": "t_1a2b3c4d", "status": "completed", "outcome": "completed", "head_sha": self._COMMIT_SHA}],
+                    "comments": [],
+                    "events": [{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt", "payload": ev}] if ev else [],
+                })
+                transformed = transform_kanban_readback("kanban_show", show_json)
+                self.assertIsNotNone(transformed)
+                _, body = transformed.split("\n", 1)
+                self.assertEqual(json.loads(body)[KANBAN_READBACK_KEY]["confidence"], expected_readback_conf)
+
+
 if __name__ == "__main__":
     unittest.main()
