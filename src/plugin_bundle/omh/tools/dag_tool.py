@@ -71,6 +71,7 @@ import time
 from typing import Any
 
 from .. import dag_run, omh_identities as _omh_identities, runtime_paths
+from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
 from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
@@ -476,6 +477,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 added = dag_run.repair(record, derived, node, args.get("nodes"), now,
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
                                        owners=_admitted_owners(record))
+                _apply_run_default_build_owner(record, added)
                 dag_run.write_run(path, record)
                 derived = dag_run.derive(record, children, now)
                 group_node = next(item for item in record["nodes"] if item["id"] == added[0])
@@ -489,6 +491,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 added = dag_run.extend(record, derived, args.get("nodes"), args.get("node"), now,
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
                                        criteria=args.get("criteria"), owners=_admitted_owners(record))
+                _apply_run_default_build_owner(record, added)
                 dag_run.write_run(path, record)
                 derived = dag_run.derive(record, children, now)
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
@@ -653,12 +656,17 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         if backend:
             record["backend"] = backend  # where the children's handoff files land; `settle` reads them there
         owners = sorted(owner for owner in set(chosen) if owner in admitted)
+        standing_owner = "" if chosen else default_build_owner(omh_home)
+        if standing_owner and standing_owner in admitted:
+            owners = [standing_owner]
+            record["default_build_owner"] = standing_owner
+            _apply_default_build_owner(record, standing_owner)
         if owners:
-            # The coding owners this turn's request named: the run keeps them, and nothing else chooses one.
+            # The coding owners this turn's request named, or the person's standing default build owner.
             record["owners"] = owners
             configured = [owner for owner in owners if owner not in dag_run.EXTERNAL_OWNERS]
             if configured:
-                # The configured ids the request named, frozen now: a later edit to the operator file cannot retarget it.
+                # The configured ids frozen now: a later edit to the operator file cannot retarget the run.
                 record["registered_owners"] = sorted({*record.get("registered_owners", []), *configured})
         workspace = _workspace_root(task)
         if workspace:
@@ -1881,6 +1889,30 @@ def owner_choices(record: Mapping[str, Any]) -> tuple[str, ...]:
 def _admitted_owners(record: Mapping[str, Any]) -> tuple[str, ...]:
     """The owners this run admitted at define: the built-ins and its frozen configured snapshot."""
     return (*dag_run.EXTERNAL_OWNERS, *(record.get("registered_owners") or ()))
+
+
+def _apply_default_build_owner(
+    record: dict[str, Any], default_owner: str, node_ids: Collection[str] | None = None
+) -> None:
+    """Assign the standing default build owner to eligible coding nodes that omitted `owner`."""
+    scoped = set(node_ids) if node_ids is not None else None
+    for item in record["nodes"]:
+        if scoped is not None and str(item["id"]) not in scoped:
+            continue
+        if (
+            dag_run.is_coding(item)
+            and "owner" not in item
+            and not item.get("local")
+            and not item.get("identity")
+        ):
+            item["owner"] = default_owner
+
+
+def _apply_run_default_build_owner(record: dict[str, Any], added: Sequence[str]) -> None:
+    """Apply a run's frozen standing default build owner to newly repaired or extended coding nodes."""
+    standing = str(record.get("default_build_owner") or "")
+    if standing and standing in owner_choices(record):
+        _apply_default_build_owner(record, standing, added)
 
 
 def _owner_exports(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],

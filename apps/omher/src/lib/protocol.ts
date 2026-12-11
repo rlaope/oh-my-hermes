@@ -1964,6 +1964,9 @@ export type BridgeEvent =
       error?: string;
       /** A turn a background completion opened ended on Hermes' silence token: it said nothing new. */
       quiet?: boolean;
+      /** The opt-in next-prompt suggestion of a turn that ended complete (BOUNDARY rule 96): the reply's own
+       *  `omh-next` block (`hermes`) or OMH's state (`state`). The composer only fills itself with it; nothing sends it. */
+      suggestion?: { text: string; source: "hermes" | "state" };
     })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })

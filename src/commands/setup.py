@@ -7887,6 +7887,7 @@ def _add_top_level_commands(sub) -> None:
     # command module like the ones `main` imports from here, so a top-level
     # import would close a cycle through this module's own parser wiring.
     from .capability_policy import (
+        cmd_capability_policy_default_build_owner,
         cmd_capability_policy_disable,
         cmd_capability_policy_enable,
         cmd_capability_policy_status,
@@ -7927,6 +7928,27 @@ def _add_top_level_commands(sub) -> None:
     )
     capability_policy_enable.add_argument("--json", action="store_true", help="Print the full machine-readable change payload.")
     capability_policy_enable.set_defaults(func=cmd_capability_policy_enable)
+    capability_policy_default_owner = capability_policy_sub.add_parser(
+        "default-build-owner",
+        help="Show, set, or clear the standing default coding owner for dag-ulw build nodes.",
+    )
+    capability_policy_default_owner.add_argument(
+        "owner",
+        nargs="?",
+        default=None,
+        help="Built-in external owner (codex, claude-code), a configured executor id, or `off` to clear.",
+    )
+    capability_policy_default_owner.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the policy change without writing setup-profile.json.",
+    )
+    capability_policy_default_owner.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the machine-readable policy status or change payload.",
+    )
+    capability_policy_default_owner.set_defaults(func=cmd_capability_policy_default_build_owner)
     from .pr_delivery import add_pr_delivery_commands
 
     add_pr_delivery_commands(capability_policy_sub)

@@ -303,6 +303,6 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
 | `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
-| `turn.end` | `outcome`, `error?`, `quiet?` |
+| `turn.end` | `outcome`, `error?`, `quiet?`, `suggestion?` |
 | `turn.start` | none |
 <!-- ops:end -->
