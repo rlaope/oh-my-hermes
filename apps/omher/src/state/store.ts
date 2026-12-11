@@ -4387,8 +4387,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadLink", id: `split-${tev.thread}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title } });
           } else if (tev.event === "thread.split_failed") {
             // a block the bot wrote opened no thread (or its task never reached it): the main chat says so
-            // past the turn's three threads (`limit`): the block opened nothing, and the line names it
-            const key = tev.stage === "send" ? "thread.splitSendFailed" : tev.stage === "limit" ? "thread.splitLimit" : "thread.splitFailed";
+            // past the turn's three threads (`limit`), or in a turn the person did not start (`unasked`): the block
+            // opened nothing, and the line names it
+            const key = tev.stage === "send" ? "thread.splitSendFailed" : tev.stage === "limit" ? "thread.splitLimit"
+              : tev.stage === "unasked" ? "thread.splitUnasked" : "thread.splitFailed";
             dispatch({ type: "system.note", bot: tev.bot, text: tr(key, { title: tev.title, error: tev.error }), now: now() });
           } else if (tev.event === "thread.route") {
             // the bot thinks the person's last message belongs in an open thread: ask, move nothing

@@ -2463,6 +2463,7 @@ export const ko: Record<Key, string> = {
   "thread.splitFailed": "“{title}” 스레드가 열리지 않았어요: {error}",
   "thread.splitSendFailed": "“{title}” 스레드는 열렸지만 작업을 보내지 못했어요: {error}",
   "thread.splitLimit": "스레드 3개 제한으로 열지 않음: “{title}”",
+  "thread.splitUnasked": "열지 않았어요: 직접 보내지 않은 턴에서 봇이 제안한 스레드 “{title}”",
   "thread.taskFrom": "{name} 봇이 메인 채팅에서 넘긴 일",
   "thread.taskAsked": "내 요청:",
   "thread.taskAskedTip": "메인 채팅의 이 메시지로 이동",

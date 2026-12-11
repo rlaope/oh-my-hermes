@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a thread block opens threads only in a turn the person started.** The bridge acted on `omher-thread`
+  blocks in every main-chat answer, and the main chat's history already carries the threads note, so a turn nobody
+  sent (a background process completion, an automation delivered to Bot Chat, a turn the bridge did not see start)
+  could open up to three threads and send them work. Now a block opens a thread only when the person's own
+  `chat.send` or a steer they sent is part of that turn; otherwise it opens nothing, sends nothing, stays hidden from
+  the shown text, and the main chat gets one line per block ("Not opened: the bot suggested the thread … in a turn
+  you did not start"). Route blocks are unchanged: they only ask.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
   page and search past the activity list (archive included), read a ticket's evidence, and capture or edit tickets
   without losing the chat draft. Browsing reads SQLite read-only; every write runs the stock `hermes kanban` CLI on

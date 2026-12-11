@@ -13545,7 +13545,9 @@ class Conn:
         self.split_said = ""
         self.split_marks: dict[tuple[str, int], int] = {}
         self.split_keys: set[str] = set()
-        self.split_over: set[str] = set()  # blocks past SPLIT_MAX this turn, each reported once (stage limit)
+        # blocks this turn opened nothing for, each reported once: past SPLIT_MAX (stage limit), or in a turn the
+        # person did not start or steer (stage unasked)
+        self.split_over: set[str] = set()
         # the person's input the main-chat turn answers now, as {text, input?, slot?, row?}: the message that started
         # the turn, then the one steer Hermes took at the turn's last tool result (slot n: the turn's n-th steer row;
         # None: unknown); None when the words are not known for sure (an automation's turn, an uncertain steer, two
@@ -14341,6 +14343,7 @@ class Bridge:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
             conn.split_over = set()
             conn.split_steers = []
+            conn.split_turn = []  # a later turn this bridge does not see start is nobody's (its blocks open nothing)
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
@@ -16614,8 +16617,11 @@ class Bridge:
 
     def _split_answer(self, conn: Conn, aid: str, creates: list[dict], route: dict | None) -> None:
         """One answer's blocks, once per answer id. Threads open at once, at most SPLIT_MAX per turn, a block the
-        turn already acted on (the final text repeating a streamed answer) never again. A route waits for the turn's
-        end and goes only when the turn opened no thread; the turn's first route counts."""
+        turn already acted on (the final text repeating a streamed answer) never again. Only a turn the person
+        started (their `chat.send`) or steered (`_split_steered`) opens threads: in any other main-chat turn (a
+        background completion, an automation's delivery, a turn this bridge did not see start) a block opens nothing
+        and the main chat says which one (stage unasked). A route waits for the turn's end and goes only when the turn
+        opened no thread; the turn's first route counts."""
         if aid in conn.split_done:
             return
         conn.split_done.add(aid)
@@ -16624,7 +16630,11 @@ class Bridge:
             key = json.dumps(block, sort_keys=True, ensure_ascii=False)
             if key in conn.split_keys or key in conn.split_over:
                 continue
-            if len(conn.split_keys) < SPLIT_MAX:
+            if not conn.split_turn:  # none of the person's input is in this turn: no thread, no task sent
+                conn.split_over.add(key)
+                self._spawn(self.emit("thread.split_failed", conn.name, title=block["title"], message=aid,
+                                      stage="unasked", error=""))
+            elif len(conn.split_keys) < SPLIT_MAX:
                 conn.split_keys.add(key)
                 fresh.append(block)
             else:  # past the turn's limit: no thread, and the main chat says which block was not opened

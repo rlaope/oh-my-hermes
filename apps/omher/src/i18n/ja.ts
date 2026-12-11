@@ -2463,6 +2463,7 @@ export const ja: Record<Key, string> = {
   "thread.splitFailed": "スレッド「{title}」を開けませんでした: {error}",
   "thread.splitSendFailed": "スレッド「{title}」は開きましたが、作業を送れませんでした: {error}",
   "thread.splitLimit": "スレッドは1ターン3つまでのため開きませんでした: 「{title}」",
+  "thread.splitUnasked": "開きませんでした: あなたが始めていないターンでボットが提案したスレッド「{title}」",
   "thread.taskFrom": "{name} がメインチャットから渡した作業",
   "thread.taskAsked": "あなたの依頼:",
   "thread.taskAskedTip": "メインチャットのこのメッセージへ移動",

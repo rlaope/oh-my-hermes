@@ -2463,6 +2463,7 @@ export const zh: Record<Key, string> = {
   "thread.splitFailed": "线程“{title}”没有打开:{error}",
   "thread.splitSendFailed": "线程“{title}”已打开,但任务没有发送:{error}",
   "thread.splitLimit": "每轮最多开 3 个线程，未打开:“{title}”",
+  "thread.splitUnasked": "未打开:机器人在不是你发起的一轮中建议的线程“{title}”",
   "thread.taskFrom": "{name} 从主聊天交来的任务",
   "thread.taskAsked": "你的请求:",
   "thread.taskAskedTip": "在主聊天中查看这条消息",
