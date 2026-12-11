@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a thread is what omher recorded, never what a session's title says.** Threads the person makes are now
+  recorded in `~/.omher/threads.json` when created (bot-split threads stay in `split-threads.json`). An older
+  `omher · ` session neither file holds (a folder chat from before `folder-chats.json`, a renamed one, a task title)
+  no longer shows as a thread or in the main chat's open-threads note. A recorded thread whose title lost the prefix
+  is still listed after a restart. No Hermes session is changed or deleted.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
   gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
