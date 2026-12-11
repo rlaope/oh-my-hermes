@@ -169,7 +169,9 @@ What the generated project adds, all under `app/src/main`:
   as `src/splash/art.ts` (the torus and ripples are Omalauncher's; the wings and the caduceus are omh's own), with each
   art's motion closing on itself over its loop.
 - `WidgetData.kt`: what the widgets share (reading the snapshot, the computer's name, the tap that opens the
-  app). Each saved snapshot re-draws all of them, and so does the status widget's age alarm.
+  app). Each saved snapshot re-draws all of them, and so does the status widget's age alarm. A force stop (Settings,
+  `am force-stop`) cancels the app's taps, and Android 15 then draws its widgets as gray placeholders: the first tap
+  only wakes the app to re-draw them, and taps open it again after that or after the app is opened once.
 - `AndroidManifest.xml`, `res/xml/data_extraction_rules.xml`, `res/xml/backup_rules.xml`: no backup and no device
   transfer (`allowBackup` false, every domain excluded), because the data folder holds the SSH private key.
 - The launcher icons, made from `src-tauri/icons/icon.png` with `tauri icon`.
