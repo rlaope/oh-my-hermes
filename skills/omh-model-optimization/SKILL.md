@@ -10,7 +10,7 @@ metadata:
     phase: model-onboarding
     role: tracker
     quality_tier: evidence-gated
-    related_skills: [omh-model-setup, ulw-perf, omh-model-compression, omh-inference-serving, omh-model-finetuning]
+    related_skills: [omh-model-setup, ulw-perf, omh-model-compression, omh-heretic, omh-inference-serving, omh-model-finetuning]
 ---
 
 # Model Optimization

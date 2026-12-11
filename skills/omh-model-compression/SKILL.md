@@ -10,7 +10,7 @@ metadata:
     phase: model-compression
     role: planner
     quality_tier: baseline-comparison-gated
-    related_skills: [omh-inference-serving, omh-model-finetuning, omh-rules-distill, omh-model-optimization]
+    related_skills: [omh-inference-serving, omh-model-finetuning, omh-rules-distill, omh-model-optimization, omh-heretic]
 ---
 
 # Model Compression

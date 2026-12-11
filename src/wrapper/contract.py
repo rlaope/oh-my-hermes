@@ -322,6 +322,8 @@ VISIBLE_ACTIONS = (
     "show_promotion_gate",
     "prepare_compression_plan",
     "show_compression_quality_gate",
+    "prepare_steering_plan",
+    "show_steering_damage_gate",
     "prepare_mobile_release_plan",
     "show_rollout_halt",
     "prepare_control_test_plan",
@@ -1206,6 +1208,8 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "show_promotion_gate": ("show_promotion_gate", "Show the promotion gate"),
     "prepare_compression_plan": ("prepare_compression_plan", "Plan the compression"),
     "show_compression_quality_gate": ("show_compression_quality_gate", "Show the quality gate"),
+    "prepare_steering_plan": ("prepare_steering_plan", "Plan the steering"),
+    "show_steering_damage_gate": ("show_steering_damage_gate", "Show the damage gate"),
     "prepare_mobile_release_plan": ("prepare_mobile_release_plan", "Plan the store release"),
     "show_rollout_halt": ("show_rollout_halt", "Show the halt thresholds"),
     "prepare_control_test_plan": ("prepare_control_test_plan", "Plan the control test"),
@@ -3110,6 +3114,38 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "host verdict",
             "skill file edit",
             "with/without lift",
+        ],
+    },
+    "heretic": {
+        "kind": "steering_plan",
+        "headline": "I can plan a training-free edit of this model's behavior, and keep it only if it beats the baseline without damage.",
+        "body": (
+            "I will name the lane (a style behavior or refusals) and how it is scored, take your contrast prompt sets "
+            "with a held-out split, score the unmodified model and your held-out task first, and keep a trial only when "
+            "the behavior improves by your margin while KL and the task score stay inside budget. The weight edit runs "
+            "in your own tool on your hardware; I edit no weights and run no model."
+        ),
+        "phase": "steering_plan_prepared",
+        "next_action": "prepare_steering_plan",
+        "artifact_schema": "steering_target/v1",
+        "claim_boundary_suffix": "It is not an edited model, a behavior or refusal rate, a KL value, or a task score until the output is observed.",
+        "actions": [
+            {"id": "prepare_steering_plan", "label": "Plan the steering", "style": "primary"},
+            {"id": "show_steering_damage_gate", "label": "Show the damage gate", "style": "secondary"},
+            {"id": "show_status", "label": "Show status", "style": "secondary"},
+        ],
+        "recommended_flow": [
+            "name_the_lane_scorer_and_margin",
+            "take_contrast_prompt_sets_with_a_held_out_split",
+            "score_the_unmodified_baseline_and_task",
+            "run_trials_in_the_persons_tool",
+            "keep_only_a_trial_inside_the_damage_gate",
+        ],
+        "evidence_not_observed": [
+            "edited model",
+            "behavior or refusal rate",
+            "kl divergence",
+            "task score",
         ],
     },
     "bot-template": {
