@@ -605,6 +605,41 @@ without unblocking the ticket. For `reopen-review`, Hermes writes the reason
 after changing status. If either command reports an uncertain outcome, refresh
 and check the status and comments before retrying.
 
+## Watch actions
+
+The strip has keyboard focus without changing the chat draft. Enter selects an
+operation. Only a fresh `y` after the confirmation is painted submits it; Esc
+returns without submitting, and any other key only takes the confirmation back.
+With nothing armed, Esc or Ctrl+C during a running turn stops the turn in one
+press, as without the strip. Losing focus or resizing disarms confirmation.
+The narrow strip keeps the short outcome and refresh key visible.
+
+`src/tui/watch_actions.py` is the bounded operator adapter for Hermes' native
+cron CLI (`hermes -p <profile> cron ...`). Before mutating, it reads the watch
+target read-only through `cron_proof_payload()` (`src/maintenance/cron_proof.py`)
+and never writes `jobs.json`, `executions.db`, or incident state directly.
+
+- Fast verbs (`pause`, `resume`, `cancel`, `incidents ack`, `doctor`) run with
+  `shell=False`, `stdin=DEVNULL`, `timeout=30`, explicit `-p <profile>`
+  (including `-p default`), `HERMES_HOME` pinned to the inspected root, and
+  `GATEWAY_MARKERS` stripped from the child environment.
+- It refuses to run whenever any worker or cron fencing marker is set
+  (`HERMES_KANBAN_TASK`, `HERMES_DELEGATED_CHILD_CONTEXT`, `HERMES_KANBAN_DB`,
+  `HERMES_CRON_SESSION`, `_HERMES_CRON_WORKER_BOOT`).
+- Before executing a job-targeted fast verb with a checkpoint, it rereads
+  `cron_proof_payload()` and raises `RefreshRequired` if the job's state moved;
+  this preflight is not an atomic compare-and-swap against concurrent Hermes
+  cron writes.
+- Post-write verification distinguishes real mutations from Hermes exit-0 no-ops
+  (`cancel` "Nothing to cancel", `incidents ack` "not found or already closed",
+  and unchanged `pause`/`resume` enabled state), and treats `cron doctor` exit 1
+  with findings as `status="findings"` rather than a crash.
+- Synchronous `hermes -p <profile> cron run <job_id>` is refused under a 30s
+  timeout and refused whenever running inside the OMH TUI
+  (`OMH_TUI_SESSION_FILE`); it requires explicit `foreground=True` from a CLI
+  surface because Hermes executes `cron run` inline up to `HERMES_CRON_TIMEOUT`
+  (600s default).
+
 ## Sessions it refuses, and what it writes
 
 It never attaches to a session another runtime owns: when the launcher sets
