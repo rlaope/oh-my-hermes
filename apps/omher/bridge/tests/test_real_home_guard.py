@@ -54,6 +54,37 @@ class RealHomeDetection(unittest.TestCase):
             self.assertFalse(ob.is_real_hermes_home(Path(home) / "elsewhere", env, "darwin"))
 
 
+    def test_a_profile_without_a_root_config_is_still_the_real_home(self) -> None:
+        with TemporaryDirectory() as home:
+            root = Path(home) / ".hermes"
+            (root / "profiles" / "kami").mkdir(parents=True)
+            self.assertTrue(ob.is_real_hermes_home(root / "profiles" / "kami", {"HOME": home}, "darwin"))
+            # a scratch dir that only sits below the root is not the person's home
+            (root / "cache" / "scratch").mkdir(parents=True)
+            self.assertFalse(ob.is_real_hermes_home(root / "cache" / "scratch", {"HOME": home}, "darwin"))
+
+    def test_another_spelling_of_the_same_directory_is_the_real_home(self) -> None:
+        with TemporaryDirectory() as home:
+            root = Path(home) / ".hermes"
+            root.mkdir()
+            env = {"HOME": home}
+            self.assertTrue(ob.is_real_hermes_home(Path(home) / "x" / ".." / ".hermes", env, "darwin"))
+            link = Path(home) / "link-to-hermes"
+            link.symlink_to(root)
+            self.assertTrue(ob.is_real_hermes_home(link, env, "darwin"))
+            upper = Path(home) / ".HERMES"
+            if upper.exists():  # a case-insensitive file system (macOS' default APFS)
+                self.assertTrue(ob.is_real_hermes_home(upper, env, "darwin"))
+
+    def test_hermes_real_home_counts_when_hermes_moved_home(self) -> None:
+        # Hermes' per-profile terminal HOME keeps the real root in HERMES_REAL_HOME
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "real" / ".hermes"
+            root.mkdir(parents=True)
+            env = {"HOME": str(Path(tmp) / "profile-home"), "HERMES_REAL_HOME": str(root)}
+            self.assertTrue(ob.is_real_hermes_home(root, env, "darwin"))
+
+
 class ReadOnlyBridge(unittest.TestCase):
     def _bridge(self, read_only: bool) -> tuple[ob.Bridge, list[str]]:
         bridge = ob.Bridge(token="t", read_only=read_only)
@@ -107,6 +138,68 @@ class ReadOnlyBridge(unittest.TestCase):
         bridge._maybe_schedule_discord_emoji_sync({"name": "default", "path": "/nowhere"})
         self.assertEqual(bridge._discord_emoji_sync_attempted, set())
 
+    def test_a_thread_block_opens_nothing_on_a_guarded_bridge(self) -> None:
+        # _split_effects calls op_thread_create / op_chat_send directly, past _handle_frame's guard
+        bridge = ob.Bridge(token="t", read_only=True)
+        called: list[str] = []
+        events: list[tuple[str, dict]] = []
+
+        async def nope(p, **_kw):
+            called.append("write")
+            return {"thread": "t1", "title": "x"}
+
+        async def emit(event, bot, **fields):
+            events.append((event, fields))
+
+        bridge.op_thread_create = nope  # type: ignore[method-assign]
+        bridge.op_chat_send = nope  # type: ignore[method-assign]
+        bridge.emit = emit  # type: ignore[method-assign]
+
+        class _C:
+            name = "default"
+            folders: dict = {}
+
+        asyncio.run(bridge._split_effects(_C(), "m1", [{"title": "A", "task": "do"}, {"title": "B", "task": "do"}],
+                                          None))
+        self.assertEqual(called, [])
+        self.assertEqual([(e, f["title"], f["stage"]) for e, f in events],
+                         [("thread.split_failed", "A", "create"), ("thread.split_failed", "B", "create")])
+        self.assertIn("thread.create", events[0][1]["error"])
+
+    def test_a_guarded_bridge_dials_only_a_running_gateway(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "profiles" / "kami").mkdir(parents=True)
+            (home / "profiles" / "kami" / "config.yaml").write_text("{}", encoding="utf-8")  # a bot needs its config
+            dials: list = []
+
+            async def factory(stack, path, endpoint=None):
+                dials.append(endpoint)
+                raise RuntimeError("stop here")
+
+            async def offline(_path):
+                return None
+
+            async def running(_path):
+                return "ep-1"
+
+            bridge = ob.Bridge(token="t", hermes_home=home, read_only=True, gateway_factory=factory,
+                               gateway_probe=offline)
+            with self.assertRaises(ob.BridgeError) as ctx:
+                asyncio.run(bridge._conn("kami"))
+            self.assertEqual(ctx.exception.code, "bot_offline")
+            self.assertEqual(dials, [])  # never connect_gateway() with no endpoint: that starts the gateway
+            bridge = ob.Bridge(token="t", hermes_home=home, read_only=True, gateway_factory=factory,
+                               gateway_probe=running)
+            with self.assertRaises(ob.BridgeError):
+                asyncio.run(bridge._conn("kami"))
+            self.assertEqual(dials, ["ep-1"])  # the running owner, as-is
+            dials.clear()
+            app = ob.Bridge(token="t", hermes_home=home, gateway_factory=factory, gateway_probe=offline)
+            with self.assertRaises(ob.BridgeError):
+                asyncio.run(app._conn("kami"))
+            self.assertEqual(dials, [None])  # the app's bridge still starts a stopped gateway, as before
+
 
 class LaunchFlags(unittest.TestCase):
     def _read_only(self, argv: list[str], home: str) -> bool:
@@ -144,6 +237,29 @@ class LaunchFlags(unittest.TestCase):
             self.assertFalse(self._read_only(["--token", "t", "--app"], home))
             self.assertFalse(self._read_only(["--token", "t", "--allow-real-home"], home))
             self.assertFalse(self._read_only(["--token", "t", "--hermes-home", scratch], home))
+
+    def test_the_token_from_the_environment_is_not_handed_down(self) -> None:
+        # git, gh, omh, hermes and a gateway the bridge starts must not inherit the launch token
+        import os
+        seen: dict = {}
+
+        async def fake_amain(args):
+            seen["token"] = args.token
+            seen["env"] = os.environ.get("OMHER_BRIDGE_TOKEN")
+            return 0
+
+        real_amain, real_root = ob.amain, ob.activate_hermes_dependencies
+        ob.amain, ob.activate_hermes_dependencies = fake_amain, lambda _root: None
+        prev = dict(os.environ)
+        try:
+            os.environ["OMHER_BRIDGE_TOKEN"] = "secret-from-env"
+            ob.main(["--app"])
+        finally:
+            os.environ.clear()
+            os.environ.update(prev)
+            ob.amain, ob.activate_hermes_dependencies = real_amain, real_root
+        self.assertEqual(seen["token"], "secret-from-env")
+        self.assertIsNone(seen["env"])
 
     def test_amain_applies_the_same_rule(self) -> None:
         main = Path(ob.__file__).read_text(encoding="utf-8").split("async def amain(args) -> int:", 1)[1]

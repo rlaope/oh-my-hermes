@@ -9647,7 +9647,9 @@ class RealHomeGuardIsRule97(unittest.TestCase):
     RULE_97 = (
         "97. Only the omher app may change the person's own Hermes through the bridge.",
         "The app starts its bridge with `--app` and hands it the launch token in `OMHER_BRIDGE_TOKEN`, never on the"
-        " command line,",
+        " command line (the bridge drops it from its environment at once, so nothing it starts inherits it),",
+        "opens no thread from a bot's `omher-thread` block and attaches only to a gateway that already runs (it never"
+        " starts one),",
         "every op outside the bridge's `GUARDED_READ_OPS` list is refused with `real_home_guarded`,",
         "This is a guard against accidents, not a security boundary.",
     )
