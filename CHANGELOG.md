@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a work thread a bot on another computer splits off opens when you click it (#3528 by @davidrobertson).**
+  The sidebar row came from the peer's `thread.split` announcement, but the local bridge learned an SSH bot's thread
+  ids only from `thread.added` and RPC replies, so selecting the new row answered `not_found` until another
+  `thread.list`. The local bridge now records the id from `thread.split` for that peer and that bot before passing
+  the event on. Local threads are unchanged and an id the peer never announced is still refused.
 - **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
   (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
   `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
