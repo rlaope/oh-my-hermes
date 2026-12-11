@@ -24,6 +24,22 @@ export type NowView =
   | { kind: "quiet"; text: string; ms: number }
   | { kind: "done"; outcome: "done" | "interrupted" | "ended" | "error"; text: string };
 
+/** First non-empty plain line of the latest interim progress note in the active turn, or null. */
+function latestProgressLine(chat: Chat | undefined): string | null {
+  const turnId = chat?.turn?.id;
+  if (!turnId || !chat) return null;
+  for (let i = chat.items.length - 1; i >= 0; i--) {
+    const it = chat.items[i]!;
+    if (it.kind !== "progress" || it.turnId !== turnId) continue;
+    const line = it.text
+      .split(/\r?\n/)
+      .map((s) => s.replace(/^\s*(?:[#>*+-]|\d+\.)\s+/, "").trim())
+      .find((s) => s.length > 0);
+    if (line) return line;
+  }
+  return null;
+}
+
 /** What the bar shows for `chat` at `now` (null: hidden). `liveInView`: the live activity is on screen. */
 export function nowView(chat: Chat | undefined, now: number, liveInView: boolean): NowView | null {
   const turn = chat?.turn;
@@ -31,7 +47,9 @@ export function nowView(chat: Chat | undefined, now: number, liveInView: boolean
     if (isStalled(chat, now)) return { kind: "quiet", text: t("work.nowQuiet", { m: quietMinutes(chat!, now) }), ms: now - turn.startedAt };
     if (liveInView) return null;
     const l = liveLabel(turn);
-    const verb = l.verb === WORKING ? t("act.working") : l.verb === THINKING ? t("row.thinking") : l.verb;
+    const generic = l.verb === WORKING || l.verb === THINKING;
+    const noteLine = generic && !l.code ? latestProgressLine(chat) : null;
+    const verb = noteLine ?? (l.verb === WORKING ? t("act.working") : l.verb === THINKING ? t("row.thinking") : l.verb);
     // a tool step running: its own time, as its row in the details counts it
     const step = runningStep(chat);
     // an approval or question open: the turn waits on the person (the activity line's static dot, no spinner)

@@ -27,6 +27,7 @@ import { RunsTab } from "../runs/RunsTab";
 import { RollbackTab } from "./RollbackTab";
 import { SubagentsTab } from "./SubagentsTab";
 import { BotDesktopCard } from "./BotDesktopCard";
+import { DetailsOverview } from "./DetailsOverview";
 import { SessionToolsBar } from "../chat/parts/SessionToolsBar";
 import { NeedsTab, useNeedsCount } from "../needs/NeedsTab";
 import { useHerPrefs } from "../her/prefs";
@@ -171,6 +172,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
         </button>
       </div>
       <div className="ew-scroll">
+        <DetailsOverview bot={bot} onOpenSubagents={() => setTool("subagents")} />
         <div className="ew-sec" data-testid="where-sec">
           {tr("pn.where", { bot: bot.display_name })}
           <span>{away.length + 1}</span>
