@@ -8,7 +8,7 @@
 // block goes and the composer gets focus. The composer stays usable the whole time.
 import { useEffect, useRef, useState } from "react";
 import type { Bot } from "../../lib/protocol";
-import { getStore } from "../../state/store";
+import { getStore, useStore } from "../../state/store";
 import { t, tx } from "../../i18n";
 import { signInHost } from "../../settings/providers/authHost";
 import { useServerMode } from "../../app/remote";
@@ -25,13 +25,19 @@ export const signInCommand = (provider: SignIn, bot?: string) =>
 
 export function ConnectBlock({ bot }: { bot: Bot }) {
   const r = useBotReady(bot.name);
+  const conn = useStore().conn;
   const [problem, setProblem] = useState<{ provider: SignIn; error?: string } | null>(null);
   const was = useRef(r.status);
+  const prevConn = useRef(conn);
   // on a server (rule 47) the sign-in runs there: the block says so instead of offering this computer's `hermes`
   const remote = useServerMode().mode === "remote";
   useEffect(() => {
-    if (bot.status !== "offline") void getReady().ensure(bot.name);
-  }, [bot.name, bot.status, r.stale]);
+    const reconnected = prevConn.current !== "open" && conn === "open";
+    prevConn.current = conn;
+    if (conn === "open" && bot.status !== "offline") {
+      void getReady().ensure(bot.name, reconnected ? { force: true } : undefined);
+    }
+  }, [conn, bot.name, bot.status, r.stale]);
   // ready again after a wait: the block goes and the composer takes the focus
   useEffect(() => {
     if (was.current === "not" && r.status === "ready") {
