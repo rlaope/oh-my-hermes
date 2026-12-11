@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -55,6 +56,12 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
         private const val PADDING_DP = 14 * 2
         private const val HEADER_DP = 24
         private const val LINE_SP = 10.5f
+        /** The most a sessions or gauges line grows to fill a widget with room to spare. */
+        private const val MAX_LINE_SP = 15f
+        /** The title's size (res/layout/omh_list_widget.xml) and the room its age ("2:23:24 ago" at 10sp, its margin) takes. */
+        private const val TITLE_SP = 13f
+        private const val AGE_DP = 76f
+        private const val SHORT_AGE_DP = 52f
         private const val FALLBACK_WIDTH_DP = 250
         private const val FALLBACK_HEIGHT_DP = 110
         private const val GIB = 1024.0 * 1024 * 1024
@@ -90,26 +97,53 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
         private fun views(context: Context, snap: JSONObject?, now: Long, kind: Kind, widthDp: Int, heightDp: Int): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.omh_list_widget)
             v.setOnClickPendingIntent(R.id.widget_root, openIntent(context, snap != null))
+            val fontScale = context.resources.configuration.fontScale
+            val heading = heading(kind)
+            val computer = computerName(snap)
             val title = Out(context).add("omh", R.color.omh_brand)
-            title.add(" ${heading(kind)}", R.color.omh_accent)
-            computerName(snap)?.let { title.add(" @ $it", R.color.omh_muted) }
+            title.add(" $heading", R.color.omh_accent)
+            // The computer's name only where it fits beside the age; a 2-wide widget keeps "omh system" whole.
+            // A 2-wide widget also drops the age's " ago", so "omh system" is never cut.
+            fun titleDp(cells: Int) = cells * TITLE_SP * fontScale * AsciiArt.CELL_WIDTH_EM
+            val narrow = titleDp("omh $heading".length) > widthDp - AGE_DP * fontScale
+            val titleRoomDp = widthDp - (if (narrow) SHORT_AGE_DP else AGE_DP) * fontScale
+            if (computer != null && titleDp("omh $heading @ $computer".length) <= titleRoomDp) {
+                title.add(" @ $computer", R.color.omh_muted)
+            }
             v.setTextViewText(R.id.title, title.text)
-            setAge(context, v, snap, now)
+            setAge(context, v, snap, now, if (narrow) "%s" else "%s ago")
 
-            val lineSp = LINE_SP * context.resources.configuration.fontScale
-            val fit = floor((heightDp - HEADER_DP) / (lineSp * AsciiArt.CELL_HEIGHT_EM)).toInt().coerceAtLeast(1)
-            val cols = floor(widthDp / (lineSp * AsciiArt.CELL_WIDTH_EM)).toInt().coerceAtLeast(12)
-            val lines = if (snap == null) listOf(Out(context).add(context.getString(R.string.omh_widget_empty), R.color.omh_muted).text)
-            else when (kind) {
-                Kind.TODO -> todo(context, snap, fit)
-                Kind.DAG -> dag(context, snap, cols)
-                Kind.SESSIONS -> sessions(context, snap)
-                Kind.GAUGES -> gauges(context, snap, cols)
+            val bodyDp = heightDp - HEADER_DP
+            fun fitAt(sp: Float) = floor(bodyDp / (sp * fontScale * AsciiArt.CELL_HEIGHT_EM)).toInt().coerceAtLeast(1)
+            fun colsAt(sp: Float) = floor(widthDp / (sp * fontScale * AsciiArt.CELL_WIDTH_EM)).toInt().coerceAtLeast(12)
+            fun build(sp: Float): List<CharSequence> =
+                if (snap == null) listOf(Out(context).add(context.getString(R.string.omh_widget_empty), R.color.omh_muted).text)
+                else when (kind) {
+                    Kind.TODO -> todo(context, snap, fitAt(sp))
+                    Kind.DAG -> dag(context, snap, colsAt(sp))
+                    Kind.SESSIONS -> sessions(context, snap)
+                    Kind.GAUGES -> gauges(context, snap, colsAt(sp))
+                }
+
+            // Sessions and gauges have a fixed handful of lines: where the widget has room to spare, the lines grow
+            // (up to MAX_LINE_SP) to fill its height, as long as the longest label/value line still fits its width.
+            var sp = LINE_SP
+            var lines = build(sp)
+            if (snap != null && (kind == Kind.SESSIONS || kind == Kind.GAUGES) && lines.size <= fitAt(sp)) {
+                val byHeight = bodyDp / (lines.size * fontScale * AsciiArt.CELL_HEIGHT_EM)
+                val widest = lines.maxOf { if (it is MeterLine) LABEL + 6 + 4 * BLOCK_CELLS else it.length.toDouble() }
+                val byWidth = widthDp / (widest * fontScale * AsciiArt.CELL_WIDTH_EM)
+                val grown = minOf(byHeight.toDouble(), byWidth, MAX_LINE_SP.toDouble()).toFloat()
+                if (grown > sp) {
+                    sp = floor(grown * 2) / 2
+                    lines = build(sp)
+                }
             }
             v.removeAllViews(R.id.lines)
-            for (line in lines.take(fit)) {
+            for (line in lines.take(fitAt(sp))) {
                 val row = RemoteViews(context.packageName, if (line is MeterLine) R.layout.omh_meter_line else R.layout.omh_fetch_line)
                 row.setTextViewText(R.id.line, (line as? MeterLine)?.text ?: line)
+                if (sp != LINE_SP) row.setTextViewTextSize(R.id.line, TypedValue.COMPLEX_UNIT_SP, sp)
                 v.addView(R.id.lines, row)
             }
             return v
@@ -123,7 +157,7 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
         }
 
         /** The snapshot's age as a counting Chronometer, toned as OmhWidget tones it. */
-        private fun setAge(context: Context, v: RemoteViews, snap: JSONObject?, now: Long) {
+        private fun setAge(context: Context, v: RemoteViews, snap: JSONObject?, now: Long, format: String) {
             val saved = parseUtc(snap?.str("saved_at"))
             if (saved == null) {
                 v.setViewVisibility(R.id.age, View.GONE)
@@ -131,7 +165,7 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
             }
             val age = (now - saved).coerceAtLeast(0)
             v.setViewVisibility(R.id.age, View.VISIBLE)
-            v.setChronometer(R.id.age, SystemClock.elapsedRealtime() - age, "%s ago", true)
+            v.setChronometer(R.id.age, SystemClock.elapsedRealtime() - age, format, true)
             v.setTextColor(R.id.age, context.getColor(when {
                 age >= OmhWidget.OLD_MS -> R.color.omh_bad
                 age >= OmhWidget.STALE_MS -> R.color.omh_warn
@@ -261,9 +295,11 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
                 out += line("since", created?.let { since(System.currentTimeMillis() - it) })
             }
 
+            // The run's name and its state on two lines, so the widest line stays short enough for the lines to grow.
             val run = status?.obj("runs")?.obj("coding_run")
-            out += line("run", run?.let { listOfNotNull(it.str("name"), it.str("status_label")).joinToString(" · ").ifEmpty { null } } ?: "none selected",
+            out += line("run", run?.str("name") ?: if (run == null) "none selected" else null,
                 if (run == null) R.color.omh_quiet else R.color.omh_body)
+            run?.str("status_label")?.let { out += line("state", it) }
             return out
         }
 
@@ -302,7 +338,7 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
             val used = memory?.num("used_bytes")
             val total = memory?.num("total_bytes")
             if (used != null && total != null) {
-                out += Out(context).add("${" ".repeat(LABEL)}${String.format(Locale.US, "%.1f of %.1f GiB", used / GIB, total / GIB)}", R.color.omh_quiet).text
+                out += Out(context).add("${" ".repeat(LABEL)}${String.format(Locale.US, "%.1f/%.1f GiB", used / GIB, total / GIB)}", R.color.omh_quiet).text
             }
             return out
         }
