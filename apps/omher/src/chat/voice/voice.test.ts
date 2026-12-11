@@ -12,6 +12,7 @@ import {
   RECORD_TYPES,
   rms,
   serial,
+  SLICE_HOLD_MS,
   SLICE_MAX_MS,
   SLICE_MIN_MS,
   SLICE_PLAIN_MS,
@@ -36,6 +37,14 @@ describe("live slices", () => {
     expect(sliceDue(SLICE_MIN_MS, SLICE_QUIET_MS)).toBe(true);
     expect(sliceDue(SLICE_MAX_MS - 1, 0)).toBe(false);
     expect(sliceDue(SLICE_MAX_MS, 0)).toBe(true); // no pause: cut anyway, so the draft keeps filling
+  });
+  it("a slice held past its length by a slow request ends at the first pause once that request is back", () => {
+    const long = SLICE_MAX_MS * 2;
+    expect(sliceDue(long, 0, 0)).toBe(false); // just back, still speaking: not cut mid-word
+    expect(sliceDue(long, SLICE_QUIET_MS, 0)).toBe(true); // the first pause after
+    expect(sliceDue(long, 0, SLICE_HOLD_MS)).toBe(true); // no pause for a while: cut anyway
+    expect(sliceDue(SLICE_MAX_MS - 1, SLICE_QUIET_MS, 0)).toBe(true); // a slice within its length keeps its rule
+    expect(sliceDue(SLICE_PLAIN_MS, null, 0)).toBe(true); // no level: by time, as before
   });
   it("without a sound level the slices are cut by time", () => {
     expect(sliceDue(SLICE_PLAIN_MS - 1, null)).toBe(false);

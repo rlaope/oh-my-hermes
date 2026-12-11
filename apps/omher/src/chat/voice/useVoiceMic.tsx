@@ -1,7 +1,9 @@
 // The composer's microphone (BOUNDARY rule 54): press to record in this window, press again (or Enter) to stop,
 // Cancel (or Escape) to discard what is not in the draft yet. While it records, the recording goes to the bot's own
 // Hermes slice by slice (voice.ts SLICE_*), each slice a whole file of its own and one request at a time, and each
-// transcript lands in the draft at the caret as it comes, never sent by omher; a stop waits for the last slice only.
+// transcript lands in the draft at the caret as it comes, never sent by omher. While a slice is with Hermes the next
+// one keeps recording (it is cut only once that answer is back), so no slices queue up when Hermes is slower than
+// speech: a stop waits for what is on its way plus the last slice, about one transcription.
 // The microphone opens only on the press and every track is stopped on stop, cancel, an error, a chat switch, the
 // window being hidden and the composer going away.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -60,6 +62,8 @@ type Take = {
   meter: { ctx: AudioContext; analyser: AnalyserNode; buf: Float32Array<ArrayBuffer> } | null;
   sliceAt: number;
   quietMs: number;
+  /** when the last answer for a slice came back (0: none yet) */
+  backAt: number;
   /** recorders started and not yet ended, slices on their way to Hermes, whether stop was asked */
   live: number;
   pending: number;
@@ -233,6 +237,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       (e: unknown) => fail(k, voiceFailure(e)),
     ).finally(() => {
       k.pending -= 1;
+      k.backAt = Date.now();
       settle(k);
     });
   };
@@ -308,7 +313,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     const type = pickMime((x) => MediaRecorder.isTypeSupported(x));
     const k: Take = {
       my, stream, type, slice: null as unknown as Slice, bytes: 0, limit: false, timers: [], meter: null,
-      sliceAt: 0, quietMs: 0, live: 0, pending: 0, stopping: false, settled: false, heard: false, provider: "",
+      sliceAt: 0, quietMs: 0, backAt: 0, live: 0, pending: 0, stopping: false, settled: false, heard: false, provider: "",
     };
     try {
       k.slice = begin(k);
@@ -331,7 +336,10 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
         k.quietMs = level < QUIET_LEVEL ? k.quietMs + TICK_MS : 0;
         dot.current?.style.setProperty("--lvl", String(Math.min(1, level * 10)));
       }
-      if (sliceDue(Date.now() - k.sliceAt, m ? k.quietMs : null)) cut(k);
+      // a slice is cut only when the one before it is back from Hermes (and its recorder has ended): at most one
+      // request on its way and one slice recording, however slow Hermes is
+      const at = Date.now();
+      if (!k.pending && k.live === 1 && sliceDue(at - k.sliceAt, m ? k.quietMs : null, k.backAt ? at - k.backAt : null)) cut(k);
       if (ticks++ % 5 === 0) setNow(Date.now());
       if (take.current === k) k.timers.push(setTimeout(tick, TICK_MS));
     };

@@ -17,18 +17,26 @@ export const RECORD_MAX_BYTES = 20 * 1024 * 1024;
  *  fill the draft as the person speaks and a stop leaves only the last slice to wait for. Each slice is a whole file of
  *  its own (a fresh MediaRecorder per slice: a timeslice chunk after the first has no container header, and Hermes
  *  cannot read it alone). A slice ends at the first pause after SLICE_MIN_MS, or at SLICE_MAX_MS; a webview that gives
- *  no sound level cuts every SLICE_PLAIN_MS. */
+ *  no sound level cuts every SLICE_PLAIN_MS. No slice is cut while the one before it is still with Hermes: it keeps
+ *  recording, so when Hermes is slower than speech no slices queue up, and a stop waits for what is on its way plus one
+ *  transcription, whatever the gateway's speed. */
 export const SLICE_MIN_MS = 4000;
 export const SLICE_MAX_MS = 8000;
 export const SLICE_PLAIN_MS = 5000;
 /** How long the level must stay under QUIET_LEVEL (RMS of the samples, -1..1) to count as a pause. */
 export const SLICE_QUIET_MS = 350;
 export const QUIET_LEVEL = 0.015;
+/** A slice held past SLICE_MAX_MS by a slow request waits this long at most for a pause once that request is back. */
+export const SLICE_HOLD_MS = SLICE_MAX_MS - SLICE_MIN_MS;
 
-/** Whether the running slice ends now: `since` ms into it, quiet for `quietFor` ms (null: no level is known). */
-export function sliceDue(since: number, quietFor: number | null): boolean {
+/** Whether the running slice ends now (asked only while no slice of the recording is with Hermes): `since` ms into it,
+ *  quiet for `quietFor` ms (null: no level is known), `back` ms since the request before it came back (null: none). */
+export function sliceDue(since: number, quietFor: number | null, back: number | null = null): boolean {
   if (quietFor === null) return since >= SLICE_PLAIN_MS;
-  return since >= SLICE_MAX_MS || (since >= SLICE_MIN_MS && quietFor >= SLICE_QUIET_MS);
+  const pause = quietFor >= SLICE_QUIET_MS;
+  // held past its length by that request: it ends at the first pause after, so a word is not cut in two
+  if (since >= SLICE_MAX_MS && back !== null && back < SLICE_HOLD_MS) return pause;
+  return since >= SLICE_MAX_MS || (since >= SLICE_MIN_MS && pause);
 }
 
 /** The root mean square of a block of samples: the recording's level. */
