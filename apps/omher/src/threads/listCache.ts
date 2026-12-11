@@ -80,7 +80,7 @@ export interface ThreadCache {
 export function localThreadCache(delayMs = 400): ThreadCache {
   let map: ThreadCacheMap = {};
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const write = () => {
+  const flushCache = () => {
     timer = null;
     try {
       localStorage.setItem(THREAD_CACHE_KEY, buildThreadCache(map));
@@ -96,12 +96,12 @@ export function localThreadCache(delayMs = 400): ThreadCache {
         map = {};
       }
       // the bots gone since are dropped from the saved value too
-      write();
+      flushCache();
       return map;
     },
     save(bot, rows) {
       map = { ...map, [bot]: rows.slice(0, CACHE_ROWS).map((r) => parseRow(r)).filter((r): r is CachedRow => !!r) };
-      if (timer === null) timer = setTimeout(write, delayMs);
+      if (timer === null) timer = setTimeout(flushCache, delayMs);
     },
   };
 }
