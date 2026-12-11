@@ -10,7 +10,7 @@ metadata:
     phase: inference-serving
     role: operator
     quality_tier: observed-command-gated
-    related_skills: [omh-model-optimization, omh-model-setup, omh-executor-runtime-readiness, ulw-perf, omh-model-compression]
+    related_skills: [omh-model-optimization, omh-model-setup, omh-executor-runtime-readiness, ulw-perf, omh-model-compression, omh-heretic]
 ---
 
 # Inference Serving

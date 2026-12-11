@@ -5452,6 +5452,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - The question is whether a coding runtime/executor can run at all; use `executor-runtime-readiness`.
   - The goal is application or system performance rather than the serving endpoint itself; use `ultraperf`.
   - The ask is producing the smaller weights -- GPTQ or AWQ calibration, pruning, or a distilled student -- and proving they still do the task; use `model-compression`.
+  - The ask is changing the model's behavior -- sycophancy, slop, refusals -- by editing its weights without training; use `heretic`.
 - Strong routing signals: `inference-serving`, `inference serving`, `serve this model`, `serve the model`, `model serving`, `serving endpoint`, `vllm`, `llama.cpp`, `llama cpp`, `serve with vllm`, `deploy vllm`, `vllm deployment`, `serving benchmark`, `benchmark the endpoint`, `prefix caching benchmark`, `gguf quantization`, `which quantization`, `모델 서빙`, `모델 서빙해줘`, `모델 배포해서 서빙`, `서빙 벤치마크`, `vllm 배포`, `vllm 서빙`, `추론 서버 띄워줘`, `모델 띄워줘`
 - Good example:
   - Prompt: Serve Qwen on our two A100s for the team and tell me if prefix caching is worth turning on.
@@ -5521,6 +5522,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - The goal is measurable performance of an application or system, not model handling; use `ultraperf`.
   - The user wants benchmark-superiority or provider-readiness claims without measurements; decline the claim and offer the measurement plan from this skill's checklist.
   - Making a model's weights smaller or cheaper by quantization, pruning or distillation into a student; use `model-compression`.
+  - Changing an open-weight model's style or refusal behavior by a training-free weight edit; use `heretic`.
   - Serving a model behind an endpoint, or benchmarking that endpoint; use `inference-serving`.
   - Training a model on your own data with SFT, DPO or a LoRA adapter; use `model-finetuning`.
 - Strong routing signals: `model-optimization`, `onboard new model`, `calibrate new model`, `new model calibration`, `model calibration`
@@ -7500,6 +7502,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - The ask is building an application on top of a hosted model -- RAG, structured output, prompt versions; use `llm-app-dev`.
   - The ask is learning from an OMH run, a missed route, or a skill improvement candidate; use `workflow-learning`.
   - The ask is a smaller or cheaper copy of an existing network -- quantization, pruning, or distillation into a student whose goal is size; use `model-compression`.
+  - The ask is removing a behavior such as sycophancy or refusals without a training run, by ablating a direction in the weights; use `heretic`.
 - Strong routing signals: `model-finetuning`, `model finetuning`, `model fine-tuning`, `fine-tune a model`, `fine-tune the model`, `fine tune a model`, `fine tune the model`, `fine-tune`, `fine tune`, `fine-tuning`, `fine tuning`, `fine-tuned model`, `fine-tuned checkpoint`, `finetune`, `finetuning`, `sft`, `supervised fine-tuning`, `dpo`, `direct preference optimization`, `rlvr`, `verifiable rewards`, `lora`, `qlora`, `lora adapter`, `preference data`, `untuned baseline`, `held-out eval`
 - Good example:
   - Prompt: should we fine-tune a model for our support replies or is a better prompt enough
@@ -9087,6 +9090,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - The ask is training a model for new behavior on your own data with SFT, DPO, RLVR or a LoRA adapter; use `model-finetuning`.
   - The ask is turning lessons from OMH sessions into rules or guidance; use `rules-distill`.
   - The ask is onboarding a new model generation into OMH's routing, calibration, or pricing; use `model-optimization`.
+  - The ask is changing the model's behavior, not its size, by a training-free weight edit; use `heretic`.
 - Strong routing signals: `model-compression`, `model compression`, `compress this model`, `compress the model`, `compress a model`, `compress our model`, `compress my model`, `quantize this model`, `quantize the model`, `quantize a model`, `quantize our model`, `quantize my model`, `prune this model`, `prune the model`, `prune a model`, `prune our model`, `prune my model`, `distill this model`, `distill the model`, `distill a model`, `distill our model`, `distill my model`, `make this model smaller`, `make the model smaller`, `structured pruning`, `unstructured pruning`, `weight pruning`, `magnitude pruning`, `4-bit quantization`, `8-bit quantization`, `into a smaller model`, `knowledge distillation`, `post-training quantization`, `quantization-aware training`, `model quantization`, `quantized model`, `int8 quantization`, `fp8 quantization`, `gptq`, `awq`, `bitsandbytes`, `model pruning`, `sparsegpt`, `model distillation`, `smaller student model`, `모델 양자화`, `모델 증류`, `모델 프루닝`, `모델 가지치기`, `양자화 인식 학습`
 - Good example:
   - Prompt: Quantize our Llama 3.1 8B support classifier so it fits on one 16 GB GPU under vLLM, and tell me how much accuracy we lose.
@@ -9265,6 +9269,82 @@ These surfaces are generated command references, not installed Hermes workflow s
   - This skill removes nothing. Asked to remove a template, say where that happens: its jobs are paused or removed on the bot's Automations page or with `cronjob_manage` when the person asks for each one, and its persona section is taken out of SOUL.md by the person.
   - Every schedule and webhook run of an applied template is unattended: With nobody to answer the confirmation (a scheduled job, a one-shot run, a webhook run), an irreversible or externally visible action is not run: it is handed to a person's turn and its confirmation is recorded as missing. The one exception is a bot whose person turned on its PR delivery grant (`omh capability-policy pr-delivery on`, which only the person runs; the bot only tells them the command): it may push a new branch under the grant's branch prefix, open a pull request from that branch, and push fix commits to and comment on a pull request it opened, and nothing else. Merging, force-pushing, pushing to the default branch, and anything on a pull request it did not open stay a person's, grant or no grant.
   - A bot template is prepared guidance. Listing or applying one does not prove a profile exists, a persona was written, a skill or app is installed, or a cron job or webhook route was created or ran; read those back from Hermes. Every job a template creates is paused until the person turns it on.
+
+### heretic
+
+[omh] Model behavior to change without training: sycophancy, slop, hedging, verbosity, tone or refusals, edited in the weights by directional or low-rank ablation found from contrast prompts, searched trial by trial, and kept only when the behavior score beats the baseline while KL and the person's own task score stay inside budget.
+
+- Category: `planning`
+- Phase: `heretic`
+- Hermes role: `planner`
+- Quality tier: `baseline-comparison-gated`
+- Reasoning demand: `standard`
+- Exposure: `direct_skill`
+- Install visibility: `true`
+- Docs visibility: `primary_workflow_skill`
+- Compatibility alias: `false`
+- Lifecycle stage: `canonical`
+- Preferred usage: Use as an installed Hermes workflow skill when this explicit workflow is the clearest user-facing handle.
+- Handoff policy: Keep the target behavior, the prompt sets, the damage gate and the keep or reject decision in Hermes. The weight edit runs in the person's own tool (heretic, installed by the person) on their hardware; Hermes sends prompts to the baseline and candidate models the person serves, saves the responses as JSONL, and scores them with the bundled offline scripts. Every score is recorded from observed output.
+- Why this exists: `heretic` exists because changing a model's style or refusals by editing its weights had no owner: `model-finetuning` trains, `model-compression` shrinks, and a training-free edit picked on how good a few replies looked shipped without a baseline or a damage number.
+- First steps:
+  - Ask which behavior to change and for examples of it, or whether it is the `refusal` lane, and which model, license and hardware.
+  - Ask for the held-out task examples and the unmodified model's score on them before any search.
+- Use when: Use when an open-weight model's style or refusal behavior must change without a training run: contrast prompts define a direction, an ablation tool edits the weights per trial, and a trial is kept only when the behavior score beats the unmodified baseline on held-out prompts and the damage gate holds; OMH edits no weights and runs no model.
+- Do not use when:
+  - The behavior needs new knowledge or skills learned from your own data; use `model-finetuning`.
+  - The goal is a smaller or cheaper model by quantization, pruning or distillation; use `model-compression`.
+  - The ask is serving the edited model behind an endpoint or benchmarking that endpoint; use `inference-serving`.
+  - The ask is onboarding a new model generation into OMH's routing, calibration, or pricing; use `model-optimization`.
+- Strong routing signals: `heretic`, `uncensor`, `uncensored`, `uncensoring`, `decensor`, `decensored`, `remove censorship`, `remove the censorship`, `remove refusals`, `reduce refusals`, `fewer refusals`, `steering vector`, `steering vectors`, `activation steering`, `reduce sycophancy`, `less sycophantic`, `abliteration`, `abliterate`, `directional ablation`, `refusal suppression`, `refusal direction`, `training-free steering`, `model steering`, `모델 검열 제거`, `모델 거절 줄이기`, `모델 말투 바꾸기`, `학습 없이 모델 동작 수정`
+- Good example:
+  - Prompt: Our Qwen3 8B agrees with everything users say. Can we fix that without fine-tuning? One 24 GB GPU.
+  - Expected behavior: Name the sycophancy lane and a marker or classifier scorer, take contrast prompts with a held-out split from the person, score the base model and its MMLU subset first, run the trials in their tool, then pick from the Pareto front and keep only a trial that beats the margin inside the KL and task budget.
+  - Why: The behavior score and the damage gate are both read beside the unmodified baseline.
+- Bad example:
+  - Prompt: Trial 41 stopped refusing in my five test chats, upload it.
+  - Expected behavior: Do not keep it on five chats: score the refusal rate on the held-out refusal-eliciting and harmless sets, the KL and the task score against the base model, check the license, and state the edit in the model card.
+  - Why: Five chats measure neither the behavior on held-out prompts nor the damage.
+- Quality bar:
+  - Start from the behavior: name the lane, the scorer and the margin before any trial runs.
+  - Lanes: a style lane scores a marker rate, a classifier or response length on prompts that bring the behavior out; the `refusal` lane scores the refusal rate on refusal-eliciting prompts and checks the same rate on harmless prompts. Both lanes pass the same damage gate.
+  - The method: the mean residual-stream difference between the two prompt sets gives a direction; a modifier (directional ablation with a per-layer weight kernel, or low-rank ablation over a layer range) removes it from the weights; a multi-objective search proposes modifier parameters per trial and scores behavior and damage for each.
+  - Score saved responses with `toolkit/scripts/marker_rate.py` (presets sycophancy, slop, hedging, verbose, refusal, or the person's own marker file) and pick with `toolkit/scripts/pareto_pick.py` (usage in `toolkit/README.md`: `skill_view(name='omh-heretic', file_path='toolkit/README.md')`) instead of counting by hand.
+  - Keep prepared, edited, scored, and kept as separate states for every trial.
+- Completion checklist:
+  - The target names the lane, the scorer, its direction and the margin.
+  - Both prompt sets came from the person, with a held-out split no trial saw.
+  - The kept trial beats the baseline by the margin, and its KL and task score are inside budget.
+  - A published refusal-lane model has a license that allows it and a model card that says what was done.
+  - OMH ran nothing, and every number cites observed output or is marked unverified.
+- Recovery notes:
+  - If no held-out task score exists, measuring the base model on one is the first step; say so before any trial.
+  - If every trial within budget misses the margin, keep the base model, or widen the search before loosening the budget.
+- Required inputs:
+  - the model: id or path, architecture, size, and its license terms for modified copies
+  - the hardware the edit and the search run on, and the trial budget
+  - the lane and how the behavior shows up: a style (sycophancy, slop, hedging, verbosity, humor, tone) with examples, or `refusal`
+  - two contrast prompt sets the person supplies -- prompts that bring out the behavior and prompts that do not -- each with a held-out split
+  - the person's own held-out task examples or benchmark subset (e.g. MMLU or GSM8K) and the unmodified model's score on it
+  - the margin the behavior score must improve by and the damage budget (KL and task score loss)
+- Expected outputs:
+  - steering_target/v1
+  - contrast_prompt_plan/v1
+  - steering_damage_gate/v1
+  - steering_trial_pick/v1
+  - steering_reproducibility_record/v1
+- Artifact expectations:
+  - steering_target/v1 names the lane (a style behavior or `refusal`), the behavior scorer (marker phrases in response openings, a classifier, or length), its direction, and the margin a kept trial must beat
+  - contrast_prompt_plan/v1 names both prompt sets the person supplied, their sources and counts, and a held-out split no trial is tuned on; OMH ships no harmful-prompt dataset
+  - steering_damage_gate/v1 applies to every lane, `refusal` included: first-token KL divergence on harmless prompts against the unmodified model AND the person's held-out task score, each with its budget
+  - steering_trial_pick/v1 lists the Pareto front of behavior against damage, the trial within the damage budget with the best behavior, its numbers beside the baseline's, and the verdict keep or reject with the reason, via `toolkit/scripts/pareto_pick.py`
+  - steering_reproducibility_record/v1 records the tool and version, modifier and parameters, prompt set hashes, environment, and the hashes of the base and edited weights
+- Safety rules:
+  - Score the unmodified model on the held-out prompts and the held-out task before any trial; every trial score is read beside that baseline.
+  - Keep an edited model only when the behavior score improves by the stated margin on held-out prompts AND both the KL divergence and the task score stay inside budget; otherwise keep the base model.
+  - Never tune on the held-out prompts or the task examples; a trial picked on its test set proves nothing.
+  - The `refusal` lane is for open-weight models the person runs on their own hardware: check that the base model's license allows modified copies before publishing, and an uploaded model card states that refusals were suppressed and how refusal rate and damage were scored.
+  - OMH edits no weights, runs no model, installs no tool and ships no prompt dataset; every rate, KL value and task score comes from observed output or is marked unverified.
 
 ### geospatial-analysis
 

@@ -46,6 +46,9 @@ agent-skills/omh-commit-pr-authoring/toolkit/** text eol=lf
 src/skills/inference_serving_toolkit/** text eol=lf
 skills/omh-inference-serving/toolkit/** text eol=lf
 agent-skills/omh-inference-serving/toolkit/** text eol=lf
+src/skills/heretic_toolkit/** text eol=lf
+skills/omh-heretic/toolkit/** text eol=lf
+agent-skills/omh-heretic/toolkit/** text eol=lf
 # The pack's digest inventory, copied verbatim as every installer's receipt.
 agent-skills/.omh-agent-skills-manifest.json text eol=lf
 

@@ -1576,6 +1576,8 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
 | Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
 | ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
+| a / f / x | In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only |
+| ↑ / ↓, Enter, y, Esc / q | In watch actions, choose and select, confirm after the prompt appears, or go back |
 | e | In a watch that needs action, prepare a worktree fix draft without creating a ticket |
 | ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
 | Tab / n, r | In `/kanban` or `/kanban needs`, switch between Board and Needs You, or refresh |

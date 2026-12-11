@@ -168,6 +168,8 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                             "session's last messages or watch details (l / h also drill in/out), "
                                             "go back (on the top list, close the board), or read it again now; it "
                                             "reads again every 5 s by itself"),
+    ("a / f / x", "In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only"),
+    ("↑ / ↓, Enter, y, Esc / q", "In watch actions, choose and select, confirm after the prompt appears, or go back"),
     ("e", "In a watch that needs action, prepare a worktree fix draft without creating a ticket"),
     ("↑ / ↓, a, Enter, Esc / q", "On focused Kanban rows, select a ticket, open actions beneath it, read details, "
                                  "or go back without changing the chat draft"),

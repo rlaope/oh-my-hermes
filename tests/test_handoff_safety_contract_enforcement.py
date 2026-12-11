@@ -361,6 +361,13 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "Hermes Kanban CLI on a pinned board/ticket; fixed action verbs, explicit input, no shell, "
         "bounded timeout, worker contexts refused."
     ),
+    "src/tui/watch_actions.py": (
+        "Bounded operator watch actions (`hermes -p <profile> cron ...`): fixed fast verbs "
+        "(`pause`, `resume`, `cancel`, `incidents ack`, `doctor`) with explicit `-p <profile>` "
+        "(including `default`), root `HERMES_HOME`, stripped `GATEWAY_MARKERS`, no shell, stdin closed, "
+        "30s timeout, fenced worker/cron envs refused, and `run` refused without explicit CLI "
+        "`foreground=True` (never under a 30s cap or from inside the TUI)."
+    ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "
         "verbs and flags; only the binary path and pane id come from herdr's pane env. Only inside a "

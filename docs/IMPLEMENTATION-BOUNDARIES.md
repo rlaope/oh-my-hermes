@@ -275,6 +275,16 @@ check-then-use window remains under the per-user temp root.
   launched it starts the installed generation's `omh --resume <id>`.
   Read [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md) before touching
   `src/tui/`.
+- **Bounded operator watch actions** (`src/tui/watch_actions.py`, in INVARIANT 1's
+  `PROCESS_SPAWN_ALLOWLIST`): invokes Hermes' native cron CLI (`hermes -p
+  <profile> cron ...`) with explicit `-p <profile>` (including `default`),
+  `HERMES_HOME` pinned to the inspected root, `GATEWAY_MARKERS` stripped,
+  `shell=False`, `stdin=DEVNULL`, and a 30s timeout for fast verbs (`pause`,
+  `resume`, `cancel`, `incidents ack`, `doctor`). Refuses all five worker/cron
+  fencing markers, verifies stale preflight checkpoints via
+  `cron_proof_payload()`, distinguishes exit-0 no-ops and `doctor` exit-1
+  findings, and refuses synchronous `cron run` under a 30s cap or from inside
+  the OMH TUI (requiring explicit CLI `foreground=True`).
 - **Auto-resume shell hook** (scoped opt-in exception, the one place OMH
   writes outside its own and Hermes' homes): `omh auto-resume shell install
   [--shell zsh|bash|powershell]`, or a Yes to `omh setup`'s question (default
