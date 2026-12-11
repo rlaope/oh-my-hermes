@@ -32,8 +32,13 @@ hand mirror kept equal by the parity test in ``tests/test_kanban_readback.py``.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Final, NamedTuple
+
+from .kanban_receipt_store import load_lifecycle_receipt, load_lifecycle_recorded_head_sha
 
 KANBAN_READBACK_SCHEMA_VERSION: Final = "omh_kanban_readback/v1"
 KANBAN_READBACK_KEY: Final = "omh_readback"
@@ -81,6 +86,7 @@ _CONFIDENCE_NOT_RUN: Final = "not run"
 _CONFIDENCE_RUNNING: Final = "running"
 _CONFIDENCE_REPORTED_DONE: Final = "reported done"
 _CONFIDENCE_FAILED: Final = "failed"
+_CONFIDENCE_VERIFIED: Final = "verified"
 _CONFIDENCE_BLOCKED: Final = "blocked"
 _CONFIDENCE_CANCELLED: Final = "cancelled"
 _CONFIDENCE_PROSE: Final[dict[str, str]] = {
@@ -88,6 +94,7 @@ _CONFIDENCE_PROSE: Final[dict[str, str]] = {
     _CONFIDENCE_RUNNING: "running now",
     _CONFIDENCE_REPORTED_DONE: "the executor reported it done; the result was not checked",
     _CONFIDENCE_FAILED: "failed",
+    _CONFIDENCE_VERIFIED: "checked and passed",
     _CONFIDENCE_BLOCKED: "blocked; something is in the way",
     _CONFIDENCE_CANCELLED: "cancelled before it finished",
 }
@@ -123,7 +130,13 @@ _CONFIDENCE_BY_RUN_OUTCOME: Final[dict[str, str]] = {
 }
 
 
-def transform_kanban_readback(tool_name: object, result: object) -> str | None:
+def transform_kanban_readback(
+    tool_name: object,
+    result: object,
+    *,
+    omh_home: str | Path | None = None,
+    board: str = "",
+) -> str | None:
     """Return the bounded, labelled readback, or ``None`` to leave it alone.
 
     Fail-open by seam contract: a tool outside ``KANBAN_READBACK_TOOLS``, a
@@ -156,7 +169,7 @@ def transform_kanban_readback(tool_name: object, result: object) -> str | None:
         # Recompute its claims from the actual task/runs rather than trusting it.
         parsed.pop(KANBAN_READBACK_KEY)
     if name == "kanban_show":
-        readback = _bound_show(parsed)
+        readback = _bound_show(parsed, omh_home=omh_home, board=board)
     elif name == "kanban_list":
         readback = _bound_list(parsed)
     else:
@@ -184,7 +197,12 @@ def transform_kanban_readback(tool_name: object, result: object) -> str | None:
 # --- kanban_show -----------------------------------------------------------
 
 
-def _bound_show(parsed: dict[str, Any]) -> dict[str, Any]:
+def _bound_show(
+    parsed: dict[str, Any],
+    *,
+    omh_home: str | Path | None = None,
+    board: str = "",
+) -> dict[str, Any]:
     malformed = _malformed_row_keys(parsed, _SHOW_ROW_KEYS)
     truncated_fields = 0
     task = parsed.get("task")
@@ -206,9 +224,16 @@ def _bound_show(parsed: dict[str, Any]) -> dict[str, Any]:
     size = _payload_size(parsed)
     size, dropped_comments = _drop_oldest(size, comments)
     size, dropped_runs = _drop_oldest(size, runs, keep=1)
-    size, dropped_events = _drop_oldest(size, _dict_rows(parsed, "events"))
+    events = _dict_rows(parsed, "events")
+    size, dropped_events = _drop_oldest(size, events)
 
-    confidence = _run_confidence(runs)
+    confidence = _run_confidence(
+        runs,
+        events=() if "events" in malformed else events,
+        task=task if isinstance(task, dict) else None,
+        omh_home=omh_home,
+        board=board or str(parsed.get("board") or (task.get("board") if isinstance(task, dict) else "") or ""),
+    )
     label = _show_label(task, runs, confidence, malformed)
     truncated = bool(truncated_fields or dropped_comments or dropped_runs or dropped_events)
     if truncated:
@@ -262,14 +287,220 @@ def _show_label(
     return label
 
 
-def _run_confidence(runs: list[dict[str, Any]]) -> str:
+_VERIFICATION_RECEIPT_SCHEMA: Final = "kanban_verification_receipt/v1"
+_SHA1_HEX_RE: Final = re.compile(r"[0-9a-f]{40}")
+_SHA256_HEX_RE: Final = re.compile(r"[0-9a-f]{64}")
+_UTC_ISO_RE: Final = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z")
+_VALID_SNAPSHOT_MODES: Final = frozenset({"detached_commit", "clean_worktree"})
+_VALID_CHECK_TIERS: Final = frozenset({"unit", "integration", "ui_preview"})
+_VALID_CHECK_STATUSES: Final = frozenset({"passed", "failed"})
+
+
+def _valid_verified_at(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    match = _UTC_ISO_RE.fullmatch(value)
+    if match is None:
+        return False
+    year, month, day, hour, minute, second = (int(part) for part in match.groups())
+    try:
+        datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return True
+
+
+def _latest_head_sha(latest: dict[str, Any], task: dict[str, Any] | None) -> str:
+    for container in (latest, task):
+        if not isinstance(container, dict):
+            continue
+        for key in ("head_sha", "commit_sha"):
+            candidate = container.get(key)
+            if isinstance(candidate, str) and _SHA1_HEX_RE.fullmatch(candidate):
+                return candidate
+    metadata = latest.get("metadata")
+    if isinstance(metadata, str) and metadata.strip():
+        try:
+            metadata = json.loads(metadata)
+        except (ValueError, TypeError):
+            metadata = None
+    if isinstance(metadata, dict):
+        for key in ("head_sha", "commit_sha"):
+            candidate = metadata.get(key)
+            if isinstance(candidate, str) and _SHA1_HEX_RE.fullmatch(candidate):
+                return candidate
+    return ""
+
+
+def _receipt_payload(event: dict[str, Any]) -> dict[str, Any] | None:
+    raw = event.get("payload")
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            decoded = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return decoded if isinstance(decoded, dict) else None
+    return None
+
+
+def _expected_verified_run_id(
+    events: Sequence[dict[str, Any]],
+    latest: dict[str, Any],
+) -> int | None:
+    """Resolve the run_id a verification receipt must match for ``latest``.
+
+    Normally this is ``latest['id']``. When ``latest`` is a review approval or
+    reviewer run (``metadata.source_status == 'review'`` or a ``claimed`` event
+    for ``latest['id']`` carrying ``source_status == 'review'``), Hermes' FCG-3
+    gate verifies the reviewed implementer run recorded on the newest
+    ``review_requested`` event, provided that implementer run predates
+    ``latest['id']``.
+    """
+    latest_run_id = latest.get("id")
+    if not isinstance(latest_run_id, int) or isinstance(latest_run_id, bool):
+        return None
+    meta = latest.get("metadata")
+    if isinstance(meta, str) and meta.strip():
+        try:
+            meta = json.loads(meta)
+        except (ValueError, TypeError):
+            meta = None
+    is_review_run = isinstance(meta, dict) and meta.get("source_status") == "review"
+    if not is_review_run:
+        for event in reversed(events):
+            if _short(event.get("kind")) != "claimed":
+                continue
+            if event.get("run_id") == latest_run_id:
+                claimed_payload = _receipt_payload(event)
+                if claimed_payload is not None and claimed_payload.get("source_status") == "review":
+                    is_review_run = True
+                break
+    if not is_review_run:
+        return latest_run_id
+    for event in reversed(events):
+        if _short(event.get("kind")) == "review_requested":
+            req_run_id = event.get("run_id")
+            if isinstance(req_run_id, int) and not isinstance(req_run_id, bool) and req_run_id < latest_run_id:
+                return req_run_id
+            break
+    return latest_run_id
+
+
+def _has_matching_verified_receipt(
+    events: Sequence[dict[str, Any]],
+    latest: dict[str, Any],
+    task: dict[str, Any] | None,
+    runs: Sequence[dict[str, Any]] = (),
+    *,
+    omh_home: str | Path | None = None,
+    board: str = "",
+) -> bool:
+    """Return True iff a matching verification receipt exists (OMH ledger or Hermes event) and passes."""
+    expected_run_id = _expected_verified_run_id(events, latest)
+    if expected_run_id is None:
+        return False
+    expected_task_id = str(task.get("id") or "") if isinstance(task, dict) else ""
+    expected_sha = _latest_head_sha(latest, task)
+    if not expected_sha and expected_run_id != latest.get("id"):
+        for run in reversed(runs):
+            if run.get("id") == expected_run_id:
+                expected_sha = _latest_head_sha(run, task)
+                break
+    if not expected_sha and omh_home and expected_task_id:
+        expected_sha = load_lifecycle_recorded_head_sha(
+            omh_home, board=board, task_id=expected_task_id, run_id=expected_run_id
+        )
+
+    ledger_receipt = (
+        load_lifecycle_receipt(omh_home, board=board, task_id=expected_task_id)
+        if omh_home and expected_task_id
+        else None
+    )
+    latest_event: dict[str, Any] | None = None
+    if ledger_receipt is not None:
+        payload: dict[str, Any] | None = ledger_receipt
+    else:
+        for event in reversed(events):
+            if _short(event.get("kind")) == "verification_receipt":
+                latest_event = event
+                break
+        if latest_event is None:
+            return False
+        payload = _receipt_payload(latest_event)
+    if payload is None:
+        return False
+    if payload.get("schema_version") != _VERIFICATION_RECEIPT_SCHEMA:
+        return False
+    if payload.get("dirty") is not False or payload.get("ok") is not True:
+        return False
+    run_id = payload.get("run_id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id != expected_run_id:
+        return False
+    outer_run_id = latest_event.get("run_id") if latest_event is not None else None
+    if outer_run_id is not None and (
+        not isinstance(outer_run_id, int) or isinstance(outer_run_id, bool) or outer_run_id != expected_run_id
+    ):
+        return False
+    commit_sha = payload.get("commit_sha")
+    if not isinstance(commit_sha, str) or not _SHA1_HEX_RE.fullmatch(commit_sha):
+        return False
+    if expected_sha and commit_sha != expected_sha:
+        return False
+    task_id = payload.get("task_id")
+    if not isinstance(task_id, str) or not task_id or (expected_task_id and task_id != expected_task_id):
+        return False
+    outer_task_id = latest_event.get("task_id") if latest_event is not None else None
+    if outer_task_id is not None and (not isinstance(outer_task_id, str) or outer_task_id != task_id):
+        return False
+    if payload.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES:
+        return False
+    checks_digest = payload.get("checks_digest")
+    if not isinstance(checks_digest, str) or not _SHA256_HEX_RE.fullmatch(checks_digest):
+        return False
+    if not _valid_verified_at(payload.get("verified_at")):
+        return False
+    checks = payload.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return False
+    for check in checks:
+        if not isinstance(check, dict):
+            return False
+        if not isinstance(check.get("check_id"), str) or not check.get("check_id"):
+            return False
+        if check.get("tier") not in _VALID_CHECK_TIERS:
+            return False
+        if check.get("status") != "passed":
+            return False
+        exit_code = check.get("exit_code")
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool) or exit_code != 0:
+            return False
+        if not isinstance(check.get("artifact_refs"), list):
+            return False
+    return True
+
+
+def _run_confidence(
+    runs: list[dict[str, Any]],
+    *,
+    events: Sequence[dict[str, Any]] = (),
+    task: dict[str, Any] | None = None,
+    omh_home: str | Path | None = None,
+    board: str = "",
+) -> str:
     """Confidence for the latest run, fail-closed to ``not run``."""
     if not runs:
         return _CONFIDENCE_NOT_RUN
     latest = runs[-1]
     outcome = _short(latest.get("outcome"))
     if outcome:
-        return _CONFIDENCE_BY_RUN_OUTCOME.get(outcome, _CONFIDENCE_NOT_RUN)
+        confidence = _CONFIDENCE_BY_RUN_OUTCOME.get(outcome, _CONFIDENCE_NOT_RUN)
+        if confidence == _CONFIDENCE_REPORTED_DONE and _has_matching_verified_receipt(
+            events, latest, task, runs=runs, omh_home=omh_home, board=board
+        ):
+            return _CONFIDENCE_VERIFIED
+        return confidence
     if _short(latest.get("status")) == "running" or latest.get("ended_at") is None:
         return _CONFIDENCE_RUNNING
     return _CONFIDENCE_NOT_RUN

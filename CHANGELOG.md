@@ -11,6 +11,13 @@ All notable changes will be documented here.
   rereads the watch before it submits, and only a fresh `y` after the confirmation is painted sends the action; any
   other key only takes the confirmation back. With nothing armed, Esc or Ctrl+C during a running turn still stops
   the turn in one press.
+- **Kanban: OMH-compiled DAG tasks can require a verified, commit-bound receipt before they complete
+  (#3533 by @DanRioDev).** `omh coding compile-dag --register` turns a declarative DAG into stock Hermes
+  `kanban_create`/`kanban_link` calls and keeps each node's verification commands in an OMH ledger;
+  `omh coding verify-task` runs them (argv, no shell) in the task's clean git worktree, checks that every parent's
+  commit is in `HEAD`, and records a receipt. For those contracted tasks only, `kanban_complete` and
+  `kanban_request_review` are refused until a passing receipt matches the current run and commit; other Kanban use is
+  unchanged. Board readers, `kanban_show`, `omh hermes kanban` and the TUI Kanban view show the receipt state.
 - **Steering an open-weight model's behavior without training now has its own skill, `omh-heretic`.** It covers
   five lanes: `refusal`, `sycophancy`, `slop`, `hedging` and `verbosity`. "Uncensor this model", "abliteration",
   "reduce sycophancy in my model" and their Korean phrases (`검열 제거`, `거절 줄이기`, `모델 말투 바꾸기`, ...) reach a
