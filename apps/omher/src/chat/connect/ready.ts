@@ -59,6 +59,9 @@ export function createReady(deps: ReadyDeps) {
   const polls = new Map<string, { stop: () => void; since: number; busy: boolean }>();
   const fns = new Set<() => void>();
   const asking = new Set<string>();
+  // Back off after a failed probe (disconnected bridge / RPC error) so a subscriber reacting to `stale: true`
+  // cannot hot-loop `ensure()` in microtasks and starve reconnect timers.
+  const retryAt = new Map<string, number>();
   const set = (bot: string, p: Partial<BotReadyState>) => {
     states = { ...states, [bot]: { ...(states[bot] ?? NONE), ...p } };
     for (const f of [...fns]) f();
@@ -99,9 +102,11 @@ export function createReady(deps: ReadyDeps) {
   };
 
   /** Ask about `bot` when nothing fresh is known (one `bots.ready` per selection; a ready answer is kept). */
-  const ensure = async (bot: string) => {
+  const ensure = async (bot: string, opts?: { force?: boolean }) => {
     const cur = states[bot];
     if ((cur && !cur.stale) || asking.has(bot) || polls.has(bot)) return;
+    if (!opts?.force && deps.now() < (retryAt.get(bot) ?? 0)) return;
+    retryAt.delete(bot);
     asking.add(bot);
     set(bot, { stale: false, status: cur?.status === "not" ? "not" : "checking" });
     try {
@@ -109,6 +114,7 @@ export function createReady(deps: ReadyDeps) {
       set(bot, { status: v.ok ? "ready" : "not", error: v.error });
     } catch {
       // offline or no bridge: no verdict; the chat's own offline notice says what is wrong
+      retryAt.set(bot, deps.now() + POLL_MS);
       set(bot, { status: cur?.status ?? "ready", stale: true });
     } finally {
       asking.delete(bot);
@@ -148,6 +154,7 @@ export function createReady(deps: ReadyDeps) {
 
   /** A chat error: ask again the next time the chat is on screen. */
   const invalidate = (bot: string) => {
+    retryAt.delete(bot);
     if (states[bot] && !polls.has(bot)) set(bot, { stale: true });
   };
 
@@ -156,7 +163,10 @@ export function createReady(deps: ReadyDeps) {
   const focused = () => {
     for (const [bot, s] of Object.entries(states)) {
       if (s.waiting) void tick(bot, s.waiting);
-      else if (s.status === "not") set(bot, { stale: true });
+      else if (s.status === "not") {
+        retryAt.delete(bot);
+        set(bot, { stale: true });
+      }
     }
   };
 

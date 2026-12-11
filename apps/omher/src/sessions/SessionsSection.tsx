@@ -553,18 +553,19 @@ function NewSessionMenu({
             close("escape");
             return;
           }
+          const navSelector = '[role="menuitem"], .ss-fold, .ss-reg-open';
           if (inInput) {
             if (target?.dataset.testid === "session-filter") {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                const firstItem = list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+                const firstItem = list.current?.querySelector<HTMLButtonElement>(navSelector);
                 firstItem?.focus({ preventScroll: true });
                 firstItem?.scrollIntoView({ block: "nearest" });
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                const allItems = [...(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+                const allItems = [...(list.current?.querySelectorAll<HTMLButtonElement>(navSelector) ?? [])];
                 const lastItem = allItems[allItems.length - 1];
                 lastItem?.focus({ preventScroll: true });
                 lastItem?.scrollIntoView({ block: "nearest" });
@@ -589,16 +590,16 @@ function NewSessionMenu({
             setShellsOpen(true);
             return;
           }
-          const items = [...(list.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+          const items = [...(list.current?.querySelectorAll<HTMLButtonElement>(navSelector) ?? [])];
           const i = items.indexOf(document.activeElement as HTMLButtonElement);
           if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
             if (!items.length) return;
             e.preventDefault();
-            if (e.key === "ArrowUp" && i <= 0) {
+            if (e.key === "ArrowUp" && i === 0) {
               filterRef.current?.focus({ preventScroll: true });
               return;
             }
-            const to = e.key === "ArrowDown" ? (i < 0 ? 0 : i + 1) : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : items.length - 1;
+            const to = e.key === "ArrowDown" ? (i < 0 ? 0 : i + 1) : e.key === "ArrowUp" ? (i < 0 ? items.length - 1 : i - 1) : e.key === "Home" ? 0 : items.length - 1;
             const next = items[(to + items.length) % items.length];
             next?.focus({ preventScroll: true });
             next?.scrollIntoView({ block: "nearest" });

@@ -257,6 +257,16 @@ describe("NowLine nowView", () => {
     expect(nowView(start().chats.kami, T0 + 3_000, false)).toMatchObject({ kind: "live", verb: "Working…", ms: 3_000 });
   });
 
+  it("scrolled up with an interim progress note: shows the latest note's first line instead of generic Working…", () => {
+    const s = k(
+      k(start(), { event: "progress", id: "p1", text: "First interim step.", already_streamed: false }, T0 + 1_000),
+      { event: "progress", id: "p2", text: "- Re-running crop script\nThen launching dag-ulw.", already_streamed: false },
+      T0 + 2_000,
+    );
+    expect(nowView(s.chats.kami, T0 + 4_000, true)).toBeNull();
+    expect(nowView(s.chats.kami, T0 + 4_000, false)).toMatchObject({ kind: "live", verb: "Re-running crop script", ms: 4_000 });
+  });
+
   it("quiet shows even with the live line in view; a running tool is never quiet", () => {
     const s = start();
     expect(nowView(s.chats.kami, T0 + STALL_MS, true)).toMatchObject({ kind: "quiet", text: "No news for 3m — still waiting on the model" });

@@ -371,6 +371,25 @@
   max-width: 100%;
   border-radius: 0;
 }
+/* Interim progress notes: lightweight muted text with a subtle left accent bar and no bubble fill,
+   clearly separated from the final completed assistant answer bubble. */
+.msg.a.progress .b,
+[data-bubbles="open"] .msg.a.progress .b {
+  background: transparent;
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  border-radius: 0;
+  padding: 2px 0 2px 11px;
+  color: var(--muted);
+  font-size: calc(var(--fs-msg) - 1px);
+  line-height: 1.5;
+}
+.msg.a.progress .b :is(strong, b, code) {
+  color: var(--body);
+}
+.row[data-kind="progress"] {
+  margin-top: -6px;
+}
 .msg-retry {
   display: block;
   margin-top: 4px;
