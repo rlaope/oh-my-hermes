@@ -567,7 +567,7 @@
         {
           "selector": "[data-nav=\"\"]",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k Download app"
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count} Download app"
           },
           "attrs": {
             "aria-label": "主导航"
@@ -585,7 +585,7 @@
         {
           "selector": ".nav__icon",
           "expect": {
-            "text": "5.3k"
+            "text": "{star_count}"
           },
           "attrs": {
             "aria-label": "在 GitHub 上为 oh-my-hermes 加星标"
@@ -854,7 +854,7 @@
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k"
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count}"
           },
           "attrs": {
             "aria-label": "主导航"
@@ -872,7 +872,7 @@
         {
           "selector": ".nav__icon",
           "expect": {
-            "text": "5.3k"
+            "text": "{star_count}"
           },
           "attrs": {
             "aria-label": "在 GitHub 上为 oh-my-hermes 加星标"

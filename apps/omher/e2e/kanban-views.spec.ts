@@ -225,6 +225,47 @@ test("This bot: an opened plan card shows Done means from the run's criteria and
   await shot(page, "kv-plan-open-dark.png");
 });
 
+test("This bot: a plan card started elsewhere says where; the person's own plans come first", async ({ page }) => {
+  const plan = (id: string, goal: string, origin: Record<string, unknown>) => ({
+    id, kind: "dag", owner: { type: "bot", id: "kami" }, title: id, goal, state: "running", started: NOW - 600, updated: NOW, origin,
+    nodes: [{ id: "n1", label: "n1", deps: [], layer: 0, state: "running", attempts: [] }],
+  });
+  const MINE = "dag:20261130_101010_abcdef13/from-chat";
+  const ROOM = "dag:20261130_101010_abcdef14/from-room";
+  const CRON = "dag:20261130_101010_abcdef15/from-cron";
+  // each runSet puts its run first in runs.list: the room's and the automation's runs are newer than the chat's
+  await mock("mock.runSet", { bot: "kami", run: plan(MINE, "Asked in the main chat", { session: "m-1", kind: "main" }) });
+  await mock("mock.runSet", { bot: "kami", run: plan(CRON, "Started by the morning brief", { session: "c-1", kind: "cron", title: "Morning brief" }) });
+  await mock("mock.runSet", { bot: "kami", run: plan(ROOM, "Started in a bot room", { session: "r-1", kind: "room", source: "bot_room", title: "Release triage" }) });
+  await openItems(page);
+  const plans = page.getByTestId("items-group-plans");
+  // the four seeded runs and these three, once the list has been read
+  await expect(plans.getByTestId("items-plan")).toHaveCount(7);
+  const order = await plans.getByTestId("items-plan").evaluateAll((els) => els.map((e) => e.getAttribute("data-run")));
+  expect(order[0]).toBe(MINE);
+  expect(order.indexOf(ROOM)).toBeLessThan(order.indexOf(CRON));
+  // a muted badge on the room's and the automation's runs, none on the main chat's
+  await expect(plans.locator(`[data-run="${MINE}"]`).getByTestId("items-plan-origin")).toHaveCount(0);
+  const room = plans.locator(`[data-run="${ROOM}"]`).getByTestId("items-plan-origin");
+  await expect(room).toHaveText("Room");
+  await expect(room).toHaveAttribute("data-kind", "room");
+  await expect(room).toHaveAttribute("title", "Started from Room");
+  await expect(plans.locator(`[data-run="${CRON}"]`).getByTestId("items-plan-origin")).toHaveText("Automation");
+  const css = await room.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { size: s.fontSize, radius: s.borderRadius };
+  });
+  expect(css).toEqual({ size: "10.5px", radius: "4px" });
+  await shot(page, "kv-plan-origin-dark.png");
+  // in Korean too
+  await page.evaluate(() => localStorage.setItem("omher.lang", "ko"));
+  await page.reload();
+  await page.getByTestId("tasks-open").click();
+  await page.getByTestId("tasks-scope-items").click();
+  await expect(page.getByTestId("items-group-plans").locator(`[data-run="${ROOM}"]`).getByTestId("items-plan-origin")).toHaveText("룸");
+  await expect(page.getByTestId("items-group-plans").locator(`[data-run="${CRON}"]`).getByTestId("items-plan-origin")).toHaveText("자동화");
+});
+
 test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘J, Dock); a CI wait, a retry and Hermes' acceptance receipt are not", async ({ page }) => {
   await mock("mock.board", { board: { ...BOARD, tasks: TASKS.filter((x) => x.id !== "t_1a2b3c0d") }, items: ITEMS });
   await page.emulateMedia({ colorScheme: "dark" });

@@ -13,6 +13,8 @@ All notable changes will be documented here.
   never starts a stopped one). A scratch `--hermes-home`, or `--allow-real-home`, lifts it. The app also hands the
   launch token over in `OMHER_BRIDGE_TOKEN` instead of `--token`, so it no longer shows in the process list, and the
   bridge drops it from its environment at once so nothing it starts inherits it.
+- **Site: Pages deploys no longer fail when the GitHub star count changes.** Locale patches read the page's own
+  baked count through a `{star_count}` placeholder instead of a frozen `5.3k`.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
   gone, and ticket reads resolve the Hermes root through the shared board reader; no behaviour change.
 - **TUI: `/kanban` opens a full Kanban workspace below the composer (#3530 by @DanRioDev).** Pin a board locally,
@@ -113,6 +115,15 @@ All notable changes will be documented here.
   none its composer would run as a command (`./thread`, a `$skill` lead). omher's state fallback
   reads the dag run only, not the plan's next item the TUI also uses. No compatibility shim: an OMH without the
   contract asks Hermes for no block, so its replies pass as they are.
+- **omher: a plan card says where its run was started.** Tasks › Items › This bot used to mix a dag-ulw run that a
+  bot room, an automation or a subagent started into the bot's Plans cards as if the person had started it. The
+  bridge now names each dag run's origin from its starting session's `source` and title in the profile's `state.db`
+  (opened read-only, batched queries): `main`, `thread`, `room` (`bot_room`), `cron`, `subagent` or `other`; the
+  old `auto` kind is now `cron`. A run a subagent started counts where that subagent was spawned, like its fan-outs;
+  only a subagent whose parent is unknown says Subagent. A Kanban worker's run shows under Elsewhere, and an older
+  bridge's `auto` still reads as Automation. A card started anywhere but the bot's chat or one of its threads carries a small muted badge (Room, Automation,
+  Subagent, Elsewhere, in en/ko/ja/zh), and the person's own runs sort first, each part in the list's existing order.
+  An unreadable `state.db` leaves the runs without an origin, as before. No new file is read.
 
 ## 5.0.5 - 2026-12-11
 
