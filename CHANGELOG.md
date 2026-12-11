@@ -13,6 +13,15 @@ All notable changes will be documented here.
   completed or failed runs of the linked job that started after activation and binding and finished before the proof
   was taken; while two activated intents link the same job, neither takes its runs. `omh watches --detail` and the TUI
   Watch detail list linked intent ids and drift. Nothing writes Hermes cron.
+- **dag-ulw: the person can set a standing default coding owner for build nodes (#3532 by @brixtonpham, closes
+  #3289).** `omh capability-policy default-build-owner <owner>` (`codex`, `claude-code` or a configured executor id
+  from `executors.toml`) makes `omh_dag` `define`, `repair` and `extend` export coding nodes (`build` with
+  `write_scope`, never `local` or `identity` nodes) to that owner when the request names none; baseline, verify and
+  review nodes stay on `delegate_task`, an owner named in the request wins, and `off` (the default, and what an
+  absent or malformed policy reads as) keeps today's per-request rule. `omh capability-policy status` shows it. Only
+  the person changes it: the command refuses inside a Hermes session, naming an owner needs a yes typed at the
+  terminal, and OMH's tool hook refuses the command and any write of the key into `setup-profile.json` in every
+  session (`--dry-run` stays open). The dag-ulw reference now lists configured executors as valid owners.
 - **omher: a work thread a bot on another computer splits off opens when you click it (#3528 by @davidrobertson).**
   The sidebar row came from the peer's `thread.split` announcement, but the local bridge learned an SSH bot's thread
   ids only from `thread.added` and RPC replies, so selecting the new row answered `not_found` until another
@@ -59,13 +68,31 @@ All notable changes will be documented here.
   suggest state` uses OMH's state only, with no instruction and no token, for sensitive or local-only setups. Only the
   saved choice decides whether Hermes is asked; `OMH_SUGGEST` changes the OMH TUI in one terminal only
   (`OMH_SUGGEST=1` over a saved `off` shows state suggestions and asks Hermes for nothing). Hermes' own `hermes --tui`
-  and omher's chats (sessions with no source resolve to `tui`) are asked too, and in omher the raw fence can show
-  while it streams until omher's phase 2. A block followed by more text, or an example block earlier in a reply, is
+  and omher's chats (sessions with no source resolve to `tui`) are asked too (omher reads the block itself, below). A
+  block followed by more text, or an example block earlier in a reply, is
   reply text and stays. On a turn whose reply ends in a block, OMH's `transform_llm_output` answers and so wins over
   other plugins' transforms. A suggestion starting with `/` or `!` is dropped. An older OMH that writes
   `<omh_home>/tui/theme.json` drops the saved `suggest` choice, which then reads as off. The contract
   (`plugin_bundle/omh/next_prompt.py`) is pure and stdlib-only, so the omher composer and other surfaces can reuse it
   later.
+
+- **omher: the next-prompt suggestion in the desktop composer (BOUNDARY rule 96).** omher's bridge now reads OMH's own
+  `next_prompt` contract, so a reply in a bot's main chat, thread or folder chat never shows the raw `omh-next` fence:
+  each streamed segment holds back only the block that may still end it, releases what it held at the segment's end
+  (a boundary, an interim note, a tool call, an error), and lets a block that text followed through as reply text;
+  the final text loses its ending block. With `omh theme suggest on` (or
+  `state`) saved in the OMH home the bot's plugin uses, a turn that ended complete carries the suggestion on `turn.end`
+  (`suggestion: {text, source}`): the reply's own block, else OMH's state (the newest dag run of that chat's session,
+  paused or still open; a run nothing moved for the Plans tab's quiet time is stale and offers nothing). The empty
+  composer shows it as ghost text with a `Tab or → to fill` key; Tab, or ArrowRight at the end, fills the box, never
+  during an IME composition (while it shows, Tab fills instead of moving focus; Shift+Tab still moves it, and Esc
+  gives Tab back); Esc, typing, a new turn or leaving the chat drops it. Screen readers get it through
+  `aria-describedby`. Nothing is
+  sent for you: omher's single `prompt.submit` call site is unchanged, and Enter stays yours. The same refusals as the
+  TUI apply (one line, at most 120 characters, control characters dropped, no `/` or `!` lead), and omher also offers
+  none its composer would run as a command (`./thread`, a `$skill` lead). omher's state fallback
+  reads the dag run only, not the plan's next item the TUI also uses. No compatibility shim: an OMH without the
+  contract asks Hermes for no block, so its replies pass as they are.
 
 ## 5.0.5 - 2026-12-11
 

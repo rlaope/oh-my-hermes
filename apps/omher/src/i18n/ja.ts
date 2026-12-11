@@ -1749,6 +1749,8 @@ export const ja: Record<Key, string> = {
   "cmp.replyThere": "そこに投稿する内容を {bot} に伝えてください",
   "cmp.asking": "上で回答するか、入力して返信",
   "cmp.message": "{bot} にメッセージ",
+  "cmp.suggestKey": "Tab か → で入力",
+  "cmp.suggestion": "次のメッセージの提案: {text}。Tab か右矢印で入力欄に入り、Esc で閉じます（送信はされません）。",
   "cmp.stop": "停止",
   "cmp.send": "送信",
   "att.attach": "添付",

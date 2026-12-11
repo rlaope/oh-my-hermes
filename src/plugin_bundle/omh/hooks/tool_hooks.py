@@ -28,7 +28,12 @@ from ..kanban_lifecycle import (
 )
 from ..native_todo import project_native_todo
 from ..plan_stage_gate import plan_stage_edit_directive
-from ..pr_delivery_gate import delivery_directive, grant_change_directive, observe_opened_pr
+from ..pr_delivery_gate import (
+    default_build_owner_change_directive,
+    delivery_directive,
+    grant_change_directive,
+    observe_opened_pr,
+)
 from ..research_receipts import record_fetch_receipts
 from ..skill_ownership import managed_skill_edit_directive
 from ..team_gate import team_start_directive
@@ -322,6 +327,11 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # with the grant off -- is refused (`pr_delivery_gate`, owner-approved
     # 2026-11-23). Beside the other refusals of OMH's own, which an ask
     # rule never overrides.
+    # The standing default dag-ulw build owner is the person's too (#3289): its command, and a write of its key into
+    # setup-profile.json, are refused in every session the same way.
+    owner_change = default_build_owner_change_directive(tool_name=kwargs.get("tool_name"), tool_input=tool_input)
+    if owner_change is not None:
+        return _route_gated(_veto_over_ask(owner_change, pending_ask), **route_gate)
     delivery = grant_change_directive(tool_name=kwargs.get("tool_name"), tool_input=tool_input) or delivery_directive(
         tool_name=kwargs.get("tool_name"),
         tool_input=tool_input,
