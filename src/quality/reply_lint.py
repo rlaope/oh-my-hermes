@@ -273,6 +273,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_toolcall_rule_faults/v1",
     "omh_toolcall_rules/v1",
     "omh_truncated_read/v1",
+    "omh_tui_theme/v1",
     "omh_work_resume/v1",
     "omh_wrapper_session_ref/v1",
 )
@@ -324,6 +325,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH group chat]",
     "[OMH Identity Catalog]",
     "[OMH Identity Warning]",
+    "[OMH next prompt]",
     "[OMH Plan Follow-on]",
     "[OMH plan todo]",
     "[OMH PR delivery]",

@@ -100,6 +100,7 @@ from ..engagement_nudges import annotate_engagement_nudge
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
+from ..next_prompt import without_next_prompt
 from ..output_compactor import compact_large_tool_output
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..syntax_check import annotate_edit_syntax_error
@@ -238,6 +239,22 @@ def _judged_room_key(kwargs: dict[str, Any]) -> str:
 
 
 def transform_llm_output(**kwargs: Any) -> str | None:
+    """The reply without its `omh-next` blocks (`next_prompt`), then every other end-of-turn pass over that reply.
+
+    The next-prompt block is never prose: it goes first, whatever the next-prompt setting, so the persisted row,
+    every export, memory and summary read the reply without it, and the passes below see the reply the person
+    reads. When none of them changes it, the stripped reply is this hook's answer.
+    """
+    stripped = without_next_prompt(kwargs.get("response_text"))
+    if stripped is not None and stripped.strip():
+        kwargs = {**kwargs, "response_text": stripped}
+    else:
+        stripped = None
+    changed = _transform_reply(**kwargs)
+    return changed if changed is not None else stripped
+
+
+def _transform_reply(**kwargs: Any) -> str | None:
     """The end-of-turn half of unarmed remote waits, then the delegation snapshot.
 
     Hermes fires this once per turn after the tool loop with ``response_text``,
@@ -258,8 +275,9 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     the consistency check offered (`verify_hooks.ROUND_END_SENTINEL`), it is
     swapped back to the answer the turn stopped with, which `pre_verify`
     stashed. Hermes fires this hook before the final row is persisted, so the
-    stored transcript and every caller get that answer byte for byte. This is
-    one of two places OMH replaces a reply instead of appending to it.
+    stored transcript and every caller get that answer byte for byte. This and
+    the next-prompt strip (`transform_llm_output`) are two of the places OMH
+    replaces a reply instead of appending to it.
 
     Then the judged messenger room (`messenger_judgement`), on the answer the
     sentinel restored, which can itself be a marker: on a turn `pre_llm_call`

@@ -7,6 +7,7 @@ from collections.abc import Mapping
 import errno
 from datetime import datetime, timezone
 import hashlib
+import os
 import re
 import sqlite3
 import threading
@@ -60,6 +61,8 @@ from ..installed_skills import (
 from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read_kanban_lanes
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
+from ..local_runtime import read_local_runtime_posture
+from ..next_prompt import INSTRUCTION, MODE_HERMES, suggest_mode, wants_instruction
 from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
@@ -776,9 +779,35 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
 
     The turn's OMH context, plus, in a Slack or Discord room where the model
     judges "be quiet" and "not for me" (`messenger_judgement`), the short
-    marker instruction, inside the same fence.
+    marker instruction, inside the same fence; and, with the opt-in next-prompt
+    suggestion in `hermes` mode, its one-line instruction (`next_prompt`).
     """
-    return _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    payload = _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
+
+
+def _next_prompt_instruction(kwargs: dict) -> str:
+    """`next_prompt.INSTRUCTION` when this turn asks for an `omh-next` block, else "".
+
+    Off by default. A detached fork (it names its own session as parent) and a
+    delegated child get nothing, a platform with no surface that strips the
+    block while it streams gets nothing, and a local-only setup is `state`
+    mode only: no instruction, no token.
+    """
+    try:
+        mode = suggest_mode(os.environ, runtime_paths.default_omh_home())
+    except ValueError:  # no attributable home: nothing was opted into here
+        return ""
+    if mode != MODE_HERMES:
+        return ""
+    if not wants_instruction(mode, platform=kwargs.get("platform"),
+                             parent_session_id=kwargs.get("parent_session_id"), local_only=False):
+        return ""
+    posture = read_local_runtime_posture(
+        kwargs.get("hermes_home") or None, model=kwargs.get("model"), provider=kwargs.get("provider"),
+        base_url=kwargs.get("base_url"),
+    )
+    return "" if posture.get("active") else INSTRUCTION
 
 
 def _room_instruction(kwargs: dict) -> str:
