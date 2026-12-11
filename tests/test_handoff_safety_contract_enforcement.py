@@ -1625,6 +1625,21 @@ class NoNetworkClientInSource(unittest.TestCase):
         self.assertEqual({p for p, tree in modules.items()
                           if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/tui/app.py"})
 
+    def test_next_prompt_suggestion_is_stdlib_only_and_never_submits(self) -> None:
+        """The opt-in next-prompt suggestion (`docs/IMPLEMENTATION-BOUNDARIES.md`): its contract opens no
+        connection and imports nothing beyond its own stdlib list, and the TUI's fill puts the text in the composer
+        only; sending it stays the person's Enter."""
+        modules = dict(_source_modules())
+        path = "src/plugin_bundle/omh/next_prompt.py"
+        imports = {module for module, _names, _lineno in _imported_modules(modules[path]) if module}
+        self.assertEqual(imports, {"__future__", "collections.abc", "json", "pathlib", "unicodedata"})
+        app = modules["src/tui/app.py"]
+        fill = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef)
+                    and node.name == "_fill_suggestion")
+        called = {node.func.attr for node in ast.walk(fill)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        self.assertEqual(called, {"_live_suggestion", "replace"}, "the fill only fills the composer")
+
     def test_desktop_dag_event_import_surface_and_owner(self) -> None:
         """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.
 

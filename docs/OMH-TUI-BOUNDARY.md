@@ -55,6 +55,29 @@ One in-flight request finishes before the latest eligible generation is checked.
 No per-keystroke or stale-result transcript notices are added. No server
 installation or startup happens automatically. Only tui/app.py imports the client.
 
+### Next-prompt suggestion
+
+The next-prompt suggestion is opt-in and off by default: `OMH_SUGGEST=1`
+(`hermes`), `OMH_SUGGEST=state`, or `omh theme suggest on|hermes|state`, with
+`OMH_SUGGEST=0` holding it off in one terminal. After a turn ends complete, the
+TUI shows one suggested next prompt as ghost text in the empty main composer,
+in the placeholder's place. In `hermes` mode it is the reply's own fenced
+`omh-next` block, which the OMH plugin asked for in the same turn and which the
+TUI never draws as reply text (`plugin_bundle/omh/next_prompt.py`); without a
+block, and always in `state` mode, it is built from OMH's state (the session's
+DAG run, then its plan's next item) with no model call. The TUI makes no call
+for it either way.
+
+Tab on the empty composer fills the composer with it, and so does Right; an
+open `/` or `@` menu keeps Tab, as do Vim's leader and the `:` line. Esc
+dismisses it, and any other key drops it. It applies only to the turn it came
+from: a turn that starts or another session drops it, and it does not show
+while a draft, a queued line or an open question is pending, while a turn runs,
+or in a subagent's view. An IME's committed syllable reaches the composer
+before the key that committed it, so that Tab finds the composer no longer empty
+and does not fill the suggestion. Filling is one `Composer.replace` with its
+undo. Nothing sends the suggestion: Enter stays the person's.
+
 The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
 --tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
 launcher still resolves the profile, resume target, working directory and

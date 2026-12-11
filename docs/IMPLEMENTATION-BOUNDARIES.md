@@ -55,6 +55,23 @@ check-then-use window remains under the per-user temp root.
   may import the client, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner` in
   `tests/test_handoff_safety_contract_enforcement.py`.
+- **Next-prompt suggestion** (scoped exception, owner-approved 2026-12-11 as
+  opt-in, off by default): with `OMH_SUGGEST=1` or `omh theme suggest on`
+  (`hermes` mode), the OMH plugin's `pre_llm_call` adds one instruction to an
+  OMH TUI turn (`platform` `tui`, never a delegated child's) asking the model to
+  end its reply with a fenced `omh-next` block holding one next prompt in the
+  user's language, or none. It rides the turn Hermes already makes: OMH makes
+  no model call, and a local-only setup gets no instruction (`state` only).
+  `transform_llm_output` strips every such block before Hermes persists the
+  reply, so transcripts, exports, memory and summaries never hold it. `state`
+  mode sends no instruction and builds the suggestion from OMH's own state.
+  The OMH TUI only fills its empty composer with it (Tab or Right); Esc or any
+  other key drops it, a new turn or session makes it stale, and nothing ever
+  sends it: Enter stays the person's ([OMH TUI Boundary](OMH-TUI-BOUNDARY.md),
+  Next-prompt suggestion). The contract, `src/plugin_bundle/omh/next_prompt.py`,
+  is stdlib-only and pure, pinned by
+  `NoNetworkClientInSource.test_next_prompt_suggestion_is_stdlib_only_and_never_submits`
+  in `tests/test_handoff_safety_contract_enforcement.py`.
 - **`omh_jev_ask`**, a scoped network integration: the plugin tool POSTs
   typed questions to Jev with the user's own key and returns probabilities.
   It runs only when the user's own message for that turn names Jev (a
@@ -362,6 +379,12 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   Accept/skip is explicit per issue; accepted edits use `Composer.replace`
   with normal undo. Only `tui/app.py` may import `tui/proofread.py`, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner`.
+- Next-prompt suggestion (scoped exception, owner-approved 2026-12-11, opt-in,
+  off by default): `OMH_SUGGEST` or `omh theme suggest`. `hermes` mode adds one
+  `pre_llm_call` instruction on OMH TUI turns for a fenced `omh-next` block,
+  stripped by `transform_llm_output` before the reply is persisted; `state`
+  mode spends no token and reads OMH's own state. The TUI only fills its empty
+  composer (Tab or Right); nothing sends it.
 - The `show-reel` toolkit scripts `toolkit/scripts/eleven.py`, `narrate.py`
   (ElevenLabs, by spawning `curl` with the key on stdin) and
   `codex_ref_image.sh` (the user's codex CLI): package data the user runs with

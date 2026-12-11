@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH TUI: opt-in next-prompt suggestion, off by default.** After a reply, the empty composer can show one suggested
+  next prompt as ghost text: Tab (or Right) fills the composer, Esc or any other key drops it, and Enter stays yours;
+  nothing is ever sent for you. Turn it on with `omh theme suggest on` (or `OMH_SUGGEST=1`): Hermes is asked, in the
+  same turn, to end its reply with a fenced `omh-next` block, which OMH strips before the reply is kept or shown, so it
+  never reaches the transcript, an export, memory or a summary. Without a block the suggestion comes from OMH's own
+  state (the session's DAG run, then its plan's next item). `omh theme suggest state` uses OMH's state only, with no
+  instruction and no token, for sensitive or local-only setups. The contract (`plugin_bundle/omh/next_prompt.py`) is
+  pure and stdlib-only, so the omher composer and other surfaces can reuse it later.
+
 ## 5.0.5 - 2026-12-11
 
 - **PR delivery: unattended runs may read GraphQL, open a fork PR into an upstream the person named, and comment on
