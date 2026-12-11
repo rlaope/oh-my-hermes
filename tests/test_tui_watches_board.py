@@ -252,6 +252,20 @@ class WatchesUnitTests(unittest.TestCase):
             setup()
             footer_text = "\n".join(lines_text(board.footer("1-10/10", DEFAULT_THEME)))
             self.assertIn("read-only", footer_text)
+            self.assertIn("read-only", lines_text(board.footer("1-10/10", DEFAULT_THEME))[1][:20])
+
+    def test_watch_detail_stages_worktree_remediation_only_for_needs_action(self) -> None:
+        for key, should_stage in (("job-action", True), ("job-quiet", False)):
+            with self.subTest(key=key):
+                board = BotBoard("bots", view=BoardView(tab="watches", watch_key=("default", key)))
+                board.take(_sample_snapshot(board.view))
+                self.assertEqual(board.handle_key(Key(CHAR, "e"), 24), not should_stage)
+                if should_stage:
+                    self.assertIn("omh watches remediate default:job-action", board.pending_draft or "")
+                    self.assertIn("without `--create-ticket`", board.pending_draft or "")
+                else:
+                    self.assertIsNone(board.pending_draft)
+                self.assertIn("read-only", "\n".join(lines_text(board.footer("1-6/6", DEFAULT_THEME))))
 
     def test_watch_detail_hands_off_actions_and_stages_drafts_without_running_them(self) -> None:
         target = ("default", "job-action")

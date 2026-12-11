@@ -357,8 +357,9 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "from a prepared-handoff path."
     ),
     "src/tui/kanban_actions.py": (
-        "The operator TUI invokes the local Hermes Kanban CLI on a pinned board/ticket; "
-        "fixed action verbs, explicit input, no shell, bounded timeout, worker contexts refused."
+        "The operator TUI and explicit `omh watches remediate --create-ticket` invoke the local "
+        "Hermes Kanban CLI on a pinned board/ticket; fixed action verbs, explicit input, no shell, "
+        "bounded timeout, worker contexts refused."
     ),
     "src/tui/watch_actions.py": (
         "Bounded operator watch actions (`hermes -p <profile> cron ...`): fixed fast verbs "

@@ -170,6 +170,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                             "reads again every 5 s by itself"),
     ("a / f / x", "In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only"),
     ("↑ / ↓, Enter, y, Esc / q", "In watch actions, choose and select, confirm after the prompt appears, or go back"),
+    ("e", "In a watch that needs action, prepare a worktree fix draft without creating a ticket"),
     ("↑ / ↓, a, Enter, Esc / q", "On focused Kanban rows, select a ticket, open actions beneath it, read details, "
                                  "or go back without changing the chat draft"),
     ("Tab / n, r", "In /kanban or /kanban needs, switch between Board and Needs You, or refresh"),

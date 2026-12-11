@@ -402,14 +402,15 @@ leave for Cursor and opencode, and [removal](AGENT-SKILLS.md#removal).
 
 ### Open the terminal, and come back to a session
 
-Bare `omh` opens the OMH TUI (described below), and three Hermes session flags
-pass straight through on that bare launch:
+Bare `omh` opens the OMH TUI (described below), and these Hermes session
+flags pass straight through on that bare launch:
 
 ```sh
 omh --resume <session-id>    # reopen one session by id (short form: -r)
 omh --resume                 # open the TUI on the session picker, to choose one
 omh --continue               # continue the most recent session (short form: -c)
 omh -p <profile>             # open a bot profile's own home
+omh -w                       # open a fresh session in an isolated git worktree (--worktree)
 ```
 
 A bare `omh --resume` passes no id to Hermes: the OMH TUI starts as plain `omh`
@@ -421,6 +422,13 @@ new session, and its own `/resume` picks one.
 They are a bare-launch surface only. Passing one together with a subcommand
 is an error naming the flag, never a silent no-op, because dropping `-p`
 would run that subcommand against a different profile than you selected.
+
+`-w` / `--worktree` opens a fresh session in a new worktree, so it rejects
+`--resume` and `--continue`, skips dropped-session auto-resume, and is
+omitted on update relaunch (where `--resume <id>` already points to that
+session's worktree). On normal close, an `omh -w` session exits `0` instead of
+`CLOSED_EXIT` so Hermes runs its dirty/unpushed `keep / archive / discard`
+prompt and clean-worktree removal before OMH prints its exit card.
 
 When you close the session (`/quit`, `/exit`, Ctrl+C twice, Ctrl+D), OMH
 prints a short card for the session that was open, and only the `omh` way
@@ -1570,6 +1578,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
 | a / f / x | In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only |
 | ↑ / ↓, Enter, y, Esc / q | In watch actions, choose and select, confirm after the prompt appears, or go back |
+| e | In a watch that needs action, prepare a worktree fix draft without creating a ticket |
 | ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
 | Tab / n, r | In `/kanban` or `/kanban needs`, switch between Board and Needs You, or refresh |
 | j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, bot-board detail) also support / line search and n / N (Esc clears search before closing) |
