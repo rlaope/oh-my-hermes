@@ -14,6 +14,10 @@ from unittest.mock import patch
 
 from _cli_harness import run_cli
 
+# A whole-pack install.sh forks mkdir/cp per file; Windows runners take close to
+# a minute for the full pack, so allow three.
+INSTALL_SCRIPT_TIMEOUT = 180
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/claude_context/base-pack-empty-config.md"
 
@@ -157,7 +161,7 @@ class InstallTests(unittest.TestCase):
             repo = Path(tmp).resolve()
             for host in ("claude", "codex"):
                 result = subprocess.run(["sh", str(ROOT / f".{host}/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=60)
+                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(tree(repo / ".claude/skills"), tree(ROOT / ".claude/agent-skills"))
             self.assertEqual(tree(repo / ".agents/skills"), tree(ROOT / "agent-skills"))
@@ -207,7 +211,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(code, 0, error)
             self.assertEqual(json.loads(output)["projection"], "fresh")
             result = subprocess.run(["sh", str(ROOT / ".claude/install.sh")], cwd=script,
-                                    capture_output=True, text=True, timeout=60)
+                                    capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(tree(cli / ".claude/skills"), tree(script / ".claude/skills"))
 
