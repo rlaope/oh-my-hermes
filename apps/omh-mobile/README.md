@@ -116,7 +116,12 @@ a logout line around it do not matter),
 
 There is one terminal session: `session_open` closes the phone's previous channel first. Closing or going back
 detaches; the tmux session keeps running on the computer, and the next open attaches to it. The SSH connection is
-kept open between status polls and the terminal, and opened again once when a command finds it dropped or hung.
+kept open between status polls and the terminal, and opened again once when a command or a session open finds it
+dropped or hung. Android 15 and later cut a background app's network and destroy its sockets, so leaving the app
+(HOME, another app) drops the connection within seconds; the tmux session keeps running. A channel that closes
+without an exit status while the page is hidden, or after it was hidden, is opened again in place when the page is
+visible (`src/terminal/reattach.ts`): returning by the launcher, the recents list or a widget shows the same session.
+One reattach per time in the background; a drop while the page stays in view shows the "connection closed" card.
 When two opens overlap, the one asked for last becomes the session. Keystrokes go out one write at a time, in order;
 the ones typed before the session is open wait for it.
 

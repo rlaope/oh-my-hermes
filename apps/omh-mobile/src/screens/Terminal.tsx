@@ -7,6 +7,7 @@ import { ART_KINDS } from "../splash/art";
 import { LaunchSplash } from "../splash/LaunchSplash";
 import { captureLanding, screenHasContent } from "../terminal/landing";
 import { arrowSeq, isTerminalReport, withCtrl } from "../terminal/keys";
+import { Reattach } from "../terminal/reattach";
 import { WriteQueue } from "../terminal/writeQueue";
 import { MONO, SPLASH_COLORS, TERM_THEME } from "../terminal/theme";
 import { asLinkError, type LinkError } from "../types";
@@ -171,41 +172,62 @@ export function TerminalScreen({ be, label, art, onBack, onSetup, onReopen }: Pr
     });
     ro.observe(wrap);
 
-    const opened = { cols: term.cols, rows: term.rows };
-    be.sessionOpen(
-      opened.cols,
-      opened.rows,
-      (bytes) => {
-        if (!disposed) term.write(bytes, scheduleCheck);
-      },
-      (code) => {
-        if (disposed) return;
-        land();
-        setEnded({ code });
-      },
-    ).then(
-      (sid) => {
-        if (disposed) {
-          void be.sessionClose(sid);
-          return;
-        }
-        id = sid;
-        // a resize while the session was opening (the soft keyboard coming up, say) had no session to go to
-        if (term.cols !== opened.cols || term.rows !== opened.rows) void be.sessionResize(sid, term.cols, term.rows).catch(() => undefined);
-        queue.setId(sid);
-        if (!sp) term.focus();
-      },
-      (e) => {
-        if (disposed) return;
-        sp?.dispose();
-        setSplash(false);
-        setError(asLinkError(e));
-      },
-    );
+    // A channel lost while the app was in the background (Android cuts a background app's network) is opened again
+    // when the page is visible; the tmux session on the computer kept running and redraws on attach.
+    const reattach = new Reattach();
+    const open = () => {
+      const opened = { cols: term.cols, rows: term.rows };
+      reattach.opened(document.hidden);
+      be.sessionOpen(
+        opened.cols,
+        opened.rows,
+        (bytes) => {
+          if (!disposed) term.write(bytes, scheduleCheck);
+        },
+        (code) => {
+          if (disposed) return;
+          const action = reattach.exited(code, document.hidden);
+          if (action === "wait") return;
+          if (action === "reattach") return reopen();
+          land();
+          setEnded({ code });
+        },
+      ).then(
+        (sid) => {
+          if (disposed) {
+            void be.sessionClose(sid);
+            return;
+          }
+          id = sid;
+          // a resize while the session was opening (the soft keyboard coming up, say) had no session to go to
+          if (term.cols !== opened.cols || term.rows !== opened.rows) void be.sessionResize(sid, term.cols, term.rows).catch(() => undefined);
+          queue.setId(sid);
+          if (!sp) term.focus();
+        },
+        (e) => {
+          if (disposed) return;
+          sp?.dispose();
+          setSplash(false);
+          setError(asLinkError(e));
+        },
+      );
+    };
+    const reopen = () => {
+      id = null;
+      queue.detach();
+      open();
+    };
+    const onVisibility = () => {
+      if (document.hidden) reattach.hidden();
+      else if (reattach.visible() && !disposed) reopen();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    open();
     term.focus();
 
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       if (settle !== null) clearTimeout(settle);
       queue.close();
       ro.disconnect();

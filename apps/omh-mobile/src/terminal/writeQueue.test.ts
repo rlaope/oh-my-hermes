@@ -57,6 +57,25 @@ describe("write queue", () => {
     expect(sent).toEqual(["x", "y"]);
   });
 
+  it("after detach, what is typed waits for the next session id", async () => {
+    const { q, calls, settle } = harness();
+    q.setId(1);
+    q.push(enc.encode("a"));
+    await settle();
+    calls[0].release();
+    await settle();
+    q.detach();
+    q.push(enc.encode("b"));
+    await settle();
+    expect(calls).toHaveLength(1);
+    q.setId(2);
+    await settle();
+    expect(calls.map((c) => [c.id, c.text])).toEqual([
+      [1, "a"],
+      [2, "b"],
+    ]);
+  });
+
   it("sends nothing after close", async () => {
     const { q, calls, settle } = harness();
     q.push(enc.encode("late"));

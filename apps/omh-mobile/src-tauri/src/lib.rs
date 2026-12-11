@@ -231,16 +231,26 @@ async fn session_open(state: State<'_, AppState>, cols: u32, rows: u32, on_data:
     // the id is taken first: when two opens overlap, the one asked for last is the session, whichever finishes first
     let id = state.next_session.fetch_add(1, Ordering::SeqCst);
     state.close_session();
-    let conn = state.connection().await?;
-    let pty = ssh::open_pty(&conn, &ssh::login_shell(SESSION_COMMAND), cols, rows, move |ev| match ev {
+    let sink = move |ev| match ev {
         PtyEvent::Data(b) => {
             let _ = on_data.send(InvokeResponseBody::Raw(b));
         }
         PtyEvent::Exit(code) => {
             let _ = on_exit.send(code);
         }
-    })
-    .await?;
+    };
+    let command = ssh::login_shell(SESSION_COMMAND);
+    // Like `run`: the kept connection may have died since its last use (Android destroys a background app's sockets,
+    // and the page reattaches as soon as it is back), so a channel that cannot open on it gets one fresh connection.
+    let conn = state.connection().await?;
+    let pty = match ssh::open_pty(&conn, &command, cols, rows, sink.clone()).await {
+        Err(LinkError::Ssh { .. } | LinkError::Timeout { .. }) => {
+            state.forget_connection().await;
+            let conn = state.connection().await?;
+            ssh::open_pty(&conn, &command, cols, rows, sink).await?
+        }
+        other => other?,
+    };
     let mut slot = state.session.lock().map_err(LinkError::storage)?;
     if !is_latest(&state.next_session, id) {
         // a later open has started since: this channel is not the session (dropping it closes it)

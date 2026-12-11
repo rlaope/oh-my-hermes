@@ -28,6 +28,11 @@ export class WriteQueue {
     void this.pump();
   }
 
+  /** The channel went away and another is opening: what is typed meanwhile waits for its id. */
+  detach() {
+    this.id = null;
+  }
+
   push(bytes: Uint8Array) {
     if (this.closed || bytes.length === 0) return;
     this.pending.push(bytes);
