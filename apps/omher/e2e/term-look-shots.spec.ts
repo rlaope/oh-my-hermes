@@ -277,8 +277,8 @@ test("under the Hermes colour set omher's own terminal theme is that set's pair,
 
   // every open terminal follows the set: another set gives omher's own back, and Hermes' light is its own
   await look("ocean", "dark");
-  await expect.poll(drawn).toBe("#0b090d #dcd6de");
-  await expect.poll(async () => [...new Set(await backgrounds())]).toEqual(["#0b090d"]);
+  await expect.poll(drawn).toBe("#0d0e11 #d6d9e0");
+  await expect.poll(async () => [...new Set(await backgrounds())]).toEqual(["#0d0e11"]);
   await look("hermes", "light");
   await expect.poll(drawn).toBe("#ffffff #303037");
   await expect.poll(async () => [...new Set(await backgrounds())]).toEqual(["#ffffff"]);

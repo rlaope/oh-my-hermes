@@ -161,7 +161,7 @@
   text-overflow: ellipsis;
 }
 .th-sub-ask {
-  color: var(--needs, #e9a23b);
+  color: var(--needs);
 }
 .th-sub-none {
   color: var(--quiet);
@@ -235,6 +235,27 @@
   color: var(--body);
 }
 
+/* thread.list failed after its retries: one quiet line under the bot (and its kept rows), Retry reads it again */
+.th-fail {
+  margin: -4px 0 4px calc(var(--side-x) + 28px);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
+}
+.th-fail-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+.th-fail-retry:hover,
+.th-fail-retry:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 [data-theme="light"] .th-tree {
   --th-line: color-mix(in srgb, var(--quiet) 45%, transparent);
 }
@@ -261,7 +282,7 @@
 }
 /* one running colour in the sidebar: a working thread turns in the running terminals' violet */
 .th-g-running {
-  color: var(--term-run, var(--w1));
+  color: var(--term-run);
 }
 .th-g-running svg {
   animation: th-spin 0.9s linear infinite;
@@ -270,7 +291,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--needs, #e9a23b);
+  background: var(--needs);
   animation: th-pulse 2.4s ease-in-out infinite;
 }
 .th-ring {
@@ -430,7 +451,7 @@
   color: var(--danger);
 }
 .pr-ck[data-checks="running"] {
-  color: var(--needs, #e9a23b);
+  color: var(--needs);
 }
 /* the card under the answer that named it: one line, the whole of it opens the PR's page; Refresh beside it */
 .th-prc {

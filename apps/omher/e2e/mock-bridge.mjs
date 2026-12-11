@@ -19,6 +19,8 @@
 // mock.threadCreate {delay_ms?, line?} (thread.create takes delay_ms to answer and/or is refused with `line`, as the
 // gateway's error or the 48-open-thread cap; no params = back to normal),
 // mock.threadOpen {delay_ms?} (thread.open takes delay_ms to answer, as a slow session.resume; no params = at once),
+// mock.threadList {delay_ms?, fails?, bot?} (every thread.list takes delay_ms to answer, as Hermes' slow session.list, and
+// the next `fails` ones fail with a gateway error; fails: -1 = every one; `bot`: only that bot's; no params = normal),
 // mock.restart {bot, outcome: "ok"|"refused"|"failed"|"slow", work?, line?} (what Hermes' restart answers next),
 // mock.pluginLoad {load: "live"|"reload"|"restart"|"failed"} (what the next plugin install / reload says),
 // mock.pluginsList {ms?, code?, line?} (every plugins.list from now on takes `ms` to answer and, with `code`, fails with
@@ -717,6 +719,7 @@ let automations, automationsProof, plugins, inspected, offlineWrites;
 let restartNext, restartRefused, pluginLoadNext;
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
 let threadOpenDelay = 0; // mock.threadOpen: ms a thread.open takes to answer
+let threadListRule = { delay_ms: 0, fails: 0, bot: "" }; // mock.threadList: thread.list's delay and failures still to come
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -1236,6 +1239,24 @@ function v1AdoptionReset() {
   mockDelegation = { supported: false, paused: false, max_spawn_depth: 2, max_concurrent_children: 3, active: [], roster: [] };
 }
 
+// thread.list as the bridge answers it (mock.threadList wraps it with a delay or failures)
+function listThreads(p) {
+  const b = needBot(p);
+  threadsShown.add(b.name);
+  const threads = [...folders.entries()]
+    .filter(([, f]) => f.thread && f.bot === b.name && !f.archived)
+    .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
+      needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
+      // as Hermes' session.list: the session's first user message; the bridge takes the split head off it
+      ...(() => {
+        const first = threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "";
+        // omher's record says the bot opened it; the words of the row never do
+        return { preview: f.split && first.startsWith(SPLIT_HEAD) ? first.slice(SPLIT_HEAD.length).trim().slice(0, 120) : first, split: !!f.split };
+      })() }))
+    .sort((x, y) => y.started_at - x.started_at);
+  return { threads };
+}
+
 function reset() {
   kanbanReset();
   memoryReset();
@@ -1300,6 +1321,7 @@ function reset() {
   restartNext = new Map();
   threadCreateRule = null;
   threadOpenDelay = 0;
+  threadListRule = { delay_ms: 0, fails: 0, bot: "" };
   for (const h of restartTimers) clearTimeout(h);
   restartTimers.clear();
   restartRefused = new Set();
@@ -1909,20 +1931,26 @@ const OPS = {
       ...threadModel(b.name, f) };
   },
   "thread.list": (p) => {
-    const b = needBot(p);
-    threadsShown.add(b.name);
-    const threads = [...folders.entries()]
-      .filter(([, f]) => f.thread && f.bot === b.name && !f.archived)
-      .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
-        needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
-        // as Hermes' session.list: the session's first user message; the bridge takes the split head off it
-        ...(() => {
-          const first = threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "";
-          // omher's record says the bot opened it; the words of the row never do
-          return { preview: f.split && first.startsWith(SPLIT_HEAD) ? first.slice(SPLIT_HEAD.length).trim().slice(0, 120) : first, split: !!f.split };
-        })() }))
-      .sort((x, y) => y.started_at - x.started_at);
-    return { threads };
+    const { delay_ms, fails, bot } = threadListRule;
+    if ((!delay_ms && !fails) || (bot && p.bot !== bot)) return listThreads(p);
+    const fail = fails !== 0;
+    if (fails > 0) threadListRule.fails = fails - 1;
+    const answer = () => {
+      if (fail) throw new OpError("gateway_error", "session.list timed out");
+      return listThreads(p);
+    };
+    if (!delay_ms) return answer();
+    return new Promise((resolve, reject) => setTimeout(() => {
+      try {
+        resolve(answer());
+      } catch (e) {
+        reject(e);
+      }
+    }, delay_ms));
+  },
+  "mock.threadList": (p) => {
+    threadListRule = { delay_ms: Number(p.delay_ms) || 0, fails: Number(p.fails) || 0, bot: typeof p.bot === "string" ? p.bot : "" };
+    return {};
   },
   "her.open": (p) => {
     const b = needBot(p);
