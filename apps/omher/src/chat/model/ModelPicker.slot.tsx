@@ -19,7 +19,8 @@ import { ChevronDown, ModelIcon, Popover, SearchIcon } from "../../ui";
 import { Seg } from "./Seg";
 import { CheckIcon } from "./CheckIcon";
 import { levelOptions, reasoningLabel, sentLevel } from "./levels";
-import { filterRows, isCurrent, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
+import { filterRows, isCurrent, matchesModel, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
+import { isModelFavorite, modelFavKey, toggleModelFavorite, useModelFavorites } from "./modelFavorites";
 import { modelName } from "../../runs/format";
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
@@ -30,6 +31,18 @@ import { threadKey } from "../../threads/types";
 export const slot = "modelPicker";
 
 type Change = { model?: string; provider?: string; reasoning?: string };
+
+const StarIcon = ({ filled }: { filled: boolean }) => (
+  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+    <path
+      d="M8 1.6l1.95 4.02 4.43.62-3.22 3.1.78 4.41L8 11.65 4.06 13.75l.78-4.41-3.22-3.1 4.43-.62L8 1.6z"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicker"]) {
   const s = useStore();
@@ -85,12 +98,26 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   const pillRef = useRef<HTMLButtonElement>(null);
   const extAnchorRef = useRef<HTMLElement | null>(null);
   const [anchorSide, setAnchorSide] = useState<"top" | "bottom" | null>(null);
+  const favs = useModelFavorites();
   const rows = useMemo(() => modelRows(opts?.providers ?? []), [opts]);
   const vendors = useMemo(() => vendorsPresent(rows), [rows]);
-  const shown = useMemo(() => filterRows(rows, query, vendor), [rows, query, vendor]);
+  const favRows = useMemo(() => rows.filter((r) => isModelFavorite(favs, r.provider.slug, r.model)), [rows, favs]);
+  const hasFavs = favRows.length > 0;
+  const pinFavs = vendor === "all" && !query.trim() && hasFavs;
+  const shown = useMemo(() => {
+    if (vendor === "favorites") return favRows.filter((r) => matchesModel(query, r));
+    const base = filterRows(rows, query, vendor);
+    if (!pinFavs) return base;
+    const rest = base.filter((r) => !isModelFavorite(favs, r.provider.slug, r.model));
+    return [...favRows, ...rest];
+  }, [rows, favRows, favs, query, vendor, pinFavs]);
   const isOn = (r: ModelRow) => isCurrent(r, model, provider);
   // loaded, and nothing to pick from: the popover says so and offers Bot settings, nothing else
   const empty = !!opts && !rows.length;
+
+  useEffect(() => {
+    if (vendor === "favorites" && !hasFavs) setVendor("all");
+  }, [vendor, hasFavs]);
 
   useEffect(() => {
     setOpen(false);
@@ -182,12 +209,15 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
       if (r) pick(r);
     }
   };
-  // Rows grouped back under their provider, keeping each row's index in `shown` for the highlight.
+  // Rows grouped back under their provider (with Favorites pinned at top in default All view), keeping each row's index in `shown` for the highlight.
   const groups: { slug: string; name: string; rows: { r: ModelRow; i: number }[] }[] = [];
   shown.forEach((r, i) => {
+    const inFavTop = pinFavs && i < favRows.length;
+    const slug = inFavTop ? "__favorites__" : r.provider.slug;
+    const name = inFavTop ? t("mp.favorites") : r.provider.name;
     const last = groups[groups.length - 1];
-    if (last && last.slug === r.provider.slug) last.rows.push({ r, i });
-    else groups.push({ slug: r.provider.slug, name: r.provider.name, rows: [{ r, i }] });
+    if (last && last.slug === slug) last.rows.push({ r, i });
+    else groups.push({ slug, name, rows: [{ r, i }] });
   });
 
   return (
@@ -264,7 +294,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
               />
             </label>
           )}
-          {!empty && vendors.length > 1 && (
+          {!empty && (vendors.length > 1 || hasFavs) && (
             <div
               ref={chipsRef}
               className="mp-chips"
@@ -279,7 +309,11 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
               }}
               data-testid="model-chips"
             >
-              {[{ id: "all", label: t("mp.all") }, ...vendors].map((v) => {
+              {[
+                { id: "all", label: t("mp.all") },
+                ...(hasFavs ? [{ id: "favorites", label: t("mp.favorites") }] : []),
+                ...vendors,
+              ].map((v) => {
                 const on = v.id === vendor;
                 return (
                   <button
@@ -290,7 +324,13 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                     onClick={() => setVendor(v.id)}
                     data-testid={`model-chip-${v.id}`}
                   >
-                    {v.id !== "all" && <ModelIcon model={v.id === "other" ? undefined : v.label} size={12} />}
+                    {v.id === "favorites" ? (
+                      <span className="mp-chip-star" aria-hidden="true">
+                        <StarIcon filled />
+                      </span>
+                    ) : (
+                      v.id !== "all" && <ModelIcon model={v.id === "other" ? undefined : v.label} size={12} />
+                    )}
                     {v.id === "other" ? t("mp.other") : v.label}
                   </button>
                 );
@@ -310,26 +350,45 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                   <div className="mp-g">{g.name}</div>
                   {g.rows.map(({ r, i }) => {
                     const on = isOn(r);
+                    const favKey = modelFavKey(r.provider.slug, r.model);
+                    const fav = favs.has(favKey);
+                    const starLabel = t(fav ? "mp.unstar" : "mp.star", { model: r.label });
                     return (
-                      <button
-                        key={r.model}
-                        type="button"
-                        className={`mp-opt${on ? " on" : ""}${i === active ? " kb" : ""}`}
-                        aria-pressed={on}
-                        data-active={i === active}
-                        disabled={busy}
-                        onClick={() => pick(r)}
+                      <div
+                        key={`${g.slug}:${r.provider.slug}:${r.model}`}
+                        className={`mp-row${on ? " on" : ""}${i === active ? " kb" : ""}${fav ? " fav" : ""}`}
                         onMouseMove={() => i !== active && setActive(i)}
-                        data-testid="model-opt"
                       >
-                        <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />
-                        <span className="mp-n" title={r.label === r.model ? undefined : r.model}>
-                          {r.label}
-                        </span>
-                        <span className="mp-ck">
-                          <CheckIcon />
-                        </span>
-                      </button>
+                        <button
+                          type="button"
+                          className={`mp-opt${on ? " on" : ""}${i === active ? " kb" : ""}`}
+                          aria-pressed={on}
+                          data-active={i === active}
+                          disabled={busy}
+                          onClick={() => pick(r)}
+                          data-testid="model-opt"
+                        >
+                          <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />
+                          <span className="mp-n" title={r.label === r.model ? undefined : r.model}>
+                            {r.label}
+                          </span>
+                          <span className="mp-ck">
+                            <CheckIcon />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`mp-fav${fav ? " on" : ""}`}
+                          aria-pressed={fav}
+                          aria-label={starLabel}
+                          title={starLabel}
+                          data-testid="model-fav"
+                          data-model={r.model}
+                          onClick={() => toggleModelFavorite(favKey)}
+                        >
+                          <StarIcon filled={fav} />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>

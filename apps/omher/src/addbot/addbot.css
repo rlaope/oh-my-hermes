@@ -1,10 +1,25 @@
 /* Add-a-bot popover (from the sidebar +). */
+.ab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+}
 .ab-h {
   font-size: 10.5px;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
   padding: 4px 6px 0;
+}
+.ab-head .ab-h {
+  padding: 0;
+}
+.ab-addall {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
 }
 /* the popover never runs past the window (fit.ts sets its max-height): the list scrolls inside it, and New bot and
    SSH stay pinned below the list */

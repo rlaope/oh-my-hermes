@@ -31,6 +31,7 @@ export const SHORTCUTS: [string, Key][] = [
   [MAC ? "⌘⇧⌥ ←↑↓→" : "Ctrl+Alt+Shift+ ←↑↓→", "key.movePane"],
   [MAC ? "⌘⇧↩" : "Ctrl+Shift+Enter", "key.zoomPane"],
   [MAC ? "⌘⌃=" : "Ctrl+Alt+=", "key.equalizePanes"],
+  [MAC ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.uiZoom"],
   [MAC ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.termFont"],
   ...(MAC
     ? ([
