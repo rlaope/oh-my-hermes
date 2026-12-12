@@ -218,6 +218,83 @@ test("1B-origin-none: with no record of made rooms every room lists as before an
   await expect(page.getByTestId("side-rooms-elsewhere")).toHaveCount(0);
 });
 
+test("1B-cleanup: quiet rooms show days idle and multi-select disband requires confirmation", async ({ page }) => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  await mock("mock.roomSeed", {
+    room_id: "room-active",
+    name: "Active Room",
+    members: ["kami", "friren"],
+    origin: "omher",
+    updated_at: nowSec - 3600,
+  });
+  await mock("mock.roomSeed", {
+    room_id: "room-quiet-1",
+    name: "Old Triage",
+    members: ["kami", "friren"],
+    origin: "omher",
+    updated_at: nowSec - 10 * 86_400,
+  });
+  await mock("mock.roomSeed", {
+    room_id: "room-quiet-2",
+    name: "Old Script Room",
+    members: ["kami", "friren"],
+    origin: "elsewhere",
+    updated_at: nowSec - 15 * 86_400,
+  });
+  await page.goto("/");
+
+  await expect(page.getByTestId("side-room-room-active")).toBeVisible();
+  await expect(page.getByTestId("side-room-quiet-room-active")).toHaveCount(0);
+  await expect(page.getByTestId("side-room-quiet-room-quiet-1")).toContainText("10d quiet");
+
+  // Enter multi-select mode and pick all quiet rooms (including the elsewhere one)
+  await page.getByTestId("side-rooms-select").click();
+  await expect(page.getByTestId("side-rooms-bulk")).toBeVisible();
+  await page.getByTestId("side-rooms-pick-quiet").click();
+  await expect(page.getByTestId("side-room-pick-room-quiet-1")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("side-room-pick-room-quiet-2")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("side-room-pick-room-active")).toHaveAttribute("aria-checked", "false");
+
+  // Cancelling the confirm dialog disbands nothing; Tab stays trapped inside the modal and Escape closes it
+  await page.getByTestId("side-rooms-bulk-disband").click();
+  const dlg = page.getByTestId("rooms-bulk-confirm");
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("Old Triage");
+  await expect(dlg).toContainText("Old Script Room");
+  const cancelBtn = page.getByTestId("rooms-bulk-confirm-cancel");
+  const okBtn = page.getByTestId("rooms-bulk-confirm-ok");
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(okBtn).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByTestId("side-room-pick-room-quiet-1")).toBeVisible();
+
+  // Narrowing by search restricts disband to visible rooms only (never hides & disbands off-filter rooms)
+  const search = page.getByTestId("bot-search");
+  await search.fill("Old Triage");
+  await expect(page.getByTestId("side-rooms-bulk-disband")).toContainText("(1)");
+  await page.getByTestId("side-rooms-bulk-disband").click();
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("Old Triage");
+  await expect(dlg).not.toContainText("Old Script Room");
+  await page.getByTestId("rooms-bulk-confirm-cancel").click();
+  await expect(dlg).toHaveCount(0);
+  await search.fill("");
+
+  // Confirming disbands only the two selected rooms and leaves the active room intact
+  await page.getByTestId("side-rooms-bulk-disband").click();
+  await expect(dlg).toBeVisible();
+  await page.getByTestId("rooms-bulk-confirm-ok").click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByTestId("side-rooms-bulk")).toHaveCount(0);
+  await expect(page.getByTestId("side-room-room-active")).toBeVisible();
+  await expect(page.getByTestId("side-room-room-quiet-1")).toHaveCount(0);
+  await expect(page.getByTestId("side-room-room-quiet-2")).toHaveCount(0);
+});
+
 test("1C: Unified live MCP management shows live badges, probes tools with safety hints, and reloads MCP", async ({ page }) => {
   await mock("mock.mcp", {
     supported: true,

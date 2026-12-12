@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: quiet rooms show how long they have been idle, and the sidebar can disband several rooms at once.** The
+  bridge now forwards each room's `updated_at` (falling back to `created_at`) in `rooms.list`, and the sidebar marks
+  rooms quiet for 7+ days (`Nd quiet`, en/ko/ja/zh). A multi-select mode in the Rooms sidebar (with a one-click
+  "Select quiet" helper) lets the person pick several rooms and disband them together through a confirmation dialog
+  listing the rooms to be ended, reporting any partial failure without hiding the remaining rooms.
 - **OMH TUI: `/sessions`, `/resume`, and `Ctrl+X` focus the current session as soon as it arrives (#3563 by @DanRioDev).**
   The session picker highlights and scrolls to the current session whether local history (matching the known gateway
   profile and lineage) or the gateway list arrives first, skips automatic focus once the user navigates, filters,

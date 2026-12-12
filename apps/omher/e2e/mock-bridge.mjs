@@ -2477,6 +2477,7 @@ const OPS = {
       members: r.members.map((m) => m.profile),
       disbanded: !!r.disbanded,
       revision: r.revision,
+      ...(typeof r.updated_at === "number" ? { updated_at: r.updated_at } : {}),
       ...(mockRoomsMade ? { origin: mockRoomsMade.has(r.room_id) ? "omher" : "elsewhere" } : {}),
     }));
     return {
@@ -2500,6 +2501,7 @@ const OPS = {
       room_id: rid,
       name,
       revision: 1,
+      updated_at: Date.now() / 1000,
       disbanded: false,
       driver_status: "idle",
       members: meta,
@@ -3687,6 +3689,7 @@ const OPS = {
       room_id: rid,
       name: String(p.name ?? "Design Room"),
       revision: typeof p.revision === "number" ? p.revision : 1,
+      ...(typeof p.updated_at === "number" ? { updated_at: p.updated_at } : {}),
       disbanded: false,
       driver_status: typeof p.driver_status === "string" ? p.driver_status : "idle",
       members,
