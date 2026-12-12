@@ -164,34 +164,33 @@ class GeneratedArtifact:
 
 
 def _chat_card_case_count() -> int:
-    from ..quality.chat_card_coverage import build_chat_card_coverage_demo
+    from ..quality.chat_card_coverage import CHAT_CARD_COVERAGE_CASES
 
-    return int(build_chat_card_coverage_demo()["summary"]["case_count"])
+    return len(CHAT_CARD_COVERAGE_CASES)
 
 
 def _route_hint_case_count() -> int:
-    from ..quality.route_hint_alignment import build_route_hint_alignment_demo
+    from ..quality.route_hint_alignment import route_hint_alignment_cases
 
-    return int(build_route_hint_alignment_demo()["summary"]["case_count"])
+    return len(route_hint_alignment_cases())
 
 
 def _routing_precision_case_count() -> int:
-    from ..quality.routing_precision import build_routing_precision_demo
+    from ..quality.routing_precision import ROUTING_PRECISION_CASES
 
-    return int(build_routing_precision_demo()["summary"]["case_count"])
+    return len(ROUTING_PRECISION_CASES)
 
 
 def _routing_precision_intervention_case_count() -> int:
-    from ..quality.routing_precision import build_routing_precision_demo
+    from ..quality.routing_precision import ROUTING_INTERVENTION_CASES
 
-    count = build_routing_precision_demo()["summary"]["intervention_case_count"]
-    return count if not isinstance(count, bool) else 0
+    return len(ROUTING_INTERVENTION_CASES)
 
 
 def _common_request_case_count() -> int:
-    from ..quality.common_request_coverage import build_common_request_coverage_demo
+    from ..quality.common_request_coverage import COMMON_REQUEST_COVERAGE_CASES
 
-    return int(build_common_request_coverage_demo()["summary"]["case_count"])
+    return len(COMMON_REQUEST_COVERAGE_CASES)
 
 
 def _ulw_canonical_engine_count() -> int:

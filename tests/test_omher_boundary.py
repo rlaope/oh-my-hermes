@@ -6,6 +6,7 @@ in a terminal with no arguments or as a chat with the fixed structured-mode argu
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import re
 import unittest
 from pathlib import Path
@@ -13,6 +14,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "OMHER-BOUNDARY.md"
 BRIDGE = ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py"
+
+
+@lru_cache(maxsize=1)
+def _bridge_ast() -> tuple[str, ast.Module, dict[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    """Read and parse omher_bridge.py once per process; callers only inspect the AST."""
+    source = BRIDGE.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return source, tree, fns
 SHELL = ROOT / "apps" / "omher" / "src-tauri" / "src"
 UI_AGENTS = ROOT / "apps" / "omher" / "src" / "sessions" / "agents.ts"
 # Rule 11's allow-list: the built-ins (sessions.rs AGENTS) and the generic ACP agents (acp_agents.rs ACP_LIST, one
@@ -2193,7 +2203,7 @@ class OmhNeverReachesOmher(unittest.TestCase):
                 continue
             if "apps/omher" in text or "apps\\omher" in text:
                 offenders.append(str(path.relative_to(ROOT)))
-            if path.suffix == ".py":
+            if path.suffix == ".py" and "omher" in text:
                 try:
                     tree = ast.parse(text)
                 except SyntaxError:
@@ -2211,8 +2221,7 @@ class OmhNeverReachesOmher(unittest.TestCase):
 
 class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def setUp(self) -> None:
-        self.source = BRIDGE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.source)
+        self.source, self.tree, _ = _bridge_ast()
 
     def test_exactly_one_prompt_submit_call_site(self) -> None:
         self.assertEqual(self.source.count("prompt.submit"), 1, "prompt.submit named more than once")
@@ -2765,8 +2774,7 @@ class ThreadPullRequests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.source = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.source)
+        cls.source, cls.tree, _ = _bridge_ast()
 
     def test_the_doc_states_rule_40(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
@@ -3710,7 +3718,7 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
                 self.assertNotIn(bad, text, f"{path.name}: {bad}")
 
     def test_readiness_is_one_read_only_gateway_call(self) -> None:
-        tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))
+        _, tree, _ = _bridge_ast()
         owners: dict[str, set[str]] = {}
         for fn in ast.walk(tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -3753,8 +3761,7 @@ class AutomationsAndPlugins(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
+        cls.src, cls.tree, _ = _bridge_ast()
 
     def _fn(self, name: str) -> ast.AST:
         found = [f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == name]
@@ -4375,9 +4382,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -4894,8 +4899,7 @@ class GoalThroughHermesOwnControls(unittest.TestCase):
         return ast.get_source_segment(src, fn) or ""
 
     def test_goal_and_stop_use_only_hermes_own_controls(self) -> None:
-        src = BRIDGE.read_text(encoding="utf-8")
-        tree = ast.parse(src)
+        src, tree, _ = _bridge_ast()
         goal = self._fn(src, tree, "_goal_command")
         self.assertEqual(re.findall(r'_call\(conn, "([a-z._]+)"', goal), ["slash.exec"])
         self.assertNotIn("prompt.submit", goal)
@@ -4919,8 +4923,7 @@ class MidTurnCommands(unittest.TestCase):
         return ast.get_source_segment(src, fn) or ""
 
     def test_chat_command_takes_only_the_read_commands_and_reuses_the_one_slash_exec(self) -> None:
-        src = BRIDGE.read_text(encoding="utf-8")
-        tree = ast.parse(src)
+        src, tree, _ = _bridge_ast()
         op = self._fn(src, tree, "op_chat_command")
         self.assertIn('RUN_NOW_COMMANDS = frozenset({"usage", "status"})', src)
         self.assertIn("not in RUN_NOW_COMMANDS", op)
@@ -4957,8 +4960,8 @@ class MidTurnCommands(unittest.TestCase):
         thread = (ui / "threads" / "ThreadChat.tsx").read_text(encoding="utf-8")
         self.assertIn("<Picker key={thread} bot={bot} chat={chat} thread={thread} />", thread)
         # the bridge: one target rule for every chat op, and the only Hermes calls of the op are resume and mutate
-        src = BRIDGE.read_text(encoding="utf-8")
-        op = self._fn(src, ast.parse(src), "op_set_model")
+        src, tree, _ = _bridge_ast()
+        op = self._fn(src, tree, "op_set_model")
         self.assertIn("main, _chat = await self._target(conn, p)", op)
         self.assertEqual(set(re.findall(r'_call\(conn, "([a-z._]+)"', op)), {"session.resume", "session.mutate"})
         self.assertEqual(set(re.findall(r'operation="([a-z]+)"', op)), {"model"})
@@ -4973,8 +4976,7 @@ class BotThreads(unittest.TestCase):
     APP = ROOT / "apps" / "omher"
 
     def test_thread_remove_archives_and_never_deletes(self) -> None:
-        src = (self.APP / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
-        tree = ast.parse(src)
+        src, tree, _ = _bridge_ast()
         op = [f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_thread_remove"][0]
         body = ast.get_source_segment(src, op) or ""
         self.assertIn('"archive"', body)
@@ -5503,9 +5505,7 @@ class CredentialPoolThroughHermesOwnAuth(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
         cls.rust = cls.HERMES_AUTH.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
 
     def _body(self, name: str) -> str:
@@ -5621,9 +5621,7 @@ class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -5821,9 +5819,7 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -5997,9 +5993,7 @@ class FailedStepErrors(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -6073,9 +6067,7 @@ class BrowserStepsAndTheirScreenshots(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -6299,9 +6291,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -6440,9 +6430,7 @@ class BotPageReadsPersonaAndMemoryOnly(unittest.TestCase):
               "_memory_on", "_truthy")
 
     def setUp(self) -> None:
-        self.source = BRIDGE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.source)
-        self.fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.source, self.tree, self.fns = _bridge_ast()
 
     def _consts(self) -> dict:
         return {t.id: n.value for n in self.tree.body if isinstance(n, ast.Assign)
@@ -6570,9 +6558,7 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
     )
 
     def setUp(self) -> None:
-        self.source = BRIDGE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.source)
-        self.fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.source, self.tree, self.fns = _bridge_ast()
 
     def _bridge(self):
         import importlib.util
@@ -6719,9 +6705,7 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
     )
 
     def setUp(self) -> None:
-        self.src = BRIDGE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.src)
-        self.fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.src, self.tree, self.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -6907,9 +6891,7 @@ class KanbanBoardThroughOmh(unittest.TestCase):
     )
 
     def setUp(self) -> None:
-        self.source = BRIDGE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.source)
-        self.fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.source, self.tree, self.fns = _bridge_ast()
 
     def _const(self, name: str):
         return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
@@ -6984,9 +6966,7 @@ class CronProofThroughOmh(unittest.TestCase):
     )
 
     def setUp(self) -> None:
-        self.source = BRIDGE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.source)
-        self.fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.source, self.tree, self.fns = _bridge_ast()
 
     def _const(self, name: str):
         return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
@@ -7069,9 +7049,8 @@ class StopRunEndsTheTreeOnWindows(unittest.TestCase):
             self.assertIn(_flat(sentence), text)
 
     def test_one_fixed_taskkill_called_only_by_stop_run(self) -> None:
-        src = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
-        tree = ast.parse(src)
-        fns = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
+        src, tree, all_fns = _bridge_ast()
+        fns = {name: fn for name, fn in all_fns.items() if isinstance(fn, ast.FunctionDef)}
         self.assertEqual(src.count('"taskkill.exe"'), 1)  # one bare name only: the System32 path built in `_windows_taskkill`
         self.assertIn('"System32"', ast.get_source_segment(src, fns["_windows_taskkill"]))
         self.assertIn('[_windows_taskkill(), "/T", "/F", "/PID", str(int(pid))]', ast.get_source_segment(src, fns["_windows_kill_tree"]))
@@ -7234,9 +7213,7 @@ class PeerPlatformsThroughTheirOwnBridge(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.source = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.source)
-        cls.fns = {n.name: n for n in ast.walk(cls.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.source, cls.tree, cls.fns = _bridge_ast()
 
     def _const(self, name: str):
         return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
@@ -7364,9 +7341,7 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -7529,9 +7504,7 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -7627,9 +7600,7 @@ class RouteAssignThroughHermesOwnConfig(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -7730,9 +7701,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def _body(self, name: str) -> str:
         fn = self.fns[name]
@@ -7986,9 +7955,7 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
         cls.page = (UI_SRC / "sessions" / "folderGit.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
 
     def body(self, name: str) -> str:
@@ -8206,9 +8173,7 @@ class BotMessagesShowWhatTheBotsDid(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
         # the bridge's string values, its docstrings aside (they cite Hermes' files by name)
         docs = {id(d.body[0].value) for d in ast.walk(cls.tree)
                 if isinstance(d, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and d.body
@@ -9102,9 +9067,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def body(self, name: str) -> str:
         fn = self.fns[name]
@@ -9471,9 +9434,7 @@ class AcpRegistryIsRule94(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
 
     def const(self, name: str):
         node = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == name)
@@ -9597,9 +9558,7 @@ class NextPromptIsRule96(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.src = BRIDGE.read_text(encoding="utf-8")
-        cls.tree = ast.parse(cls.src)
-        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.src, cls.tree, cls.fns = _bridge_ast()
         cls.composer = (UI_SRC / "chat" / "parts" / "Composer.tsx").read_text(encoding="utf-8")
         cls.keys = (UI_SRC / "chat" / "parts" / "nextPrompt.ts").read_text(encoding="utf-8")
 

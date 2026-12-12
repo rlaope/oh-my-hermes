@@ -33,6 +33,16 @@ jobs:
           node-version: "22"
       - name: Install pnpm
         run: npm install --global pnpm@11
+      - name: Locate pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: omher-pnpm-${{ runner.os }}-${{ hashFiles('apps/omher/pnpm-lock.yaml') }}
+          restore-keys: |
+            omher-pnpm-${{ runner.os }}-
       - name: Install the Linux build libraries (WebKitGTK 4.1, tray, SVG, patchelf for the AppImage)
         # Bounded: when the runner's Ubuntu mirror names do not resolve, apt waits 20 s per package and
         # this step once ran for over two hours. The script falls back to another mirror instead.
@@ -49,6 +59,10 @@ jobs:
       - name: Unit tests (vitest)
         working-directory: apps/omher
         run: pnpm test
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "apps/omher/src-tauri -> target"
       - name: Rust tests (Tauri shell)
         working-directory: apps/omher/src-tauri
         run: cargo test

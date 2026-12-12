@@ -2883,7 +2883,7 @@ def recommendation_for_definition(
     ).to_dict()
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _recommend_skills_cached(key: _RawMessageKey, apply_guardrails: bool) -> tuple[Recommendation, ...]:
     q = key.query or RoutingQuery.from_message(key.raw)
     prepared_definitions = _prepared_routable_definitions()

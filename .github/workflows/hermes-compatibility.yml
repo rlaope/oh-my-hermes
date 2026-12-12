@@ -12,6 +12,17 @@ name: Hermes compatibility
 
 on:
   pull_request:
+    paths-ignore:
+      - "apps/omher/**"
+      - "docs/OMHER-BOUNDARY.md"
+      - "docs/omher/**"
+      - "tests/test_omher_boundary.py"
+      - "site/app-preview/**"
+      - "assets/omher-*"
+      - ".github/workflows/omher.yml"
+      - ".github/workflows/omher-ci.yml"
+      - ".github/workflows/omher-release.yml"
+      - "CHANGELOG.md"
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
@@ -82,7 +93,18 @@ jobs:
           print(f"staged {len(members)} files from {wheel.name}")
           PY
           echo "OMH_SHA=$OMH_SHA" >> "$GITHUB_ENV"
+      - name: Cache immutable stable Hermes host and PM runtime
+        id: hermes-host-cache
+        if: matrix.host == 'stable'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/hermes-host
+            ${{ runner.temp }}/host-bootstrap-home
+            ${{ runner.temp }}/host-os-home
+          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v1
       - name: Acquire the immutable Hermes host and bootstrap its PM environment
+        if: steps.hermes-host-cache.outputs.cache-hit != 'true'
         env:
           HOST_REF: ${{ matrix.host == 'stable' && env.HERMES_STABLE_TAG || env.HERMES_MAIN_REF }}
           HOST_DIR: ${{ runner.temp }}/hermes-host
@@ -111,6 +133,28 @@ jobs:
           bash setup-hermes.sh --runtime-only
           # Interactive activation also provisions a test environment. CI needs only
           # PM's committed runtime, selected through the host's pre-import API.
+          . ./scripts/_activation.sh
+          BOOTSTRAP_PYTHON="$(hermes_bootstrap_python "$HOST_DIR")"
+          HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
+          [ -x "$HOST_PYTHON" ] || { echo "no committed PM interpreter" >&2; exit 1; }
+          echo "HOST_PYTHON=$HOST_PYTHON" >> "$GITHUB_ENV"
+      - name: Resolve cached stable Hermes host identity
+        if: steps.hermes-host-cache.outputs.cache-hit == 'true'
+        env:
+          HOST_DIR: ${{ runner.temp }}/hermes-host
+        run: |
+          set -euo pipefail
+          HOST_SHA="$(git -C "$HOST_DIR" rev-parse HEAD)"
+          case "$HOST_SHA" in
+            (*[!0-9a-f]*|"") echo "Cached Hermes checkout is not bound to an immutable SHA: $HOST_SHA" >&2; exit 1 ;;
+          esac
+          [ "${#HOST_SHA}" -eq 40 ] || { echo "Cached Hermes SHA is not 40 hex characters: $HOST_SHA" >&2; exit 1; }
+          echo "HOST_SHA=$HOST_SHA" >> "$GITHUB_ENV"
+          export HOME="$RUNNER_TEMP/host-os-home"
+          export HERMES_HOME="$RUNNER_TEMP/host-bootstrap-home"
+          export OMH_HOME="$RUNNER_TEMP/host-bootstrap-omh"
+          mkdir -p "$OMH_HOME"
+          cd "$HOST_DIR"
           . ./scripts/_activation.sh
           BOOTSTRAP_PYTHON="$(hermes_bootstrap_python "$HOST_DIR")"
           HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
@@ -202,7 +246,18 @@ jobs:
           print(f"staged {len(members)} files from {wheel.name}")
           PY
           echo "OMH_SHA=$OMH_SHA" >> "$GITHUB_ENV"
+      - name: Cache immutable stable Hermes host and PM runtime
+        id: hermes-host-cache
+        if: matrix.host == 'stable'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/hermes-host
+            ${{ runner.temp }}/host-bootstrap-home
+            ${{ runner.temp }}/host-os-home
+          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v1
       - name: Acquire the immutable Hermes host and bootstrap its PM environment
+        if: steps.hermes-host-cache.outputs.cache-hit != 'true'
         env:
           HOST_REF: ${{ matrix.host == 'stable' && env.HERMES_STABLE_TAG || env.HERMES_MAIN_REF }}
           HOST_DIR: ${{ runner.temp }}/hermes-host
@@ -231,6 +286,28 @@ jobs:
           bash setup-hermes.sh --runtime-only
           # Interactive activation also provisions a test environment. CI needs only
           # PM's committed runtime, selected through the host's pre-import API.
+          . ./scripts/_activation.sh
+          BOOTSTRAP_PYTHON="$(hermes_bootstrap_python "$HOST_DIR")"
+          HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
+          [ -x "$HOST_PYTHON" ] || { echo "no committed PM interpreter" >&2; exit 1; }
+          echo "HOST_PYTHON=$HOST_PYTHON" >> "$GITHUB_ENV"
+      - name: Resolve cached stable Hermes host identity
+        if: steps.hermes-host-cache.outputs.cache-hit == 'true'
+        env:
+          HOST_DIR: ${{ runner.temp }}/hermes-host
+        run: |
+          set -euo pipefail
+          HOST_SHA="$(git -C "$HOST_DIR" rev-parse HEAD)"
+          case "$HOST_SHA" in
+            (*[!0-9a-f]*|"") echo "Cached Hermes checkout is not bound to an immutable SHA: $HOST_SHA" >&2; exit 1 ;;
+          esac
+          [ "${#HOST_SHA}" -eq 40 ] || { echo "Cached Hermes SHA is not 40 hex characters: $HOST_SHA" >&2; exit 1; }
+          echo "HOST_SHA=$HOST_SHA" >> "$GITHUB_ENV"
+          export HOME="$RUNNER_TEMP/host-os-home"
+          export HERMES_HOME="$RUNNER_TEMP/host-bootstrap-home"
+          export OMH_HOME="$RUNNER_TEMP/host-bootstrap-omh"
+          mkdir -p "$OMH_HOME"
+          cd "$HOST_DIR"
           . ./scripts/_activation.sh
           BOOTSTRAP_PYTHON="$(hermes_bootstrap_python "$HOST_DIR")"
           HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"

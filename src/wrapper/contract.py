@@ -5813,7 +5813,7 @@ def _copy_messenger_rendering_payload(value: dict[str, object]) -> dict[str, obj
     return copied
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _build_chat_interaction_payload_cached(
     message: str,
     source: str,

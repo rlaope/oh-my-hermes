@@ -48,6 +48,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import itertools
 import json
@@ -108,6 +109,43 @@ def _source_modules() -> list[tuple[str, ast.Module]]:
     return _SOURCE_MODULES
 
 
+@dataclass(frozen=True, slots=True)
+class _AstImportIndex:
+    """Single-pass AST import summary for one parsed module."""
+
+    imported_modules: tuple[tuple[str, tuple[str, ...], int], ...]
+    all_stems: frozenset[str]
+    all_dotted_parts: tuple[tuple[tuple[str, ...], str, int], ...]
+
+
+@lru_cache(maxsize=None)
+def _ast_import_index(tree: ast.Module) -> _AstImportIndex:
+    imported_modules: list[tuple[str, tuple[str, ...], int]] = []
+    stems: set[str] = set()
+    dotted_parts: list[tuple[tuple[str, ...], str, int]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.append((alias.name, (), node.lineno))
+                parts = tuple(alias.name.split("."))
+                stems.add(parts[-1])
+                dotted_parts.append((parts, alias.name, node.lineno))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            stems.add(module.split(".")[-1])
+            dotted_parts.append((tuple(module.split(".")), module, node.lineno))
+            for alias in node.names:
+                stems.add(alias.name)
+                dotted = f"{module}.{alias.name}"
+                dotted_parts.append((tuple(dotted.split(".")), dotted, node.lineno))
+            # A relative import (`from .foo import bar`) has level > 0 and is
+            # always in-repo, never a stdlib or third-party capability.
+            if node.level:
+                continue
+            imported_modules.append((module, tuple(alias.name for alias in node.names), node.lineno))
+    return _AstImportIndex(tuple(imported_modules), frozenset(stems), tuple(dotted_parts))
+
+
 def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]]:
     """(module, imported names, lineno) for every import at every scope.
 
@@ -116,19 +154,7 @@ def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]
     inside `cmd_coding_fanout_dispatch`, and a gate that only read module level
     would have missed it.
     """
-    found: list[tuple[str, tuple[str, ...], int]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                found.append((alias.name, (), node.lineno))
-        elif isinstance(node, ast.ImportFrom):
-            # A relative import (`from .foo import bar`) has level > 0 and is
-            # always in-repo, never a stdlib or third-party capability.
-            if node.level:
-                continue
-            module = node.module or ""
-            found.append((module, tuple(alias.name for alias in node.names), node.lineno))
-    return found
+    return list(_ast_import_index(tree).imported_modules)
 
 
 # --------------------------------------------------------------------------
@@ -794,15 +820,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             # The stem check reads only the last dotted part, so a path through the kit
             # (`from omh.skills.show_reel_toolkit.scripts import preflight`, relative or
             # absolute) is caught here instead, `preflight` included.
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    paths = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    paths = [node.module or "", *(f"{node.module or ''}.{alias.name}" for alias in node.names)]
-                else:
-                    continue
-                for dotted in paths:
-                    self.assertNotIn("show_reel_toolkit", dotted.split("."), (relative_path, node.lineno, dotted))
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("show_reel_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_pr_watch_toolkit(self) -> None:
         """The PR watch scripts are run by the person's Hermes, never by omh."""
@@ -816,15 +835,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                 continue
             for stem in ("pr_watch", "pr_event_guard", "verify_landed", "pr_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    paths = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    paths = [node.module or "", *(f"{node.module or ''}.{alias.name}" for alias in node.names)]
-                else:
-                    continue
-                for dotted in paths:
-                    self.assertNotIn("pr_watch_toolkit", dotted.split("."), (relative_path, node.lineno, dotted))
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("pr_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_monitor_watch_toolkit(self) -> None:
         """The monitor-recipe scripts are run by the person's Hermes, never by omh."""
@@ -838,15 +850,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                 continue
             for stem in ("api_watch", "google_watch", "vault_watch", "monitor_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    paths = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    paths = [node.module or "", *(f"{node.module or ''}.{alias.name}" for alias in node.names)]
-                else:
-                    continue
-                for dotted in paths:
-                    self.assertNotIn("monitor_watch_toolkit", dotted.split("."), (relative_path, node.lineno, dotted))
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("monitor_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_the_monitor_watch_scripts_are_stdlib_only_and_write_nothing(self) -> None:
         """Each script reaches only what its kind needs, and its only output is stdout and stderr.
@@ -1583,17 +1588,7 @@ def _module_stem(relative_path: str) -> str:
 
 def _imports_module_named(tree: ast.Module, stem: str) -> bool:
     """Whether a tree imports a module whose last dotted part is *stem*, at any scope and level."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            if any(alias.name.split(".")[-1] == stem for alias in node.names):
-                return True
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module.split(".")[-1] == stem:
-                return True
-            if any(alias.name == stem for alias in node.names):
-                return True
-    return False
+    return stem in _ast_import_index(tree).all_stems
 
 
 class NoNetworkClientInSource(unittest.TestCase):
