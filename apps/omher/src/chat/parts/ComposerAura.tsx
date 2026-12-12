@@ -67,11 +67,32 @@ const sampleGrad = (a1: RGB, a2: RGB, a3: RGB, u: number): RGB =>
 
 const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 
-// Matches .composer-aura CSS inset: left/right -14px, top -66px, bottom -6px
-const PAD_X = 14;
+// Matches .composer-aura CSS inset: left/right -20px, top -66px, bottom -6px
+const PAD_X = 20;
 const PAD_TOP = 66;
 const PAD_BOT = 6;
 const BOX_R = 16;
+
+/** Pre-render a tiny silky radial glow sprite (no hard disc edge, zero per-frame gradient allocations). */
+function makeGlowSprite(col: RGB, peakAlpha: number): HTMLCanvasElement {
+  const size = 24;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext("2d");
+  if (!gctx) return c;
+  const half = size / 2;
+  const g = gctx.createRadialGradient(half, half, 0, half, half, half);
+  g.addColorStop(0, rgba(col, peakAlpha));
+  g.addColorStop(0.28, rgba(col, peakAlpha * 0.42));
+  g.addColorStop(0.62, rgba(col, peakAlpha * 0.1));
+  g.addColorStop(1, rgba(col, 0));
+  gctx.fillStyle = g;
+  gctx.beginPath();
+  gctx.arc(half, half, half, 0, Math.PI * 2);
+  gctx.fill();
+  return c;
+}
 
 function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   const rad = Math.min(r, w / 2, h / 2);
@@ -83,10 +104,11 @@ function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
-/** Calm, static organic snowdrift profile (0..1) with natural pillowy mounds and feathered ends. */
+/** Calm, static organic snowdrift profile (0..1) with natural pillowy mounds and silky feathered tips. */
 function driftHeightAt(u: number): number {
-  const edge = Math.min(1, u / 0.065, (1 - u) / 0.065);
-  const env = edge * edge * (3 - 2 * edge);
+  const edge = Math.min(1, u / 0.14, (1 - u) / 0.14);
+  const s = edge * edge * (3 - 2 * edge);
+  const env = s * s;
   const mounds =
     0.58 +
     0.22 * Math.sin(u * Math.PI * 5.0 + 0.35) +
@@ -95,10 +117,11 @@ function driftHeightAt(u: number): number {
   return env * Math.max(0.24, mounds);
 }
 
-/** Draw a crisp 4-point crystal glint without ctx.moveTo. */
+/** Draw a delicate tapered 4-point crystal glint without ctx.moveTo. */
 function drawCrystalStar(ctx: CanvasRenderingContext2D, x: number, y: number, arm: number, color: string) {
   ctx.strokeStyle = color;
-  ctx.lineWidth = 0.85;
+  ctx.lineWidth = 0.68;
+  ctx.lineCap = "round";
   ctx.beginPath();
   ctx.lineTo(x - arm, y);
   ctx.lineTo(x + arm, y);
@@ -159,6 +182,8 @@ export function ComposerAura({
     // Offscreen static backdrop cache (aurora bloom + sculpted snowbank + organic corner frost)
     const cache = document.createElement("canvas");
     const cctx = cache.getContext("2d");
+    // Cached feathered particle glow sprites (rebuilt only on palette/theme change — zero hard disc rings!)
+    let sprites: { c1: HTMLCanvasElement; c2: HTMLCanvasElement; c3: HTMLCanvasElement; white: HTMLCanvasElement } | null = null;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     let width = Math.max(240, canvas.clientWidth || 700);
@@ -179,31 +204,48 @@ export function ComposerAura({
       if (!cctx) return;
       cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       cctx.clearRect(0, 0, width, height);
-      if (pal.hermes) return;
+      if (pal.hermes) {
+        sprites = null;
+        return;
+      }
 
       const { a1, a2, a3, dark } = pal;
+      const haloPeak = dark ? 0.42 : 0.3;
+      sprites = {
+        c1: makeGlowSprite(mixRgb(a1, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
+        c2: makeGlowSprite(mixRgb(a2, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
+        c3: makeGlowSprite(mixRgb(a3, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
+        white: makeGlowSprite(dark ? [255, 255, 255] : mixRgb(a2, [110, 120, 145], 0.35), dark ? 0.34 : 0.24),
+      };
+
       const boxL = PAD_X;
       const boxR = width - PAD_X;
       const boxT = PAD_TOP;
       const boxW = Math.max(60, boxR - boxL);
       const boxH = Math.max(44, height - PAD_TOP - PAD_BOT);
-      const crestL = boxL + 10;
-      const crestR = boxR - 10;
+      // Inset crest strictly inside the flat top rim between the 16px rounded corners (zero overhang!)
+      const crestL = boxL + BOX_R + 2;
+      const crestR = boxR - BOX_R - 2;
       const crestSpan = Math.max(40, crestR - crestL);
 
-      // 1) Feathered radial theme aurora bloom well inside PAD_TOP (zero flat edge clip!)
-      const bloomAlpha = dark ? 0.16 : 0.12;
+      // 1) Feathered radial theme aurora bloom strictly inside [crestL, crestR] and PAD_TOP (zero flat edge clip!)
+      const bloomAlpha = dark ? 0.15 : 0.11;
       const bloomSpots: [number, RGB, number][] = [
-        [0.2, a1, 0.28],
-        [0.5, a2, 0.34],
-        [0.8, a3, 0.28],
+        [0.24, a1, 0.22],
+        [0.5, a2, 0.3],
+        [0.76, a3, 0.22],
       ];
+      cctx.save();
+      cctx.beginPath();
+      cctx.rect(boxL + BOX_R, 0, Math.max(20, boxW - BOX_R * 2), boxT);
+      cctx.clip();
       for (const [u, col, spanFrac] of bloomSpots) {
         const cx = crestL + u * crestSpan;
-        const rx = Math.max(24, Math.min(crestSpan * spanFrac, Math.min(cx - 4, width - cx - 4)));
+        const maxRx = Math.max(16, Math.min(cx - (boxL + BOX_R), boxR - BOX_R - cx));
+        const rx = Math.min(crestSpan * spanFrac, maxRx);
         const ry = Math.min(28, PAD_TOP - 16);
         cctx.save();
-        cctx.translate(cx, boxT - 2);
+        cctx.translate(cx, boxT - 1);
         cctx.scale(1, ry / rx);
         const g = cctx.createRadialGradient(0, 0, 0, 0, 0, rx);
         g.addColorStop(0, rgba(col, bloomAlpha));
@@ -215,8 +257,9 @@ export function ComposerAura({
         cctx.fill();
         cctx.restore();
       }
+      cctx.restore();
 
-      // 2) Sculpted organic snowdrifts resting along the composer's top rim (true 3-stop palette gradient!)
+      // 2) Sculpted organic snowdrifts resting along the composer's top rim with silky alpha-feathered ends!
       const frost1 = dark ? mixRgb(a1, [242, 246, 255], 0.32) : mixRgb(a1, [255, 255, 255], 0.25);
       const frost2 = dark ? mixRgb(a2, [248, 250, 255], 0.36) : mixRgb(a2, [255, 255, 255], 0.28);
       const frost3 = dark ? mixRgb(a3, [252, 253, 255], 0.42) : mixRgb(a3, [255, 255, 255], 0.34);
@@ -224,34 +267,43 @@ export function ComposerAura({
       const rim2 = dark ? mixRgb(a2, [255, 255, 255], 0.64) : mixRgb(a2, [255, 255, 255], 0.52);
       const rim3 = dark ? mixRgb(a3, [255, 255, 255], 0.68) : mixRgb(a3, [255, 255, 255], 0.56);
 
-      const maxH = 8.8;
+      const maxH = 8.4;
       const steps = 112;
-      const snowFill = cctx.createLinearGradient(crestL, boxT - maxH, crestR, boxT);
-      snowFill.addColorStop(0, rgba(frost1, dark ? 0.88 : 0.78));
-      snowFill.addColorStop(0.5, rgba(frost2, dark ? 0.92 : 0.82));
-      snowFill.addColorStop(1, rgba(frost3, dark ? 0.88 : 0.78));
+      const snowFill = cctx.createLinearGradient(crestL, 0, crestR, 0);
+      snowFill.addColorStop(0, rgba(frost1, 0));
+      snowFill.addColorStop(0.06, rgba(frost1, dark ? 0.52 : 0.44));
+      snowFill.addColorStop(0.16, rgba(frost1, dark ? 0.86 : 0.76));
+      snowFill.addColorStop(0.5, rgba(frost2, dark ? 0.9 : 0.8));
+      snowFill.addColorStop(0.84, rgba(frost3, dark ? 0.86 : 0.76));
+      snowFill.addColorStop(0.94, rgba(frost3, dark ? 0.52 : 0.44));
+      snowFill.addColorStop(1, rgba(frost3, 0));
 
       cctx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const u = i / steps;
         cctx.lineTo(crestL + u * crestSpan, boxT - maxH * driftHeightAt(u));
       }
-      cctx.lineTo(crestR, boxT + 0.8);
-      cctx.lineTo(crestL, boxT + 0.8);
+      cctx.lineTo(crestR, boxT + 0.5);
+      cctx.lineTo(crestL, boxT + 0.5);
       cctx.closePath();
       cctx.fillStyle = snowFill;
       cctx.fill();
 
       const rimGrad = cctx.createLinearGradient(crestL, 0, crestR, 0);
-      rimGrad.addColorStop(0, rgba(rim1, dark ? 0.88 : 0.74));
-      rimGrad.addColorStop(0.5, rgba(rim2, dark ? 0.92 : 0.78));
-      rimGrad.addColorStop(1, rgba(rim3, dark ? 0.88 : 0.74));
+      rimGrad.addColorStop(0, rgba(rim1, 0));
+      rimGrad.addColorStop(0.05, rgba(rim1, dark ? 0.48 : 0.38));
+      rimGrad.addColorStop(0.14, rgba(rim1, dark ? 0.86 : 0.72));
+      rimGrad.addColorStop(0.5, rgba(rim2, dark ? 0.9 : 0.76));
+      rimGrad.addColorStop(0.86, rgba(rim3, dark ? 0.86 : 0.72));
+      rimGrad.addColorStop(0.95, rgba(rim3, dark ? 0.48 : 0.38));
+      rimGrad.addColorStop(1, rgba(rim3, 0));
       cctx.strokeStyle = rimGrad;
-      cctx.lineWidth = 1.35;
+      cctx.lineWidth = 1.25;
+      cctx.lineCap = "round";
       cctx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const u = i / steps;
-        cctx.lineTo(crestL + u * crestSpan, boxT - maxH * driftHeightAt(u) + 0.6);
+        cctx.lineTo(crestL + u * crestSpan, boxT - maxH * driftHeightAt(u) + 0.55);
       }
       cctx.stroke();
 
@@ -374,13 +426,15 @@ export function ComposerAura({
 
     const spawnFlake = (scatterY: boolean): Flake => {
       const depth = 0.45 + rand() * 0.55;
-      const u = rand();
+      const u = 0.04 + rand() * 0.92;
+      const crestL = PAD_X + BOX_R + 2;
+      const span = Math.max(40, width - (PAD_X + BOX_R + 2) * 2);
       return {
-        x: PAD_X + 16 + u * Math.max(40, width - PAD_X * 2 - 32),
+        x: crestL + u * span,
         y: scatterY ? 4 + rand() * (PAD_TOP - 8) : 2 + rand() * 10,
         vx: (rand() - 0.5) * 4.2,
         vy: (6.5 + rand() * 9.5) * depth,
-        r: (0.55 + rand() * 0.92) * depth,
+        r: (0.45 + rand() * 0.68) * depth,
         depth,
         phase: rand() * Math.PI * 2,
         sway: 3.2 + rand() * 4.2,
@@ -390,22 +444,22 @@ export function ComposerAura({
     };
 
     const spawnPop = (originU: number, spread: number, strong: boolean) => {
-      const boxL = PAD_X + 14;
-      const span = Math.max(40, width - PAD_X * 2 - 28);
-      const u = Math.max(0.03, Math.min(0.97, originU + (rand() - 0.5) * spread));
-      const x = boxL + u * span;
-      const crestY = PAD_TOP - 8.2 * driftHeightAt(u);
-      const big = strong ? rand() < 0.42 : rand() < 0.28;
+      const crestL = PAD_X + BOX_R + 4;
+      const span = Math.max(40, width - (PAD_X + BOX_R + 4) * 2);
+      const u = Math.max(0.06, Math.min(0.94, originU + (rand() - 0.5) * spread));
+      const x = crestL + u * span;
+      const crestY = PAD_TOP - 8.0 * driftHeightAt(u);
+      const big = strong ? rand() < 0.36 : rand() < 0.24;
       pops.push({
         x,
         y: crestY,
-        vx: (rand() - 0.5) * (strong ? 78 : 54),
-        vy: -(strong ? 36 + rand() * 52 : 24 + rand() * 38),
-        r: big ? 1.35 + rand() * 0.85 : 0.78 + rand() * 0.62,
+        vx: (rand() - 0.5) * (strong ? 68 : 48),
+        vy: -(strong ? 34 + rand() * 48 : 22 + rand() * 34),
+        r: big ? 0.95 + rand() * 0.48 : 0.58 + rand() * 0.42,
         life: 0,
-        maxLife: (strong ? 0.82 : 0.66) + rand() * 0.44,
+        maxLife: (strong ? 0.8 : 0.64) + rand() * 0.4,
         stop: u,
-        tinted: rand() < 0.68,
+        tinted: rand() < 0.65,
         star: big,
       });
     };
@@ -475,10 +529,39 @@ export function ComposerAura({
       const boxL = PAD_X;
       const boxR = width - PAD_X;
       const boxT = PAD_TOP;
-      const crestL = boxL + 10;
-      const crestSpan = Math.max(40, boxR - boxL - 20);
+      const crestL = boxL + BOX_R + 2;
+      const crestR = boxR - BOX_R - 2;
+      const crestSpan = Math.max(40, crestR - crestL);
 
-      // Tactile luminous ripple pulses expanding smoothly along the crest (squashed so NEVER clipped at y=0!)
+      // Tactile luminous ripple pulses expanding smoothly along the crest:
+      // strictly bounded inside [boxL + BOX_R, boxR - BOX_R] and clipped cleanly above boxT so NEVER sliced at corners!
+      const drawCrestBloom = (uRaw: number, rxTarget: number, ryMax: number, innerCol: RGB, outerCol: RGB, a0: number, a1m: number) => {
+        const u = Math.max(0.04, Math.min(0.96, uRaw));
+        const cx = crestL + u * crestSpan;
+        const edgeEnv = Math.min(1, u / 0.14, (1 - u) / 0.14);
+        const maxRx = Math.max(12, Math.min(cx - (boxL + BOX_R), boxR - BOX_R - cx));
+        const rx = Math.min(rxTarget, maxRx);
+        const ry = Math.min(ryMax, PAD_TOP - 16, rx * 0.62);
+        const eff0 = a0 * edgeEnv;
+        const eff1 = a1m * edgeEnv;
+        if (eff0 <= 0.008) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(boxL + BOX_R, 0, Math.max(20, boxR - boxL - BOX_R * 2), boxT);
+        ctx.clip();
+        ctx.translate(cx, boxT - 1);
+        ctx.scale(1, ry / rx);
+        const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+        rg.addColorStop(0, rgba(innerCol, eff0));
+        rg.addColorStop(0.45, rgba(outerCol, eff1));
+        rg.addColorStop(1, rgba(outerCol, 0));
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
       for (let i = ripples.length - 1; i >= 0; i--) {
         const rp = ripples[i];
         rp.age += dt;
@@ -488,72 +571,62 @@ export function ComposerAura({
         }
         const p = rp.age / rp.maxAge;
         const fade = Math.sin(p * Math.PI) * rp.strength;
-        const rx = Math.max(24, crestSpan * (0.045 + p * 0.2));
-        const ry = Math.min(34, PAD_TOP - 16);
-        const cx = crestL + rp.u * crestSpan;
         const col = sampleGrad(a1, a2, a3, rp.u);
         const hi = mixRgb(col, [255, 255, 255], 0.55);
-        ctx.save();
-        ctx.translate(cx, boxT - 3);
-        ctx.scale(1, ry / rx);
-        const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-        rg.addColorStop(0, rgba(hi, (dark ? 0.68 : 0.52) * fade));
-        rg.addColorStop(0.45, rgba(col, (dark ? 0.3 : 0.22) * fade));
-        rg.addColorStop(1, rgba(col, 0));
-        ctx.fillStyle = rg;
-        ctx.beginPath();
-        ctx.arc(0, 0, rx, Math.PI, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        drawCrestBloom(
+          rp.u,
+          Math.max(24, crestSpan * (0.045 + p * 0.18)),
+          32,
+          hi,
+          col,
+          (dark ? 0.56 : 0.44) * fade,
+          (dark ? 0.24 : 0.18) * fade,
+        );
       }
       if (st.sendWave >= 0 && st.sendWave <= 1.2) {
-        const cx = crestL + Math.min(1, st.sendWave) * crestSpan;
+        const uWave = Math.min(1, st.sendWave);
         const fade = Math.max(0, 1 - st.sendWave / 1.2);
-        const rx = Math.max(24, crestSpan * 0.22);
-        const ry = Math.min(38, PAD_TOP - 14);
-        ctx.save();
-        ctx.translate(cx, boxT - 3);
-        ctx.scale(1, ry / rx);
-        const wg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-        wg.addColorStop(0, rgba([255, 255, 255], 0.8 * fade));
-        wg.addColorStop(0.4, rgba(a2, 0.38 * fade));
-        wg.addColorStop(1, rgba(a2, 0));
-        ctx.fillStyle = wg;
-        ctx.beginPath();
-        ctx.arc(0, 0, rx, Math.PI, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        drawCrestBloom(uWave, Math.max(24, crestSpan * 0.2), 34, [255, 255, 255], a2, 0.68 * fade, 0.3 * fade);
       }
 
-      // Silky multi-depth ambient snowfall (fast two-pass soft halo + crisp core, zero gradient allocations!)
+      const pickSprite = (tinted: boolean, stop: number) => {
+        if (!sprites) return null;
+        if (!tinted) return sprites.white;
+        return stop < 0.34 ? sprites.c1 : stop < 0.67 ? sprites.c2 : sprites.c3;
+      };
+
+      // Silky multi-depth ambient snowfall (feathered radial glow sprite + pinpoint core — zero bulky flat circles!)
       const speedMul = st.typing || st.running ? 1.08 : 0.92;
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
         f.y += f.vy * speedMul * dt;
         f.x += (f.vx + Math.sin(t * 0.95 + f.phase) * f.sway) * dt;
 
-        if (f.y > boxT - 2 || f.x < boxL + 6 || f.x > boxR - 6) {
+        if (f.y > boxT - 2 || f.x < crestL || f.x > crestR) {
           flakes[i] = spawnFlake(false);
           continue;
         }
 
         const topIn = Math.min(1, Math.max(0, (f.y - 2) / 18));
         const botOut = Math.min(1, Math.max(0, (boxT - 2 - f.y) / 12));
-        const edgeX = Math.min(1, Math.max(0, Math.min(f.x - boxL - 6, boxR - 6 - f.x) / 28));
+        const edgeX = Math.min(1, Math.max(0, Math.min(f.x - crestL, crestR - f.x) / 44));
         const env = topIn * topIn * (3 - 2 * topIn) * botOut * edgeX;
-        const alpha = env * (0.48 + 0.42 * f.depth) * (dark ? 0.92 : 0.78);
+        const alpha = env * (0.46 + 0.44 * f.depth) * (dark ? 0.9 : 0.76);
         if (alpha <= 0.015) continue;
 
         const baseCol: RGB = f.tinted
-          ? mixRgb(sampleGrad(a1, a2, a3, f.stop), [255, 255, 255], dark ? 0.35 : 0.15)
+          ? mixRgb(sampleGrad(a1, a2, a3, f.stop), [255, 255, 255], dark ? 0.38 : 0.16)
           : dark
             ? [252, 253, 255]
             : mixRgb(a2, [110, 120, 145], 0.35);
 
-        ctx.fillStyle = rgba(baseCol, alpha * 0.26);
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r * 2.0, 0, Math.PI * 2);
-        ctx.fill();
+        const sp = pickSprite(f.tinted, f.stop);
+        if (sp) {
+          const hr = f.r * 2.1;
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.drawImage(sp, f.x - hr, f.y - hr, hr * 2, hr * 2);
+          ctx.globalAlpha = 1;
+        }
 
         ctx.fillStyle = rgba(baseCol, alpha);
         ctx.beginPath();
@@ -561,7 +634,7 @@ export function ComposerAura({
         ctx.fill();
       }
 
-      // Crisp tactile keystroke & send sparks erupting from the snowbank with halo + 4-point star glints
+      // Delicate keystroke & send sparks (soft radial sprite + pinpoint core + fine 4-point glints, edge-feathered!)
       const gravity = 112;
       for (let i = pops.length - 1; i >= 0; i--) {
         const p = pops[i];
@@ -575,33 +648,38 @@ export function ComposerAura({
         p.x += p.vx * dt;
         p.y += p.vy * dt;
 
-        if (p.y > boxT + 1) {
+        if (p.y > boxT + 1 || p.x < boxL + 8 || p.x > boxR - 8) {
           pops.splice(i, 1);
           continue;
         }
 
         const u = p.life / p.maxLife;
         const fade = u < 0.12 ? u / 0.12 : Math.pow(1 - (u - 0.12) / 0.88, 1.35);
-        const alpha = fade * (dark ? 0.98 : 0.86);
+        const edgeX = Math.min(1, Math.max(0, Math.min(p.x - (boxL + 8), boxR - 8 - p.x) / 40));
+        const topOut = Math.min(1, Math.max(0, (p.y - 4) / 16));
+        const alpha = fade * edgeX * topOut * (dark ? 0.96 : 0.84);
         if (alpha <= 0.015) continue;
 
         const col: RGB = p.tinted
-          ? mixRgb(sampleGrad(a1, a2, a3, p.stop), [255, 255, 255], dark ? 0.25 : 0.08)
+          ? mixRgb(sampleGrad(a1, a2, a3, p.stop), [255, 255, 255], dark ? 0.28 : 0.1)
           : [255, 255, 255];
 
-        const rad = p.r * (0.85 + 0.25 * (1 - u));
-        ctx.fillStyle = rgba(col, alpha * 0.28);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, rad * 2.5, 0, Math.PI * 2);
-        ctx.fill();
+        const rad = p.r * (0.85 + 0.22 * (1 - u));
+        const sp = pickSprite(p.tinted, p.stop);
+        if (sp) {
+          const hr = rad * 2.4;
+          ctx.globalAlpha = alpha * 0.72;
+          ctx.drawImage(sp, p.x - hr, p.y - hr, hr * 2, hr * 2);
+          ctx.globalAlpha = 1;
+        }
 
-        ctx.fillStyle = rgba([255, 255, 255], alpha);
+        ctx.fillStyle = rgba(dark ? [255, 255, 255] : mixRgb(col, [255, 255, 255], 0.25), alpha);
         ctx.beginPath();
         ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
         ctx.fill();
 
         if (p.star && fade > 0.28) {
-          drawCrystalStar(ctx, p.x, p.y, rad * 2.1, rgba(mixRgb(col, [255, 255, 255], 0.5), alpha * 0.82));
+          drawCrystalStar(ctx, p.x, p.y, rad * 2.2, rgba(mixRgb(col, [255, 255, 255], dark ? 0.55 : 0.15), alpha * 0.78));
         }
       }
 
