@@ -1037,6 +1037,70 @@ class ThreadModeOff(BridgeCase):
             submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
             self.assertEqual(submits[-1]["text"], "다음 질문")
 
+    async def test_reset_and_undo_reconcile_hint_saw_split_and_confirm_reply_skips_hint_off(self):
+        # 1) After canonical /new reset, turning Thread mode OFF on a fresh empty session sends NO THREAD_HINT_OFF
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("thread.list", bot="kami"))
+            ok(await s.req("chat.send", bot="kami", text="첫 질문"))
+            self.assertTrue(env.bridge.conns["kami"].hint_saw_split)
+            ok(await s.req("chat.send", bot="kami", text="/new"))
+            self.assertFalse(env.bridge.conns["kami"].hint_saw_split)
+            ok(await s.req("chat.send", bot="kami", text="새 세션 질문", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertEqual(submits[-1]["text"], "새 세션 질문")
+
+        # 2) Bare slash-confirm replies never receive THREAD_HINT_OFF; the next normal message still does
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("thread.list", bot="kami"))
+            ok(await s.req("chat.send", bot="kami", text="첫 질문"))
+            ok(await s.req("chat.send", bot="kami", text="always", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertEqual(submits[-1]["text"], "always")
+            ok(await s.req("chat.send", bot="kami", text="이제 메인으로", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertTrue(submits[-1]["text"].endswith(ob.THREAD_HINT_OFF))
+
+        # 3) /undo rewinding a THREAD_HINT_OFF turn restores hint_saw_split=True from Turn 1 so Turn 3 re-emits THREAD_HINT_OFF
+        turn1 = f"첫 질문\n\n{ob.thread_hint([])}"
+        turn2 = f"끄고 질문\n\n{ob.THREAD_HINT_OFF}"
+        answers = {
+            "session.resume": {
+                "session_id": test_bridge.MAIN_RUNTIME,
+                "stored_session_id": ob_main(),
+                "running": False,
+                "messages": [
+                    {"role": "user", "text": turn1, "row_id": 10, "timestamp": 1.0},
+                    {"role": "assistant", "text": "답 1", "row_id": 11, "timestamp": 2.0},
+                    {"role": "user", "text": turn2, "row_id": 12, "timestamp": 3.0},
+                    {"role": "assistant", "text": "답 2", "row_id": 13, "timestamp": 4.0},
+                ],
+                "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
+                "revision": 7,
+                "execution_generation": 3,
+                "prompts": [],
+            },
+            "session.mutate": {
+                "session_id": test_bridge.MAIN_RUNTIME,
+                "operation": "rewind",
+                "revision": 8,
+                "execution_generation": 4,
+                "rewound_count": 2,
+            },
+        }
+        async with ThreadEnv(HermesStore(), answers=answers) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            self.assertFalse(env.bridge.conns["kami"].hint_saw_split)
+            ok(await s.req("chat.send", bot="kami", text="/undo"))
+            self.assertTrue(env.bridge.conns["kami"].hint_saw_split)
+            ok(await s.req("chat.send", bot="kami", text="다시 메인으로", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertTrue(submits[-1]["text"].endswith(ob.THREAD_HINT_OFF))
+
     async def test_non_boolean_auto_thread_is_refused(self):
         async with ThreadEnv(HermesStore()) as env:
             s = await self.opened(env)

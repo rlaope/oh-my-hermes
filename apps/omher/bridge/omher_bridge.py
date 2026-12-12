@@ -15790,6 +15790,8 @@ class Bridge:
         was_in_turn = t.in_turn
         if chat is None:
             conn.hint_sig = None
+            conn.hint_saw_split = False
+            conn.split_allowed = True
             conn.split_said = ""
             conn.split_marks.clear()
             conn.split_keys.clear()
@@ -15873,7 +15875,7 @@ class Bridge:
             if chat is not None and chat.kind == "thread" and chat.split
             else None
         )
-        user_rows = []
+        user_rows: list[tuple[int, dict]] = []
         for i, row in enumerate(rows):
             if (
                 not isinstance(row, dict)
@@ -15890,11 +15892,12 @@ class Bridge:
                 continue
             if chat is None and conn.watch_names and watch_of(raw_text) in conn.watch_names:
                 continue
-            user_rows.append(row)
+            user_rows.append((i, row))
         if len(user_rows) < turns:
             await self._command_note(conn, chat, "No previous user message to undo.")
             return True
-        target_id = user_rows[-turns]["row_id"]
+        target_idx, target_row = user_rows[-turns]
+        target_id = target_row["row_id"]
         try:
             res = await self._mutate_session(conn, main, chat, "rewind", {"target_message_id": target_id})
         except BridgeError as e:
@@ -15909,7 +15912,9 @@ class Bridge:
         if type(res.get("execution_generation")) is int:
             t.generation = res["execution_generation"]
         if chat is None:
-            conn.hint_sig = None
+            prior_hint = _thread_hint_state(rows[:target_idx])
+            conn.hint_saw_split = prior_hint == "on"
+            conn.hint_sig = (main, "off") if prior_hint == "off" else None
         summary = f"Undid {turns} turn{'s' if turns != 1 else ''} ({rewound} message(s))."
         await self._chat_emit(conn, chat, "rewound", turns=turns, text=summary)
         return True
