@@ -654,6 +654,8 @@ export interface Chat {
   shots?: { id: string; url: string; n: number }[];
   /** Latest non-blocking `/btw` side-question answer received for this chat (`btw.answer`, rule 86). */
   btw?: { taskId: string; question: string; text: string; error: string; ts: number };
+  /** Monotonic counter bumped on each `chat.reset` so session controls refresh context breakdown. */
+  resetSeq?: number;
   /** How the last turn ended, for the done mark (workStatus.ts): unset for a quick reply with no steps. */
   lastDone?: LastDone;
   /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
@@ -1111,10 +1113,11 @@ function doneWaiting(c: Chat): Chat {
 }
 
 /** The agent took back the person's last message: it and everything after it leave the chat. */
-function rewind(c: Chat): Chat {
+function rewind(c: Chat, persistedOnly = false): Chat {
   let at = -1;
   for (let i = c.items.length - 1; i >= 0; i--) {
-    if (c.items[i].kind === "user") {
+    const it = c.items[i];
+    if (it.kind === "user" && (!persistedOnly || (!it.held && !it.error))) {
       at = i;
       break;
     }
@@ -1766,7 +1769,33 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "plan":
       return touchChat(state, bot, (c) => patchTurn(c, (t) => ({ ...t, plan: parsePlan(ev.items) })));
     case "rewound":
-      return touchChat(state, bot, (c) => rewind(c));
+      return touchChat(state, bot, (c) => {
+        if (typeof ev.turns === "number" && ev.turns > 0) {
+          const heldItems = c.items.filter((i) => i.kind === "user" && i.held);
+          let baseItems = c.items.filter((i) => !(i.kind === "user" && i.held));
+          let undoId: string | null = null;
+          for (let i = baseItems.length - 1; i >= 0; i--) {
+            const it = baseItems[i];
+            if (it.kind === "user" && !it.error && /^\/undo(?:\s|$)/i.test(it.text.trim())) {
+              undoId = it.id;
+              baseItems = [...baseItems.slice(0, i), ...baseItems.slice(i + 1)];
+              break;
+            }
+          }
+          let next: Chat = {
+            ...withItems(c, baseItems),
+            ...(undoId && c.pendingTurn === undoId ? { pendingTurn: null } : {}),
+          };
+          for (let n = 0; n < ev.turns; n++) next = rewind(next, true);
+          const trailing: TimelineItem[] = [];
+          if (ev.text?.trim()) {
+            trailing.push({ kind: "system", id: `rewound-${now}-${next.items.length}`, ts: now / 1000, text: ev.text.trim() });
+          }
+          if (heldItems.length) trailing.push(...heldItems);
+          return trailing.length ? withItems(next, [...next.items, ...trailing]) : next;
+        }
+        return rewind(c);
+      });
     case "tool.start":
       return touchChat(state, bot, (c0) => {
         // the note written before this call is the bot's first word on a steer it read
@@ -1936,6 +1965,35 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         ...c,
         btw: { taskId: ev.task_id, question: ev.question, text: ev.text, error: ev.error, ts: now },
       }));
+    case "chat.reset": {
+      const cleared = touchChat(state, bot, (c) => {
+        const remainingQueue = (c.queue ?? []).filter((qid) =>
+          c.items.some((i) => i.kind === "user" && i.id === qid && i.held),
+        );
+        const keptHeld = c.items.filter((i) => i.kind === "user" && i.held && remainingQueue.includes(i.id));
+        return {
+          ...withItems(c, [
+            { kind: "system", id: `reset-${ev.target_session_id || now}`, ts: now / 1000, text: tr("ctx.resetDone") },
+            ...keptHeld,
+          ]),
+          turn: null,
+          lastTurn: null,
+          early: null,
+          pendingTurn: null,
+          lost: [],
+          queue: remainingQueue,
+          steering: null,
+          steeredUnread: undefined,
+          steerAck: null,
+          suggestion: undefined,
+          btw: undefined,
+          lastDone: undefined,
+          resetSeq: (c.resetSeq ?? 0) + 1,
+        };
+      });
+      if (!cleared.unread[bot]) return cleared;
+      return { ...cleared, unread: { ...cleared.unread, [bot]: 0 } };
+    }
     case "message": {
       let added = false;
       const next = touchChat(state, bot, (c) => {
@@ -3323,6 +3381,7 @@ export interface Actions {
   chatBtw(bot: string, text: string, session?: string): Promise<OpMap["chat.btw"]["result"]>;
   chatBranch(bot: string, opts?: { title?: string; name?: string; through_message_id?: number; session?: string }): Promise<OpMap["chat.branch"]["result"]>;
   chatCompress(bot: string, session?: string): Promise<OpMap["chat.compress"]["result"]>;
+  chatReset(bot: string, session?: string): Promise<OpMap["chat.reset"]["result"]>;
   sessionContext(bot: string, session?: string): Promise<OpMap["session.context"]["result"]>;
   rollbackList(bot: string, session?: string): Promise<OpMap["rollback.list"]["result"]>;
   rollbackDiff(bot: string, hash: string, session?: string): Promise<OpMap["rollback.diff"]["result"]>;
@@ -3689,7 +3748,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           queued: true,
         });
         dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
-        idleLater(bot, id);
+        if (r?.reset || r?.rewound) held.delete(id);
+        else idleLater(bot, id);
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
@@ -4420,7 +4480,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         opts.onEvent?.(ev.session ? { ...ev, bot: folderKey(ev.bot, ev.session) } : ev, state);
         for (const fn of [...eventFns]) fn(ev);
         if (ev.event === "elsewhere.update") void loadElsewhere(ev.bot);
-        if (ev.event === "turn.end") pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "turn.end" || ev.event === "chat.reset" || ev.event === "rewound")
+          pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "chat.reset" && ev.session) void loadThreads(ev.bot);
         // the chat's turn spoke: a message held behind it waits the full quiet time again
         if (quietFor.has(ev.session ? folderKey(ev.bot, ev.session) : ev.bot)) watchTurn(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
         // After a turn the person pointed at a thread, re-read the places so the bot's new reply shows there.
@@ -4641,6 +4703,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(voice ?? {}),
         });
         dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        if (r?.reset || r?.rewound) held.delete(id);
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
@@ -5143,8 +5206,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return;
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
-      // the row reads the first words at once; Hermes' own title replaces them when it lands
-      if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
+      // the row reads the first words at once; Hermes' own title replaces them when it lands (never for /new or /undo)
+      if (row && !row.title && !/^\/(?:new|reset|clear|undo)(?:\s|$)/i.test(t))
+        dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
       try {
         const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
@@ -5284,6 +5348,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     chatBtw: (bot, text, session) => bridge.request("chat.btw", session ? { bot, text, session } : { bot, text }),
     chatBranch: (bot, opts) => bridge.request("chat.branch", { bot, ...(opts ?? {}) }),
     chatCompress: (bot, session) => bridge.request("chat.compress", session ? { bot, session } : { bot }),
+    chatReset: (bot, session) => bridge.request("chat.reset", session ? { bot, session } : { bot }),
     sessionContext: (bot, session) => bridge.request("session.context", session ? { bot, session } : { bot }),
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
