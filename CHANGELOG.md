@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: voice input is transcribed while you speak.** The recording is sent in whole-file slices one request at
+  a time, so the draft fills during recording and stopping waits for at most the last slice; slices never pile up
+  when Hermes transcribes slower than speech.
 - **`omh memory review --candidate <id>` no longer reports a decided candidate as pending (#3554).** A rejected,
   approved, superseded or retired candidate stays inspectable by id: its card now carries its stored `status`,
   `recommended_action` is `none`, approve and reject are disabled, and `pending_count` counts only candidates that
