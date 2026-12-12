@@ -132,9 +132,10 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
     onClose(true);
     fn();
   };
-  type ManageItem = { kind: "pin" | "edit" | "restart" | "remove"; label: string; fn?: () => void };
+  type ManageItem = { kind: "pin" | "threadMode" | "edit" | "restart" | "remove"; label: string; fn?: () => void };
   const manageItems: ManageItem[] = [
     { kind: "pin", label: menu.pinned ? t("row.unpin") : t("row.pin"), fn: menu.onPin },
+    { kind: "threadMode", label: t("row.threadMode"), fn: menu.onToggleThreadMode },
     { kind: "edit", label: t("row.edit"), fn: menu.onEdit },
     ...(menu.onRestart ? [{ kind: "restart" as const, label: menu.offline ? t("row.start") : t("row.restart"), fn: menu.onRestart }] : []),
     { kind: "remove", label: t("row.remove"), fn: menu.onRemove },
@@ -160,34 +161,36 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
         btns[(at + (e.key === "ArrowDown" ? 1 : btns.length - 1)) % btns.length]?.focus();
       }}
     >
-      <div role="none" className="row-mg">
-        {menu.onNewThread && (
+      {menu.onNewThread && (
+        <div role="none" className="row-mg">
           <button type="button" role="menuitem" className="row-mi row-mi-new" onClick={run(menu.onNewThread)} data-testid="row-new-thread">
             <NewThreadIcon size={14} />
             <span className="row-mi-l">{t("thread.new", { name })}</span>
           </button>
-        )}
-        <button
-          type="button"
-          role="menuitemcheckbox"
-          aria-checked={menu.threadMode}
-          className={`row-mi row-mi-check${menu.threadMode ? " checked" : ""}`}
-          onClick={run(menu.onToggleThreadMode)}
-          data-testid="row-thread-mode"
-        >
-          <span className="row-mi-chk" aria-hidden="true">
-            {menu.threadMode && (
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                <path d="M2.5 6.3 5 8.8 9.7 3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            )}
-          </span>
-          <span className="row-mi-l">{t("row.threadMode")}</span>
-        </button>
-        <div role="separator" className="row-sep" data-testid="row-menu-sep" />
-      </div>
+          <div role="separator" className="row-sep" data-testid="row-menu-sep" />
+        </div>
+      )}
       {manageItems.map(({ kind, label, fn }) =>
-        kind === "restart" && mates.length && fn ? (
+        kind === "threadMode" && fn ? (
+          <button
+            key={kind}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={menu.threadMode}
+            className={`row-mi row-mi-check${menu.threadMode ? " checked" : ""}`}
+            onClick={run(fn)}
+            data-testid="row-thread-mode"
+          >
+            <span className="row-mi-chk" aria-hidden="true">
+              {menu.threadMode && (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M2.5 6.3 5 8.8 9.7 3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </span>
+            <span className="row-mi-l">{label}</span>
+          </button>
+        ) : kind === "restart" && mates.length && fn ? (
           <button key={kind} type="button" role="menuitem" className="row-mi two" onClick={run(fn)} data-testid="row-restart">
             {label}
             <span className="row-mi-sub" data-testid="row-restart-with">
