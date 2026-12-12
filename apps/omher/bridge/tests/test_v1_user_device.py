@@ -81,7 +81,7 @@ class HermesV1UserDeviceBridgeTests(unittest.TestCase):
         }))
         self.assertEqual(res, {"ok": True, "declared": ["kami"], "unsupported": []})
         self.assertEqual(len(client.calls), 2)
-        self.assertEqual(client.calls[0], ("client.capabilities", {}))
+        self.assertEqual(client.calls[0], ("client.capabilities", {"client": ob.OMHER_CLIENT}))
         self.assertEqual(client.calls[1], (
             "client.capabilities",
             {"server_requests": True, "device": {"device_id": "omher_1234567890", "mode": "off"}},
@@ -94,7 +94,7 @@ class HermesV1UserDeviceBridgeTests(unittest.TestCase):
             "device": None,
         }))
         self.assertEqual(lres, {"ok": True, "declared": [], "unsupported": ["kami"]})
-        self.assertEqual(legacy_client.calls, [("client.capabilities", {})])
+        self.assertEqual(legacy_client.calls, [("client.capabilities", {"client": ob.OMHER_CLIENT})])
 
     def test_declare_active_and_withdraw_null(self) -> None:
         bridge, _conn, client, _ = self._setup_bridge(caps={"device_bridge": True})

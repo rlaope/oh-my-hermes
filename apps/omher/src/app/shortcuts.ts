@@ -9,8 +9,7 @@
 //           sends nothing for it there; a program that turned the Kitty keyboard protocol on gets it)  ⌘,  Settings
 //   ⌘J      jump to the next approval or question waiting on you (any bot or SESSIONS chat; Ctrl+Shift+J in a terminal off macOS)
 //   ⌘⇧G    maximise the side panel in place, or restore it (Esc restores; a closed panel opens on Plans; Ctrl+Shift+G in a terminal off macOS)
-//   ⌘N      the TERMINALS + menu (Shell or a CLI)
-//   ⌘T      instant new Shell in current folder, or auto-split when autoTileSplit is on (Ctrl+Shift+T off macOS)
+//   ⌘N / ⌘T the TERMINALS + launcher (Shell or a CLI; Ctrl+Shift+T off macOS, works from a focused terminal too)
 //   ⌘⇧]     the next terminal workspace/split unit (sidebar order, wrapping)  ⌘⇧[  the previous one
 //   ⌘W      (the menu's Close Window) closes the focused split pane while a split has the keyboard, else the window
 //   Esc     stop the running answer of the chat on screen (an open thread's, not its bot's main chat; only when no
@@ -115,7 +114,7 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (e.key === "]" || e.key === "}" || (nonAsciiKey && e.code === "BracketRight")) return { kind: "session", step: 1 };
     if (e.key === "[" || e.key === "{" || (nonAsciiKey && e.code === "BracketLeft")) return { kind: "session", step: -1 };
     if (!mac) {
-      if (isLetter(e, "t")) return { kind: "new-shell" };
+      if (isLetter(e, "t")) return { kind: "new-session" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
       if (isLetter(e, "p")) return { kind: "goto-picker" };
       if (isLetter(e, "j")) return { kind: "next-ask" };
@@ -131,7 +130,7 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (isLetter(e, "j")) return { kind: "next-ask" };
     if (isLetter(e, "n")) return { kind: "new-session" };
     if (mac) {
-      if (isLetter(e, "t")) return { kind: "new-shell" };
+      if (isLetter(e, "t")) return { kind: "new-session" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
       if (isLetter(e, "p")) return { kind: "goto-picker" };
       if (isBackquote(e)) return { kind: "prev-target" };
@@ -314,6 +313,13 @@ export function useShortcuts(): void {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) window.dispatchEvent(new CustomEvent("omher:space-jump", { detail: hit.index }));
+        return;
+      }
+      if (hit.kind === "new-session" && (mac || e.shiftKey)) {
+        if (!SESSIONS_ENTRY) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) openNewSessionMenu();
         return;
       }
       if (hit.kind === "new-shell") {

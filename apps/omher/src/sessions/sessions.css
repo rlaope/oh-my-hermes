@@ -109,6 +109,19 @@ body.side-resizing * {
   pointer-events: none;
   z-index: 1;
 }
+/* the chevron names the open bot's threads it hides ("2 more"), beside it, in the timestamp gray */
+.side-sec[data-more-label]:has(> [data-more="below"], > [data-more="both"], > [data-fade])::after {
+  content: attr(data-more-label);
+  padding-left: calc(50% + 9px);
+  box-sizing: border-box;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.side-sec[data-more-label]:has(> [data-fade])::after {
+  padding-top: 14px; /* on the chevron's line, under the fade */
+}
 .side-sec:has(> [data-fade])::after {
   height: 28px;
   background:
@@ -237,7 +250,12 @@ body.side-resizing * {
   background: var(--raise2);
 }
 .ss-launcher-dlg .ss-item:focus,
-.ss-launcher-dlg .ss-item:focus-visible {
+.ss-launcher-dlg .ss-item:focus-visible,
+.ss-launcher-dlg .ss-fold:focus,
+.ss-launcher-dlg .ss-fold:focus-visible,
+.ss-launcher-dlg .ss-reg-open:focus,
+.ss-launcher-dlg .ss-reg-open:focus-visible {
+  outline: none;
   background: var(--active-row);
   color: var(--ink);
   box-shadow: inset 2.5px 0 0 var(--accent);
@@ -3019,7 +3037,7 @@ body.split-dragging .xterm {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: min(13vh, 108px);
+  padding-top: min(10vh, 84px);
   background: rgba(0, 0, 0, 0.56);
   animation: ss-launch-fade 120ms ease-out both;
 }
@@ -3039,8 +3057,9 @@ body.split-dragging .xterm {
   position: relative;
   left: auto;
   right: auto;
-  width: min(600px, calc(100vw - 48px));
-  max-height: min(78vh, 660px);
+  width: min(680px, calc(100vw - 48px));
+  min-height: min(360px, 54vh);
+  max-height: min(82vh, 720px);
   display: flex;
   flex-direction: column;
   background: color-mix(in srgb, var(--pop) 97%, var(--bg));

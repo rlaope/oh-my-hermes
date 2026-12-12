@@ -51,9 +51,19 @@
     opacity: 0.35;
   }
 }
+/* where the webview gives a sound level, the dot follows the voice instead of pulsing (--lvl 0..1, set per tick) */
+.voice-dot.lvl {
+  animation: none;
+  opacity: calc(0.4 + var(--lvl, 0) * 0.6);
+  transform: scale(calc(0.8 + var(--lvl, 0) * 0.6));
+  transition: transform 0.1s linear, opacity 0.1s linear;
+}
 @media (prefers-reduced-motion: reduce) {
-  .voice-dot {
+  .voice-dot,
+  .voice-dot.lvl {
     animation: none;
+    transform: none;
+    transition: none;
   }
 }
 .voice-link {
