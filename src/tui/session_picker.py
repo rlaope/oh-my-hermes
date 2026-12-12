@@ -426,6 +426,7 @@ class SessionPicker:
     open_deadline: float = 0.0  # only armed while opening_local is set
     deleted_inventory: set[tuple[str, str]] = field(default_factory=set)
     waiting_by_profile: dict[str, frozenset[str]] = field(default_factory=dict)
+    _focus_current_on_arrival: bool = field(default=True, init=False, repr=False)
     _table_cache: tuple[tuple[str, str, str], list[SessionRow]] | None = field(
         default=None, init=False, repr=False, compare=False)
 
@@ -448,6 +449,12 @@ class SessionPicker:
 
     def _restore_selection(self, selected: SessionRow | None) -> None:
         shown = self.visible()
+        if self.profiles is not None and self._focus_current_on_arrival:
+            for i, row in enumerate(shown):
+                if self._current(row):
+                    self.index = i
+                    self._focus_current_on_arrival = False
+                    return
         self.index = next((i for i, row in enumerate(shown) if selected is not None and (
             row.key == selected.key or self.same_lineage(row, selected))), 0)
 
@@ -535,7 +542,7 @@ class SessionPicker:
         self._restore_selection(selected)
 
     def add_older(self, rows: list[SessionRow], next_page: str) -> None:
-        """Extend the existing filter without moving its highlight to a different session."""
+        """Merge a gateway page, preserving selection once the initial highlight is set."""
         selected = self.selected()
         self._merge_gateway(rows)
         self.next_page, self.loading_older, self.older_problem = next_page, False, ""
@@ -549,8 +556,7 @@ class SessionPicker:
         return "Ctrl+G loads older" if self.next_page else ""
 
     def visible(self) -> list[SessionRow]:
-        """The rows the filter keeps: the current session first, then a day group after another (`day_group`), in
-        list order inside each."""
+        """Filtered rows in table order, or in day groups for the gateway-only picker."""
         scope = self.scoped_profile
         if self.profiles is not None:
             cache_key = (scope, self.query.casefold(), self.current)
@@ -563,17 +569,16 @@ class SessionPicker:
                 rows = [row for row in rows if any(_matches(needle, value) for value in
                         (row.title, row.preview, row.id, *row.lineage))]
             shown = sorted(rows, key=lambda row: (
-                not self._needs_you(row), not self._current(row), -(row.activity_at or row.started_at)))
+                not self._needs_you(row), bool(scope) and not self._current(row), -(row.activity_at or row.started_at)))
             if not scope:
-                # Waiting sessions first grouped by profile, then remaining sessions grouped by profile
-                # (current session first within its section, and baseline per-profile order within untagged).
+                # First encounter ranks each profile by its newest row in that section, before promoting current.
                 tagged: dict[str, list[SessionRow]] = {}
                 untagged: dict[str, list[SessionRow]] = {}
                 for row in shown:
                     (tagged if self._needs_you(row) else untagged).setdefault(row.profile, []).append(row)
                 shown = [
-                    *(row for group in tagged.values() for row in group),
-                    *(row for group in untagged.values() for row in group),
+                    row for section in (tagged, untagged) for group in section.values()
+                    for row in sorted(group, key=self._current, reverse=True)
                 ]
             self._table_cache = cache_key, shown
             return shown
@@ -581,7 +586,10 @@ class SessionPicker:
         return sorted(kept, key=self._rank) if self.now > 0 else kept
 
     def _current(self, row: SessionRow) -> bool:
-        return row.local is None and (row.id == self.current or self.profiles is not None and self.current in row.lineage)
+        if row.local is None:
+            return row.id == self.current or (self.profiles is not None and self.current in row.lineage)
+        return (self.profiles is not None and bool(self.gateway_profile) and row.profile == self.gateway_profile
+                and bool(self.current) and self.current in row.lineage)
 
     def _rank(self, row: SessionRow) -> int:
         return -1 if row.id == self.current else day_group(row.activity_at or row.started_at, self.now)
@@ -614,17 +622,23 @@ class SessionPicker:
         if event.name == ESCAPE or _ctrl(event, "c"):
             return PickerAction(CLOSE)
         if _ctrl(event, "g") and self.next_page and not self.loading_older:
+            self._focus_current_on_arrival = False
             return PickerAction(LOAD_OLDER)
         if self.profiles and event.name == TAB and not (event.alt or event.ctrl):
+            self._focus_current_on_arrival = False
             selected = self.selected()
             self.profile_index = (self.profile_index + (-1 if event.shift else 1)) % (1 + len(self.profiles))
             self._restore_selection(selected)
             return None
         shown = self.visible()
-        if (_ctrl(event, "r") or deleting) and shown:
-            self._edit(shown[min(self.index, len(shown) - 1)], rename=_ctrl(event, "r"))
+        renaming = _ctrl(event, "r")
+        if renaming or deleting:
+            self._focus_current_on_arrival = False
+            if shown:
+                self._edit(shown[min(self.index, len(shown) - 1)], rename=renaming)
             return None
         if event.name == ENTER:
+            self._focus_current_on_arrival = False
             if not shown:
                 return None
             row = shown[min(self.index, len(shown) - 1)]
@@ -632,11 +646,11 @@ class SessionPicker:
                 return None
             return PickerAction(LOCAL_HISTORY, local=row.local) if row.local is not None else PickerAction(PICK, row.id)
         steps = {UP: -1, DOWN: 1, PAGE_UP: -self.page, PAGE_DOWN: self.page}
-        arc = list_nav_step(event)
-        if arc and shown:
-            self.index = min(max(self.index + arc, 0), len(shown) - 1)
-        elif event.name in steps and shown:
-            self.index = min(max(self.index + steps[event.name], 0), len(shown) - 1)
+        step = list_nav_step(event) or steps.get(event.name, 0)
+        if step:
+            self._focus_current_on_arrival = False
+            if shown:
+                self.index = min(max(self.index + step, 0), len(shown) - 1)
         elif event.name == BACKSPACE:
             self._filter(self.query[:-1])
         elif event.name == CHAR and not event.ctrl and not event.alt:
@@ -644,6 +658,7 @@ class SessionPicker:
         return None
 
     def _filter(self, query: str) -> None:
+        self._focus_current_on_arrival = False
         self.query = query
         self.index = 0
 
@@ -802,10 +817,9 @@ class SessionPicker:
         return frame.lines
 
     def _table(self, width: int, theme: Theme, max_rows: int, now: float) -> list[Line]:
-        """The all-profile table. Under All local profiles each bot is a block: a blank row before every block but the
-        first, the bot's name in its own colour (`profile_style`, the bot board's face colour) with its session
-        count, then its sessions, newest first. One bot's scope (Tab) is the plain list under the column header. A
-        turn running in another session says `running` in the Last active column, in running blue when unselected."""
+        """Under All local profiles, separate bot blocks with a blank line and show each bot's name in its bot-board
+        colour with a session count. One bot's scope (Tab) is a plain list under the column header. A running turn in
+        another session says `running` in the Last active column, in running blue when unselected."""
         shown = self.visible()
         self.index = min(self.index, max(len(shown) - 1, 0))
         scope = self.scoped_profile

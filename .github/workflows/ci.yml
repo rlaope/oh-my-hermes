@@ -30,6 +30,8 @@ jobs:
   # any shard runs. Identical inventory + timing history is byte-identical.
   plan:
     runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.plan-linux.outputs.scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -58,10 +60,11 @@ jobs:
       # round trip 4 s, PowerShell parse/redirect ~7 s, compile). Re-read them
       # when those gates change. The serial quarantine runs after the last
       # shard's tests, and the planner seeds its duration onto that shard.
-      # A pull request that changes only apps/omher/ (and CHANGELOG.md) plans
-      # the unit tests whose source reads those paths, ~6% of the suite; any
-      # other change and every main push plans the whole inventory, and main
-      # re-runs everything on the merged tree (tools/test_sharding/scope.py).
+      # A pull request that changes only apps/omher/ and its omher-exclusive
+      # docs/boundary/preview/workflow files (plus CHANGELOG.md) plans the unit
+      # tests whose source reads those paths, ~6% of the suite; any other change
+      # and every main push plans the whole inventory, and main re-runs
+      # everything on the merged tree (tools/test_sharding/scope.py).
       - name: PR scope
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -70,11 +73,16 @@ jobs:
             wc -l < changed-paths.txt
           fi
       - name: Plan test shards
-        run: >-
-          python tools/test_sharding/plan.py --shards 3 --shard0-offset 25
-          --durations timings-history/timings.json
-          --quarantine tools/test_sharding/quarantine.json
-          --out shard-plan/plan.json $SCOPE_ARGS
+        id: plan-linux
+        run: |
+          out="$(python tools/test_sharding/plan.py --shards 3 --shard0-offset 25 \
+            --durations timings-history/timings.json \
+            --quarantine tools/test_sharding/quarantine.json \
+            --out shard-plan/plan.json $SCOPE_ARGS)"
+          printf '%s\n' "$out"
+          scope="$(printf '%s\n' "$out" | sed -n 's/.*scope=\([a-z]*\)$/\1/p' | tail -n 1)"
+          [ -n "$scope" ] || { echo "could not parse shard plan scope" >&2; exit 1; }
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
       # Windows runs the same suite more than twice as slowly as Linux, so its lane
       # gets its own 6-shard plan over the same inventory and quarantine; the
       # Linux lanes run 3. At 2 and 4 every shard took 26-29 min of unit tests
@@ -621,6 +629,8 @@ jobs:
           key: test-sharding-timings-${{ github.run_id }}
 
   distribution:
+    needs: plan
+    if: github.event_name != 'pull_request' || needs.plan.outputs.scope != 'omher'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:

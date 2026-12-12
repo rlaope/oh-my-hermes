@@ -2231,7 +2231,7 @@ def _with_canonical_display_names(routing_message: str) -> str:
     return canonical
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _route_chat_message_cached(
     message: str,
     source: str,
@@ -2949,7 +2949,7 @@ def _route_chat_message_cached(
     return decision.to_dict()
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _public_chat_route_payload_cached(
     message: str,
     source: str,
@@ -7855,7 +7855,7 @@ def _is_eligible_specific_capability_recommendation(recommendation: dict[str, ob
     return bool(next_action and next_action != "clarify_or_route")
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _is_broad_capability_catalog_question(message: str) -> bool:
     text = message.strip().lower()
     if any(phrase in text for phrase in _BROAD_CAPABILITY_CATALOG_PHRASES):
@@ -7899,7 +7899,7 @@ def _specific_capability_phrase_map() -> tuple[_SpecificCapabilityPhrase, ...]:
     return tuple(entries)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     text = message.strip().lower()
     matches: list[tuple[int, int, int, str]] = []
@@ -7918,7 +7918,7 @@ def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     return tuple(selected)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _specific_capability_alias_hit(message: str) -> tuple[str, str]:
     text = message.strip().lower()
     if not _is_specific_capability_question_shape(text):
@@ -7960,7 +7960,7 @@ def _specific_capability_alias_phrase_map() -> tuple[_SpecificCapabilityPhrase, 
     return tuple(entries)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _specific_capability_exact_id_hit(message: str) -> str | None:
     text = message.strip().lower()
     hits: list[str] = []

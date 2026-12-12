@@ -264,13 +264,19 @@ the filesystem check and SQLite open are not atomic if the last writer closes
 at the same time. A failed profile read or a local
 limit is shown alongside the authenticated gateway results.
 
-The table starts on All local profiles, one block per bot: a blank row
-between blocks, the bot's name in its bot-board face colour with its session
-count, then its sessions newest first; the current session's bot comes first,
-then the bot active most recently. Tab and Shift+Tab cycle profiles in
-either direction without clearing the search (one profile is a plain list); Ctrl+G loads older gateway rows
-when offered. A Last active cell that reads `running` reports only the gateway's current
-turn state; they do not establish that another client holds the session.
+The table starts on All local profiles. Every `needs you` row comes before
+ordinary rows. Within each section, profile blocks are ordered by their newest
+activity in that section. Within each block the current session comes first,
+followed by the other sessions newest first. The heading shows the bot's name
+in its bot-board colour and a session count. The table highlights and scrolls
+to the current session as soon as its matching gateway row or local history
+arrives. Local history must match both the known gateway profile and the
+current session's lineage. The table skips this initial focus if the person
+has already moved, filtered, changed scope, or acted on the selection.
+Highlighting a row does not switch sessions. Tab and Shift+Tab cycle profiles
+without clearing the search (one profile is a plain list); Ctrl+G loads older gateway rows when
+offered. A Last active cell that reads `running` reports only the gateway's
+current turn state; it does not establish that another client holds the session.
 Only the gateway list can authorize a switch, rename or delete.
 It is matched to local rows by the gateway-reported profile and session lineage;
 an unknown gateway profile stays unknown. Enter on a local row in the gateway's

@@ -106,7 +106,7 @@ from ..installer import (
     uninstall_profile_plugin,
     uninstall_skill_pack,
 )
-from ..local_store import atomic_write_text
+from ..local_store import atomic_write_text, is_directory_link
 from ..install.installer import DEFAULT_SKILL_PROFILE, LEDGER_COPY_PARTIAL_KEY, PRUNE_SKIP_REASONS, SKILL_PROFILES
 from ..skill_pack import SKILL_PACK_NAMES
 from ..manifest import read_manifest
@@ -621,16 +621,18 @@ def cmd_update(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         failures.append({"phase": "agent_skills", "error": f"{type(exc).__name__}: {_bounded_command_error(str(exc))}"})
     primary_registration: dict[str, object] | None = None
+    plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
     try:
-        if _paths(args).hermes_plugin_dir.is_dir():
-            plugin = _refresh_installed_plugin_bundle(args)
+        plugin_dir = _paths(args).hermes_plugin_dir
+        if plugin_dir.is_dir() or is_directory_link(plugin_dir):
+            plugin = _refresh_installed_plugin_bundle(args, smoke_cache=plugin_smoke_cache)
             payload["plugin_bundle"] = plugin
             if plugin is None:
                 failures.append({"phase": "plugin_bundle", "error": "plugin refresh refused; preserve local changes and run `omh setup --force` after reviewing them"})
             primary_registration = _refresh_hermes_registration(args)
             _seed_model_chains_result(_paths(args), dry_run=bool(args.dry_run))
         else:
-            primary_registration = _bootstrap_tui_surface(args)
+            primary_registration = _bootstrap_tui_surface(args, smoke_cache=plugin_smoke_cache)
         if primary_registration is None:
             failures.append({"phase": "registration", "error": "primary Hermes registration failed; run `omh setup` after repairing its config"})
     except (OSError, UnicodeError, ValueError, OmhError, PluginPackError) as exc:
@@ -638,7 +640,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     payload["hermes_registration"] = primary_registration
     payload["menubar_app"] = _refresh_installed_menubar_app(args)
     payload["tui_home"] = _refresh_tui_home(args)
-    profile_results = _sync_hermes_profiles(args) if hasattr(args, "omh_home") else []
+    profile_results = _sync_hermes_profiles(args, smoke_cache=plugin_smoke_cache) if hasattr(args, "omh_home") else []
     payload["hermes_profiles"] = profile_results
     failures.extend(
         {"phase": "profile_sync", "profile": row["profile"], "error": row["error"]}
@@ -678,7 +680,9 @@ def cmd_update(args: argparse.Namespace) -> int:
                   else "Agent Skills (Codex/.agents): already up to date")
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
-        _print_dangling_link_repairs(payload.get("plugin_bundle"), profile_results)
+        _print_dangling_link_repairs(
+            payload.get("plugin_bundle"), profile_results, dry_run=bool(args.dry_run)
+        )
         _print_omh_home_reclaims(profile_results)
         _print_hermes_profiles_line(profile_results, language=_resolve_language(args))
         for failure in failures:
@@ -754,7 +758,11 @@ def _skill_refresh_lines(rows: list[dict[str, str]]) -> list[str]:
     return lines
 
 
-def _bootstrap_tui_surface(args: argparse.Namespace) -> dict[str, object] | None:
+def _bootstrap_tui_surface(
+    args: argparse.Namespace,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> dict[str, object] | None:
     """Give `omh update` on a never-set-up machine the plugin and its registration.
 
     Update and setup must converge on the same machine state (owner decision,
@@ -770,7 +778,7 @@ def _bootstrap_tui_surface(args: argparse.Namespace) -> dict[str, object] | None
     """
     paths = _paths(args)
     try:
-        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run)
+        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
         print(
             f"note: could not install the OMH plugin bundle: {exc}; run `omh setup --force`",
@@ -858,7 +866,11 @@ def _profile_theme_home(profile_paths: OmhPaths, profile_dir: Path) -> Path | No
     return None if env_names_store else profile_paths.omh_home
 
 
-def _sync_hermes_profiles(args: argparse.Namespace) -> list[dict[str, object]]:
+def _sync_hermes_profiles(
+    args: argparse.Namespace,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> list[dict[str, object]]:
     """Apply the managed OMH registration to every bot-profile home.
 
     Each profile is its own Hermes home, so each gets the same per-home pair
@@ -876,7 +888,11 @@ def _sync_hermes_profiles(args: argparse.Namespace) -> list[dict[str, object]]:
     `_managed_workflow_dir_candidates`.
     """
     primary = _paths(args)
-    return [_sync_hermes_profile(args, primary, name, profile_dir) for name, profile_dir in _hermes_profile_dirs(primary)]
+    cache = {} if smoke_cache is None else smoke_cache
+    return [
+        _sync_hermes_profile(args, primary, name, profile_dir, smoke_cache=cache)
+        for name, profile_dir in _hermes_profile_dirs(primary)
+    ]
 
 
 def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path, *, own_folder_only: bool) -> str:
@@ -897,7 +913,13 @@ def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path, *, o
 
 
 def _sync_hermes_profile(
-    args: argparse.Namespace, primary: OmhPaths, name: str, profile_dir: Path, *, own_folder_only: bool = False
+    args: argparse.Namespace,
+    primary: OmhPaths,
+    name: str,
+    profile_dir: Path,
+    *,
+    own_folder_only: bool = False,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """One bot profile's pass of `_sync_hermes_profiles`, and all of `omh apply --profile <name>`.
 
@@ -953,7 +975,10 @@ def _sync_hermes_profile(
                 theme_home=_profile_theme_home(profile_paths, profile_dir),
             )
         plugin = install_plugin_bundle(
-            profile_paths, force=bool(getattr(args, "force", False)), dry_run=bool(args.dry_run)
+            profile_paths,
+            force=bool(getattr(args, "force", False)),
+            dry_run=bool(args.dry_run),
+            smoke_cache=smoke_cache,
         )
         if plugin.get("status") == "host_managed":
             # Hermes installed this profile's plugin; OMH wrote nothing to
@@ -1127,16 +1152,24 @@ def _print_hermes_profiles_line(results: list[dict[str, object]], *, language: s
     print(f"  {tr(language, 'hermes_profiles_synced', summary=summary)}")
 
 
-def _print_dangling_link_repairs(primary: object, profile_results: list[dict[str, object]]) -> None:
+def _print_dangling_link_repairs(
+    primary: object, profile_results: list[dict[str, object]], *, dry_run: bool = False
+) -> None:
     """One line per home whose `plugins/omh` was a link to a path that is gone."""
     homes = [("the Hermes home", primary), *((f"bot profile {row.get('profile')}", row) for row in profile_results)]
     for label, entry in homes:
         pointed = entry.get("replaced_dangling_link") if isinstance(entry, dict) else None
         if pointed:
-            print(
-                f"  Repaired {label}: its plugins/omh linked to {pointed}, which no longer exists; "
-                "it now holds the released OMH plugin bundle."
-            )
+            if dry_run:
+                print(
+                    f"  Would repair {label}: its plugins/omh links to {pointed}, which no longer exists; "
+                    "a non-dry run would replace it with the released OMH plugin bundle."
+                )
+            else:
+                print(
+                    f"  Repaired {label}: its plugins/omh linked to {pointed}, which no longer exists; "
+                    "it now holds the released OMH plugin bundle."
+                )
 
 
 def _print_registration_migrations(
@@ -1534,7 +1567,11 @@ def _refresh_hermes_registration(args: argparse.Namespace) -> dict[str, object] 
     return _apply_result(args)
 
 
-def _refresh_installed_plugin_bundle(args: argparse.Namespace) -> dict[str, object] | None:
+def _refresh_installed_plugin_bundle(
+    args: argparse.Namespace,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> dict[str, object] | None:
     """Bring an already-installed plugin bundle up to the running version.
 
     `omh update` used to refresh skills and stop there: `install_plugin_bundle`
@@ -1548,10 +1585,10 @@ def _refresh_installed_plugin_bundle(args: argparse.Namespace) -> dict[str, obje
     performs the Hermes registration/enablement half of the pair.
     """
     paths = _paths(args)
-    if not paths.hermes_plugin_dir.is_dir():
+    if not (paths.hermes_plugin_dir.is_dir() or is_directory_link(paths.hermes_plugin_dir)):
         return None
     try:
-        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run)
+        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
         # Only confirmed content protection is a successful *plan*. Generic
         # inspection/read/parse failures remain failed even during dry-run.
@@ -3710,13 +3747,16 @@ def cmd_setup(args: argparse.Namespace) -> int:
     step_index += 1
 
     progress.step(step_index, total_steps, tr(language, "step_plugin"))
-    steps["plugin"] = _plugin_setup_result(args, paths)
+    plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
+    steps["plugin"] = _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
     steps["model_chains"] = _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
     # Bot profiles are independent Hermes homes under <hermes_home>/profiles;
     # registering only the primary home is why bot chats saw zero OMH skills.
-    steps["hermes_profiles"] = _sync_hermes_profiles(args) if not args.skip_apply else []
+    steps["hermes_profiles"] = (
+        _sync_hermes_profiles(args, smoke_cache=plugin_smoke_cache) if not args.skip_apply else []
+    )
     plugin_status = steps["plugin"].get("status", "installed") if isinstance(steps["plugin"], dict) else "installed"
     progress.done(_plugin_status_label(language, str(plugin_status)))
     step_index += 1
@@ -7251,9 +7291,14 @@ def _print_memory_provider_summary(steps: dict[str, object], language: str) -> N
         print(f"  {tr(language, 'memory_provider_other', provider=selected)}")
 
 
-def _plugin_setup_result(args: argparse.Namespace, paths) -> dict[str, object]:
+def _plugin_setup_result(
+    args: argparse.Namespace,
+    paths,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> dict[str, object]:
     try:
-        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run)
+        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
         raise OmhError(_friendly_plugin_error(paths, str(exc))) from exc
     if not args.dry_run:

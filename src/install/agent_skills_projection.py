@@ -8,6 +8,7 @@ A partial write cannot report fresh: status compares every destination's bytes.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -50,12 +51,17 @@ def duplicate_pack_warnings(target: Path) -> list[str]:
     ]
 
 
-def agent_skill_files() -> dict[str, str]:
-    """The same packaged producer drives install and the committed byte gate."""
+@lru_cache(maxsize=1)
+def _agent_skill_files_cached() -> tuple[tuple[str, str], ...]:
     files = {f"{t.name}/SKILL.md": t.content for t in agent_skill_templates()}
     files.update({f"{t.skill_name}/{t.relative_path}": t.content for t in agent_skill_reference_templates()})
     files.update({f"{t.skill_name}/{t.relative_path}": t.content for t in agent_skill_support_templates()})
-    return files
+    return tuple(files.items())
+
+
+def agent_skill_files() -> dict[str, str]:
+    """The same packaged producer drives install and the committed byte gate."""
+    return dict(_agent_skill_files_cached())
 
 
 # Claude Code lists every skill's name and description inside a budget and drops
@@ -245,15 +251,22 @@ def agent_skills_status(target: Path, *, mirror: Path | None = None) -> dict[str
         if manifest is None:
             states.append("missing")
             continue
+        disk_hashes: dict[str, str | None] = {}
         for relative, digest in manifest["files"].items():
             path = _checked_path(root, relative)
-            if not path.is_file() or sha256_file(path) != digest:
+            actual = sha256_file(path) if path.is_file() else None
+            disk_hashes[relative] = actual
+            if actual != digest:
                 modified.append(relative if index == 0 else f"mirror:{relative}")
         # A host-selected receipt stays portable even when status also probes
         # the sibling root used by an unselected install.
         matches = manifest in (expected, portable_expected) and all(
-            _checked_path(root, relative).is_file()
-            and sha256_file(root / relative) == digest
+            (
+                disk_hashes[relative]
+                if relative in disk_hashes
+                else (sha256_file(path) if (path := _checked_path(root, relative)).is_file() else None)
+            )
+            == digest
             for relative, digest in expected["files"].items()
         )
         states.append("fresh" if matches else "stale")
@@ -363,6 +376,14 @@ def refresh_installed_agent_skills(home: Path, *, dry_run: bool) -> dict[str, An
     if dry_run:
         return {"would_refresh": names, **result}
     before = agent_skills_status(target, mirror=mirror)
+    if before["projection"] == "fresh" and not mirror_skipped:
+        return {
+            "target_dirs": names,
+            "projection_before": before["projection"],
+            "projection_after": before["projection"],
+            "refreshed_files": 0,
+            **result,
+        }
     changed = _changed_file_count(roots)
     after = install_agent_skills(target, mirror=mirror)
     return {
@@ -394,7 +415,10 @@ def install_agent_skills(target: Path, *, mirror: Path | None = None) -> dict[st
         # Each root's receipt lists its own bytes; a mirrored pair shares `target_dirs`.
         manifest_text = json.dumps(agent_skills_manifest(files, roots=roots), indent=2, sort_keys=True) + "\n"
         for relative, content in files.items():
-            atomic_write_text(_checked_path(root, relative), content)
+            dest = _checked_path(root, relative)
+            if dest.is_file() and dest.read_bytes() == content.encode("utf-8"):
+                continue
+            atomic_write_text(dest, content)
         for relative in (previous or {}).get("files", {}).keys() - files.keys():
             path = _checked_path(root, relative)
             if path.exists():
@@ -408,5 +432,7 @@ def install_agent_skills(target: Path, *, mirror: Path | None = None) -> dict[st
             while parent != root and parent.is_dir() and not any(parent.iterdir()):
                 parent.rmdir()
                 parent = parent.parent
-        atomic_write_text(_checked_path(root, MANIFEST_NAME), manifest_text)
+        manifest_path = _checked_path(root, MANIFEST_NAME)
+        if not (manifest_path.is_file() and manifest_path.read_bytes() == manifest_text.encode("utf-8")):
+            atomic_write_text(manifest_path, manifest_text)
     return agent_skills_status(target, mirror=mirror)
