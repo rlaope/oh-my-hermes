@@ -148,7 +148,7 @@ def build_hermes_plan_payload(
     return payload
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _build_hermes_plan_payload_cached(
     task: str,
     source: str,

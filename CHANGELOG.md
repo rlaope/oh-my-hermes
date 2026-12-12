@@ -9,6 +9,11 @@ All notable changes will be documented here.
   rooms quiet for 7+ days (`Nd quiet`, en/ko/ja/zh). A multi-select mode in the Rooms sidebar (with a one-click
   "Select quiet" helper) lets the person pick several rooms and disband them together through a confirmation dialog
   listing the rooms to be ended, reporting any partial failure without hiding the remaining rooms.
+- **OMH TUI: `/sessions`, `/resume`, and `Ctrl+X` focus the current session as soon as it arrives (#3563 by @DanRioDev).**
+  The session picker highlights and scrolls to the current session whether local history (matching the known gateway
+  profile and lineage) or the gateway list arrives first, skips automatic focus once the user navigates, filters,
+  changes scope, or acts, and orders `All local profiles` blocks by newest activity within `needs you` and ordinary
+  sections while keeping the current session first inside its block.
 - **GPT-6.3 Astra is onboarded and placed in the shipped chains (`gpt-6.2-astra` retired from shipped chains).**
   OMH records the OpenAI API's exact effort ladder and limits (`low`..`max`,
   raising `none` and `minimal` to `low`), Standard list price estimates

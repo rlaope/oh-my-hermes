@@ -1,11 +1,14 @@
-"""Narrow a pull request's unit-test plan when it touches only the omher app.
+"""Narrow a pull request's unit-test plan when it touches only omher surfaces.
 
-A pull request whose every changed path is under ``apps/omher/`` (or is
-``CHANGELOG.md``) cannot change the Python package, so the unit suite it needs
-is the slice that reads those paths. That slice is chosen from the test
-sources themselves, never from a hand-kept list: a module is in when its text
-names omher, the changelog, ``apps/``, or walks the whole repository tree.
-Every other change, and every main push, runs the full inventory.
+A pull request whose every changed path is under ``apps/omher/`` or an
+omher-exclusive companion path (``docs/OMHER-BOUNDARY.md``, ``docs/omher/``,
+``tests/test_omher_boundary.py``, ``site/app-preview/``, ``assets/omher-*``,
+the ``omher*.yml`` workflows, or ``CHANGELOG.md``) cannot change the Python
+package, so the unit suite it needs is the slice that reads those paths. That
+slice is chosen from the test sources themselves, never from a hand-kept list:
+a module is in when its text names omher, the changelog, ``apps/``,
+``documentation_navigation``, or walks the whole repository tree. Every other
+change, and every main push, runs the full inventory.
 
 The narrowing is a planning input only. The aggregate still re-proves that
 every planned test ran exactly once, and main runs the whole suite on the
@@ -21,13 +24,26 @@ from typing import Final
 OMHER_SCOPE: Final = "omher"
 FULL_SCOPE: Final = "full"
 
-_OMHER_ONLY_PREFIXES: Final = ("apps/omher/",)
-_OMHER_ONLY_FILES: Final = frozenset({"CHANGELOG.md"})
+_OMHER_ONLY_PREFIXES: Final = (
+    "apps/omher/",
+    "docs/omher/",
+    "site/app-preview/",
+    "assets/omher-",
+)
+_OMHER_ONLY_FILES: Final = frozenset({
+    "CHANGELOG.md",
+    "docs/OMHER-BOUNDARY.md",
+    "tests/test_omher_boundary.py",
+    ".github/workflows/omher.yml",
+    ".github/workflows/omher-ci.yml",
+    ".github/workflows/omher-release.yml",
+})
 
-# A test module that reads the omher tree or the changelog names one of them;
-# one that audits every tracked file walks the repository root.
+# A test module that reads the omher tree, its boundary/navigation docs, or the
+# changelog names one of them; one that audits every tracked file walks the
+# repository root.
 _OMHER_RELEVANT: Final = re.compile(
-    r"omher|CHANGELOG|apps/|\"apps\"|ls-files"
+    r"omher|CHANGELOG|apps/|\"apps\"|ls-files|documentation_navigation"
     r"|(?:REPO_ROOT|PROJECT_ROOT|ROOT)\.(?:rglob|iterdir)\("
     r"|os\.walk\((?:REPO_ROOT|PROJECT_ROOT|ROOT)"
 )
