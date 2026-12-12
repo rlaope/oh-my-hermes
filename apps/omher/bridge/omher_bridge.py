@@ -18049,6 +18049,11 @@ class Bridge:
             rev = r.get("revision")
             if isinstance(rev, int) and not isinstance(rev, bool):
                 entry["revision"] = rev
+            ts = r.get("updated_at")
+            if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+                ts = r.get("created_at")
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts) and ts > 0:
+                entry["updated_at"] = float(ts)
             if made_ids is not None:
                 made_at = r.get("created_at")
                 older = (since is None or not isinstance(made_at, (int, float)) or isinstance(made_at, bool)

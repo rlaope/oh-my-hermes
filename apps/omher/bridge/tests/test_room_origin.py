@@ -206,6 +206,18 @@ class RoomOriginTests(unittest.TestCase):
         asyncio.run(bridge.op_rooms_disband({"bot": "default", "room_id": "r9"}))
         self.assertNotIn("r9", bridge._rooms_made_this_run)
 
+    def test_rooms_list_forwards_updated_at_or_created_at(self) -> None:
+        rooms = [
+            {"room_id": "r1", "name": "Active", "members": MEMBERS, "created_at": 100.0, "updated_at": 250.5},
+            {"room_id": "r2", "name": "CreatedOnly", "members": MEMBERS, "created_at": 120},
+            {"room_id": "r3", "name": "BadTs", "members": MEMBERS, "updated_at": True, "created_at": float("nan")},
+        ]
+        bridge, _ = self._bridge({"groups.list": {"rooms": rooms}})
+        listed = {r["room_id"]: r for r in asyncio.run(bridge.op_rooms_list({"bot": "default"}))["rooms"]}
+        self.assertEqual(listed["r1"].get("updated_at"), 250.5)
+        self.assertEqual(listed["r2"].get("updated_at"), 120.0)
+        self.assertNotIn("updated_at", listed["r3"])
+
 class ElsewhereDisbandedRoomTests(unittest.TestCase):
     SESSIONS = [
         {"id": "s-live", "source": "bot_room", "title": "Group: room-live", "started_at": 3.0},

@@ -12,16 +12,22 @@ vi.mock("../state/store", async (orig) => ({ ...(await orig<typeof import("../st
 const { RoomsSection } = await import("./RoomsSection");
 
 const bot = (name: string) => ({ name, display_name: name, status: "online", running: false }) as Bot;
-const room = (room_id: string, name: string, origin?: Room["origin"]): Room =>
-  ({ room_id, name, members: ["alpha", "beta"], disbanded: false, ...(origin ? { origin } : {}) });
+const room = (room_id: string, name: string, origin?: Room["origin"], updated_at?: number): Room => ({
+  room_id,
+  name,
+  members: ["alpha", "beta"],
+  disbanded: false,
+  ...(origin ? { origin } : {}),
+  ...(updated_at !== undefined ? { updated_at } : {}),
+});
 const ROOMS = [room("r-script", "Script test", "elsewhere"), room("r-own", "Ops", "omher"), room("r-old", "Old")];
 
-function render(needle: string, roomId: string | null): string {
+function render(needle: string, roomId: string | null, rooms: Room[] = ROOMS): string {
   const base = initialState();
   current = {
     ...base,
     bots: [bot("alpha"), bot("beta")],
-    rooms: ROOMS,
+    rooms,
     ui: { ...base.ui, view: "rooms", roomId, roomsCreating: false },
     openRooms: () => undefined,
   };
@@ -64,5 +70,25 @@ describe("rooms made elsewhere", () => {
     expect(id).toBeTruthy();
     expect(html).toContain(`id="${id}"`);
     expect(html).toMatch(/<span class="side-rooms-chevron" aria-hidden="true"><svg/);
+  });
+});
+
+describe("quiet room cue and bulk selection entry", () => {
+  it("shows a quiet-days label only on rooms idle for 7+ days and exposes bulk selection", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const html = render("", "r-fresh", [
+      room("r-fresh", "Fresh", "omher", nowSec - 2 * 86_400),
+      room("r-quiet", "Stale", "omher", nowSec - 12 * 86_400),
+    ]);
+    expect(html).not.toContain('data-testid="side-room-quiet-r-fresh"');
+    expect(html).toContain('data-testid="side-room-quiet-r-quiet"');
+    expect(html).toContain("12d quiet");
+    expect(html).toContain('data-testid="side-rooms-select"');
+  });
+
+  it("hides the bulk selection button when there is only one active room", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const html = render("", "r-only", [room("r-only", "Only", "omher", nowSec - 60)]);
+    expect(html).not.toContain('data-testid="side-rooms-select"');
   });
 });

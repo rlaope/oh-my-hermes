@@ -227,7 +227,7 @@ Protocol version 1: 139 ops, 49 events. `?` marks an optional param. Types are T
 | `rooms.create` | `bot`, `name`, `members` | `{ room_id: string; name: string; members: string[] }` |
 | `rooms.disband` | `bot`, `room_id` | `{ disbanded: boolean }` |
 | `rooms.discard` | `bot`, `room_id`, `task_id`, `member_id?`, `execution_generation?` | `{ discarded: boolean }` |
-| `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number; origin?: "omher" \| "elsewhere" }[]; seatable?: string[]; can_edit_members?: boolean }` |
+| `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number; updated_at?: number; origin?: "omher" \| "elsewhere" }[]; seatable?: string[]; can_edit_members?: boolean }` |
 | `rooms.log` | `bot`, `room_id`, `since_seq?`, `limit?` | `{ events: { seq: number; event_id?: string; thread_id?: string; discussion_event_id?: string; sender: string; profile?: string; actor_kind?: string; actor_id?: string; created_at?: number; kind: string; text: string; member_ids?: string[]; member_id?: string; error?: string; reason?: string; status?: string; passed?: boolean; round_index?: number; attachments?: { attachment_id: string; name: string; mime: string; kind: string; size_bytes: number }[] }[]; cursor?: number; latest_seq: number; has_more: boolean }` |
 | `rooms.rename` | `bot`, `room_id`, `name` | `{ room_id: string; name: string }` |
 | `rooms.retry` | `bot`, `room_id`, `task_id`, `member_id?`, `execution_generation?` | `{ retried: boolean }` |

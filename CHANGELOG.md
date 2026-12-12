@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: quiet rooms show how long they have been idle, and the sidebar can disband several rooms at once.** The
+  bridge now forwards each room's `updated_at` (falling back to `created_at`) in `rooms.list`, and the sidebar marks
+  rooms quiet for 7+ days (`Nd quiet`, en/ko/ja/zh). A multi-select mode in the Rooms sidebar (with a one-click
+  "Select quiet" helper) lets the person pick several rooms and disband them together through a confirmation dialog
+  listing the rooms to be ended, reporting any partial failure without hiding the remaining rooms.
 - **omher: rooms a script or another client made sit apart from the person's own (BOUNDARY rule 98).** Hermes
   records no maker for a hosted room, so the test rooms a script made looked exactly like the person's. The bridge now
   adds each room omher creates to `~/.omher/rooms/created.json` (600, newest 500 and fewer when non-ASCII names would

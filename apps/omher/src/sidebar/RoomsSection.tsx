@@ -6,6 +6,7 @@ import { matchesSearch } from "../lib/textMatch";
 import { t } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
+import { quietDaysOf, quietRoomIds } from "./roomCleanup";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
@@ -87,6 +88,7 @@ function RoomRowMenu({
   onRename,
   onSettings,
   onNew,
+  onSelect,
   onDelete,
 }: {
   menu: RoomMenuState;
@@ -94,6 +96,7 @@ function RoomRowMenu({
   onRename: () => void;
   onSettings: () => void;
   onNew: () => void;
+  onSelect?: () => void;
   onDelete: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -174,6 +177,20 @@ function RoomRowMenu({
       >
         {t("rooms.create")}
       </button>
+      {onSelect && (
+        <button
+          type="button"
+          role="menuitem"
+          className="row-mi"
+          data-testid="room-menu-select"
+          onClick={() => {
+            onClose();
+            onSelect();
+          }}
+        >
+          {t("rooms.selectRooms")}
+        </button>
+      )}
       <div className="row-menu-sep" role="separator" />
       <button
         type="button"
@@ -196,6 +213,106 @@ function RoomRowMenu({
   );
 }
 
+const BULK_PREVIEW_MAX = 6;
+
+function RoomsDisbandDialog({
+  rooms,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  rooms: readonly Room[];
+  busy: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !busyRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (back && document.contains(back)) back.focus();
+    };
+  }, [onCancel]);
+
+  const title = rooms.length === 1 ? t("rooms.bulkConfirmOne") : t("rooms.bulkConfirmTitle", { count: rooms.length });
+  const shown = rooms.slice(0, BULK_PREVIEW_MAX);
+  const rest = rooms.length - shown.length;
+
+  return createPortal(
+    <div
+      className="upd-veil"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div
+        ref={ref}
+        className="upd-dlg rm-bulk-dlg"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-testid="rooms-bulk-confirm"
+      >
+        <h2 id={titleId} className="upd-dlg-t">
+          {title}
+        </h2>
+        <div className="upd-dlg-b">
+          <p>{t("rooms.bulkConfirmBody")}</p>
+          <ul className="rm-bulk-list">
+            {shown.map((r) => (
+              <li key={r.room_id}>{r.name}</li>
+            ))}
+            {rest > 0 && <li className="rm-bulk-more">{t("rooms.bulkMore", { count: rest })}</li>}
+          </ul>
+          {error && (
+            <div className="rm-bulk-err" role="alert" data-testid="rooms-bulk-err">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="upd-dlg-f">
+          <button
+            type="button"
+            className="upd-dlg-btn"
+            data-default=""
+            disabled={busy}
+            data-testid="rooms-bulk-confirm-cancel"
+            onClick={onCancel}
+          >
+            {t("rooms.bulkCancel")}
+          </button>
+          <button
+            type="button"
+            className="upd-dlg-btn danger"
+            disabled={busy || rooms.length === 0}
+            data-testid="rooms-bulk-confirm-ok"
+            onClick={onConfirm}
+          >
+            {busy ? t("rooms.bulkDisbanding") : t("rooms.bulkConfirmGo", { count: rooms.length })}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /** Compact ROOMS section in the left sidebar (1-click access to active hosted Multi-Bot Rooms without a double sidebar).
  *  Zero height when no rooms exist yet (1-click creation lives in TasksBar & GotoPicker until the first room is created).
  *  Collapsible via the section header, resizable via its top drag handle, and supports right-click / ⋯ menu with inline
@@ -213,6 +330,11 @@ export function RoomsSection({
   const [menu, setMenu] = useState<RoomMenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameVal, setRenameVal] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const listRef = useRef<HTMLElement>(null);
   const renameInRef = useRef<HTMLInputElement>(null);
   const stopDrag = useRef<(() => void) | null>(null);
@@ -246,16 +368,36 @@ export function RoomsSection({
   // BOUNDARY rule 98: keep omher and unknown-origin rooms in the main list, in their existing order.
   const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
   const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
+  const quietIds = useMemo(() => quietRoomIds(rooms), [rooms]);
+  const selectedRooms = useMemo(() => s.rooms.filter((r) => selectedIds.has(r.room_id)), [s.rooms, selectedIds]);
+  const canSelect = rooms.length >= 2 || quietIds.length > 0;
   const [elsewhereOpen, setElsewhereOpen] = useState(false);
   const elsewhereListId = useId();
   // Search and selection (including the first room picked by rooms.loaded) reveal the matching group.
-  const revealElsewhere = !!needle || elsewhere.some((r) => r.room_id === s.ui.roomId);
+  const revealElsewhere =
+    !!needle ||
+    elsewhere.some((r) => r.room_id === s.ui.roomId) ||
+    (selecting && elsewhere.some((r) => selectedIds.has(r.room_id)));
   const showElsewhere = elsewhereOpen || revealElsewhere;
-  const shut = collapsed && !needle;
+  const shut = collapsed && !needle && !selecting;
 
   useEffect(() => {
     onCollapsedChange?.(shut);
   }, [shut, onCollapsedChange]);
+
+  useEffect(() => {
+    if (!selecting || confirmOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !bulkBusy) {
+        e.preventDefault();
+        setSelecting(false);
+        setSelectedIds(new Set());
+        setBulkError(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting, confirmOpen, bulkBusy]);
 
   const toggle = () => {
     setCollapsed((prev) => {
@@ -376,6 +518,86 @@ export function RoomsSection({
     }
   };
 
+  const enterSelecting = (initialId?: string) => {
+    setMenu(null);
+    setRenamingId(null);
+    setBulkError(null);
+    setConfirmOpen(false);
+    setSelecting(true);
+    setSelectedIds(initialId ? new Set([initialId]) : new Set());
+  };
+
+  const exitSelecting = useCallback(() => {
+    if (bulkBusy) return;
+    setSelecting(false);
+    setConfirmOpen(false);
+    setSelectedIds(new Set());
+    setBulkError(null);
+  }, [bulkBusy]);
+
+  const toggleSelect = (roomId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(roomId)) next.delete(roomId);
+      else next.add(roomId);
+      return next;
+    });
+  };
+
+  const selectQuiet = () => {
+    if (quietIds.length === 0) return;
+    const quietSet = new Set(quietIds);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of quietSet) next.add(id);
+      return next;
+    });
+    if (elsewhere.some((r) => quietSet.has(r.room_id))) setElsewhereOpen(true);
+  };
+
+  const runBulkDisband = async () => {
+    if (!hostName || selectedRooms.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setBulkError(null);
+    const targets = selectedRooms.map((r) => ({ id: r.room_id, name: r.name }));
+    const disbanded = new Set<string>();
+    const failed: { id: string; name: string; msg: string }[] = [];
+    for (const item of targets) {
+      try {
+        await getStore().actions.roomsDisband(hostName, item.id);
+        disbanded.add(item.id);
+      } catch (e) {
+        failed.push({ id: item.id, name: item.name, msg: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    try {
+      await getStore().actions.loadRooms(hostName, { quiet: true });
+    } catch {
+      // keep latest store state if reload fails
+    }
+    const st = getStore().getState();
+    if (st.ui.view === "rooms" && st.ui.roomId && disbanded.has(st.ui.roomId)) {
+      const rest = st.rooms.filter((x) => !disbanded.has(x.room_id));
+      if (rest.length > 0) s.openRooms(rest[0]!.room_id, { create: false });
+      else if (st.selectedBot) void s.selectBot(st.selectedBot);
+    }
+    setBulkBusy(false);
+    if (failed.length === 0) {
+      setConfirmOpen(false);
+      setSelecting(false);
+      setSelectedIds(new Set());
+      return;
+    }
+    setSelectedIds(new Set(failed.map((f) => f.id)));
+    setBulkError(
+      t("rooms.bulkPartialErr", {
+        failed: failed.length,
+        total: targets.length,
+        detail: failed.map((f) => `${f.name} (${f.msg})`).join(", "),
+      }),
+    );
+  };
+
   // Keep 0px vertical footprint until at least one room exists (or matches the active search).
   if (!canHost || rooms.length === 0) return null;
 
@@ -384,7 +606,9 @@ export function RoomsSection({
 
   const renderRow = (r: Room) => {
     const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
-    const editing = renamingId === r.room_id;
+    const editing = !selecting && renamingId === r.room_id;
+    const checked = selecting && selectedIds.has(r.room_id);
+    const quietDays = quietDaysOf(r);
     const avatars = (
       <span className="side-room-avatars" aria-hidden="true">
         {r.members.slice(0, 2).map((m, idx) => (
@@ -392,17 +616,51 @@ export function RoomsSection({
         ))}
       </span>
     );
+    const subLine = (
+      <span className="side-room-sub">
+        <span>{r.members.join(", ")}</span>
+        {quietDays !== null && (
+          <span className="side-room-quiet" data-testid={`side-room-quiet-${r.room_id}`}>
+            {` · ${t("rooms.quietDays", { days: quietDays })}`}
+          </span>
+        )}
+      </span>
+    );
     return (
       <div
         key={r.room_id}
-        className={`side-room-wrap${active ? " on" : ""}${menu?.roomId === r.room_id ? " menu-open" : ""}`}
+        className={`side-room-wrap${active && !selecting ? " on" : ""}${checked ? " checked" : ""}${menu?.roomId === r.room_id ? " menu-open" : ""}`}
         onContextMenu={(e) => {
+          if (selecting) return;
           e.preventDefault();
           e.stopPropagation();
           setMenu({ roomId: r.room_id, name: r.name, x: e.clientX, y: e.clientY });
         }}
       >
-        {editing ? (
+        {selecting ? (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={checked}
+            aria-label={t("rooms.bulkSelectRow", { name: r.name })}
+            className={`side-room-row selecting${checked ? " checked" : ""}`}
+            onClick={() => toggleSelect(r.room_id)}
+            data-testid={`side-room-pick-${r.room_id}`}
+          >
+            <span className={`side-room-check${checked ? " on" : ""}`} aria-hidden="true">
+              {checked && (
+                <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                  <path d="M2.5 6.2 5 8.7 9.5 3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </span>
+            {avatars}
+            <span className="side-room-meta">
+              <span className="side-room-name">{r.name}</span>
+              {subLine}
+            </span>
+          </button>
+        ) : editing ? (
           <div className="side-room-row side-room-editing" data-testid={`side-room-${r.room_id}`}>
             {avatars}
             <input
@@ -440,11 +698,11 @@ export function RoomsSection({
             {avatars}
             <span className="side-room-meta">
               <span className="side-room-name">{r.name}</span>
-              <span className="side-room-sub">{r.members.join(", ")}</span>
+              {subLine}
             </span>
           </button>
         )}
-        {!editing && (
+        {!selecting && !editing && (
           <button
             type="button"
             className="side-room-more"
@@ -509,17 +767,74 @@ export function RoomsSection({
           <span>{t("nav.rooms")}</span>
           {shut && <span className="side-rooms-count">{rooms.length}</span>}
         </button>
-        <button
-          type="button"
-          className={`side-rooms-add${inRooms && s.ui.roomsCreating ? " on" : ""}`}
-          onClick={() => s.openRooms(undefined, { create: true })}
-          aria-label={t("rooms.create")}
-          title={t("rooms.create")}
-          data-testid="side-rooms-new"
-        >
-          <PlusIcon size={12} />
-        </button>
+        <div className="side-rooms-actions">
+          {canSelect && (
+            <button
+              type="button"
+              className={`side-rooms-select${selecting ? " on" : ""}`}
+              aria-pressed={selecting}
+              aria-label={t("rooms.selectRooms")}
+              title={t("rooms.selectRooms")}
+              data-testid="side-rooms-select"
+              onClick={() => (selecting ? exitSelecting() : enterSelecting())}
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2.5" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M3.4 5 4.4 6 5.9 4.1" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M9.5 5h4.5M9.5 11h4.5M2 11h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`side-rooms-add${inRooms && s.ui.roomsCreating ? " on" : ""}`}
+            onClick={() => s.openRooms(undefined, { create: true })}
+            aria-label={t("rooms.create")}
+            title={t("rooms.create")}
+            data-testid="side-rooms-new"
+          >
+            <PlusIcon size={12} />
+          </button>
+        </div>
       </div>
+      {!shut && selecting && (
+        <div className="side-rooms-bulk" data-testid="side-rooms-bulk">
+          {quietIds.length > 0 && (
+            <button
+              type="button"
+              className="side-rooms-bulk-btn"
+              disabled={bulkBusy}
+              data-testid="side-rooms-pick-quiet"
+              onClick={selectQuiet}
+            >
+              {t("rooms.pickQuiet", { count: quietIds.length })}
+            </button>
+          )}
+          <div className="side-rooms-bulk-end">
+            <button
+              type="button"
+              className="side-rooms-bulk-btn danger"
+              disabled={selectedRooms.length === 0 || bulkBusy || !hostName}
+              data-testid="side-rooms-bulk-disband"
+              onClick={() => {
+                setBulkError(null);
+                setConfirmOpen(true);
+              }}
+            >
+              {t("rooms.bulkDisband", { count: selectedRooms.length })}
+            </button>
+            <button
+              type="button"
+              className="side-rooms-bulk-btn"
+              disabled={bulkBusy}
+              data-testid="side-rooms-bulk-cancel"
+              onClick={exitSelecting}
+            >
+              {t("rooms.bulkCancel")}
+            </button>
+          </div>
+        </div>
+      )}
       {!shut && (
         <nav
           ref={listRef}
@@ -553,14 +868,29 @@ export function RoomsSection({
           )}
         </nav>
       )}
-      {menu && (
+      {menu && !selecting && (
         <RoomRowMenu
           menu={menu}
           onClose={() => setMenu(null)}
           onRename={() => startRename(menu.roomId, menu.name)}
           onSettings={() => openRoomSettings(menu.roomId)}
           onNew={() => s.openRooms(undefined, { create: true })}
+          onSelect={canSelect ? () => enterSelecting(menu.roomId) : undefined}
           onDelete={() => void deleteRoom(menu.roomId)}
+        />
+      )}
+      {confirmOpen && (
+        <RoomsDisbandDialog
+          rooms={selectedRooms}
+          busy={bulkBusy}
+          error={bulkError}
+          onCancel={() => {
+            if (!bulkBusy) {
+              setConfirmOpen(false);
+              setBulkError(null);
+            }
+          }}
+          onConfirm={() => void runBulkDisband()}
         />
       )}
     </div>
