@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH TUI: `/sessions`, `/resume`, and `Ctrl+X` focus the current session as soon as it arrives (#3563 by @DanRioDev).**
+  The session picker highlights and scrolls to the current session whether local history (matching the known gateway
+  profile and lineage) or the gateway list arrives first, skips automatic focus once the user navigates, filters,
+  changes scope, or acts, and orders `All local profiles` blocks by newest activity within `needs you` and ordinary
+  sections while keeping the current session first inside its block.
 - **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
   connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
   their own guidance. An image MEDIA line in a thread renders as a picture.
