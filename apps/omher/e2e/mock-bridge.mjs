@@ -1211,6 +1211,8 @@ let cloudState = null;
 let mcpLiveState = null;
 let mockRooms = new Map();
 let mockRoomsCanEdit = true;
+// BOUNDARY rule 98: the ids omher made (rooms/created.json); null = no record, so rooms.list marks no origin
+let mockRoomsMade = null;
 let mockDelegation = null;
 function memoryReset() {
   memoryState = {
@@ -1236,6 +1238,7 @@ function v1AdoptionReset() {
   mcpLiveState = { supported: false, servers: {}, probes: {} };
   mockRooms = new Map();
   mockRoomsCanEdit = true;
+  mockRoomsMade = null;
   mockDelegation = { supported: false, paused: false, max_spawn_depth: 2, max_concurrent_children: 3, active: [], roster: [] };
 }
 
@@ -2474,6 +2477,7 @@ const OPS = {
       members: r.members.map((m) => m.profile),
       disbanded: !!r.disbanded,
       revision: r.revision,
+      ...(mockRoomsMade ? { origin: mockRoomsMade.has(r.room_id) ? "omher" : "elsewhere" } : {}),
     }));
     return {
       rooms: list,
@@ -2503,6 +2507,7 @@ const OPS = {
       events: [],
     };
     mockRooms.set(rid, room);
+    (mockRoomsMade ??= new Set()).add(rid);
     return { room_id: rid, name, members };
   },
   "rooms.state": (p) => {
@@ -3647,6 +3652,9 @@ const OPS = {
       events: Array.isArray(p.events) ? structuredClone(p.events) : [],
     });
     if (typeof p.can_edit_members === "boolean") mockRoomsCanEdit = p.can_edit_members;
+    // origin: "omher" records the room as made by omher, "elsewhere" starts a record without it
+    if (p.origin === "omher") (mockRoomsMade ??= new Set()).add(rid);
+    else if (p.origin === "elsewhere") mockRoomsMade ??= new Set();
     return { room_id: rid };
   },
   "mock.delegation": (p) => {

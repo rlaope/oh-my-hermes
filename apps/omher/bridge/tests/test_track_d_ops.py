@@ -25,7 +25,9 @@ class _FakeConn:
 
 class TrackDBridgeOpsTests(unittest.TestCase):
     def _bridge(self, rpc_results: dict[str, dict], bot_dir: Path | None = None) -> tuple[ob.Bridge, list[tuple[str, dict]]]:
-        bridge = ob.Bridge(token="test")
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bridge = ob.Bridge(token="test", omher_home=Path(tmp.name))  # never the person's own ~/.omher
         calls: list[tuple[str, dict]] = []
         conn = _FakeConn()
 

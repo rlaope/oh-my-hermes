@@ -150,6 +150,74 @@ test("1B-busy: Multi-Bot Rooms disables member toggles while a discussion is act
   await expect(page.getByTestId("room-member-toggle-default")).toBeDisabled();
 });
 
+test("1B-origin: rooms made elsewhere sit under one collapsed sidebar row and carry an elsewhere badge (rule 98)", async ({ page }) => {
+  await mock("mock.roomSeed", { room_id: "room-mine", name: "My Room", members: ["kami", "friren"], origin: "omher" });
+  await mock("mock.roomSeed", { room_id: "room-script-a", name: "Script A", members: ["kami", "friren"], origin: "elsewhere" });
+  await mock("mock.roomSeed", { room_id: "room-script-b", name: "Script B", members: ["kami", "friren"], origin: "elsewhere" });
+
+  await page.goto("/");
+  await expect(page.getByTestId("side-room-room-mine")).toBeVisible();
+  const group = page.getByTestId("side-rooms-elsewhere");
+  await expect(group).toHaveText("Made elsewhere (2)");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("side-room-room-script-a")).toHaveCount(0);
+
+  await group.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("side-room-room-script-a")).toBeVisible();
+  await expect(page.getByTestId("side-room-room-script-b")).toBeVisible();
+
+  await page.getByTestId("side-room-room-script-a").click();
+  await expect(page.getByTestId("room-elsewhere-badge")).toHaveText("elsewhere");
+  await page.getByTestId("side-room-room-mine").click();
+  await expect(page.getByTestId("room-elsewhere-badge")).toHaveCount(0);
+});
+
+test("1B-sidebar: searching folded Rooms keeps the matching elsewhere room's actions and selection", async ({ page }) => {
+  await mock("mock.roomSeed", { room_id: "room-local", name: "Local Room", origin: "omher" });
+  await mock("mock.roomSeed", { room_id: "room-external", name: "External Review", origin: "elsewhere", can_edit_members: true });
+
+  await page.goto("/");
+  const rooms = page.getByTestId("side-rooms-toggle");
+  await expect(rooms).toHaveAttribute("aria-expanded", "true");
+  await rooms.click();
+  await expect(rooms).toHaveAttribute("aria-expanded", "false");
+  await expect(rooms).toContainText("2");
+  await page.reload();
+  await expect(rooms).toHaveAttribute("aria-expanded", "false");
+
+  const search = page.getByTestId("bot-search");
+  await search.fill("external");
+  await expect(rooms).toHaveAttribute("aria-expanded", "true");
+  const group = page.getByTestId("side-rooms-elsewhere");
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("side-room-room-local")).toHaveCount(0);
+  const row = page.getByTestId("side-room-room-external");
+  await row.click({ button: "right" });
+  const rename = page.getByTestId("room-menu-rename");
+  const settings = page.getByTestId("room-menu-settings");
+  await expect(rename).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(settings).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("room-members-edit")).toBeVisible();
+  await expect(row).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("room-elsewhere-badge")).toBeVisible();
+
+  await search.fill("");
+  await expect(rooms).toHaveAttribute("aria-expanded", "false");
+  await rooms.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(row).toBeVisible();
+});
+
+test("1B-origin-none: with no record of made rooms every room lists as before and no group row shows", async ({ page }) => {
+  await mock("mock.roomSeed", { room_id: "room-plain", name: "Plain Room", members: ["kami", "friren"] });
+  await page.goto("/");
+  await expect(page.getByTestId("side-room-room-plain")).toBeVisible();
+  await expect(page.getByTestId("side-rooms-elsewhere")).toHaveCount(0);
+});
+
 test("1C: Unified live MCP management shows live badges, probes tools with safety hints, and reloads MCP", async ({ page }) => {
   await mock("mock.mcp", {
     supported: true,
