@@ -8,6 +8,30 @@ All notable changes will be documented here.
   Kanban HUD rows, board listings, and action/filter/board/profile menus now draw the shared `CHOICE_MARK` (`❯`) in
   the existing two-cell slot, and the composer hides its `❯` prompt mark without shifting the placeholder while Kanban
   owns keyboard focus (returning on `Esc`).
+- **omher 1.3.1.** Hotfix eliminating sidebar BOTS / TERMINALS auto-split sawtooth oscillation on fractional DPI and
+  Windows font metrics: `useAutoSplit` no longer observes the `BOTS` and `TERMINALS` sections it resizes and measures
+  list content height purely from direct children (never feeding back through `scrollHeight`), `useOpenBotRoom`
+  observes the sidebar container instead of the `BOTS` section itself, `useEdgeFade` skips redundant `dataset` writes,
+  and `.ss-h` uses an explicit integer `line-height: 15px`.
+- **omher: rooms a script or another client made sit apart from the person's own (BOUNDARY rule 98).** Hermes
+  records no maker for a hosted room, so the test rooms a script made looked exactly like the person's. The bridge now
+  adds each room omher creates to `~/.omher/rooms/created.json` (600, newest 500 and fewer when non-ASCII names would
+  pass the 256 KiB read cap, names cut to 80 characters, dropped on disband, never written by a read-only bridge) and
+  `rooms.list` marks each room `origin` `omher` or `elsewhere`; a room made in the current run reads as `omher` even
+  when its write failed, and with no readable record it marks none and every room shows as before. The sidebar folds
+  rooms made elsewhere under one collapsed "Made elsewhere (N)" row, open while it holds the selected room or a search
+  is on, and the Rooms page gives them a muted "elsewhere" badge. SESSIONS' elsewhere list also drops
+  `bot_room` sessions of rooms Hermes lists as disbanded (`groups.list` with `include_disbanded`, cached 60 s; a failed
+  call hides nothing).
+- **omher: a bridge the app did not start can no longer change the person's own Hermes (BOUNDARY rule 97).** A
+  demo-recording script ran `omher_bridge.py --hermes-home ~/.hermes` and clicked Create room through Playwright; nine
+  test rooms, eighteen room sessions and a GitHub issue filed by a room bot were left in the real install. The app
+  now starts its bridge (and a peer link's remote bridge) with `--app`; a bridge started without it on the home Hermes
+  uses by default serves reads only and refuses every other op with `real_home_guarded`, sets up no briefing, syncs
+  no emoji, opens no thread from a bot's `omher-thread` block and attaches only to a gateway that already runs (it
+  never starts a stopped one). A scratch `--hermes-home`, or `--allow-real-home`, lifts it. The app also hands the
+  launch token over in `OMHER_BRIDGE_TOKEN` instead of `--token`, so it no longer shows in the process list, and the
+  bridge drops it from its environment at once so nothing it starts inherits it.
 - **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
   connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
   their own guidance. An image MEDIA line in a thread renders as a picture.
@@ -18,6 +42,17 @@ All notable changes will be documented here.
   approved, superseded or retired candidate stays inspectable by id: its card now carries its stored `status`,
   `recommended_action` is `none`, approve and reject are disabled, and `pending_count` counts only candidates that
   still await review. A pending candidate keeps its actions; no candidate decision changes.
+- **omher: a thread block opens threads only in a turn the person started.** The bridge acted on `omher-thread`
+  blocks in every main-chat answer, and the main chat's history already carries the threads note, so a turn nobody
+  sent (a background process completion, an automation delivered to Bot Chat, a turn the bridge did not see start)
+  could open up to three threads and send them work. Now a block opens a thread only when the person's own
+  `chat.send` (a `/` command such as a `$skill` or `/plan …`, and a `/goal`'s first turn, included) or a steer Hermes
+  confirmed taking is part of that turn; otherwise it opens nothing, sends nothing, stays hidden from the shown text,
+  and the main chat gets one line per block ("Not opened: the bot suggested the thread … in a turn you did not
+  start"). A send is matched to its turn by the admission id Hermes names, so a background completion or automation
+  Hermes admitted just before it never borrows it; on a gateway that names no admission id, the person's sends go to
+  the next turns that name none, in order. A reconnect forgets whose turn ran. Route blocks are unchanged: they only
+  ask.
 - **omher 1.3.0.** Cool-slate visual redesign across chat, sidebar, terminals, and settings; a Details Overview
   card, widened `Cmd+T` / `Ctrl+Shift+T` session launcher, `All / Spaces / Bots` sidebar switcher, and live-turn
   timeline progress stacking; plus cached sidebar thread lists, opt-in next-prompt suggestions, plan origin badges,

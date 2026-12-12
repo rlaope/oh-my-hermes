@@ -52,8 +52,7 @@ export function useOpenBotRoom(bots: Sec, terms: Sec, list: Sec, bot: string | n
     };
     read();
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
-    ro?.observe(sec);
-    ro?.observe(el);
+    if (sec.parentElement) ro?.observe(sec.parentElement);
     const mo = typeof MutationObserver === "function" ? new MutationObserver(read) : null;
     mo?.observe(el, { childList: true, subtree: true });
     return () => {

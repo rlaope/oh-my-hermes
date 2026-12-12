@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import type { Bot } from "../lib/protocol";
+import type { Bot, OpMap } from "../lib/protocol";
 import { getStore, pickRoomHost, useStore } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
 import { t } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
+
+type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
 const COLLAPSED_KEY = "omher.roomsCollapsed";
 const HEIGHT_KEY = "omher.side.roomsH";
@@ -241,6 +243,14 @@ export function RoomsSection({
     [s.rooms, needle],
   );
 
+  // BOUNDARY rule 98: keep omher and unknown-origin rooms in the main list, in their existing order.
+  const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
+  const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
+  const [elsewhereOpen, setElsewhereOpen] = useState(false);
+  const elsewhereListId = useId();
+  // Search and selection (including the first room picked by rooms.loaded) reveal the matching group.
+  const revealElsewhere = !!needle || elsewhere.some((r) => r.room_id === s.ui.roomId);
+  const showElsewhere = elsewhereOpen || revealElsewhere;
   const shut = collapsed && !needle;
 
   useEffect(() => {
@@ -372,6 +382,92 @@ export function RoomsSection({
   const inRooms = s.ui.view === "rooms";
   const toggleLabel = shut ? t("rooms.expand") : t("rooms.collapse");
 
+  const renderRow = (r: Room) => {
+    const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
+    const editing = renamingId === r.room_id;
+    const avatars = (
+      <span className="side-room-avatars" aria-hidden="true">
+        {r.members.slice(0, 2).map((m, idx) => (
+          <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
+        ))}
+      </span>
+    );
+    return (
+      <div
+        key={r.room_id}
+        className={`side-room-wrap${active ? " on" : ""}${menu?.roomId === r.room_id ? " menu-open" : ""}`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu({ roomId: r.room_id, name: r.name, x: e.clientX, y: e.clientY });
+        }}
+      >
+        {editing ? (
+          <div className="side-room-row side-room-editing" data-testid={`side-room-${r.room_id}`}>
+            {avatars}
+            <input
+              ref={renameInRef}
+              type="text"
+              className="side-room-rename-in"
+              value={renameVal}
+              aria-label={t("rooms.rename")}
+              data-testid="side-room-rename-input"
+              onChange={(e) => setRenameVal(e.target.value)}
+              onBlur={() => void commitRename(r.room_id, r.name)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitRename(r.room_id, r.name);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setRenamingId(null);
+                }
+              }}
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`side-room-row${active ? " on" : ""}`}
+            aria-current={active ? "page" : undefined}
+            onClick={() => s.openRooms(r.room_id, { create: false })}
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              startRename(r.room_id, r.name);
+            }}
+            data-testid={`side-room-${r.room_id}`}
+          >
+            {avatars}
+            <span className="side-room-meta">
+              <span className="side-room-name">{r.name}</span>
+              <span className="side-room-sub">{r.members.join(", ")}</span>
+            </span>
+          </button>
+        )}
+        {!editing && (
+          <button
+            type="button"
+            className="side-room-more"
+            aria-label={t("rooms.actions", { name: r.name })}
+            title={t("rooms.actions", { name: r.name })}
+            data-testid={`side-room-more-${r.room_id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenu({ roomId: r.room_id, name: r.name, x: rect.right - 160, y: rect.bottom + 4 });
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3" cy="8" r="1.25" />
+              <circle cx="8" cy="8" r="1.25" />
+              <circle cx="13" cy="8" r="1.25" />
+            </svg>
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       className={`side-rooms${shut ? " collapsed" : ""}`}
@@ -431,92 +527,30 @@ export function RoomsSection({
           aria-label={t("rooms.title")}
           style={listH !== null ? { height: `${listH}px`, maxHeight: `${listH}px` } : undefined}
         >
-          {rooms.map((r) => {
-            const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
-            const editing = renamingId === r.room_id;
-            return (
-              <div
-                key={r.room_id}
-                className={`side-room-wrap${active ? " on" : ""}${menu?.roomId === r.room_id ? " menu-open" : ""}`}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setMenu({ roomId: r.room_id, name: r.name, x: e.clientX, y: e.clientY });
+          {own.map(renderRow)}
+          {elsewhere.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="side-rooms-elsewhere"
+                aria-expanded={showElsewhere}
+                aria-controls={elsewhereListId}
+                aria-disabled={revealElsewhere || undefined}
+                onClick={() => {
+                  if (!revealElsewhere) setElsewhereOpen((open) => !open);
                 }}
+                data-testid="side-rooms-elsewhere"
               >
-                {editing ? (
-                  <div className="side-room-row side-room-editing" data-testid={`side-room-${r.room_id}`}>
-                    <span className="side-room-avatars" aria-hidden="true">
-                      {r.members.slice(0, 2).map((m, idx) => (
-                        <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
-                      ))}
-                    </span>
-                    <input
-                      ref={renameInRef}
-                      type="text"
-                      className="side-room-rename-in"
-                      value={renameVal}
-                      aria-label={t("rooms.rename")}
-                      data-testid="side-room-rename-input"
-                      onChange={(e) => setRenameVal(e.target.value)}
-                      onBlur={() => void commitRename(r.room_id, r.name)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void commitRename(r.room_id, r.name);
-                        } else if (e.key === "Escape") {
-                          e.preventDefault();
-                          setRenamingId(null);
-                        }
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className={`side-room-row${active ? " on" : ""}`}
-                    aria-current={active ? "page" : undefined}
-                    onClick={() => s.openRooms(r.room_id, { create: false })}
-                    onDoubleClick={(e) => {
-                      e.preventDefault();
-                      startRename(r.room_id, r.name);
-                    }}
-                    data-testid={`side-room-${r.room_id}`}
-                  >
-                    <span className="side-room-avatars" aria-hidden="true">
-                      {r.members.slice(0, 2).map((m, idx) => (
-                        <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
-                      ))}
-                    </span>
-                    <span className="side-room-meta">
-                      <span className="side-room-name">{r.name}</span>
-                      <span className="side-room-sub">{r.members.join(", ")}</span>
-                    </span>
-                  </button>
-                )}
-                {!editing && (
-                  <button
-                    type="button"
-                    className="side-room-more"
-                    aria-label={t("rooms.actions", { name: r.name })}
-                    title={t("rooms.actions", { name: r.name })}
-                    data-testid={`side-room-more-${r.room_id}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setMenu({ roomId: r.room_id, name: r.name, x: rect.right - 160, y: rect.bottom + 4 });
-                    }}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                      <circle cx="3" cy="8" r="1.25" />
-                      <circle cx="8" cy="8" r="1.25" />
-                      <circle cx="13" cy="8" r="1.25" />
-                    </svg>
-                  </button>
-                )}
+                <span className="side-rooms-chevron" aria-hidden="true">
+                  {showElsewhere ? <ChevronDown size={9} /> : <ChevronRight size={9} />}
+                </span>
+                <span>{t("rooms.madeElsewhere", { count: elsewhere.length })}</span>
+              </button>
+              <div id={elsewhereListId} className="side-rooms-elsewhere-list" hidden={!showElsewhere}>
+                {showElsewhere && elsewhere.map(renderRow)}
               </div>
-            );
-          })}
+            </>
+          )}
         </nav>
       )}
       {menu && (

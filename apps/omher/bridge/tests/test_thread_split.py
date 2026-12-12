@@ -23,6 +23,16 @@ def block(obj, kind="omher-thread") -> str:
     return f"```{kind}\n{json.dumps(obj, ensure_ascii=False)}\n```"
 
 
+async def said(s, text="나눠서 해 줘"):
+    """The person's own message in the main chat: the turn that answers it is theirs, so its blocks open threads."""
+    return ok(await s.req("chat.send", bot="kami", text=text))
+
+
+def to_threads(c) -> list[dict]:
+    """The `prompt.submit` calls that went to threads (the person's own main-chat send left out)."""
+    return [x for x in c.find("prompt.submit") if x["session_id"] != test_bridge.MAIN_RUNTIME]
+
+
 def open_line(obj, kind="omher-thread") -> str:
     """The layout the real model writes: the JSON on the opening fence line, the closing fence on the next line."""
     return f"```{kind} {json.dumps(obj, ensure_ascii=False)}\n```"
@@ -180,19 +190,20 @@ class Effects(BridgeCase):
             s = await self.opened(env)
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
+            await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": f"두 갈래로 나눠서 진행할게요.\n\n{block(A)}\n\n{block(B)}",
                                         "status": "complete", "persisted_turn": {"final_assistant_row_id": 77}})
             await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 2
-                          and len(c.find("prompt.submit")) == 2)
+                          and len(to_threads(c)) == 2)
             msg = next(e for e in s.events if e["event"] == "message")
             self.assertEqual(msg["text"], "두 갈래로 나눠서 진행할게요.")  # no raw block in the bubble
             splits = [e for e in s.events if e["event"] == "thread.split"]
             self.assertEqual([e["title"] for e in splits], ["OG 502 원인", "릴리스 노트"])
             self.assertEqual({e["message"] for e in splits}, {"77"})
-            subs = c.find("prompt.submit")
+            subs = to_threads(c)
             self.assertEqual([x["session_id"] for x in subs], [f"rt-{e['thread']}" for e in splits])
-            self.assertEqual([x["text"] for x in subs], [ob.split_task_text(A["task"]), ob.split_task_text(B["task"])])  # the task, without any note
+            self.assertEqual([x["text"] for x in subs], [ob.split_task_text(A["task"], "나눠서 해 줘"), ob.split_task_text(B["task"], "나눠서 해 줘")])  # the task, without any note
             creates = [x for x in c.find("session.create") if x["title"].startswith(ob.THREAD_PREFIX)]
             self.assertEqual([env.store.rows[e["thread"]]["title"] for e in splits], ["omher · OG 502 원인", "omher · 릴리스 노트"])
             self.assertEqual(len(creates), 2)
@@ -206,20 +217,22 @@ class Effects(BridgeCase):
             s = await self.opened(env)
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
+            await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": f"{open_line(A)}\n\n{open_line(B)}\n\n두 작업이라 나눴어요.",
                                         "status": "complete", "persisted_turn": {"final_assistant_row_id": 78}})
             await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 2
-                          and len(c.find("prompt.submit")) == 2)
+                          and len(to_threads(c)) == 2)
             msg = next(e for e in s.events if e["event"] == "message")
             self.assertEqual(msg["text"], "두 작업이라 나눴어요.")
-            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [ob.split_task_text(A["task"]), ob.split_task_text(B["task"])])
+            self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(A["task"], "나눠서 해 줘"), ob.split_task_text(B["task"], "나눠서 해 줘")])
 
     async def test_four_blocks_make_three_and_a_thread_answer_makes_none(self):
         async with ThreadEnv(HermesStore()) as env:
             s = await self.opened(env)
             c = env.clients["kami"]
             text = "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(4))
+            await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": text, "status": "complete"})
             await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3)
@@ -238,6 +251,7 @@ class Effects(BridgeCase):
             s = await self.opened(env)
             c = env.clients["kami"]
             n = len(c.find("session.create"))
+            await said(s)
             c.push("message.start")
             c.push("tool.start", {"tool_id": "t1", "name": "read_file", "context": "README.md"})
             c.push("tool.complete", {"tool_id": "t1", "name": "read_file", "result": block(A), "summary": block(A)})
@@ -245,11 +259,14 @@ class Effects(BridgeCase):
             c.push("tool.complete", {"tool_id": "t2", "name": "read_file", "result": open_line(A),
                                      "summary": open_line(A)})
             c.push("message.complete", {"text": "README를 읽었어요.", "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "turn.end" for e in ev) == 1)
+            await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": block(B), "status": "interrupted"})
             await s.until(lambda ev: sum(e["event"] == "turn.end" for e in ev) == 2)
             self.assertEqual(len(c.find("session.create")), n)
             self.assertNotIn("thread.split", s.kinds())
+            self.assertNotIn("thread.split_failed", s.kinds())  # not a block the bot answered with: nothing to report
 
     async def test_route_to_an_open_thread_asks_and_never_creates(self):
         async with ThreadEnv(HermesStore()) as env:
@@ -281,17 +298,18 @@ class Effects(BridgeCase):
             s = await self.opened(env)
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
+            await said(s)
             c.push("message.start")
             self.stream(c, f"두 갈래로 나눌게요.\n\n{open_line(A)}\n\n{open_line(B)}\n\n한 줄 메모.")
             c.push("message.complete", {"text": None, "status": "complete", "admission_id": "adm-9",
                                         "persisted_turn": {"row_ids": [230079, 230080], "complete": True,
                                                            "final_assistant_row_id": 230080}})
             await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 2
-                          and len(c.find("prompt.submit")) == 2)
+                          and len(to_threads(c)) == 2)
             splits = [e for e in s.events if e["event"] == "thread.split"]
             self.assertEqual([e["title"] for e in splits], [A["title"], B["title"]])
             self.assertEqual({e["message"] for e in splits}, {"230080"})
-            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [ob.split_task_text(A["task"]), ob.split_task_text(B["task"])])
+            self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(A["task"], "나눠서 해 줘"), ob.split_task_text(B["task"], "나눠서 해 줘")])
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual(len(listed), 2)
 
@@ -303,6 +321,7 @@ class Effects(BridgeCase):
                 async with ThreadEnv(HermesStore()) as env:
                     s = await self.opened(env)
                     c = env.clients["kami"]
+                    await said(s)
                     c.push("message.start")
                     first = f"스레드로 옮길게요.\n\n{open_line(A)}"
                     self.stream(c, first)
@@ -314,10 +333,10 @@ class Effects(BridgeCase):
                     c.push("message.complete", {"text": "이어서 확인했어요.", "status": "complete",
                                                 "persisted_turn": {"final_assistant_row_id": 230025}})
                     await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev)
-                                  and any(e["event"] == "turn.end" for e in ev) and len(c.find("prompt.submit")) == 1)
+                                  and any(e["event"] == "turn.end" for e in ev) and len(to_threads(c)) == 1)
                     await asyncio.sleep(0.05)
                     self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 1)
-                    self.assertEqual([x["text"] for x in c.find("prompt.submit")], [ob.split_task_text(A["task"])])
+                    self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(A["task"], "나눠서 해 줘")])
 
     async def test_a_replayed_answer_and_a_repeated_final_open_nothing_twice(self):
         """Hermes re-sends a turn's frames on a reconnect (same turn_id/segment/offset) and may repeat the streamed
@@ -325,22 +344,24 @@ class Effects(BridgeCase):
         async with ThreadEnv(HermesStore()) as env:
             s = await self.opened(env)
             c = env.clients["kami"]
+            await said(s)
             c.push("message.start")
             text = f"나눌게요.\n\n{open_line(A)}"
             self.stream(c, text)
             self.stream(c, text)  # the replay
             c.push("message.delta", {"text": None})
             c.push("message.complete", {"text": text, "status": "complete"})
-            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev) and len(c.find("prompt.submit")) >= 1)
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev) and len(to_threads(c)) >= 1)
             await asyncio.sleep(0.1)
             self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 1)
-            self.assertEqual(len(c.find("prompt.submit")), 1)
+            self.assertEqual(len(to_threads(c)), 1)
 
     async def test_split_max_and_route_rule_hold_across_the_answers_of_a_turn(self):
         async with ThreadEnv(HermesStore()) as env:
             s = await self.opened(env)
             tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
             c = env.clients["kami"]
+            await said(s)
             c.push("message.start")
             first = block({"thread": tid}, "omher-thread-route") + "\n" + \
                 "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(2))
@@ -384,6 +405,7 @@ class Effects(BridgeCase):
                     raise RuntimeError("gateway refused the create")
                 return await real(method, **params)
             c.rpc = refuse
+            await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": block(A), "status": "complete",
                                         "persisted_turn": {"final_assistant_row_id": 5}})
@@ -406,6 +428,81 @@ class Effects(BridgeCase):
             self.assertNotIn("thread.route", s.kinds())
             self.assertEqual(len(c.find("session.create")), n)
             self.assertEqual(c.find("prompt.submit"), [])
+
+
+class NotAsked(BridgeCase):
+    """A block opens threads only in a turn the person started (their chat.send) or steered. In any other main-chat
+    turn (a background completion, an automation's delivery, a turn this bridge did not see start) it opens nothing,
+    sends nothing, and the main chat names it (`thread.split_failed` stage unasked)."""
+
+    async def opened(self, env):
+        s = await self.open(env)
+        ok(await s.req("chat.open", bot="kami"))
+        return s
+
+    async def nothing_opened(self, s, c, start: dict | None):
+        n = len(c.find("session.create"))
+        c.push("message.start", start)
+        c.push("message.complete", {"text": f"두 갈래로 나눌게요.\n\n{block(A)}\n\n{open_line(B)}",
+                                    "status": "complete", "persisted_turn": {"final_assistant_row_id": 61}})
+        await s.until(lambda ev: sum(e["event"] == "thread.split_failed" for e in ev) == 2
+                      and any(e["event"] == "turn.end" for e in ev))
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(c.find("session.create")), n)  # no thread made
+        self.assertEqual([x for x in c.find("session.create") if x["title"].startswith(ob.THREAD_PREFIX)], [])
+        self.assertEqual(c.find("prompt.submit"), [])  # no task sent anywhere
+        self.assertNotIn("thread.split", s.kinds())
+        failed = [e for e in s.events if e["event"] == "thread.split_failed"]
+        self.assertEqual([(e["title"], e["message"], e["stage"], e["error"]) for e in failed],
+                         [(A["title"], "61", "unasked", ""), (B["title"], "61", "unasked", "")])
+        msg = next(e for e in s.events if e["event"] == "message")
+        self.assertEqual(msg["text"], "두 갈래로 나눌게요.")  # no raw block in the bubble
+        self.assertNotIn("omher-thread", msg["text"])
+
+    async def test_a_turn_with_no_send_opens_nothing_and_reports_each_block(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            ok(await s.req("thread.list", bot="kami"))
+            await self.nothing_opened(s, env.clients["kami"], None)
+
+    async def test_a_background_completion_turn_opens_nothing(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            ok(await s.req("thread.list", bot="kami"))
+            await self.nothing_opened(s, env.clients["kami"], {"display_kind": "process_complete"})
+
+    async def test_the_persons_earlier_turn_does_not_carry_into_the_next(self):
+        """The person's turn ended; the next main-chat turn (an automation's) is not theirs."""
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            await said(s, "안녕")
+            c.push("message.start")
+            c.push("message.complete", {"text": "안녕하세요.", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            s.events.clear()
+            c.calls.clear()
+            await self.nothing_opened(s, c, None)
+
+    async def test_an_automation_turn_the_person_steered_opens_its_thread(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
+            c.push("message.start")  # an automation's turn: no chat.send
+            stream(c, "오늘 브리핑이에요.")
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            ok(await s.req("chat.steer", bot="kami", text="B는 따로 스레드에서 해 줘"))
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
+            c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+            stream(c, f"B는 스레드로 옮길게요.\n\n{open_line(B)}", segment=1)
+            c.push("message.complete", {"text": None, "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev)
+                          and any(e["event"] == "turn.end" for e in ev))
+            split = next(e for e in s.events if e["event"] == "thread.split")
+            self.assertEqual((split["title"], split.get("asked")), (B["title"], "B는 따로 스레드에서 해 줘"))
+            self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(B["task"], "B는 따로 스레드에서 해 줘")])
+            self.assertNotIn("thread.split_failed", s.kinds())
 
 
 class HandedOver(BridgeCase):
@@ -454,6 +551,7 @@ class HandedOver(BridgeCase):
             s = await self.opened(env)
             c = env.clients["kami"]
             text = "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(5))
+            await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": text, "status": "complete"})
             await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3
@@ -662,6 +760,149 @@ class ReviewFixes(BridgeCase):
                 want = A["task"] if row == "41" else B["task"]
                 self.assertEqual(task["split_task"], {"task": want, "asked": ask, "asked_id": row, "asked_input": iid,
                                                       "parent": test_bridge.MAIN_STORED})
+
+
+class WhoseTurn(BridgeCase):
+    """Which main-chat turn is the person's: a `/` command or a /goal's first turn is, a background turn Hermes admitted
+    before the person's send is not, any certain steer is, and nothing carries across a dropped connection."""
+
+    async def opened(self, env):
+        s = await self.open(env)
+        ok(await s.req("chat.open", bot="kami"))
+        return s
+
+    async def answer(self, s, c, aid=None, mid=71, blk=A):
+        n = len([e for e in s.events if e["event"] == "turn.end"])
+        c.push("message.start", {}, **({"admission_id": aid} if aid else {}))
+        c.push("message.complete", {"text": f"나눌게요.\n\n{block(blk)}", "status": "complete",
+                                    "persisted_turn": {"final_assistant_row_id": mid}})
+        await s.until(lambda ev: any(e["event"] in ("thread.split", "thread.split_failed") for e in ev)
+                      and sum(e["event"] == "turn.end" for e in ev) > n)
+        await asyncio.sleep(0.05)
+        out = [(e["event"], e.get("stage")) for e in s.events if e["event"].startswith("thread.split")]
+        s.events.clear()
+        return out
+
+    async def test_a_skill_command_send_is_the_persons_turn_with_no_quote(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("chat.send", bot="kami", text="/plan 이 두 일을 나눠서 해 줘"))
+            self.assertEqual(await self.answer(s, c), [("thread.split", None)])
+            self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(A["task"], "")])
+
+    async def test_a_goals_first_turn_is_the_persons(self):
+        async with ThreadEnv(HermesStore(), answers={"slash.exec": test_bridge.GOAL_SET}) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("chat.send", bot="kami", text="/goal search spacex"))
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))  # the Goal-set note
+            s.events.clear()
+            self.assertEqual(await self.answer(s, c), [("thread.split", None)])
+
+    async def test_a_background_turn_admitted_first_never_takes_the_persons_send(self):
+        async with ThreadEnv(HermesStore(), answers={"prompt.submit": {"status": "queued", "admission_id": "adm-p",
+                                                                       "execution_generation": 4}}) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("chat.send", bot="kami", text="나눠서 해 줘"))  # sent while the bridge saw no turn
+            self.assertEqual(await self.answer(s, c, aid="bg-1", mid=81), [("thread.split_failed", "unasked")])
+            self.assertEqual(to_threads(c), [])
+            self.assertEqual(await self.answer(s, c, aid="adm-p", mid=82), [("thread.split", None)])
+            split = [x["text"] for x in to_threads(c)]
+            self.assertEqual(split, [ob.split_task_text(A["task"], "나눠서 해 줘")])
+
+    async def test_a_start_that_beats_the_submit_answer_gets_the_send_once_hermes_names_it(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            real = c.rpc
+
+            async def rpc(method, **params):
+                if method == "prompt.submit":  # the turn's start reaches the bridge before the submit answer
+                    c.push("message.start", {}, admission_id="adm-p")
+                    await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+                    return {"status": "started", "admission_id": "adm-p", "execution_generation": 4}
+                return await real(method, **params)
+            c.rpc = rpc
+            ok(await s.req("chat.send", bot="kami", text="나눠서 해 줘"))
+            c.push("message.complete", {"text": block(A), "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev))
+
+    async def test_any_certain_steer_makes_the_turn_the_persons_and_an_uncertain_one_does_not(self):
+        for answer, want in (({"status": "queued", "execution_generation": 4}, "thread.split"),
+                             ({}, "thread.split_failed")):
+            with self.subTest(answer=answer):
+                async with ThreadEnv(HermesStore()) as env:
+                    s = await self.opened(env)
+                    c = env.clients["kami"]
+                    c.answers["session.steer"] = answer
+                    c.push("message.start", {}, admission_id="cron-1")
+                    stream(c, "오늘 브리핑이에요.")
+                    await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+                    ok(await s.req("chat.steer", bot="kami", text="B는 따로 해 줘"))
+                    ok(await s.req("chat.steer", bot="kami", text="스레드로 옮겨 줘"))
+                    c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
+                    c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+                    stream(c, f"옮길게요.\n\n{block(B)}", segment=1)
+                    c.push("message.complete", {"text": None, "status": "complete"})
+                    await s.until(lambda ev: any(e["event"] in ("thread.split", "thread.split_failed") for e in ev)
+                                  and any(e["event"] == "turn.end" for e in ev))
+                    got = [e for e in s.events if e["event"].startswith("thread.split")]
+                    self.assertEqual([e["event"] for e in got], [want])
+                    if want == "thread.split":
+                        self.assertIsNone(got[0].get("asked"))  # two steers at once: no words quoted
+
+    async def test_a_dropped_connection_forgets_whose_turn_ran(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            await said(s)
+            c.push("message.start", {}, admission_id="adm1")
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            await said(s, "다음 것도")  # a send still waiting for its turn
+            conn = env.bridge.conns["kami"]
+            self.assertTrue(conn.split_mine)
+            await env.bridge._drop(conn, emit=False)
+            self.assertEqual((conn.split_turn, conn.split_asked, conn.split_sends, conn.split_mine),
+                             ([], None, [], False))
+            s.events.clear()
+            # the answer of a turn whose start the bridge missed after the drop opens nothing
+            env.bridge._split_answer(conn, "77", [A], None)
+            await s.until(lambda ev: any(e["event"] == "thread.split_failed" for e in ev))
+            self.assertEqual([e["stage"] for e in s.events if e["event"] == "thread.split_failed"], ["unasked"])
+
+    async def test_a_block_refused_as_unasked_opens_when_the_person_steers_later_that_turn(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
+            c.push("message.start", {}, admission_id="cron-1")
+            stream(c, f"브리핑이에요.\n\n{block(A)}")
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})  # that answer ends
+            await s.until(lambda ev: any(e["event"] == "thread.split_failed" for e in ev))
+            ok(await s.req("chat.steer", bot="kami", text="그건 스레드로 열어 줘"))
+            c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+            stream(c, f"열게요.\n\n{block(A)}", segment=1)
+            c.push("message.complete", {"text": None, "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev)
+                          and any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual([(e["event"], e.get("stage")) for e in s.events if e["event"].startswith("thread.split")],
+                             [("thread.split_failed", "unasked"), ("thread.split", None)])
+
+    async def test_a_queued_send_on_a_gateway_that_names_no_admission_is_the_next_unnamed_turns(self):
+        async with ThreadEnv(HermesStore(), answers={"prompt.submit": {"status": "queued"}}) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            c.push("message.start")  # an automation's turn runs
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            ok(await s.req("chat.send", bot="kami", text="나눠서 해 줘", queued=True))
+            c.push("message.complete", {"text": "브리핑 끝.", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            s.events.clear()
+            self.assertEqual(await self.answer(s, c), [("thread.split", None)])
+            # a later turn naming an admission no send has stays nobody's
+            self.assertEqual(await self.answer(s, c, aid="cron-2", mid=72, blk=B), [("thread.split_failed", "unasked")])
 
 
 def ob_main() -> str:
