@@ -15125,7 +15125,7 @@ class Bridge:
                     if isinstance(raw, str):
                         text = shown
                     self._split_answer(conn, str(mid), creates, route)
-                if status not in ("interrupted", "error") and conn.split_route and not conn.split_keys:
+                if status not in ("interrupted", "error") and conn.split_allowed and conn.split_route and not conn.split_keys:
                     rid, route = conn.split_route  # a turn that opens threads does not also move the message
                     self._spawn(self._split_effects(conn, rid, [], route))
             elif chat.kind == "thread" and text.strip():
@@ -15458,6 +15458,16 @@ class Bridge:
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
         conn.cli_turns = _cli_viewer(snap)
+        if "messages" in snap:
+            prior_hint = _thread_hint_state(snap.get("messages"))
+            if prior_hint == "on":
+                conn.hint_saw_split = True
+            elif prior_hint == "off":
+                conn.hint_saw_split = False
+                if conn.main_id:
+                    conn.hint_sig = (conn.main_id, "off")
+            else:
+                conn.hint_saw_split = False
         return snap
 
     async def _main(self, conn: Conn) -> str:
@@ -15491,13 +15501,6 @@ class Bridge:
                     sent: dict[str, str] = {}
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
                                              acked=acked, sent=sent)
-                    prior_hint = _thread_hint_state(snap.get("messages"))
-                    if prior_hint == "on":
-                        conn.hint_saw_split = True
-                    elif prior_hint == "off":
-                        conn.hint_saw_split = False
-                        if conn.hint_sig is None and conn.main_id:
-                            conn.hint_sig = (conn.main_id, "off")
                     conn.acked = {**acked, **conn.acked}
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
@@ -17485,6 +17488,8 @@ class Bridge:
         if certain:
             conn.split_mine = True
             conn.split_allowed = all(one.get("allow_split", True) for one in certain)
+            if not conn.split_allowed:
+                conn.split_route = None
         one = took[0] if len(took) == 1 else None
         conn.split_asked = {"text": one["text"], "slot": conn.split_slot if conn.split_slot > 0 else None} if one else None
         if conn.split_asked:

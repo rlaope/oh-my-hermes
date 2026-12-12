@@ -49,7 +49,7 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
       return;
     }
     setOpen(true);
-    if (!tChat?.loaded) {
+    if (!tChat?.loaded || tChat.openError) {
       setLoading(true);
       try {
         await s.peekThread(item.bot, item.thread);
@@ -83,7 +83,7 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
             </span>
           )}
         </button>
-        {canPreview && (
+        {(canPreview || open) && (
           <button
             type="button"
             className={`th-link-pv${open ? " open" : ""}`}
@@ -107,6 +107,10 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
           ) : answer ? (
             <div className="th-link-body md">
               <Markdown text={answer} />
+            </div>
+          ) : tChat?.openError ? (
+            <div className="th-link-empty" role="alert">
+              {tChat.openError}
             </div>
           ) : (
             <div className="th-link-empty">{t("thread.previewEmpty")}</div>

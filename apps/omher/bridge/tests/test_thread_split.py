@@ -992,13 +992,18 @@ class ThreadModeOff(BridgeCase):
             submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
             self.assertEqual(submits[-1]["text"], "다음 질문")
 
-    async def test_steer_with_auto_thread_false_blocks_split_for_rest_of_turn(self):
+    async def test_steer_with_auto_thread_false_blocks_split_and_earlier_route_for_rest_of_turn(self):
         async with ThreadEnv(HermesStore()) as env:
             s = await self.opened(env)
             c = env.clients["kami"]
+            tid = ok(await s.req("thread.create", bot="kami", title="Alpha"))["thread"]
+            s.events.clear()
             c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
             await said(s, "시작해")
             c.push("message.start", {}, admission_id="a-steer")
+            # Earlier interim block captures a route before the person switches Thread mode OFF and steers
+            route_block = f'```omher-thread-route {{"thread": "{tid}", "text": "계속해"}}\n```'
+            c.push("message.interim", {"text": f"먼저 라우팅할게요.\n\n{route_block}", "already_streamed": False})
             c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
             ok(await s.req("chat.steer", bot="kami", text="메인에서 그냥 끝내줘", auto_thread=False))
             c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
@@ -1006,6 +1011,31 @@ class ThreadModeOff(BridgeCase):
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
             self.assertEqual(to_threads(c), [])
             self.assertEqual([e["event"] for e in s.events if e["event"].startswith("thread.")], [])
+
+    async def test_restart_emits_thread_hint_off_even_before_thread_list(self):
+        prior = f"이전 질문\n\n{ob.thread_hint([])}"
+        resume = {
+            "session_id": test_bridge.MAIN_RUNTIME,
+            "stored_session_id": ob_main(),
+            "running": False,
+            "messages": [{"role": "user", "text": prior, "row_id": 1, "timestamp": 1.0}],
+            "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
+            "revision": 7,
+            "execution_generation": 3,
+            "prompts": [],
+        }
+        async with ThreadEnv(HermesStore(), answers={"session.resume": resume}) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            # Deliberately do NOT call thread.list first (simulates resync() where chat.open finishes before thread.list)
+            ok(await s.req("chat.send", bot="kami", text="이제 메인에서 답해줘", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertTrue(submits[-1]["text"].endswith(ob.THREAD_HINT_OFF))
+            # Second message omits THREAD_HINT_OFF cleanly
+            ok(await s.req("chat.send", bot="kami", text="다음 질문", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertEqual(submits[-1]["text"], "다음 질문")
 
     async def test_non_boolean_auto_thread_is_refused(self):
         async with ThreadEnv(HermesStore()) as env:
