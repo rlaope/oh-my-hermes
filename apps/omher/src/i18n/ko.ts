@@ -2493,6 +2493,7 @@ export const ko: Record<Key, string> = {
   "thread.byBot": "{name} 봇이 연 스레드",
   "thread.stopFailed": "스레드를 멈추지 못했어요: {error}",
   "thread.st.running": "작업 중",
+  "thread.st.waiting": "백그라운드 대기",
   "thread.st.needs": "확인 필요",
   "thread.st.done": "완료",
   "thread.st.failed": "실패 또는 중지",

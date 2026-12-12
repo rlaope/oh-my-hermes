@@ -121,9 +121,12 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
     if (needle && !matchesSearch(needle, bot.display_name, bot.name)) continue;
     const chat = s.chats[bot.name];
     const threads = s.threads[bot.name] ?? [];
-    const threadTurn = threads.some((tr) => !!s.chats[threadKey(bot.name, tr.thread)]?.turn);
+    const threadTurn = threads.some((tr) => {
+      const tc = s.chats[threadKey(bot.name, tr.thread)];
+      return !!tc?.turn || (tc ? (tc.bgWaiting ?? 0) > 0 : (tr.bg_waiting ?? 0) > 0);
+    });
     const hasAsk = botAskSet.has(bot.name);
-    const isWorking = !!chat?.turn || threadTurn || !!bot.running;
+    const isWorking = !!chat?.turn || (chat?.bgWaiting ?? 0) > 0 || threadTurn || !!bot.running;
     const isDone =
       !!doneMark(chat, now) ||
       (s.unread[bot.name] ?? 0) > 0 ||

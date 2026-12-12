@@ -287,6 +287,13 @@
 .th-g-running svg {
   animation: th-spin 0.9s linear infinite;
 }
+/* waiting on a background process (rule 100): same violet family as running, steady clock that breathes gently */
+.th-g-waiting {
+  color: var(--term-run);
+}
+.th-g-waiting svg {
+  animation: th-pulse 2.4s ease-in-out infinite;
+}
 .th-g-needs_you .th-dot {
   width: 6px;
   height: 6px;
@@ -336,6 +343,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .th-g-running svg,
+  .th-g-waiting svg,
   .th-g-needs_you .th-dot,
   .th-g-done svg {
     animation: none;

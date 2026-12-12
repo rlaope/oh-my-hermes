@@ -73,13 +73,21 @@ export function threadLiveStartedAt(chat: Chat | undefined): number | null {
   return earliest;
 }
 
-/** A thread's state from what the store holds: its chat (turn, live subagents, last turn, open asks) and the bridge's list row. */
+/** Count of running notify/watch background processes still waiting to wake this thread (rule 100). */
+export function threadWaitingBg(chat: Chat | undefined, row?: ThreadRow): number {
+  if (chat) return Math.max(0, chat.bgWaiting ?? 0);
+  return Math.max(0, row?.bg_waiting ?? 0);
+}
+
+/** A thread's state from what the store holds: its chat (turn, live subagents, waiting background processes, last turn,
+ *  open asks) and the bridge's list row. */
 export function rowStatus(state: AppState, bot: string, row: ThreadRow): ThreadStatus {
   const key = threadKey(bot, row.thread);
   const chat = state.chats[key];
   const asks = selectAsks(state).filter((a) => a.bot === key).length;
   return threadStatus({
     running: chat ? threadHasLiveWork(chat) : row.running,
+    waitingBg: threadWaitingBg(chat, row),
     asks: chat ? asks : row.needs ? 1 : 0,
     lastOutcome: chat?.lastTurn?.outcome ?? null,
   });
@@ -192,7 +200,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
         const last = i === shown.length - 1 && !more;
         const pv = rowPreview(s, bot, r, nowMs);
         // the turn that ended while the person looked elsewhere: ✓ and its length (or ! stopped / failed) in the time's place
-        const done = st === "needs_you" || st === "running" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
+        const done = st === "needs_you" || st === "running" || st === "waiting" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
         const ts = pv.ts;
         const pr = shownPrs(s.chats[threadKey(bot, r.thread)]?.items, prs.get(bot, r.thread))[0];
         // answers the person has not read (the Dock or taskbar counts them): a count as the bot row shows one; an open
@@ -277,7 +285,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
             {asking?.thread === r.thread && (
               <ConfirmRemove
                 at={asking.at}
-                running={st === "running" || st === "needs_you"}
+                running={st === "running" || st === "waiting" || st === "needs_you"}
                 onCancel={() => setAsking(null)}
                 onConfirm={async () => {
                   try {

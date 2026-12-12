@@ -2496,6 +2496,7 @@ export const en = {
   "thread.byBot": "Opened by {name}",
   "thread.stopFailed": "Could not stop the thread: {error}",
   "thread.st.running": "Working",
+  "thread.st.waiting": "Waiting on job",
   "thread.st.needs": "Needs you",
   "thread.st.done": "Done",
   "thread.st.failed": "Failed or stopped",

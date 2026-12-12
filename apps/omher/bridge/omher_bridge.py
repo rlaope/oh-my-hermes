@@ -13794,6 +13794,48 @@ def _strip_her_note(messages: list[dict]) -> list[dict]:
     return out
 
 
+BG_WATCH_POLL = 10.0  # rule 100: poll interval while at least one attached chat waits on a background process
+BG_PROBE_TIMEOUT = 3.0  # rule 100: bounded wait so process.list never stalls turn.end or thread.list
+BG_LIST_PROBE_MAX = 16  # rule 100: max live threads probed per thread.list call
+
+
+def _waiting_bg_count(processes) -> int:
+    """Rule 100: count running background processes waiting to wake the session (never commands, output, PIDs or
+    process ids). On canonical gateway `/api/ws` (`process_snapshot`, identified by `started_epoch` with no
+    notify/watch metadata), every running owned process is counted. When notify/watch metadata is present
+    (`tui_gateway`), only `notify_on_complete: true` or non-empty unhit `watch_patterns` (`watch_hit` not True)
+    are counted so already-ready servers and non-notifying daemons do not pin waiting forever."""
+    if not isinstance(processes, list):
+        return 0
+    n = 0
+    for p in processes:
+        if not isinstance(p, dict) or p.get("status") != "running":
+            continue
+        has_meta = any(k in p for k in ("notify_on_complete", "watch_patterns", "watch_hit"))
+        if not has_meta and "started_epoch" in p:
+            n += 1
+            continue
+        wp = p.get("watch_patterns")
+        has_active_watch = (
+            isinstance(wp, list)
+            and any(isinstance(x, str) and x.strip() for x in wp)
+            and p.get("watch_hit") is not True
+        )
+        if p.get("notify_on_complete") is True or has_active_watch:
+            n += 1
+    return n
+
+
+def _clean_bg_waiting(row: dict) -> dict:
+    """Drop invalid `bg_waiting` values on peer responses so malformed payloads never reach the UI."""
+    if "bg_waiting" not in row:
+        return row
+    bg = row.get("bg_waiting")
+    if isinstance(bg, int) and not isinstance(bg, bool) and bg >= 0:
+        return row
+    return {k: v for k, v in row.items() if k != "bg_waiting"}
+
+
 class FolderChat:
     """A Hermes chat this bridge created in a folder the person picked (SESSIONS `+` > oh-my-hermes)."""
 
@@ -13828,6 +13870,7 @@ class FolderChat:
         self.last_at = 0.0
         self.cli_turns = False  # Hermes runs this chat's turns for a classic CLI viewer (`_cli_viewer`)
         self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
+        self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by this session
         self.next = NextStream()  # rule 96: the reply segment streaming now
 
     @property
@@ -13903,6 +13946,8 @@ class Conn:
         self.queued_seen: dict[str, float] = {}  # queued main-chat admission id -> when this bridge first saw it
         self.cli_turns = False  # Hermes runs the main chat's turns for a classic CLI viewer (`_cli_viewer`)
         self.steered = False  # a `chat.steer` Hermes queued into the main chat's running turn (`_leftover_steer`)
+        self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by the main chat
+        self.bg_watch: asyncio.Task | None = None  # rule 100: polls process.list only while bg_waiting > 0
         self.next = NextStream()  # rule 96: the reply segment streaming now
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
@@ -14513,10 +14558,12 @@ class Bridge:
 
     async def _drop(self, conn: Conn, *, emit: bool = True, reason: str = "") -> None:
         was_turn = conn.in_turn
-        pump, stack = conn.pump, conn.stack
-        conn.client = conn.stack = conn.pump = None
+        was_bg = conn.bg_waiting
+        pump, stack, bg_watch = conn.pump, conn.stack, conn.bg_watch
+        conn.client = conn.stack = conn.pump = conn.bg_watch = None
         conn.dropped.set()
         conn.in_turn = False
+        conn.bg_waiting = 0
         conn.main_id = conn.main_stored = conn.generation = None
         conn.lost_turns = {}
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
@@ -14533,6 +14580,10 @@ class Bridge:
         dropped_device = list(conn.device_requests.items())
         conn.device_requests.clear()
         conn.staged_attachments.clear()
+        if bg_watch is not None and bg_watch is not asyncio.current_task():
+            bg_watch.cancel()
+            with contextlib.suppress(BaseException):
+                await bg_watch
         if pump is not None and pump is not asyncio.current_task():
             pump.cancel()
             with contextlib.suppress(BaseException):
@@ -14547,10 +14598,14 @@ class Bridge:
             for f in folders:
                 if f.in_turn:
                     await self.emit("turn.end", conn.name, session=f.id, outcome="error", error=reason or "gateway disconnected")
+                elif f.bg_waiting > 0:
+                    await self.emit("chat.bg", conn.name, session=f.id, bg_waiting=0)
                 if f.kind == "folder":  # a thread stays listed: the next open attaches it again
                     await self.emit("folder.closed", conn.name, session=f.id, reason=reason or "gateway disconnected")
             if was_turn:
                 await self.emit("turn.end", conn.name, outcome="error", error=reason or "gateway disconnected")
+            elif was_bg > 0:
+                await self.emit("chat.bg", conn.name, bg_waiting=0)
             conn.failed_at, conn.failed_msg = self.clock(), reason or f"{conn.name} is offline"
             self._lost(conn)
             await self.emit("bot.status", conn.name, status="offline", running=False)
@@ -14578,11 +14633,11 @@ class Bridge:
         conn = self.conns.get(bot)
         attach = 0.0 if (conn is not None and conn.connected) else self.connect_timeout
         if op == "thread.open":
-            return attach + self.read_rpc_timeout
+            return attach + self.read_rpc_timeout + BG_PROBE_TIMEOUT
         if op == "her.open":
             return attach + 2 * self.read_rpc_timeout
         rpcs = 2 if (existing_only or (conn is not None and conn.main_id)) else 4
-        return attach + rpcs * self.read_rpc_timeout + self.read_post_timeout
+        return attach + rpcs * self.read_rpc_timeout + self.read_post_timeout + BG_PROBE_TIMEOUT
 
     async def _read_call(self, conn: Conn, method: str, **params):
         """One gateway RPC inside a chat/thread read, bounded by ``read_rpc_timeout`` and woken at once if ``_drop``
@@ -14795,12 +14850,73 @@ class Bridge:
     async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None) -> None:
         t = chat or conn
         t.turn_seen = self.clock()
+        t.bg_waiting = 0
         if not t.in_turn:
             t.in_turn = True
             t.next.reset()  # rule 96: a new turn's reply streams from nothing
             await self._chat_emit(conn, chat, "turn.start")
             if chat is None:
                 await self.emit("bot.status", conn.name, status="online", running=True)
+
+    async def _session_bg_waiting(self, conn: Conn, session_id: str | None) -> int | None:
+        """Rule 100: read-only count of running waiting background processes owned by ``session_id``.
+        Returns ``None`` on timeout/RPC error/offline so callers preserve existing state instead of clearing to 0."""
+        if not session_id or not conn.connected:
+            return None
+        try:
+            async with asyncio.timeout(BG_PROBE_TIMEOUT):
+                res = await self._read_call(conn, "process.list", session_id=session_id)
+        except Exception as e:
+            log.debug("process.list %s %s: %s", conn.name, session_id, e)
+            return None
+        return _waiting_bg_count(res.get("processes") if isinstance(res, dict) else None)
+
+    def _ensure_bg_watch(self, conn: Conn) -> None:
+        """Rule 100: start the per-connection background watcher only while at least one chat waits on a process."""
+        if not conn.connected:
+            return
+        if conn.bg_watch is not None and not conn.bg_watch.done():
+            return
+        if conn.bg_waiting <= 0 and not any(f.bg_waiting > 0 for f in conn.folders.values()):
+            return
+        conn.bg_watch = asyncio.create_task(self._bg_watch_loop(conn), name=f"bg-watch:{conn.name}")
+
+    async def _bg_watch_loop(self, conn: Conn) -> None:
+        try:
+            while conn.connected:
+                targets: list[tuple[FolderChat | None, str]] = []
+                if conn.bg_waiting > 0 and not conn.in_turn and conn.main_id:
+                    targets.append((None, conn.main_id))
+                for f in list(conn.folders.values()):
+                    if f.bg_waiting > 0 and not f.in_turn and f.runtime_id:
+                        targets.append((f, f.runtime_id))
+                if not targets:
+                    if conn.bg_waiting <= 0 and not any(f.bg_waiting > 0 for f in conn.folders.values()):
+                        break
+                await asyncio.sleep(BG_WATCH_POLL)
+                if not conn.connected:
+                    break
+                for chat, sid in targets:
+                    t = chat or conn
+                    if t.in_turn or t.bg_waiting <= 0:
+                        continue
+                    if chat is not None and conn.folders.get(chat.id) is not chat:
+                        continue
+                    cur = await self._session_bg_waiting(conn, sid)
+                    if cur is None or not conn.connected or t.in_turn:
+                        continue
+                    if cur != t.bg_waiting:
+                        t.bg_waiting = cur
+                        await self._chat_emit(conn, chat, "chat.bg", bg_waiting=cur)
+                if conn.bg_waiting <= 0 and not any(f.bg_waiting > 0 for f in conn.folders.values()):
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.debug("bg_watch %s: %s", conn.name, e)
+        finally:
+            if conn.bg_watch is asyncio.current_task():
+                conn.bg_watch = None
 
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None,
                         quiet: bool = False, suggestion: dict | None = None) -> None:
@@ -14819,14 +14935,26 @@ class Bridge:
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
-        fields = {"outcome": outcome}
+        sid = chat.runtime_id if chat else conn.main_id
+        was_connected = conn.connected
+        bg_res = await self._session_bg_waiting(conn, sid) if was_connected else None
+        # If probing process.list tripped _drop, _drop already emitted turn.end(error) and bot.status(offline).
+        if was_connected and not conn.connected:
+            return
+        bg_waiting = bg_res or 0
+        t.bg_waiting = bg_waiting
+        fields: dict = {"outcome": outcome}
         if error:
             fields["error"] = error
         if quiet:
             fields["quiet"] = True
         if suggestion:
             fields["suggestion"] = suggestion
+        if bg_waiting > 0:
+            fields["bg_waiting"] = bg_waiting
         await self._chat_emit(conn, chat, "turn.end", **fields)
+        if bg_waiting > 0:
+            self._ensure_bg_watch(conn)
         if chat is None:
             await self.emit("bot.status", conn.name, status="online", running=False)
 
@@ -15434,8 +15562,14 @@ class Bridge:
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
                 raise BridgeError("timeout", "the gateway did not answer in time") from None
+            bg_res = 0 if running else await self._session_bg_waiting(conn, conn.main_id)
+            bg_waiting = conn.bg_waiting if bg_res is None else bg_res
+            conn.bg_waiting = bg_waiting
+            if bg_waiting > 0:
+                self._ensure_bg_watch(conn)
             result = {"session_id": conn.main_id, "messages": messages + waiting,
                       "running": running, "lost": lost,
+                      **({"bg_waiting": bg_waiting} if bg_waiting > 0 else {}),
                       "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
                       "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),
                       "reasoning_wire": str(info.get("reasoning_effort_wire") or "")}
@@ -16705,7 +16839,7 @@ class Bridge:
     def _thread_row(self, chat: FolderChat) -> dict:
         return {"thread": chat.id, "title": chat.title, "cwd": chat.cwd, "started_at": chat.started,
                 "running": chat.in_turn, "needs": bool(chat.prompts or chat.batches), "message_count": 0, "preview": "",
-                "split": chat.split}
+                "split": chat.split, **({"bg_waiting": chat.bg_waiting} if chat.bg_waiting > 0 else {})}
 
     def _thread_model(self, conn: Conn, info: dict) -> dict:
         """A thread's own model, provider and reasoning level, as Hermes' snapshot of that session says them (the
@@ -16882,7 +17016,8 @@ class Bridge:
                         "cwd": live.cwd if live and live.cwd else row_cwd, "started_at": float(r.get("started_at") or 0),
                         "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
                         "message_count": int(r.get("message_count") or 0), "preview": _one_line(preview, 120),
-                        "split": split or bool(live and live.split)}
+                        "split": split or bool(live and live.split),
+                        **({"bg_waiting": live.bg_waiting} if live and not live.in_turn and live.bg_waiting > 0 else {})}
         for chat in conn.folders.values():
             if chat.kind == "thread" and chat.id not in out:
                 out[chat.id] = self._thread_row(chat)
@@ -16909,7 +17044,39 @@ class Bridge:
         bare = [t["thread"] for t in out.values() if not t["cwd"]]
         for sid, cwd in (await asyncio.to_thread(read_session_cwds, conn.bot["path"], bare)).items():
             out[sid]["cwd"] = cwd
-        return {"threads": sorted(out.values(), key=lambda t: -float(t["started_at"] or 0))}
+        # rule 100: probe running waiting background processes on newest idle live threads so the sidebar never shows
+        # a done check while a background job is still waiting to wake the thread
+        live_runtime: dict[str, str] = {}
+        for r in live_rows:
+            rid = str(r.get("session_id") or r.get("id") or "")
+            sid = str(r.get("id") or r.get("session_id") or "")
+            if sid and rid:
+                live_runtime[sid] = rid
+        ordered = sorted(out.values(), key=lambda t: -float(t["started_at"] or 0))
+        probes: list[tuple[str, str, FolderChat | None]] = []
+        for row in ordered:
+            sid = row["thread"]
+            if row["running"] or len(probes) >= BG_LIST_PROBE_MAX:
+                continue
+            live = conn.folders.get(sid)
+            if live is not None and live.runtime_id:
+                probes.append((sid, live.runtime_id, live))
+            elif sid in live_runtime:
+                probes.append((sid, live_runtime[sid], None))
+        if probes:
+            counts = await asyncio.gather(*(self._session_bg_waiting(conn, rid) for _, rid, _ in probes))
+            for (sid, _, live), n in zip(probes, counts):
+                if n is None:
+                    continue
+                if live is not None:
+                    live.bg_waiting = n
+                if n > 0:
+                    out[sid]["bg_waiting"] = n
+                else:
+                    out[sid].pop("bg_waiting", None)
+            if any(live is not None and live.bg_waiting > 0 for _, _, live in probes):
+                self._ensure_bg_watch(conn)
+        return {"threads": ordered}
 
     def _is_thread(self, conn: Conn, tid) -> bool:
         """The one judgement of what a thread is, for the threads note and every thread op alike: a thread attached
@@ -16977,8 +17144,14 @@ class Bridge:
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec)
             messages = chat_messages(snap.get("messages"), running=running, split=rec) + waiting
             chat.split = chat.split or rec is not None
+            bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
+            bg_waiting = chat.bg_waiting if bg_res is None else bg_res
+            chat.bg_waiting = bg_waiting
+            if bg_waiting > 0:
+                self._ensure_bg_watch(conn)
             result = {"thread": tid, "session_id": tid, "title": chat.title, "cwd": chat.cwd,
                       "messages": messages, "running": running, "split": chat.split,
+                      **({"bg_waiting": bg_waiting} if bg_waiting > 0 else {}),
                       "lost": lost, **self._thread_model(conn, info)}
             prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
             asks = [x for x in (snap.get("open_requests") or [])
@@ -20625,6 +20798,8 @@ class Bridge:
                 link.running.add(name)
             else:
                 link.thread_running.add((name, session))
+        if op == "chat.open" and isinstance(out, dict):
+            out = _clean_bg_waiting(out)
         if op.startswith("thread."):
             out = self._peer_thread_result(link, name, op, p, out)
         return out
@@ -20642,10 +20817,11 @@ class Bridge:
         if op == "thread.list":
             rows = [r for r in out.get("threads") or [] if isinstance(r, dict) and isinstance(r.get("thread"), str)]
             known.update(r["thread"] for r in rows)
-            return {**out, "threads": [{**r, "cwd": ""} for r in rows]}
+            return {**out, "threads": [_clean_bg_waiting({**r, "cwd": ""}) for r in rows]}
         if isinstance(out.get("thread"), str):
             known.add(out["thread"])
-        return {**out, "cwd": ""} if "cwd" in out else out
+        cleaned = _clean_bg_waiting(out)
+        return {**cleaned, "cwd": ""} if "cwd" in cleaned else cleaned
 
     async def _peer_platforms(self, link: PeerLink) -> dict:
         """A peer's bots' messaging platforms (rule 45): asked of that computer's own bridge over the link, one ask
@@ -20716,6 +20892,17 @@ class Bridge:
                 return
         elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
             fields = peer_step_end(fields)
+        elif event == "chat.bg":
+            bg = fields.get("bg_waiting")
+            if not (isinstance(bg, int) and not isinstance(bg, bool) and bg >= 0):
+                return
+            fields = {"bg_waiting": bg, **({"session": session} if session is not None else {})}
+        elif event == "turn.end" and "bg_waiting" in fields:
+            bg = fields.get("bg_waiting")
+            if isinstance(bg, int) and not isinstance(bg, bool) and bg >= 0:
+                fields["bg_waiting"] = bg
+            else:
+                fields.pop("bg_waiting", None)
         elif event in ("device.authorize", "device.exec", "device.cancel", "device.release") and not self.clients:
             rid = f.get("request_id")
             if isinstance(rid, str) and rid:

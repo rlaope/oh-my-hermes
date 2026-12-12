@@ -1009,6 +1009,8 @@ export interface ChatOpenResult {
   session_id: string;
   messages: Msg[];
   running: boolean;
+  /** Running notify/watch background processes still owned by this session (BOUNDARY rule 100). */
+  bg_waiting?: number;
   /** Turns of this chat Hermes lost in a restart: the chat is paused until they are discarded. */
   lost?: LostTurn[];
   model: string;
@@ -2042,7 +2044,11 @@ export type BridgeEvent =
       /** The opt-in next-prompt suggestion of a turn that ended complete (BOUNDARY rule 96): the reply's own
        *  `omh-next` block (`hermes`) or OMH's state (`state`). The composer only fills itself with it; nothing sends it. */
       suggestion?: { text: string; source: "hermes" | "state" };
+      /** Running notify/watch background processes still waiting to wake this session (BOUNDARY rule 100). */
+      bg_waiting?: number;
     })
+  /** Running notify/watch background process count changed while the session is between turns (BOUNDARY rule 100). */
+  | (EventBase & { event: "chat.bg"; bg_waiting: number })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })

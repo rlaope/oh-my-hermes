@@ -34,7 +34,7 @@ const COLUMN_LABEL: Record<KanbanColumn, Key> = {
 
 function statusToColumn(st: ThreadStatus): KanbanColumn {
   if (st === "needs_you") return "needs_you";
-  if (st === "running") return "working";
+  if (st === "running" || st === "waiting") return "working";
   return "done";
 }
 
@@ -97,19 +97,22 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
       const chat = s.chats[bot.name];
       const ask = asksByBot.get(bot.name) ?? null;
       const mainRunning = !!chat?.turn || (!!bot.running && !botsWithThreadCards.has(bot.name));
+      const mainWaiting = !mainRunning && (chat?.bgWaiting ?? 0) > 0;
       const hasThreads = (s.threads[bot.name]?.length ?? 0) > 0;
-      if (!ask && !mainRunning && hasThreads) continue;
+      if (!ask && !mainRunning && !mainWaiting && hasThreads) continue;
 
       const botDisplay = bot.display_name || bot.name;
       const status: ThreadStatus = ask
         ? "needs_you"
         : mainRunning
           ? "running"
-          : chat?.lastTurn?.outcome === "error"
-            ? "failed"
-            : chat?.lastTurn
-              ? "done"
-              : "idle";
+          : mainWaiting
+            ? "waiting"
+            : chat?.lastTurn?.outcome === "error"
+              ? "failed"
+              : chat?.lastTurn
+                ? "done"
+                : "idle";
       const lastItem = chat?.items?.length ? chat.items[chat.items.length - 1] : undefined;
       const rawPreview =
         ask ??

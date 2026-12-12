@@ -2493,6 +2493,7 @@ export const ja: Record<Key, string> = {
   "thread.byBot": "{name} が開いたスレッド",
   "thread.stopFailed": "スレッドを止められませんでした: {error}",
   "thread.st.running": "作業中",
+  "thread.st.waiting": "バックグラウンド待機",
   "thread.st.needs": "対応が必要",
   "thread.st.done": "完了",
   "thread.st.failed": "失敗または停止",

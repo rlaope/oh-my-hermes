@@ -1755,7 +1755,9 @@ class DocPins(unittest.TestCase):
         # 99: rule 99 (realtime voice: four non-secret loopback HTTP routes, interactive-ticket loopback WS relays for
         # transcribe-stream and speak-stream, config.set for voice.voice_chat_mode, opt-in GPT-Live WebRTC with first-use
         # mode/consent card, bounded chat.send voice metadata, never /api/audio/voice-config).
-        self.assertTrue(6 <= len(rules) <= 99, len(rules))
+        # 100: rule 100 (read-only process.list count `bg_waiting` for running notify/watch background processes; never
+        # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
+        self.assertTrue(6 <= len(rules) <= 100, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9808,3 +9810,41 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
         self.assertIn('document.addEventListener("visibilitychange", onVis);', call)
         self.assertIn('window.addEventListener("pagehide", onHide);', call)
         self.assertIn('allowVoice("call", bot.name);', call)
+
+
+class BackgroundWaitingIsRule100(unittest.TestCase):
+    """Rule 100: read-only process.list count `bg_waiting` only; never expose process details or kill/stop."""
+
+    RULE_100 = (
+        "A session waiting on a background process it started with completion notification or watch patterns shows as waiting, never done",
+        "The bridge calls only Hermes' own read-only `process.list` RPC scoped to an attached or live session id",
+        "projects solely the non-negative integer count `bg_waiting`",
+        "never calling `process.kill` or `process.stop`",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src, cls.tree, cls.fns = _bridge_ast()
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def test_the_doc_states_the_rule(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_100:
+            self.assertIn(_flat(sentence), text)
+
+    def test_bridge_reads_process_list_count_only_and_never_kills(self) -> None:
+        self.assertNotIn('"process.kill"', self.src)
+        self.assertNotIn('"process.stop"', self.src)
+        probe = self._body("_session_bg_waiting")
+        self.assertIn("self._read_call(conn, 'process.list', session_id=session_id)", probe)
+        self.assertIn("_waiting_bg_count", probe)
+        counter = self._body("_waiting_bg_count")
+        for forbidden in ("command", "output", "pid", "cwd"):
+            self.assertNotIn(forbidden, counter)
+        self.assertIn("notify_on_complete", counter)
+        self.assertIn("watch_patterns", counter)
+        self.assertIn("watch_hit", counter)
+        self.assertIn("started_epoch", counter)

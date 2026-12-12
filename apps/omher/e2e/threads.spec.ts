@@ -409,3 +409,61 @@ test("a thread row's ask and its bridge preview show plain text, no markdown mar
   await expect(page.getByTestId(`thread-row-${ask}`)).toHaveAttribute("data-state", "needs_you");
   await expect(page.getByTestId(`thread-row-${ask}`).getByTestId("thread-sub")).toHaveText("Allow pnpm build:docs?");
 });
+
+// rule 100: a thread whose turn ended while a notify/watch background process is still running shows `waiting`
+// (never a green done check) until the background work finishes
+test("a thread waiting on a background process shows waiting instead of a done check", async ({ page }) => {
+  await setup(page);
+  const { threads } = await mock("mock.threads", {
+    bot: "kami",
+    threads: [
+      { title: "CI watcher", ago: 30, bg_waiting: 1 },
+      { title: "Live merge", ago: 60 },
+    ],
+  });
+  await page.reload();
+  const [seededWait, live] = threads as string[];
+
+  // Seeded waiting thread from thread.list shows waiting right away (no done check)
+  const seededRow = page.getByTestId(`thread-row-${seededWait}`);
+  await expect(seededRow).toHaveAttribute("data-state", "waiting");
+  await expect(seededRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "waiting");
+  await expect(seededRow.getByTestId("thread-done")).toHaveCount(0);
+
+  // A live turn ending with bg_waiting: 1 enters waiting and suppresses the done check
+  await mock("mock.manual", { bot: "kami" });
+  const liveRow = page.getByTestId(`thread-row-${live}`);
+  await mock("mock.emit", {
+    events: [
+      { event: "turn.start", bot: "kami", session: live },
+      { event: "tool.start", bot: "kami", session: live, tool_id: "bg1", name: "terminal", detail: "watch ci" },
+      { event: "tool.end", bot: "kami", session: live, tool_id: "bg1", name: "terminal", ok: true, ms: 4000 },
+      { event: "message", bot: "kami", session: live, id: "m-wait", text: "Watching CI in background." },
+      { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 1 },
+    ],
+  });
+  await expect(liveRow).toHaveAttribute("data-state", "waiting");
+  await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "waiting");
+  await expect(liveRow.getByTestId("thread-done")).toHaveCount(0);
+
+  // Standalone chat.bg(0) clears waiting without needing a follow-up turn
+  await mock("mock.emit", {
+    events: [{ event: "chat.bg", bot: "kami", session: live, bg_waiting: 0 }],
+  });
+  await expect(liveRow).toHaveAttribute("data-state", "done");
+  await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
+
+  // A follow-up turn finishing with bg_waiting: 0 then records the green done mark
+  await mock("mock.emit", {
+    events: [
+      { event: "turn.start", bot: "kami", session: live },
+      { event: "tool.start", bot: "kami", session: live, tool_id: "bg2", name: "terminal", detail: "merge pr" },
+      { event: "tool.end", bot: "kami", session: live, tool_id: "bg2", name: "terminal", ok: true, ms: 4000 },
+      { event: "message", bot: "kami", session: live, id: "m-done", text: "Merged and cleaned up." },
+      { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 0 },
+    ],
+  });
+  await expect(liveRow).toHaveAttribute("data-state", "done");
+  await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
+  await expect(liveRow.getByTestId("thread-done")).toHaveCount(1);
+});

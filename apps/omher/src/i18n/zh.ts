@@ -2493,6 +2493,7 @@ export const zh: Record<Key, string> = {
   "thread.byBot": "{name} 开的线程",
   "thread.stopFailed": "无法停止线程:{error}",
   "thread.st.running": "工作中",
+  "thread.st.waiting": "后台等待中",
   "thread.st.needs": "需要你处理",
   "thread.st.done": "完成",
   "thread.st.failed": "失败或已停止",
