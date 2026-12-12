@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH TUI: `/sessions`, `/resume`, and `Ctrl+X` focus the current session as soon as it arrives (#3563 by @DanRioDev).**
+  The session picker highlights and scrolls to the current session whether local history (matching the known gateway
+  profile and lineage) or the gateway list arrives first, skips automatic focus once the user navigates, filters,
+  changes scope, or acts, and orders `All local profiles` blocks by newest activity within `needs you` and ordinary
+  sections while keeping the current session first inside its block.
 - **GPT-6.3 Astra is onboarded and placed in the shipped chains (`gpt-6.2-astra` retired from shipped chains).**
   OMH records the OpenAI API's exact effort ladder and limits (`low`..`max`,
   raising `none` and `minimal` to `low`), Standard list price estimates
