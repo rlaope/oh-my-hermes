@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, selectTimeline, type Action, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { awaitingFirstToken } from "./Typing";
-import { liveFaceRow } from "./liveFace";
+import { liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
 import { ringDelay } from "../../ui/Live";
 
 const T0 = 1_800_000_000_000;
@@ -104,5 +104,44 @@ describe("ringDelay: a ring that moves to another row keeps its angle", () => {
     expect((((a - b) * 1000) % 1200 + 1200) % 1200).toBeCloseTo(400, 6);
     // two bots still start apart
     expect(ringDelay("kami", 0)).not.toBe(ringDelay("friren", 0));
+  });
+});
+
+describe("orderTimeline & progressShowsFace: live activity follows below interim notes with one avatar per turn", () => {
+  it("places a turn's activity row directly beneath its interim progress notes and before the final answer", () => {
+    let s = reduce(initialState(), { type: "local.user", bot: "kami", id: "u1", text: "build", now: T0 - 10 });
+    const evs: BridgeEvent[] = [
+      { event: "turn.start", bot: "kami" },
+      { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "pnpm test" },
+      { event: "progress", bot: "kami", id: "p1", text: "Checking build.", already_streamed: false },
+      { event: "progress", bot: "kami", id: "p2", text: "Running unit tests.", already_streamed: false },
+    ];
+    evs.forEach((ev, i) => (s = at(s, ev, i)));
+    const ordered = orderTimeline(selectTimeline(s, "kami"));
+    expect(ordered.map((i) => i.kind)).toEqual(["user", "progress", "progress", "activity"]);
+    // live turn has one face on activity, never on progress notes
+    const faceRow = liveFaceRow(ordered, s.chats.kami.turn, awaitingFirstToken(s.chats.kami));
+    expect(faceRow).toBe("activity");
+    expect(progressShowsFace(ordered, 1, s.chats.kami.turn?.id, faceRow)).toBe(false);
+    expect(progressShowsFace(ordered, 2, s.chats.kami.turn?.id, faceRow)).toBe(false);
+
+    // after final answer + turn.end: activity sits between progress notes and final answer, progress notes stay faceless
+    s = at(s, { event: "message", bot: "kami", id: "a1", text: "All green." }, 5);
+    s = at(s, { event: "turn.end", bot: "kami", outcome: "done" }, 6);
+    const doneOrder = orderTimeline(selectTimeline(s, "kami"));
+    expect(doneOrder.map((i) => i.kind)).toEqual(["user", "progress", "progress", "activity", "assistant"]);
+    expect(progressShowsFace(doneOrder, 1, undefined, null)).toBe(false);
+    expect(progressShowsFace(doneOrder, 2, undefined, null)).toBe(false);
+  });
+
+  it("gives the first progress note a face only when a turn ends with progress notes and no final answer", () => {
+    let s = reduce(initialState(), { type: "local.user", bot: "kami", id: "u1", text: "go", now: T0 - 10 });
+    s = at(s, { event: "turn.start", bot: "kami" }, 0);
+    s = at(s, { event: "progress", bot: "kami", id: "p1", text: "Step one.", already_streamed: false }, 1);
+    s = at(s, { event: "progress", bot: "kami", id: "p2", text: "Step two.", already_streamed: false }, 2);
+    s = at(s, { event: "turn.end", bot: "kami", outcome: "interrupted" }, 3);
+    const ordered = orderTimeline(selectTimeline(s, "kami"));
+    expect(progressShowsFace(ordered, 1, undefined, null)).toBe(true);
+    expect(progressShowsFace(ordered, 2, undefined, null)).toBe(false);
   });
 });

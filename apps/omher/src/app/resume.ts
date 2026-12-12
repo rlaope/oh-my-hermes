@@ -93,6 +93,8 @@ export interface ResumeSnap {
   bot: string | null;
   view: "chat" | "session";
   session: string | null;
+  /** The bot's thread open in the chat (`ui.thread`); none = its main chat. */
+  thread?: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;
   runsFull: boolean;
@@ -190,6 +192,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     bot: v.bot || null,
     view: v.view === "session" && session ? "session" : "chat",
     session,
+    thread: v.view !== "session" && typeof v.thread === "string" && v.thread && v.thread.length <= 200 ? v.thread : null,
     panelOpen: v.panelOpen === true,
     panelTab: PANEL_TABS.includes(v.panelTab as PanelTabId) ? (v.panelTab as PanelTabId) : "details",
     runsFull: v.runsFull === true,
@@ -214,7 +217,7 @@ export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k)));
   return known
     ? { ...snap, drafts }
-    : { ...snap, bot: null, panelOpen: false, runsFull: false, runId: null, drafts };
+    : { ...snap, bot: null, thread: null, panelOpen: false, runsFull: false, runId: null, drafts };
 }
 
 /** What the snapshot is built from (resumeBoot.ts reads the app store, SESSIONS and the drafts). */
@@ -223,6 +226,8 @@ export interface ResumeInput {
   bots: readonly string[];
   view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
   session: string | null;
+  /** The thread open in the bot's chat (`ui.thread`). */
+  thread?: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;
   runsFull: boolean;
@@ -253,6 +258,8 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     // Settings is a place you pass through: a restart opens the chat (or session) behind it
     view: session ? "session" : "chat",
     session,
+    // only the bot's chat view reopens a thread: Settings and the other pages come back as the bot's chat
+    thread: !session && i.view === "chat" && i.bot ? (i.thread ?? null) : null,
     panelOpen: i.panelOpen,
     panelTab: i.panelTab,
     runsFull: i.runsFull,

@@ -312,7 +312,7 @@ export const Bubble = memo(function Bubble({
       <Avatar bot={bot} size={28} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
   const body = (
-    <div className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`} data-testid={progress ? "bubble-progress" : streaming ? "bubble-streaming" : "bubble-bot"}>
+    <div className={`msg a${streaming ? " streaming" : ""}${progress ? " progress" : ""}${bot ? " face" : ""}`} data-testid={progress ? "bubble-progress" : streaming ? "bubble-streaming" : "bubble-bot"}>
       {bot && live && face !== false ? (
         <LiveRing on size={28} gap={3} testId="face-ring" seed={bot}>
           {faceNode}

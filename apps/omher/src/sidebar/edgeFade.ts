@@ -18,7 +18,7 @@ import { useCallback, useRef } from "react";
 
 /** The rows that are shown whole or not at all: a bot's own row, a thread row, a folder header, a terminal row, a
  *  TERMINALS split card (its cells and grip are one unit, never cut mid-way). */
-export const CUT_ROWS = ".bot-w > .bot, .th-row, .tg-h, .ss-row, .split-card, .bot-list > :not(.bot-w):not(.tg)";
+export const CUT_ROWS = ".bot-w > .bot, .th-row, .th-fail, .tg-h, .ss-row, .split-card, .bot-list > :not(.bot-w):not(.tg)";
 /** The band kept free at a cut bottom edge for the chevron (sessions.css draws it there). */
 export const CUE_PX = 14;
 /** The most empty space a region may show above its chevron while it hides rows. */
@@ -96,7 +96,20 @@ export function edgeOf(el: { scrollTop: number; clientHeight: number; scrollHeig
   return above && below ? "both" : above ? "above" : below ? "below" : null;
 }
 
-export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }): (el: T | null) => void {
+/** The thread rows the bottom edge hides (`end`: where the shown part ends) of the bot whose tree that edge cuts: the
+ *  count the chevron names. 0 when the edge falls between bots. */
+export function hiddenThreads(end: number, trees: readonly { top: number; rows: readonly { bottom: number }[] }[]): number {
+  for (const tr of trees) {
+    if (tr.top >= end - 0.5) continue;
+    const n = tr.rows.filter((r) => r.bottom > end + 0.5).length;
+    if (n) return n;
+  }
+  return 0;
+}
+
+/** `label`: the words the chevron shows for n thread rows of a cut bot hidden below it (set on the list's section as
+ *  `data-more-label`); without it the chevron stands alone. */
+export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }, label?: (n: number) => string): (el: T | null) => void {
   const stop = useRef<(() => void) | null>(null);
   return useCallback(
     (el: T | null) => {
@@ -116,6 +129,7 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }):
         else delete el.dataset.more;
         let clip = "";
         let fade = m === "both";
+        let end = Infinity;
         if (m === "below" || m === "both") {
           const box = el.getBoundingClientRect();
           const rows = [...el.querySelectorAll<HTMLElement>(CUT_ROWS)].map((r) => {
@@ -135,6 +149,27 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }):
           }
           // under the fade only the chevron's band is clipped: the cut row shows above it, never under the chevron
           if (fade) clip = `inset(0 0 ${CUE_PX}px 0)`;
+          const cutPx = Number(/inset\(0 0 (\d+)px 0\)/.exec(clip)?.[1] ?? 0);
+          // under the fade the cut row still reads: only rows past its middle count as hidden
+          end = fade ? box.bottom - CUE_PX - 12 : box.bottom - cutPx;
+        }
+        const sec = el.parentElement;
+        if (label && sec) {
+          const n =
+            end === Infinity
+              ? 0
+              : hiddenThreads(
+                  end,
+                  [...el.querySelectorAll<HTMLElement>(".th-tree")].map((tr) => ({
+                    top: tr.getBoundingClientRect().top,
+                    rows: [...tr.querySelectorAll<HTMLElement>(":scope > .th-row:not(.th-more)")].map((r) => r.getBoundingClientRect()),
+                  })),
+                );
+          const words = n > 0 ? label(n) : "";
+          if ((sec.dataset.moreLabel ?? "") !== words) {
+            if (words) sec.dataset.moreLabel = words;
+            else delete sec.dataset.moreLabel;
+          }
         }
         if (fade) el.dataset.fade = "true";
         else delete el.dataset.fade;
@@ -167,6 +202,6 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }):
         mo?.disconnect();
       };
     },
-    [own],
+    [own, label],
   );
 }
