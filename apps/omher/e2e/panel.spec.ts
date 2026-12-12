@@ -48,10 +48,27 @@ test("the panel header is seven tabs; the header keeps one control", async ({ pa
     "oh-my-her",
   ]);
   await expect(page.getByTestId("panel-tab-details")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("details-overview")).toBeVisible();
+  await expect(page.getByTestId("overview-review")).toBeVisible();
+  await expect(page.getByTestId("overview-files")).toBeVisible();
+  await expect(page.getByTestId("overview-terminal")).toBeVisible();
+  await expect(page.getByTestId("overview-plugins")).toBeVisible();
   await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
   // the selected tab is gray, not the brand gradient
   const bg = await page.getByTestId("panel-tab-details").evaluate((e) => getComputedStyle(e).backgroundImage);
   expect(bg).toBe("none");
+});
+
+test("Details Overview quick-jump rows switch directly to Diff, Worktrees, Terminal, and Plugins", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("overview-review").click();
+  await expect(page.getByTestId("panel-tab-diff")).toHaveAttribute("aria-selected", "true");
+  await page.getByTestId("panel-tab-details").click();
+  await page.getByTestId("overview-files").click();
+  await expect(page.getByTestId("panel-tab-worktrees")).toHaveAttribute("aria-selected", "true");
+  await page.getByTestId("panel-tab-details").click();
+  await page.getByTestId("overview-terminal").click();
+  await expect(page.getByTestId("panel-tab-terminal")).toHaveAttribute("aria-selected", "true");
 });
 
 test("Terminal lists what the bot ran, newest first, with failures marked", async ({ page }) => {
@@ -161,9 +178,13 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
-  // from the composer (focused on open), Tab reaches the composer's own microphone (rule 54), then leaves the page
-  // instead of entering the hidden panel
+  // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone),
+  // then leaves the page instead of entering the hidden panel
   await expect(page.getByTestId("composer")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("attach")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("composer-model")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("mic")).toBeFocused();
   await page.keyboard.press("Tab");

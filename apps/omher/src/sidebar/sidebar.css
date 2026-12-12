@@ -139,16 +139,22 @@
   width: 20px;
   height: 20px;
 }
-/* The wordmark carries the OMH wordmark gradient (brand point, like the logo). */
+/* The wordmark uses the default Oswald display face (theme/hermes.css) and carries the active palette's gradient. */
 .brand b {
-  font-family: var(--mono);
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.01em;
+  font-family: var(--font-display, var(--font));
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 22px;
+  letter-spacing: 0.015em;
   background: var(--g-word);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+@container side (max-width: 230px) {
+  .brand b {
+    font-size: 16px;
+  }
 }
 .search {
   height: 30px;
@@ -164,10 +170,11 @@
   cursor: text;
 }
 .side-sh {
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
   color: var(--muted);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   padding: 0 var(--side-x) 6px;
   flex: none;
@@ -182,7 +189,7 @@
   background: none;
   border: 0;
   outline: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink);
 }
 .search input::placeholder {
@@ -342,11 +349,11 @@
 }
 .badge {
   margin-left: 6px;
-  min-width: 15px;
-  height: 15px;
-  border-radius: 8px;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 9999px;
   background: var(--g-accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 10px;
   font-weight: 700;
   display: grid;
@@ -443,8 +450,8 @@
   margin: 0;
   min-width: 14px;
   padding: 0 3px;
-  border-radius: 7px;
-  font-size: 9.5px;
+  border-radius: 9999px;
+  font-size: 10px;
   line-height: 14px;
   font-weight: 600;
   text-align: center;
@@ -503,7 +510,7 @@
 .nav-soon {
   margin-left: auto;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -533,7 +540,7 @@
   margin-top: 2px;
   border-radius: var(--r);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 12px;
   text-align: left;
 }
 /* The user row holds two controls side by side: the Accounts button (avatar and name) and the update pill. */
@@ -595,7 +602,7 @@ button.upd:hover {
   flex: 1 0 100%;
   min-width: 0;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--pop);
   border: 1px solid var(--line-strong);
   font-size: 12px;
@@ -764,15 +771,7 @@ button.upd:hover {
   flex: none;
 }
 
-/* usage meters: one agent mark per CLI with a ring (only when the source gives a %) */
-.side {
-  --usage-amber: #e3a54a;
-  --usage-red: #f08a8a;
-}
-[data-theme="light"] .side {
-  --usage-amber: #c4801c;
-  --usage-red: #d64545;
-}
+/* usage meters: --usage-amber and --usage-red live in theme/tokens.css */
 /* the marks sit on the nav icons' column: each 26px mark is centred where the 18px nav icons and the 20px
    user initial are (--side-x + 9..10px) */
 .usage {
@@ -1137,25 +1136,7 @@ button.upd:hover {
    Amber, so it never reads as an unread count (the accent badge). Selected rows stay gray. A subagent row in the
    chat that waits on the person (.sa-row) says "waiting" in the same amber, and so does its card's head when every
    row still out waits (.sa-head), and the chat's activity line shows its dot while the turn waits (.act-h). */
-.side,
-.sa-row,
-.sa-head,
-.act-h {
-  --needs: #e9a23b;
-  --needs-ink: #1b1204;
-  --needs-soft: rgba(233, 162, 59, 0.12);
-  --needs-text: #e9a23b;
-}
-[data-theme="light"] .side,
-[data-theme="light"] .sa-row,
-[data-theme="light"] .sa-head,
-[data-theme="light"] .act-h {
-  --needs: #e39a2a;
-  --needs-ink: #1b1204;
-  --needs-soft: rgba(227, 154, 42, 0.14);
-  /* amber text on the light sidebar: a deeper shade, so 11px stays readable (5.3:1 on --side) */
-  --needs-text: #94570a;
-}
+/* --needs / --needs-ink / --needs-soft / --needs-text live in theme/tokens.css */
 /* per row: a plain dot, never a number (a number reads as unread; the strip above carries the count) */
 .needs-dot {
   align-self: flex-start;
@@ -1798,10 +1779,10 @@ body.row-dragging .bot-w .bot-new {
   box-shadow: 0 0 0 2px var(--raise2);
 }
 .dk-dot.needs {
-  background: #f28c28;
+  background: var(--needs);
 }
 .dk-dot.failed {
-  background: #e5484d;
+  background: var(--danger);
 }
 .dock.out {
   animation: dk-out 150ms ease-in forwards;
@@ -1867,15 +1848,7 @@ body.row-dragging .bot-w .bot-new {
   background: var(--needs);
   transform: rotate(45deg);
 }
-/* the update prompt names work a restart would break: an amber line, and the primary reads "Restart anyway" in amber
-   (the sidebar's waiting amber; the dialog sits outside the sidebar, so it takes the colours itself) */
-.upd-dlg {
-  --needs: #e9a23b;
-  --needs-ink: #1b1204;
-}
-[data-theme="light"] .upd-dlg {
-  --needs: #e39a2a;
-}
+/* the update prompt inherits --needs and --needs-ink from theme/tokens.css */
 .upd-dlg-b p.upd-dlg-risk {
   color: var(--body);
 }
@@ -1956,15 +1929,15 @@ body.row-dragging .bot-w .bot-new {
 /* ---- Sidebar Mode Switcher (All | Spaces | Agents) & Space Rail toggle --------------------------------------- */
 .search:has(+ .side-mode) {
   height: 26px;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 .side-mode {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 20px;
+  height: 22px;
   padding: 1px;
-  margin: 0 0 4px;
+  margin: 0 0 5px;
   border: 0;
   border-radius: var(--r);
   background: var(--raise);
@@ -1974,14 +1947,14 @@ body.row-dragging .bot-w .bot-new {
 .side-mode-btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 18px;
-  line-height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  line-height: 20px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -2000,15 +1973,13 @@ body.row-dragging .bot-w .bot-new {
   background: var(--seg-on);
   color: var(--ink);
   font-weight: 600;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }
 [data-theme="light"] .side-mode-btn.on,
 [data-theme="light"] .side-mode-btn.active,
 [data-theme="light"] .side-mode-btn[aria-selected="true"] {
   box-shadow:
-    0 1px 2px rgba(40, 20, 40, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.08),
     inset 0 0 0 1px var(--line);
 }
 .side-mode-btn:focus-visible,
@@ -2018,8 +1989,8 @@ body.row-dragging .bot-w .bot-new {
 }
 .side-rail-btn {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   margin-left: 2px;
   display: grid;
   place-items: center;
@@ -2065,9 +2036,9 @@ body.row-dragging .bot-w .bot-new {
   justify-content: space-between;
   gap: 6px;
   padding: 2px var(--side-x);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -2075,15 +2046,15 @@ body.row-dragging .bot-w .bot-new {
 .ai-sec-count,
 .ai-sec-n {
   min-width: 16px;
-  height: 15px;
+  height: 16px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--raise2);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
-  line-height: 15px;
+  line-height: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -2129,7 +2100,7 @@ body.row-dragging .bot-w .bot-new {
   box-shadow: 0 0 0 2.5px var(--needs-soft);
 }
 .ai-dot.working {
-  background: var(--term-run, var(--spin));
+  background: var(--term-run);
 }
 .ai-dot.done {
   background: var(--ok);
@@ -2153,9 +2124,9 @@ body.row-dragging .bot-w .bot-new {
 .ai-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 17px;
+  line-height: 18px;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -2171,16 +2142,16 @@ body.row-dragging .bot-w .bot-new {
 }
 .ai-kind {
   flex: none;
-  height: 15px;
+  height: 16px;
   padding: 0 4px;
   border-radius: var(--r-sm);
   background: var(--raise2);
   border: 1px solid var(--line-soft);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
-  line-height: 13px;
+  line-height: 14px;
   letter-spacing: 0.02em;
   text-transform: uppercase;
   display: inline-flex;
@@ -2195,8 +2166,6 @@ body.row-dragging .bot-w .bot-new {
 
 /* ---- Space Rail: optional 36px far-left vertical workspace switcher ------------------------------------------- */
 .space-rail {
-  --needs: #e9a23b;
-  --term-run: var(--w1);
   width: 36px;
   min-width: 36px;
   height: 100%;
@@ -2210,10 +2179,6 @@ body.row-dragging .bot-w .bot-new {
   user-select: none;
   overflow: hidden;
 }
-[data-theme="light"] .space-rail {
-  --needs: #e39a2a;
-  --term-run: var(--l1);
-}
 .space-rail button {
   -webkit-app-region: no-drag;
 }
@@ -2224,8 +2189,8 @@ body.row-dragging .bot-w .bot-new {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 4px 0;
+  gap: 6px;
+  padding: 6px 0;
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -2237,7 +2202,7 @@ body.row-dragging .bot-w .bot-new {
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: transparent;
   color: var(--muted);
   display: grid;
@@ -2246,8 +2211,7 @@ body.row-dragging .bot-w .bot-new {
   cursor: pointer;
   transition:
     background var(--dur-focus) var(--ease-out-quint),
-    color var(--dur-focus) var(--ease-out-quint),
-    transform var(--dur-focus) var(--ease-snappy);
+    color var(--dur-focus) var(--ease-out-quint);
 }
 .sr-item:hover {
   background: var(--hover);
@@ -2263,8 +2227,8 @@ body.row-dragging .bot-w .bot-new {
   left: -4px;
   top: 6px;
   bottom: 6px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
   background: var(--accent);
 }
 .sr-item:focus-visible,
@@ -2276,47 +2240,29 @@ body.row-dragging .bot-w .bot-new {
   --sp-tone: var(--sp-0);
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--r);
   display: grid;
   place-items: center;
-  font-family: var(--sans);
-  font-size: 11.5px;
+  font-family: var(--font);
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   color: color-mix(in srgb, var(--sp-tone) 82%, var(--ink));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--sp-tone) 17%, var(--raise2)) 0%,
-    color-mix(in srgb, var(--sp-tone) 9%, var(--raise)) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 26%, var(--line-soft));
+  background: color-mix(in srgb, var(--sp-tone) 12%, var(--raise));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 24%, var(--line-soft));
   transition:
     background var(--dur-focus) var(--ease-out-quint),
     box-shadow var(--dur-focus) var(--ease-out-quint),
     color var(--dur-focus) var(--ease-out-quint);
 }
 .sr-item:hover .sr-badge {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--sp-tone) 24%, var(--raise2)) 0%,
-    color-mix(in srgb, var(--sp-tone) 13%, var(--raise)) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.11),
-    inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 44%, var(--line));
+  background: color-mix(in srgb, var(--sp-tone) 18%, var(--raise2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 38%, var(--line));
   color: var(--ink);
 }
 .sr-item.active .sr-badge {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--sp-tone) 28%, var(--raise2)) 0%,
-    color-mix(in srgb, var(--sp-tone) 15%, var(--raise)) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 0 0 1.25px color-mix(in srgb, var(--sp-tone) 56%, var(--accent));
+  background: color-mix(in srgb, var(--sp-tone) 22%, var(--raise2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-tone) 52%, var(--accent));
   color: var(--ink);
 }
 .sr-badge[data-tone="0"],
@@ -2348,16 +2294,16 @@ body.row-dragging .bot-w .bot-new {
   position: absolute;
   right: -2px;
   top: -2px;
-  min-width: 12px;
-  height: 12px;
+  min-width: 13px;
+  height: 13px;
   padding: 0 2px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: var(--page);
   box-shadow: inset 0 0 0 1px var(--line);
   display: grid;
   place-items: center;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   color: var(--muted);
@@ -2393,10 +2339,10 @@ body.row-dragging .bot-w .bot-new {
   position: absolute;
   right: -2px;
   bottom: -2px;
-  min-width: 13px;
-  height: 13px;
+  min-width: 14px;
+  height: 14px;
   padding: 0 3px;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--raise2);
   box-shadow:
     0 0 0 1.5px var(--page),
@@ -2404,7 +2350,7 @@ body.row-dragging .bot-w .bot-new {
   display: grid;
   place-items: center;
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   color: var(--muted);
@@ -2440,8 +2386,14 @@ body.row-dragging .bot-w .bot-new {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 6px 0 4px;
+  padding: 2px 0 4px;
+}
+.side-rooms.collapsed {
+  padding: 4px 0 2px;
   border-top: 1px solid var(--line-soft);
+}
+.side-rooms-resize {
+  margin: -3px 0 2px;
 }
 .side-rooms-sh {
   display: flex;
@@ -2449,7 +2401,13 @@ body.row-dragging .bot-w .bot-new {
   justify-content: space-between;
   padding-bottom: 4px;
 }
+.side-rooms.collapsed .side-rooms-sh {
+  padding-bottom: 2px;
+}
 .side-rooms-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 0;
   background: transparent;
   padding: 0;
@@ -2461,6 +2419,28 @@ body.row-dragging .bot-w .bot-new {
 }
 .side-rooms-title:hover {
   color: var(--ink);
+}
+.side-rooms-chev {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--quiet);
+  transition: color 0.12s;
+}
+.side-rooms-title:hover .side-rooms-chev {
+  color: var(--ink);
+}
+.side-rooms-count {
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 14px;
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--raise2);
+  color: var(--muted);
 }
 .side-rooms-add {
   width: 20px;
@@ -2486,12 +2466,18 @@ body.row-dragging .bot-w .bot-new {
   max-height: 224px;
   overflow-y: auto;
 }
+.side-room-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--r);
+}
 .side-room-row {
   width: 100%;
   border: 0;
   background: transparent;
   border-radius: var(--r);
-  padding: 6px var(--side-x);
+  padding: 6px 26px 6px var(--side-x);
   display: flex;
   align-items: center;
   gap: 9px;
@@ -2501,14 +2487,72 @@ body.row-dragging .bot-w .bot-new {
   cursor: pointer;
   transition: background 0.12s;
 }
-.side-room-row:hover {
+.side-room-wrap:hover .side-room-row,
+.side-room-wrap.menu-open .side-room-row {
   background: var(--hover);
 }
-.side-room-row.on {
+.side-room-row.on,
+.side-room-wrap.on .side-room-row {
   background: var(--active-row);
 }
 .side-room-row:focus-visible {
   outline-offset: -2px;
+}
+.side-room-more {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+.side-room-wrap:hover .side-room-more,
+.side-room-wrap:focus-within .side-room-more,
+.side-room-wrap.menu-open .side-room-more {
+  opacity: 1;
+}
+.side-room-more:hover {
+  background: var(--raise2);
+  color: var(--ink);
+}
+.side-room-editing {
+  padding-right: 8px;
+  cursor: default;
+}
+.side-room-rename-in {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent);
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.row-menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 4px;
+}
+.row-menu .row-mi.rm-danger {
+  color: var(--danger);
+}
+.row-menu .row-mi.rm-danger:hover,
+.row-menu .row-mi.rm-danger:focus-visible {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 .side-room-avatars {
   display: inline-flex;
