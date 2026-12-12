@@ -1026,6 +1026,14 @@ RULES = (
     " keeps its entry.",
     "The bridge never writes a file its reader refuses: when even the kept entries do not fit, the file stays as it was"
     " and that write fails the same way.",
+    # a thread is omher's own record, never its title; there is no adoption of older unrecorded sessions
+    "A thread made with `thread.create` gets an entry in its own file beside it, `~/.omher/threads.json`",
+    "so an older bridge that rewrites `split-threads.json` with only the entries it knows never drops it",
+    "take as a thread only a session those files hold (or one made in this run), never one only its `omher · ` title"
+    " names, so a folder chat, the main chat or a session renamed to that prefix is never a thread.",
+    "Nothing else is ever taken in: an older `omher · ` session neither file holds is not a thread and the bridge"
+    " never adds it to a record, whatever its title, folder or source, so an older folder chat, renamed or not, never"
+    " shows as a thread or in that note.",
     "`folder.open` and `folder.resume` are admitted one at a time per bot, so the cap of open folder chats holds for"
     " requests that overlap, and a `folder.resume` of a stored id already on its way gets that request's answer instead"
     " of a second `session.resume`: nothing is attached twice.",

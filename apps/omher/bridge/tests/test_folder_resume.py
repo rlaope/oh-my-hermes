@@ -242,6 +242,7 @@ class FolderResume(BridgeCase):
             conn.folders.clear()
             env.clients["kami"].sessions = [{"id": r["stored"], "title": "omher · web-app", "started_at": 1},
                                             {"id": THREAD, "title": "omher · Fix the 502", "started_at": 2}]
+            ob.record_thread(env.bridge.omher_home, "kami", THREAD)  # a thread omher made before the restart
             threads = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in threads], [THREAD])
             env.saved([(r["stored"], "tui", "omher · web-app", self.folder)])

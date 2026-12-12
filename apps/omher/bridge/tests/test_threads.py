@@ -25,6 +25,7 @@ class HermesStore:
         self.rows: dict[str, dict] = {}   # stored id -> {id, title, started_at, message_count, archived}
         self.keys: dict[str, str] = {}    # retry key (request_id, or idempotency_key on the legacy gateway) -> stored id
         self.n = 0
+        self.omher: dict[str, bytes] = {}  # omher's own record files (~/.omher/*.json): a restart keeps them too
 
 
 class ThreadClient(FakeClient):
@@ -69,8 +70,12 @@ class ThreadClient(FakeClient):
         if method == "session.list" and params.get("title") is None:
             self.calls.append((method, params))
             rows = [{k: r[k] for k in ("id", "title", "started_at", "message_count")} | {"source": "tui", "preview": ""}
+                    | ({"cwd": r["cwd"]} if r.get("cwd") else {})
                     for r in st.rows.values() if r["saved"] and not r["archived"]]
             rows.append({"id": MAIN_STORED, "title": "omher · not a thread really", "source": "tui"})  # never listed
+            q = params.get("query")
+            if isinstance(q, str) and q:  # Hermes' stored search: only titles or ids containing it
+                rows = [r for r in rows if q in str(r.get("title") or "") or q in str(r["id"])]
             return {"sessions": sorted(rows, key=lambda r: -float(r.get("started_at") or 0))}
         if method == "prompt.submit" and params["session_id"].startswith("rt-stored-th-"):
             self.calls.append((method, params))
@@ -139,6 +144,16 @@ class ThreadEnv(Env):
     def __init__(self, store: HermesStore | None = None, **kw):
         super().__init__(**kw)
         self.store = store or HermesStore()
+        for name, data in self.store.omher.items():  # the record files the bridge before this one left
+            self.bridge.omher_home.mkdir(parents=True, exist_ok=True)
+            (self.bridge.omher_home / name).write_bytes(data)
+
+    async def __aexit__(self, *exc):
+        await self.bridge.close()
+        home = self.bridge.omher_home
+        for p in (home.glob("*.json") if home.is_dir() else ()):
+            self.store.omher[p.name] = p.read_bytes()
+        self.tmp.cleanup()
 
     async def factory(self, stack, path: Path):
         name = "default" if path == self.home else path.name
@@ -650,6 +665,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = reboot_rpc
+            for sid in ("stored-th-p1", "stored-th-p2", "stored-th-archived"):  # threads omher made before the reboot
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"], t["cwd"], t["preview"], t["message_count"]) for t in listed], [
                 ("stored-th-p1", "Rebooted task one", "/work/proj1", "first user message", 4),
@@ -702,6 +719,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = overlap_rpc
+            for sid in ("stored-th-both", "stored-th-only", "stored-th-live"):
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in listed], ["stored-th-live", "stored-th-both", "stored-th-only"])
             both = next(t for t in listed if t["thread"] == "stored-th-both")
@@ -733,6 +752,7 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = no_picker_rpc
+            ob.record_thread(env.bridge.omher_home, "kami", "stored-th-fb")
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-fb", "Fallback stored")])
 
@@ -754,6 +774,7 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = no_scope_rpc
+            ob.record_thread(env.bridge.omher_home, "kami", "stored-th-legacy")
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-legacy", "Legacy live")])
 
@@ -850,6 +871,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = rpc
+            for sid in ("stored-th-ext", "stored-th-int-arch"):
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             first = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in first], ["stored-th-ext"])
             self.assertIn("stored-th-ext", env.bridge.conns["kami"].threads)

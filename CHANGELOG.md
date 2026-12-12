@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a thread is what omher recorded, never what a session's title says.** Threads the person makes are now
+  recorded in `~/.omher/threads.json` when created (bot-split threads stay in `split-threads.json`). An older
+  `omher · ` session neither file holds (a folder chat from before `folder-chats.json`, a renamed one, a task title)
+  no longer shows as a thread or in the main chat's open-threads note. A recorded thread whose title lost the prefix
+  is still listed after a restart. No Hermes session is changed or deleted.
 - **omher: quiet rooms show how long they have been idle, and the sidebar can disband several rooms at once.** The
   bridge now forwards each room's `updated_at` (falling back to `created_at`) in `rooms.list`, and the sidebar marks
   rooms quiet for 7+ days (`Nd quiet`, en/ko/ja/zh). A multi-select mode in the Rooms sidebar (with a one-click
