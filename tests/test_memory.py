@@ -1747,6 +1747,69 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
         )
         return replacement
 
+    def test_explicit_review_of_a_decided_candidate_shows_its_disposition_and_no_decision(self) -> None:
+        # Issue #3554: `memory review --candidate <id>` after a rejection kept
+        # reporting pending_count 1 with approve/reject enabled.
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            rejecting = capture_project_memory_candidate(paths, "Deploys skip staging on Fridays")["candidate"]
+            approving = capture_project_memory_candidate(paths, "Deploys go through staging first")["candidate"]
+            waiting = capture_project_memory_candidate(paths, "Release notes are written before the tag")["candidate"]
+            rejected_id = str(rejecting["candidate_id"])
+            approved_id = str(approving["candidate_id"])
+            waiting_id = str(waiting["candidate_id"])
+            reject_project_memory_candidate(
+                paths, rejected_id, expected_revision=str(self._card(paths, rejected_id)["review_revision"])
+            )
+            approve_project_memory_candidate(
+                paths, approved_id, expected_revision=str(self._card(paths, approved_id)["review_revision"])
+            )
+
+            for decided_id, status in ((rejected_id, "rejected"), (approved_id, "approved")):
+                review = build_project_memory_review(paths, candidate_id=decided_id)
+                self.assertEqual(review["pending_count"], 0, status)
+                self.assertEqual(review["card_count"], 1, status)
+                card = review["cards"][0]
+                self.assertEqual(card["candidate_id"], decided_id)
+                self.assertEqual(card["status"], status)
+                self.assertEqual(card["recommended_action"], "none")
+                enabled = {action["id"]: action["enabled"] for action in card["actions"]}
+                self.assertEqual(
+                    enabled, {"approve_memory": False, "reject_memory": False, "show_memory_status": True}, status
+                )
+
+            # A genuinely pending candidate keeps its decision.
+            pending = build_project_memory_review(paths, candidate_id=waiting_id)
+            self.assertEqual(pending["pending_count"], 1)
+            card = pending["cards"][0]
+            self.assertEqual(card["status"], "pending_review")
+            self.assertEqual(card["recommended_action"], "approve_or_reject")
+            enabled = {action["id"]: action["enabled"] for action in card["actions"]}
+            self.assertTrue(enabled["approve_memory"])
+            self.assertTrue(enabled["reject_memory"])
+
+            # The ordinary queue lists only what still awaits review.
+            queue = build_project_memory_review(paths)
+            self.assertEqual(queue["pending_count"], 1)
+            self.assertEqual([c["candidate_id"] for c in queue["cards"]], [waiting_id])
+
+    def test_explicit_review_of_a_superseded_candidate_offers_no_decision(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            captured = capture_project_memory_candidate(paths, "Run the byte gates before every release")["candidate"]
+            candidate_id = str(captured["candidate_id"])
+            path = paths.memory_dir / "candidates" / f"{candidate_id}.json"
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            path.write_text(json.dumps({**stored, "status": "superseded"}), encoding="utf-8")
+
+            review = build_project_memory_review(paths, candidate_id=candidate_id)
+
+            self.assertEqual(review["pending_count"], 0)
+            card = review["cards"][0]
+            self.assertEqual(card["status"], "superseded")
+            self.assertEqual(card["recommended_action"], "none")
+            self.assertFalse(any(a["enabled"] for a in card["actions"] if a["id"] != "show_memory_status"))
+
     def test_stale_review_card_is_rejected_without_writes(self) -> None:
         # Given: a reviewer holding a card for a candidate that was recaptured
         # underneath them, so the id still resolves but the payload moved.

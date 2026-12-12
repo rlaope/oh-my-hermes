@@ -199,4 +199,25 @@ describe("bot readiness", () => {
     expect(g.r.get("kami").status).toBe("not");
     expect(g.asks).toEqual([undefined]);
   });
+
+  it("backs off after a failed probe instead of spinning on stale: true, and retries immediately when forced", async () => {
+    let fail = true;
+    const f = make(() => {
+      if (fail) throw new Error("bridge connection lost");
+      return ok();
+    });
+    await f.r.ensure("kami");
+    expect(f.r.get("kami")).toMatchObject({ status: "ready", stale: true });
+    expect(f.asks).toEqual([undefined]);
+
+    // Immediate re-invocation (e.g. React effect reacting to `stale: true`) does not re-probe during cooldown.
+    await f.r.ensure("kami");
+    expect(f.asks).toEqual([undefined]);
+
+    // Reconnect forces an immediate re-probe once the bridge is open again.
+    fail = false;
+    await f.r.ensure("kami", { force: true });
+    expect(f.asks).toEqual([undefined, undefined]);
+    expect(f.r.get("kami")).toMatchObject({ status: "ready", stale: false });
+  });
 });
