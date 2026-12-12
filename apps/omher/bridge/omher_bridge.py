@@ -14626,8 +14626,8 @@ class Bridge:
         """Maximum wall time this bridge allows one ``chat.open`` or ``thread.open`` from its own phases (#3281):
         peer forwards use ``peer_call_timeout``; local reads add ``connect_timeout`` only when the gateway is not yet
         attached, plus ``read_rpc_timeout`` per serial gateway RPC (1 for ``thread.open``, 2 for an existing Bot Chat,
-        up to 4 when a first Bot Chat may be created and renamed) and ``read_post_timeout`` for ``chat.open``'s local
-        post-RPC assembly."""
+        up to 4 when a first Bot Chat may be created and renamed), ``read_post_timeout`` for ``chat.open``'s local
+        post-RPC assembly, and ``BG_PROBE_TIMEOUT`` for the rule 100 ``process.list`` check."""
         if ":" in bot:
             return self.peer_call_timeout
         conn = self.conns.get(bot)
