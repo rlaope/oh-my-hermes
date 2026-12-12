@@ -3770,6 +3770,48 @@ class HermesProfileSyncTests(unittest.TestCase):
             self.assertEqual(rows["dapbench"]["replaced_dangling_link"], str(target))
             self.assertNotEqual(rows["dapbench"]["status"], "failed")
 
+    def test_a_primary_home_dangling_link_repair_is_recorded_and_printed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_cli(self._base(root) + ["setup"])
+            plugin = root / ".hermes" / "plugins" / "omh"
+            shutil.rmtree(plugin)
+            target = root / "deleted-worktree" / "src" / "plugin_bundle" / "omh"
+            plugin.symlink_to(target, target_is_directory=True)
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"], output_json=False)
+            self.assertEqual(status, 0, stderr)
+            payload = json.loads(stdout)
+            self.assertEqual(payload["plugin_bundle"]["replaced_dangling_link"], str(target))
+            self.assertFalse(plugin.is_symlink())
+            self.assertTrue((plugin / PLUGIN_MANAGED_MANIFEST).is_file())
+            # Human output also names the repaired primary Hermes home.
+            shutil.rmtree(plugin)
+            plugin.symlink_to(target, target_is_directory=True)
+            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
+            self.assertEqual(status, 0, stderr)
+            self.assertIn(
+                f"Repaired the Hermes home: its plugins/omh linked to {target}, which no longer exists; "
+                "it now holds the released OMH plugin bundle.",
+                stdout,
+            )
+
+    def test_multi_profile_setup_runs_identical_plugin_smoke_once(self) -> None:
+        from omh.install import plugin_pack
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._profile(root, "alpha")
+            self._profile(root, "beta")
+            with mock.patch.object(
+                plugin_pack, "inspect_plugin_bundle", wraps=plugin_pack.inspect_plugin_bundle
+            ) as inspect_spy:
+                status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
+            self.assertEqual(status, 0, stderr)
+            payload = json.loads(stdout)
+            self.assertTrue(payload["steps"]["plugin"]["import_smoke"])
+            self.assertTrue(payload["steps"]["plugin"]["register_smoke"])
+            self.assertEqual(inspect_spy.call_count, 1)
+
     def test_a_home_without_profiles_reports_no_profile_rows(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
