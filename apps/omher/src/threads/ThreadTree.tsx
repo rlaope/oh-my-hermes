@@ -143,6 +143,21 @@ function Bubble() {
   );
 }
 
+/** Under a bot whose thread.list failed after its retries: one quiet line, its rows (if any) kept above it, and Retry
+ *  that reads the list again (owner, 2026-12-12: a line with Retry, no spinner, nothing else). */
+export function ThreadsFailed({ bot, name }: { bot: string; name: string }) {
+  const s = useStore();
+  return (
+    <div className="th-fail" role="status" data-testid={`threads-failed-${bot}`}>
+      <span>{t("thread.listFailed")}</span>
+      <span aria-hidden="true"> · </span>
+      <button type="button" className="th-fail-retry" onClick={() => void s.retryThreads(bot)} title={t("thread.listRetryTip", { name })} data-testid={`threads-retry-${bot}`}>
+        {t("thread.listRetry")}
+      </button>
+    </div>
+  );
+}
+
 /** A bot's threads (nothing when it has none). `all`: "Show N more" was pressed (the sidebar holds it, so the bot
  *  row knows which threads are out of view). */
 export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; all: boolean; onAll: (all: boolean) => void }) {

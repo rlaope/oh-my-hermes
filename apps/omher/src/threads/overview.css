@@ -40,11 +40,8 @@ button.th-ov-stat.active {
 }
 
 .th-ov-stat.needs {
-  color: #d39b2a;
-  border-color: color-mix(in srgb, #d39b2a 34%, var(--line-soft));
-}
-[data-theme="light"] .th-ov-stat.needs {
-  color: #a36d0c;
+  color: var(--needs-text);
+  border-color: color-mix(in srgb, var(--needs) 34%, var(--line-soft));
 }
 
 .th-ov-stat.working {
@@ -283,11 +280,8 @@ button.th-ov-stat.active {
   border-color: var(--line-strong);
 }
 .th-ov-card[data-state="needs_you"] {
-  border-color: color-mix(in srgb, #d39b2a 36%, var(--line-soft));
-  box-shadow: inset 2.5px 0 0 #d39b2a;
-}
-[data-theme="light"] .th-ov-card[data-state="needs_you"] {
-  box-shadow: inset 2.5px 0 0 #b87c0f;
+  border-color: color-mix(in srgb, var(--needs) 36%, var(--line-soft));
+  box-shadow: inset 2.5px 0 0 var(--needs);
 }
 .th-ov-card[data-state="running"] {
   border-color: color-mix(in srgb, var(--accent) 26%, var(--line-soft));
@@ -324,13 +318,10 @@ button.th-ov-stat.active {
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, #d39b2a 16%, transparent);
-  color: #d39b2a;
+  background: color-mix(in srgb, var(--needs) 16%, transparent);
+  color: var(--needs-text);
   flex: none;
   white-space: nowrap;
-}
-[data-theme="light"] .th-ov-needs-pill {
-  color: #a36d0c;
 }
 
 .th-ov-unread {
@@ -377,10 +368,7 @@ button.th-ov-stat.active {
   line-height: 1.38;
 }
 .th-ov-card-sub.ask {
-  color: #d39b2a;
-}
-[data-theme="light"] .th-ov-card-sub.ask {
-  color: #a36d0c;
+  color: var(--needs-text);
 }
 .th-ov-card-sub.live {
   color: var(--body);
@@ -429,11 +417,8 @@ button.th-ov-stat.active {
 }
 
 .th-ov-stalled {
-  color: #d39b2a;
-  font-size: 10.5px;
-}
-[data-theme="light"] .th-ov-stalled {
-  color: #a36d0c;
+  color: var(--needs-text);
+  font-size: 11px;
 }
 
 /* ---- hover peek popover ---- */
@@ -493,10 +478,7 @@ button.th-ov-stat.active {
   line-height: 1.42;
 }
 .th-ov-peek-line.ask {
-  color: #d39b2a;
-}
-[data-theme="light"] .th-ov-peek-line.ask {
-  color: #a36d0c;
+  color: var(--needs-text);
 }
 
 .th-ov-peek-steps {
@@ -673,9 +655,9 @@ button.th-ov-stat.active {
 
 .th-ov-ask-box {
   padding: 9px 11px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, #d39b2a 42%, var(--line));
-  background: color-mix(in srgb, #d39b2a 9%, var(--bg));
+  border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--needs) 42%, var(--line));
+  background: color-mix(in srgb, var(--needs) 9%, var(--bg));
   font-size: 12px;
   color: var(--ink);
   line-height: 1.45;

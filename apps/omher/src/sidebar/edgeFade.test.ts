@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cutBelow, CUE_PX } from "./edgeFade";
+import { cutBelow, CUE_PX, hiddenThreads } from "./edgeFade";
 
 describe("the cut row at a list's bottom edge is hidden whole", () => {
   it("a row the edge (or the chevron's band) would cut: hidden from its top", () => {
@@ -23,5 +23,15 @@ describe("the cut row at a list's bottom edge is hidden whole", () => {
   it("never leaves an open folder's header as the last row shown", () => {
     // header 300..330, its first card 332..380 cut by the end at 370: the header goes with it
     expect(cutBelow(370, [{ top: 250, bottom: 298 }, { top: 300, bottom: 330, head: true }, { top: 332, bottom: 380 }])).toBe(70);
+  });
+});
+
+describe("the chevron names the cut bot's hidden threads", () => {
+  it("counts the thread rows past the shown end of the tree the edge cuts", () => {
+    const tree = { top: 100, rows: [{ bottom: 140 }, { bottom: 184 }, { bottom: 228 }, { bottom: 272 }] };
+    expect(hiddenThreads(190, [tree])).toBe(2);
+    expect(hiddenThreads(300, [tree])).toBe(0);
+    // a tree that starts below the edge is not the cut one
+    expect(hiddenThreads(90, [tree])).toBe(0);
   });
 });

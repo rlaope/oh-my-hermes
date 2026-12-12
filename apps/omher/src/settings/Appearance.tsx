@@ -177,6 +177,15 @@ export function Appearance() {
         </div>
         <div className="st-row">
           <div className="st-k">
+            <b>{t("look.aura")}</b>
+            <span>{t("look.auraHint")}</span>
+          </div>
+          <div className="st-v">
+            <Toggle on={look.aura} label={t("look.aura")} onChange={(on) => s.setLook({ aura: on })} testId="look-aura" />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
             <b>{t("look.blobs")}</b>
             <span>{t("look.blobsHint")}</span>
           </div>

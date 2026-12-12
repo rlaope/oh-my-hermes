@@ -76,8 +76,9 @@ test("the + sits at the composer's left edge, level with Send, always there", as
   const box = (await page.getByTestId("composer-box").boundingBox())!;
   expect(Math.round(p.width)).toBe(26);
   expect(Math.round(p.height)).toBe(26);
-  expect(p.x + p.width).toBeLessThanOrEqual(input.x); // typed text starts after it
-  expect(p.x - box.x).toBeLessThan(14); // at the far-left edge
+  // Two-row composer: + sits on the bottom toolbar directly under the full-width textarea, level with Send.
+  expect(p.y).toBeGreaterThanOrEqual(input.y + input.height - 2);
+  expect(p.x - box.x).toBeLessThan(18); // at the far-left edge
   expect(Math.abs(p.y + p.height / 2 - (send.y + send.height / 2))).toBeLessThanOrEqual(2);
   const style = await plus.evaluate((e) => {
     const s = getComputedStyle(e);

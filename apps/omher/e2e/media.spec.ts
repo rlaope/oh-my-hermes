@@ -237,6 +237,23 @@ test("a file the bot sends in a thread plays in that thread, read as the bot's o
   await expect(pane.getByTestId("media-actions")).toHaveCount(0);
 });
 
+test("an image the bot sends in a thread shows as a picture there, never as the MEDIA line", async ({ page }) => {
+  const { result } = await mock("mock.threads", { bot: "default", threads: [{ title: "Draw the chart", ago: 60 }] });
+  const thread = result.threads[0];
+  await mock("mock.threadAnswer", { bot: "default", thread, text: "Here it is.\n\nMEDIA:/w/media/chart.png" });
+  await page.goto("/");
+  await page.getByText("Draw the chart", { exact: true }).click();
+  const pane = page.getByTestId("thread-chat");
+  await expect(pane).toHaveAttribute("data-thread", thread);
+  const img = pane.getByTestId("media-image");
+  await expect(img).toBeVisible();
+  await expect.poll(() => img.locator("img").first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  await expect(pane).not.toContainText("MEDIA:");
+  const reads = (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "media.read" && c.params.path === "/w/media/chart.png");
+  expect(reads.length).toBeGreaterThan(0);
+  for (const c of reads) expect(c.params.bot).toBe("default");
+});
+
 test("screenshots: media in the chat, dark and light", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 900 });
