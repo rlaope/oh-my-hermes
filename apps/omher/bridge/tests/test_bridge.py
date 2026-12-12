@@ -1402,7 +1402,7 @@ class NeedsYou(BridgeCase):
                 for text in ("one", "two"):
                     self.assertTrue((await s.req("chat.send", bot="kami", text=text))["ok"])
                 c = env.clients["kami"]
-                self.assertEqual(c.find("client.capabilities"), [{}])  # asked once, with no flags
+                self.assertEqual(c.find("client.capabilities"), [{"client": ob.OMHER_CLIENT}])  # asked once, no flags
                 subs = c.find("prompt.submit")
                 self.assertEqual([p.get("clarify_batch") for p in subs], [True, True] if want else [None, None])
                 self.assertEqual({p["session_id"] for p in subs}, {MAIN_RUNTIME})
@@ -3470,6 +3470,30 @@ class Media(BridgeCase):
                 self.assertEqual(r["error"]["code"], "not_found", why)
             r = await s.req("media.read", bot="kami", path="")
             self.assertEqual(r["error"]["code"], "bad_request")
+
+    async def test_a_thread_png_under_the_profile_workspace_is_served_as_an_image(self):
+        """A thread as Hermes files it today (`source='local'`, titled `omher · …`) answering with a MEDIA line of an
+        absolute png under the profile's workspace: `media.read` serves it as an image, as the Bubble asks for it."""
+        import base64
+        import sqlite3
+        async with Env() as env:
+            prof = env.home / "profiles" / "kami"
+            png = prof / "workspace" / "media" / "imagen" / "chart_1.png"
+            png.parent.mkdir(parents=True)
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            con = sqlite3.connect(prof / "state.db")
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT)")
+            con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
+            con.execute("INSERT INTO sessions VALUES (?, ?, ?)", ("local-th", "local", ob.THREAD_PREFIX + "Draw it"))
+            con.execute("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)",
+                        ("local-th", "assistant", f"Here it is.\n\nMEDIA:{png}"))
+            con.commit()
+            con.close()
+            s = await self.open(env)
+            r = await s.req("media.read", bot="kami", path=str(png))
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["result"]["mime"], "image/png")
+            self.assertEqual(base64.b64decode(r["result"]["data_base64"]), b"\x89PNG\r\n\x1a\n")
 
     def test_too_big_is_never_read(self):
         from unittest import mock
