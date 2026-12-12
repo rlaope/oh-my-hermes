@@ -1249,6 +1249,7 @@ function listThreads(p) {
   const threads = [...folders.entries()]
     .filter(([, f]) => f.thread && f.bot === b.name && !f.archived)
     .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
+      ...(f.bg_waiting > 0 ? { bg_waiting: f.bg_waiting } : {}),
       needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
       // as Hermes' session.list: the session's first user message; the bridge takes the split head off it
       ...(() => {
@@ -1987,6 +1988,7 @@ const OPS = {
     return { thread: p.thread, session_id: p.thread, title: f.title, cwd: f.cwd,
       messages: [...threadRows(threadHistory.get(p.thread) ?? [], f), ...(lostQueue.get(key) ?? []).map((q) => ({ id: q.id, role: "user", text: q.text, ts: q.ts, queued: true }))],
       split: !!f.split,
+      ...(f.bg_waiting > 0 ? { bg_waiting: f.bg_waiting } : {}),
       lost: lostTurns.get(key) ?? [],
       running: Boolean(turns[key]), ...threadModel(b.name, f) };
   },
@@ -3555,7 +3557,8 @@ const OPS = {
         // `at` (seconds since epoch) pins the time for a test that fixes the page's clock; else `ago` before now
         started: at(t), archived: false, key: null,
         // a restored row the bridge lists before it attaches the thread: `listedCwd` (often "") until thread.open
-        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}) });
+        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}),
+        ...(typeof t.bg_waiting === "number" && t.bg_waiting > 0 ? { bg_waiting: t.bg_waiting } : {}) });
       threadHistory.set(thread, (t.messages ?? []).map(([role, text], i) => ({ id: `seed-${thread}-${i}`, role, text, ts: at(t) + i })));
       ids.push(thread);
     }

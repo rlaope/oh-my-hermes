@@ -253,6 +253,22 @@
         }
       }
     },
+    "chat.bg": {
+      "fields": {
+        "bg_waiting": {
+          "optional": false,
+          "type": "number"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "chat.lost": {
       "fields": {
         "bot": {
@@ -1179,6 +1195,10 @@
     },
     "turn.end": {
       "fields": {
+        "bg_waiting": {
+          "optional": true,
+          "type": "number"
+        },
         "bot": {
           "optional": false,
           "type": "string"

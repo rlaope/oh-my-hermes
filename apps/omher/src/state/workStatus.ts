@@ -69,10 +69,11 @@ export function sleptFor(wallGap: number, monoGap: number): number {
 /** Whole minutes without news (for "quiet 3m"). */
 export const quietMinutes = (chat: Chat, now: number) => Math.max(0, Math.floor((now - lastHeard(chat)) / 60_000));
 
-/** The sidebar's done mark of a chat: its last end while not seen and not older than DONE_MARK_MS. */
+/** The sidebar's done mark of a chat: its last end while not seen and not older than DONE_MARK_MS.
+ *  Never shown while a notify/watch background process is still waiting to wake this chat (rule 100). */
 export function doneMark(chat: Chat | undefined, now: number): LastDone | null {
   const d = chat?.lastDone;
-  if (!d || d.seen || chat?.turn) return null;
+  if (!d || d.seen || chat?.turn || (chat?.bgWaiting ?? 0) > 0) return null;
   return now - d.at < DONE_MARK_MS ? d : null;
 }
 

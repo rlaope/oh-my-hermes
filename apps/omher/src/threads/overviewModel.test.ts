@@ -322,4 +322,38 @@ describe("threads overview model", () => {
     expect(threadsBadgeState(s)).toBe("idle");
     expect(rowStatus(s, "orca", tr)).toBe("done");
   });
+
+  it("shows waiting instead of done while a background process is running, then clears on chat.bg(0)", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("orca", "Orca")] } as Action);
+    s = { ...s, ui: { ...s.ui, roster: ["orca"] } };
+    const tr = row("th-bg", "Watch PR #3570", { last: 200, cwd: "/work/omh" });
+    s = reduce(s, { type: "threads", bot: "orca", threads: [tr] } as Action);
+    s = ev(s, { event: "turn.start", bot: "orca", session: "th-bg" } as BridgeEvent, T0);
+    s = ev(s, { event: "message", bot: "orca", session: "th-bg", id: "m-bg", text: "Waiting on CI." } as BridgeEvent, T0 + 2_000);
+    s = ev(s, { event: "turn.end", bot: "orca", session: "th-bg", outcome: "done", bg_waiting: 1 } as BridgeEvent, T0 + 5_000);
+
+    const waitingOverview = buildOverview(s, "all", "");
+    expect(waitingOverview.counts.working).toBe(1);
+    expect(waitingOverview.counts.done).toBe(0);
+    expect(waitingOverview.groups[0]!.entries[0]!.status).toBe("waiting");
+    expect(rowStatus(s, "orca", tr)).toBe("waiting");
+    expect(threadsBadgeState(s)).toBe("running");
+    expect(s.chats["fold:orca:th-bg"]?.lastDone).toBeUndefined();
+
+    // Active filter includes waiting; Done filter excludes waiting.
+    expect(buildOverview(s, "active", "").groups).toHaveLength(1);
+    expect(buildOverview(s, "done", "").groups).toHaveLength(0);
+
+    // When the background process finishes (chat.bg -> 0), the thread leaves waiting.
+    s = ev(s, { event: "chat.bg", bot: "orca", session: "th-bg", bg_waiting: 0 } as BridgeEvent, T0 + 20_000);
+    expect(rowStatus(s, "orca", tr)).toBe("done");
+    expect(threadsBadgeState(s)).toBe("idle");
+
+    // Going offline clears bgWaiting on both chat and thread rows so disconnected peers do not stay stuck waiting.
+    s = ev(s, { event: "chat.bg", bot: "orca", session: "th-bg", bg_waiting: 2 } as BridgeEvent, T0 + 25_000);
+    expect(rowStatus(s, "orca", tr)).toBe("waiting");
+    s = ev(s, { event: "bot.status", bot: "orca", status: "offline", running: false } as BridgeEvent, T0 + 30_000);
+    expect(s.chats["fold:orca:th-bg"]?.bgWaiting).toBe(0);
+    expect(rowStatus(s, "orca", tr)).toBe("done");
+  });
 });

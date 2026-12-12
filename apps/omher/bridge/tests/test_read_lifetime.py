@@ -150,28 +150,31 @@ class ReadLifetime(BridgeCase):
     async def test_read_budget_reflects_bridge_phases(self):
         async with ThreadEnv() as env:
             b = env.bridge
-            self.assertEqual(b.read_budget("thread.open", bot="kami"), ob.CONNECT_TIMEOUT + ob.READ_RPC_TIMEOUT)
+            self.assertEqual(
+                b.read_budget("thread.open", bot="kami"),
+                ob.CONNECT_TIMEOUT + ob.READ_RPC_TIMEOUT + ob.BG_PROBE_TIMEOUT,
+            )
             self.assertEqual(
                 b.read_budget("chat.open", bot="kami"),
-                ob.CONNECT_TIMEOUT + 4 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT,
+                ob.CONNECT_TIMEOUT + 4 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT + ob.BG_PROBE_TIMEOUT,
             )
             self.assertEqual(
                 b.read_budget("chat.open", bot="kami", existing_only=True),
-                ob.CONNECT_TIMEOUT + 2 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT,
+                ob.CONNECT_TIMEOUT + 2 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT + ob.BG_PROBE_TIMEOUT,
             )
             self.assertEqual(b.read_budget("chat.open", bot="mac:mini"), ob.PEER_CALL_TIMEOUT)
             self.assertEqual(b.read_budget("thread.open", bot="mac:mini"), ob.PEER_CALL_TIMEOUT)
             await b._conn("kami")
-            self.assertEqual(b.read_budget("thread.open", bot="kami"), ob.READ_RPC_TIMEOUT)
+            self.assertEqual(b.read_budget("thread.open", bot="kami"), ob.READ_RPC_TIMEOUT + ob.BG_PROBE_TIMEOUT)
             self.assertEqual(
                 b.read_budget("chat.open", bot="kami"),
-                4 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT,
+                4 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT + ob.BG_PROBE_TIMEOUT,
             )
             s = await self.open(env)
             ok(await s.req("chat.open", bot="kami"))
             self.assertEqual(
                 b.read_budget("chat.open", bot="kami"),
-                2 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT,
+                2 * ob.READ_RPC_TIMEOUT + ob.READ_POST_TIMEOUT + ob.BG_PROBE_TIMEOUT,
             )
 
     async def test_hung_thread_open_answers_definite_timeout_and_recovers(self):

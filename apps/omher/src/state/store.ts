@@ -664,6 +664,10 @@ export interface Chat {
   /** The running turn was found on a read (a reconnect), so which step runs is not known: not quiet until its first
    *  event. */
   stepsUnknown?: boolean;
+  /** Running notify/watch background processes still waiting to wake this chat (BOUNDARY rule 100). */
+  bgWaiting?: number;
+  /** Wall-clock ms when `bgWaiting` was last updated from a live event, so stale open snapshots never overwrite it. */
+  bgAt?: number;
 }
 
 /** The composer's "Reply there" chip: a thread elsewhere the next message points the bot at. */
@@ -1502,6 +1506,12 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     const end = answer.ts * 1000 >= cut.startedAt ? answer.ts * 1000 : (cut.endedAt ?? now);
     next = { ...next, lastDone: doneOf(cut, end, "done") };
   }
+  // Do not let a stale chat.open / thread.open snapshot overwrite a live turn or bg event received after `since`.
+  if (!next.turn && (chat.bgAt ?? 0) < since) {
+    const bgWaiting = opened.running ? 0 : Math.max(0, opened.bg_waiting ?? 0);
+    if (bgWaiting > 0) next = { ...next, bgWaiting, lastDone: undefined };
+    else if (next.bgWaiting) next = { ...next, bgWaiting: 0 };
+  }
   return next;
 }
 
@@ -1733,7 +1743,16 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // its turn started: the bot has the person's last sent message, or the oldest one Hermes kept waiting
         const got = startWaiting(c, now) ?? markRead(c, lastSent(c)?.id, now);
         // a suggestion is for the turn it came from, never one running (rule 96)
-        return { ...newTurn(endTurn(got, now, "done"), bot, now, early)[0], early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null, suggestion: undefined };
+        return {
+          ...newTurn(endTurn(got, now, "done"), bot, now, early)[0],
+          bgWaiting: 0,
+          bgAt: now,
+          early: null,
+          pendingTurn: null,
+          steeredUnread: undefined,
+          steerAck: null,
+          suggestion: undefined,
+        };
       });
     case "status": {
       // the agent's own retry of this turn: the line says which try, in the person's language
@@ -2028,13 +2047,25 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "turn.end":
       return touchChat(state, bot, (c) => {
         let base = c;
+        const bgWaiting = Math.max(0, ev.bg_waiting ?? 0);
         // rule 59: a turn a background completion opened ended on Hermes' silence token (`quiet`): what it streamed was
         // that token, so nothing is kept, and its line says already reported
         if (ev.quiet && ev.outcome === "done" && c.turn) {
           const turn = c.turn;
           const worked = turnHasActivity(turn) || c.items.some((i) => i.kind === "assistant" && i.ts * 1000 >= turn.startedAt);
           const hushed = quietWake(patchTurn(c, (t) => ({ ...t, streaming: "", cut: undefined })), turn.id, worked);
-          return { ...endTurn(hushed, now, "done"), lastTurn: worked ? hushed.turn : c.lastTurn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+          const ended = endTurn(hushed, now, "done", undefined, bgWaiting === 0);
+          return {
+            ...ended,
+            ...(bgWaiting > 0 ? { lastDone: undefined } : {}),
+            bgWaiting,
+            bgAt: now,
+            lastTurn: worked ? hushed.turn : c.lastTurn,
+            early: null,
+            pendingTurn: null,
+            steeredUnread: undefined,
+            steerAck: null,
+          };
         }
         // A done turn that streamed text but never sent the final message: keep what was said.
         // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
@@ -2056,13 +2087,42 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         if (c.steering) base = withItems(base, base.items.map((i) => (i.kind === "user" && i.id === c.steering && i.autoSteer ? (({ autoSteer: _a, ...m }) => m)(i) : i)));
         // rule 96: the next prompt a turn that ended complete offers; any other end offers none
         const suggestion = ev.outcome === "done" && !ev.quiet ? ev.suggestion?.text || undefined : undefined;
-        return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null, suggestion };
+        const ended = endTurn(base, now, ev.outcome, ev.error, bgWaiting === 0);
+        return {
+          ...ended,
+          ...(bgWaiting > 0 ? { lastDone: undefined } : {}),
+          bgWaiting,
+          bgAt: now,
+          early: null,
+          pendingTurn: null,
+          steeredUnread: undefined,
+          steerAck: null,
+          suggestion,
+        };
       });
-    case "bot.status":
-      return {
-        ...state,
-        bots: state.bots.map((b) => (b.name === bot ? { ...b, status: ev.status, running: ev.running } : b)),
-      };
+    case "chat.bg":
+      return touchChat(state, bot, (c) => {
+        const bgWaiting = Math.max(0, ev.bg_waiting ?? 0);
+        return { ...c, bgWaiting, bgAt: now, ...(bgWaiting > 0 ? { lastDone: undefined } : {}) };
+      });
+    case "bot.status": {
+      const bots = state.bots.map((b) => (b.name === bot ? { ...b, status: ev.status, running: ev.running } : b));
+      if (ev.status !== "offline") return { ...state, bots };
+      let chats = state.chats;
+      const prefix = `fold:${bot}:`;
+      for (const [k, c] of Object.entries(state.chats)) {
+        if ((k === bot || k.startsWith(prefix)) && (c.bgWaiting ?? 0) > 0) {
+          if (chats === state.chats) chats = { ...state.chats };
+          chats[k] = { ...c, bgWaiting: 0, bgAt: now };
+        }
+      }
+      const rows = state.threads[bot];
+      const nextThreads =
+        rows?.some((r) => (r.bg_waiting ?? 0) > 0)
+          ? { ...state.threads, [bot]: rows.map((r) => ((r.bg_waiting ?? 0) > 0 ? { ...r, bg_waiting: 0 } : r)) }
+          : state.threads;
+      return { ...state, bots, chats, threads: nextThreads };
+    }
     case "bot.restarted": {
       if (!ev.ok || !(bot in state.models)) return state;
       const { [bot]: _drop, ...models } = state.models;
@@ -2220,7 +2280,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         const { bot: owner, session } = chatTarget(b, botNames(state));
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
         const her = !!session && state.herSession[owner] === session;
-        chats[b] = isSessionChat(b) && !thread && !her ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
       return { ...state, conn: a.status, chats };
     }
@@ -2247,14 +2307,24 @@ function reduceAction(state: AppState, a: Action): AppState {
       };
     case "threads": {
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
+      let chats = state.chats;
       const rows = a.threads.map((r) => {
         const old = had.get(r.thread);
+        const key = threadKey(a.bot, r.thread);
+        const c = chats[key];
+        if (c && !c.turn) {
+          const nextBg = Math.max(0, r.bg_waiting ?? 0);
+          if ((c.bgWaiting ?? 0) !== nextBg) {
+            if (chats === state.chats) chats = { ...state.chats };
+            chats[key] = { ...c, bgWaiting: nextBg, ...(nextBg > 0 ? { lastDone: undefined } : {}) };
+          }
+        }
         // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
         return old
           ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
           : r;
       });
-      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows } };
     }
     case "threads.cached": {
       const add = Object.entries(a.threads).filter(([b]) => !state.threads[b]);
@@ -4311,7 +4381,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // re-read elsewhere.
       const busy = r.threads.filter(
         (row) =>
-          (row.running || row.needs || pendingRestoredQueues.has(threadKey(bot, row.thread))) &&
+          (row.running || row.needs || (row.bg_waiting ?? 0) > 0 || pendingRestoredQueues.has(threadKey(bot, row.thread))) &&
           !state.chats[threadKey(bot, row.thread)]?.loaded,
       );
       let next = 0;
@@ -4477,9 +4547,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
         } else {
           const row = threadOf(ev);
-          if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {
+          if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "chat.bg" || ev.event === "message" || ev.event === "session.title")) {
             const title = ev.event === "session.title" ? ev.title.trim() : row.title;
-            dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last: now() / 1000, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
+            const bg_waiting =
+              ev.event === "turn.end" || ev.event === "chat.bg"
+                ? Math.max(0, ev.bg_waiting ?? 0)
+                : ev.event === "turn.start"
+                  ? 0
+                  : row.bg_waiting;
+            dispatch({
+              type: "thread.upsert",
+              bot: ev.bot,
+              row: {
+                ...row,
+                title,
+                last: ev.event === "chat.bg" ? row.last : now() / 1000,
+                running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running),
+                bg_waiting,
+              },
+            });
           }
         }
         if (

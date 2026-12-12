@@ -8,6 +8,10 @@ describe("threadStatus", () => {
   const table: [string, Partial<ThreadFacts>, string][] = [
     ["nothing ran", {}, "idle"],
     ["a turn runs", { running: true }, "running"],
+    ["a turn ended but a notify/watch background process still runs", { waitingBg: 1, lastOutcome: "done" }, "waiting"],
+    ["a background process runs while no turn ended yet", { waitingBg: 2 }, "waiting"],
+    ["a running turn wins over a background process wait", { running: true, waitingBg: 1 }, "running"],
+    ["an ask waits while a background process runs: needs you wins", { waitingBg: 1, asks: 1 }, "needs_you"],
     ["an ask waits while the turn runs: needs you wins", { running: true, asks: 1 }, "needs_you"],
     ["an ask waits with no turn running", { asks: 2 }, "needs_you"],
     ["an ask waits after a failed turn", { asks: 1, lastOutcome: "error" }, "needs_you"],
@@ -22,8 +26,8 @@ describe("threadStatus", () => {
     it(what, () => expect(threadStatus(f(facts))).toBe(want));
   }
 
-  it("answers only the five states", () => {
-    expect([...THREAD_STATUSES].sort()).toEqual(["done", "failed", "idle", "needs_you", "running"]);
+  it("answers only the six states", () => {
+    expect([...THREAD_STATUSES].sort()).toEqual(["done", "failed", "idle", "needs_you", "running", "waiting"]);
     const seen = new Set(table.map(([, facts]) => threadStatus(f(facts))));
     expect([...seen].sort()).toEqual([...THREAD_STATUSES].sort());
   });
