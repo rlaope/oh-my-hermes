@@ -178,20 +178,6 @@ export function useAutoSplit(bots: RefObject<HTMLElement | null>, terms: RefObje
         sec.style.height = px;
       }
     };
-    const soon = () => {
-      if (!frame) frame = requestAnimationFrame(apply);
-    };
-    apply();
-    const ro = new ResizeObserver(soon);
-    ro.observe(side);
-    // Never observe `b` or `t` themselves: apply() writes their height, so observing them creates a self-resize
-    // feedback loop on fractional DPI / font metrics. Row additions, removals, and folder folds inside `b`/`t`
-    // are observed by `mo` below.
-    for (const c of side.children) if (c !== b && c !== t) ro.observe(c);
-    // rows come and go (threads load, a terminal starts, a folder folds), and the dock or the needs strip come in:
-    // sized in this same turn, before the next paint. Waiting a frame (`soon`) left both regions at their old heights
-    // while the new rows were already drawn, so whatever stands under them jumped by one frame's worth of rows
-    // (137 px under the bot list every startup).
     const now = () => {
       if (frame) {
         cancelAnimationFrame(frame);
@@ -199,6 +185,13 @@ export function useAutoSplit(bots: RefObject<HTMLElement | null>, terms: RefObje
       }
       apply();
     };
+    apply();
+    // Apply synchronously when the sidebar or a non-section sibling (e.g. NeedsStrip) resizes, before paint and before
+    // any follow-up rAF (such as useRevealBot). Because `b` and `t` are never observed by `ro`, writing their heights
+    // inside `now()` cannot feed back into `ro`.
+    const ro = new ResizeObserver(now);
+    ro.observe(side);
+    for (const c of side.children) if (c !== b && c !== t) ro.observe(c);
     const mo = new MutationObserver((recs) => {
       let sideChanged = false;
       let subChanged = false;
