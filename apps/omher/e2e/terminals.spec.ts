@@ -502,3 +502,29 @@ for (const [platform, mod] of [["Win32", "Control"], ["MacIntel", "Meta"]] as co
     }
   });
 }
+
+test("auto-split stays motionless with overflowing BOTS, a collapsed terminal folder, and fractional font metrics", async ({ page }) => {
+  await mock("mock.threads", {
+    bot: "omh-tui",
+    threads: Array.from({ length: 8 }, (_, i) => ({ title: `Overflow thread ${i + 1}`, ago: "Thu" })),
+  });
+  await open(page);
+  await newTerm(page, "shell", FOLDERS[0]);
+  await page.locator(".tg-open").first().click();
+  const more = page.locator(".th-more").first();
+  if (await more.count()) await more.click();
+  await page.addStyleTag({ content: ".side-sh, .ss-h, .tg-h { line-height: 1.37 !important; }" });
+  await page.waitForTimeout(150);
+
+  const pairs = await page.evaluate(async () => {
+    const out: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const b = document.querySelector<HTMLElement>('[data-testid="side-bots"]');
+      const t = document.querySelector<HTMLElement>('[data-testid="side-sessions"]');
+      if (b && t) out.push(`${Math.round(b.getBoundingClientRect().height)}/${Math.round(t.getBoundingClientRect().height)}`);
+      await new Promise((r) => setTimeout(r, 33));
+    }
+    return out;
+  });
+  expect(new Set(pairs).size, `sidebar heights drifted: ${JSON.stringify([...new Set(pairs)])}`).toBe(1);
+});
