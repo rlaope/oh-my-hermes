@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Bot, Skill } from "../../lib/protocol";
+import type { Bot, Skill, VoiceSendOptions } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, ChevronDown, CloseIcon, ModelIcon, SourceIcon, StopIcon } from "../../ui";
@@ -20,6 +20,7 @@ import { composing as imeComposing } from "../../lib/ime";
 import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
+import { useVoiceCall } from "../voice/useVoiceCall";
 import { insertTranscript } from "../voice/voice";
 import {
   clearDesignElements,
@@ -85,6 +86,7 @@ export function Composer({
   onNewThread,
   history,
   voice,
+  onVoiceSend,
 }: {
   bot: Bot;
   running: boolean;
@@ -124,6 +126,8 @@ export function Composer({
   history?: string[];
   /** The bot whose own Hermes turns the composer's recordings into text (a bot's main chat or one of its threads). */
   voice?: Bot;
+  /** Sends a spoken turn during an active realtime voice call (`voice_turn` / `surface: "voice-live"`, rule 99). */
+  onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -406,6 +410,14 @@ export function Composer({
     edit(put.text);
   };
   const mic = useVoiceMic({ bot: voice, offline, insert: insertWords, focusBox: () => ref.current?.focus() });
+  const call = useVoiceCall({
+    bot: voice,
+    chatKey: bot.name,
+    offline,
+    onVoiceSend,
+    onStop,
+    cancelDictation: mic.cancel,
+  });
   const [spark, setSpark] = useState(false);
   const sparkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const triggerSpark = useCallback(() => {
@@ -520,9 +532,10 @@ export function Composer({
       onKeyDown={(e) => {
         // Escape cancels a recording (or its transcription) here, before it could stop the bot's running answer; an open
         // picker took it first
-        if (e.key === "Escape" && mic.busy && !e.defaultPrevented && !imeComposing(e)) {
+        if (e.key === "Escape" && (mic.busy || call.active) && !e.defaultPrevented && !imeComposing(e)) {
           e.preventDefault();
-          mic.cancel();
+          if (mic.busy) mic.cancel();
+          else call.end();
         }
       }}
     >
@@ -550,6 +563,7 @@ export function Composer({
           />
         )}
         <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
+        {call.strip}
         {mic.line}
         <Chips chips={chips} onRemove={remove} />
         {err && (
@@ -798,6 +812,7 @@ export function Composer({
           </div>
           <div className="composer-right">
             {mic.button}
+            {call.button}
             {tools}
             {action ? (
               action

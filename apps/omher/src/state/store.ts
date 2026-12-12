@@ -73,7 +73,12 @@ import type {
   ComputerToggle,
   BackupChain,
   BackupSet,
+  VoiceChatMode,
   VoiceInfo,
+  VoiceLiveHistoryMessage,
+  VoiceLiveSessionResult,
+  VoiceLiveStatus,
+  VoiceSendOptions,
   VoiceSpeech,
   DiffFile,
   PlanItem,
@@ -3063,7 +3068,7 @@ export interface Actions {
   selectBot(bot: string): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
-  send(text: string): Promise<void>;
+  send(text: string, voice?: VoiceSendOptions): Promise<void>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
@@ -3152,11 +3157,22 @@ export interface Actions {
   computerBot(bot: string): Promise<OpMap["computer.bot"]["result"]>;
   computerToggle(bot: string, on: boolean): Promise<ComputerToggle>;
   computerDriver(verb: "install" | "grant"): Promise<ComputerDriverRun>;
-  /** Voice (BOUNDARY rule 54): what the bot's config names for speech, a recording's transcript and one spoken part of
-   *  an answer, all through the bot's own Hermes. Only the bot, the bytes and their type, or the text and a part go out. */
+  /** Voice (BOUNDARY rule 54 & rule 99): speech config, batch/streaming STT & TTS, leases, mode, and GPT-Live WebRTC. */
   voiceInfo(bot: string): Promise<VoiceInfo>;
   voiceTranscribe(bot: string, data_base64: string, mime: string): Promise<{ transcript: string; provider: string }>;
   voiceSpeak(bot: string, text: string, part: number): Promise<VoiceSpeech>;
+  voiceLiveStatus(bot: string): Promise<VoiceLiveStatus>;
+  voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[]): Promise<VoiceLiveSessionResult>;
+  voiceLease(bot: string, kind: "stt" | "tts", lease: string, active: boolean): Promise<{ supported: boolean; active: boolean }>;
+  voiceSetMode(bot: string, mode: VoiceChatMode): Promise<VoiceLiveStatus>;
+  voiceSttStart(bot: string, sample_rate: number): Promise<{ stream_id: string }>;
+  voiceSttChunk(bot: string, stream_id: string, data_base64: string): Promise<Record<string, never>>;
+  voiceSttStop(bot: string, stream_id: string): Promise<Record<string, never>>;
+  voiceSttCancel(bot: string, stream_id: string): Promise<Record<string, never>>;
+  voiceTtsStart(bot: string): Promise<{ stream_id: string }>;
+  voiceTtsFeed(bot: string, stream_id: string, text: string): Promise<{ cut?: boolean }>;
+  voiceTtsFinish(bot: string, stream_id: string): Promise<Record<string, never>>;
+  voiceTtsStop(bot: string, stream_id: string): Promise<Record<string, never>>;
   /** A bot's backup models (BOUNDARY rule 71): read from its config, set through Hermes' own `config set` with the
    *  whole new list. Only the bot and provider/model pairs go out. */
   fallbackGet(bot: string): Promise<BackupChain>;
@@ -3289,7 +3305,7 @@ export interface Actions {
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
   /** Send in a thread; the first message names it. */
-  threadSend(bot: string, thread: string, text: string): Promise<void>;
+  threadSend(bot: string, thread: string, text: string, voice?: VoiceSendOptions): Promise<void>;
   /** Open or resume `bot`'s dedicated separate oh-my-her KakaoTalk companion chat. */
   openHer(bot: string): Promise<string | null>;
   /** Send a message in oh-my-her's separate KakaoTalk chat (never touches the bot's main chat). Returns false if open failed. */
@@ -4597,7 +4613,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
-    async send(text) {
+    async send(text, voice) {
       const bot = state.selectedBot;
       const t = text.trim();
       if (!bot || !t) return;
@@ -4606,9 +4622,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const reply = chip ? { source: chip.source, label: chip.place } : undefined;
       const wire = toWire(t, skillNames.get(bot) ?? []);
       // /usage, /status and /model during a turn: at once, nothing queued (runNow)
-      if (!chip && runNow(bot, bot, t)) return;
+      if (!chip && !voice && runNow(bot, bot, t)) return;
       // a turn runs: omher holds it (steer queue) and sends it when the turn ends
-      if (holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) })) {
+      if (!voice && holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) })) {
         if (chip) dispatch({ type: "reply.set", bot, chip: null });
         return;
       }
@@ -4616,7 +4632,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
       try {
-        const r = await bridge.request("chat.send", chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
+        const r = await bridge.request("chat.send", {
+          bot,
+          text: wire,
+          ...(chip ? { reply_to: chip.session_id } : {}),
+          ...(voice ?? {}),
+        });
         dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -4846,6 +4867,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     voiceInfo: (bot) => bridge.request("voice.info", { bot }),
     voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),
+    voiceLiveStatus: (bot) => bridge.request("voice.live_status", { bot }),
+    voiceLiveSession: (bot, sdp, history) =>
+      bridge.request("voice.live_session", history?.length ? { bot, sdp, history } : { bot, sdp }),
+    voiceLease: (bot, kind, lease, active) => bridge.request("voice.lease", { bot, kind, lease, active }),
+    voiceSetMode: (bot, mode) => bridge.request("voice.set_mode", { bot, mode }),
+    voiceSttStart: (bot, sample_rate) => bridge.request("voice.stt.start", { bot, sample_rate }),
+    voiceSttChunk: (bot, stream_id, data_base64) => bridge.request("voice.stt.chunk", { bot, stream_id, data_base64 }),
+    voiceSttStop: (bot, stream_id) => bridge.request("voice.stt.stop", { bot, stream_id }),
+    voiceSttCancel: (bot, stream_id) => bridge.request("voice.stt.cancel", { bot, stream_id }),
+    voiceTtsStart: (bot) => bridge.request("voice.tts.start", { bot }),
+    voiceTtsFeed: (bot, stream_id, text) => bridge.request("voice.tts.feed", { bot, stream_id, text }),
+    voiceTtsFinish: (bot, stream_id) => bridge.request("voice.tts.finish", { bot, stream_id }),
+    voiceTtsStop: (bot, stream_id) => bridge.request("voice.tts.stop", { bot, stream_id }),
     fallbackGet: (bot) => bridge.request("fallback.get", { bot }),
     fallbackSet: (bot, chain, base) => bridge.request("fallback.set", { bot, chain, base }),
     setLanguage(lang) {
@@ -5094,7 +5128,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const c = state.chats[threadKey(bot, thread)];
       if (!c?.loaded || c.openError) await openOnce(bot, thread);
     },
-    async threadSend(bot, thread, text) {
+    async threadSend(bot, thread, text, voice) {
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
@@ -5102,15 +5136,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const wire = toWire(t, skillNames.get(bot) ?? []);
       const skills = tokenNames(t, bot);
       // /usage and /status during the thread's turn: at once, nothing queued (runNow)
-      if (runNow(key, bot, t, thread)) return;
+      if (!voice && runNow(key, bot, t, thread)) return;
       // typed while the thread's turn runs: the same steer queue as the main chat (held, sent in order)
-      if (holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return;
+      if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return;
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
       try {
-        const r = await bridge.request("chat.send", { bot, session: thread, text: wire });
+        const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });

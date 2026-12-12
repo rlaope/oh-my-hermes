@@ -2664,6 +2664,48 @@ const OPS = {
       if (!Number.isInteger(p.part) || p.part < 0 || p.part >= parts) throw new OpError("bad_request", `this text has ${parts} parts`);
       return { part: p.part, parts, cut: false, text_max: 20000, empty: false, mime: "audio/wav", data_base64: VOICE_AUDIO, provider: "edge" };
     }),
+  "voice.live_status": (p) =>
+    voiceOp(p, "live_status", () => ({
+      supported: true,
+      mode: voiceInfo.mode || "chained",
+      available: Boolean(voiceInfo.liveAvailable),
+      reason: voiceInfo.liveAvailable ? null : "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
+      model: "gpt-live-1",
+      voice: "marin",
+      stt: structuredClone(voiceInfo.stt),
+      tts: structuredClone(voiceInfo.tts),
+    })),
+  "voice.live_session": (p) =>
+    voiceOp(p, "live_session", () => {
+      if (typeof p.sdp !== "string" || !p.sdp.trim()) throw new OpError("bad_request", "missing sdp offer");
+      if (!voiceInfo.liveAvailable) throw new OpError("voice_no_provider", "GPT-Live needs an OpenAI API key");
+      return { session_id: "mock-live-1", sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n" };
+    }),
+  "voice.lease": (p) => voiceOp(p, "lease", () => ({ supported: true, active: Boolean(p.active) })),
+  "voice.set_mode": (p) =>
+    voiceOp(p, "set_mode", () => {
+      voiceInfo.mode = p.mode === "gpt-live" ? "gpt-live" : "chained";
+      return {
+        supported: true,
+        mode: voiceInfo.mode,
+        available: Boolean(voiceInfo.liveAvailable),
+        reason: voiceInfo.liveAvailable ? null : "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
+        model: "gpt-live-1",
+        voice: "marin",
+        stt: structuredClone(voiceInfo.stt),
+        tts: structuredClone(voiceInfo.tts),
+      };
+    }),
+  "voice.stt.start": (p) => voiceOp(p, "stt.start", () => ({ stream_id: "mock-stt-1" })),
+  "voice.stt.chunk": () => ({}),
+  "voice.stt.stop": () => ({}),
+  "voice.stt.cancel": () => ({}),
+  "voice.tts.start": (p) => voiceOp(p, "tts.start", () => {
+    throw new OpError("voice_unsupported", "mock uses batch voice.speak");
+  }),
+  "voice.tts.feed": () => ({}),
+  "voice.tts.finish": () => ({}),
+  "voice.tts.stop": () => ({}),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
   "kanban.list": (p) => {
     kanbanCheck(p, false);

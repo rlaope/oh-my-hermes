@@ -5,6 +5,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>omher records your voice only after you press its microphone button, and sends the recording to your own Hermes to turn it into text.</string>
+	<string>omher records your voice only after you press its microphone or voice call button, and sends audio to your own Hermes (or OpenAI GPT-Live when you opt in to GPT-Live mode).</string>
 </dict>
 </plist>
