@@ -1072,6 +1072,8 @@ export interface OpMap {
       surface?: "voice-live";
       voice_context?: string;
       interrupted?: boolean;
+      /** False disables automatic `omher-thread` / `omher-thread-route` splitting for this main-chat send (default true). */
+      auto_thread?: boolean;
     };
     result: { input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
@@ -1081,7 +1083,7 @@ export interface OpMap {
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
   /** queued = taken; rejected = no agent saw it (safe to send normally); uncertain = may already be with the agent */
-  "chat.steer": { params: { bot: string; text: string; session?: string }; result: { status: "queued" | "rejected" | "uncertain" } };
+  "chat.steer": { params: { bot: string; text: string; session?: string; auto_thread?: boolean }; result: { status: "queued" | "rejected" | "uncertain" } };
   /** `/usage` or `/status` typed while the chat's turn runs: Hermes' `slash.exec` runs it at once, beside the turn; its
    *  answer comes as `command.output` (rule 48). */
   "chat.command": { params: { bot: string; text: string; session?: string }; result: Record<string, never> };

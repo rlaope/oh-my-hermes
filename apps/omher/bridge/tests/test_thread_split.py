@@ -124,6 +124,13 @@ class Parser(unittest.TestCase):
         # a person who types the head themselves keeps their words
         own = "[omher] Open threads: what is this?"
         self.assertEqual(ob.split_thread_hint(own), own)
+        # THREAD_HINT_OFF strips cleanly on readback and _thread_hint_state reads the latest state
+        sent_off = f"메인에서만 답해줘\n\n{ob.THREAD_HINT_OFF}"
+        self.assertEqual(ob.split_thread_hint(sent_off), "메인에서만 답해줘")
+        self.assertEqual(ob.chat_messages([{"role": "user", "text": sent_off, "row_id": 2}])[0]["text"], "메인에서만 답해줘")
+        self.assertEqual(ob._thread_hint_state([{"role": "user", "text": sent}]), "on")
+        self.assertEqual(ob._thread_hint_state([{"role": "user", "text": sent}, {"role": "user", "text": sent_off}]), "off")
+        self.assertIsNone(ob._thread_hint_state([{"role": "user", "text": own}]))
 
     def test_reopened_main_chat_shows_answers_without_blocks(self):
         rows = [{"role": "user", "text": "둘 다 해줘", "row_id": 1},
@@ -903,6 +910,112 @@ class WhoseTurn(BridgeCase):
             self.assertEqual(await self.answer(s, c), [("thread.split", None)])
             # a later turn naming an admission no send has stays nobody's
             self.assertEqual(await self.answer(s, c, aid="cron-2", mid=72, blk=B), [("thread.split_failed", "unasked")])
+
+
+class ThreadModeOff(BridgeCase):
+    async def opened(self, env: ThreadEnv):
+        s = await self.open(env)
+        ok(await s.req("chat.open", bot="kami"))
+        ok(await s.req("thread.list", bot="kami"))
+        return s
+
+    async def test_fresh_session_with_auto_thread_false_omits_hint_and_blocks_split_and_route(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("chat.send", bot="kami", text="메인에서만 해줘", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertEqual(submits[-1]["text"], "메인에서만 해줘")
+            self.assertNotIn(ob.THREAD_HINT_HEAD, submits[-1]["text"])
+            # even if the model hallucinates omher-thread / route blocks, nothing opens and no route/failure emits
+            c.push("message.start")
+            c.push("message.complete", {"id": "71", "text": f"처리할게요.\n\n{block(A)}", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual(to_threads(c), [])
+            self.assertEqual([e["event"] for e in s.events if e["event"].startswith("thread.")], [])
+
+    async def test_on_to_off_sends_off_note_once_then_none_and_re_enables_on_toggle(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            # Turn 1: Thread mode ON (default) -> appends full open-threads note
+            ok(await s.req("chat.send", bot="kami", text="첫 요청"))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertIn(ob.THREAD_HINT_SPLIT, submits[-1]["text"])
+            c.push("message.start")
+            c.push("message.complete", {"id": "1", "text": "네", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            s.events.clear()
+            # Turn 2: switched OFF -> sends THREAD_HINT_OFF once and blocks split blocks
+            ok(await s.req("chat.send", bot="kami", text="둘째 요청", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertTrue(submits[-1]["text"].endswith(ob.THREAD_HINT_OFF))
+            c.push("message.start")
+            c.push("message.complete", {"id": "2", "text": f"볼게요.\n\n{block(A)}", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual(to_threads(c), [])
+            self.assertEqual([e["event"] for e in s.events if e["event"].startswith("thread.")], [])
+            s.events.clear()
+            # Turn 3: still OFF -> omits note completely (0 extra hint tokens)
+            ok(await s.req("chat.send", bot="kami", text="셋째 요청", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertEqual(submits[-1]["text"], "셋째 요청")
+            c.push("message.start")
+            c.push("message.complete", {"id": "3", "text": "완료", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            s.events.clear()
+            # Turn 4: switched back ON -> sends full open-threads note again and allows split blocks
+            ok(await s.req("chat.send", bot="kami", text="넷째 요청", auto_thread=True))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertIn(ob.THREAD_HINT_SPLIT, submits[-1]["text"])
+            c.push("message.start")
+            c.push("message.complete", {"id": "4", "text": f"나눌게요.\n\n{block(A)}", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev)
+                          and any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual(len(to_threads(c)), 1)
+
+    async def test_reopened_chat_with_prior_split_hint_sends_off_note_once(self):
+        prior = f"이전 요청\n\n{ob.thread_hint([])}"
+        store = HermesStore()
+        async with ThreadEnv(store, answers={
+            "session.resume": {"session_id": test_bridge.MAIN_RUNTIME, "stored_session_id": ob_main(),
+                               "running": False, "messages": [{"role": "user", "text": prior, "row_id": 1}]},
+        }) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("chat.send", bot="kami", text="이제 스레드 껐어", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertTrue(submits[-1]["text"].endswith(ob.THREAD_HINT_OFF))
+            ok(await s.req("chat.send", bot="kami", text="다음 질문", auto_thread=False))
+            submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+            self.assertEqual(submits[-1]["text"], "다음 질문")
+
+    async def test_steer_with_auto_thread_false_blocks_split_for_rest_of_turn(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
+            await said(s, "시작해")
+            c.push("message.start", {}, admission_id="a-steer")
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
+            ok(await s.req("chat.steer", bot="kami", text="메인에서 그냥 끝내줘", auto_thread=False))
+            c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+            c.push("message.complete", {"id": "90", "text": f"볼게요.\n\n{block(A)}", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual(to_threads(c), [])
+            self.assertEqual([e["event"] for e in s.events if e["event"].startswith("thread.")], [])
+
+    async def test_non_boolean_auto_thread_is_refused(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            r1 = await s.req("chat.send", bot="kami", text="hi", auto_thread="no")
+            self.assertFalse(r1.get("ok"))
+            self.assertEqual(r1["error"]["code"], "bad_request")
+            r2 = await s.req("chat.steer", bot="kami", text="hi", auto_thread=0)
+            self.assertFalse(r2.get("ok"))
+            self.assertEqual(r2["error"]["code"], "bad_request")
 
 
 def ob_main() -> str:

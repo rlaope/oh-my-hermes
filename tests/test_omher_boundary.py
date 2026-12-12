@@ -434,6 +434,11 @@ RULES = (
     " admission's id and generation (`chat.discard`); omher never sends the lost turn again.",
     "an `omher-thread-route` block in an answer only asks the person whether to send their message to an open thread,"
     " and nothing is sent until they press Send there.",
+    "When the person turns Thread mode off for a bot (`auto_thread: false` on `chat.send` or `chat.steer`, saved per"
+    " bot on this computer in `omher.threadModeOff`, default on), the bridge omits the open-threads split note"
+    " (sending one `THREAD_HINT_OFF` note stripped on readback only when that main chat's history already carries a"
+    " split note) and opens no thread and emits no route card for that turn; existing threads and manual"
+    " `thread.create` stay unchanged.",
     "The SESSIONS entry is back as TERMINALS (the sidebar section, its `+` menu and background menu, ⌘N/⌘T and ⌘⇧[ ])"
     " and lists terminal sessions only:",
     "Chat mode is not offered (chat-mode CLI sessions are replaced by bot threads): no Chat/Terminal choice,",

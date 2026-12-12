@@ -731,6 +731,8 @@ export interface Ui {
   settingsPage: string;
   /** Sidebar: bots pinned to the top (in pin order). Saved on this computer. */
   pinned: string[];
+  /** Bots whose automatic Thread mode is turned off (`omher.threadModeOff`). Absent = ON (default). */
+  threadModeOff: string[];
   /** The roster: the bots the sidebar lists, in the order they joined (`omher.roster`). null until the first run of
    *  this build has chosen it (seedRoster). Other profiles on this computer join from the sidebar `+`. */
   roster: string[] | null;
@@ -1061,6 +1063,7 @@ export function initialState(): AppState {
       back: "chat",
       settingsPage: "general",
       pinned: readList("omher.pinned"),
+      threadModeOff: readList("omher.threadModeOff"),
       roster: readRoster(),
       focusAsk: null,
       session: null,
@@ -1590,6 +1593,7 @@ export type Action =
   | { type: "ui.closeSettings" }
   | { type: "system.note"; bot: string; text: string; now: number }
   | { type: "ui.pin"; bot: string; on: boolean }
+  | { type: "ui.threadMode"; bot: string; on: boolean }
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
@@ -2643,6 +2647,10 @@ function reduceAction(state: AppState, a: Action): AppState {
       const rest = state.ui.pinned.filter((b) => b !== a.bot);
       return { ...state, ui: { ...state.ui, pinned: a.on ? [...rest, a.bot] : rest } };
     }
+    case "ui.threadMode": {
+      const rest = state.ui.threadModeOff.filter((b) => b !== a.bot);
+      return { ...state, ui: { ...state.ui, threadModeOff: a.on ? rest : [...rest, a.bot] } };
+    }
     case "ui.roster":
       return { ...state, ui: { ...state.ui, roster: a.roster } };
     case "ui.order":
@@ -3266,6 +3274,8 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** Toggle automatic Thread mode (`omher-thread` splitting) for `bot` (default ON; saved on this computer). */
+  setThreadMode(bot: string, on: boolean): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -3362,6 +3372,8 @@ export interface Actions {
   newThreadWith(bot: string, first: string): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
+  /** Load `thread`'s messages into the store without switching away from the main chat (inline answer preview). */
+  peekThread(bot: string, thread: string): Promise<void>;
   /** Send in a thread; the first message names it. */
   threadSend(bot: string, thread: string, text: string, voice?: VoiceSendOptions): Promise<void>;
   /** Open or resume `bot`'s dedicated separate oh-my-her KakaoTalk companion chat. */
@@ -3745,6 +3757,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           text: wire,
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(attachment_ids.length ? { attachment_ids } : {}),
+          ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
           queued: true,
         });
         dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
@@ -3803,6 +3816,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         text: sent,
         ...(chip ? { reply_to: chip.session_id } : {}),
         ...(attachment_ids.length ? { attachment_ids } : {}),
+        ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
       });
       dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
     } catch (e) {
@@ -4700,6 +4714,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           bot,
           text: wire,
           ...(chip ? { reply_to: chip.session_id } : {}),
+          ...(state.ui.threadModeOff.includes(bot) ? { auto_thread: false } : {}),
           ...(voice ?? {}),
         });
         dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
@@ -4750,7 +4765,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "queue.steered", bot, id, ok: false, now: now(), unknown: true });
       }, STEER_REPLY_MS);
       try {
-        const status = (await bridge.request("chat.steer", { ...chatTarget(bot, botNames(state)), text: p.wire })).status;
+        const target = chatTarget(bot, botNames(state));
+        const status = (
+          await bridge.request("chat.steer", {
+            ...target,
+            text: p.wire,
+            ...(!target.session && state.ui.threadModeOff.includes(target.bot) ? { auto_thread: false } : {}),
+          })
+        ).status;
         ok = status === "queued";
         // Hermes could not say whether the agent saw it: the same as no answer, the person decides
         unknown = status === "uncertain";
@@ -5018,6 +5040,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.pin", bot, on });
       saveList("omher.pinned", state.ui.pinned);
     },
+    setThreadMode(bot, on) {
+      dispatch({ type: "ui.threadMode", bot, on });
+      saveList("omher.threadModeOff", state.ui.threadModeOff);
+    },
     listBot,
     moveBot(bot, to) {
       const order = selectSidebarBots(state).map((b) => b.name);
@@ -5190,6 +5216,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!thread) return selectBot(bot);
       dispatch({ type: "ui.thread", bot, thread });
       // a thread whose open failed (an automatic open refused by the 48-open cap, a gateway timeout) opens again
+      const c = state.chats[threadKey(bot, thread)];
+      if (!c?.loaded || c.openError) await openOnce(bot, thread);
+    },
+    async peekThread(bot, thread) {
       const c = state.chats[threadKey(bot, thread)];
       if (!c?.loaded || c.openError) await openOnce(bot, thread);
     },

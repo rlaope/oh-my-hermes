@@ -161,9 +161,9 @@ Protocol version 1: 152 ops, 57 events. `?` marks an optional param. Types are T
 | `chat.interrupt` | `bot`, `session?` | `Record<string, never>` |
 | `chat.open` | `bot`, `existing_only?` | `ChatOpenResult` |
 | `chat.reset` | `bot`, `session?` | `{ session_id: string; target_session_id: string; previous_target_session_id: string }` |
-| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?` | `{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
+| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
 | `chat.set_model` | `bot`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[] }` |
-| `chat.steer` | `bot`, `text`, `session?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
+| `chat.steer` | `bot`, `text`, `session?`, `auto_thread?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
 | `clarify.respond` | `bot`, `request_id`, `answer?`, `answers?`, `session?` | `Record<string, never>` |
 | `cli.title` | `agent`, `session`, `cwd?` | `{ title: string; model?: string; started?: number }` |
 | `cloud.connect` | `agent_id`, `account_id?` | `CloudConnectResult` |

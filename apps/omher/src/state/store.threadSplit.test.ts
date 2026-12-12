@@ -132,3 +132,46 @@ describe("a thread the bot just opened", () => {
     setLang("en");
   });
 });
+
+describe("per-bot Thread mode toggle and inline thread peek", () => {
+  it("omits auto_thread when ON (default), sends auto_thread:false on main chat when OFF, and never touches thread sends", async () => {
+    const { f, store, a } = await started();
+    expect(store.getState().ui.threadModeOff).toEqual([]);
+    await a.send("hello on");
+    expect(f.ops("chat.send").at(-1)).toEqual({ bot: "kami", text: "hello on" });
+
+    a.setThreadMode("kami", false);
+    expect(store.getState().ui.threadModeOff).toEqual(["kami"]);
+    await a.send("hello off");
+    expect(f.ops("chat.send").at(-1)).toEqual({ bot: "kami", text: "hello off", auto_thread: false });
+
+    // main-chat steer carries auto_thread: false while Thread mode is OFF
+    f.emit({ event: "turn.start", bot: "kami" } as BridgeEvent);
+    await a.send("steer off");
+    await tick();
+    expect(f.ops("chat.steer").at(-1)).toEqual({ bot: "kami", text: "steer off", auto_thread: false });
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" } as BridgeEvent);
+
+    // sending inside an existing manual/split thread never sets auto_thread
+    f.emit(split("th-manual"));
+    f.emit({ event: "turn.start", bot: "kami", session: "th-manual" } as BridgeEvent);
+    f.emit({ event: "turn.end", bot: "kami", session: "th-manual", outcome: "done" } as BridgeEvent);
+    await a.threadSend("kami", "th-manual", "inside thread");
+    expect(f.ops("chat.send").at(-1)).toEqual({ bot: "kami", session: "th-manual", text: "inside thread" });
+
+    // turning back ON restores default wire payload
+    a.setThreadMode("kami", true);
+    expect(store.getState().ui.threadModeOff).toEqual([]);
+    await a.send("hello on again");
+    expect(f.ops("chat.send").at(-1)).toEqual({ bot: "kami", text: "hello on again" });
+  });
+
+  it("peekThread loads a thread's answer into state without switching away from the main chat", async () => {
+    const { store, a } = await started();
+    expect(store.getState().ui.thread).toBeNull();
+    await a.peekThread("kami", "th-peek");
+    expect(store.getState().ui.thread).toBeNull();
+    const items = store.getState().chats[threadKey("kami", "th-peek")]?.items ?? [];
+    expect(items.some((i) => i.kind === "assistant" && i.text.includes("먼저 스크린샷"))).toBe(true);
+  });
+});

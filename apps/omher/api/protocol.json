@@ -2009,6 +2009,10 @@
           "optional": true,
           "type": "string[]"
         },
+        "auto_thread": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -2075,6 +2079,10 @@
     },
     "chat.steer": {
       "params": {
+        "auto_thread": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"

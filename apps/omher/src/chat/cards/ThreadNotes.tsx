@@ -7,41 +7,123 @@
 //   when that open fails the card says so and Send there stays for another try.
 import "./cards.css";
 import { useState } from "react";
-import { useStore, type ThreadLinkItem, type ThreadRouteItem } from "../../state/store";
+import { useStore, type Chat, type ThreadLinkItem, type ThreadRouteItem } from "../../state/store";
 import { t, tx } from "../../i18n";
 import { koText } from "../parts/textLang";
 import { StatusGlyph } from "../../threads/StatusGlyph";
 import { rowPreview, rowStatus } from "../../threads/ThreadTree";
 import { useNow } from "../../elsewhere/useNow";
 import { threadKey } from "../../threads/types";
+import { Markdown } from "../parts/Markdown";
+import { Spinner } from "../../ui";
+
+/** Latest assistant answer text in a thread's loaded chat, or null when none has arrived yet. */
+function latestThreadAnswer(chat: Chat | undefined): string | null {
+  const items = chat?.items ?? [];
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const it = items[i];
+    if (it && it.kind === "assistant" && it.text.trim()) return it.text.trim();
+  }
+  return null;
+}
 
 export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
   const s = useStore();
+  const key = threadKey(item.bot, item.thread);
+  const tChat = s.chats[key];
   const row = (s.threads[item.bot] ?? []).find((r) => r.thread === item.thread);
-  const nowMs = useNow(!!s.chats[threadKey(item.bot, item.thread)]?.turn, 10_000);
+  const status = row ? rowStatus(s, item.bot, row) : null;
+  const nowMs = useNow(!!tChat?.turn, 10_000);
   const pv = row ? rowPreview(s, item.bot, row, nowMs) : null;
+  const answer = latestThreadAnswer(tChat);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const canPreview =
+    status !== "running" &&
+    status !== "needs_you" &&
+    (answer !== null || (!!row && (status === "done" || status === "failed" || (row.message_count ?? 0) > 1)));
+
+  const togglePreview = async () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    setOpen(true);
+    if (!tChat?.loaded) {
+      setLoading(true);
+      try {
+        await s.peekThread(item.bot, item.thread);
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
   return (
-    <button
-      type="button"
-      className="line card-line th-link"
-      data-testid="thread-link"
-      data-thread={item.thread}
-      onClick={() => void s.openThread(item.bot, item.thread)}
-      title={t("thread.linkOpen", { title: item.title })}
-    >
-      <span className="line-ic" aria-hidden="true">
-        →
-      </span>
-      <span className="line-t">
-        {t("thread.link")} <span className="th-link-t">{item.title}</span>
-      </span>
-      {row && <StatusGlyph status={rowStatus(s, item.bot, row)} />}
-      {pv && pv.kind !== "none" && (
-        <span className={`th-link-sub th-sub-${pv.kind}`} data-testid="thread-link-sub">
-          {pv.text}
-        </span>
+    <div className="th-link-w">
+      <div className="th-link-row">
+        <button
+          type="button"
+          className="line card-line th-link"
+          data-testid="thread-link"
+          data-thread={item.thread}
+          onClick={() => void s.openThread(item.bot, item.thread)}
+          title={t("thread.linkOpen", { title: item.title })}
+        >
+          <span className="line-ic" aria-hidden="true">
+            →
+          </span>
+          <span className="line-t">
+            {t("thread.link")} <span className="th-link-t">{item.title}</span>
+          </span>
+          {status && <StatusGlyph status={status} />}
+          {pv && pv.kind !== "none" && (
+            <span className={`th-link-sub th-sub-${pv.kind}`} data-testid="thread-link-sub">
+              {pv.text}
+            </span>
+          )}
+        </button>
+        {canPreview && (
+          <button
+            type="button"
+            className={`th-link-pv${open ? " open" : ""}`}
+            aria-expanded={open}
+            aria-label={open ? t("thread.previewHide") : t("thread.previewShow")}
+            title={open ? t("thread.previewHide") : t("thread.previewShow")}
+            onClick={() => void togglePreview()}
+            data-testid="thread-link-preview-btn"
+          >
+            {open ? t("thread.previewHide") : t("thread.previewShow")}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="th-link-drawer" data-testid="thread-link-preview">
+          {loading && !answer ? (
+            <div className="th-link-empty">
+              <Spinner size={12} label={t("thread.previewLoading")} />
+              <span>{t("thread.previewLoading")}</span>
+            </div>
+          ) : answer ? (
+            <div className="th-link-body md">
+              <Markdown text={answer} />
+            </div>
+          ) : (
+            <div className="th-link-empty">{t("thread.previewEmpty")}</div>
+          )}
+          <div className="th-link-foot">
+            <button
+              type="button"
+              className="th-link-full"
+              onClick={() => void s.openThread(item.bot, item.thread)}
+              data-testid="thread-link-open-full"
+            >
+              {t("thread.previewOpen")} →
+            </button>
+          </div>
+        </div>
       )}
-    </button>
+    </div>
   );
 }
 
