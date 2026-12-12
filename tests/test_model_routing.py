@@ -70,7 +70,7 @@ class ResearchRoleTests(unittest.TestCase):
         # nothing until someone asks for it.
         self.assertEqual(deep["selected_reasoning_effort"], "xhigh")
         deep_codex = resolve_model_route("codex", role="research", requested_depth="deep")
-        self.assertEqual(deep_codex["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(deep_codex["selected_model"], "gpt-6.3-astra")
         self.assertEqual(deep_codex["selected_reasoning_effort"], "xhigh")
         outcomes = {entry["stage"]: entry["outcome"] for entry in deep["attempted"]}
         self.assertEqual(outcomes["research_depth"], "applied")
@@ -843,7 +843,7 @@ class ModelRouteResolverTests(unittest.TestCase):
         # Codex entry is Astra at xhigh. effort_change stays absent because the
         # user requested nothing (chain efforts never appear in effort_change).
         route = resolve_model_route("codex", role="brain")
-        self.assertEqual(route["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
         self.assertEqual(route["selected_reasoning_effort"], "xhigh")
         self.assertNotIn("effort_change", route)
 
@@ -1532,7 +1532,7 @@ class IdentityRoutingTests(unittest.TestCase):
         )
         self.assertEqual(route["status"], "routed")
         self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
         self.assertNotIn("identity_id", route)
         self.assertNotIn("identity_fingerprint", route)
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
@@ -1542,7 +1542,7 @@ class IdentityRoutingTests(unittest.TestCase):
         route = resolve_model_route("codex", role="brain", requested_identity="script-coding")
         self.assertEqual(route["status"], "routed")
         self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
         self.assertEqual(outcomes["requested_identity"], "unknown")
 
@@ -1674,7 +1674,7 @@ class ModelRouteCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             lines = [line for line in stdout.splitlines() if line.startswith("- ")]
             self.assertEqual(len(lines), len(MODEL_ROLES))
-            self.assertIn("gpt-6.2-astra xhigh* > gpt-6.2-sol high", stdout)
+            self.assertIn("gpt-6.3-astra xhigh* > gpt-6.2-sol high", stdout)
             self.assertNotIn("gpt-5.6", stdout)
             self.assertNotIn("claude-code", stdout)
 
