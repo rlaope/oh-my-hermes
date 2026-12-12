@@ -3564,6 +3564,8 @@ export const ko: Record<Key, string> = {
   "rooms.actions": "{name} 룸 메뉴",
   "rooms.namePh": "룸 이름 (예: 릴리스 트리아지)",
   "rooms.empty": "아직 생성된 룸이 없어요.",
+  "rooms.madeElsewhere": "다른 곳에서 만든 룸 ({count})",
+  "rooms.elsewhereBadge": "다른 곳",
   "rooms.sendPh": "룸에 메시지 보내기…",
   "rooms.send": "보내기",
   "rooms.stop": "중단",
