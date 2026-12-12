@@ -18,7 +18,7 @@ on:
       - "docs/omher/**"
       - "tests/test_omher_boundary.py"
       - "site/app-preview/**"
-      - "assets/omher-*"
+      - "assets/omher-**"
       - ".github/workflows/omher.yml"
       - ".github/workflows/omher-ci.yml"
       - ".github/workflows/omher-release.yml"
@@ -101,8 +101,9 @@ jobs:
           path: |
             ${{ runner.temp }}/hermes-host
             ${{ runner.temp }}/host-bootstrap-home
+            !${{ runner.temp }}/host-bootstrap-home/cache
             ${{ runner.temp }}/host-os-home
-          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v1
+          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v2
       - name: Acquire the immutable Hermes host and bootstrap its PM environment
         if: steps.hermes-host-cache.outputs.cache-hit != 'true'
         env:
@@ -254,8 +255,9 @@ jobs:
           path: |
             ${{ runner.temp }}/hermes-host
             ${{ runner.temp }}/host-bootstrap-home
+            !${{ runner.temp }}/host-bootstrap-home/cache
             ${{ runner.temp }}/host-os-home
-          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v1
+          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v2
       - name: Acquire the immutable Hermes host and bootstrap its PM environment
         if: steps.hermes-host-cache.outputs.cache-hit != 'true'
         env:

@@ -149,7 +149,10 @@ class ScopedPlanTests(unittest.TestCase):
             '"docs/omher/**"',
             '"tests/test_omher_boundary.py"',
             '"site/app-preview/**"',
-            '"assets/omher-*"',
+            '"assets/omher-**"',
+            '".github/workflows/omher.yml"',
+            '".github/workflows/omher-ci.yml"',
+            '".github/workflows/omher-release.yml"',
             '"CHANGELOG.md"',
         ):
             self.assertIn(expected_glob, compat)

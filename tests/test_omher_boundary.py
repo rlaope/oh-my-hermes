@@ -6,8 +6,10 @@ in a terminal with no arguments or as a chat with the fixed structured-mode argu
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 from functools import lru_cache
 import re
+from types import MappingProxyType
 import unittest
 from pathlib import Path
 
@@ -17,12 +19,12 @@ BRIDGE = ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py"
 
 
 @lru_cache(maxsize=1)
-def _bridge_ast() -> tuple[str, ast.Module, dict[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
+def _bridge_ast() -> tuple[str, ast.Module, Mapping[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
     """Read and parse omher_bridge.py once per process; callers only inspect the AST."""
     source = BRIDGE.read_text(encoding="utf-8")
     tree = ast.parse(source)
     fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    return source, tree, fns
+    return source, tree, MappingProxyType(fns)
 SHELL = ROOT / "apps" / "omher" / "src-tauri" / "src"
 UI_AGENTS = ROOT / "apps" / "omher" / "src" / "sessions" / "agents.ts"
 # Rule 11's allow-list: the built-ins (sessions.rs AGENTS) and the generic ACP agents (acp_agents.rs ACP_LIST, one
