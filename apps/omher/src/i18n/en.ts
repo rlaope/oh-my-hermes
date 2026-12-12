@@ -2479,6 +2479,7 @@ export const en = {
   "thread.splitFailed": "The thread “{title}” did not open: {error}",
   "thread.splitSendFailed": "The thread “{title}” opened, but its task was not sent: {error}",
   "thread.splitLimit": "Not opened, a turn opens at most 3 threads: “{title}”",
+  "thread.splitUnasked": "Not opened: the bot suggested the thread “{title}” in a turn you did not start",
   "thread.taskFrom": "Handed over by {name} from the main chat",
   "thread.taskAsked": "You asked:",
   "thread.taskAskedTip": "Show this message in the main chat",

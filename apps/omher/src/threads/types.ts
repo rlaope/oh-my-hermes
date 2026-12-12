@@ -66,7 +66,7 @@ export type ThreadEvent =
   /** An ```omher-thread``` block of the answer `message` opened no thread (`stage` create), or its thread was made
    *  but its task could not be sent there (`stage` send, `thread` set), or it came after the turn's three threads
    *  (`stage` limit, no error): the main chat says so, with Hermes' reason. */
-  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send" | "limit"; error: string; thread?: string };
+  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send" | "limit" | "unasked"; error: string; thread?: string };
 
 const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route", "thread.split_failed"]);
 

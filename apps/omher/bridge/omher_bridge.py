@@ -13709,8 +13709,14 @@ class Conn:
         # None: unknown); None when the words are not known for sure (an automation's turn, an uncertain steer, two
         # steers taken at once): the threads it opens quote nothing rather than the wrong words
         self.split_asked: dict | None = None
-        self.split_fresh = False  # split_asked was sent while no turn ran: the next turn to start is its own
-        self.split_waiting: dict[str, dict] = {}  # admission id -> a message Hermes queued behind a running turn
+        # The person's main-chat sends whose turn has not started yet, oldest first, as {asked, aid?}: ``asked`` is the
+        # quote (None for a `/` command or a /goal's first turn: the person's turn, with no words to quote); ``aid``
+        # the admission id Hermes' submit answer named (absent until that answer, or for a gateway that names none).
+        # `_split_start` hands each to the turn that answers it (`_split_answer`: only such a turn opens threads).
+        self.split_sends: list[dict] = []
+        self.split_mine = False  # this main-chat turn is the person's (their send started it, or they steered it)
+        self.split_aid: str | None = None  # the running main-chat turn's admission id, as its message.start said
+        self.split_unasked: set[str] = set()  # blocks refused this turn as unasked: a later steer may still open them
         self.split_steers: list[dict | None] = []  # steers Hermes took (None: uncertain), read at the next tool result
         self.split_slot = 0  # steer rows of this turn so far (-1: after an uncertain steer, rows cannot be matched)
         self.split_turn: list[dict] = []  # the inputs this turn answered: their Hermes row ids come at its end
@@ -14327,6 +14333,10 @@ class Bridge:
         conn.in_turn = False
         conn.main_id = conn.main_stored = conn.generation = None
         conn.lost_turns = {}
+        # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
+        # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
+        conn.split_turn, conn.split_asked, conn.split_sends, conn.split_steers = [], None, [], []
+        conn.split_mine, conn.split_aid, conn.split_unasked = False, None, set()
         conn.prompts.clear()
         folders = list(conn.folders.values())
         conn.folders.clear()
@@ -14616,8 +14626,10 @@ class Bridge:
         t.turn_seen = self.clock()
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
-            conn.split_over = set()
+            conn.split_over, conn.split_unasked = set(), set()
             conn.split_steers = []
+            # a later turn this bridge does not see start is nobody's (its blocks open nothing)
+            conn.split_turn, conn.split_mine, conn.split_aid = [], False, None
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
@@ -14686,14 +14698,8 @@ class Bridge:
                 t.waking = p.get("display_kind") == "process_complete"
                 if chat is None:  # a new turn (also after a dropped one that never ended): its own blocks only
                     conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
-                    conn.split_over = set()
-                    # the person's words this turn answers: the message Hermes queued for this admission, or the one
-                    # sent while no turn ran; any other turn (an automation's) quotes nothing
-                    asked = conn.split_waiting.pop(aid, None) if isinstance(aid, str) else None
-                    if asked is None and conn.split_fresh:
-                        asked = conn.split_asked
-                    conn.split_asked, conn.split_fresh, conn.split_steers, conn.split_slot = asked, False, [], 0
-                    conn.split_turn = [asked] if asked else []
+                    conn.split_over, conn.split_unasked, conn.split_steers, conn.split_slot = set(), set(), [], 0
+                    self._split_start(conn, aid)
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -15332,9 +15338,9 @@ class Bridge:
             else:
                 text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
         input_id = str(uuid.uuid4())
-        # the person's words, quoted on the threads the turn answering them opens (`split_asked`)
+        # the person's words, quoted on the threads the turn answering them opens (`split_asked`); a `/` command (a
+        # skill, `/plan ...`) and a /goal's first turn are the person's turn too, with no words to quote
         asked = {"text": p["text"].strip(), "input": input_id} if chat is None and not command else None
-        waits = conn.in_turn  # a turn runs: Hermes queues this one, and its own turn starts later
         await self._probe_clarify_batch(conn)
         queued = p.get("queued") is True
         goal = command and GOAL_COMMAND.match(text.lstrip()) is not None
@@ -15343,14 +15349,18 @@ class Bridge:
             text = kick
         attachments = _take_staged_attachments(conn, main, attachment_ids)
         if text:
-            before = (conn.split_asked, conn.split_fresh)
-            if asked is not None and not waits:  # set before the submit: the turn's start can beat its reply
-                conn.split_asked, conn.split_fresh = asked, True
+            # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
+            # the turn's start can beat its reply
+            send = {"asked": asked, "input": input_id} if chat is None else None
+            if send is not None:
+                conn.split_sends.append(send)
+                while len(conn.split_sends) > 32:
+                    conn.split_sends.pop(0)
             try:
                 res = await self._submit(conn, main, text, input_id, queued, attachments=attachments)
             except Exception:
-                if asked is not None and conn.split_asked is asked:
-                    conn.split_asked, conn.split_fresh = before
+                if send is not None:
+                    conn.split_sends = [s for s in conn.split_sends if s is not send]
                 raise
             res = res if isinstance(res, dict) else {}
             if her_prime and chat is not None:
@@ -15359,10 +15369,20 @@ class Bridge:
                 conn.hint_sig = note
             if asked is not None and type(res.get("user_row_id")) is int:
                 asked["row"] = str(res["user_row_id"])
-            if asked is not None and waits and isinstance(res.get("admission_id"), str):
-                conn.split_waiting[res["admission_id"]] = asked
-                while len(conn.split_waiting) > 32:
-                    conn.split_waiting.pop(next(iter(conn.split_waiting)))
+            aid = res.get("admission_id")
+            if send is not None and command and not isinstance(aid, str) \
+                    and res.get("status") not in ("started", "streaming", "queued"):
+                # a command Hermes answered without admitting a model turn: no turn of the person's waits for it
+                conn.split_sends = [s for s in conn.split_sends if s is not send]
+            # Hermes named the send's admission (started or queued alike): only the turn with that id is the
+            # person's; when that turn already started, it is theirs from here on
+            if send is not None and isinstance(aid, str) and any(s is send for s in conn.split_sends):
+                if conn.in_turn and conn.split_aid == aid and not conn.split_mine:
+                    conn.split_sends = [s for s in conn.split_sends if s is not send]
+                    conn.split_mine, conn.split_asked = True, asked
+                    conn.split_turn = [asked] if asked else []
+                else:
+                    send["aid"] = aid
         if chat is not None and chat.kind == "thread" and not chat.title:
             await self._name_thread(conn, chat, p["text"])
         # behind a turn Hermes lost in a restart: Hermes keeps it in its queue and runs it only after that turn is
@@ -16923,8 +16943,12 @@ class Bridge:
 
     def _split_answer(self, conn: Conn, aid: str, creates: list[dict], route: dict | None) -> None:
         """One answer's blocks, once per answer id. Threads open at once, at most SPLIT_MAX per turn, a block the
-        turn already acted on (the final text repeating a streamed answer) never again. A route waits for the turn's
-        end and goes only when the turn opened no thread; the turn's first route counts."""
+        turn already acted on (the final text repeating a streamed answer) never again. Only a turn the person
+        started (their `chat.send`, a `/` command or a /goal's first turn included: `_split_start`) or steered
+        (`_split_steered`) opens threads: in any other main-chat turn (a background completion, an automation's
+        delivery, a turn this bridge did not see start) a block opens nothing and the main chat says which one, once
+        per turn (stage unasked); the person's certain steer later in that turn lets a repeat of it open. A route
+        waits for the turn's end and goes only when the turn opened no thread; the turn's first route counts."""
         if aid in conn.split_done:
             return
         conn.split_done.add(aid)
@@ -16933,7 +16957,12 @@ class Bridge:
             key = json.dumps(block, sort_keys=True, ensure_ascii=False)
             if key in conn.split_keys or key in conn.split_over:
                 continue
-            if len(conn.split_keys) < SPLIT_MAX:
+            if not conn.split_mine:  # the person neither started nor steered this turn: no thread, no task sent
+                if key not in conn.split_unasked:  # reported once; a later steer this turn may still open it
+                    conn.split_unasked.add(key)
+                    self._spawn(self.emit("thread.split_failed", conn.name, title=block["title"], message=aid,
+                                          stage="unasked", error=""))
+            elif len(conn.split_keys) < SPLIT_MAX:
                 conn.split_keys.add(key)
                 fresh.append(block)
             else:  # past the turn's limit: no thread, and the main chat says which block was not opened
@@ -16945,12 +16974,42 @@ class Bridge:
         if fresh:
             self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked))
 
+    def _split_start(self, conn: Conn, aid) -> None:
+        """A main-chat turn starts (``aid``: the admission id its message.start names, or None): whether it is the
+        person's, and the words its threads quote. It is theirs only when it answers one of their own sends
+        (``split_sends``): the send Hermes named this admission id for in its submit answer, or the send whose input
+        id Hermes' pending list (``session.info``) gives for it. A start that names no admission id (a gateway that
+        names none) takes the person's oldest send still waiting, in send order. A start naming an admission id
+        none of the sends has is not the person's, even while a send's submit answer is still on its way: when that
+        answer then names this very admission, `op_chat_send` hands the send to the running turn. A send whose
+        answer named no admission id is so taken only by a start that names none either; a start that names one it
+        cannot be matched to is nobody's (fail closed: a background completion or automation Hermes admitted first
+        never borrows the person's send). Any other turn (an automation's, a background completion) is nobody's."""
+        conn.split_aid = aid if isinstance(aid, str) else None
+        sends, send = conn.split_sends, None
+        if conn.split_aid is None:
+            send = sends[0] if sends else None
+        else:
+            send = next((s for s in sends if s.get("aid") == aid), None)
+            if send is None and conn.pending_inputs.get(aid):
+                send = next((s for s in sends if s["input"] == conn.pending_inputs[aid]), None)
+        if send is not None:
+            sends.remove(send)
+        conn.split_mine = send is not None
+        conn.split_asked = send["asked"] if send else None
+        conn.split_turn = [conn.split_asked] if conn.split_asked else []
+
     def _split_steered(self, conn: Conn) -> None:
         """The steers Hermes took joined the main-chat turn at this tool result: what the turn answers from here on.
-        One certain steer: its words (and its place among the turn's steer rows); none certain or two at once: none."""
+        Any certain steer makes the turn the person's (its blocks open threads from here on); an uncertain one (no
+        answer, or a plain live-agent ``rejected``) does not, since Hermes may not have read it (fail closed). One
+        certain steer: its words are quoted (with its place among the turn's steer rows); none certain or two at
+        once: none quoted."""
         took, conn.split_steers = conn.split_steers, []
         for one in took:
             conn.split_slot = conn.split_slot + 1 if one is not None and conn.split_slot >= 0 else -1
+        if any(one is not None for one in took):
+            conn.split_mine = True
         one = took[0] if len(took) == 1 else None
         conn.split_asked = {"text": one["text"], "slot": conn.split_slot if conn.split_slot > 0 else None} if one else None
         if conn.split_asked:
