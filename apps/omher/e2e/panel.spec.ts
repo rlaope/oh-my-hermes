@@ -178,7 +178,7 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
-  // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone),
+  // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone, voice call, voice call mode),
   // then leaves the page instead of entering the hidden panel
   await expect(page.getByTestId("composer")).toBeFocused();
   await page.keyboard.press("Tab");
@@ -187,6 +187,10 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await expect(page.getByTestId("composer-model")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("mic")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("voice-call")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("voice-call-mode")).toBeFocused();
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   await page.keyboard.press("Tab");
