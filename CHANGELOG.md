@@ -9,6 +9,11 @@ All notable changes will be documented here.
   rooms quiet for 7+ days (`Nd quiet`, en/ko/ja/zh). A multi-select mode in the Rooms sidebar (with a one-click
   "Select quiet" helper) lets the person pick several rooms and disband them together through a confirmation dialog
   listing the rooms to be ended, reporting any partial failure without hiding the remaining rooms.
+- **omher 1.3.1.** Hotfix eliminating sidebar BOTS / TERMINALS auto-split sawtooth oscillation on fractional DPI and
+  Windows font metrics: `useAutoSplit` no longer observes the `BOTS` and `TERMINALS` sections it resizes and measures
+  list content height purely from direct children (never feeding back through `scrollHeight`), `useOpenBotRoom`
+  observes the sidebar container instead of the `BOTS` section itself, `useEdgeFade` skips redundant `dataset` writes,
+  and `.ss-h` uses an explicit integer `line-height: 15px`.
 - **omher: rooms a script or another client made sit apart from the person's own (BOUNDARY rule 98).** Hermes
   records no maker for a hosted room, so the test rooms a script made looked exactly like the person's. The bridge now
   adds each room omher creates to `~/.omher/rooms/created.json` (600, newest 500 and fewer when non-ASCII names would
