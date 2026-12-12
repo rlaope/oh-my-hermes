@@ -133,7 +133,8 @@ from ..plugin_bundle.omh.provider_detection import (
 from ..plugin_bundle.omh.runtime_paths import default_hermes_home
 from ..plugin_pack import PLUGIN_NAME, PluginPackError, install_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, PluginContentProtectedError
-from ..install.self_update import PROFILE_REPAIR_EXIT_CODE, names_flag
+from ..install.self_update import PROFILE_REPAIR_EXIT_CODE, names_flag, set_update_channel
+from ..install.self_update_state import load_state as load_self_update_state
 from ..probe import probe_capabilities
 from ..release import (
     COMMIT_SHA_RE,
@@ -343,6 +344,9 @@ def _requested_release(args: argparse.Namespace) -> ReleaseSelection:
     the package URL with no channel. Only an install that records nothing,
     or an editable development checkout, keeps the `preview` default.
     """
+    planned = getattr(args, "planned_release", None)
+    if isinstance(planned, ReleaseSelection):
+        return planned
     if args.channel is not None or args.version or args.package_url:
         return package_url_for(args.channel or "preview", args.version or "", args.package_url or "")
     record = _installed_direct_url() or {}
@@ -358,34 +362,21 @@ def _requested_release(args: argparse.Namespace) -> ReleaseSelection:
     return package_url_for("preview")
 
 
-def _installer_self_update_release(args: argparse.Namespace, requested: ReleaseSelection) -> ReleaseSelection | str:
-    """The release an installer-managed `omh update` moves the command package to, or why it should not move.
-
-    An explicit `--channel`, `--version`, or `--package-url` wins. Otherwise the
-    installed package's PEP 610 record keeps its channel, as `_requested_release`
-    does for setup: a stable install moves to the newest published release
-    instead of the `main` archive, and is left alone when it is already on it or
-    when the newest release cannot be read. A `main` install, or one that records
-    nothing, keeps tracking `main`.
-    """
-    if args.channel is not None or args.version or args.package_url:
-        return requested
-    installed = release_from_direct_url(_installed_direct_url() or {})
-    if installed is None or installed.channel != "stable":
-        return requested
+def _installer_self_update_release(on_stable: bool) -> ReleaseSelection | str:
+    """Resolve latest for a stable target. A switch needs the wheel even at the same version."""
     from ..tui.update_notice import fetch_latest, is_newer
 
     try:
         latest = fetch_latest()
     except Exception as exc:  # urllib can raise http.client errors this module may not import; any failure skips the move
         detail = _bounded_command_error(str(exc)) or type(exc).__name__
-        return f"could not read the newest stable release ({detail}); pass --version or --channel"
+        return f"could not read the newest stable release ({detail}); retry or pass --channel stable --version <version>"
     if not RELEASE_WHEEL_VERSION_RE.fullmatch(latest):
-        return f"the newest published release {latest!r} is not a stable version; pass --version or --channel"
-    # Only ever forward: the release workflow creates the GitHub release before
+        return f"the newest published release {latest!r} is not a stable version; pass --channel stable --version <version>"
+    # Stable to stable only ever moves forward: the workflow creates the GitHub release before
     # `npm publish`, so npm's `latest` can trail an install made from the new
     # release's wheel, and installing it would downgrade the command package.
-    if not is_newer(latest, __version__):
+    if on_stable and not is_newer(latest, __version__):
         if latest == __version__:
             return f"already on the newest stable release v{latest}"
         return f"installed v{__version__} is newer than the newest published release v{latest}; pass --version to move"
@@ -596,12 +587,36 @@ def _install_result(args: argparse.Namespace) -> dict[str, object]:
     return result
 
 
+def _cmd_set_update_channel(args: argparse.Namespace) -> int:
+    if (
+        args.channel or _explicit_release_metadata_supplied(args) or args.from_skills_dir or args.source
+        or args.full or args.core or args.pack or args.recover_known_good or args.restart_gateway
+        or args.force or args.command_package_updated
+    ):
+        raise OmhError("--set-channel only saves a preference; run `omh update` separately")
+    managed = _managed_command_runtime()
+    if not managed["managed"] or _command_package_update_guidance()[0] in COMMAND_PACKAGE_UPDATE_COMMANDS:
+        raise OmhError("--set-channel requires a curl or PowerShell installer-managed OMH command")
+    set_update_channel(Path(str(managed["venv_dir"])), args.set_channel, dry_run=args.dry_run)
+    if _wants_json(args):
+        _print_json({"schema_version": "omh_update_channel/v1", "channel": args.set_channel, "dry_run": args.dry_run})
+    else:
+        label = "main (preview)" if args.set_channel == "preview" else "stable (release)"
+        print(f"{'Would set' if args.dry_run else 'Set'} update channel for this install: {label}.")
+        if not args.dry_run:
+            print("Run `omh update` to install it.")
+    return 0
+
+
 def cmd_update(args: argparse.Namespace) -> int:
+    if getattr(args, "set_channel", None):
+        return _cmd_set_update_channel(args)
     self_update = _command_package_self_update_plan(args)
     if self_update.get("should_update"):
         if not getattr(args, "dry_run", False):
             return _run_command_package_self_update(args, self_update)
         args.command_package_would_update = _self_update_target_label(self_update)
+        args.planned_release = self_update.get("release")
     # Explicit local skill sources retain the content-only install contract.
     if args.from_skills_dir or args.source:
         code = cmd_install(args)
@@ -1745,11 +1760,7 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
         return {"should_update": False, "reason": f"{SELF_UPDATE_SKIP_ENV} is set"}
     if getattr(args, "from_skills_dir", None) or getattr(args, "source", None):
         return {"should_update": False, "reason": "explicit skill source updates workflows only"}
-    try:
-        release = package_url_for(args.channel or "preview", args.version or "", args.package_url or "")
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if release.channel == "local" and release.package_url == "local":
+    if args.channel == "local" and not args.package_url:
         return {"should_update": False, "reason": "local updates require an explicit package source"}
     package_manager, update_instruction = _command_package_update_guidance()
     update_arguments = COMMAND_PACKAGE_UPDATE_ARGUMENTS.get(package_manager)
@@ -1762,7 +1773,7 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
     if update_arguments is not None and (
         launcher is not None or homebrew_commands is not None
     ):
-        if _explicit_release_metadata_supplied(args):
+        if _explicit_release_metadata_supplied(args) or args.channel == "stable":
             raise OmhError(
                 "package-manager installs accept the default published update only; "
                 "use the owning manager directly for an explicit version or package URL"
@@ -1835,18 +1846,44 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
         }
     managed = _managed_command_runtime()
     if not managed["managed"]:
+        if args.channel == "stable" and not (args.version or args.package_url):
+            raise OmhError("selecting the newest stable release requires an installer-managed OMH command")
         return {"should_update": False, "reason": managed["reason"]}
-    target = _installer_self_update_release(args, release)
-    if isinstance(target, str):
-        return {"should_update": False, "reason": target}
-    return {
+    plan: dict[str, object] = {
         "should_update": True,
         "method": "installer",
-        "release": target,
         "python": managed["python"],
         "venv_dir": managed["venv_dir"],
         "reason": "running from installer-managed command package venv",
     }
+    if getattr(args, "recover_known_good", False):
+        return plan
+    legacy = Path(str(managed["venv_dir"]))
+    saved = load_self_update_state(legacy.parent, legacy).get("update_channel")
+    if saved not in (None, "stable", "preview"):
+        raise OmhError("invalid saved update channel; use `omh update --set-channel stable` or `--set-channel main`")
+    installed = release_from_direct_url(_installed_direct_url() or {})
+    on_stable = installed is not None and installed.channel == "stable"
+    default_channel = saved or ("stable" if on_stable else "preview")
+    channel = args.channel or default_channel
+    if channel in ("stable", "preview") and channel != default_channel and not saved:
+        # A one-run override replaces the PEP 610 record. Keep the previous
+        # default across that switch, even before the first --set-channel.
+        plan["preserve_channel"] = default_channel
+    if args.version or args.package_url:
+        plan["release"] = _requested_release(args)
+    elif channel == "stable":
+        target = _installer_self_update_release(on_stable)
+        if isinstance(target, str):
+            if not on_stable:
+                raise OmhError(target)
+            # No move: refresh from the installed package, not an unversioned target.
+            args.channel = None
+            return {"should_update": False, "reason": target}
+        plan["release"] = target
+    else:
+        plan["release"] = package_url_for("preview")
+    return plan
 
 
 def _self_update_target_label(plan: dict[str, object]) -> str:
@@ -7599,11 +7636,12 @@ def _add_common_install_options(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--channel",
         choices=RELEASE_CHANNELS,
+        metavar="{release,stable,main,preview,local}",
         type=normalize_release_channel,
         default=None,
         help=(
-            "Release channel metadata for this install/update; defaults to what the installed package records, "
-            "else preview. `main` is an alias of preview, the channel that tracks branch main."
+            "Select a channel for this run: release (stable), main (preview), or local. "
+            "Installer-managed updates follow the saved channel, otherwise the installed package."
         ),
     )
     p.add_argument("--version", default="", help=f"Stable release version such as {__version__} or v{__version__}.")
@@ -7807,6 +7845,11 @@ def _add_top_level_commands(sub) -> None:
 
     update = sub.add_parser("update", help="Refresh OMH from a preview, stable, local, or explicit package source.")
     _add_common_install_options(update)
+    update.add_argument(
+        "--set-channel", type=normalize_release_channel, choices=("stable", "preview"),
+        metavar="{release,stable,main,preview}",
+        help="Save the channel for this installer-managed command and exit. Run `omh update` to install it.",
+    )
     update.add_argument("--json", action="store_true", help="Print the full machine-readable update payload.")
     update.add_argument("--yes", action="store_true", help="Ask nothing, the gateway restart question included.")
     update.add_argument("--interactive", action="store_true", help="Accepted for compatibility.")

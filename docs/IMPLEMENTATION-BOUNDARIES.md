@@ -121,8 +121,9 @@ check-then-use window remains under the per-user temp root.
   nothing is asked without an OMH home. `src/tui/update_notice.py`
   is another in-process network client in `src/`. Only `tui/app.py` and
   `commands/setup.py` may import it; the latter calls `fetch_latest` once in
-  an explicit `omh update` on an installer-managed stable install, to pick the
-  release wheel it is about to download, and never moves on a failed read.
+  an explicit installer-managed `omh update` targeting the latest stable release
+  (including a switch from main or a dry run), to pick the release wheel.
+  It never moves on a failed read. `--set-channel` alone makes no request.
 - **Show-reel provider scripts**: `src/skills/show_reel_toolkit/scripts/eleven.py`
   and `narrate.py` (ElevenLabs TTS/STT/SFX/music by spawning `curl`, key from
   `ELEVENLABS_API_KEY` only, passed on curl's stdin) and `codex_ref_image.sh`
@@ -391,8 +392,8 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   off`, or an explicit `omh update-check` `off` (a stored mode, not the
   default). `src/tui/update_notice.py` is another client in
   `NETWORK_CLIENT_BRIDGES`. Only `src/tui/app.py` and `src/commands/setup.py`
-  may import it; the latter reads `latest` once in an explicit `omh update` on
-  an installer-managed stable install to pick the release wheel to download.
+  may import it; the latter reads `latest` once in an explicit installer-managed
+  `omh update` targeting the latest stable release, never to save the preference.
 - Local proofreader (scoped exception, owner-approved 2026-11-18, automatic
   checks opt-in): inline marks in main/clarify free-text fields, on Alt+P or,
   only with `OMH_PROOFREAD=1` (off by default), after 600 ms quiet, with explicit

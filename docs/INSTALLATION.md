@@ -5615,11 +5615,8 @@ no channel, since the package manager owns that. Any other recorded URL, such
 as a fork or a local wheel, is recorded as the package URL with no channel.
 Pass `--channel`, `--version`, or `--package-url` to `omh setup` to name one.
 
-> **`omh update` still defaults to `preview`.** Only the installer default
-> moved. Until the release-version lookup has a home inside `omh` that does not
-> break its no-network boundary, a plain `omh update` keeps fetching the branch
-> archive. To get the slim path from `omh update` today, name the release:
-> `omh update --channel stable --version <version>`.
+> `omh update` follows the installed channel unless you [select another
+> channel](#update-channels). A fresh stable install stays on releases.
 
 Releases published before the wheel-publishing workflow existed carry no
 asset. If a stable install reports a 404 for the wheel, install that tag from
@@ -6373,6 +6370,41 @@ update the CLI itself. Successful command package updates print a compact line
 such as `OMH command: 1.0.1 -> 1.0.4 (updated)` or
 `OMH command: main@old -> main@new (updated)` before the workflow summary.
 
+### Update channels
+
+For curl and PowerShell installs, choose a default once, then run `omh update`
+whenever you want the latest build on that channel:
+
+```sh
+omh update --set-channel main
+omh update --dry-run
+omh update
+```
+
+`main` (also called `preview`) downloads the unreleased
+[upstream main archive](https://github.com/rlaope/oh-my-hermes/archive/refs/heads/main.zip),
+regardless of your current directory, fork, or Git remotes. To return to the
+newest published release without looking up a version:
+
+```sh
+omh update --set-channel release
+omh update
+```
+
+`release` (also called `stable`) uses the published version from npm's `latest`
+and the matching GitHub release wheel. Switching from `main` can install an
+equal or older version. A failed lookup never switches you to `main`.
+
+`--set-channel` only saves a preference in the install's `self-update.json`,
+shared by all profiles using that command. It does not download or install
+anything. Add `--dry-run` to preview the setting without saving it. JSON reports
+the canonical channel (`preview` or `stable`). Without a saved choice, updates
+follow the installed package's source, falling back to `preview` if unknown.
+
+For one update only, use `omh update --channel main` or
+`omh update --channel release`. The next plain `omh update` follows the prior
+default. Package-manager and unmanaged installs cannot save a channel.
+
 ### Package-manager command updates
 
 When Homebrew, Bun, or npm installed the command, `omh update` uses the matching
@@ -6390,9 +6422,7 @@ installation; that creates a second independently managed `omh` command.
 
 Advanced operators using installer-managed commands can still pin or test a
 different command package with
-`omh update --channel stable --version <version>`. A plain `omh update` on an
-installer-managed command tracks branch `main` (the `preview` channel), and
-`--channel main` is accepted as another name for `--channel preview`.
+`omh update --channel stable --version <version>`.
 Package-manager installs reject `--version`, `--package-url`, and
 `--source-ref` rather than silently installing a different release; use that
 manager directly for an intentional CLI rollback. They also refuse
@@ -6501,7 +6531,7 @@ On disk, under the managed root:
 current -> generations/<id>     # the single activation pointer
 generations/<id>/venv           # that generation's command environment
 generations/<id>/skills         # that generation's workflow pack
-self-update.json                # private activation state (self_update_state/v1)
+self-update.json                # private activation state and optional update_channel (self_update_state/v1)
 generation-holds/               # lock files of open OMH TUIs, one per process
 venv/                           # the pre-generation environment, kept as fallback
 ```

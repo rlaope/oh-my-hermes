@@ -1083,7 +1083,7 @@ NETWORK_CLIENT_BRIDGES: dict[str, str] = {
         "`<omh_home>/tui/update-check.json`); HTTPS only, a 3 s socket timeout, redirects off that host refused, the "
         "reply bounded and only its version kept; sends nothing about the person; off with "
         "OMH_TUI_UPDATE_CHECK=0, `omh theme update-check off`, or `omh update-check` stored as off. Its one other "
-        "caller is the explicit `omh update` on an installer-managed stable install, which calls `fetch_latest` "
+        "caller is the explicit installer-managed `omh update` targeting latest stable, which calls `fetch_latest` "
         "once to pick the release wheel it is about to download (`commands/setup.py:_installer_self_update_release`); "
         "documented as a scoped exception in CLAUDE.md and AGENTS.md."
     ),
