@@ -4,14 +4,45 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
+  connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
+  their own guidance. An image MEDIA line in a thread renders as a picture.
+- **omher: voice input is transcribed while you speak.** The recording is sent in whole-file slices one request at
+  a time, so the draft fills during recording and stopping waits for at most the last slice; slices never pile up
+  when Hermes transcribes slower than speech.
 - **`omh memory review --candidate <id>` no longer reports a decided candidate as pending (#3554).** A rejected,
   approved, superseded or retired candidate stays inspectable by id: its card now carries its stored `status`,
   `recommended_action` is `none`, approve and reject are disabled, and `pending_count` counts only candidates that
   still await review. A pending candidate keeps its actions; no candidate decision changes.
-- **omher: sidebar threads survive a reload or a slow or failing thread list.** The last thread list is shown at
-  once from a local cache while the bridge answers; a failed read is retried, and after repeated failures one line
-  ("Couldn't load threads · Retry") offers a manual retry without dropping the rows. The thread that was open reopens
-  after a reload, and a saved sidebar divider keeps the open bot's threads in view (extra rows fold into "N more").
+- **omher 1.3.0.** Cool-slate visual redesign across chat, sidebar, terminals, and settings; a Details Overview
+  card, widened `Cmd+T` / `Ctrl+Shift+T` session launcher, `All / Spaces / Bots` sidebar switcher, and live-turn
+  timeline progress stacking; plus cached sidebar thread lists, opt-in next-prompt suggestions, plan origin badges,
+  and an SSH thread-split fix.
+  - **Cool-slate redesign & frosted composer (#3548):** neutral cool-slate surfaces paired with multi-palette accents
+    (preserving OMH pink-violet by default and flat Hermes styling), unified xterm themes, 14 3D jelly bot avatars,
+    bottom-left composer model picker, always-on ambient frosted snow aura with keystroke sparks (toggleable in
+    Settings › Appearance and via hover `Hide snow`), collapsible and resizable sidebar Rooms with right-click menu
+    (Rename, Room settings, New room, Delete), full-surface paused-terminal resume card, and updated English landing
+    page and demo video.
+  - **Details Overview, `Cmd+T` launcher, `Bots` sidebar tab & timeline stacking (#3555):** Antigravity-style
+    Overview summary card at the top of the right-hand Details panel (zero extra RPCs, 7-tab contract preserved),
+    `Cmd+T` / `Ctrl+Shift+T` opening the widened centered `NewSessionMenu` everywhere with full keyboard navigation,
+    sidebar mode switcher updated to `All / Spaces / Bots`, live `Working · elapsed · skills` and subagent cards
+    following beneath the latest muted left-bar interim progress note (one avatar per turn; sticky top bar shows the
+    latest interim note when scrolled up), and a fix preventing a `ConnectBlock` readiness-probe microtask loop when
+    the bridge disconnects mid-probe.
+  - **Cached sidebar threads (#3557):** the last thread list renders immediately from local cache while the bridge
+    answers; failed reads retry and surface a non-destructive manual Retry line, the open thread reopens on reload,
+    and saved sidebar divider positions keep the active bot's threads visible.
+  - **Next-prompt suggestion in the desktop composer (#3544, BOUNDARY rule 96):** reads OMH's `next_prompt` contract,
+    strips trailing `omh-next` fences cleanly from streamed and final replies, and shows opt-in ghost suggestions
+    (`Tab` or `→` fills; `Enter` stays yours).
+  - **Plan origin badges (#3553):** dag-ulw run cards in Tasks › Items identify where each run started (`Room`,
+    `Automation`, `Subagent`, `Elsewhere`) from `state.db` read-only, sorting the person's own chat and thread runs
+    first.
+  - **SSH split work threads (#3541, carrying #3528 by @davidrobertson):** the local bridge records SSH peer thread
+    ids from `thread.split` events so clicking a newly split remote thread opens immediately without waiting for a
+    fresh `thread.list`.
 - **Site: Pages deploys no longer fail when the GitHub star count changes.** Locale patches read the page's own
   baked count through a `{star_count}` placeholder instead of a frozen `5.3k`.
 - **Kanban workspace trimmed (#3530 by @DanRioDev).** The manual-only inventory tool and its unused fixtures are
@@ -43,11 +74,6 @@ All notable changes will be documented here.
   the person changes it: the command refuses inside a Hermes session, naming an owner needs a yes typed at the
   terminal, and OMH's tool hook refuses the command and any write of the key into `setup-profile.json` in every
   session (`--dry-run` stays open). The dag-ulw reference now lists configured executors as valid owners.
-- **omher: a work thread a bot on another computer splits off opens when you click it (#3528 by @davidrobertson).**
-  The sidebar row came from the peer's `thread.split` announcement, but the local bridge learned an SSH bot's thread
-  ids only from `thread.added` and RPC replies, so selecting the new row answered `not_found` until another
-  `thread.list`. The local bridge now records the id from `thread.split` for that peer and that bot before passing
-  the event on. Local threads are unchanged and an id the peer never announced is still refused.
 - **Watches: pause, resume, cancel a live run, acknowledge an incident and check health from `omh watches` and the
   TUI (#3531 by @DanRioDev).** `omh watches pause|resume|cancel|ack-incident|doctor [PROFILE:]ID` runs Hermes' own
   `hermes -p <profile> cron ...` with no shell and a 30 s limit; `omh watches run` needs `--foreground`. In Watch
@@ -97,32 +123,6 @@ All notable changes will be documented here.
   (`plugin_bundle/omh/next_prompt.py`) is pure and stdlib-only, so the omher composer and other surfaces can reuse it
   later.
 
-- **omher: the next-prompt suggestion in the desktop composer (BOUNDARY rule 96).** omher's bridge now reads OMH's own
-  `next_prompt` contract, so a reply in a bot's main chat, thread or folder chat never shows the raw `omh-next` fence:
-  each streamed segment holds back only the block that may still end it, releases what it held at the segment's end
-  (a boundary, an interim note, a tool call, an error), and lets a block that text followed through as reply text;
-  the final text loses its ending block. With `omh theme suggest on` (or
-  `state`) saved in the OMH home the bot's plugin uses, a turn that ended complete carries the suggestion on `turn.end`
-  (`suggestion: {text, source}`): the reply's own block, else OMH's state (the newest dag run of that chat's session,
-  paused or still open; a run nothing moved for the Plans tab's quiet time is stale and offers nothing). The empty
-  composer shows it as ghost text with a `Tab or → to fill` key; Tab, or ArrowRight at the end, fills the box, never
-  during an IME composition (while it shows, Tab fills instead of moving focus; Shift+Tab still moves it, and Esc
-  gives Tab back); Esc, typing, a new turn or leaving the chat drops it. Screen readers get it through
-  `aria-describedby`. Nothing is
-  sent for you: omher's single `prompt.submit` call site is unchanged, and Enter stays yours. The same refusals as the
-  TUI apply (one line, at most 120 characters, control characters dropped, no `/` or `!` lead), and omher also offers
-  none its composer would run as a command (`./thread`, a `$skill` lead). omher's state fallback
-  reads the dag run only, not the plan's next item the TUI also uses. No compatibility shim: an OMH without the
-  contract asks Hermes for no block, so its replies pass as they are.
-- **omher: a plan card says where its run was started.** Tasks › Items › This bot used to mix a dag-ulw run that a
-  bot room, an automation or a subagent started into the bot's Plans cards as if the person had started it. The
-  bridge now names each dag run's origin from its starting session's `source` and title in the profile's `state.db`
-  (opened read-only, batched queries): `main`, `thread`, `room` (`bot_room`), `cron`, `subagent` or `other`; the
-  old `auto` kind is now `cron`. A run a subagent started counts where that subagent was spawned, like its fan-outs;
-  only a subagent whose parent is unknown says Subagent. A Kanban worker's run shows under Elsewhere, and an older
-  bridge's `auto` still reads as Automation. A card started anywhere but the bot's chat or one of its threads carries a small muted badge (Room, Automation,
-  Subagent, Elsewhere, in en/ko/ja/zh), and the person's own runs sort first, each part in the list's existing order.
-  An unreadable `state.db` leaves the runs without an origin, as before. No new file is read.
 
 ## 5.0.5 - 2026-12-11
 

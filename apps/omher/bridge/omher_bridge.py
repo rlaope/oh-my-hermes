@@ -63,7 +63,9 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.2.9"
+VERSION = "1.3.0"
+# How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
+OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
 FOLDER_CHAT_PREFIX = "omher · "
 MAX_FOLDER_CHATS = 16
@@ -15532,17 +15534,27 @@ class Bridge:
     async def _probe_clarify_batch(self, conn: Conn) -> None:
         """Ask once per connection whether the gateway can send a turn's several clarify questions as one
         request (``canonical_clarify_batch``). Sent with no flags, so it changes nothing on the gateway; an
-        older gateway that does not know the method leaves it off (one card per question, as before)."""
+        older gateway that does not know the method leaves it off (one card per question, as before).
+
+        The same call names this connection ``client: {"name": "omher"}`` (no ``kind``: Hermes reads a known kind
+        for attachment handling). Hermes stamps every turn sent here with it, and OMH's plugin reads it to tell the
+        bot that ``MEDIA:`` lines render in omher (``omher_surface.py``); the session's own prompt carries the
+        terminal hint, as omher creates sessions under Hermes' default ``cli`` surface. A gateway that refuses the
+        label (one that knows the method) is asked again without it."""
         if conn.clarify_batch is not None:
             return
-        try:
-            caps = await self._call(conn, "client.capabilities")
-        except BridgeError:
-            raise
-        except Exception as e:
-            if not _named(e, "GatewayRPCError"):
+        caps = {}
+        for named in ({"client": OMHER_CLIENT}, {}):
+            try:
+                caps = await self._call(conn, "client.capabilities", **named)
+                break
+            except BridgeError:
                 raise
-            caps = {}
+            except Exception as e:
+                if not _named(e, "GatewayRPCError"):
+                    raise
+                if str(e) == "unknown_method":
+                    break
         conn.clarify_batch = isinstance(caps, dict) and caps.get("canonical_clarify_batch") is True
         conn.device_bridge = isinstance(caps, dict) and caps.get("device_bridge") is True
 
