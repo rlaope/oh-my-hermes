@@ -208,9 +208,17 @@ test("the row menu sets New thread apart: its own group with an icon and a divid
   await expect(nt).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Pin to top" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const tm = menu.getByTestId("row-thread-mode");
+  await expect(tm).toBeFocused();
+  await expect(tm).toHaveAttribute("aria-checked", "true");
   // the menu stays inside the window
   const box = (await menu.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(900);
+  // clicking Thread mode toggles it off and persists across reopening the menu
+  await tm.click();
+  await page.getByTestId("bot-kami").click({ button: "right" });
+  await expect(page.getByTestId("row-thread-mode")).toHaveAttribute("aria-checked", "false");
 });
 
 test("shots: sidebar with threads (no New thread line), the ./th picker, the row menu (ko, dark and light)", async ({ page }) => {

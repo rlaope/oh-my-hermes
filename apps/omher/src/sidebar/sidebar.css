@@ -1546,6 +1546,20 @@ body.row-dragging .bot-w .bot-new {
 .row-mi-new:focus-visible .nt-ic {
   color: var(--ink);
 }
+.row-mi.row-mi-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.row-mi-chk {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--accent);
+}
 .row-mi-l {
   min-width: 0;
   overflow: hidden;

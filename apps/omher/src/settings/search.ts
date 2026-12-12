@@ -44,6 +44,7 @@ const KEYBOARD = "keyboard";
 export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "memory" | "terminal" | "agents" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
   accounts: [{ title: "acc.gh.title", alias: "acc.gh.titleAlias" }],
   bot: [
+    { title: "bp.threadMode", alias: "bp.threadModeAlias" },
     { title: "bp.persona", alias: "bp.personaAlias" },
     { title: "bp.memory", alias: "bp.memoryAlias" },
     { title: "bp.automations", alias: "bp.automationsAlias" },

@@ -274,6 +274,7 @@ export function Sidebar() {
         <nav ref={botNav} className="bot-list" aria-label={t("nav.bots")} role="tree">
           {bots.map((b) => {
             const pinned = s.ui.pinned.includes(b.name);
+            const threadMode = !s.ui.threadModeOff.includes(b.name);
             const hasThreads = (s.threads[b.name]?.length ?? 0) > 0;
             // a new thread on a bot that is up; a bot on another computer gets it too (its thread is a session on its
             // own gateway, made by that computer's bridge); an offline bot gets none, as in the menu
@@ -298,6 +299,8 @@ export function Sidebar() {
               platforms={s.platforms}
               menu={{
                 onNewThread: onNew,
+                threadMode,
+                onToggleThreadMode: () => s.setThreadMode(b.name, !threadMode),
                 pinned,
                 onPin: () => s.pinBot(b.name, !pinned),
                 onEdit: () => s.openSettings(`bot:${b.name}`),
