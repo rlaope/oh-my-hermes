@@ -680,7 +680,9 @@ def cmd_update(args: argparse.Namespace) -> int:
                   else "Agent Skills (Codex/.agents): already up to date")
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
-        _print_dangling_link_repairs(payload.get("plugin_bundle"), profile_results)
+        _print_dangling_link_repairs(
+            payload.get("plugin_bundle"), profile_results, dry_run=bool(args.dry_run)
+        )
         _print_omh_home_reclaims(profile_results)
         _print_hermes_profiles_line(profile_results, language=_resolve_language(args))
         for failure in failures:
@@ -1150,16 +1152,24 @@ def _print_hermes_profiles_line(results: list[dict[str, object]], *, language: s
     print(f"  {tr(language, 'hermes_profiles_synced', summary=summary)}")
 
 
-def _print_dangling_link_repairs(primary: object, profile_results: list[dict[str, object]]) -> None:
+def _print_dangling_link_repairs(
+    primary: object, profile_results: list[dict[str, object]], *, dry_run: bool = False
+) -> None:
     """One line per home whose `plugins/omh` was a link to a path that is gone."""
     homes = [("the Hermes home", primary), *((f"bot profile {row.get('profile')}", row) for row in profile_results)]
     for label, entry in homes:
         pointed = entry.get("replaced_dangling_link") if isinstance(entry, dict) else None
         if pointed:
-            print(
-                f"  Repaired {label}: its plugins/omh linked to {pointed}, which no longer exists; "
-                "it now holds the released OMH plugin bundle."
-            )
+            if dry_run:
+                print(
+                    f"  Would repair {label}: its plugins/omh links to {pointed}, which no longer exists; "
+                    "a non-dry run would replace it with the released OMH plugin bundle."
+                )
+            else:
+                print(
+                    f"  Repaired {label}: its plugins/omh linked to {pointed}, which no longer exists; "
+                    "it now holds the released OMH plugin bundle."
+                )
 
 
 def _print_registration_migrations(

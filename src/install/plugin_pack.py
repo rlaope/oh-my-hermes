@@ -335,9 +335,9 @@ def install_plugin_bundle(
         {
             "import_smoke": smoke["plugin_import_smoke"],
             "register_smoke": smoke["plugin_register_smoke"],
-            "registered_tools": smoke["registered_tools"],
-            "registered_hooks": smoke["registered_hooks"],
-            "tool_schema_failures": smoke["tool_schema_failures"],
+            "registered_tools": list(smoke["registered_tools"]),
+            "registered_hooks": list(smoke["registered_hooks"]),
+            "tool_schema_failures": [dict(item) for item in smoke["tool_schema_failures"]],
         }
     )
     return result
@@ -376,14 +376,19 @@ def inspect_plugin_bundle(paths: OmhPaths, *, include_enforcement: bool = True) 
         errors.extend(f"plugin.yaml conformance: {field}" for field in conformance["invalid_fields"])
     if target.exists() and plugin_yaml.exists() and init_py.exists():
         smoke = _register_smoke(target, include_enforcement=include_enforcement)
-        enforcement = (
-            smoke.pop("_enforcement")
-            if "_enforcement" in smoke
-            else _enforcement_unknown("the installed plugin bundle has not passed local import smoke")
-        )
+        if "_enforcement" in smoke:
+            enforcement = smoke.pop("_enforcement")
+        elif not include_enforcement:
+            enforcement = _enforcement_unknown("local enforcement smoke was skipped (not requested)")
+        else:
+            enforcement = _enforcement_unknown("the installed plugin bundle has not passed local import smoke")
     else:
         smoke = {}
-        enforcement = _enforcement_unknown("the installed plugin bundle has not passed local import smoke")
+        enforcement = _enforcement_unknown(
+            "local enforcement smoke was skipped (not requested)"
+            if not include_enforcement
+            else "the installed plugin bundle has not passed local import smoke"
+        )
     import_smoke = bool(smoke.get("import_smoke", False))
     register_smoke = bool(smoke.get("register_smoke", False))
     if target.exists() and smoke.get("error"):

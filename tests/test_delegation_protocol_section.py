@@ -360,6 +360,15 @@ class DoctorPlatformCheckTests(unittest.TestCase):
         self.assertEqual((oversized.ok, oversized.severity, oversized.observed), (True, "warning", False))
         self.assertIn("is not established", oversized.message)
 
+        # When both spawn.py (oversized/unreadable) and a readable tools/delegate_tool.py
+        # without the literal coexist, the check must report observed=False rather than
+        # falsely claiming Hermes dropped the platform.
+        self.install("def delegate_task():\n    return None\n")
+        mixed = _delegation_protocol_platform_check(self.paths)
+        self.assertEqual((mixed.ok, mixed.severity, mixed.observed), (True, "warning", False))
+        self.assertIn(str(spawn), mixed.message)
+        self.assertIn("is not established", mixed.message)
+
     def test_a_renamed_platform_warns_and_says_what_to_do(self) -> None:
         self.install(_HERMES_CHILD_BUILD_LINE.replace('platform="subagent"', 'platform="delegate"'))
         check = _delegation_protocol_platform_check(self.paths)

@@ -1102,9 +1102,12 @@ def _delegation_protocol_platform_check(paths: OmhPaths) -> Check:
         "`omh coding composition-guide --model <your model>` into each delegate_task goal that needs them"
     )
     read_sources: list[Path] = []
+    unreadable_existing: list[Path] = []
     for candidate in candidates:
         text = read_bounded_text(candidate)
         if text is None:
+            if candidate.exists() or candidate.is_symlink():
+                unreadable_existing.append(candidate)
             continue
         if literal in text:
             return Check(
@@ -1112,6 +1115,14 @@ def _delegation_protocol_platform_check(paths: OmhPaths) -> Check:
                 f"Hermes builds a delegate_task child with {literal} ({candidate}), {reach}",
             )
         read_sources.append(candidate)
+    if unreadable_existing:
+        tried = " or ".join(str(candidate) for candidate in unreadable_existing)
+        return Check(
+            "plugin_delegation_protocol", True,
+            f"could not read {tried}, so whether Hermes still builds a delegate_task child with {literal}, "
+            f"{reach}, is not established",
+            severity="warning", next_action=next_action, observed=False,
+        )
     if read_sources:
         return Check(
             "plugin_delegation_protocol", True,
