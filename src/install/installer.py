@@ -123,7 +123,13 @@ def skill_install_relative_dir(canonical: str) -> Path:
 def _write_skill(skills_dir: Path, template: SkillTemplate, force: bool = False, managed: bool = False) -> None:
     target_dir = skills_dir / skill_install_relative_dir(template.name)
     target_file = target_dir / "SKILL.md"
-    if target_file.exists() and not managed:
+    encoded = template.content.encode("utf-8")
+    if target_file.is_file() and not target_file.is_symlink():
+        if target_file.read_bytes() == encoded:
+            return
+        if not managed and not _overwrite_allowed(force):
+            raise OmhError(f"local skill differs, refusing to overwrite without --force: {target_file}")
+    elif target_file.exists() and not managed:
         existing = target_file.read_text(encoding="utf-8")
         if existing != template.content and not _overwrite_allowed(force):
             raise OmhError(f"local skill differs, refusing to overwrite without --force: {target_file}")
@@ -137,7 +143,13 @@ def _write_skill_reference(
     managed: bool = False,
 ) -> None:
     target_file = skills_dir / skill_install_relative_dir(template.skill_name) / template.relative_path
-    if target_file.exists() and not managed:
+    encoded = template.content.encode("utf-8")
+    if target_file.is_file() and not target_file.is_symlink():
+        if target_file.read_bytes() == encoded:
+            return
+        if not managed and not _overwrite_allowed(force):
+            raise OmhError(f"local skill reference differs, refusing to overwrite without --force: {target_file}")
+    elif target_file.exists() and not managed:
         existing = target_file.read_text(encoding="utf-8")
         if existing != template.content and not _overwrite_allowed(force):
             raise OmhError(f"local skill reference differs, refusing to overwrite without --force: {target_file}")

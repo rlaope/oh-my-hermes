@@ -128,6 +128,16 @@ class EnforcementSmokeTierTests(unittest.TestCase):
         self.assertFalse(report["plugin_enforcement_smoke"])
         self.assertEqual(report["plugin_enforcement_status"], "unknown")
 
+    def test_skipping_enforcement_does_not_claim_import_smoke_failed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            bundle = InstalledBundle(tmp)
+            report = inspect_plugin_bundle(bundle.paths, include_enforcement=False)
+        self.assertTrue(report["plugin_import_smoke"])
+        self.assertTrue(report["plugin_register_smoke"])
+        self.assertEqual(report["plugin_enforcement_status"], "unknown")
+        self.assertIn("skipped", str(report["plugin_enforcement_detail"]))
+        self.assertNotIn("has not passed local import smoke", str(report["plugin_enforcement_detail"]))
+
 
 class EnforcementDoctorCheckTests(unittest.TestCase):
     def test_doctor_carries_the_tier_beside_the_load_tiers(self) -> None:
