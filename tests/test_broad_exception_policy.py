@@ -567,11 +567,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "src/commands/setup.py",
         "_installer_self_update_release",
         INTENTIONAL,
-        "`omh update` on an installer-managed stable install asks npm for the newest release through "
+        "An installer-managed `omh update` targeting stable asks npm for the newest release through "
         "the update notice's urllib reader, which can raise an http.client error this module may not "
-        "import as well as OSError and ValueError. Any failure returns the skip reason naming the "
-        "error, so the command package stays on the installed release and the card says why; it is "
-        "never relabeled as an update, and it never falls back to the `main` archive.",
+        "import as well as OSError and ValueError. A failure returns a reason to skip a stable refresh "
+        "or stop a switch from main. Neither path falls back to the `main` archive.",
     ),
     ClassifiedSite(
         "src/commands/docs.py",

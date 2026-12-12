@@ -24,6 +24,9 @@ from omh.commands import setup as setup_commands
 from omh.commands.language import LANGUAGE_CODES, MESSAGES
 from omh.commands.main import build_parser
 from omh.core.errors import OmhError
+from omh.release import ReleaseSelection, package_url_for
+from omh.system.local_store import file_lock
+from omh.version import __version__
 
 OLD = "1" * 40
 NEW = "2" * 40
@@ -360,6 +363,7 @@ class InstalledChannelSelfUpdateTests(unittest.TestCase):
                 self.assertFalse(plan["should_update"])
                 self.assertNotIn("release", plan)
                 self.assertIn("is newer than the newest published release", plan["reason"])
+                self.assertIn(f"--channel stable --version {latest}", plan["reason"])
 
     def test_a_numerically_newer_release_is_taken_even_when_it_sorts_lower_as_text(self) -> None:
         major, minor, _patch = setup_commands.__version__.split(".")
@@ -394,6 +398,130 @@ class InstalledChannelSelfUpdateTests(unittest.TestCase):
         plan = self._plan(self.STABLE_WHEEL, dry_run=True)
         self.assertTrue(plan["should_update"])
         self.assertEqual(setup_commands._self_update_target_label(plan), "v9.9.9")
+
+
+class UpdateChannelTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.legacy = self.root / "venv"
+        self.legacy.mkdir()
+        self.managed = {"managed": True, "python": "python", "venv_dir": str(self.legacy)}
+        self.enterContext(patch.dict(os.environ, {
+            setup_commands.SELF_UPDATE_SKIP_ENV: "", setup_commands.SELF_UPDATE_REENTRY_ENV: "",
+        }))
+        self.enterContext(patch.object(setup_commands, "_managed_command_runtime", return_value=self.managed))
+        self.enterContext(patch.object(setup_commands, "_command_package_update_guidance", return_value=("installer", "curl")))
+        self.record = self.enterContext(patch.object(
+            setup_commands, "_installed_direct_url", return_value=InstalledChannelSelfUpdateTests.STABLE_WHEEL,
+        ))
+        self.latest = self.enterContext(patch("omh.tui.update_notice.fetch_latest", return_value="9.9.9"))
+        self.parser = build_parser()
+
+    def _args(self, *flags: str) -> Namespace:
+        return self.parser.parse_args(["update", *flags, "--json"])
+
+    def _select(self, *flags: str) -> dict[str, object]:
+        stdout = io.StringIO()
+        with (
+            contextlib.redirect_stdout(stdout),
+            patch.object(setup_commands, "_command_package_self_update_plan") as plan,
+            patch.object(setup_commands, "cmd_install") as install,
+        ):
+            self.assertEqual(setup_commands.cmd_update(self._args(*flags)), 0)
+        plan.assert_not_called()
+        install.assert_not_called()
+        return json.loads(stdout.getvalue())
+
+    def test_save_main_is_metadata_only_and_next_update_targets_upstream(self) -> None:
+        self.assertTrue(self._select("--set-channel", "main", "--dry-run")["dry_run"])
+        self.assertEqual(list(self.root.iterdir()), [self.legacy])
+        self.assertEqual(self._select("--set-channel", "main")["channel"], "preview")
+        for flags in ([], ["--dry-run"]):
+            plan = setup_commands._command_package_self_update_plan(self._args(*flags))
+            release = plan["release"]
+            assert isinstance(release, ReleaseSelection)
+            self.assertEqual(release.package_url,
+                             "https://github.com/rlaope/oh-my-hermes/archive/refs/heads/main.zip")
+        self.latest.assert_not_called()
+
+    def test_return_to_release_replaces_main_even_at_the_same_or_a_lower_version(self) -> None:
+        self.record.return_value = InstalledChannelSelfUpdateTests.MAIN_ARCHIVE
+        for alias, version in (("stable", __version__), ("release", "0.0.1")):
+            with self.subTest(alias=alias):
+                self.latest.return_value = version
+                self.assertEqual(self._select("--set-channel", alias)["channel"], "stable")
+                plan = setup_commands._command_package_self_update_plan(self._args())
+                self.assertEqual(plan["release"], package_url_for("stable", version))
+        self.assertEqual(self.latest.call_count, 2)
+
+    def test_dry_run_describes_the_target_instead_of_the_current_artifact(self) -> None:
+        self._select("--set-channel", "main")
+        for flags, expected in (
+            ([], package_url_for("preview")),
+            (["--channel=release"], package_url_for("stable", "9.9.9")),
+            (["--channel", "stable"], package_url_for("stable", "9.9.9")),
+            ([], package_url_for("preview")),
+        ):
+            with self.subTest(flags=flags), patch.object(setup_commands, "cmd_install", return_value=1):
+                args = self._args("--dry-run", *flags)
+                setup_commands.cmd_update(args)
+                self.assertEqual(setup_commands._requested_release(args), expected)
+
+    def test_only_an_installer_can_save_a_channel_and_only_as_a_separate_operation(self) -> None:
+        for flags in (["--channel", "main"], ["--version", "1.0.0"], ["--source", "skills"],
+                      ["--recover-known-good"], ["--restart-gateway"], ["--core"]):
+            with self.subTest(flags=flags), self.assertRaisesRegex(OmhError, "separately"):
+                self._select("--set-channel", "stable", *flags)
+        for manager in ("homebrew", "npm", "bun"):
+            with (
+                self.subTest(manager=manager),
+                patch.object(setup_commands, "_command_package_update_guidance", return_value=(manager, "")),
+                self.assertRaisesRegex(OmhError, "installer-managed"),
+            ):
+                self._select("--set-channel", "main")
+        self.managed["managed"] = False
+        with self.assertRaisesRegex(OmhError, "installer-managed"):
+            self._select("--set-channel", "main")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self._args("--set-channel", "local")
+        self.assertEqual(list(self.root.iterdir()), [self.legacy])
+        self.latest.assert_not_called()
+
+    def test_setting_a_channel_respects_the_update_lock_and_preserves_existing_state(self) -> None:
+        self._select("--set-channel", "preview")
+        path = self.root / "self-update.json"
+        before = path.read_bytes()
+        with file_lock(path, timeout_seconds=0.0, private=True), self.assertRaisesRegex(OmhError, "in progress"):
+            self._select("--set-channel", "stable")
+        self.assertEqual(path.read_bytes(), before)
+        self._select("--set-channel", "release")
+        after = json.loads(path.read_bytes())
+        self.assertEqual(after, {**json.loads(before), "update_channel": "stable", "updated_at": after["updated_at"]})
+        self.latest.assert_not_called()
+
+    def test_pinned_release_and_main_do_not_query_latest_or_change_the_saved_channel(self) -> None:
+        self._select("--set-channel", "main")
+        plan = setup_commands._command_package_self_update_plan(self._args("--channel=release", "--version", "4.0.5"))
+        self.assertEqual(plan["release"], package_url_for("stable", "4.0.5"))
+        self.assertEqual(setup_commands._command_package_self_update_plan(self._args())["release"], package_url_for("preview"))
+        self.latest.assert_not_called()
+
+    def test_failed_switch_to_stable_never_falls_back_to_main_or_records_stable(self) -> None:
+        self.record.return_value = InstalledChannelSelfUpdateTests.MAIN_ARCHIVE
+        self._select("--set-channel", "stable")
+        self.latest.side_effect = [OSError("offline"), "9.9.9-beta.1"]
+        with patch.object(setup_commands, "cmd_install") as install:
+            for detail in ("offline", "not a stable version"):
+                with self.subTest(detail=detail), self.assertRaisesRegex(OmhError, detail):
+                    setup_commands.cmd_update(self._args("--dry-run"))
+        install.assert_not_called()
+
+    def test_recovery_never_uses_a_channel_or_release_lookup(self) -> None:
+        self._select("--set-channel", "stable")
+        self.latest.side_effect = OSError("offline")
+        plan = setup_commands._command_package_self_update_plan(self._args("--recover-known-good"))
+        self.assertTrue(plan["should_update"])
+        self.latest.assert_not_called()
 
 
 class DryRunCommandPackageCardTests(unittest.TestCase):

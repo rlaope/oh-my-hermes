@@ -5615,11 +5615,8 @@ no channel, since the package manager owns that. Any other recorded URL, such
 as a fork or a local wheel, is recorded as the package URL with no channel.
 Pass `--channel`, `--version`, or `--package-url` to `omh setup` to name one.
 
-> **`omh update` still defaults to `preview`.** Only the installer default
-> moved. Until the release-version lookup has a home inside `omh` that does not
-> break its no-network boundary, a plain `omh update` keeps fetching the branch
-> archive. To get the slim path from `omh update` today, name the release:
-> `omh update --channel stable --version <version>`.
+> `omh update` follows the installed channel unless you [select another
+> channel](#update-channels). A fresh stable install stays on releases.
 
 Releases published before the wheel-publishing workflow existed carry no
 asset. If a stable install reports a 404 for the wheel, install that tag from
@@ -6373,6 +6370,41 @@ update the CLI itself. Successful command package updates print a compact line
 such as `OMH command: 1.0.1 -> 1.0.4 (updated)` or
 `OMH command: main@old -> main@new (updated)` before the workflow summary.
 
+### Update channels
+
+For curl and PowerShell installs, choose a default once, then run `omh update`
+whenever you want the latest build on that channel:
+
+```sh
+omh update --set-channel main
+omh update --dry-run
+omh update
+```
+
+`main` (also called `preview`) downloads the unreleased
+[upstream main archive](https://github.com/rlaope/oh-my-hermes/archive/refs/heads/main.zip),
+regardless of your current directory, fork, or Git remotes. To return to the
+newest published release without looking up a version:
+
+```sh
+omh update --set-channel release
+omh update
+```
+
+`release` (also called `stable`) uses the published version from npm's `latest`
+and the matching GitHub release wheel. Switching from `main` can install an
+equal or older version. A failed lookup never switches you to `main`.
+
+`--set-channel` only saves a preference in the install's `self-update.json`,
+shared by all profiles using that command. It does not download or install
+anything. Add `--dry-run` to preview the setting without saving it. JSON reports
+the canonical channel (`preview` or `stable`). Without a saved choice, updates
+follow the installed package's source, falling back to `preview` if unknown.
+
+For one update only, use `omh update --channel main` or
+`omh update --channel release`. The next plain `omh update` follows the prior
+default. Package-manager and unmanaged installs cannot save a channel.
+
 ### Package-manager command updates
 
 When Homebrew, Bun, or npm installed the command, `omh update` uses the matching
@@ -6390,10 +6422,9 @@ installation; that creates a second independently managed `omh` command.
 
 Advanced operators using installer-managed commands can still pin or test a
 different command package with
-`omh update --channel stable --version <version>`. A plain `omh update` on an
-installer-managed command tracks branch `main` (the `preview` channel), and
-`--channel main` is accepted as another name for `--channel preview`.
-Package-manager installs reject `--version`, `--package-url`, and
+`omh update --channel stable --version <version>`.
+Package-manager installs take a plain `omh update`, not `--channel release`
+or `--channel stable`. They reject `--version`, `--package-url`, and
 `--source-ref` rather than silently installing a different release; use that
 manager directly for an intentional CLI rollback. They also refuse
 `--channel preview` (or `main`): the package carries one release wheel, so the
@@ -6501,7 +6532,7 @@ On disk, under the managed root:
 current -> generations/<id>     # the single activation pointer
 generations/<id>/venv           # that generation's command environment
 generations/<id>/skills         # that generation's workflow pack
-self-update.json                # private activation state (self_update_state/v1)
+self-update.json                # private activation state and optional update_channel (self_update_state/v1)
 generation-holds/               # lock files of open OMH TUIs, one per process
 venv/                           # the pre-generation environment, kept as fallback
 ```
@@ -6626,8 +6657,9 @@ notice off too: what counts is a mode stored in
 `<omh_home>/setup-profile.json`, so a home that never answered keeps the
 notice on, and `notify` or `auto` leaves it on. `omh theme update-check off`
 turns off only the notice. `omh update-check`
-turns on a bounded, best-effort comparison against `origin/main` that runs
-right before bare `omh` opens the OMH TUI. This is `omh`'s own launch door
+turns on a bounded, best-effort comparison against the `main` branch of
+`rlaope/oh-my-hermes`, not your checkout's `origin`. It runs right before
+bare `omh` opens the OMH TUI. This is `omh`'s own launch door
 (`commands/bare_launch.py`); bare `hermes` execs your Hermes install directly and
 never passes through this process, so it never runs this check.
 
@@ -6652,7 +6684,7 @@ check stays off and the OMH TUI's update notice stays on. Changing your mind aft
 `omh update-check set`.
 
 `notify` prints a single line such as `OMH update available: 3f2a1c9 ->
-9b7e21d; run \`omh update\`` when the preview channel is behind `origin/main`,
+9b7e21d; run \`omh update\`` when the preview channel is behind upstream `main`,
 and nothing when it is current; the line prints only for a launch that
 actually ran a fresh probe, not for every launch that reuses the cache inside
 the same interval. `notify` never blocks or delays the launch either way.
@@ -6715,11 +6747,11 @@ which of these it is:
 | --- | --- | --- |
 | `fast_forward` | The branch moved forward over your recorded commit | The normal `OMH update available: <old> -> <new>` notice; the only class `auto` acts on |
 | `rewound` | The branch head is behind your recorded commit | Inconclusive, plus a recorded coverage gap |
-| `rewritten` | The two histories diverged, so a force-push replaced commits | Inconclusive, plus a gap: `origin/main history rewritten (ancestry: rewritten)` |
+| `rewritten` | The two histories diverged, so a force-push replaced commits | Inconclusive, plus a gap: `rlaope/oh-my-hermes@main history rewritten (ancestry: rewritten)` |
 | `cursor_unreachable` | The recorded commit is no longer reachable at all | Inconclusive, plus a gap |
 | `branch_recreated` | Unreachable commit and a head that went backwards in time. Labeled a heuristic, because one read cannot prove recreation | Inconclusive, plus a gap |
 | `default_branch_changed` | The repository's default branch is no longer the one being watched | The recorded position stays pinned; the notice names the old and new branch and points at `omh update-check status` |
-| `unknown` | The probe failed, or the remote answered without enough to decide (shallow or delayed visibility) | `origin/main ancestry could not be verified`, plus an open gap. Never `up_to_date` |
+| `unknown` | The probe failed, or the remote answered without enough to decide (shallow or delayed visibility) | `rlaope/oh-my-hermes@main ancestry could not be verified`, plus an open gap. Never `up_to_date` |
 
 Only a verified `fast_forward` may report `behind` or trigger `auto`. Everything
 else is reported as inconclusive with a **coverage gap**: a record of the

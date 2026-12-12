@@ -187,7 +187,10 @@ omh update
 
 `omh update` detects how the command was installed, upgrades it through its
 owning installer, then refreshes the managed skills, the plugin bundle, and the
-Hermes registration.
+Hermes registration. With a curl or PowerShell install, run
+`omh update --set-channel main` to follow upstream `main`, or
+`omh update --set-channel release` to return to published releases.
+Then run `omh update` to install the [selected channel](docs/INSTALLATION.md#update-channels).
 
 **Verify or troubleshoot:**
 

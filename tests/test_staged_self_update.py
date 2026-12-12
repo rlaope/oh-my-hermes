@@ -1702,10 +1702,40 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertNotIn("identity_change", result)
 
+    def test_one_run_channel_override_preserves_the_original_default_on_activation(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            legacy, args, plan = self._fixture(root, pointer=True)
+            args.channel = "preview"
+            args.version = args.package_url = args.source_ref = ""
+            wheel = "https://github.com/rlaope/oh-my-hermes/releases/download/v4.0.5/oh_my_hermes-4.0.5-py3-none-any.whl"
+            with (
+                patch.dict(os.environ, {setup_commands.SELF_UPDATE_SKIP_ENV: "", setup_commands.SELF_UPDATE_REENTRY_ENV: ""}),
+                patch.object(setup_commands, "_command_package_update_guidance", return_value=("installer", "curl")),
+                patch.object(setup_commands, "_managed_command_runtime", return_value={**plan, "managed": True}),
+                patch.object(setup_commands, "_installed_direct_url", return_value={"url": wheel, "archive_info": {}}),
+                patch.object(sys, "argv", ["omh", "update", "--channel=main"]),
+            ):
+                override = setup_commands._command_package_self_update_plan(args)
+                result = run_installer_self_update(args, override, runner=self._runner(), platform=self._platform())
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(self_update_state.load_state(root, legacy).get("update_channel"), "stable")
+
+    def test_unpinned_release_reentry_uses_the_installed_wheels_provenance(self):
+        for flags in (["--channel=release"], ["--channel", "stable"], ["--chan=stable"]):
+            with self.subTest(flags=flags), patch.object(sys, "argv", ["omh", "update", *flags, "--json"]):
+                self.assertEqual(self_update._reentry_argv(), ["update", "--json", "--command-package-updated"])
+
+    def test_rollback_does_not_label_the_restored_install_with_the_failed_target(self):
+        argv = ["omh", "update", "--channel=release", "--version", "4.0.5", "--source-ref=v4.0.5", "--json"]
+        with patch.object(sys, "argv", argv):
+            self.assertEqual(self_update._reentry_argv(restoring=True), ["update", "--json", "--command-package-updated"])
+
     def test_reentry_spells_the_main_alias_as_preview_for_an_older_generation(self):
         for argv, expected in (
             (["omh", "update", "--channel", "main"], ["update", "--channel", "preview", "--command-package-updated"]),
             (["omh", "update", "--channel=main", "--json"], ["update", "--channel=preview", "--json", "--command-package-updated"]),
+            (["omh", "update", "--channel=release", "--version", "4.0.5"], ["update", "--channel=stable", "--version", "4.0.5", "--command-package-updated"]),
             # Only the channel value is rewritten, never another argument that says main.
             (["omh", "update", "--source-ref", "main"], ["update", "--source-ref", "main", "--command-package-updated"]),
             (["omh", "update", "--recover-known-good"], ["update", "--command-package-updated"]),

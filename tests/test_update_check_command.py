@@ -399,7 +399,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             with patch(_RUN_CURL_TARGET, _fake_curl_rewritten("b" * 40)), contextlib.redirect_stdout(buffer):
                 main_module._run_startup_update_check(args)
             output = buffer.getvalue()
-            self.assertIn("history rewritten", output)
+            self.assertIn("rlaope/oh-my-hermes@main history rewritten", output)
             self.assertIn("cursor_unreachable", output)
             self.assertIn("coverage gap", output)
             self.assertNotIn("OMH update available", output)

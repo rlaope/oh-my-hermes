@@ -198,8 +198,8 @@ def format_notice_line(result: dict[str, Any]) -> str:
         if ancestry == "default_branch_changed":
             return f"OMH update check: {str(gap.get('note') or 'the repository default branch changed')}; the recorded cursor is pinned and a coverage gap since {since} is open; run `omh update-check status` for details."
         if ancestry in ("rewound", "rewritten", "branch_recreated", "cursor_unreachable"):
-            return f"OMH update check: origin/main history rewritten (ancestry: {ancestry}); coverage gap since {since} is recorded; run `omh update` to re-anchor."
-        return f"OMH update check: origin/main ancestry could not be verified; coverage gap since {since} is recorded; run `omh update` to re-anchor."
+            return f"OMH update check: rlaope/oh-my-hermes@main history rewritten (ancestry: {ancestry}); coverage gap since {since} is recorded; run `omh update` to re-anchor."
+        return f"OMH update check: rlaope/oh-my-hermes@main ancestry could not be verified; coverage gap since {since} is recorded; run `omh update` to re-anchor."
     if outcome == "behind":
         return f"OMH update available: {str(result.get('local_commit', ''))[:7] or 'unknown'} -> {str(result.get('remote_commit', ''))[:7] or 'unknown'}; run `omh update`."
     channel = str(result.get("channel", ""))
