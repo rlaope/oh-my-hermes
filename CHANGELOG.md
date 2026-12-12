@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: the pane's AGENTS section no longer says a chat has no subagents while one runs, and can list
+  every chat's.** A dag run's child that no node of the run binds was drawn under DAG's "Outside DAG" group but left
+  out of AGENTS, which then read "No subagents or routes in this chat". AGENTS now lists that child as the pane's design
+  says (a subagent a drawn run binds is a node of DAG; every other one is a row of AGENTS), and the header counts it
+  once. A "This chat | All chats" switch in AGENTS, remembered with the section folds, lists every chat's subagents
+  from the reader's unscoped `/hud`, polled only while it is on; each row names its chat ("in this chat", the
+  delegating chat's title, or "in another chat"). The native subagent reader now adds `parent_session` and, where
+  Hermes titled the chat, `parent_title` to rows it reads for every chat; session-scoped rows are unchanged.
 - **omher: a thread is what omher recorded, never what a session's title says.** Threads the person makes are now
   recorded in `~/.omher/threads.json` when created (bot-split threads stay in `split-threads.json`). An older
   `omher · ` session neither file holds (a folder chat from before `folder-chats.json`, a renamed one, a task title)
