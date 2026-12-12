@@ -195,9 +195,9 @@ class PickerModelTests(unittest.TestCase):
         self.assertEqual(by_name["deep"]["origin"], "default")
         self.assertEqual(by_name["deep"]["purpose"], CHAIN_SURFACE_PURPOSES["deep"])
         models = {row["alias"]: row for row in payload["models"]}
-        self.assertEqual(models["gpt-6.2-astra"]["efforts"], ["low", "medium", "high", "xhigh", "max"])
-        self.assertEqual(models["gpt-6.2-astra"]["efforts_source"], "contract")
-        self.assertTrue(models["gpt-6.2-astra"]["efforts_configured"])
+        self.assertEqual(models["gpt-6.3-astra"]["efforts"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual(models["gpt-6.3-astra"]["efforts_source"], "contract")
+        self.assertTrue(models["gpt-6.3-astra"]["efforts_configured"])
         self.assertEqual(models["glm-5.3"]["efforts"], list(PICKER_EFFORT_RING))
         self.assertEqual(models["glm-5.3"]["efforts_source"], "unknown")
         self.assertFalse(models["glm-5.3"]["efforts_configured"])
@@ -302,8 +302,8 @@ class PickerModelTests(unittest.TestCase):
             labelled = _payload(Path(tmp))
         self.assertTrue(all(row["label"] == row["alias"] for row in bare["models"]))
         self.assertTrue(all(row["purpose"] == "" for row in bare["categories"]))
-        astra = next(row for row in labelled["models"] if row["alias"] == "gpt-6.2-astra")
-        self.assertEqual(astra["label"], MODEL_DISPLAY_LABELS["gpt-6.2-astra"])
+        astra = next(row for row in labelled["models"] if row["alias"] == "gpt-6.3-astra")
+        self.assertEqual(astra["label"], MODEL_DISPLAY_LABELS["gpt-6.3-astra"])
 
     def test_effort_ladder_mirrors_model_routing(self) -> None:
         # The bundle cannot import src/coding, so it carries a copy; this is
@@ -583,7 +583,7 @@ class PickerNavigationTests(unittest.TestCase):
         default_line = next(line for line in lines if line.startswith("   shipped default   "))
         shown = default_line[len("   shipped default   "):]
         self.assertTrue(shipped.startswith(shown.removesuffix("…")), (shown, shipped))
-        self.assertTrue(shown.startswith("claude-fable-5-2:xhigh, gpt-6.2-astra:xhigh, gemini-4-carbon:high"))
+        self.assertTrue(shown.startswith("claude-fable-5-2:xhigh, gpt-6.3-astra:xhigh, gemini-4-carbon:high"))
         self.assertTrue(lines[0].startswith(" ⚚ OMH · Model chains"))
         self.assertEqual(lines[1], "   providers  none linked to Hermes yet · every model counts as served")
         self.assertIn("CATEGORY", lines[3])
@@ -1093,7 +1093,7 @@ class EnterStaysOpenTests(unittest.TestCase):
             result["ultrabrain"],
             (
                 ("claude-fable-5-2", "max"),
-                ("gpt-6.2-astra", "xhigh"),
+                ("gpt-6.3-astra", "xhigh"),
                 ("gemini-4-carbon", "high"),
                 ("claude-opus-5-5", "xhigh"),
             ),
@@ -1109,7 +1109,7 @@ class EnterStaysOpenTests(unittest.TestCase):
             {
                 "ultrabrain": (
                     ("claude-fable-5-2", "max"),
-                    ("gpt-6.2-astra", "xhigh"),
+                    ("gpt-6.3-astra", "xhigh"),
                     ("gemini-4-carbon", "high"),
                     ("claude-opus-5-5", "xhigh"),
                 )
@@ -1128,7 +1128,7 @@ class EnterStaysOpenTests(unittest.TestCase):
         # up, and stepped back, the row is what the file already holds.
         _write_overrides(self.root, {"swarm": (("gemini-4-argon", "xhigh"),)})
         payload = _payload(self.root)
-        out = _rights_to(payload, "gemini-4-argon", "gpt-6.2-astra")
+        out = _rights_to(payload, "gemini-4-argon", "gpt-6.3-astra")
         back = [KEY_LEFT] * len(out)
         result, _ = _drive(payload, _down_to(payload, "swarm") + out + [KEY_MINUS, KEY_PLUS] + back + [KEY_ENTER])
         self.assertEqual(result, {})

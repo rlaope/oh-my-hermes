@@ -16,8 +16,8 @@
         "create": false,
         "width": 1280,
         "height": 820,
-        "minWidth": 900,
-        "minHeight": 600,
+        "minWidth": 760,
+        "minHeight": 520,
         "dragDropEnabled": false
       }
     ],

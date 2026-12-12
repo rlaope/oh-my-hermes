@@ -878,14 +878,48 @@ export interface ComputerDriverRun {
  *  service; `off`: STT is turned off; `other`: a name omher does not know. */
 export type VoiceWhere = "local" | "online" | "auto" | "edge" | "off" | "other";
 
+export type VoiceChatMode = "chained" | "gpt-live";
+
 export interface VoiceInfo {
   /** This Hermes can take a voice request (ticket minting and the audio routes); `line` says why not. */
   supported: boolean;
   line: string;
-  stt: { enabled: boolean; provider: string; where: VoiceWhere };
+  stt: { enabled: boolean; provider: string; where: VoiceWhere; streaming?: boolean };
   tts: { provider: string; where: VoiceWhere };
+  /** Configured voice chat mode (`chained` or `gpt-live`). */
+  mode?: VoiceChatMode;
   /** Characters of one answer that one read-aloud covers at most. */
   text_max: number;
+}
+
+/** Non-secret realtime voice readiness for one bot (`voice.live_status`, BOUNDARY rule 99). */
+export interface VoiceLiveStatus {
+  supported: boolean;
+  mode: VoiceChatMode;
+  available: boolean;
+  reason: string | null;
+  model: string;
+  voice: string;
+  stt: { enabled: boolean; provider: string; where: VoiceWhere; streaming?: boolean };
+  tts: { provider: string; where: VoiceWhere };
+}
+
+export interface VoiceLiveHistoryMessage {
+  type: "message";
+  role: "user" | "assistant" | "developer";
+  content: Array<{ type: "input_text" | "output_text"; text: string }>;
+}
+
+export interface VoiceLiveSessionResult {
+  session_id: string;
+  sdp: string;
+}
+
+export interface VoiceSendOptions {
+  voice_turn?: boolean;
+  surface?: "voice-live";
+  voice_context?: string;
+  interrupted?: boolean;
 }
 
 /** One spoken part of an answer: its audio (absent when `empty`: Hermes found nothing to read in it), which part of
@@ -1026,7 +1060,21 @@ export interface OpMap {
    *  omher posts nothing. */
   /** `queued`: a held message (steer queue); a still-busy Hermes runs it after its current work, never steers it. */
   /** `paused`: Hermes keeps the message in its queue behind a turn it lost, and runs it once that turn is discarded. */
-  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; attachment_ids?: string[] }; result: { input_id: string; paused?: boolean } };
+  "chat.send": {
+    params: {
+      bot: string;
+      text: string;
+      session?: string;
+      reply_to?: string;
+      queued?: boolean;
+      attachment_ids?: string[];
+      voice_turn?: boolean;
+      surface?: "voice-live";
+      voice_context?: string;
+      interrupted?: boolean;
+    };
+    result: { input_id: string; paused?: boolean };
+  };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */
   "chat.discard": { params: { bot: string; session?: string }; result: { discarded: number } };
@@ -1461,6 +1509,30 @@ export interface OpMap {
   /** Part `part` of an answer's text, read by the bot's own Hermes (`POST /api/audio/speak`); the bridge splits the
    *  text, so the page sends the same text with each part number. */
   "voice.speak": { params: { bot: string; text: string; part: number }; result: VoiceSpeech };
+  /** Realtime voice (BOUNDARY rule 99): mode & GPT-Live readiness (`GET /api/audio/voice-live/status`). */
+  "voice.live_status": { params: { bot: string }; result: VoiceLiveStatus };
+  /** Exchange WebRTC SDP offer for a GPT-Live SDP answer (`POST /api/audio/voice-live/session`); OpenAI key stays on Hermes. */
+  "voice.live_session": {
+    params: { bot: string; sdp: string; history?: VoiceLiveHistoryMessage[] };
+    result: VoiceLiveSessionResult;
+  };
+  /** Warm up or release Hermes' local STT/TTS engine (`POST /api/audio/{stt,tts}-lease`). */
+  "voice.lease": {
+    params: { bot: string; kind: "stt" | "tts"; lease: string; active: boolean };
+    result: { supported: boolean; active: boolean };
+  };
+  /** Persist `voice.voice_chat_mode` (`chained` | `gpt-live`) on the bot's Hermes profile. */
+  "voice.set_mode": { params: { bot: string; mode: VoiceChatMode }; result: VoiceLiveStatus };
+  /** Live STT loopback WebSocket relay (`/api/audio/transcribe-stream`). */
+  "voice.stt.start": { params: { bot: string; sample_rate: number }; result: { stream_id: string } };
+  "voice.stt.chunk": { params: { bot: string; stream_id: string; data_base64: string }; result: Record<string, never> };
+  "voice.stt.stop": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  "voice.stt.cancel": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  /** Live TTS loopback WebSocket relay (`/api/audio/speak-stream`). */
+  "voice.tts.start": { params: { bot: string }; result: { stream_id: string } };
+  "voice.tts.feed": { params: { bot: string; stream_id: string; text: string }; result: { cut?: boolean } };
+  "voice.tts.finish": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  "voice.tts.stop": { params: { bot: string; stream_id: string }; result: Record<string, never> };
   /** Hermes Cloud machines via the local default Hermes gateway loopback API (BOUNDARY rule 88). */
   "cloud.machines": { params: Record<string, never>; result: CloudMachinesResult };
   "cloud.refresh": { params: { account_id?: string }; result: CloudMachinesResult };
@@ -2061,6 +2133,41 @@ export type BridgeEvent =
       event: "device.expired";
       request_id: string;
       reason: string;
+    })
+  | (EventBase & {
+      event: "voice.stt.partial";
+      stream_id: string;
+      text: string;
+    })
+  | (EventBase & {
+      event: "voice.stt.final";
+      stream_id: string;
+      transcript: string;
+      provider: string;
+    })
+  | (EventBase & {
+      event: "voice.stt.error";
+      stream_id: string;
+      message: string;
+    })
+  | (EventBase & {
+      event: "voice.tts.start";
+      stream_id: string;
+      sample_rate: number;
+      channels: number;
+    })
+  | (EventBase & {
+      event: "voice.tts.chunk";
+      stream_id: string;
+      data_base64: string;
+    })
+  | (EventBase & {
+      event: "voice.tts.end";
+      stream_id: string;
+    })
+  | (EventBase & {
+      event: "voice.tts.fallback";
+      stream_id: string;
     });
 
 export type DeviceMode = "off" | "ask" | "always";

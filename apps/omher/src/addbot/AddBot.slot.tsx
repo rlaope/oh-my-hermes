@@ -12,7 +12,7 @@ import type { SlotProps } from "../features";
 import type { Bot } from "../lib/protocol";
 import { getStore, selectUnlisted, useStore } from "../state/store";
 import { Avatar, ChevronDown, ChevronRight, Popover, SearchIcon } from "../ui";
-import { addToList, refreshBots } from "./bots";
+import { addAllToList, addToList, refreshBots } from "./bots";
 import { NewBotDialog } from "./NewBot";
 import { t } from "../i18n";
 import { SshIcon, SshMarker } from "../peers/SshMarker";
@@ -69,7 +69,22 @@ function HerePopover({ onClose, onNew, onSsh }: { onClose: () => void; onNew: ()
   return (
     <Popover open onClose={onClose} align="left" width="min(340px, 92vw)" label={t("ab.label")} className="ab-pop">
       <div data-testid="addbot" ref={inner} className="ab-in">
-        <div className="ab-h">{t("ab.tabHere")}</div>
+        <div className="ab-head">
+          <div className="ab-h">{t("ab.tabHere")}</div>
+          {others.length > 1 && (
+            <button
+              type="button"
+              className="ab-btn ab-addall"
+              data-testid="addbot-add-all"
+              onClick={() => {
+                onClose();
+                void addAllToList(getStore(), others.map((b) => b.name), { open: true });
+              }}
+            >
+              {t("ab.addAll", { n: others.length })}
+            </button>
+          )}
+        </div>
         {others.length > SEARCH_FROM && (
           <label className="ab-search">
             <SearchIcon />

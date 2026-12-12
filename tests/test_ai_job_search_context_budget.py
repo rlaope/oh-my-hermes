@@ -657,7 +657,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Merged the watch-controls carry (#3531) into the watch-remediation carry (#3534): both moves
         # together. This branch's pin was dd081478...4ced, and #3531's was f7d1bf6c...92ae. Re-derived
         # from the producer.
-        self.assertEqual(_digest(legacy_hashes), 'de2c456c5c84f7bcb1d4d69b3ff8ce5427e490b3bbaaa2efd07006980a2111cd')
+        # Re-derived for GPT-6.3 Astra placement and GPT-6.2 Astra retirement (2026-12-12):
+        # only model-setup moved; the pin before it was de2c456c...11cd.
+        self.assertEqual(_digest(legacy_hashes), '5979749b805fa689ce3ea8f13178e670137d1e25310239c36cd3a0cbee07fc4c')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

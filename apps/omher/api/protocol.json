@@ -1216,6 +1216,146 @@
           "type": "string"
         }
       }
+    },
+    "voice.stt.error": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "message": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.stt.final": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "transcript": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.stt.partial": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.chunk": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "data_base64": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.end": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.fallback": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.start": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "channels": {
+          "optional": false,
+          "type": "number"
+        },
+        "sample_rate": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
     }
   },
   "frames": {
@@ -1832,6 +1972,10 @@
           "optional": false,
           "type": "string"
         },
+        "interrupted": {
+          "optional": true,
+          "type": "boolean"
+        },
         "queued": {
           "optional": true,
           "type": "boolean"
@@ -1844,9 +1988,21 @@
           "optional": true,
           "type": "string"
         },
+        "surface": {
+          "optional": true,
+          "type": "\"voice-live\""
+        },
         "text": {
           "optional": false,
           "type": "string"
+        },
+        "voice_context": {
+          "optional": true,
+          "type": "string"
+        },
+        "voice_turn": {
+          "optional": true,
+          "type": "boolean"
         }
       },
       "result": "{ input_id: string; paused?: boolean }"
@@ -3154,6 +3310,66 @@
       },
       "result": "VoiceInfo"
     },
+    "voice.lease": {
+      "params": {
+        "active": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "\"stt\" | \"tts\""
+        },
+        "lease": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; active: boolean }"
+    },
+    "voice.live_session": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "history": {
+          "optional": true,
+          "type": "VoiceLiveHistoryMessage[]"
+        },
+        "sdp": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "VoiceLiveSessionResult"
+    },
+    "voice.live_status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "VoiceLiveStatus"
+    },
+    "voice.set_mode": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "mode": {
+          "optional": false,
+          "type": "VoiceChatMode"
+        }
+      },
+      "result": "VoiceLiveStatus"
+    },
     "voice.speak": {
       "params": {
         "bot": {
@@ -3171,6 +3387,62 @@
       },
       "result": "VoiceSpeech"
     },
+    "voice.stt.cancel": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "voice.stt.chunk": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "data_base64": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "voice.stt.start": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "sample_rate": {
+          "optional": false,
+          "type": "number"
+        }
+      },
+      "result": "{ stream_id: string }"
+    },
+    "voice.stt.stop": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
     "voice.transcribe": {
       "params": {
         "bot": {
@@ -3187,6 +3459,58 @@
         }
       },
       "result": "{ transcript: string; provider: string }"
+    },
+    "voice.tts.feed": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ cut?: boolean }"
+    },
+    "voice.tts.finish": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "voice.tts.start": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ stream_id: string }"
+    },
+    "voice.tts.stop": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
     }
   },
   "version": 1

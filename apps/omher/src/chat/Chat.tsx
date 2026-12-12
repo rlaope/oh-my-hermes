@@ -83,6 +83,7 @@ export function Chat() {
           skills
           plugins
           onSend={(text) => void s.send(text)}
+          onVoiceSend={(text, opts) => s.send(text, opts)}
           onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files)}
           foot={
             remote ? (

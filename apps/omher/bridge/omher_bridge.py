@@ -335,7 +335,8 @@ GUARDED_READ_OPS = frozenset({
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
-    "display.thumbnail", "memory.summary", "kanban.list", "kanban.show", "voice.info", "computer.status",
+    "display.thumbnail", "memory.summary", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
+    "computer.status",
     "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
     "subagents.roster", "delegation.status", "apps.list",
 })
@@ -6321,13 +6322,56 @@ def via_cpa(profile_dir: Path, provider: str, user_home: Path) -> bool:
 # `X-Hermes-Gateway-Ticket` and no `Origin` (hermes_cli/dashboard_auth/native_http.py), goes through no proxy and
 # follows no redirect. The audio and the text live only in the request and its answer: never written, never logged.
 
-VOICE_PATHS = {"transcribe": "/api/audio/transcribe", "speak": "/api/audio/speak"}
+VOICE_PATHS = {
+    "transcribe": "/api/audio/transcribe",
+    "speak": "/api/audio/speak",
+    "live_status": "/api/audio/voice-live/status",
+    "live_session": "/api/audio/voice-live/session",
+    "stt_lease": "/api/audio/stt-lease",
+    "tts_lease": "/api/audio/tts-lease",
+}
+VOICE_METHODS = {
+    "transcribe": "POST",
+    "speak": "POST",
+    "live_status": "GET",
+    "live_session": "POST",
+    "stt_lease": "POST",
+    "tts_lease": "POST",
+}
 # seconds one request may take: a local faster-whisper loads (or first downloads) its model on first use; one spoken
-# part is one provider call (Hermes gives Edge 60 s per chunk)
-VOICE_TIMEOUT = {"transcribe": 180.0, "speak": 90.0}
+# part is one provider call (Hermes gives Edge 60 s per chunk); GPT-Live SDP exchange has a 30 s upstream timeout
+VOICE_TIMEOUT = {
+    "transcribe": 180.0,
+    "speak": 90.0,
+    "live_status": 15.0,
+    "live_session": 45.0,
+    "stt_lease": 30.0,
+    "tts_lease": 30.0,
+}
 # bytes of an answer read back: a transcript is a short JSON object; one spoken part (SPEAK_PART_MAX characters, about
 # a minute and a half of speech) is a few MB of MP3, or of WAV from a local engine, base64'd in JSON
-VOICE_ANSWER_MAX = {"transcribe": 1024 * 1024, "speak": 24 * 1024 * 1024}
+VOICE_ANSWER_MAX = {
+    "transcribe": 1024 * 1024,
+    "speak": 24 * 1024 * 1024,
+    "live_status": 64 * 1024,
+    "live_session": 256 * 1024,
+    "stt_lease": 64 * 1024,
+    "tts_lease": 64 * 1024,
+}
+VOICE_WS_PATHS = {"stt": "/api/audio/transcribe-stream", "tts": "/api/audio/speak-stream"}
+VOICE_WS_SUBPROTOCOL = "hermes-gateway-v1"
+VOICE_WS_TICKET_PREFIX = "hermes-gateway-ticket."
+VOICE_CHAT_MODES = frozenset({"chained", "gpt-live"})
+VOICE_SDP_MAX = 64 * 1024
+VOICE_LIVE_HISTORY_MAX = 24
+VOICE_LIVE_HISTORY_TEXT_MAX = 1200
+VOICE_CONTEXT_MAX = 6000
+VOICE_STT_CHUNK_B64_MAX = 256 * 1024
+VOICE_STT_TOTAL_MAX = 25 * 1024 * 1024
+VOICE_STT_STREAMS_MAX = 4
+VOICE_TTS_STREAMS_MAX = 4
+VOICE_LEASE_KINDS = frozenset({"stt", "tts"})
+VOICE_LEASE_NAME = re.compile(r"[a-z0-9][a-z0-9._:-]{0,63}")
 VOICE_AUDIO_MAX = 25 * 1024 * 1024  # Hermes' own cap on one recording (`_MAX_TRANSCRIPTION_UPLOAD_BYTES`)
 VOICE_AUDIO_B64_MAX = (VOICE_AUDIO_MAX + 2) // 3 * 4
 VOICE_MIME = re.compile(r"(?:audio/[a-z0-9][a-z0-9.+-]{0,40}|video/webm)")  # what Hermes' transcribe route accepts
@@ -6672,20 +6716,23 @@ def _voice_selection(section) -> str:
 
 
 def voice_config(profile_dir: Path) -> dict:
-    """What the bot's `config.yaml` says about speech, read-only through the cached read: whether STT is on, the STT
-    and TTS providers it names, and where each sends the person's audio or text (`local`, `online`, `auto` when Hermes
-    picks: its local model when installed, else a cloud provider whose key is set; `edge` for Hermes' default TTS,
-    Microsoft's online service; `other` for a name omher does not know). No key or other value is read."""
+    """What the bot's `config.yaml` says about speech, read-only through the cached read: whether STT is on, whether
+    live streaming STT is enabled, the STT and TTS providers it names, where each sends the person's audio or text, and
+    the configured voice chat mode (`chained` or `gpt-live`). No secret or other value is read."""
     cfg = _load_yaml(profile_dir / "config.yaml")
-    stt, tts = cfg.get("stt"), cfg.get("tts")
+    stt, tts, voice = cfg.get("stt"), cfg.get("tts"), cfg.get("voice")
     enabled = _truthy(stt.get("enabled") if isinstance(stt, dict) else None, True)
+    stt_streaming = _truthy(stt.get("streaming") if isinstance(stt, dict) else None, False)
     stt_name = _voice_selection(stt)
     stt_where = ("off" if not enabled else "auto" if not stt_name else "local" if stt_name in STT_LOCAL
                  else "online" if stt_name in STT_ONLINE else "other")
     tts_name = _voice_selection(tts) or "edge"
     tts_where = "edge" if tts_name == "edge" else "local" if tts_name in TTS_LOCAL else "online" if tts_name in TTS_ONLINE else "other"
-    return {"stt": {"enabled": enabled, "provider": stt_name, "where": stt_where},
-            "tts": {"provider": tts_name, "where": tts_where}}
+    raw_mode = str(voice.get("voice_chat_mode") or "").strip().lower().replace("_", "-") if isinstance(voice, dict) else ""
+    mode = "gpt-live" if raw_mode in ("gpt-live", "gptlive", "live") else "chained"
+    return {"stt": {"enabled": enabled, "provider": stt_name, "where": stt_where, "streaming": stt_streaming},
+            "tts": {"provider": tts_name, "where": tts_where},
+            "mode": mode}
 
 
 def voice_supported() -> str:
@@ -6730,6 +6777,30 @@ def voice_ticket_for(home: Path) -> tuple[str, str]:
     return str(endpoint.api_origin), ticket
 
 
+def voice_ws_ticket_for(home: Path) -> tuple[str, str]:
+    """(api_origin, ticket) for one loopback audio WebSocket stream (`/api/audio/transcribe-stream` or
+    `/api/audio/speak-stream`): same ready owner discovery, with a single-use `interactive` ticket presented via the
+    gateway subprotocol as Hermes requires (hermes_cli/dashboard_auth/native_http.py). Never logged or sent to the UI."""
+    why = voice_supported()
+    if why:
+        raise VoiceError("voice_unsupported", why)
+    from hermes_cli import gateway_runtime
+    from hermes_cli.gateway_runtime_attach import mint_ticket
+    home = gateway_runtime.gateway_profile_home(home)
+    found = gateway_runtime.discover_gateway_endpoint(home)
+    endpoint = getattr(found, "endpoint", None)
+    if getattr(found, "state", None) != "ready" or endpoint is None:
+        raise VoiceError("voice_not_ready", "This bot's Hermes gateway is not ready yet. Try again in a moment.")
+    try:
+        ticket = mint_ticket(home, endpoint, purpose="interactive")
+    except (RuntimeError, ValueError, OSError) as e:
+        reason = _platform_text(getattr(e, "reason", ""), 80) or type(e).__name__
+        raise VoiceError("voice_refused", f"Hermes did not give omher a ticket for this stream ({reason}).")
+    if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
+        raise VoiceError("voice_refused", "Hermes did not give omher a ticket for this stream.")
+    return str(endpoint.api_origin), ticket
+
+
 def voice_target(origin: str) -> tuple[str, int]:
     """The (host, port) of a gateway's `api_origin` when it is a plain-HTTP loopback address with a port and nothing
     else, as Hermes' own discovery checks it; anything else is refused before a socket opens. Hermes' discovery also
@@ -6763,13 +6834,15 @@ def _voice_cut(held: list, expired: threading.Event) -> None:
             sock.shutdown(socket.SHUT_RDWR)
 
 
-def voice_request(origin: str, which: str, profile: str, ticket: str, body: bytes) -> dict:
-    """One POST to Hermes' audio route `which` (`transcribe` or `speak`): the gateway's loopback `api_origin`, the fixed
-    path, `profile` as its query, the ticket header, a JSON body, no `Origin`, no proxy (http.client reads none) and no
-    redirect (http.client follows none). The answer is read up to VOICE_ANSWER_MAX[which] bytes and must be JSON; a
-    status other than 200 becomes a VoiceError with Hermes' own words. Runs in a worker thread."""
+def voice_request(origin: str, which: str, profile: str, ticket: str, body: bytes | None = None) -> dict:
+    """One loopback HTTP request to Hermes' fixed audio route `which`: the gateway's loopback `api_origin`, the fixed
+    path and method, `profile` as its query, the ticket header, an optional JSON body, no `Origin`, no proxy
+    (http.client reads none) and no redirect (http.client follows none). The answer is read up to
+    VOICE_ANSWER_MAX[which] bytes and must be JSON; a status other than 200 becomes a VoiceError with Hermes' own
+    words. Runs in a worker thread."""
     import http.client
     path = VOICE_PATHS[which]
+    method = VOICE_METHODS[which]
     if not PROFILE_ID.fullmatch(profile or ""):
         raise VoiceError("bad_request", "not a profile Hermes accepts")
     if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
@@ -6783,13 +6856,15 @@ def voice_request(origin: str, which: str, profile: str, ticket: str, body: byte
     watchdog.daemon = True
     watchdog.start()
     late = VoiceError("voice_timeout", f"Hermes did not answer in {int(timeout)} seconds.")
+    headers = {"Accept": "application/json", "X-Hermes-Gateway-Ticket": ticket}
+    if method != "GET":
+        headers = {"Content-Type": "application/json", **headers}
     try:
         conn.connect()
         held.append(conn.sock)
         if expired.is_set():
             raise late
-        conn.request("POST", f"{path}?profile={profile}", body=body, headers={
-            "Content-Type": "application/json", "Accept": "application/json", "X-Hermes-Gateway-Ticket": ticket})
+        conn.request(method, f"{path}?profile={profile}", body=None if method == "GET" else body, headers=headers)
         resp = conn.getresponse()
         status, raw = resp.status, bytearray()  # grown in place: a bytes `+=` would copy the whole answer per chunk
         while len(raw) <= VOICE_ANSWER_MAX[which] and not expired.is_set():
@@ -6828,7 +6903,10 @@ def voice_status_error(status: int, data) -> VoiceError:
     line, cleaned of escape and control characters and clipped."""
     detail = data.get("detail") if isinstance(data, dict) else None
     said = _platform_text(detail, VOICE_DETAIL) if isinstance(detail, str) else ""
+    low = said.lower()
     if status == 503:
+        if "api key" in low or "openai" in low or "gpt-live" in low:
+            return VoiceError("voice_no_provider", said)
         return VoiceError("voice_not_ready", "This bot's Hermes gateway is not ready yet. Try again in a moment.")
     if status in (401, 403):
         return VoiceError("voice_refused", f"Hermes refused omher's request ({said or status}).")
@@ -6838,12 +6916,71 @@ def voice_status_error(status: int, data) -> VoiceError:
         return VoiceError("voice_too_large", said or "The recording is too large for Hermes.")
     if 300 <= status < 400:
         return VoiceError("voice_failed", "Hermes answered with a redirect, which omher does not follow.")
-    low = said.lower()
     if status == 400 and ("no stt provider" in low or "no tts provider" in low):
         return VoiceError("voice_no_provider", said)
     if status == 400 and "disabled" in low and "stt" in low:
         return VoiceError("voice_disabled", said)
     return VoiceError("voice_failed", said or f"Hermes answered HTTP {status}.")
+
+
+def _voice_live_history(raw) -> list[dict]:
+    """Validate optional GPT-Live startup history sent by the page: bounded list of plain text turns only."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise VoiceError("bad_request", "history must be a list")
+    out: list[dict] = []
+    for item in raw[-VOICE_LIVE_HISTORY_MAX:]:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        role = item.get("role")
+        if role not in ("user", "assistant", "developer"):
+            continue
+        parts = item.get("content")
+        if not isinstance(parts, list):
+            continue
+        cleaned_parts: list[dict] = []
+        for part in parts[:4]:
+            if not isinstance(part, dict):
+                continue
+            ptype = part.get("type")
+            ptext = part.get("text")
+            if ptype not in ("input_text", "output_text") or not isinstance(ptext, str):
+                continue
+            text = _voice_text(ptext)[:VOICE_LIVE_HISTORY_TEXT_MAX]
+            if text:
+                cleaned_parts.append({"type": ptype, "text": text})
+        if cleaned_parts:
+            out.append({"type": "message", "role": role, "content": cleaned_parts})
+    return out
+
+
+def _voice_live_status_shape(data: dict) -> dict:
+    """Project only the non-secret fields from Hermes' GET /api/audio/voice-live/status."""
+    raw_mode = str(data.get("mode") or "").strip().lower().replace("_", "-")
+    mode = "gpt-live" if raw_mode == "gpt-live" else "chained"
+    reason = _platform_text(data.get("reason"), VOICE_DETAIL) if isinstance(data.get("reason"), str) else None
+    model = _platform_text(data.get("model"), 80) if isinstance(data.get("model"), str) else "gpt-live-1"
+    voice = _platform_text(data.get("voice"), 80) if isinstance(data.get("voice"), str) else "marin"
+    return {
+        "supported": True,
+        "mode": mode,
+        "available": bool(data.get("available")),
+        "reason": reason or None,
+        "model": model or "gpt-live-1",
+        "voice": voice or "marin",
+    }
+
+
+def _voice_live_session_shape(data: dict) -> dict:
+    """Project only session_id and SDP answer from Hermes' POST /api/audio/voice-live/session."""
+    transport = data.get("transport") if isinstance(data.get("transport"), dict) else {}
+    sdp = transport.get("sdp")
+    if not isinstance(sdp, str) or not sdp.strip() or len(sdp) > VOICE_SDP_MAX:
+        raise VoiceError("voice_failed", "Hermes' GPT-Live answer held no valid SDP.")
+    session = data.get("session") if isinstance(data.get("session"), dict) else {}
+    sid = _platform_text(session.get("id"), 128) if isinstance(session.get("id"), str) else ""
+    return {"session_id": sid, "sdp": sdp}
 
 
 def _voice_text(value) -> str:
@@ -6929,6 +7066,30 @@ def cloud_ticket_for(home: Path) -> tuple[str, str]:
         raise CloudError("cloud_refused", f"Hermes did not give omher a ticket for this request ({reason}).")
     if not isinstance(ticket, str) or not ticket:
         raise CloudError("cloud_refused", "Hermes did not give omher a ticket for this request.")
+    return str(endpoint.api_origin), ticket
+
+
+def voice_ws_ticket_for(home: Path) -> tuple[str, str]:
+    """(api_origin, ticket) for one loopback audio WebSocket stream (`/api/audio/transcribe-stream` or
+    `/api/audio/speak-stream`): same ready owner discovery, with a single-use `interactive` ticket presented via the
+    gateway subprotocol as Hermes requires (hermes_cli/dashboard_auth/native_http.py). Never logged or sent to the UI."""
+    why = voice_supported()
+    if why:
+        raise VoiceError("voice_unsupported", why)
+    from hermes_cli import gateway_runtime
+    from hermes_cli.gateway_runtime_attach import mint_ticket
+    home = gateway_runtime.gateway_profile_home(home)
+    found = gateway_runtime.discover_gateway_endpoint(home)
+    endpoint = getattr(found, "endpoint", None)
+    if getattr(found, "state", None) != "ready" or endpoint is None:
+        raise VoiceError("voice_not_ready", "This bot's Hermes gateway is not ready yet. Try again in a moment.")
+    try:
+        ticket = mint_ticket(home, endpoint, purpose="interactive")
+    except (RuntimeError, ValueError, OSError) as e:
+        reason = _platform_text(getattr(e, "reason", ""), 80) or type(e).__name__
+        raise VoiceError("voice_refused", f"Hermes did not give omher a ticket for this stream ({reason}).")
+    if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
+        raise VoiceError("voice_refused", "Hermes did not give omher a ticket for this stream.")
     return str(endpoint.api_origin), ticket
 
 
@@ -12693,10 +12854,22 @@ PEER_REFUSED = {
     "bots.restart": "omher does not restart Hermes on another computer. Restart it on {label} itself.",
     "computer.bot": "Computer use would act on {label}'s own screen, so omher does not set it up from here.",
     "computer.toggle": "Computer use would act on {label}'s own screen, so omher does not set it up from here.",
-    # rule 54: voice goes to a bot's Hermes on this computer only; recording here for a Hermes there is not built
+    # rule 54 & rule 99: voice goes to a bot's Hermes on this computer only; recording here for a Hermes there is not built
     "voice.info": "Voice works with bots on this computer only; {label}'s bots run on another one.",
     "voice.transcribe": "Voice works with bots on this computer only; {label}'s bots run on another one.",
     "voice.speak": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.live_status": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.live_session": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.lease": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.set_mode": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.stt.start": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.stt.chunk": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.stt.stop": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.stt.cancel": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.tts.start": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.tts.feed": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.tts.finish": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    "voice.tts.stop": "Voice works with bots on this computer only; {label}'s bots run on another one.",
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
@@ -13784,7 +13957,8 @@ class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
                  brief_setup: bool = False, omher_home: Path | None = None, brief_runner=None, gateway_probe=None,
-                 voice_ticket=None, discord_emoji_request=None, memory_icon_assets=None,
+                 voice_ticket=None, voice_ws_ticket=None, voice_ws_connect=None,
+                 discord_emoji_request=None, memory_icon_assets=None,
                  connect_timeout: float = CONNECT_TIMEOUT,
                  read_rpc_timeout: float = READ_RPC_TIMEOUT, read_post_timeout: float = READ_POST_TIMEOUT,
                  peer_call_timeout: float = PEER_CALL_TIMEOUT, read_only: bool = False):
@@ -13811,6 +13985,10 @@ class Bridge:
         self.gateway_probe = gateway_probe or self._default_probe
         # rule 54: (api_origin, one-use native-http ticket) for one voice request to the bot's own gateway
         self.voice_ticket = voice_ticket or voice_ticket_for
+        self.voice_ws_ticket = voice_ws_ticket or voice_ws_ticket_for
+        self.voice_ws_connect = voice_ws_connect
+        self._voice_stt: dict[str, dict] = {}
+        self._voice_tts: dict[str, dict] = {}
         self._discord_emoji_request = discord_emoji_request
         self._acp_registry_request = acp_registry_request
         self._memory_icon_assets = memory_icon_assets
@@ -13913,6 +14091,12 @@ class Bridge:
             "computer.grant": self.op_computer_grant,
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
             "voice.speak": self.op_voice_speak,
+            "voice.live_status": self.op_voice_live_status, "voice.live_session": self.op_voice_live_session,
+            "voice.lease": self.op_voice_lease, "voice.set_mode": self.op_voice_set_mode,
+            "voice.stt.start": self.op_voice_stt_start, "voice.stt.chunk": self.op_voice_stt_chunk,
+            "voice.stt.stop": self.op_voice_stt_stop, "voice.stt.cancel": self.op_voice_stt_cancel,
+            "voice.tts.start": self.op_voice_tts_start, "voice.tts.feed": self.op_voice_tts_feed,
+            "voice.tts.finish": self.op_voice_tts_finish, "voice.tts.stop": self.op_voice_tts_stop,
             "cloud.machines": self.op_cloud_machines, "cloud.refresh": self.op_cloud_refresh,
             "cloud.start": self.op_cloud_start, "cloud.connect": self.op_cloud_connect,
             "acp.registry": self.op_acp_registry, "acp.icon": self.op_acp_icon,
@@ -13974,6 +14158,7 @@ class Bridge:
                     await drain_task
             with contextlib.suppress(Exception):
                 await cm.__aexit__(None, None, None)
+        await self._close_voice_streams()
         if self.server is not None:
             self.server.close()
             for ws in list(self.clients):
@@ -14020,6 +14205,7 @@ class Bridge:
         finally:
             self.clients.discard(ws)
             if not self.clients:
+                await self._close_voice_streams()
                 await self._fail_closed_device_asks("omher desktop UI disconnected")
 
     async def _send(self, ws, obj: dict) -> None:
@@ -15259,6 +15445,23 @@ class Bridge:
         asked = {"text": p["text"].strip(), "input": input_id} if chat is None and not command else None
         await self._probe_clarify_batch(conn)
         queued = p.get("queued") is True
+        voice_opts: dict = {}
+        if p.get("voice_turn") is True:
+            voice_opts["voice_turn"] = True
+        if p.get("interrupted") is True:
+            voice_opts["interrupted"] = True
+        surface = p.get("surface")
+        if surface is not None and surface != "voice-live":
+            raise BridgeError("bad_request", "unknown surface")
+        if surface == "voice-live":
+            voice_opts["surface"] = "voice-live"
+        voice_context = p.get("voice_context")
+        if voice_context is not None:
+            if surface != "voice-live" or not isinstance(voice_context, str):
+                raise BridgeError("bad_request", "voice_context requires surface voice-live")
+            cleaned_ctx = _voice_text(voice_context)[:VOICE_CONTEXT_MAX]
+            if cleaned_ctx:
+                voice_opts["voice_context"] = cleaned_ctx
         goal = command and GOAL_COMMAND.match(text.lstrip()) is not None
         kick = await self._goal_command(conn, main, chat, text) if goal else None
         if kick is not None:  # /goal ran through slash.exec: what goes now is the goal's first turn, if it has one
@@ -15273,7 +15476,7 @@ class Bridge:
                 while len(conn.split_sends) > 32:
                     conn.split_sends.pop(0)
             try:
-                res = await self._submit(conn, main, text, input_id, queued, attachments=attachments)
+                res = await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
             except Exception:
                 if send is not None:
                     conn.split_sends = [s for s in conn.split_sends if s is not send]
@@ -15793,7 +15996,7 @@ class Bridge:
         }
 
     async def _submit(self, conn: Conn, main_id: str, text: str, input_id: str, queued: bool = False,
-                      attachments: list[dict[str, str]] | None = None):
+                      attachments: list[dict[str, str]] | None = None, voice: dict | None = None):
         # The single place a turn is sent. It takes the main chat's id or a folder chat's that this bridge
         # created (both from _target), and nothing else. ``queued`` (a message the app held, steer queue): when the
         # session is still busy, Hermes runs it after that work in its own FIFO, never as a steer or interrupt.
@@ -15802,6 +16005,15 @@ class Bridge:
             batch["queued"] = True
         if attachments:
             batch["attachments"] = attachments
+        if voice:
+            if voice.get("voice_turn") is True:
+                batch["voice_turn"] = True
+            if voice.get("surface") == "voice-live":
+                batch["surface"] = "voice-live"
+                if isinstance(voice.get("voice_context"), str) and voice["voice_context"]:
+                    batch["voice_context"] = voice["voice_context"]
+            if voice.get("interrupted") is True:
+                batch["interrupted"] = True
         return await self._call(conn, "prompt.submit", session_id=main_id, text=text, input_id=input_id, **batch)
 
     async def _generation(self, conn: Conn, main: str, chat: FolderChat | None = None):
@@ -19517,7 +19729,7 @@ class Bridge:
     # The address, the path, the profile and the ticket are the bridge's own; only a bot on this computer whose gateway
     # omher is attached to is asked. Nothing of a recording or a text is kept, written or logged.
 
-    async def _voice_send(self, bot: dict, which: str, build, read=None):
+    async def _voice_send(self, bot: dict, which: str, build=None, read=None):
         """One request to the bot's own gateway (voice_request), off the event loop: `build()` checks the page's
         fields and makes the JSON body in the worker thread (a recording is tens of MB), then a ticket is minted for
         this one request and the request sent; `read(answer)`, when given, checks Hermes' answer in the same thread
@@ -19527,7 +19739,7 @@ class Bridge:
             raise BridgeError("bot_offline", f"{bot['display_name']} is offline, so omher cannot reach its Hermes.")
 
         def exchange() -> dict:
-            body = json.dumps(build()).encode("utf-8")
+            body = json.dumps(build()).encode("utf-8") if build is not None else None
             origin, ticket = self.voice_ticket(bot["path"])
             answer = voice_request(origin, which, bot["name"], ticket, body)
             return read(answer) if read else answer
@@ -19590,6 +19802,342 @@ class Bridge:
                 return {**head, "empty": True}
             raise
         return {**head, "empty": False, "mime": mime, "data_base64": audio, "provider": provider}
+
+    # ------------------------------------------------------------ realtime voice (BOUNDARY rule 99)
+
+    async def op_voice_live_status(self, p) -> dict:
+        """Non-secret realtime voice readiness for one bot: voice_chat_mode, whether GPT-Live can start on Hermes,
+        plus the bot's read-only STT/TTS config summary. Never reads or returns any provider secret."""
+        bot = self._profile_bot(p)
+        cfg = await asyncio.to_thread(voice_config, bot["path"])
+        try:
+            live = await self._voice_send(bot, "live_status", None, read=_voice_live_status_shape)
+        except BridgeError as e:
+            if e.code == "voice_unsupported":
+                return {
+                    "supported": False,
+                    "mode": cfg["mode"],
+                    "available": False,
+                    "reason": "Update Hermes to 1.0.0 or newer for GPT-Live.",
+                    "model": "gpt-live-1",
+                    "voice": "marin",
+                    "stt": cfg["stt"],
+                    "tts": cfg["tts"],
+                }
+            raise
+        return {**live, "stt": cfg["stt"], "tts": cfg["tts"]}
+
+    async def op_voice_live_session(self, p) -> dict:
+        """Exchange the renderer's byte-exact WebRTC SDP offer for a GPT-Live SDP answer via Hermes' local gateway.
+        The OpenAI API key stays on Hermes; only session_id and SDP answer return to the page."""
+        bot = self._profile_bot(p)
+        sdp = p.get("sdp")
+        if not isinstance(sdp, str) or not sdp.strip():
+            raise BridgeError("bad_request", "missing sdp offer")
+        if len(sdp) > VOICE_SDP_MAX:
+            raise BridgeError("voice_too_large", "SDP offer is too large.")
+        raw_history = p.get("history")
+
+        def build() -> dict:
+            history = _voice_live_history(raw_history)
+            body: dict = {"sdp": sdp}
+            if history:
+                body["history"] = history
+            return body
+        return await self._voice_send(bot, "live_session", build, read=_voice_live_session_shape)
+
+    async def op_voice_lease(self, p) -> dict:
+        """Warm up or release Hermes' local STT/TTS engine before a voice session starts or after it ends."""
+        bot = self._profile_bot(p)
+        kind = p.get("kind")
+        lease = p.get("lease")
+        active = p.get("active")
+        if kind not in VOICE_LEASE_KINDS:
+            raise BridgeError("bad_request", "kind must be stt or tts")
+        if not isinstance(lease, str) or not VOICE_LEASE_NAME.fullmatch(lease):
+            raise BridgeError("bad_request", "invalid lease name")
+        if not isinstance(active, bool):
+            raise BridgeError("bad_request", "active must be a boolean")
+        which = "stt_lease" if kind == "stt" else "tts_lease"
+        try:
+            await self._voice_send(bot, which, lambda: {"lease": lease, "active": active})
+        except BridgeError as e:
+            if e.code == "voice_unsupported":
+                return {"supported": False, "active": active}
+            raise
+        return {"supported": True, "active": active}
+
+    async def op_voice_set_mode(self, p) -> dict:
+        """Persist `voice.voice_chat_mode` (`chained` or `gpt-live`) on the bot's Hermes profile via `config.set`."""
+        bot = self._profile_bot(p)
+        mode = p.get("mode")
+        if mode not in VOICE_CHAT_MODES:
+            raise BridgeError("bad_request", "mode must be chained or gpt-live")
+        conn = self.conns.get(bot["name"])
+        if conn is None or not conn.connected:
+            raise BridgeError("bot_offline", f"{bot['display_name']} is offline, so omher cannot reach its Hermes.")
+        await self._call_optional_rpc(conn, "config.set", key="voice.voice_chat_mode", value=mode, profile=bot["name"])
+        return await self.op_voice_live_status({"bot": bot["name"]})
+
+    async def _voice_ws_dial(self, bot: dict, which: str, max_size: int):
+        """Open one loopback WebSocket to Hermes' `/api/audio/transcribe-stream` or `/api/audio/speak-stream`
+        using a fresh single-use `interactive` ticket in the gateway subprotocol, no proxy, no Origin."""
+        conn = self.conns.get(bot["name"])
+        if conn is None or not conn.connected:
+            raise BridgeError("bot_offline", f"{bot['display_name']} is offline, so omher cannot reach its Hermes.")
+        try:
+            origin, ticket = await asyncio.to_thread(self.voice_ws_ticket, bot["path"])
+            host, port = voice_target(origin)
+        except VoiceError as e:
+            raise BridgeError(e.code, e.message)
+        if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
+            raise BridgeError("voice_refused", "Hermes' ticket is not one omher can send.")
+        host_fmt = f"[{host}]" if ":" in host else host
+        url = f"ws://{host_fmt}:{port}{VOICE_WS_PATHS[which]}?profile={bot['name']}"
+        subprotocols = [VOICE_WS_SUBPROTOCOL, f"{VOICE_WS_TICKET_PREFIX}{ticket}"]
+        dialer = self.voice_ws_connect
+        if dialer is None:
+            from websockets.asyncio.client import connect as ws_connect
+            dialer = ws_connect
+        try:
+            try:
+                cm = dialer(url, subprotocols=subprotocols, proxy=None, open_timeout=5, max_size=max_size)
+            except TypeError:
+                cm = dialer(url, subprotocols=subprotocols, open_timeout=5, max_size=max_size)
+            ws = await asyncio.wait_for(cm, 6.0)
+        except Exception as e:
+            status = getattr(getattr(e, "response", None), "status_code", None) or getattr(e, "status_code", None)
+            if status in (401, 403):
+                raise BridgeError("voice_refused", "Hermes refused the audio stream ticket.")
+            if status in (404, 405):
+                raise BridgeError("voice_unsupported", "This Hermes does not support streaming audio.")
+            raise BridgeError("voice_not_ready", "omher could not open the audio stream on this bot's Hermes.")
+        return ws
+
+    async def _close_voice_stream(self, table: dict[str, dict], stream_id: str) -> None:
+        entry = table.pop(stream_id, None)
+        if entry is None:
+            return
+        task = entry.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        ws = entry.get("ws")
+        if ws is not None:
+            with contextlib.suppress(Exception):
+                await ws.close()
+
+    async def _close_voice_streams(self) -> None:
+        for sid in list(self._voice_stt):
+            await self._close_voice_stream(self._voice_stt, sid)
+        for sid in list(self._voice_tts):
+            await self._close_voice_stream(self._voice_tts, sid)
+
+    async def _read_voice_stt(self, bot_name: str, stream_id: str, ws) -> None:
+        try:
+            async for raw in ws:
+                if not isinstance(raw, str):
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                kind = msg.get("type")
+                if kind == "partial" and isinstance(msg.get("text"), str):
+                    await self.emit("voice.stt.partial", bot_name, stream_id=stream_id, text=_voice_text(msg["text"]))
+                elif kind == "final":
+                    await self.emit(
+                        "voice.stt.final", bot_name, stream_id=stream_id,
+                        transcript=_voice_text(msg.get("transcript")),
+                        provider=_voice_provider(msg.get("provider")),
+                    )
+                    break
+                elif kind == "error":
+                    detail = _platform_text(msg.get("message"), VOICE_DETAIL) if isinstance(msg.get("message"), str) else "live transcription failed"
+                    await self.emit("voice.stt.error", bot_name, stream_id=stream_id, message=detail or "live transcription failed")
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if stream_id in self._voice_stt:
+                await self.emit("voice.stt.error", bot_name, stream_id=stream_id, message="live transcription stream closed")
+        finally:
+            entry = self._voice_stt.pop(stream_id, None)
+            if entry is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
+
+    async def op_voice_stt_start(self, p) -> dict:
+        """Open a live STT WebSocket relay to Hermes' `/api/audio/transcribe-stream`."""
+        bot = self._profile_bot(p)
+        rate = p.get("sample_rate")
+        if not isinstance(rate, int) or isinstance(rate, bool) or not 8000 <= rate <= 48000:
+            raise BridgeError("bad_request", "sample_rate must be an integer between 8000 and 48000")
+        if len(self._voice_stt) >= VOICE_STT_STREAMS_MAX:
+            raise BridgeError("voice_refused", "too many active speech streams")
+        ws = await self._voice_ws_dial(bot, "stt", max_size=1024 * 1024)
+        stream_id = f"stt-{uuid.uuid4().hex[:16]}"
+        try:
+            await ws.send(json.dumps({"sample_rate": rate}))
+        except Exception:
+            with contextlib.suppress(Exception):
+                await ws.close()
+            raise BridgeError("voice_failed", "could not start live transcription stream")
+        entry = {"bot": bot["name"], "ws": ws, "bytes": 0, "task": None}
+        self._voice_stt[stream_id] = entry
+        entry["task"] = self._spawn(self._read_voice_stt(bot["name"], stream_id, ws))
+        return {"stream_id": stream_id}
+
+    async def op_voice_stt_chunk(self, p) -> dict:
+        """Forward one base64-encoded s16le mono PCM chunk to an open STT relay."""
+        bot = self._profile_bot(p)
+        stream_id = p.get("stream_id")
+        data = p.get("data_base64")
+        entry = self._voice_stt.get(stream_id) if isinstance(stream_id, str) else None
+        if entry is None or entry["bot"] != bot["name"]:
+            raise BridgeError("not_found", "no such speech stream")
+        if not isinstance(data, str) or not data or len(data) > VOICE_STT_CHUNK_B64_MAX or len(data) % 4:
+            raise BridgeError("bad_request", "invalid audio chunk")
+        if not VOICE_B64.fullmatch(data):
+            raise BridgeError("bad_request", "audio chunk is not base64")
+        raw = base64.b64decode(data)
+        if entry["bytes"] + len(raw) > VOICE_STT_TOTAL_MAX:
+            await self._close_voice_stream(self._voice_stt, stream_id)
+            raise BridgeError("voice_too_large", "speech stream exceeded maximum audio size")
+        entry["bytes"] += len(raw)
+        try:
+            await entry["ws"].send(raw)
+        except Exception:
+            await self._close_voice_stream(self._voice_stt, stream_id)
+            raise BridgeError("voice_failed", "speech stream closed")
+        return {}
+
+    async def op_voice_stt_stop(self, p) -> dict:
+        """Signal end-of-speech (`eos`) on an open STT relay; final text arrives via `voice.stt.final`."""
+        bot = self._profile_bot(p)
+        stream_id = p.get("stream_id")
+        entry = self._voice_stt.get(stream_id) if isinstance(stream_id, str) else None
+        if entry is None or entry["bot"] != bot["name"]:
+            return {}
+        try:
+            await entry["ws"].send(json.dumps({"eos": True}))
+        except Exception:
+            await self._close_voice_stream(self._voice_stt, stream_id)
+        return {}
+
+    async def op_voice_stt_cancel(self, p) -> dict:
+        """Abort an open STT relay immediately."""
+        bot = self._profile_bot(p)
+        stream_id = p.get("stream_id")
+        entry = self._voice_stt.get(stream_id) if isinstance(stream_id, str) else None
+        if entry is not None and entry["bot"] == bot["name"]:
+            await self._close_voice_stream(self._voice_stt, stream_id)
+        return {}
+
+    async def _read_voice_tts(self, bot_name: str, stream_id: str, ws) -> None:
+        try:
+            async for raw in ws:
+                if isinstance(raw, (bytes, bytearray)):
+                    if raw:
+                        await self.emit(
+                            "voice.tts.chunk", bot_name, stream_id=stream_id,
+                            data_base64=base64.b64encode(bytes(raw)).decode("ascii"),
+                        )
+                    continue
+                if not isinstance(raw, str):
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                kind = msg.get("type")
+                if kind == "start":
+                    sr = msg.get("sample_rate")
+                    ch = msg.get("channels")
+                    await self.emit(
+                        "voice.tts.start", bot_name, stream_id=stream_id,
+                        sample_rate=sr if isinstance(sr, int) and 8000 <= sr <= 48000 else 24000,
+                        channels=ch if isinstance(ch, int) and ch in (1, 2) else 1,
+                    )
+                elif kind == "end":
+                    await self.emit("voice.tts.end", bot_name, stream_id=stream_id)
+                    break
+                elif kind == "fallback":
+                    await self.emit("voice.tts.fallback", bot_name, stream_id=stream_id)
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if stream_id in self._voice_tts:
+                await self.emit("voice.tts.end", bot_name, stream_id=stream_id)
+        finally:
+            entry = self._voice_tts.pop(stream_id, None)
+            if entry is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
+
+    async def op_voice_tts_start(self, p) -> dict:
+        """Open a live TTS WebSocket relay to Hermes' `/api/audio/speak-stream`."""
+        bot = self._profile_bot(p)
+        if len(self._voice_tts) >= VOICE_TTS_STREAMS_MAX:
+            raise BridgeError("voice_refused", "too many active speech streams")
+        ws = await self._voice_ws_dial(bot, "tts", max_size=4 * 1024 * 1024)
+        stream_id = f"tts-{uuid.uuid4().hex[:16]}"
+        entry = {"bot": bot["name"], "ws": ws, "chars": 0, "task": None}
+        self._voice_tts[stream_id] = entry
+        entry["task"] = self._spawn(self._read_voice_tts(bot["name"], stream_id, ws))
+        return {"stream_id": stream_id}
+
+    async def op_voice_tts_feed(self, p) -> dict:
+        """Feed incremental assistant text into an open `speak-stream` relay."""
+        bot = self._profile_bot(p)
+        stream_id = p.get("stream_id")
+        text = p.get("text")
+        entry = self._voice_tts.get(stream_id) if isinstance(stream_id, str) else None
+        if entry is None or entry["bot"] != bot["name"]:
+            raise BridgeError("not_found", "no such speech stream")
+        if not isinstance(text, str):
+            raise BridgeError("bad_request", "missing text")
+        if not text:
+            return {}
+        remaining = SPEAK_TEXT_MAX - entry["chars"]
+        if remaining <= 0:
+            return {"cut": True}
+        piece = text[:remaining]
+        entry["chars"] += len(piece)
+        try:
+            await entry["ws"].send(json.dumps({"text": piece}))
+        except Exception:
+            await self._close_voice_stream(self._voice_tts, stream_id)
+            raise BridgeError("voice_failed", "speech stream closed")
+        return {"cut": len(piece) < len(text)}
+
+    async def op_voice_tts_finish(self, p) -> dict:
+        """Tell an open `speak-stream` relay that no more reply text will arrive."""
+        bot = self._profile_bot(p)
+        stream_id = p.get("stream_id")
+        entry = self._voice_tts.get(stream_id) if isinstance(stream_id, str) else None
+        if entry is None or entry["bot"] != bot["name"]:
+            return {}
+        try:
+            await entry["ws"].send(json.dumps({"done": True}))
+        except Exception:
+            await self._close_voice_stream(self._voice_tts, stream_id)
+        return {}
+
+    async def op_voice_tts_stop(self, p) -> dict:
+        """Barge-in / stop an open `speak-stream` relay immediately."""
+        bot = self._profile_bot(p)
+        stream_id = p.get("stream_id")
+        entry = self._voice_tts.get(stream_id) if isinstance(stream_id, str) else None
+        if entry is not None and entry["bot"] == bot["name"]:
+            with contextlib.suppress(Exception):
+                await entry["ws"].send(json.dumps({"stop": True}))
+            await self._close_voice_stream(self._voice_tts, stream_id)
+        return {}
 
     # ------------------------------------------------------------ Hermes Cloud machines (BOUNDARY rule 88)
 

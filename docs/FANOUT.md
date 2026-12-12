@@ -819,10 +819,12 @@ of review.
   so a frozen contract names the exact basis it was resolved from; the
   file's presence is the opt-in, and codex/claude-only contracts stay
   byte-identical across machines that have not created it. The built-in
-  `codex` table names `gpt-6.2-sol` in every category GPT-6.2 Astra does not
-  head; Codex CLI 0.169.0's served model catalog lists both GPT-6.2 ids and
-  names no minimum client version for them (official-client, read
-  2026-11-18), so run a Codex CLI whose catalog lists them, or override
+  `codex` table names `gpt-6.2-sol` in every category GPT-6.3 Astra does not
+  head (`gpt-6.3-astra` replaced `gpt-6.2-astra` on 2026-12-12; OpenAI
+  announced a staged Codex rollout for 6.3 Astra without a separate Codex
+  ladder or minimum client version, while Codex CLI 0.169.0's served model
+  catalog lists `gpt-6.2-sol` with no minimum version, read 2026-11-18), so
+  run a Codex CLI whose catalog lists them, or override
   those rows. Edit it with
   `omh coding category-maestro set <profile> <category> <model[:effort]>...`
   (the tail after the last colon is the effort only when it is a known level

@@ -53,3 +53,34 @@ export async function addToList(store: Store, name: string, { open = true }: { o
   store.actions.listBot(name, true);
   await Promise.all([open ? store.actions.selectBot(name) : undefined, connectProfile(store, name).catch(() => undefined)]);
 }
+
+/**
+ * Add multiple unlisted bots to the sidebar in one click, reusing a single bridge connection to warm their models
+ * and refresh `bots.list`. When `open` is true, opens the first added bot's chat.
+ */
+export async function addAllToList(
+  store: Store,
+  names: readonly string[],
+  { open = false }: { open?: boolean } = {},
+): Promise<void> {
+  const unique = [...new Set(names.filter(Boolean))];
+  if (!unique.length) return;
+  for (const name of unique) store.actions.listBot(name, true);
+  await Promise.all([
+    open ? store.actions.selectBot(unique[0]!) : undefined,
+    withBridge(async (b) => {
+      await Promise.all(
+        unique.map(async (name) => {
+          try {
+            const options = await b.request("models.options", { bot: name });
+            store.dispatch({ type: "models", bot: name, options });
+          } catch {
+            /* offline profile still stays listed */
+          }
+        }),
+      );
+      const { bots } = await b.request("bots.list", {});
+      store.dispatch({ type: "bots", bots });
+    }).catch(() => undefined),
+  ]);
+}

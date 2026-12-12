@@ -866,6 +866,58 @@ pairing so a benchmark claim can never mix in other prompt changes.
   (the last-resort rung).
 
 
+### `gpt-6.3-astra` (GPT-6.3 Astra, exact-model override on the `gpt` family)
+
+- **Official API contract (developers.openai.com, read 2026-12-12):** released
+  2026-12-11 (API changelog). The [model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+  lists fixed `low`, `medium`, `high`, `xhigh`, and `max` efforts, a 1,050,000-token
+  context, 922,000 maximum input tokens, and 128,000 maximum output tokens
+  (knowledge cutoff 2026-05-18). OMH raises `none` or `minimal` to `low` on
+  record (`floor_raised`) in explicit routes; no API default effort is stated,
+  so `effort_default` is empty. Persistent reasoning omits the effort parameter
+  and is recorded as `documented_not_observed` in `runtime_mechanisms`, not a
+  fixed effort rung. The [migration guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra)
+  rules out Pro and Ultrafast. Fast and Batch affect pricing, not the model id.
+  Tool calling uses the Responses API (including `video_read`).
+- **Codex:** [OpenAI announced a staged rollout](https://openai.com/index/introducing-gpt-6-3-astra/).
+  OMH records provider eligibility (`openai`, `openai-codex`) and a Codex option
+  row at the documented API ladder, not a Codex-specific ladder, limits, or
+  evidence that an account can use the model.
+- **What OMH injects:** GPT-6 Astra / GPT-6.2 Astra's two blocks, byte for byte,
+  keyed to `gpt-6.3-astra` in `MODEL_HIGH_EFFORT_CALIBRATIONS` and
+  `MODEL_COMPOSITION_CALIBRATIONS` (owner decision, 2026-12-12), while keeping
+  the `gpt-6.2-astra` override intact for machine-level overrides. The 6.3
+  system card's Respecting Warnings tendency (pausing or deferring when warnings
+  or competing guidance appear) is already covered by the existing Astra
+  override ("the user's instructions outrank any skill or guideline text",
+  "Ask one focused question only when a missing input would materially change
+  the result; otherwise state the assumption and proceed").
+- **Explicitly not imported:** OpenAI prompting guide wording that pushes the
+  model to "persist / keep working through obstacles" (or equivalent keep-working
+  instructions). That wording violates `docs/MODEL-ONBOARDING.md` §2/§3 and
+  matches the pattern the 2026-09-05 Astra measurement cut (+5,419 tokens per
+  instance for the same pass set).
+- **Routing (owner decision, 2026-12-12):** takes every shipped slot
+  `gpt-6.2-astra` held (`forensics` head at `xhigh`, `ultrabrain` second at
+  `xhigh`, `architect` second at `xhigh`, `role_suggestions.main` fourth, and
+  the Maestro `codex` frontier slots) and moves to the head of `deep-work` at
+  `max` ahead of `claude-opus-5-5:max`. Projection labels: `(gpt-6.3-astra, max)`
+  labels `deep-work`, `(gpt-6.3-astra, xhigh)` labels `forensics`, and
+  `(claude-opus-5-5, max)` keeps `deep-work` from second place. `gpt-6.2-astra`
+  leaves every shipped chain under the superseded-generation rule (its
+  `mixture_category_for` projection is now `""`) while keeping its contract,
+  override, price, provider row, and Codex option row.
+- **Pricing (official, read 2026-12-12):** 8 / 40 per MTok, cached input 0.40
+  (5% in `APPROX_CACHE_READ_RATIO`), cache writes 10 (30 minutes) and 20
+  (12 hours). Above 272K input: 2x input/cache (16 / 0.80) and 1.5x output (60).
+  Batch 0.5x and Fast 2x stay in the contract.
+- **Editorial, unmeasured:** no model call or benchmark was run (no paid
+  measurement). Both `family` vs `optimized` on `gpt-6.3-astra` and the
+  `gpt-6.2-astra` vs `gpt-6.3-astra` generation comparison are unmeasured;
+  this placement does not claim a measured performance gain.
+- **Source:** official (model page, latest-model migration guide, API changelog,
+  launch announcement, and system card, read 2026-12-12).
+
 ### `gpt-6.2-astra` (GPT-6.2 Astra, exact-model override on the `gpt` family; shared with GPT-6.2 Sol)
 
 One record covers both GPT-6.2 ids, because the vendor documents them together
@@ -966,6 +1018,10 @@ and OMH treats them alike; the next section names what differs for Sol.
   `tests/test_executor_prompting.py` names `gpt-6.2-sol` so the
   inheritance is reviewed. 6.2 Astra gets the base rules, as GPT-6 Astra
   does.
+- **Retired 2026-12-12 (Astra only):** GPT-6.3 Astra took every GPT-6.2 Astra
+  slot below and took the head of `deep-work` (see `gpt-6.3-astra` above).
+  GPT-6.2 Astra keeps its contract, override, price, provider row, and Codex
+  option row for a machine-level override; GPT-6.2 Sol keeps its shipped slots.
 - **Routing (owner decision, 2026-11-18):** GPT-6.2 Astra takes every slot
   GPT-6 Astra held and GPT-6.2 Sol every slot GPT-6.1 Sol held, each at the
   same effort, in both lanes, the shared final order included (Claude Opus
@@ -2684,7 +2740,8 @@ choose models by, not a guarantee for another persona or skill.
 | `deepseek-v4.1-flash` (exact-model override) | yes → `deepseek` | yes, both override tables, resolved before the family block | exact documented contract (three-rung ladder, no floor) plus stop-shaped counters for the documented traits; the family-vs-optimized pair is the named follow-up, blocked on a served route |
 | `deepseek-flash` (declared pointer alias) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the vendor's moving "current Flash" id, declared with a read date; `deepseek-v4-flash`, `deepseek-v4-pro`, and every other DeepSeek id keep the family block |
 | `gpt-6.1-sol` (exact-model override) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contract (Astra's `low`-floor ladder, no `none`; the Codex client's ladder recorded beside it without the Codex-only `ultra`); `gpt-6.1-sol-pro` inherits through a declared projection; editorial for 6.1 Sol, the `family` vs `optimized` pair is the named follow-up |
-| `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); hold every former GPT-6 Astra / GPT-6.1 Sol slot since 2026-11-18; editorial, the old-vs-new and `family` vs `optimized` pairs are the named follow-up |
+| `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); held every former GPT-6 Astra / GPT-6.1 Sol slot from 2026-11-18 (`gpt-6.2-astra` retired from shipped chains 2026-12-12 behind `gpt-6.3-astra`; `gpt-6.2-sol` keeps its slots); editorial, the old-vs-new and `family` vs `optimized` pairs are the named follow-up |
+| `gpt-6.3-astra` (exact-model override) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented API contract (`low`-floor fixed ladder, no `none`, persistent reasoning recorded as a mode, 8/40 and 5% cache reads); holds every former GPT-6.2 Astra slot plus the `deep-work` head at `max` since 2026-12-12; editorial and unmeasured, `family` vs `optimized` and `gpt-6.2-astra` vs `gpt-6.3-astra` are the named follow-ups |
 | `gpt-6-sol` (exact contract, no exact calibration; retired from the shipped chains 2026-10-01) | yes → `gpt` | yes, through the family block | exact documented contract (the API `none`-to-`max` ladder; the Codex client's ladder recorded beside it without `none` and without the Codex-only `ultra`); no exact counter: while it held `deep@high` and `main` (until 2026-10-01) those slots reached the calibrated tiers, and none was added because the Codex Sol prompt's keep-working sentence is not importable and no `family` vs `optimized` pair has run; the three generation pairs are the named follow-up |
 | `claude-fable-5-2` (exact contract, no exact calibration) | yes → `claude` | yes, through the family block | exact documented contract (Fable 5.1's request shape: always-on thinking, `low` floor, `high` default, no prefill, sampling parameters, or forced tool choice; $8 / $40 and 0.025x cache reads); heads `ultrabrain` and holds every former Fable 5.1 slot since 2026-11-10; `claude-fable-5.2` is a declared projection; Claude Code needs v2.1.290 or newer for it (observed); `claude-mythos-5-2` is recognized and priced without a contract and in no shipped chain; the 5.1-vs-5.2 pair is the named, unrun follow-up |
 | `gpt-6-luna`, `claude-opus-5-5` (exact contracts, no exact calibration) | yes → `gpt` / `claude` | yes, through the family block | exact documented contracts (Luna's `none`-to-`max` ladder; Opus 5.5's always-on thinking, forced-`tool_choice` 400, and 0.05x cache reads); no exact counter because neither shipped placement reaches the high-effort tier on the subagent side and the Opus composer block is kept byte-stable per the vendor's Opus 5.5 prompting guide; the old-vs-new generation pairs are the named follow-up |
@@ -2764,9 +2821,10 @@ not an observed model failure. Retirements carry successor, scope, and owner
 decision date. GPT-5.6 Sol's 2026-09-11 frontier-slot retirement was widened
 on 2026-09-23 to every shipped chain (successor `gpt-6-sol`), and GPT-5.6
 Terra was retired the same day to the same successor. GPT-6 Sol was retired
-from every shipped chain on 2026-10-01 (successor `gpt-6.1-sol`), and GPT-6
+from every shipped chain on 2026-10-01 (successor `gpt-6.1-sol`), GPT-6
 Astra and GPT-6.1 Sol on 2026-11-18 (successors `gpt-6.2-astra` and
-`gpt-6.2-sol`). Older ids stay
+`gpt-6.2-sol`), and GPT-6.2 Astra on 2026-12-12 (successor `gpt-6.3-astra`).
+Older ids stay
 routable, priced, and provider-mapped.
 
 The report imports the contract audit's inventory parser, unions `models`,

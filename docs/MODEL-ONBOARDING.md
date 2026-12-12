@@ -398,9 +398,11 @@ Rules that have held across every onboarding so far:
   a reason naming the model that now holds its only slot; and on 2026-10-24
   to Kimi K3 behind Kimi K3.1 Pro; on 2026-10-28 to Gemini 3.1 Pro
   behind Gemini 4 Argon; on 2026-11-10 to Claude Fable 5.1 behind
-  Fable 5.2, the `ultrabrain` head included; and on 2026-11-18 to GPT-6
+  Fable 5.2, the `ultrabrain` head included; on 2026-11-18 to GPT-6
   Astra behind GPT-6.2 Astra and GPT-6.1 Sol behind GPT-6.2 Sol, two lines
-  of one family moved in one pass, the shared final order included).
+  of one family moved in one pass, the shared final order included; and on
+  2026-12-12 to GPT-6.2 Astra behind GPT-6.3 Astra, with GPT-6.3 Astra also
+  taking the head of `deep-work` at `max`).
   Record each retirement as a `RETIREMENT_DECISIONS` row with its
   own `decision_date`. The table is keyed by model id, so a second
   retirement of the same id rewrites its row rather than adding one: GPT-5.6
@@ -433,6 +435,14 @@ Rules that have held across every onboarding so far:
   Terra slot is a fresh placement decision, not an undo of the retirement.
   Copy the ladder from the new model page, not from the sibling released
   just before it. 6.1 Terra keeps `none` where 6.1 Sol dropped it.
+- A successor does not take a slot without a placement decision. GPT-6.3
+  Astra first landed for explicit selection with an exact API contract,
+  prices, and `openai`/`openai-codex` provider eligibility, then took GPT-6.2
+  Astra's shipped slots (and the `deep-work` head at `max`) on 2026-12-12 by
+  owner decision, retiring `gpt-6.2-astra` under the superseded-generation
+  rule above. The Codex rollout announcement does not establish a
+  Codex-specific effort ladder or limits. Fast and Batch do not add model ids;
+  no dated snapshot is declared by this onboarding.
 - A successor of a model that held no slot takes none either. Qwen3.8-Max
   was priced and recognized but never chained, so Qwen4-Max (2026-11-16)
   was onboarded with an exact contract, a price row, and calibration, but
@@ -477,8 +487,9 @@ Rules that have held across every onboarding so far:
   decision, 2026-10-13, then for Fable 5.1), which reverses the 2026-09-06
   Fable → Opus order. The Hermes lane and the Maestro lane are different
   surfaces and both follow it, with two explicit exceptions. The Hermes-lane
-  `ultrabrain` chain is Fable 5.2 → GPT-6.2 Astra → Opus 5.5 (GPT-6.2
-  Astra in GPT-6 Astra's slot since 2026-11-18). It was GPT-6
+  `ultrabrain` chain is Fable 5.2 → GPT-6.3 Astra → Gemini 4 Carbon → Opus 5.5
+  (GPT-6.3 Astra in GPT-6.2 Astra's slot since 2026-12-12, after GPT-6.2 Astra
+  took GPT-6 Astra's slot on 2026-11-18). It was GPT-6
   Astra alone, so the Claude entries give a user without OpenAI access a
   frontier fallback; putting Fable ahead of Astra is the owner's choice
   (2026-11-09, for Fable 5.1; Fable 5.2 took the head on 2026-11-10). The

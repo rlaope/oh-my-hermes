@@ -104,7 +104,11 @@ QUALIFICATION_HOLDS: Final[dict[str, dict[str, object]]] = {
 # and unmeasured. The same day `review` split into `review-deep` (GPT-6.2 Sol,
 # then Claude Opus 5.5, at xhigh; Kimi K3.1 Pro left it) and `review-wide`
 # (Gemini 4 Neon, then Claude Opus 5.5, at high), owner decision, editorial
-# and unmeasured.
+# and unmeasured. On 2026-12-12 GPT-6.3 Astra took every GPT-6.2 Astra slot
+# (forensics, ultrabrain, architect, role_suggestions:main) and took the head
+# of deep-work at max ahead of Claude Opus 5.5 (owner decision, editorial and
+# unmeasured); GPT-6.2 Astra left every shipped chain under the superseded-
+# generation rule.
 RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "claude-fable-5-2": (
         "categories:architect", "categories:artistry", "categories:capable",
@@ -137,13 +141,14 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "glm-5.3": ("categories:unspecified-low",),
     "glm-5.3-flash": ("categories:quick", "categories:swarm"),
     "gpt-6-luna": ("categories:quick", "categories:simple-work", "categories:swarm"),
-    "gpt-6.2-astra": (
-        "categories:architect", "categories:forensics", "categories:ultrabrain", "role_suggestions:main",
-    ),
     "gpt-6.2-sol": (
         "categories:capable", "categories:deep", "categories:deep-work", "categories:google-search",
         "categories:review-deep", "categories:synthesize", "categories:unspecified-high",
         "categories:unspecified-low", "last_resort:any", "role_suggestions:main",
+    ),
+    "gpt-6.3-astra": (
+        "categories:architect", "categories:deep-work", "categories:forensics",
+        "categories:ultrabrain", "role_suggestions:main",
     ),
     # Grok 4.7 heads x-search (owner recipe, 2026-10-28), editorial and
     # unmeasured; the x_platform_data affinity stays on Grok Build 0.1.
@@ -196,6 +201,9 @@ RETIREMENT_DECISIONS: Final[dict[str, dict[str, object]]] = {
         # took every slot of the line's previous generation.
         ("gpt-6-astra", "gpt-6.2-astra", "all_shipped_chains", "2026-11-18"),
         ("gpt-6.1-sol", "gpt-6.2-sol", "all_shipped_chains", "2026-11-18"),
+        # OpenAI released GPT-6.3 Astra on 2026-12-11; it took every GPT-6.2
+        # Astra slot and the head of deep-work.
+        ("gpt-6.2-astra", "gpt-6.3-astra", "all_shipped_chains", "2026-12-12"),
     )
 } | {
     # Qwen3-Coder (2025) left its only slot on 2026-10-13 and no Qwen-line
