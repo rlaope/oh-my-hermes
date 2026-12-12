@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH TUI: Kanban uses the shared `❯` focus marker and hides the composer mark while focused (#3561 by @DanRioDev).**
+  Kanban HUD rows, board listings, and action/filter/board/profile menus now draw the shared `CHOICE_MARK` (`❯`) in
+  the existing two-cell slot, and the composer hides its `❯` prompt mark without shifting the placeholder while Kanban
+  owns keyboard focus (returning on `Esc`).
 - **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
   connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
   their own guidance. An image MEDIA line in a thread renders as a picture.
