@@ -63,7 +63,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.2.9"
+VERSION = "1.3.0"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
