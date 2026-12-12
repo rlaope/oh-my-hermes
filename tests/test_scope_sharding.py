@@ -54,15 +54,24 @@ def _modules(out: Path) -> set[str]:
 
 class ChangeScopeTests(unittest.TestCase):
     def test_only_an_omher_only_change_is_narrowed(self) -> None:
-        self.assertEqual(scope_mod.change_scope(("apps/omher/src/App.tsx",)), scope_mod.OMHER_SCOPE)
-        self.assertEqual(scope_mod.change_scope(("apps/omher/a.ts", "CHANGELOG.md")), scope_mod.OMHER_SCOPE)
+        for paths in (
+            ("apps/omher/src/App.tsx",),
+            ("apps/omher/a.ts", "CHANGELOG.md"),
+            ("apps/omher/src/App.tsx", "docs/OMHER-BOUNDARY.md", "docs/omher/api.md", "tests/test_omher_boundary.py"),
+            ("apps/omher/src/App.tsx", "site/app-preview/APP_COMMIT", "assets/omher-hero.webp"),
+            (".github/workflows/omher.yml", ".github/workflows/omher-ci.yml", ".github/workflows/omher-release.yml"),
+        ):
+            with self.subTest(omher_paths=paths):
+                self.assertEqual(scope_mod.change_scope(paths), scope_mod.OMHER_SCOPE)
         for paths in (
             (),
             ("CHANGELOG.md", "src/cli.py"),
             ("apps/omher/a.ts", ".github/workflows/ci.yml"),
             ("apps/omherx/a.ts",),
+            ("docs/omherx/api.md",),
             ("tools/test_sharding/scope.py",),
-            ("tests/test_omher_boundary.py",),
+            ("tests/test_cli.py",),
+            ("docs/README.md",),
         ):
             with self.subTest(paths=paths):
                 self.assertEqual(scope_mod.change_scope(paths), scope_mod.FULL_SCOPE)
@@ -111,7 +120,7 @@ class ScopedPlanTests(unittest.TestCase):
     def test_the_real_slice_holds_the_omher_and_whole_tree_audits(self) -> None:
         modules = scope_mod.scoped_modules(REPO_ROOT / "tests")
         for name in ("test_omher_boundary", "test_omher_linux_build_deps", "test_release_changelog",
-                     "test_identifier_guard", "test_credential_fixture_policy"):
+                     "test_identifier_guard", "test_credential_fixture_policy", "test_documentation_navigation"):
             with self.subTest(module=name):
                 self.assertIn(name, modules)
         self.assertNotIn("test_routing_precision", modules)
@@ -125,6 +134,28 @@ class ScopedPlanTests(unittest.TestCase):
             scope, scoped = plan_mod.scoped_inputs(inputs, ("apps/omher/a.ts",), root)
             self.assertEqual(scope, scope_mod.FULL_SCOPE)
             self.assertEqual(scoped, inputs)
+
+    def test_workflows_skip_package_only_gates_on_omher_prs(self) -> None:
+        ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("scope: ${{ steps.plan-linux.outputs.scope }}", ci)
+        self.assertIn(
+            "if: github.event_name != 'pull_request' || needs.plan.outputs.scope != 'omher'",
+            ci,
+        )
+        compat = (REPO_ROOT / ".github" / "workflows" / "hermes-compatibility.yml").read_text(encoding="utf-8")
+        for expected_glob in (
+            '"apps/omher/**"',
+            '"docs/OMHER-BOUNDARY.md"',
+            '"docs/omher/**"',
+            '"tests/test_omher_boundary.py"',
+            '"site/app-preview/**"',
+            '"assets/omher-**"',
+            '".github/workflows/omher.yml"',
+            '".github/workflows/omher-ci.yml"',
+            '".github/workflows/omher-release.yml"',
+            '"CHANGELOG.md"',
+        ):
+            self.assertIn(expected_glob, compat)
 
 
 if __name__ == "__main__":
