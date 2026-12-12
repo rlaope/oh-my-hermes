@@ -455,10 +455,10 @@ RULES = (
     "omher makes no LLM call itself, calls no provider's API and holds no API key. Every model call is Hermes'.",
     "Its one HTTP request is rule 54's, to the person's own Hermes gateway on this machine over loopback;",
     "and for voice through one HTTP request to that same gateway (rule 54).",
-    # rule 54: voice through Hermes' own two audio routes on the bot's own gateway, loopback, a one-use ticket, no Origin
-    "The bridge sends exactly two requests, Hermes' own `POST /api/audio/transcribe` (`voice.transcribe`) and `POST"
-    " /api/audio/speak` (`voice.speak`), and nothing else: never `/api/audio/voice-config`, which can hand a client the"
-    " provider's keys, never the audio WebSocket routes, never any other path.",
+    # rule 54: voice through Hermes' own audio routes on the bot's own gateway, loopback, a one-use ticket, no Origin
+    "The bridge sends Hermes' own `POST /api/audio/transcribe` (`voice.transcribe`) and `POST"
+    " /api/audio/speak` (`voice.speak`) (plus rule 99's four non-secret audio routes), and never `/api/audio/voice-config`,"
+    " which can hand a client the provider's keys, nor any other path.",
     "An origin that is not plain HTTP on a loopback address with a port is refused before a socket opens; an `https`"
     " origin, which Hermes' discovery accepts though its gateway publishes `http`, is refused with its own reason, since"
     " omher's voice has no TLS client.",
@@ -1740,7 +1740,10 @@ class DocPins(unittest.TestCase):
         # `--app` and the token in OMHER_BRIDGE_TOKEN; any other bridge on the real home serves GUARDED_READ_OPS only).
         # 98: rule 98 (omher's record of the rooms it made, ~/.omher/rooms/created.json: rooms.list marks origin
         # omher/elsewhere, none when unread; elsewhere rows of disbanded rooms' bot_room sessions are left out).
-        self.assertTrue(6 <= len(rules) <= 98, len(rules))
+        # 99: rule 99 (realtime voice: four non-secret loopback HTTP routes, interactive-ticket loopback WS relays for
+        # transcribe-stream and speak-stream, config.set for voice.voice_chat_mode, opt-in GPT-Live WebRTC with first-use
+        # mode/consent card, bounded chat.send voice metadata, never /api/audio/voice-config).
+        self.assertTrue(6 <= len(rules) <= 99, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2567,15 +2570,14 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                 ("voice_request", "http.client.HTTPConnection"),
             ],
         )
-        for word in ("ProxyHandler", "set_tunnel", "urlopen", "HTTPRedirectHandler", "voice-config",
-                     "transcribe-stream", "speak-stream", "voice-live"):
+        for word in ("ProxyHandler", "set_tunnel", "urlopen", "HTTPRedirectHandler", "voice-config"):
             self.assertNotIn(word, self.source, word)
         body = ast.unparse(ast.Module(body=fns["voice_request"].body[1:], type_ignores=[]))  # the code, without its docstring
         self.assertNotIn("HTTPSConnection", body)
         self.assertIn("path = VOICE_PATHS[which]", body)
+        self.assertIn("method = VOICE_METHODS[which]", body)
         self.assertIn("host, port = voice_target(origin)", body)
-        self.assertIn("conn.request('POST', f'{path}?profile={profile}', body=body, headers={'Content-Type': 'application/json',"
-                      " 'Accept': 'application/json', 'X-Hermes-Gateway-Ticket': ticket})", body)
+        self.assertIn("conn.request(method, f'{path}?profile={profile}', body=None if method == 'GET' else body, headers=headers)", body)
         self.assertNotIn("Origin", body)
         self.assertIn("chunk = resp.read(min(65536, VOICE_ANSWER_MAX[which] + 1 - len(raw)))", body)
         # one deadline for the whole exchange, which ends the socket; a ticket of another shape is never sent, and an
@@ -2591,7 +2593,17 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # https is refused with its own reason: there is no TLS client
         self.assertIn("if parsed.scheme == 'https':\n        raise VoiceError('voice_https',", target)
         paths = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "VOICE_PATHS")
-        self.assertEqual(ast.literal_eval(paths), {"transcribe": "/api/audio/transcribe", "speak": "/api/audio/speak"})
+        self.assertEqual(
+            ast.literal_eval(paths),
+            {
+                "transcribe": "/api/audio/transcribe",
+                "speak": "/api/audio/speak",
+                "live_status": "/api/audio/voice-live/status",
+                "live_session": "/api/audio/voice-live/session",
+                "stt_lease": "/api/audio/stt-lease",
+                "tts_lease": "/api/audio/tts-lease",
+            },
+        )
         # the one caller hands it the origin and ticket from Hermes' own discovery and mint, never from the page
         callers = sorted(n for n, f in fns.items() if n != "voice_request" and any(isinstance(c, ast.Name) and c.id == "voice_request" for c in ast.walk(f)))
         self.assertEqual(callers, ["_voice_send", "exchange"])  # `exchange` is the worker-thread step inside _voice_send
@@ -4864,7 +4876,11 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # changed there
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
-                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set", "accounts.pool",
+                          "voice.info", "voice.transcribe", "voice.speak",
+                          "voice.live_status", "voice.live_session", "voice.lease", "voice.set_mode",
+                          "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel",
+                          "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
+                          "fallback.get", "fallback.set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
                           "bots.routes_set"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
@@ -7169,10 +7185,12 @@ class RemoteOnlyMode(unittest.TestCase):
             self.assertIn(f'"{op}": {{ send: "{rule}"', ops)
         for op, field in (("bots.set_avatar", "data"), ("runs.cli", "cwd"), ("thread.create", "cwd")):
             self.assertIn(f'"{op}": {{ send: "without", field: "{field}"', ops)
-        # the page writes to a bridge socket in one place only
-        sends = [p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
-                 if ".test." not in p.name and ".send(JSON.stringify(" in p.read_text(encoding="utf-8")]
-        self.assertEqual(sends, ["lib/bridge.ts"])
+        # the page writes to a bridge socket in one place only (lib/bridge.ts); rule 99's opt-in GPT-Live WebRTC
+        # DataChannel (`oai-events` in chat/voice/voiceLive.ts) is the sole other `.send(JSON.stringify(` call and is
+        # gated by `voice.live_session` being refused in remoteOps.ts.
+        sends = sorted(p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
+                       if ".test." not in p.name and ".send(JSON.stringify(" in p.read_text(encoding="utf-8"))
+        self.assertEqual(sends, ["chat/voice/voiceLive.ts", "lib/bridge.ts"])
 
     def test_startup_in_remote_mode_starts_no_bridge_and_no_peers(self) -> None:
         start = self.lib.index("match remote::read_mode(&home) {")
@@ -7750,7 +7768,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         send = self._body("_voice_send")
         # the page's fields are checked and the body made in the worker thread, then a ticket minted for this request;
         # Hermes' answer is checked in the same thread (a spoken part's audio, `speak_audio`)
-        self.assertIn("body = json.dumps(build()).encode('utf-8')\n    origin, ticket = self.voice_ticket(bot['path'])\n"
+        self.assertIn("body = json.dumps(build()).encode('utf-8') if build is not None else None\n    origin, ticket = self.voice_ticket(bot['path'])\n"
                       "    answer = voice_request(origin, which, bot['name'], ticket, body)\n"
                       "    return read(answer) if read else answer", send)
         speak = self._body("op_voice_speak")
@@ -7761,8 +7779,26 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         self.assertNotIn("self._conn(", send)
         ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
-        self.assertEqual({k: v for k, v in handlers.items() if k.startswith("voice.")},
-                         {"voice.info": "op_voice_info", "voice.transcribe": "op_voice_transcribe", "voice.speak": "op_voice_speak"})
+        self.assertEqual(
+            {k: v for k, v in handlers.items() if k.startswith("voice.")},
+            {
+                "voice.info": "op_voice_info",
+                "voice.transcribe": "op_voice_transcribe",
+                "voice.speak": "op_voice_speak",
+                "voice.live_status": "op_voice_live_status",
+                "voice.live_session": "op_voice_live_session",
+                "voice.lease": "op_voice_lease",
+                "voice.set_mode": "op_voice_set_mode",
+                "voice.stt.start": "op_voice_stt_start",
+                "voice.stt.chunk": "op_voice_stt_chunk",
+                "voice.stt.stop": "op_voice_stt_stop",
+                "voice.stt.cancel": "op_voice_stt_cancel",
+                "voice.tts.start": "op_voice_tts_start",
+                "voice.tts.feed": "op_voice_tts_feed",
+                "voice.tts.finish": "op_voice_tts_finish",
+                "voice.tts.stop": "op_voice_tts_stop",
+            },
+        )
         self.assertIn("self.voice_ticket = voice_ticket or voice_ticket_for", self.src)
 
     def test_the_ticket_is_hermes_own_one_use_native_http_mint(self) -> None:
@@ -7781,9 +7817,12 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
             for bad in ("open(", "write", "tempfile", "log.", "print(", "Path("):
                 self.assertNotIn(bad, body, f"{name}: {bad}")
         # the bounds the rule names
-        for needle in ("VOICE_TIMEOUT = {'transcribe': 180.0, 'speak': 90.0}",
-                       "VOICE_ANSWER_MAX = {'transcribe': 1024 * 1024, 'speak': 24 * 1024 * 1024}",
-                       "VOICE_AUDIO_MAX = 25 * 1024 * 1024", "SPEAK_PART_MAX = 1500", "SPEAK_TEXT_MAX = 20000"):
+        timeouts = ast.literal_eval(self._const("VOICE_TIMEOUT"))
+        self.assertEqual((timeouts["transcribe"], timeouts["speak"]), (180.0, 90.0))
+        answers = ast.unparse(self._const("VOICE_ANSWER_MAX"))
+        self.assertIn("'transcribe': 1024 * 1024", answers)
+        self.assertIn("'speak': 24 * 1024 * 1024", answers)
+        for needle in ("VOICE_AUDIO_MAX = 25 * 1024 * 1024", "SPEAK_PART_MAX = 1500", "SPEAK_TEXT_MAX = 20000"):
             self.assertIn(needle, ast.unparse(self.tree), needle)
         config = self._body("voice_config")
         self.assertIn("cfg = _load_yaml(profile_dir / 'config.yaml')", config)
@@ -7793,18 +7832,22 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
     def test_a_peer_bot_and_a_server_are_refused(self) -> None:
         refused = ast.literal_eval(self._const("PEER_REFUSED"))
         forward = ast.literal_eval(self._const("PEER_FORWARD").args[0])
-        for op in ("voice.info", "voice.transcribe", "voice.speak"):
+        for op in ("voice.info", "voice.transcribe", "voice.speak", "voice.live_status", "voice.live_session",
+                   "voice.lease", "voice.set_mode", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop",
+                   "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"):
             self.assertIn("bots on this computer only", refused[op])
             self.assertNotIn(op, forward)
         ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
-        for op in ("voice.info", "voice.transcribe", "voice.speak"):
+        for op in ("voice.info", "voice.transcribe", "voice.speak", "voice.live_status", "voice.live_session",
+                   "voice.lease", "voice.set_mode", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop",
+                   "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"):
             self.assertIn(f'"{op}": {{ send: "never", key: VOICE,', ops)
         self.assertIn('const VOICE: Key = "voice.offRemote";', ops)
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         self.assertIn('voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),', store)
         self.assertIn('voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),', store)
         # the page offers voice only for a bot here: a peer bot and a server show it off with the reason, sending nothing
-        for name in ("useVoiceMic.tsx", "ReadAloud.tsx"):
+        for name in ("useVoiceMic.tsx", "ReadAloud.tsx", "useVoiceCall.tsx"):
             ui = (UI_SRC / "chat" / "voice" / name).read_text(encoding="utf-8")
             self.assertIn('bot.host ? "voice.offPeer" : remote ? "voice.offRemote"', ui, name)
 
@@ -9742,3 +9785,65 @@ class RoomOriginRecordIsRule98(unittest.TestCase):
         self.assertIn("made_at < since", listed)
         self.assertIn('"groups.list", include_disbanded=True', self.bridge)
         self.assertIn("DISBANDED_ROOMS_TTL = 60.0", self.bridge)
+
+
+class RealtimeVoiceIsRule99(unittest.TestCase):
+    """Rule 99: realtime voice (Chained streaming STT/TTS + opt-in GPT-Live WebRTC) extends rule 54 over loopback
+    without ever calling `/api/audio/voice-config` or exposing provider API keys."""
+
+    RULE_99 = (
+        "99. Realtime voice extends rule 54 on a bot's local gateway over loopback without ever calling `/api/audio/voice-config`",
+        "`GET /api/audio/voice-live/status` (`voice.live_status`,",
+        "`POST /api/audio/voice-live/session` (`voice.live_session`,",
+        "`POST /api/audio/stt-lease` and `POST /api/audio/tts-lease` (`voice.lease`,",
+        "`voice.set_mode` calls Hermes' own `config.set` for `voice.voice_chat_mode`",
+        "strictly to `/api/audio/transcribe-stream` and `/api/audio/speak-stream` using a single-use `interactive` ticket",
+        "GPT-Live WebRTC (`RTCPeerConnection` and `oai-events` DataChannel in the window) is an explicit opt-in exception to rule 4:",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def test_the_doc_states_the_rule(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_99:
+            self.assertIn(_flat(sentence), text)
+
+    def test_ws_relays_use_loopback_and_interactive_subprotocol_tickets(self) -> None:
+        ws_ticket = self._body("voice_ws_ticket_for")
+        self.assertIn("mint_ticket(home, endpoint, purpose='interactive')", ws_ticket)
+        self.assertNotIn("log.", ws_ticket)
+        dial = self._body("_voice_ws_dial")
+        self.assertIn("host, port = voice_target(origin)", dial)
+        self.assertIn("subprotocols = [VOICE_WS_SUBPROTOCOL, f'{VOICE_WS_TICKET_PREFIX}{ticket}']", dial)
+        self.assertIn("proxy=None", dial)
+        ws_paths = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "VOICE_WS_PATHS")
+        self.assertEqual(ast.literal_eval(ws_paths), {"stt": "/api/audio/transcribe-stream", "tts": "/api/audio/speak-stream"})
+        self.assertNotIn("voice-config", self.src)
+        # Read-only guard allows status probe, never mutating/session voice ops
+        guarded = ast.literal_eval(
+            next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "GUARDED_READ_OPS").args[0]
+        )
+        self.assertIn("voice.live_status", guarded)
+        for mutating in ("voice.live_session", "voice.lease", "voice.set_mode", "voice.stt.start", "voice.tts.start"):
+            self.assertNotIn(mutating, guarded)
+
+    def test_ui_shows_mode_card_and_never_touches_voice_config(self) -> None:
+        voice_dir = UI_SRC / "chat" / "voice"
+        for p in voice_dir.glob("*.ts*"):
+            self.assertNotIn("voice-config", p.read_text(encoding="utf-8"), p.name)
+        card = (voice_dir / "VoiceCallCard.tsx").read_text(encoding="utf-8")
+        self.assertIn("voice-call-card", card)
+        self.assertIn("voice-mode-chained", card)
+        self.assertIn("voice-mode-live", card)
+        call = (voice_dir / "useVoiceCall.tsx").read_text(encoding="utf-8")
+        self.assertIn('document.addEventListener("visibilitychange", onVis);', call)
+        self.assertIn('window.addEventListener("pagehide", onHide);', call)
+        self.assertIn('allowVoice("call", bot.name);', call)

@@ -106,7 +106,7 @@ export function clock(ms: number): string {
 
 // The first-use notice, once per bot and use on this computer: a list of bots per use in one localStorage entry.
 export const VOICE_OK_KEY = "omher.voice.ok";
-export type VoiceUse = "mic" | "read";
+export type VoiceUse = "mic" | "read" | "call";
 type Store = Pick<Storage, "getItem" | "setItem">;
 const storage = (): Store | null => {
   try {
@@ -120,9 +120,9 @@ function readOk(store: Store | null): Record<VoiceUse, string[]> {
   try {
     const raw = JSON.parse(store?.getItem(VOICE_OK_KEY) ?? "{}") as Record<string, unknown>;
     const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-    return { mic: list(raw?.mic), read: list(raw?.read) };
+    return { mic: list(raw?.mic), read: list(raw?.read), call: list(raw?.call) };
   } catch {
-    return { mic: [], read: [] };
+    return { mic: [], read: [], call: [] };
   }
 }
 

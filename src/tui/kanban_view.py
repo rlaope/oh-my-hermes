@@ -26,6 +26,7 @@ from .kanban_guards import PreconditionPin
 from .kanban_query import LENSES, BoardInfo, BoardQuery, PageResult, query_tickets_memory
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, TAB, Key, Paste, list_nav_step
 from .markdown import clean_text
+from .prompts import CHOICE_MARK
 from .style import Line, Span, Style
 from .theme import Theme
 from .width import truncate_line, wrap_line
@@ -966,7 +967,8 @@ class KanbanView:
 
     @staticmethod
     def anchor(item: Ticket, theme: Theme, cols: int) -> Line:
-        return KanbanView._ticket_line(item, cols, " › " if cols < 36 else "  › ",
+        inset = " " if cols < 36 else "  "
+        return KanbanView._ticket_line(item, cols, inset + CHOICE_MARK,
                                        theme.menu_current, theme.menu_current)
 
     def board_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
@@ -1037,10 +1039,10 @@ class KanbanView:
         self.first = max(0, min(self.first, self.index, max(0, len(items) - capacity)), self.index - capacity + 1)
         for i in range(self.first, min(len(items), self.first + capacity)):
             item, active = items[i], i == self.index
-            mark = "›" if active else " "
+            mark = CHOICE_MARK if active else "  "
             style = theme.menu_current if active else theme.text
             row_tag = "[x]" if item.ref in self.marked else "[bot]"
-            prefix.append(self._ticket_line(item, cols, f"  {mark} {row_tag} ", style,
+            prefix.append(self._ticket_line(item, cols, f"  {mark}{row_tag} ", style,
                                             theme.menu_current if active else theme.hint))
         return prefix
 
@@ -1063,7 +1065,7 @@ class KanbanView:
             start = max(0, min(self.board_picker_index, len(self.available_boards) - cap))
             for i in range(start, min(len(self.available_boards), start + cap)):
                 b = self.available_boards[i]
-                mark = "›" if i == self.board_picker_index else " "
+                mark = CHOICE_MARK if i == self.board_picker_index else "  "
                 tags = []
                 if b.is_current:
                     tags.append("current")
@@ -1071,7 +1073,7 @@ class KanbanView:
                     tags.append("pinned")
                 d_val = "dispatch:on" if b.dispatch_enabled is True else "dispatch:off" if b.dispatch_enabled is False else "dispatch:?"
                 tags.append(d_val)
-                label = f"  {mark} {b.slug} ({', '.join(tags)})"
+                label = f"  {mark}{b.slug} ({', '.join(tags)})"
                 lines.append(truncate_line(_line(label, theme.menu_current if i == self.board_picker_index else theme.text), cols))
             return lines[:room]
         if self.page == "filters":
@@ -1081,8 +1083,8 @@ class KanbanView:
             start = max(0, min(self.filter_index, len(_FILTER_STATUSES) - cap))
             for i in range(start, min(len(_FILTER_STATUSES), start + cap)):
                 st = _FILTER_STATUSES[i] or "(any status)"
-                mark = "›" if i == self.filter_index else " "
-                lines.append(_line(f"  {mark} {st}", theme.menu_current if i == self.filter_index else theme.text))
+                mark = CHOICE_MARK if i == self.filter_index else "  "
+                lines.append(_line(f"  {mark}{st}", theme.menu_current if i == self.filter_index else theme.text))
             return lines[:room]
         # help
         help_rows = [
@@ -1148,13 +1150,13 @@ class KanbanView:
                 return wrap("Read-only while claimed, running, or archived.", theme.hint)[:room]
             lines = []
             for i, opt in enumerate(opts):
-                mark = "›" if i == self.action_index else " "
+                mark = CHOICE_MARK if i == self.action_index else "  "
                 if opt.enabled:
                     style = theme.menu_current if i == self.action_index else theme.menu
-                    lines.append(note(f"{mark} {opt.action.label}", style))
+                    lines.append(note(f"{mark}{opt.action.label}", style))
                 else:
                     reason = f" ({opt.disabled_reason})" if opt.disabled_reason else " (unavailable)"
-                    lines.append(truncate_line(note(f"{mark} {opt.action.label}{reason}", theme.hint), cols))
+                    lines.append(truncate_line(note(f"{mark}{opt.action.label}{reason}", theme.hint), cols))
             if ticket.needs_you and ticket.detail:
                 lines += wrap(ticket.detail[:220], theme.hint)
             return window(lines, self.action_index)
@@ -1169,7 +1171,7 @@ class KanbanView:
             profiles = self._profiles()
             if not profiles:
                 return [note("No other local bots found.", theme.hint)]
-            return window([note(f"{'›' if i == self.profile_index else ' '} {profile}",
+            return window([note(f"{CHOICE_MARK if i == self.profile_index else '  '}{profile}",
                                 theme.menu_current if i == self.profile_index else theme.menu)
                            for i, profile in enumerate(profiles)], self.profile_index)
         assert self.form is not None and self.action is not None

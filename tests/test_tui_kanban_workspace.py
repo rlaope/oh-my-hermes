@@ -16,6 +16,7 @@ from omh.tui.kanban_query import BoardQuery, LENSES
 from omh.tui.kanban_ticket import TicketEvidenceReader
 from omh.tui.kanban_view import ActionOption, KanbanView
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, Key, Paste
+from omh.tui.prompts import CHOICE_MARK
 from omh.tui.style import Span
 
 from fixtures.kanban_full.build_fixture import build_kanban_full_fixture
@@ -117,9 +118,15 @@ class KanbanWorkspaceTests(unittest.TestCase):
         key(app, CHAR, "b")
         settled(view, wake)
         self.assertEqual(view.page, "boards")
+        menu = drawn(app)
+        self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}default (") for line in menu))
+        self.assertTrue(any(line.startswith("    alpha-ops (") for line in menu))
         alpha_idx = next(i for i, b in enumerate(view.available_boards) if b.slug == "alpha-ops")
         while view.board_picker_index < alpha_idx:
             key(app, DOWN)
+        menu = drawn(app)
+        self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}alpha-ops (") for line in menu))
+        self.assertTrue(any(line.startswith("    default (") for line in menu))
         key(app, ENTER)
         settled(view, wake)
         self.assertEqual(view.board, "alpha-ops")
@@ -162,7 +169,13 @@ class KanbanWorkspaceTests(unittest.TestCase):
         # Status filter `f` -> clear `x`
         key(app, CHAR, "f")
         self.assertEqual(view.page, "filters")
+        menu = drawn(app)
+        self.assertIn(f"  {CHOICE_MARK}(any status)", menu)
+        self.assertIn("    blocked", menu)
         key(app, DOWN)
+        menu = drawn(app)
+        self.assertIn(f"  {CHOICE_MARK}blocked", menu)
+        self.assertIn("    (any status)", menu)
         key(app, ENTER)
         settled(view, wake)
         self.assertEqual(view.status_filter, "blocked")
@@ -318,8 +331,13 @@ class KanbanWorkspaceTests(unittest.TestCase):
         )
         view.handle_key(Key(CHAR, "a"), 10)
         settled(view, wake)
+        theme = make_app()[0].theme
+        lines = view.board_lines(80, 10, theme)
+        self.assertIn(f"    {CHOICE_MARK}{COMMENT.label} (locked by test)",
+                      ["".join(s.text for s in line) for line in lines])
         view.handle_key(Key(ENTER), 10)
         self.assertIn("locked by test", view.problem)
+        self.assertFalse(client.writes)
 
         view.handle_key(Key(ESCAPE), 10)
         view.handle_key(Key(ENTER), 10)

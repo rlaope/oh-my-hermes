@@ -9,7 +9,7 @@ import { t } from "../i18n";
 import { ChevronDown, GearIcon } from "../ui";
 import { chatText, DONE_MS, ERROR_MS, herState, isCommand, TYPING_MS, type HerState } from "./mood";
 import { setSpeechTap, useMicBusy } from "../chat/voice/speech";
-import { envelope, mouthAt } from "./lipsync";
+import { envelope, mouthAt, mouthFromSamples } from "./lipsync";
 import { getHerPrefs, isCalm, setHerPrefs, useHerPrefs } from "./prefs";
 import type { Stage, StageStatus } from "./stage";
 import { builtins, choose, DEFAULT_ID, nameFromFile, type Character } from "./characters";
@@ -233,8 +233,8 @@ function Dock({ bot, open }: { bot: Bot; open: boolean }) {
   useEffect(() => stage?.setOptions({ gaze: prefs.gaze, calm: isCalm(prefs) }), [stage, prefs]);
   useEffect(() => stage?.setState(state), [stage, state]);
 
-  // her mouth moves only with a voice that really plays: an answer read aloud (rule 54). The part's own bytes are
-  // decoded once, in this page, into a loudness curve the mouth follows at the audio's clock.
+  // her mouth moves only with a voice that really plays: an answer read aloud (rule 54) or a live voice call /
+  // streaming PCM reply (rule 99).
   useEffect(() => {
     if (!stage) return;
     let turn = 0;
@@ -242,6 +242,14 @@ function Dock({ bot, open }: { bot: Bot; open: boolean }) {
       const mine = ++turn;
       stage.setMouth(null);
       if (!playing) return;
+      if ("analyser" in playing) {
+        const buf = new Float32Array(playing.analyser.fftSize);
+        stage.setMouth(() => {
+          playing.analyser.getFloatTimeDomainData(buf);
+          return mouthFromSamples(buf);
+        });
+        return;
+      }
       void (async () => {
         try {
           const ctx = new OfflineAudioContext(1, 1, 44100);
