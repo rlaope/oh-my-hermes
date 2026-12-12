@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: bots know a `MEDIA:/absolute/path` line shows as a picture in omher.** The bridge names its gateway
+  connection omher, and the OMH plugin adds one line saying so to turns sent from omher only; CLI and TUI turns keep
+  their own guidance. An image MEDIA line in a thread renders as a picture.
 - **omher: voice input is transcribed while you speak.** The recording is sent in whole-file slices one request at
   a time, so the draft fills during recording and stopping waits for at most the last slice; slices never pile up
   when Hermes transcribes slower than speech.
