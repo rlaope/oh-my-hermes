@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH TUI: Kanban uses the shared `❯` focus marker and hides the composer mark while focused (#3561 by @DanRioDev).**
+  Kanban HUD rows, board listings, and action/filter/board/profile menus now draw the shared `CHOICE_MARK` (`❯`) in
+  the existing two-cell slot, and the composer hides its `❯` prompt mark without shifting the placeholder while Kanban
+  owns keyboard focus (returning on `Esc`).
 - **omher 1.3.1.** Hotfix eliminating sidebar BOTS / TERMINALS auto-split sawtooth oscillation on fractional DPI and
   Windows font metrics: `useAutoSplit` no longer observes the `BOTS` and `TERMINALS` sections it resizes and measures
   list content height purely from direct children (never feeding back through `scrollHeight`), `useOpenBotRoom`
