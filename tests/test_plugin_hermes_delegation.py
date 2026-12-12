@@ -313,12 +313,22 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
     def test_an_astra_xhigh_child_is_labeled_forensics(self):
         # Astra at xhigh sits second in ultrabrain and architect and heads
         # only forensics since 2026-11-09, so the head match labels it there.
-        # GPT-6.2 Astra took every GPT-6 Astra slot on 2026-11-18, so the label
-        # moved with the pair and the retired id labels nothing.
+        # GPT-6.3 Astra took every GPT-6.2 Astra slot (and the deep-work head
+        # at max) on 2026-12-12, so the labels moved with the pair and both
+        # retired Astra ids label nothing.
         self.assertEqual(
-            mixture_category_for("gpt-6.2-astra", "xhigh", parent_model="kimi-k3"),
+            mixture_category_for("gpt-6.3-astra", "xhigh", parent_model="kimi-k3"),
             "forensics",
         )
+        self.assertEqual(
+            mixture_category_for("gpt-6.3-astra", "max", parent_model="kimi-k3"),
+            "deep-work",
+        )
+        self.assertEqual(
+            mixture_category_for("claude-opus-5-5", "max", parent_model="kimi-k3"),
+            "deep-work",
+        )
+        self.assertEqual(mixture_category_for("gpt-6.2-astra", "xhigh", parent_model="kimi-k3"), "")
         self.assertEqual(mixture_category_for("gpt-6-astra", "xhigh", parent_model="kimi-k3"), "")
         # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review-deep
         # (`review` until the 2026-12-10 split), and 6.1 Sol labels nothing.
@@ -326,11 +336,11 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         self.assertEqual(mixture_category_for("gpt-6.1-sol", "xhigh", parent_model="kimi-k3"), "")
 
     def test_an_effort_mismatch_with_the_chain_entry_yields_no_category(self):
-        # gpt-6.2-astra appears only at xhigh (the forensics head and the GPT
-        # slot of ultrabrain and architect); a medium run on a different parent
-        # matches nothing and must not be dressed up as a routed dispatch.
+        # gpt-6.3-astra appears only at xhigh (forensics head and ultrabrain/
+        # architect) and max (deep-work head); a medium run on a different
+        # parent matches nothing and must not be dressed up as a routed dispatch.
         self.assertEqual(
-            mixture_category_for("gpt-6.2-astra", "medium", parent_model="kimi-k3"), ""
+            mixture_category_for("gpt-6.3-astra", "medium", parent_model="kimi-k3"), ""
         )
 
     def test_head_match_beats_membership_match(self):
@@ -514,6 +524,29 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertEqual(mixture_category_for("gemini-3.1-pro", effort, parent_model="gpt-6.1-sol"), "")
         self.assertAlmostEqual(cost("gemini-3.1-pro", 1_000_000, 1_000_000, 0), 14.0)
         self.assertIs(provider_serves_alias("gemini-3.1-pro", "google"), True)
+
+    def test_gpt_63_astra_base_and_date_projection_are_priced_and_chained(self):
+        cost = hermes_delegation_module._approximate_cost_usd
+        for spelling in ("gpt-6.3-astra", "openai/gpt-6.3-astra", "openai/gpt-6.3-astra-2099-01-01"):
+            with self.subTest(spelling=spelling):
+                self.assertEqual(cost(spelling, 1_000_000, 1_000_000, 0), 48.0)
+                self.assertAlmostEqual(cost(spelling, 0, 1_000_000, 1_000_000), 40.40)
+                self.assertIs(provider_serves_alias(spelling, "openai"), True)
+                self.assertIs(provider_serves_alias(spelling, "openai-codex"), True)
+                self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
+                self.assertIsNone(provider_serves_alias(spelling, "openrouter"))
+                self.assertEqual(mixture_category_for(spelling, "xhigh", parent_model="gpt-6.2-sol"), "forensics")
+                self.assertEqual(mixture_category_for(spelling, "max", parent_model="gpt-6.2-sol"), "deep-work")
+                for effort in ("low", "medium", "high"):
+                    self.assertEqual(mixture_category_for(spelling, effort, parent_model="gpt-6.2-sol"), "")
+        for suffix in ("fast", "batch", "pro", "ultrafast", "persistent"):
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(cost(f"gpt-6.3-astra-{suffix}", 1_000_000, 1_000_000, 0))
+        # Retired GPT-6.2 Astra keeps pricing and provider eligibility but labels no category.
+        self.assertEqual(cost("gpt-6.2-astra", 1_000_000, 1_000_000, 0), 48.0)
+        self.assertIs(provider_serves_alias("gpt-6.2-astra", "openai"), True)
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            self.assertEqual(mixture_category_for("gpt-6.2-astra", effort, parent_model="gpt-6.2-sol"), "")
 
     def test_gpt_61_terra_is_priced_and_provider_mapped_but_unchained(self):
         # Onboarded 2026-10-27 ahead of any chain placement: an operator chain
@@ -879,10 +912,10 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # (claude-opus-5-5, medium) heads writing -- capable shares that head
         # and loses the label to the earlier category (accepted collision).
         contracts = {
-            # Astra at xhigh heads forensics alone since 2026-11-09 (GPT-6.2
-            # Astra since 2026-11-18), and Sol at high sits in deep (GPT-6.2
-            # Sol since 2026-11-18).
-            "gpt-6.2-astra": ("openai", "xhigh", "forensics", "openai", "anthropic"),
+            # Astra at xhigh heads forensics alone since 2026-11-09 (GPT-6.3
+            # Astra since 2026-12-12, after GPT-6.2 Astra on 2026-11-18), and
+            # Sol at high sits in deep (GPT-6.2 Sol since 2026-11-18).
+            "gpt-6.3-astra": ("openai", "xhigh", "forensics", "openai", "anthropic"),
             "gpt-6.2-sol": ("openai", "high", "deep", "openai", "anthropic"),
             "deepseek-v4.1-flash": ("deepseek", "low", "swarm", "deepseek", "anthropic"),
             "claude-opus-5-5": ("anthropic", "medium", "writing", "anthropic", "openai"),
@@ -901,16 +934,17 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # own test above checks pricing, provider eligibility, and `-pro`.
         # GPT-6 Cyber (2026-11-06) is access-gated and never chained; its own
         # test above checks the same three things.
-        # Claude Fable 5.1 left every shipped chain on 2026-11-10, and GPT-6
+        # Claude Fable 5.1 left every shipped chain on 2026-11-10, GPT-6
         # Astra and GPT-6.1 Sol on 2026-11-18 (with them their declared
-        # `-pro` / `-fast` / `-flex` aliases); their recognition-only provider
-        # rows are checked in test_provider_entitlements.
+        # `-pro` / `-fast` / `-flex` aliases), and GPT-6.2 Astra on 2026-12-12;
+        # their recognition-only provider rows are checked in
+        # test_provider_entitlements.
         # Qwen4-Max (onboarded 2026-11-19) is in no shipped chain and has no
         # provider row, on the Qwen 3.8 terms checked in the catalog-sync test;
         # Qwen4-35B-A3B (onboarded 2026-12-06) on the same terms.
         unchained = {
             "jev-1.13.0", "gpt-6.1-terra", "gpt-6-cyber", "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
-            "qwen4-max", "qwen4-35b-a3b",
+            "gpt-6.2-astra", "qwen4-max", "qwen4-35b-a3b",
         }
         for model_id in (*contracts, *expected):
             contract_id = expected.get(model_id, (model_id,))[0]

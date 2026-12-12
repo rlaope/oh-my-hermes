@@ -121,7 +121,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # xhigh still labels "ultrabrain" there.
     "ultrabrain": (
         ("claude-fable-5-2", "xhigh"),
-        ("gpt-6.2-astra", "xhigh"),
+        ("gpt-6.3-astra", "xhigh"),
         ("gemini-4-carbon", "high"),
         ("claude-opus-5-5", "xhigh"),
     ),
@@ -142,7 +142,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # ultrabrain (both since 2026-11-09).
     "architect": (
         ("claude-opus-5-5", "xhigh"),
-        ("gpt-6.2-astra", "xhigh"),
+        ("gpt-6.3-astra", "xhigh"),
         ("gemini-4-carbon", "high"),
         ("claude-fable-5-2", "xhigh"),
         ("kimi-k3.1-pro", "xhigh"),
@@ -243,8 +243,12 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # label survives (owner choice, 2026-10-13): at `high` the head would be
     # deep's, and because a head match resolves in canonical order deep-work
     # would be a label nothing could ever carry. `max` is a documented rung of
-    # both entries' ladders.
+    # every max-effort entry's ladder. GPT-6.3 Astra heads it at `max` ahead of
+    # Claude Opus 5.5 (owner decision, 2026-12-12): (gpt-6.3-astra, max) labels
+    # "deep-work" as head and (claude-opus-5-5, max) keeps the "deep-work" label
+    # from second place.
     "deep-work": (
+        ("gpt-6.3-astra", "max"),
         ("claude-opus-5-5", "max"),
         ("gemini-4-carbon", "high"),
         ("gpt-6.2-sol", "max"),
@@ -307,12 +311,13 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gpt-6-luna", "low"),
     ),
     # Since 2026-11-09 its head no longer collides in the shipped chains:
-    # (gpt-6.2-astra, xhigh) labels "forensics" (gpt-6-astra did until it
-    # retired on 2026-11-18 and now labels nothing), including a child that fell
-    # through ultrabrain or architect to Astra, unless the machine's recorded
-    # providers shape ultrabrain so that Astra leads it (see ultrabrain).
+    # (gpt-6.3-astra, xhigh) labels "forensics" (gpt-6.2-astra did until it
+    # retired on 2026-12-12 and now labels nothing, like gpt-6-astra before it),
+    # including a child that fell through ultrabrain or architect to Astra,
+    # unless the machine's recorded providers shape ultrabrain so that Astra
+    # leads it (see ultrabrain).
     "forensics": (
-        ("gpt-6.2-astra", "xhigh"),
+        ("gpt-6.3-astra", "xhigh"),
         ("claude-opus-5-5", "xhigh"),
         ("kimi-k3.1-pro", "xhigh"),
     ),
@@ -705,12 +710,15 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     "kimi-k3.1-pro-highspeed": ("kimi-coding",),
     # Recognition-only, retired 2026-10-24 behind kimi-k3.1-pro.
     "kimi-k3": ("apitopia", "kimi-coding", "openrouter", "opencode"),
-    # GPT-6.2 Astra and GPT-6.2 Sol (released 2026-11-17) hold every slot
-    # GPT-6 Astra and GPT-6.1 Sol held (owner decision, 2026-11-18). The
-    # families are the vendor's statement: the API serves both ids, and the
-    # Codex client's served catalog (0.169.0, read 2026-11-18) lists both.
-    "gpt-6.2-astra": ("openai-codex", "openai"),
+    # GPT-6.3 Astra (released 2026-12-11) holds every Astra shipped slot and
+    # heads deep-work (owner decision, 2026-12-12); API model and announced
+    # Codex rollout, not an account-level serving claim. GPT-6.2 Sol (released
+    # 2026-11-17) holds every slot GPT-6.1 Sol held (owner decision, 2026-11-18).
+    "gpt-6.3-astra": ("openai-codex", "openai"),
     "gpt-6.2-sol": ("openai-codex", "openai"),
+    # Recognition-only, retired 2026-12-12 behind gpt-6.3-astra under the
+    # superseded-generation rule.
+    "gpt-6.2-astra": ("openai-codex", "openai"),
     # Recognition-only, retired 2026-11-18 behind gpt-6.2-astra and
     # gpt-6.2-sol under the superseded-generation rule.
     "gpt-6-astra": ("openai-codex", "openai"),
@@ -828,7 +836,7 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
 # stale provider/category metadata until its own rows are added here.
 EXACT_MODEL_CONTRACT_ALIASES: frozenset[str] = frozenset(
     {
-        "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
+        "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.3-astra",
         "gpt-6-cyber", "gpt-6-luna",
         "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-fable-5-2",
         "deepseek-v4.1-flash",
@@ -1916,6 +1924,11 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # retired gpt-6-astra and gpt-6.1-sol keep their own rows above.
     "gpt-6.2-astra": (8.0, 40.0),
     "gpt-6.2-sol": (2.0, 10.0),
+    # OpenAI list price (developers.openai.com/api/docs/models/gpt-6.3-astra,
+    # read 2026-12-12): short-context Standard pricing only (8/40, cached input
+    # 0.40 = 5% in APPROX_CACHE_READ_RATIO). Cache writes, long context, Batch,
+    # and Fast rates stay in the exact contract.
+    "gpt-6.3-astra": (8.0, 40.0),
     # OpenAI list prices for the access-gated models (developers.openai.com
     # /api/docs/pricing and each model page, read 2026-11-06), in no shipped
     # chain. GPT-6 Cyber 20/100, cached input 2 (the default tenth); only a
@@ -2422,6 +2435,8 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # page and the pricing page, read 2026-11-18).
     "gpt-6.2-astra": 0.05,
     "gpt-6.2-sol": 0.05,
+    # GPT-6.3 Astra: 0.40 against 8 (OpenAI API model page, read 2026-12-12).
+    "gpt-6.3-astra": 0.05,
     # Qwen4-Max explicit/implicit cache hit 0.075 against 1.50 input
     # (Singapore; docs.qwencloud.com explicit-cache-qwen4 billing, read
     # 2026-11-19). Beijing/Global's 0.071 against 1.413 is the same 5%.

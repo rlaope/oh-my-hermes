@@ -300,7 +300,7 @@ class RecommendationCatalogTests(unittest.TestCase):
         # except ultrabrain, which Fable heads (owner decision, 2026-11-09).
         # Fable 5.2 took every Fable 5.1 slot on 2026-11-10 (owner decision).
         self.assertEqual(aliases("role_suggestions", "main"), [
-            "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "gpt-6.2-astra", "kimi-k3.1-pro",
+            "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "gpt-6.3-astra", "kimi-k3.1-pro",
         ])
         # `main` keeps its convention: Sol names `high`, Astra carries its
         # candidate default, and the rest leave the effort to the session.
@@ -316,7 +316,7 @@ class RecommendationCatalogTests(unittest.TestCase):
             # Google AI Ultra plan models sit at the owner's positions
             # (2026-12-10); Carbon runs `high`, its top rung.
             "ultrabrain": (
-                ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-carbon", "claude-opus-5-5"],
+                ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-carbon", "claude-opus-5-5"],
                 ["xhigh", "xhigh", "high", "xhigh"],
             ),
             # DeepSeek V4.1 Flash left `deep`: a Flash budget model does not
@@ -326,7 +326,7 @@ class RecommendationCatalogTests(unittest.TestCase):
                 ["gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5", "gpt-6.2-sol", "kimi-k3.1-pro"], "high",
             ),
             "architect": (
-                ["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"],
+                ["claude-opus-5-5", "gpt-6.3-astra", "gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"],
                 ["xhigh", "xhigh", "high", "xhigh", "xhigh"],
             ),
             # The GPT head rests on the 2026-09-05 live-model-tools run.
@@ -355,8 +355,12 @@ class RecommendationCatalogTests(unittest.TestCase):
             ),
             "simple-work": (["gpt-6-luna", "gemini-3.5-flash-lite", "claude-haiku-5-5", "deepseek-flash"], "low"),
             # `max` keeps deep-work's head distinct from deep's (owner choice);
-            # Carbon sits second at `high`, its top rung.
-            "deep-work": (["claude-opus-5-5", "gemini-4-carbon", "gpt-6.2-sol"], ["max", "high", "max"]),
+            # GPT-6.3 Astra heads it ahead of Opus 5.5 (owner decision, 2026-12-12);
+            # Carbon sits third at `high`, its top rung.
+            "deep-work": (
+                ["gpt-6.3-astra", "claude-opus-5-5", "gemini-4-carbon", "gpt-6.2-sol"],
+                ["max", "max", "high", "max"],
+            ),
             # The routing-recipe categories (owner recipe, 2026-10-28): the
             # heads are the owner's, each tail crosses provider ecosystems.
             "google-search": (["gemini-4-argon", "gpt-6.2-sol", "claude-opus-5-5"], "medium"),
@@ -365,7 +369,7 @@ class RecommendationCatalogTests(unittest.TestCase):
             # breaks the diff, review-wide reads the code around it.
             "review-deep": (["gpt-6.2-sol", "claude-opus-5-5"], "xhigh"),
             "swarm": (["deepseek-flash", "glm-5.3-flash", "gpt-6-luna"], "low"),
-            "forensics": (["gpt-6.2-astra", "claude-opus-5-5", "kimi-k3.1-pro"], "xhigh"),
+            "forensics": (["gpt-6.3-astra", "claude-opus-5-5", "kimi-k3.1-pro"], "xhigh"),
             # Gemini closes synthesize at `high`, the rung it carries at depth
             # elsewhere; Carbon sits second at its top rung `high`.
             "synthesize": (

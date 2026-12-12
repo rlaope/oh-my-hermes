@@ -158,18 +158,18 @@ _SOL = _candidate(
     reasoning_effort="medium",
     reasoning="Editorial reasoning recommendation; not a benchmark claim.",
 )
-# GPT-6.2 Astra (2026-11-17) holds every slot GPT-6 Astra held, each at the
-# effort it carried (owner decision, 2026-11-18), and GPT-6 Astra left the
-# shipped chains under the superseded-generation rule. OpenAI shipped no
-# GPT-6.1 Astra (the 2026-10-13 read: the model page returned 404), so 6.2 is
-# the line's first successor. It heads the frontier GPT slots; the Luna lane
-# is a cost-tier pick below it: 6.2 Astra lists at 4x 6.2 Sol and 80x Luna.
+# GPT-6.3 Astra (2026-12-11) takes every slot GPT-6.2 Astra held (forensics,
+# ultrabrain, architect, role_suggestions.main) and leads deep-work at max
+# ahead of Claude Opus 5.5 (owner decision, 2026-12-12). GPT-6.2 Astra left
+# the shipped chains under the superseded-generation rule (after GPT-6 Astra
+# on 2026-11-18). It heads the frontier GPT slots; the Luna lane is a cost-tier
+# pick below it: 6.3 Astra lists at 4x 6.2 Sol and 80x Luna.
 _ASTRA = _candidate(
-    "gpt-6.2-astra",
+    "gpt-6.3-astra",
     "gpt",
     ("openai-codex", "openai"),
     reasoning_effort="xhigh",
-    reasoning="Editorial GPT frontier recommendation; staged rollout, not a benchmark claim.",
+    reasoning="Editorial GPT frontier recommendation; not a benchmark claim.",
 )
 # DeepSeek V4.1 Flash (released 2026-09-10) took the slots DeepSeek V3.2
 # held. Since 2026-10-13 it is the DeepSeek entry of `unspecified-low` and
@@ -358,8 +358,8 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # (visual-engineering is the other exception, 2026-11-10).
         # Claude Mythos stays out of every shipped chain.
         # Projection: (claude-fable-5-2, xhigh) labels "ultrabrain", and Astra
-        # at xhigh labels "forensics" (GPT-6.2 Astra since 2026-11-18, GPT-6
-        # Astra before; the retired id now labels nothing).
+        # at xhigh labels "forensics" (GPT-6.3 Astra since 2026-12-12, GPT-6.2
+        # Astra before; both retired Astra ids now label nothing).
         # Gemini 4 Carbon sits just before the last non-Google entry
         # (owner decision, 2026-12-10) at `high`, its top rung.
         "ultrabrain": [
@@ -496,9 +496,14 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # its label survives (owner choice, 2026-10-13): at `high` the head
         # would be deep's, and because a head match resolves in canonical
         # order deep-work would be a label nothing could ever carry. `max` is
-        # a documented rung of both entries' ladders. Gemini 4 Carbon sits
-        # second at `high`, its top rung (owner decision, 2026-12-10).
+        # a documented rung of every max-effort entry's ladder. GPT-6.3 Astra
+        # heads it at `max` ahead of Claude Opus 5.5 (owner decision,
+        # 2026-12-12), so (gpt-6.3-astra, max) labels "deep-work" as head and
+        # (claude-opus-5-5, max) keeps the "deep-work" label from second place.
+        # Gemini 4 Carbon sits third at `high`, its top rung (owner decision,
+        # 2026-12-10).
         "deep-work": [
+            _with_effort(_ASTRA, "max"),
             _with_effort(_OPUS_55, "max"),
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_SOL, "max"),
@@ -518,9 +523,10 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # is labelled by projection. Six other projections moved with these
         # chains; hermes_delegation.py lists them. Astra at xhigh also
         # collided with ultrabrain's head until Fable took it on
-        # 2026-11-09; it now labels "forensics". Since 2026-11-18 the GPT
-        # entries are (gpt-6.2-astra, xhigh) and the gpt-6.2-sol pairs; each
-        # takes the label its gpt-6-astra / gpt-6.1-sol pair carried.
+        # 2026-11-09; it now labels "forensics". Since 2026-12-12 the Astra
+        # entries are (gpt-6.3-astra, max) in deep-work and (gpt-6.3-astra,
+        # xhigh) in forensics/ultrabrain/architect; (gpt-6.2-astra, xhigh)
+        # retired to "" and gpt-6.2-sol pairs keep their labels from 2026-11-18.
         #
         # google-search: research grounded in Google Search. No Google AI
         # Ultra plan model joins it: the plan does not serve Google Search

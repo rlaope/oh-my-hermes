@@ -4509,7 +4509,7 @@ def _add_coding_commands(sub) -> None:
     model_contract.add_argument(
         "--model",
         required=True,
-        help="Exact or explicitly declared model id, provider prefix welcome (for example gpt-6.2-astra, openai/gpt-6-astra-pro-fast).",
+        help="Exact or explicitly declared model id, provider prefix welcome (for example gpt-6.3-astra, openai/gpt-6-astra-pro-fast).",
     )
     model_contract.add_argument(
         "--executor",

@@ -182,15 +182,13 @@ MODEL_CATALOG_KINDS: Final[tuple[str, ...]] = (
 EXECUTOR_MODEL_OPTIONS: Final[dict[str, tuple[dict[str, object], ...]]] = {
     "codex": (
         {
-            # GPT-6.2 Astra (2026-11-17) takes every chain slot GPT-6 Astra
-            # held (owner decision, 2026-11-18). The documented ladder starts
-            # at `low` (the API rejects `none`, `minimal` migrates to `low`);
-            # the exact contract lives in `model_contracts.py`. The efforts
-            # are the Codex client catalog's ladder from the contract's
-            # `surface_efforts`, without the Codex-only `ultra`. Listed first
-            # because it heads the frontier chains below.
-            "model_id": "gpt-6.2-astra",
-            "label": "GPT-6.2 Astra (frontier reasoning)",
+            # GPT-6.3 Astra (2026-12-11) takes every chain slot GPT-6.2 Astra
+            # held and leads deep-work (owner decision, 2026-12-12). The
+            # documented API ladder starts at `low` (`none` and `minimal` are
+            # raised to `low`); the exact contract lives in `model_contracts.py`.
+            # Listed first because it heads the frontier chains below.
+            "model_id": "gpt-6.3-astra",
+            "label": "GPT-6.3 Astra (frontier reasoning)",
             "tier": "frontier",
             "recommended_roles": ("brain", "review", "design_visual"),
             "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
@@ -205,14 +203,21 @@ EXECUTOR_MODEL_OPTIONS: Final[dict[str, tuple[dict[str, object], ...]]] = {
             "recommended_roles": ("brain", "implementation", "docs", "review", "research", "design_visual"),
             "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
         },
-        # GPT-6 Astra and GPT-6.1 Sol left every shipped chain on 2026-11-18
-        # (superseded by the two rows above). Both rows stay for the reason
-        # the GPT-6 Sol and GPT-5.6 rows below stay: each is this catalog's
-        # authority over the effort of an explicit `--model` override. Their
-        # ladders are unchanged.
+        # GPT-6.2 Astra left every shipped chain on 2026-12-12 (superseded by
+        # GPT-6.3 Astra above), following GPT-6 Astra and GPT-6.1 Sol on
+        # 2026-11-18. These rows stay for the reason the GPT-6 Sol and GPT-5.6
+        # rows below stay: each is this catalog's authority over the effort of
+        # an explicit `--model` override. Their ladders are unchanged.
+        {
+            "model_id": "gpt-6.2-astra",
+            "label": "GPT-6.2 Astra (previous Astra generation)",
+            "tier": "frontier",
+            "recommended_roles": ("brain", "review", "design_visual"),
+            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
+        },
         {
             "model_id": "gpt-6-astra",
-            "label": "GPT-6 Astra (previous Astra generation)",
+            "label": "GPT-6 Astra (older Astra generation)",
             "tier": "frontier",
             "recommended_roles": ("brain", "review", "design_visual"),
             "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
@@ -463,24 +468,24 @@ def _CLAUDE_FRONTIER_CHAIN(effort: str) -> tuple[dict[str, str], ...]:
 
 
 BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] = {
-    # Codex: the same GPT generation the Hermes lane ships. GPT-6.2 Astra heads
-    # the full-depth categories on its own and GPT-6.2 Sol holds every lighter
-    # slot, each taking its predecessor's rows at the same effort (owner
-    # decision, 2026-11-18: GPT-6 Astra -> 6.2 Astra, GPT-6.1 Sol -> 6.2 Sol,
-    # the superseded-generation rule). The Sol line's history: GPT-6.1 Sol held
+    # Codex: the same GPT generation the Hermes lane ships. GPT-6.3 Astra heads
+    # the full-depth categories on its own (owner decision, 2026-12-12: GPT-6.2
+    # Astra -> 6.3 Astra, the superseded-generation rule) and GPT-6.2 Sol holds
+    # every lighter slot (owner decision, 2026-11-18: GPT-6 Astra -> 6.2 Astra,
+    # GPT-6.1 Sol -> 6.2 Sol). The Sol line's history: GPT-6.1 Sol held
     # every slot GPT-6 Sol held (owner decision, 2026-10-01; GPT-6 Sol had
     # itself taken the two GPT-5.6 tiers' slots on 2026-09-23):
     # `deep` is Sol alone at high, the same single-entry shape as ultrabrain
     # and architect, and every lighter category names Sol at the effort the
-    # tier already wanted (Astra lists at 4x Sol in the 6.2 generation, so it
+    # tier already wanted (Astra lists at 4x Sol in the 6.2/6.3 generations, so it
     # never heads a cost-tier slot). The five categories that used to leave the effort to
     # the CLI (`""`) now name `medium`: the Codex catalog defaulted GPT-6 Sol
     # to `medium` but defaults GPT-6.1 Sol (and 6.2 Sol and 6.2 Astra) to
     # `low`, so an empty effort would have lowered those slots silently. Editorial and unmeasured.
     "codex": {
-        "ultrabrain": ({"model_id": "gpt-6.2-astra", "reasoning_effort": "xhigh"},),
+        "ultrabrain": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "xhigh"},),
         "deep": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
-        "architect": ({"model_id": "gpt-6.2-astra", "reasoning_effort": "xhigh"},),
+        "architect": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "xhigh"},),
         "unspecified-high": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
         "unspecified-low": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
         "quick": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
@@ -494,7 +499,7 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         # above, for the same reason.
         "capable": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
         "simple-work": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
-        "deep-work": ({"model_id": "gpt-6.2-astra", "reasoning_effort": "high"},),
+        "deep-work": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "high"},),
         # The six routing-recipe categories (2026-10-28) keep the same rule.
         # forensics is the depth category, so it alone earns Astra, at xhigh
         # like ultrabrain; review-deep and synthesize are frontier-shaped but
@@ -506,7 +511,7 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         "x-search": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
         "review-deep": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "xhigh"},),
         "swarm": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
-        "forensics": ({"model_id": "gpt-6.2-astra", "reasoning_effort": "xhigh"},),
+        "forensics": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "xhigh"},),
         "synthesize": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
         "review-wide": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
     },

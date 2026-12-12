@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher をダウンロード
 
-Hermes Agent のための · v5.0.4
+Hermes Agent のための · v5.0.5
 
 # あなたとつながる AI の仲間を備えた ultrawork エージェントです。
 
@@ -97,11 +97,11 @@ owner_default
 同梱の順序
 推論強度
 
-ultrabrain 最も深い推論 Claude Fable 5.2 GPT-6.2 Astra Gemini 4 Carbon Claude Opus 5.5 xhigh xhigh high xhigh
+ultrabrain 最も深い推論 Claude Fable 5.2 GPT-6.3 Astra Gemini 4 Carbon Claude Opus 5.5 xhigh xhigh high xhigh
 
 deep 強力な既定ティア Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
 
-architect アーキテクチャとシステム設計 Claude Opus 5.5 GPT-6.2 Astra Gemini 4 Carbon Claude Fable 5.2 Kimi K3.1 Pro xhigh xhigh high xhigh xhigh
+architect アーキテクチャとシステム設計 Claude Opus 5.5 GPT-6.3 Astra Gemini 4 Carbon Claude Fable 5.2 Kimi K3.1 Pro xhigh xhigh high xhigh xhigh
 
 unspecified-high 既定の作業モデル GPT-6.2 Sol Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro medium high medium medium
 
@@ -119,7 +119,7 @@ capable 汎用の高性能作業 Claude Opus 5.5 Gemini 4 Hydrogen GPT-6.2 Sol C
 
 simple-work 簡単な日常タスク GPT-6 Luna Gemini 3.5 Flash-Lite Claude Haiku 5.5 DeepSeek V4.1 Flash low
 
-deep-work 最高深度の長時間タスク Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol max high max
+deep-work 最高深度の長時間タスク GPT-6.3 Astra Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol max max high max
 
 google-search Google 検索に基づく調査 Gemini 4 Argon GPT-6.2 Sol Claude Opus 5.5 medium
 
@@ -129,7 +129,7 @@ review-deep 別のモデルが diff を壊しにかかるレビュー GPT-6.2 So
 
 swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
 
-forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
+forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.3 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
 synthesize 多くの結果を一つの答えに統合 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
 
