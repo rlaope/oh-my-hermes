@@ -3564,6 +3564,8 @@ export const zh: Record<Key, string> = {
   "rooms.actions": "{name} 讨论室操作",
   "rooms.namePh": "讨论室名称（例如：发布排查）",
   "rooms.empty": "还没有托管讨论室。",
+  "rooms.madeElsewhere": "在别处创建的讨论室 ({count})",
+  "rooms.elsewhereBadge": "别处",
   "rooms.sendPh": "向讨论室发送消息…",
   "rooms.send": "发送",
   "rooms.stop": "停止",

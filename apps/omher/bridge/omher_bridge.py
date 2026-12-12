@@ -2,8 +2,11 @@
 """omher bridge: the UI protocol (01-protocol.md) on a loopback WebSocket, backed by each Hermes
 profile's own gateway through Hermes' ``connect_gateway``.
 
-    python omher_bridge.py --port 0 --token <t> [--exit-on-stdin-eof] [--eager]
-                           [--hermes-home DIR] [--hermes-root DIR]
+    OMHER_BRIDGE_TOKEN=<t> python omher_bridge.py --port 0 [--app] [--allow-real-home] [--exit-on-stdin-eof]
+                           [--eager] [--hermes-home DIR] [--hermes-root DIR]     (or --token <t>)
+
+Without --app (the omher app and its peer links pass it) or --allow-real-home, a bridge on the person's own
+Hermes home serves reads only (BOUNDARY rule 97).
 
 Prints one line ``OMHER_BRIDGE_READY {"port": N}`` on stdout once listening; everything else goes
 to stderr. Binds 127.0.0.1 only and refuses (403) any connection whose ``token`` query parameter
@@ -278,6 +281,67 @@ def default_hermes_home(environ=None, platform: str | None = None) -> Path:
         base = Path(local) if local else Path.home() / "AppData" / "Local"
         return base / "hermes"
     return Path.home() / ".hermes"
+
+
+def is_real_hermes_home(home: Path, environ=None, platform: str | None = None) -> bool:
+    """Whether ``home`` is the person's own Hermes home: the one Hermes uses with no `HERMES_HOME` set (`~/.hermes`,
+    `%LOCALAPPDATA%\\hermes` on Windows). A scratch home a script made elsewhere is not."""
+    process = environ is None
+    environ = dict(os.environ if environ is None else environ)
+    real_root = (environ.get("HERMES_REAL_HOME") or "").strip()  # Hermes' own root when it moved HOME per profile
+    environ.pop("HERMES_HOME", None)
+    platform = sys.platform if platform is None else platform
+    user = (environ.get("HOME") or "").strip()
+    # `Path.home()` reads the process environment, not ``environ``: take HOME from the one given
+    candidates = [Path(user) / ".hermes" if platform != "win32" and user else default_hermes_home(environ, platform)]
+    if real_root:
+        candidates.append(Path(real_root))
+    if process and platform != "win32":
+        try:  # the account's own home, even when a wrapper changed HOME
+            import pwd
+            candidates.append(Path(pwd.getpwuid(os.getuid()).pw_dir) / ".hermes")
+        except (ImportError, KeyError, OSError):
+            pass
+    try:
+        target = Path(home).expanduser()
+        # the root itself, or one of its profiles (`<root>/profiles/<name>`, with or without a root config.yaml); a
+        # scratch home that only happens to sit somewhere below the root (a temp dir) is not the person's
+        probes = [target] + ([target.parent.parent] if target.parent.name == "profiles" else [])
+        for real in candidates:
+            real = real.expanduser()
+            for probe in probes:
+                # the same directory however it is spelled (case, `..`, a link): by inode when both exist, else by
+                # the resolved path
+                if probe.exists() and real.exists():
+                    if os.path.samefile(probe, real):
+                        return True
+                elif probe.resolve() == real.resolve():
+                    return True
+        return False
+    except OSError:
+        return True  # unknown is treated as the real home: the guard fails closed
+
+
+# The ops a bridge serves when it was not started by the omher app (or a peer link the app opened) but points at the
+# person's own Hermes home: reads only. Everything else (rooms, threads, chat turns, automations, installs, restarts)
+# is refused with `real_home_guarded`, so a script or an agent driving the page cannot leave rooms, sessions or jobs
+# in the person's Hermes. Ops that may create the bot's Bot Chat on first use (`chat.open`, and the ones that act on
+# the main chat through `_target`) are left out. An accident guard, not a security boundary.
+GUARDED_READ_OPS = frozenset({
+    "hello", "bots.list", "bots.info", "bots.page", "bots.avatar", "bots.platforms", "bots.templates",
+    "bots.kanban_board", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
+    "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
+    "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs",
+    "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
+    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
+    "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
+    "display.thumbnail", "memory.summary", "kanban.list", "kanban.show", "voice.info", "computer.status",
+    "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
+    "subagents.roster", "delegation.status", "apps.list",
+})
+REAL_HOME_REFUSAL = ("{op} would change {home}, the person's own Hermes, and this bridge was not started by the omher "
+                     "app: it serves reads only. Point it at a scratch home (--hermes-home) or, for a person's own "
+                     "deliberate run, start it with --allow-real-home.")
 
 
 def hermes_root_of(home: Path) -> Path:
@@ -13610,6 +13674,106 @@ class Conn:
         return await self.client.rpc(method, **params)
 
 
+# omher's record of the hosted rooms it made itself (BOUNDARY rule 98). Hermes keeps no maker for a room and its
+# `groups.send` speaks as the one desktop user, so a room a script or another client made looks like the person's own.
+# After `groups.create` succeeds the bridge adds {room_id, name, bot, created_at} to `rooms/created.json` in omher's
+# folder (written by `_write_json`: a new 600 temp file replaced over it), the newest ROOMS_CREATED_MAX only, and fewer
+# when their JSON would pass _ROOMS_CREATED_BYTES (the cap the read takes too; `_write_json` escapes non-ASCII, so a
+# Korean name costs 6 bytes a character and an emoji 12), each name cut to ROOMS_CREATED_NAME_MAX characters.
+# No record, or one that cannot be read, is "unknown" (rooms.list marks no origin), never "made elsewhere".
+
+ROOMS_CREATED_FILE = "created.json"
+ROOMS_CREATED_MAX = 500
+ROOMS_CREATED_NAME_MAX = 80  # `rooms.create` cuts a new room's name to the same length
+_ROOMS_CREATED_BYTES = 256 * 1024  # what a read takes and what a write may produce
+DISBANDED_ROOMS_TTL = 60.0  # `_elsewhere` runs on a 20 s poll; ask Hermes which rooms are disbanded once a minute
+_GROUP_SESSION_TITLE = re.compile(r"Group: (\S+)")  # a `bot_room` session's title, Hermes' `Group: {room_id}`
+
+
+def _created_rooms_path(omher_home: Path) -> Path:
+    return Path(omher_home) / "rooms" / ROOMS_CREATED_FILE
+
+
+def _read_created_record(omher_home: Path) -> tuple[list[dict], float | None] | None:
+    """(rooms omher made, oldest first; when the record began), or None when there is no record or it cannot be read
+    (a link, not a plain file, too big or not the shape this bridge writes)."""
+    path = _created_rooms_path(omher_home)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > _ROOMS_CREATED_BYTES:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    rows = data.get("rooms") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    since = data.get("since")
+    since = float(since) if isinstance(since, (int, float)) and not isinstance(since, bool) else None
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("room_id"), str) and r["room_id"]], since
+
+
+def read_created_rooms(omher_home: Path) -> list[dict] | None:
+    """The rooms omher made, oldest first; None when there is no record or it cannot be read."""
+    record = _read_created_record(omher_home)
+    return record[0] if record is not None else None
+
+
+def created_rooms_since(omher_home: Path) -> float | None:
+    """When the record began: a room Hermes made before it is unknown, not made elsewhere (an omher from before
+    rule 98 made rooms it never recorded). None when the record has no start or cannot be read."""
+    record = _read_created_record(omher_home)
+    return record[1] if record is not None else None
+
+
+def _record_json(data) -> bytes:
+    return json.dumps(data, sort_keys=True).encode("utf-8")  # what `_write_json` writes for it
+
+
+def _write_created_rooms(omher_home: Path, rows: list[dict], since: float) -> None:
+    """Write the record: the newest ROOMS_CREATED_MAX rows, less the oldest until the file fits the read cap."""
+    rows = rows[-ROOMS_CREATED_MAX:]
+    # each row costs its own JSON plus the ", " before it (2 bytes more than the list's n - 1 separators)
+    size = len(_record_json({"version": 1, "since": since, "rooms": []})) + sum(len(_record_json(r)) + 2 for r in rows)
+    start = 0
+    while start < len(rows) and size > _ROOMS_CREATED_BYTES:
+        size -= len(_record_json(rows[start])) + 2
+        start += 1
+    _write_json(_created_rooms_path(omher_home).parent, ROOMS_CREATED_FILE,
+                {"version": 1, "since": since, "rooms": rows[start:]})
+
+
+def record_created_room(omher_home: Path, row: dict) -> None:
+    """Add one room omher made (its name cut to ROOMS_CREATED_NAME_MAX). Raises OSError when it cannot be written; a
+    record that exists but cannot be read is left as it is rather than replaced by one that would mark every other
+    room as made elsewhere, except a plain file only too big to read (one an older bridge let grow past the cap):
+    that one is started over, unread, as a new record. A new record starts just before this room, so every room
+    Hermes made earlier stays unknown."""
+    record = _read_created_record(omher_home)
+    if record is None:
+        path = _created_rooms_path(omher_home)
+        too_big = path.is_file() and not path.is_symlink() and path.stat().st_size > _ROOMS_CREATED_BYTES
+        if (path.exists() or path.is_symlink()) and not too_big:
+            raise OSError(f"{path} cannot be read; left as it is")
+        record = ([], None)
+    row = {**row, "name": str(row.get("name") or "")[:ROOMS_CREATED_NAME_MAX]}
+    rows, since = record
+    if since is None:
+        made = row.get("created_at")
+        since = (float(made) if isinstance(made, (int, float)) and not isinstance(made, bool) else time.time()) - 60.0
+    _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != row["room_id"]] + [row], since)
+
+
+def forget_created_room(omher_home: Path, room_id: str) -> None:
+    """Drop a disbanded room from the record (nothing to do when it is not there or the record cannot be read)."""
+    record = _read_created_record(omher_home)
+    if record is None:
+        return
+    rows, since = record
+    if any(r["room_id"] == room_id for r in rows):
+        _write_created_rooms(omher_home, [r for r in rows if r["room_id"] != room_id],
+                             since if since is not None else time.time())
+
+
 class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
@@ -13617,12 +13781,19 @@ class Bridge:
                  voice_ticket=None, discord_emoji_request=None, memory_icon_assets=None,
                  connect_timeout: float = CONNECT_TIMEOUT,
                  read_rpc_timeout: float = READ_RPC_TIMEOUT, read_post_timeout: float = READ_POST_TIMEOUT,
-                 peer_call_timeout: float = PEER_CALL_TIMEOUT):
+                 peer_call_timeout: float = PEER_CALL_TIMEOUT, read_only: bool = False):
         self.token = token
+        # a bridge no omher app started, pointed at the person's own Hermes home: reads only (GUARDED_READ_OPS)
+        self.read_only = read_only
         # the one briefing job omher sets up itself (BOUNDARY rule 24): after the first bots.list, once per run
         self.brief_setup = brief_setup
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
         self._split_lock = asyncio.Lock()  # one write of omher's split thread record at a time (`_record_split`)
+        self._rooms_record_lock = asyncio.Lock()  # one write of omher's created-rooms record at a time (rule 98)
+        # the rooms this bridge made in this run: rooms.list marks them "omher" even when the record's write failed
+        self._rooms_made_this_run: set[str] = set()
+        # per bot: (when asked, the room ids Hermes lists as disbanded) for `_elsewhere`'s bot_room rows
+        self._disbanded_rooms: dict[str, tuple[float, frozenset[str]]] = {}
         self._memory_lock = asyncio.Lock()
         self._group_owner_lock = asyncio.Lock()
         self._group_owner_closing = False
@@ -13780,7 +13951,7 @@ class Bridge:
         self.port = self.server.sockets[0].getsockname()[1]
         if watch:
             self._spawn(self._watch())
-        if self.eager:
+        if self.eager and not self.read_only:  # rule 97: eager connects would start every profile's gateway
             for bot in discover_bots(self.home):
                 self._spawn(self._eager_connect(bot["name"]))
         return self.port
@@ -13868,6 +14039,8 @@ class Bridge:
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
+            if self.read_only and frame["op"] not in GUARDED_READ_OPS:
+                raise BridgeError("real_home_guarded", REAL_HOME_REFUSAL.format(op=frame["op"], home=self.home))
             if isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
                 fn = self._peer_op
             out = await fn(frame)
@@ -13976,6 +14149,16 @@ class Bridge:
                 return conn
             if self.clock() - conn.failed_at < OFFLINE_COOLDOWN and conn.failed_msg:
                 raise BridgeError("bot_offline", conn.failed_msg)
+            if self.read_only and endpoint is None:
+                # rule 97: a read-only bridge dials only a gateway that already runs; `connect_gateway()` with no
+                # endpoint would start the profile's gateway (and its platforms and cron) on the person's own home
+                try:
+                    endpoint = await self.gateway_probe(bot["path"])
+                except Exception as e:  # RecoveryUnsupported or a failed discovery: never fall back to starting one
+                    raise BridgeError("bot_offline", f"{name} is not running; a read-only bridge does not start it"
+                                      f" ({type(e).__name__})") from None
+                if endpoint is None:
+                    raise BridgeError("bot_offline", f"{name} is not running; a read-only bridge does not start it")
             conn.connecting = True
             stack = AsyncExitStack()
             try:
@@ -16716,6 +16899,11 @@ class Bridge:
             if title is not None:
                 await self.emit("thread.route", conn.name, thread=route["thread"], title=title, message=mid)
             return
+        if self.read_only:  # rule 97: these call op_thread_create/op_chat_send directly, past _handle_frame's guard
+            for block in creates:
+                await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage="create",
+                                error=REAL_HOME_REFUSAL.format(op="thread.create", home=self.home))
+            return
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
         said = _one_line(asked["text"], SPLIT_ASKED_MAX) if asked else ""
         for n, block in enumerate(creates):
@@ -17780,6 +17968,12 @@ class Bridge:
 
         res, (seatable, can_edit_members) = await asyncio.gather(self._call_group_rpc(conn, "groups.list"), _caps())
         raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
+        # rule 98: "omher" for a room omher's record holds (or this bridge made in this run, should its write have
+        # failed), else "elsewhere"; no record (or an unreadable one) is unknown, so no origin is marked and the page
+        # shows the room as it always did
+        record = await asyncio.to_thread(_read_created_record, self.omher_home)
+        made_ids = {r["room_id"] for r in record[0]} | self._rooms_made_this_run if record is not None else None
+        since = record[1] if record is not None else None
         rooms = []
         for r in raw:
             if not isinstance(r, dict):
@@ -17796,6 +17990,14 @@ class Bridge:
             rev = r.get("revision")
             if isinstance(rev, int) and not isinstance(rev, bool):
                 entry["revision"] = rev
+            if made_ids is not None:
+                made_at = r.get("created_at")
+                older = (since is None or not isinstance(made_at, (int, float)) or isinstance(made_at, bool)
+                         or made_at < since)
+                if rid in made_ids:
+                    entry["origin"] = "omher"
+                elif not older:  # a room from before the record began stays unknown (no origin)
+                    entry["origin"] = "elsewhere"
             rooms.append(entry)
         return {"rooms": rooms, "seatable": seatable, "can_edit_members": can_edit_members}
 
@@ -17857,11 +18059,23 @@ class Bridge:
             conn, "groups.create", room_id=rid, name=name.strip()[:80], members=member_objects,
         )
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
-        return {
+        out = {
             "room_id": str(room.get("room_id") or rid),
             "name": str(room.get("name") or name.strip()[:80]),
             "members": self._room_member_names(room.get("members")) or clean_members,
         }
+        if not self.read_only:
+            bot_info = getattr(conn, "bot", None)
+            host = str(p.get("bot") or (bot_info.get("name") if isinstance(bot_info, dict) else "") or "")
+            row = {"room_id": out["room_id"], "name": out["name"], "bot": host, "created_at": time.time()}
+            self._rooms_made_this_run.add(out["room_id"])
+            async with self._rooms_record_lock:
+                try:
+                    await asyncio.to_thread(record_created_room, self.omher_home, row)
+                except Exception as e:  # the room is made; this run still lists it as omher's, a later run may not
+                    log.error("room %s NOT recorded in %s: %s", out["room_id"],
+                              _created_rooms_path(self.omher_home), e)
+        return out
 
     async def op_rooms_state(self, p) -> dict:
         """Read hosted room state, context, pending actions & live per-bot member_activity via Hermes `groups.state` (rule 87)."""
@@ -18265,6 +18479,14 @@ class Bridge:
         await self._call_group_rpc(
             conn, "groups.disband", room_id=rid.strip(), cancel_id=f"omher-disband-{uuid.uuid4().hex[:12]}",
         )
+        if not self.read_only:
+            self._rooms_made_this_run.discard(rid.strip())
+            async with self._rooms_record_lock:
+                try:
+                    await asyncio.to_thread(forget_created_room, self.omher_home, rid.strip())
+                except Exception as e:  # a stale id in the record names a room Hermes no longer lists
+                    log.error("disbanded room %s NOT dropped from %s: %s", rid.strip(),
+                              _created_rooms_path(self.omher_home), e)
         return {"disbanded": True}
 
     async def op_rooms_context(self, p) -> dict:
@@ -19817,6 +20039,28 @@ class Bridge:
                 raise
         return [r for r in res.get("sessions") or [] if isinstance(r, dict) and r.get("id")]
 
+    async def _disbanded_room_ids(self, conn: Conn) -> frozenset[str]:
+        """The room ids Hermes lists as disbanded for this bot, asked at most once per DISBANDED_ROOMS_TTL; an empty
+        set when the call fails (so `_elsewhere` hides nothing)."""
+        bot_info = getattr(conn, "bot", None)
+        key = str(bot_info.get("name") if isinstance(bot_info, dict) else "") or ""
+        now = self.clock()
+        hit = self._disbanded_rooms.get(key)
+        if hit is not None and now - hit[0] < DISBANDED_ROOMS_TTL:
+            return hit[1]
+        try:
+            res = await self._call_group_rpc(conn, "groups.list", include_disbanded=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return frozenset()
+        raw = res.get("rooms") if isinstance(res.get("rooms"), list) else []
+        ids = frozenset(str(r.get("room_id") or r.get("id")) for r in raw
+                        if isinstance(r, dict) and (r.get("room_id") or r.get("id"))
+                        and (r.get("disbanded") or r.get("disbanded_at")))
+        self._disbanded_rooms[key] = (now, ids)
+        return ids
+
     async def _elsewhere(self, conn: Conn) -> list[dict]:
         stored, live, active = await asyncio.gather(
             self._list(conn, limit=60, scope="stored"), self._list(conn, limit=60),
@@ -19837,11 +20081,17 @@ class Bridge:
                     m.setdefault(k, r.get(k))
                 m["last_active"] = r.get("last_active") or m.get("last_active")
                 m["running"] = bool(m.get("running")) or r.get("status") in ("streaming",)
+        # a hosted room's session (`bot_room`, titled `Group: {room_id}`) of a room already disbanded is not shown
+        disbanded = (await self._disbanded_room_ids(conn)
+                     if any(str(r.get("source") or "").lower() == "bot_room" for r in merged.values()) else frozenset())
         out = []
         for sid, r in merged.items():
             source = str(r.get("source") or "").lower()
             title = str(r.get("title") or "").strip()
             if source in LOCAL_SOURCES or sid in conn.main_ids or title == BOT_CHAT_TITLE:
+                continue
+            group = _GROUP_SESSION_TITLE.fullmatch(title) if source == "bot_room" else None
+            if group and group.group(1) in disbanded:
                 continue
             started = float(r.get("started_at") or 0.0)
             out.append({"id": sid, "source": source, "title": title,
@@ -19880,7 +20130,7 @@ class Bridge:
 
     def _maybe_schedule_discord_emoji_sync(self, bot: dict) -> None:
         name = str(bot.get("name") or "")
-        if not name or name in self._discord_emoji_sync_attempted:
+        if self.read_only or not name or name in self._discord_emoji_sync_attempted:
             return
         self._discord_emoji_sync_attempted.add(name)
         self._spawn(self._auto_sync_discord_emoji(dict(bot)))
@@ -19976,8 +20226,14 @@ def _stop_on_signals(loop, stop: asyncio.Event) -> None:
 
 async def amain(args) -> int:
     # brief_setup: the app's bridge (and each remote one, for its own bots) sets up the Slack briefing once
-    bridge = Bridge(token=args.token, hermes_home=Path(args.hermes_home) if args.hermes_home else None, eager=args.eager,
-                    brief_setup=True)
+    home = Path(args.hermes_home) if args.hermes_home else default_hermes_home()
+    # BOUNDARY rule 97: only the app (and the peer links it opens) may change the person's own Hermes from here
+    read_only = not (args.app or args.allow_real_home) and is_real_hermes_home(home)
+    if read_only:
+        log.warning("serving reads only: %s is the person's own Hermes home and no omher app started this bridge "
+                    "(--app); start it with --hermes-home <scratch> or --allow-real-home", home)
+    bridge = Bridge(token=args.token, hermes_home=home, eager=args.eager, brief_setup=not read_only,
+                    read_only=read_only)
     bridge.announce_media = True
     port = await bridge.start("127.0.0.1", args.port)
     stop = asyncio.Event()
@@ -19999,7 +20255,14 @@ def main(argv=None) -> int:
     ap.add_argument("--hermes-root", default="")
     ap.add_argument("--eager", action="store_true")
     ap.add_argument("--exit-on-stdin-eof", action="store_true")
+    # rule 97: the omher app (and its peer links) pass --app; anything else on the person's own Hermes home reads only
+    ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--allow-real-home", action="store_true",
+                    help="let a bridge the app did not start change the person's own Hermes home")
     args = ap.parse_args(argv)
+    # the launch token is not handed down: git, gh, omh, hermes and a gateway this bridge starts (and the agents in it)
+    # would otherwise inherit it from the environment and could drive this bridge
+    os.environ.pop("OMHER_BRIDGE_TOKEN", None)
     if not args.token:
         ap.error("--token is required")
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="omher-bridge %(levelname)s %(message)s")

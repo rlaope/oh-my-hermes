@@ -16,18 +16,23 @@ connection token. Treat it as a local, same-user interface that may still change
 - Every connection must carry the token in the query string: `ws://127.0.0.1:<port>/?token=<token>`. A missing or
   different token is refused with HTTP 403 before the WebSocket opens (compared in constant time).
 - **Where the token comes from.** The desktop shell (`apps/omher/src-tauri/src/bridge.rs`) makes a new random
-  32-hex-character token on every launch, starts the bridge with `--token <token>`, and hands the window the
-  `ws://` URL. The token is not written to any file. A restarted bridge gets a new port and a new token.
+  32-hex-character token on every launch, starts the bridge with `--app` and the token in its environment
+  (`OMHER_BRIDGE_TOKEN`, never on the command line), and hands the window the `ws://` URL. The token is not written
+  to any file. A restarted bridge gets a new port and a new token.
 - **What that means for a third-party client.** There is no documented endpoint, file or command that gives the
-  running app's token to another program. The only ways to get it today read omher's own process state (its
-  memory, or the bridge's command line, which other processes of the same OS user can see). Do not build on that.
-  For development you can start your own bridge with a token you choose:
+  running app's token to another program, and it is not on the bridge's command line. Do not build on reading
+  omher's process state. For development you can start your own bridge with a token you choose:
 
   ```sh
-  python apps/omher/bridge/omher_bridge.py --port 0 --token "$(openssl rand -hex 16)"
+  OMHER_BRIDGE_TOKEN="$(openssl rand -hex 16)" python apps/omher/bridge/omher_bridge.py --port 0 \
+    --hermes-home /path/to/scratch-hermes
   ```
 
-  It needs Hermes' Python (the one that can import Hermes) and acts on the same Hermes home as omher would.
+  It needs Hermes' Python (the one that can import Hermes). Pointed at the person's own Hermes home (the default
+  when `--hermes-home` is not given), a bridge started this way serves reads only and answers every other op with
+  `real_home_guarded` (BOUNDARY rule 97); use a scratch home, or `--allow-real-home` for a run the person chose.
+  Such a bridge also attaches only to a gateway that already runs: a read for a stopped bot answers `bot_offline`
+  instead of starting it, and `--eager` is ignored.
   Running it beside an open omher app has not been tested; both bridges would act on the same bots.
 
 ## Frames
@@ -73,6 +78,7 @@ set for a folder chat (absent for the bot's main chat):
 | `busy` | the bot or the resource is in use (a turn runs, another install runs) |
 | `changed` | the thing changed since the client read it (compare-before-write ops) |
 | `internal` | an unexpected failure inside the bridge; the message names it |
+| `real_home_guarded` | this bridge was not started by the omher app and points at the person's own Hermes home, so it serves reads only (BOUNDARY rule 97); start it on a scratch `--hermes-home` |
 
 Other op-specific codes exist (for example `remote_bot`, `no_hermes`, `confirmation_required`, `voice_too_large`).
 A code the gateway itself returns is passed through when it is already snake_case; otherwise it reads
@@ -221,7 +227,7 @@ Protocol version 1: 139 ops, 49 events. `?` marks an optional param. Types are T
 | `rooms.create` | `bot`, `name`, `members` | `{ room_id: string; name: string; members: string[] }` |
 | `rooms.disband` | `bot`, `room_id` | `{ disbanded: boolean }` |
 | `rooms.discard` | `bot`, `room_id`, `task_id`, `member_id?`, `execution_generation?` | `{ discarded: boolean }` |
-| `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number }[]; seatable?: string[]; can_edit_members?: boolean }` |
+| `rooms.list` | `bot` | `{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number; origin?: "omher" \| "elsewhere" }[]; seatable?: string[]; can_edit_members?: boolean }` |
 | `rooms.log` | `bot`, `room_id`, `since_seq?`, `limit?` | `{ events: { seq: number; event_id?: string; thread_id?: string; discussion_event_id?: string; sender: string; profile?: string; actor_kind?: string; actor_id?: string; created_at?: number; kind: string; text: string; member_ids?: string[]; member_id?: string; error?: string; reason?: string; status?: string; passed?: boolean; round_index?: number; attachments?: { attachment_id: string; name: string; mime: string; kind: string; size_bytes: number }[] }[]; cursor?: number; latest_seq: number; has_more: boolean }` |
 | `rooms.rename` | `bot`, `room_id`, `name` | `{ room_id: string; name: string }` |
 | `rooms.retry` | `bot`, `room_id`, `task_id`, `member_id?`, `execution_generation?` | `{ retried: boolean }` |

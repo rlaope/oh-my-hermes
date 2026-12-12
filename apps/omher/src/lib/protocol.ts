@@ -1218,7 +1218,10 @@ export interface OpMap {
   "rooms.list": {
     params: { bot: string };
     result: {
-      rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number }[];
+      /** origin (BOUNDARY rule 98): "omher" for a room omher made, "elsewhere" for one Hermes made after omher's record
+       *  began that the record does not hold; absent (unknown: shown as always) when omher has no readable record, or
+       *  for a room made before the record began or with no creation time. */
+      rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number; origin?: "omher" | "elsewhere" }[];
       seatable?: string[];
       can_edit_members?: boolean;
     };

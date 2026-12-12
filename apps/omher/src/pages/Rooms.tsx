@@ -1014,6 +1014,11 @@ export function RoomsPage() {
                 <div className="rm-chat-title-row">
                   <span className="rm-chat-title">{selectedRoom.name}</span>
                   {routingBadge && <span className="rm-mode-tag">{routingBadge}</span>}
+                  {selectedRoom.origin === "elsewhere" && (
+                    <span className="rm-mode-tag" data-testid="room-elsewhere-badge">
+                      {t("rooms.elsewhereBadge")}
+                    </span>
+                  )}
                 </div>
                 <div className="rm-chat-sub">
                   {roomContext.purpose || t("rooms.members", { list: selectedRoom.members.join(" · ") || "-" })}
