@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: the DAG page reads any saved machine and profile, not just the app's current one.** The page
+  lists every saved connection by its label, local included, with its status, and a profile picker for the chosen
+  machine. Runs and run details are read from that exact machine and profile through Hermes' `ctx.rest` `scope`
+  option, so the person can review another machine's runs without switching the app's machine or chat. A failed
+  remote read is shown as an error and never falls back to local data; late replies from a previous choice are
+  dropped. The HUD still follows the focused chat's owner, and its "Open in DAG page" link carries that owner across.
+  On a Hermes Desktop without `ctx.restFeatures.scope` the picker is disabled with an "Update Hermes Desktop"
+  note and the page keeps its existing behaviour.
 - **omher: a thread is what omher recorded, never what a session's title says.** Threads the person makes are now
   recorded in `~/.omher/threads.json` when created (bot-split threads stay in `split-threads.json`). An older
   `omher · ` session neither file holds (a folder chat from before `folder-chats.json`, a renamed one, a task title)
