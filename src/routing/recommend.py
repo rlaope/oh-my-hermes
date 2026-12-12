@@ -2073,6 +2073,18 @@ _SKILL_POLICIES.update(
                 "skills it always retains, and state the command that reverses it. Never guess the family."
             ),
         ),
+        "mobile-pair": RecommendationPolicy(
+            next_action="run_mobile_pair",
+            evidence_boundary=(
+                "`omh mobile pair` writes one restricted, tagged SSH key line and reads host facts; it is not "
+                "evidence that the SSH server is on, that the phone connected, or that its host key was pinned."
+            ),
+            wrapper_guidance=(
+                "Run `omh mobile pair --json '<key>'` with the key the person pasted, report status, host, port, "
+                "user and the ed25519 fingerprint, and hand every administrator or settings-window step back to the "
+                "person. Never ask for the phone's secret key."
+            ),
+        ),
         "running-work-board": RecommendationPolicy(
             next_action="show_running_work_board",
             evidence_boundary=(
@@ -3671,6 +3683,12 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "wallet",
         }
     ),
+    # `mobile-pair` is built from "pair", "phone", "connect", "link", "app"
+    # and "mobile": "my phone will not pair with my headphones" offered it as
+    # a bare-token clarify candidate. Only the complete phrases score, and
+    # "pair my phone" / "pair the phone" also need a word of the computer, SSH
+    # or OMH beside them unless said alone (`EVERYDAY_SENSE_PHRASES`).
+    "mobile-pair": frozenset({"app", "connect", "link", "mobile", "pair", "pairing", "phone"}),
     # `mobile-release` is built from "app", "store", "play", "google",
     # "release", "code", "signing", "privacy", "data", "safety", "form",
     # "review", "track" and "android" -- a phone's store app, a gift card, a

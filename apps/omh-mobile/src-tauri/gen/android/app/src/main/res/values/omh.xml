@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The native colours (window and widget), as src/styles.css defines them: one flat surface, no gradients. Brand,
+     accent and edge are the omh TUI's own launch colours (src/tui/theme.py, LAUNCH_PALETTES["spectrum"]). -->
+<resources>
+    <color name="omh_page">#FF08070D</color>
+    <color name="omh_line">#FF27222E</color>
+    <color name="omh_line_strong">#FF3B3350</color>
+    <color name="omh_brand">#FFF778BA</color>
+    <color name="omh_accent">#FFB79CFF</color>
+    <color name="omh_edge">#FF6E5A9E</color>
+    <color name="omh_ink">#FFF5F2F8</color>
+    <color name="omh_body">#FFDDD7E9</color>
+    <color name="omh_muted">#FFA39BB3</color>
+    <color name="omh_quiet">#FF8E81A6</color>
+    <color name="omh_warn">#FFEAAF55</color>
+    <color name="omh_bad">#FFEE868E</color>
+    <color name="omh_cell">#FFA39BB3</color>
+    <color name="omh_cell_off">#FF241F2D</color>
+    <!-- Hermes Agent's own gold (hermes-agent ui-tui/src/theme.ts DARK_SEEDS), dim to bright, for the Hermes widgets:
+         dark goldenrod, bronze (border), amber (accent), gold (primary), cornsilk (text). Its page is a warm near-black. -->
+    <color name="omh_gold_dim">#FFB8860B</color>
+    <color name="omh_gold_bronze">#FFCD7F32</color>
+    <color name="omh_gold_amber">#FFFFBF00</color>
+    <color name="omh_gold">#FFFFD700</color>
+    <color name="omh_gold_cream">#FFFFF8DC</color>
+    <color name="omh_gold_page">#FF0D0A05</color>
+    <color name="omh_gold_page_glow">#FF1E1608</color>
+    <color name="omh_gold_line">#B3CD7F32</color>
+    <string name="omh_widget_description">This computer and its omh, from the app\'s last status</string>
+    <string name="omh_widget_empty">Open omh to link a computer.</string>
+    <string name="omh_widget_label">omh</string>
+    <string name="omh_fetch_widget_label">omh fetch</string>
+    <string name="omh_fetch_widget_description">The computer at a glance, as neofetch prints it</string>
+    <!-- the fetch widget before its first draw and in the picker: the labels, no values -->
+    <string name="omh_fetch_preview_title" translatable="false">omh@computer</string>
+    <string name="omh_fetch_preview_lines" translatable="false">"os      —\nuptime  —\ncpu     —\nmemory  —\ndisk    —\nomh     —"</string>
+    <string name="omh_torus_widget_label">omh torus</string>
+    <string name="omh_torus_widget_description">The launch splash\'s turning torus</string>
+    <string name="omh_wings_widget_label">omh wings</string>
+    <string name="omh_wings_widget_description">Hermes\' winged orb, beating</string>
+    <string name="omh_wings_preview" translatable="false">"                              \n                              \n        ===        #$#        \n      ==;;=        ##*$$      \n      ===;;;      ***#$$      \n     ==;;=;;      **#**$$     \n     ==;;;:~~***;=;!#**$$     \n      =;;;;;##*!=~#***#$      \n       ===;:!*!=;~!!##$       \n            :;::-,            \n                              \n                              \n                              \n                              \n\n⠋  omh"</string>
+    <string name="omh_caduceus_widget_label">omh caduceus</string>
+    <string name="omh_caduceus_widget_description">Hermes\' staff, its snakes winding</string>
+    <string name="omh_caduceus_preview" translatable="false">"                          \n     !!     **     #$     \n     !!=;=  !=  *!##$     \n     !!==##:*!*=***#$     \n      !=!*=~*!**!#*#      \n       !*,,,*!**#=#       \n       :,,,#$*==~~,       \n        !*****=,,:        \n        *;,,*!*#!~        \n        ,,#$**==~~        \n        !****=,##,        \n        !,,~*#$;~,        \n          @***==,         \n         !*;;,#*,         \n          ,,#*=~,         \n            **,           \n            *!            \n                          \n\n⠋  omh"</string>
+    <string name="omh_ripples_widget_label">omh ripples</string>
+    <string name="omh_ripples_widget_description">The launch splash\'s ripples</string>
+    <string name="omh_ripples_preview" translatable="false">"        -~:;======;:~-        \n     -:===;:~~--~~:;===:-     \n   -:==;-            -;==:-   \n  ~==;,                ,;==~  \n ~==:                    :==~ \n-;=:          ,,          :=;-\n:=;-       ,=#$$#=,       -;=:\n:=;,       :#$;;$#:       ,;=:\n:=;-       ,=#$$#=,       -;=:\n-;=:          ,,          :=;-\n ~==:                    :==~ \n  ~==;,                ,;==~  \n   -:==;-            -;==:-   \n     -:===;:~~--~~:;===:-     \n        -~:;======;:~-        \n\n⠋  omh"</string>
+    <string name="omh_helmet_widget_label">omh helmet</string>
+    <string name="omh_helmet_widget_description">Hermes\' winged helmet, its wing beating</string>
+    <string name="omh_helmet_preview" translatable="false">"                              \n                              \n   !!!!                       \n   !!!!!                      \n  *!!!=!!=                    \n  *!=!!====                   \n  **!!!===:;:@@@##*!=:        \n   !*!=!!=;:;@@$#**!=;:-      \n    !!*!!!#*#***!!!=;;~,~~~~# \n       #~~~~$$#####**!!~~~~~~#\n        ##################### \n                   ###        \n                              \n                              \n\n⠋  omh"</string>
+    <string name="omh_sandal_widget_label">omh sandal</string>
+    <string name="omh_sandal_widget_description">Hermes\' winged sandal, mid-stride</string>
+    <string name="omh_sandal_preview" translatable="false">"    !*!                       \n  !*!!!                       \n **=!==                       \n *!!!!=!$$$,,,                \n **!=;==$$$,,,                \n  *!===:~-$$$$                \n         $$$$,                \n       ~~$$$$$::~             \n       ~~-$$$$~~~~$$~~~$$~--- \n       -----------$********** \n       *********************  \n                              \n                              \n                              \n\n⠋  omh"</string>
+    <string name="omh_letter_widget_label">omh letter</string>
+    <string name="omh_letter_widget_description">Hermes\' errand: a letter flying on its wings</string>
+    <string name="omh_letter_preview" translatable="false">"                              \n                              \n        !!              ##    \n      !*!!              #*#   \n      *=!==            =**##  \n      **$$$$$$$$$$$$$$$$$**#  \n        $$$$$::::::::$$$$$    \n,, ~~: ;$,,$$$$$::$$$$$,$$    \n~~ ::: ;$,,,,,$$$$$$,,,,$$    \n        $,,,,,,,,,,,,,,,$$    \n-- ~:: ;$,,,,,,,,,,,,,$$$$    \n        $$$$$$$$$$$$$$$$$$    \n                              \n                              \n\n⠋  omh"</string>
+    <string name="hermes_caduceus_widget_label">hermes caduceus</string>
+    <string name="hermes_caduceus_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' staff, in gold</string>
+    <string name="hermes_caduceus_preview" translatable="false">"                          \n     !!     **     #$     \n     !!=;=  !=  *!##$     \n     !!==##:*!*=***#$     \n      !=!*=~*!**!#*#      \n       !*,,,*!**#=#       \n       :,,,#$*==~~,       \n        !*****=,,:        \n        *;,,*!*#!~        \n        ,,#$**==~~        \n        !****=,##,        \n        !,,~*#$;~,        \n          @***==,         \n         !*;;,#*,         \n          ,,#*=~,         \n            **,           \n            *!            \n                          "</string>
+    <string name="hermes_wings_widget_label">hermes wings</string>
+    <string name="hermes_wings_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' winged orb, in gold</string>
+    <string name="hermes_wings_preview" translatable="false">"                              \n                              \n        ===        #$#        \n      ==;;=        ##*$$      \n      ===;;;      ***#$$      \n     ==;;=;;      **#**$$     \n     ==;;;:~~***;=;!#**$$     \n      =;;;;;##*!=~#***#$      \n       ===;:!*!=;~!!##$       \n            :;::-,            \n                              \n                              \n                              \n                              "</string>
+    <string name="hermes_helmet_widget_label">hermes helmet</string>
+    <string name="hermes_helmet_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' winged helmet, in gold</string>
+    <string name="hermes_helmet_preview" translatable="false">"                              \n                              \n   !!!!                       \n   !!!!!                      \n  *!!!=!!=                    \n  *!=!!====                   \n  **!!!===:;:@@@##*!=:        \n   !*!=!!=;:;@@$#**!=;:-      \n    !!*!!!#*#***!!!=;;~,~~~~# \n       #~~~~$$#####**!!~~~~~~#\n        ##################### \n                   ###        \n                              \n                              "</string>
+    <string name="hermes_sandal_widget_label">hermes sandal</string>
+    <string name="hermes_sandal_widget_description">Opens the Hermes Agent TUI on your computer: Hermes\' winged sandal, in gold</string>
+    <string name="hermes_sandal_preview" translatable="false">"    !*!                       \n  !*!!!                       \n **=!==                       \n *!!!!=!$$$,,,                \n **!=;==$$$,,,                \n  *!===:~-$$$$                \n         $$$$,                \n       ~~$$$$$::~             \n       ~~-$$$$~~~~$$~~~$$~--- \n       -----------$********** \n       *********************  \n                              \n                              \n                              "</string>
+    <!-- the Hermes widgets' picker still: the one-line wordmark (HermesWordmark.kt draws the banner when it fits) -->
+    <string name="hermes_wordmark_compact" translatable="false">HERMES AGENT</string>
+    <string name="omh_actions_widget_label">omh actions</string>
+    <string name="omh_actions_widget_description">Open the terminal or the computer\'s status in one tap</string>
+    <string name="omh_actions_open_terminal" translatable="false">❯ omh</string>
+    <string name="omh_actions_open_status" translatable="false">status</string>
+    <string name="omh_todo_widget_label">omh todo</string>
+    <string name="omh_todo_widget_description">The plan\'s todo list on the computer</string>
+    <string name="omh_dag_widget_label">omh dag</string>
+    <string name="omh_dag_widget_description">The newest DAG runs and how far each got</string>
+    <string name="omh_sessions_widget_label">omh sessions</string>
+    <string name="omh_sessions_widget_description">Hermes sessions, omh activity and the mobile session</string>
+    <string name="omh_gauges_widget_label">omh gauges</string>
+    <string name="omh_gauges_widget_description">CPU, memory, disk and battery as small meters</string>
+    <!-- the list widgets before their first draw and in the picker: their labels, no values -->
+    <string name="omh_todo_preview_title" translatable="false">omh todo</string>
+    <string name="omh_todo_preview_lines" translatable="false">"—/—\n· —\n· —\n· —"</string>
+    <string name="omh_dag_preview_title" translatable="false">omh dag</string>
+    <string name="omh_dag_preview_lines" translatable="false">"—\n—/— ■■■■■■■■■■■■\n—\n—/— ■■■■■■■■■■■■"</string>
+    <string name="omh_sessions_preview_title" translatable="false">omh sessions</string>
+    <string name="omh_sessions_preview_lines" translatable="false">"hermes —\nomh    —\ntmux   —\nrun    —"</string>
+    <string name="omh_gauges_preview_title" translatable="false">omh system</string>
+    <string name="omh_gauges_preview_lines" translatable="false">"cpu      — ■■■■■■■■■■\nmem      — ■■■■■■■■■■\ndisk     — ■■■■■■■■■■\nbat      — ■■■■■■■■■■"</string>
+    <!-- the torus widget's picker still: one frame of AsciiTorus (30×13, a 0.9, b 0.5) -->
+    <string name="omh_torus_preview" translatable="false">"     $$$$$$$$$$$###$#$$$      \n    $$$$$################     \n  $$########***********##*    \n #######****!!!!===!!!!!**    \n ###*****!!===;;:::;;==!!*    \n *****!!!==;;~-  -~::;;=!!    \n ****!!!==;:    #*;;;;===!    \n !!!!!!==;;;*$@@$$*!!!===     \n  !!!!=====!*#$$$##**!!=      \n   ======!!**###$##*!=        \n     ;====!!*****!!;          \n           ::                 \n                              \n\n⠋  omh"</string>
+
+    <!-- one metric row: rows stack under the header at one fixed gap (the grid's 6dp top padding plus this margin) -->
+    <style name="OmhWidgetRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <!-- a status line in the foot (session, omh): one line, the body ink, spans colour its words -->
+    <style name="OmhWidgetLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/omh_body</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="OmhWidgetLabel">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/omh_muted</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="OmhWidgetCells">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">10dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:scaleType">fitXY</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="OmhWidgetValue">
+        <item name="android:layout_width">58dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:gravity">end</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/omh_ink</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- a button of the actions widget: half the row each, a monospace label -->
+    <style name="OmhWidgetButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- a fetch widget line: monospace, the body ink, one line -->
+    <style name="OmhFetchLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/omh_body</item>
+        <item name="android:textSize">10.5sp</item>
+    </style>
+</resources>

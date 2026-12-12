@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget picker's still of the sessions widget: its title and labels, no values. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/omh_widget_bg"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="monospace"
+        android:maxLines="1"
+        android:text="@string/omh_sessions_preview_title"
+        android:textColor="@color/omh_accent"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <TextView
+        style="@style/OmhFetchLine"
+        android:layout_marginTop="6dp"
+        android:maxLines="8"
+        android:text="@string/omh_sessions_preview_lines" />
+</LinearLayout>

@@ -480,6 +480,20 @@ reads their last messages and never sends, answers or interrupts in them.
 _Avoid_: other chats (omher has one chat per bot), shared session, a place to
 type
 
+**omh-mobile**:
+The phone app in `apps/omh-mobile/` for iOS and Android (Tauri 2 mobile, React
+UI, a Rust SSH client), with an Android home-screen widget (an iOS widget is
+planned). It links to one macOS or Linux computer the person owns (Windows
+computers are planned: the app sends every command through a POSIX login
+shell) over SSH with its own key, shows that computer's state and OMH's
+state from `omh mobile status` (`omh_mobile_status/v1`), and opens the OMH TUI
+in the one tmux session named `omh-mobile` through `omh mobile session`. It
+makes no model or API call and is not part of the `omh` Python package; the
+`omh mobile` commands are the app-facing control plane on the computer. Contract:
+`docs/OMH-MOBILE.md`.
+_Avoid_: "omher mobile" or "OMH mobile" for the app, counting it as an OMH
+execution surface, a relay or port of its own, a mobile session per connection
+
 ### Hermes terminal surfaces
 
 **Classic TUI**:

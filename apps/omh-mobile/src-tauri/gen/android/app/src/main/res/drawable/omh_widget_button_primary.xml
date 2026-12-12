@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's main button: filled with the accent, as the app's "Open omh" button. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/omh_accent" />
+    <corners android:radius="10dp" />
+</shape>

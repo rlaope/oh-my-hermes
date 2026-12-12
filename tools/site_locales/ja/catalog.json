@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "89d1bed4f46cd4dea0700640aacce2b52509b9f3",
+  "source_commit": "0918c878d468017828da2b669e9e734ae2ccf6e2",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -66,8 +66,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "93d5c0d2147baa170786833951df4900fbb6f45e2d3c5889f5f80155b6cfcf83",
-        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f"
+        "site/index.html": "d5175bdca5dafca8ba399b0644dbd296874e86a4f8bde0230360dfc9332403c8",
+        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b"
       },
       "metadata": {
         "title": "Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ",
@@ -784,9 +784,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
-        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f",
-        "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
+        "site/guide/index.html": "6dfa3bbc5603f413dd6b3690839d585c1c4d86de9437868daf283aa997e6eb06",
+        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b",
+        "site/guide/guide-i18n.js": "d3ac3d9c709a685f648afe079e5d8a0f2b80c3629ff6f3c53e774f87430bb88c"
       },
       "metadata": {
         "title": "スタートガイド｜Oh My Hermes",
@@ -848,7 +848,7 @@
         {
           "selector": ".rail",
           "expect": {
-            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08More"
+            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08omh-mobile 09More"
           },
           "attrs": {
             "aria-label": "セクション"

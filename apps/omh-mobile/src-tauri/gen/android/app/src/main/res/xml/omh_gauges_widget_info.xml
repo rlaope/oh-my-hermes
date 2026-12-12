@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2×2, or 2×1 for the meters alone: four one-line meters. updatePeriodMillis: 30 min, as the status widget; the app re-draws it whenever it saves a snapshot. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/omh_gauges_widget_description"
+    android:initialLayout="@layout/omh_gauges_preview"
+    android:previewLayout="@layout/omh_gauges_preview"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="50dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

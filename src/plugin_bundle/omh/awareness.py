@@ -972,6 +972,7 @@ _WORKFLOW_CONTEXT_CARD_BY_WORKFLOW = {
     "localization-review": "materials_and_visuals",
     "achievements": "automation_and_status",
     "capability-toggle": "automation_and_status",
+    "mobile-pair": "automation_and_status",
     "running-work-board": "automation_and_status",
     "todo-checklist": "automation_and_status",
     "workspace-audit": "automation_and_status",
@@ -1079,6 +1080,11 @@ _AWARENESS_MESSAGE_MARKERS = (
     "whats running",
     "which units are running",
     "running work board",
+    # Pairing the omh-mobile app: whole phrases only; a bare "phone" or
+    # "pair" is ordinary English.
+    "pair my phone",
+    "pair the phone",
+    "모바일 페어링",
     "뭐 돌고 있어",
     "뭐가 돌고 있어",
     "뭐 돌고있어",
@@ -1524,6 +1530,24 @@ _ROUTE_HINT_RULES = (
         # and a lone token here would pull their requests into a toggle.
         "tokens": (),
         "adjacent_workflows": ("doctor", "skill", "memory-sync"),
+    },
+    {
+        "id": "mobile_pair",
+        "workflow": "mobile-pair",
+        "lane": "automation_and_status",
+        "next_action": "run_mobile_pair",
+        "reason": "The user wants the omh-mobile phone app paired with this computer.",
+        "fallback_action": "run_mobile_pair",
+        "phrases": (
+            "pair my phone",
+            "omh mobile pair",
+            "pair omh mobile",
+            "모바일 페어링",
+            "omh 모바일 연결",
+        ),
+        # No bare token: `phone` and `pair` alone belong to everyday requests.
+        "tokens": (),
+        "adjacent_workflows": ("doctor", "mobile-release"),
     },
     {
         "id": "running_work_board",
@@ -7055,6 +7079,7 @@ def awareness_primer_payload() -> dict[str, object]:
                 "morning-brief",
                 "doctor",
                 "capability-toggle",
+                "mobile-pair",
                 "skill",
                 "ask",
                 "jev-ask",

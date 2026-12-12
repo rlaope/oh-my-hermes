@@ -42,9 +42,12 @@ from omh.tui.app import CARD_KEPT, CARD_LIVE, CARD_NONE, CLEAR_SCREEN_AND_SCROLL
 from omh.tui.gateway import Event, Response
 from omh.tui.keys import BUTTON_LEFT, CHAR, DOWN, ENTER, ESCAPE, UP, Key, Mouse
 from omh.tui.launch_card import (
+    KEYS,
     SNAPSHOT_SCHEMA,
+    TILES_STACK_BELOW,
     Facts,
     Paint,
+    boxed,
     family_members,
     grid,
     launch_card,
@@ -54,7 +57,7 @@ from omh.tui.launch_card import (
     write_snapshot,
 )
 from omh.tui.shortcuts import SHORTCUTS
-from omh.tui.style import NO_COLOR
+from omh.tui.style import NO_COLOR, Span
 from omh.tui.theme import (
     DEFAULT_LAUNCH,
     LAUNCH_PALETTES,
@@ -820,6 +823,47 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                             self.assertIn(key, joined)
                     if width <= 60 and room >= 8:
                         self.assertIn("+1 more", joined)  # single-column shows first item + overflow count
+
+    def test_a_box_top_edge_is_as_wide_as_its_rows_with_or_without_a_right_title(self) -> None:
+        # Without a right title the top edge used to come out one cell short, so "╮" sat left of the "│" under it.
+        p = paint()
+        body = [(Span("row"),), ()]
+        for width in (20, 40, 51, 54, 59, 60, 80, 100, 150):
+            for right in ((), (Span("type / to find one"),)):
+                with self.subTest(width=width, right=bool(right)):
+                    lines = boxed((Span("session"),), right, body, width, p)
+                    self.assertEqual([line_width(line) for line in lines], [width] * len(lines), texts(lines))
+                    top = texts(lines)[0]
+                    self.assertTrue(top.startswith("╭─ session ") and top.endswith("╮"), top)
+        for look in LAUNCH_PRESETS:  # every look's card, at phone and desktop widths: one width for every row
+            for width in (51, 54, 60, 100, 150):
+                with self.subTest(look=look, width=width):
+                    card = launch_card(look, CardTests.FACTS, paint(look), width, 40,
+                                       skill_rows(SKILLS, members=lambda: MEMBERS))
+                    self.assertEqual({line_width(line) for line in card}, {width}, texts(card))
+
+    def test_tiles_stack_session_and_start_here_at_phone_width(self) -> None:
+        # A phone's terminal (about 52-55 columns): side by side, both boxes cut every row ("run a go…"); stacked
+        # at full width, each row is whole.
+        facts = CardTests.FACTS
+        skills = skill_rows(SKILLS, members=lambda: MEMBERS)
+        for width in (52, 55, TILES_STACK_BELOW - 1):
+            with self.subTest(width=width):
+                rows = texts(launch_card("spectrum", facts, paint("spectrum"), width, 40, skills))
+                self.assertTrue(all(line_width(line) <= width
+                                    for line in launch_card("spectrum", facts, paint("spectrum"), width, 40, skills)))
+                self.assertTrue(rows[0].startswith("╭─ session "), rows)
+                self.assertNotIn("start here", rows[0])
+                start = next(i for i, row in enumerate(rows) if row.startswith("╭─ start here "))
+                boxes = rows[: next(i for i, row in enumerate(rows) if row.startswith("╭─ skills"))]
+                self.assertFalse([row for row in boxes if "…" in row], boxes)
+                for key, words in KEYS:
+                    self.assertTrue([row for row in rows[start:] if key in row and words in row], (key, rows))
+                self.assertTrue([row for row in boxes if facts.last_title in row], boxes)
+        # From the threshold up the two boxes stay side by side, as before.
+        wide = texts(launch_card("spectrum", facts, paint("spectrum"), TILES_STACK_BELOW, 40, skills))
+        self.assertIn("session", wide[0])
+        self.assertIn("start here", wide[0])
 
     def test_keys_line_retains_all_essential_keys_in_narrow_boxed_and_ruled_widths(self) -> None:
         from omh.tui.launch_card import keys_line

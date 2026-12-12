@@ -2259,6 +2259,18 @@ EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
             }
         ),
     ),
+    # "pair my phone with the car over bluetooth" is not the omh-mobile app;
+    # each phrase keeps this route alone or beside a word of the computer, SSH
+    # or OMH.
+    "mobile-pair": (
+        ("pair my phone", "pair the phone"),
+        frozenset(
+            {
+                "computer", "desktop", "key", "laptop", "linux", "mac", "macbook", "machine", "omh", "omh-mobile",
+                "server", "ssh", "ssh-ed25519", "terminal", "workstation",
+            }
+        ),
+    ),
     # "fine-tune the wording of this email", "my workout needs some
     # fine-tuning", "our dpo needs a report" (a data protection officer) and "a
     # lora gateway for the soil sensors" (a radio) are not model training; each

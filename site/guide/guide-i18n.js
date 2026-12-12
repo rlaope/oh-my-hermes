@@ -48,6 +48,12 @@
     ja: "omher desktop",
     zh: "omher desktop"
   },
+  "guide.toc.mobile": {
+    en: "omh-mobile",
+    ko: "omh-mobile",
+    ja: "omh-mobile",
+    zh: "omh-mobile"
+  },
   "guide.toc.more": {
     en: "More",
     ko: "더 보기",
@@ -485,6 +491,96 @@
     ko: "명령 한 줄로 Hermes(없을 때), OMH, 앱까지 설치합니다.",
     ja: "コマンド一つで Hermes（なければ）、OMH、アプリまで入ります。",
     zh: "一条命令装好 Hermes（若没有）、OMH 和应用。"
+  },
+  "guide.mobile.title": {
+    en: "omh-mobile on your phone",
+    ko: "폰에서 쓰는 omh-mobile",
+    ja: "スマホで使う omh-mobile",
+    zh: "手机上的 omh-mobile"
+  },
+  "guide.mobile.body": {
+    en: "An Android app that links to one computer you own over SSH. It shows the computer's state and OMH's state, opens the OMH TUI in a terminal on the phone, and shows the state on home-screen widgets. It makes no model or API call.",
+    ko: "내 컴퓨터 한 대와 SSH로 연결하는 Android 앱입니다. 컴퓨터와 OMH의 상태를 보여 주고, 폰의 터미널에서 OMH TUI를 열며, 상태는 홈 화면 위젯에도 띄웁니다. 모델이나 API는 호출하지 않습니다.",
+    ja: "自分のコンピューター 1 台と SSH でつながる Android アプリです。コンピューターと OMH の状態を表示し、スマホのターミナルで OMH TUI を開き、状態はホーム画面のウィジェットにも出します。モデルや API は呼び出しません。",
+    zh: "一款通过 SSH 连接你自己一台电脑的 Android 应用。它显示电脑和 OMH 的状态，在手机终端里打开 OMH TUI，状态也会显示在主屏幕小部件上。它不调用任何模型或 API。"
+  },
+  "guide.mobile.s1.t": {
+    en: "Build and install the app",
+    ko: "앱 빌드와 설치",
+    ja: "アプリをビルドして入れる",
+    zh: "构建并安装应用"
+  },
+  "guide.mobile.s1.d": {
+    en: "There is no store listing or prebuilt APK yet. In <code>apps/omh-mobile</code>, run <code>pnpm install</code> and this build (Android SDK, NDK and JDK 17), then install the APK with <code>adb install</code>.",
+    ko: "아직 스토어 등록이나 미리 빌드된 APK는 없습니다. <code>apps/omh-mobile</code>에서 <code>pnpm install</code>과 이 빌드를 실행하고(Android SDK, NDK, JDK 17 필요), APK는 <code>adb install</code>로 설치합니다.",
+    ja: "ストア配信やビルド済みの APK はまだありません。<code>apps/omh-mobile</code> で <code>pnpm install</code> とこのビルドを実行し（Android SDK、NDK、JDK 17 が必要）、APK は <code>adb install</code> で入れます。",
+    zh: "目前还没有应用商店版本，也没有预构建的 APK。在 <code>apps/omh-mobile</code> 里运行 <code>pnpm install</code> 和下面的构建（需要 Android SDK、NDK 和 JDK 17），再用 <code>adb install</code> 安装 APK。"
+  },
+  "guide.mobile.s2.t": {
+    en: "Pair it with your computer",
+    ko: "컴퓨터와 페어링",
+    ja: "コンピューターとペアリング",
+    zh: "与电脑配对"
+  },
+  "guide.mobile.s2.d": {
+    en: "The app's setup screen shows this command with its own key. Copy it and run it on the computer, or hand it to a coding agent there.",
+    ko: "앱의 설정 화면에 앱 자신의 키가 들어간 이 명령이 나옵니다. 복사해서 컴퓨터에서 실행하거나, 그 컴퓨터의 코딩 에이전트에게 맡기세요.",
+    ja: "アプリの設定画面に、アプリ自身の鍵が入ったこのコマンドが出ます。コピーしてコンピューターで実行するか、そこのコーディングエージェントに任せます。",
+    zh: "应用的设置页会显示这条带有应用自身密钥的命令。复制后在电脑上运行，或交给那台电脑上的编码代理。"
+  },
+  "guide.mobile.s3.t": {
+    en: "Pin the host key and open",
+    ko: "호스트 키 고정 후 열기",
+    ja: "ホスト鍵を固定して開く",
+    zh: "固定主机密钥并打开"
+  },
+  "guide.mobile.s3.d": {
+    en: "Enter the host, port and user it printed, compare the fingerprint, and pin it. The terminal attaches to the tmux session <code>omh-mobile</code>, which keeps running while the phone is away.",
+    ko: "명령이 출력한 호스트, 포트, 사용자를 입력하고 지문을 비교한 뒤 고정합니다. 터미널은 tmux 세션 <code>omh-mobile</code>에 붙고, 폰이 떠나 있어도 세션은 계속 돕니다.",
+    ja: "コマンドが出力したホスト、ポート、ユーザーを入力し、フィンガープリントを照合して固定します。ターミナルは tmux セッション <code>omh-mobile</code> につながり、スマホが離れていてもセッションは動き続けます。",
+    zh: "输入命令打印出的主机、端口和用户，核对指纹后固定。终端会接入 tmux 会话 <code>omh-mobile</code>，手机离开时它也会继续运行。"
+  },
+  "guide.mobile.widgets.t": {
+    en: "Home-screen widgets",
+    ko: "홈 화면 위젯",
+    ja: "ホーム画面ウィジェット",
+    zh: "主屏幕小部件"
+  },
+  "guide.mobile.widgets": {
+    en: "18 Android widgets: status, todo, DAG runs, sessions, gauges and ASCII arts. The four gold Hermes widgets open the Hermes Agent TUI in <code>hermes-mobile</code>.",
+    ko: "Android 위젯 18개: 상태, todo, DAG 실행, 세션, 게이지, ASCII 아트. 금색 Hermes 위젯 네 개는 <code>hermes-mobile</code>에서 Hermes Agent TUI를 엽니다.",
+    ja: "Android ウィジェット 18 個：ステータス、todo、DAG の実行、セッション、ゲージ、ASCII アート。金色の Hermes ウィジェット 4 個は <code>hermes-mobile</code> で Hermes Agent TUI を開きます。",
+    zh: "18 个 Android 小部件：状态、todo、DAG 运行、会话、仪表和 ASCII 艺术。四个金色 Hermes 小部件会在 <code>hermes-mobile</code> 里打开 Hermes Agent TUI。"
+  },
+  "guide.mobile.away.t": {
+    en: "Away from home",
+    ko: "집 밖에서",
+    ja: "外出先から",
+    zh: "不在家时"
+  },
+  "guide.mobile.away": {
+    en: "Bring your own route to the computer, such as Tailscale. The app opens no port and runs no relay.",
+    ko: "컴퓨터까지 가는 경로는 Tailscale처럼 직접 준비합니다. 앱은 포트를 열지 않고 중계 서버도 두지 않습니다.",
+    ja: "コンピューターまでの経路は Tailscale などで自分で用意します。アプリはポートを開かず、中継サーバーも置きません。",
+    zh: "通往电脑的线路需要你自己准备，比如 Tailscale。应用不开放端口，也不运行中继。"
+  },
+  "guide.mobile.not.t": {
+    en: "Not yet",
+    ko: "아직 안 되는 것",
+    ja: "まだできないこと",
+    zh: "暂不支持"
+  },
+  "guide.mobile.not": {
+    en: "iOS is not available yet, and the app does not reach Windows computers. The computer needs macOS or Linux, OMH, an SSH server and tmux.",
+    ko: "iOS는 아직 없고, Windows 컴퓨터에는 연결하지 못합니다. 컴퓨터에는 macOS나 Linux, OMH, SSH 서버, tmux가 필요합니다.",
+    ja: "iOS 版はまだなく、Windows のコンピューターにはつながりません。コンピューターには macOS か Linux、OMH、SSH サーバー、tmux が必要です。",
+    zh: "iOS 版暂未提供，应用也连不上 Windows 电脑。电脑需要 macOS 或 Linux、OMH、SSH 服务器和 tmux。"
+  },
+  "guide.mobile.docs": {
+    en: "Install guide and troubleshooting",
+    ko: "설치 가이드와 문제 해결",
+    ja: "インストールガイドとトラブルシューティング",
+    zh: "安装指南与故障排查"
   },
   "guide.more.title": {
     en: "More features",

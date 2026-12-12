@@ -22,12 +22,14 @@ from pathlib import Path
 from ..system.local_store import atomic_write_json, read_json_object_result
 from .style import Line, Span
 from .theme import Theme
-from .width import truncate_line
+from .width import truncate_line, wrap_line
 
 SHOWN_SCHEMA = "omh_tui_whats_new/v1"
 HEADING = "What's new in v{version}"
 BULLET = "  · "
 SHORT_HINT = " · /whats-new lists it"
+# Below this many columns (a phone's terminal), an item that does not fit goes on under itself instead of being cut.
+WRAP_BELOW = 60
 # What an OMH TUI that ran before writes under the OMH home, relative to it: the launch card's skills, written by
 # every launch that names a Hermes profile, and by nothing but the TUI. Not `setup-profile.json`, which `omh setup`
 # writes before a new install's first launch, nor `tui/theme.json`, which `omh theme` writes from the shell.
@@ -166,5 +168,11 @@ def whats_new_forms(version: str, theme: Theme, width: int) -> list[list[Line]]:
         return []
     heading = Span(HEADING.format(version=version), theme.heading)
     whole: list[Line] = [(heading,), *((Span(BULLET, theme.dim), Span(item, theme.text)) for item in items)]
+    if width < WRAP_BELOW and width > len(BULLET) + 8:
+        indent = Span(" " * len(BULLET), theme.dim)
+        whole = [(heading,)]
+        for item in items:
+            rows = wrap_line((Span(item, theme.text),), width - len(BULLET))
+            whole += [(Span(BULLET, theme.dim) if i == 0 else indent, *row) for i, row in enumerate(rows)]
     short: list[Line] = [(heading, Span(SHORT_HINT, theme.hint))]
     return [[truncate_line(row, width) for row in form] for form in (whole, short)]

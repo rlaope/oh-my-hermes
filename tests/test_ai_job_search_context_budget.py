@@ -86,9 +86,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping only that line reproduces 35e317fb...c6a2 / 13065.
         # 13147 -> 13217 and the digest re-derived: heretic adds one index line (+70 with its newline);
         # dropping only that line reproduces 75024fbf...f75f2f / 13147.
-        self.assertEqual(_digest(legacy), 'a7f19d84c36db9f5eca4d9cbbceafcce81f2cadccbd75fa07fc59304e0057cba')
-        self.assertEqual(len('\n'.join(legacy)), 13217)
-        delta = len('\n'.join(lines)) - 13217
+        # 13217 -> 13299 and the digest re-derived: mobile-pair then adds one index line (+82 with its newline);
+        # dropping only that line reproduces a7f19d84...057cba / 13217.
+        self.assertEqual(_digest(legacy), '3e0d20c5fde3d6fa19bde354a84daa40c0613344a43536d4275f71c3b8ef7f84')
+        self.assertEqual(len('\n'.join(legacy)), 13299)
+        delta = len('\n'.join(lines)) - 13299
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, INDEX_DELTA_CAP)
         # A catalog ratchet is exact; do not carry the old row's unused slack.
@@ -230,11 +232,14 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 555537 -> 559962 and 148315 -> 149232, digests re-derived: heretic adds one row to each producer
             # (+4425 and +917 with separators); dropping only that row reproduces 1680cf56...95cb2 at 555537
             # and b8cefdf3...7fbf4 at 148315.
-            (skill_capabilities, 559962, FULL_ROW_DELTA_CAP,
-             'b64e383badb596038d29d6390048e892e3230c84ef95e3cfebf19631bbe3af0e',
+            # 559962 -> 562793 and 149232 -> 150172, digests re-derived: mobile-pair adds one row to each producer
+            # (+2831 and +940 with separators); dropping only that row reproduces b64e383b...3af0e at 559962
+            # and 99123fd6...95c94 at 149232.
+            (skill_capabilities, 562793, FULL_ROW_DELTA_CAP,
+             '9924472e99c602e12edcb0f0a3b443f82a3cfbfb3c24fc9c5f588eb7c3cd7b69',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
-            (standalone_skill_capability_items, 149232, STANDALONE_ROW_DELTA_CAP,
-             '99123fd60d5c3e9dd59d1f5bdcc013c725d17b300a92e1cbb53976bc40795c94',
+            (standalone_skill_capability_items, 150172, STANDALONE_ROW_DELTA_CAP,
+             '70397f430abe3033ed4d1be056d2e3db332bd630fa3c922252efa7ff242f1ec4',
              release.STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
         ):
             with self.subTest(producer=producer.__name__):
@@ -286,9 +291,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # operator token (+149); dropping both reproduces d76ce202...757e / 34215.
         # 34364 -> 34530 and the digest re-derived: heretic adds its 155-byte trigger row and an 11-byte
         # planner token (+166); dropping both reproduces ac1a88aa...6cef51 / 34364.
-        self.assertEqual(_digest(legacy), 'f87480a43e2cca11fa3eb1704e0cf94e4d9e0000fea5dd91ead7fdd554c2d611')
+        # 34530 -> 34751 and the digest re-derived: mobile-pair adds its 206-byte trigger row and a 15-byte
+        # role token (+221); dropping both reproduces f87480a4...4c2d611 / 34530.
+        self.assertEqual(_digest(legacy), '5c46941f6bf4fcf97a45a56c1d9cf7acc7dbfe70b0574bd4ef242c778c42215c')
         baseline = len(''.join(legacy).encode())
-        self.assertEqual(baseline, 34530)
+        self.assertEqual(baseline, 34751)
         # 33_100 -> 33_318: main's ru pack and repro-audit (+222 over 32874) used
         # the gate's room and sprite-forge adds its 221-byte row and token; each
         # side alone fit, the merged tree measures 33317. The gate stays exact.
@@ -298,7 +305,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 34_007 -> 34_216: app-work-intake's 209 bytes; the gate stays exact.
         # 34_216 -> 34_365: bot-template's 149 bytes; the gate stays exact.
         # 34_365 -> 34_531: heretic's 166 bytes; the gate stays exact.
-        self.assertLess(baseline, 34_531)  # The existing content keeps its old gate.
+        # 34_531 -> 34_752: mobile-pair's 221 bytes; the gate stays exact.
+        self.assertLess(baseline, 34_752)  # The existing content keeps its old gate.
         self.assertLessEqual(len(registry.encode()) - baseline, REGISTRY_DELTA_CAP)
 
     def test_repeated_growth_is_only_mandatory_rails_and_existing_bodies_survive(self) -> None:
@@ -657,7 +665,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Merged the watch-controls carry (#3531) into the watch-remediation carry (#3534): both moves
         # together. This branch's pin was dd081478...4ced, and #3531's was f7d1bf6c...92ae. Re-derived
         # from the producer.
-        self.assertEqual(_digest(legacy_hashes), 'de2c456c5c84f7bcb1d4d69b3ff8ce5427e490b3bbaaa2efd07006980a2111cd')
+        # mobile-pair's body then joins the legacy set; no existing body moves, and the pin before it was
+        # de2c456c5c84f7bcb1d4d69b3ff8ce5427e490b3bbaaa2efd07006980a2111cd. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), 'f48690fd531adb832a534fef5f34626afd66feb0fd4b42b80bde97a46b2deb33')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -691,7 +701,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 92996 -> 87572: the family-rail split drops the second skill-common-rail pointer from every
         # Runtime Evidence tail and the three shared operator-surface quality-bar lines; measured.
         # 87572 -> 87913: heretic's Workflow Lane rail adds 341; dropping only that body reproduces 87572.
-        self.assertEqual(legacy['repeated']['bytes'], 87913)
+        # 87913 -> 89435: mobile-pair's Workflow Lane (342) and Runtime Evidence (1180) rails; dropping only
+        # that body reproduces 87913.
+        self.assertEqual(legacy['repeated']['bytes'], 89435)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

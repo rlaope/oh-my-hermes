@@ -392,9 +392,11 @@ NON_SKILL_BACKTICKS = frozenset(
 # `model-compression`, serving to `inference-serving` and model onboarding to
 # `model-optimization`, and each of the four gains one line pointing back.
 # Eight cases, eight pairs, one new owner.
-EXPECTED_DEFERENCE_CASES = 487
-EXPECTED_DEFERENCE_PAIRS = 514
-EXPECTED_DEFERRING_OWNERS = 143
+# `mobile-pair` defers a store release to `mobile-release`; no sibling gains a
+# line pointing back. One case, one pair, one new owner.
+EXPECTED_DEFERENCE_CASES = 488
+EXPECTED_DEFERENCE_PAIRS = 515
+EXPECTED_DEFERRING_OWNERS = 144
 
 # The ratchet. Recording a new inversion must be a visible edit to this number,
 # not one more dict line with a plausible sentence attached.

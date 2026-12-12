@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher をダウンロード
 
-Hermes Agent のための · v5.0.4
+Hermes Agent のための · v5.0.5
 
 # あなたとつながる AI の仲間を備えた ultrawork エージェントです。
 
@@ -265,11 +265,11 @@ ulw-perf
 
 05 スキル
 
-## 148 のスキル。自分で呼び出す必要はありません。
+## 149 のスキル。自分で呼び出す必要はありません。
 
 ルーターが適切なスキルを実行に読み込みます。
 
-148 スキル · omh-plan
+149 スキル · omh-plan
 
 10ulw ワークフロー
 
@@ -552,6 +552,47 @@ $curl -fsSL https://omher.app/omher | sh
 アプリをダウンロード
 
 08
+
+## スマホで使う omh-mobile
+
+自分のコンピューター 1 台と SSH でつながる Android アプリです。コンピューターと OMH の状態を表示し、スマホのターミナルで OMH TUI を開き、状態はホーム画面のウィジェットにも出します。モデルや API は呼び出しません。
+
+1
+### アプリをビルドして入れる
+
+ストア配信やビルド済みの APK はまだありません。apps/omh-mobile で pnpm install とこのビルドを実行し（Android SDK、NDK、JDK 17 が必要）、APK は adb install で入れます。
+
+$pnpm tauri android build --debug --apk --target aarch64
+
+2
+### コンピューターとペアリング
+
+アプリの設定画面に、アプリ自身の鍵が入ったこのコマンドが出ます。コピーしてコンピューターで実行するか、そこのコーディングエージェントに任せます。
+
+$omh mobile pair '<key>'
+
+3
+### ホスト鍵を固定して開く
+
+コマンドが出力したホスト、ポート、ユーザーを入力し、フィンガープリントを照合して固定します。ターミナルは tmux セッション omh-mobile につながり、スマホが離れていてもセッションは動き続けます。
+
+$omh mobile session
+
+### ホーム画面ウィジェット
+
+Android ウィジェット 18 個：ステータス、todo、DAG の実行、セッション、ゲージ、ASCII アート。金色の Hermes ウィジェット 4 個は hermes-mobile で Hermes Agent TUI を開きます。
+
+### 外出先から
+
+コンピューターまでの経路は Tailscale などで自分で用意します。アプリはポートを開かず、中継サーバーも置きません。
+
+### まだできないこと
+
+iOS 版はまだなく、Windows のコンピューターにはつながりません。コンピューターには macOS か Linux、OMH、SSH サーバー、tmux が必要です。
+
+インストールガイドとトラブルシューティング ↗
+
+09
 
 ## その他の機能
 

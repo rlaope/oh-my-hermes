@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -442,6 +442,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <title>スタートガイド｜Oh My Hermes</title><link rel="canonical" href="https://omher.app/ja/guide/"><meta property="og:title" content="スタートガイド｜Oh My Hermes"><meta name="twitter:title" content="スタートガイド｜Oh My Hermes"><meta name="description" content="Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。"><meta property="og:description" content="Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。"><meta name="twitter:description" content="Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/guide/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"スタートガイド","item":"https://omher.app/ja/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
@@ -468,7 +474,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">いつも最新</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh ターミナル UI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher デスクトップ</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">もっと</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">もっと</i></a>
 </nav>
 
 <main id="content">
@@ -657,8 +664,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">スマホで使う omh-mobile</h2><p class="body" data-i18n="guide.mobile.body">自分のコンピューター 1 台と SSH でつながる Android アプリです。コンピューターと OMH の状態を表示し、スマホのターミナルで OMH TUI を開き、状態はホーム画面のウィジェットにも出します。モデルや API は呼び出しません。</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">アプリをビルドして入れる</h3><p data-i18n-html="guide.mobile.s1.d">ストア配信やビルド済みの APK はまだありません。<code>apps/omh-mobile</code> で <code>pnpm install</code> とこのビルドを実行し（Android SDK、NDK、JDK 17 が必要）、APK は <code>adb install</code> で入れます。</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">コピー</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">コンピューターとペアリング</h3><p data-i18n="guide.mobile.s2.d">アプリの設定画面に、アプリ自身の鍵が入ったこのコマンドが出ます。コピーしてコンピューターで実行するか、そこのコーディングエージェントに任せます。</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">ホスト鍵を固定して開く</h3><p data-i18n-html="guide.mobile.s3.d">コマンドが出力したホスト、ポート、ユーザーを入力し、フィンガープリントを照合して固定します。ターミナルは tmux セッション <code>omh-mobile</code> につながり、スマホが離れていてもセッションは動き続けます。</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">ホーム画面ウィジェット</h3><p data-i18n-html="guide.mobile.widgets">Android ウィジェット 18 個：ステータス、todo、DAG の実行、セッション、ゲージ、ASCII アート。金色の Hermes ウィジェット 4 個は <code>hermes-mobile</code> で Hermes Agent TUI を開きます。</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">外出先から</h3><p data-i18n="guide.mobile.away">コンピューターまでの経路は Tailscale などで自分で用意します。アプリはポートを開かず、中継サーバーも置きません。</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">まだできないこと</h3><p data-i18n="guide.mobile.not">iOS 版はまだなく、Windows のコンピューターにはつながりません。コンピューターには macOS か Linux、OMH、SSH サーバー、tmux が必要です。</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">インストールガイドとトラブルシューティング</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">その他の機能</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">その他の機能</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">コーディング作業を Claude Code や Codex に引き継ぎ、実行中にも方向修正できます。</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">検証ステータス</h3><p data-i18n="guide.more.evidence">テスト、レビュー、または CI が実際に通過した場合に限り、実行を検証済みと見なします。</p></div>

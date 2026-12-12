@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4×2: the letter, its wings and its wind. Like the wings widget: an art widget, animated in the launcher (a ViewFlipper), so no periodic update; the app re-draws it with each snapshot (the status line), and Android does on boot and resize. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/omh_letter_widget_description"
+    android:initialLayout="@layout/omh_letter_preview"
+    android:previewLayout="@layout/omh_letter_preview"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="110dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

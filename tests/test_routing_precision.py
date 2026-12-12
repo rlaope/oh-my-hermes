@@ -128,7 +128,8 @@ class RoutingPrecisionTests(unittest.TestCase):
         # Its last round adds two bot templates written in Python beside a template id.
         # heretic adds eight: a manga page, a news site, a heretic on trial, an antenna, the assistant's
         # own reply, customers' refusals, a plain Korean sycophancy ask and a show flat.
-        self.assertEqual(payload["summary"]["case_count"], 1640)
+        # mobile-pair adds two: a car over Bluetooth and headphones.
+        self.assertEqual(payload["summary"]["case_count"], 1642)
         self.assertEqual(payload["summary"]["passing_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_case_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_passing_count"], payload["summary"]["case_count"])
@@ -327,7 +328,8 @@ class RoutingPrecisionTests(unittest.TestCase):
         # Its verification round adds a Korean delete that keeps code-review.
         # Its last round adds Korean Python code for a pr-review bot template, which keeps code-review.
         # heretic adds six steering requests (three Korean) and two owner-keeping controls.
-        self.assertEqual(payload["summary"]["intervention_case_count"], 1504)
+        # mobile-pair adds two pairing requests (one Korean).
+        self.assertEqual(payload["summary"]["intervention_case_count"], 1506)
         self.assertEqual(
             payload["summary"]["intervention_passing_count"], payload["summary"]["intervention_case_count"]
         )

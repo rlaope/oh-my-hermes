@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -442,6 +442,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <!-- locale:owned:seo:begin --><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><meta property="og:locale" content="en_US"><!-- locale:owned:seo:end --><!-- locale:owned:css:begin --><link rel="stylesheet" href="/locales.css"><!-- locale:owned:css:end --><!-- locale:owned:runtime:begin --><script src="/locale-runtime.js"></script><!-- locale:owned:runtime:end --></head>
 <body class="guide-page">
@@ -476,7 +482,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">Always current</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh TUI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher desktop</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">More</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">More</i></a>
 </nav>
 
 <main id="content">
@@ -665,8 +672,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">omh-mobile on your phone</h2><p class="body" data-i18n="guide.mobile.body">An Android app that links to one computer you own over SSH. It shows the computer's state and OMH's state, opens the OMH TUI in a terminal on the phone, and shows the state on home-screen widgets. It makes no model or API call.</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">Build and install the app</h3><p data-i18n-html="guide.mobile.s1.d">There is no store listing or prebuilt APK yet. In <code>apps/omh-mobile</code>, run <code>pnpm install</code> and this build (Android SDK, NDK and JDK 17), then install the APK with <code>adb install</code>.</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">Copy</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">Pair it with your computer</h3><p data-i18n="guide.mobile.s2.d">The app's setup screen shows this command with its own key. Copy it and run it on the computer, or hand it to a coding agent there.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">Pin the host key and open</h3><p data-i18n-html="guide.mobile.s3.d">Enter the host, port and user it printed, compare the fingerprint, and pin it. The terminal attaches to the tmux session <code>omh-mobile</code>, which keeps running while the phone is away.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">Home-screen widgets</h3><p data-i18n-html="guide.mobile.widgets">18 Android widgets: status, todo, DAG runs, sessions, gauges and ASCII arts. The four gold Hermes widgets open the Hermes Agent TUI in <code>hermes-mobile</code>.</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">Away from home</h3><p data-i18n="guide.mobile.away">Bring your own route to the computer, such as Tailscale. The app opens no port and runs no relay.</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">Not yet</h3><p data-i18n="guide.mobile.not">iOS is not available yet, and the app does not reach Windows computers. The computer needs macOS or Linux, OMH, an SSH server and tmux.</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">Install guide and troubleshooting</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">More features</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">More features</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">Hands a coding task to Claude Code or Codex, and lets you steer it while it runs.</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">Verification status</h3><p data-i18n="guide.more.evidence">A run counts as verified only when a test, a review or CI actually passed.</p></div>

@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -442,6 +442,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <title>Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw</title><link rel="canonical" href="https://omher.app/ko/guide/"><meta property="og:title" content="Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw"><meta name="twitter:title" content="Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw"><meta name="description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta property="og:description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta name="twitter:description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta property="og:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta name="twitter:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta property="og:url" content="https://omher.app/ko/guide/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"시작 가이드","item":"https://omher.app/ko/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
@@ -468,7 +474,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">늘 최신</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh TUI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher desktop</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">더 보기</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">더 보기</i></a>
 </nav>
 
 <main id="content">
@@ -657,8 +664,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">폰에서 쓰는 omh-mobile</h2><p class="body" data-i18n="guide.mobile.body">내 컴퓨터 한 대와 SSH로 연결하는 Android 앱입니다. 컴퓨터와 OMH의 상태를 보여 주고, 폰의 터미널에서 OMH TUI를 열며, 상태는 홈 화면 위젯에도 띄웁니다. 모델이나 API는 호출하지 않습니다.</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">앱 빌드와 설치</h3><p data-i18n-html="guide.mobile.s1.d">아직 스토어 등록이나 미리 빌드된 APK는 없습니다. <code>apps/omh-mobile</code>에서 <code>pnpm install</code>과 이 빌드를 실행하고(Android SDK, NDK, JDK 17 필요), APK는 <code>adb install</code>로 설치합니다.</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">복사</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">컴퓨터와 페어링</h3><p data-i18n="guide.mobile.s2.d">앱의 설정 화면에 앱 자신의 키가 들어간 이 명령이 나옵니다. 복사해서 컴퓨터에서 실행하거나, 그 컴퓨터의 코딩 에이전트에게 맡기세요.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">호스트 키 고정 후 열기</h3><p data-i18n-html="guide.mobile.s3.d">명령이 출력한 호스트, 포트, 사용자를 입력하고 지문을 비교한 뒤 고정합니다. 터미널은 tmux 세션 <code>omh-mobile</code>에 붙고, 폰이 떠나 있어도 세션은 계속 돕니다.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">홈 화면 위젯</h3><p data-i18n-html="guide.mobile.widgets">Android 위젯 18개: 상태, todo, DAG 실행, 세션, 게이지, ASCII 아트. 금색 Hermes 위젯 네 개는 <code>hermes-mobile</code>에서 Hermes Agent TUI를 엽니다.</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">집 밖에서</h3><p data-i18n="guide.mobile.away">컴퓨터까지 가는 경로는 Tailscale처럼 직접 준비합니다. 앱은 포트를 열지 않고 중계 서버도 두지 않습니다.</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">아직 안 되는 것</h3><p data-i18n="guide.mobile.not">iOS는 아직 없고, Windows 컴퓨터에는 연결하지 못합니다. 컴퓨터에는 macOS나 Linux, OMH, SSH 서버, tmux가 필요합니다.</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">설치 가이드와 문제 해결</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">그 밖의 기능</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">그 밖의 기능</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">코딩 작업을 Claude Code나 Codex에 넘기고, 도는 동안 방향을 바꿀 수 있습니다.</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">검증 상태 표시</h3><p data-i18n="guide.more.evidence">테스트·리뷰·CI가 실제로 통과해야 verified가 됩니다.</p></div>

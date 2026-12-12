@@ -5997,6 +5997,65 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Do not imply hidden Hermes runtime behavior.
   - Use the smallest verification that can prove the claim.
 
+### mobile-pair
+
+[omh] Pairing the omh-mobile phone app: let its key run only omh over SSH, then report the host, port, user and fingerprint to enter in the app.
+
+- Category: `operator`
+- Phase: `device-pairing`
+- Hermes role: `tracker`
+- Quality tier: `evidence-gated`
+- Reasoning demand: `light`
+- Exposure: `direct_skill`
+- Install visibility: `true`
+- Docs visibility: `primary_workflow_skill`
+- Compatibility alias: `false`
+- Lifecycle stage: `canonical`
+- Preferred usage: Use as an installed Hermes workflow skill when this explicit workflow is the clearest user-facing handle.
+- Handoff policy: Run `omh mobile pair --json '<key>'` directly as a local operator step; hand every step that needs administrator rights or a settings window back to the person.
+- Why this exists: `mobile-pair` exists because linking the phone took a hand-edited SSH key line, a forced command typed exactly, Remote Login, and a fingerprint compared by eye; `omh mobile pair` does the computer's part in one restricted, idempotent write and says what is left.
+- First steps:
+  - Take the key from what the person pasted: the quoted `ssh-ed25519 ...` line, alone or inside `omh mobile pair '...'`. Without one, ask them to tap Copy command in the app's setup screen and paste it; never generate a key.
+- Use when: Use when the person wants the omh-mobile phone app linked to this computer: they paste the `omh mobile pair '<key>'` line the app copies, or its `ssh-ed25519 ...` public key line, and ask to pair the phone.
+- Do not use when:
+  - The user is releasing an iOS or Android app through a store; use `mobile-release`.
+  - The user wants the omh-mobile app's own code changed or debugged rather than this computer paired.
+  - The user wants a Bluetooth device, a car, or another app's account connected to a phone.
+- Strong routing signals: `mobile-pair`, `omh mobile pair`, `pair my phone`, `pair the phone`, `pair omh mobile`, `connect the omh mobile app`, `link the omh mobile app`, `omh mobile pairing`, `모바일 페어링`, `omh 모바일 페어링`, `omh 모바일 연결`, `모바일 앱 페어링`
+- Good example:
+  - Prompt: pair my phone: omh mobile pair 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVq omh-mobile'
+  - Expected behavior: Run `omh mobile pair --json` with that key, then report the status, the first host candidate, port, user and the ed25519 fingerprint, and hand Remote Login to the person if `remote_login_on` is not true.
+  - Why: The pasted line is the app's key, and the command does the computer's whole part of the link.
+- Bad example:
+  - Prompt: pair my phone with the car over bluetooth
+  - Expected behavior: Decline the pairing workflow; this is not the omh-mobile app.
+  - Why: Bluetooth pairing is a phone setting, not an SSH key for the omh-mobile app.
+- Quality bar:
+  - Name the workflow target, constraints, validation evidence, and stop condition.
+  - Separate Hermes guidance from executor or wrapper behavior unless evidence proves the step happened.
+- Completion checklist:
+  - `omh mobile pair --json '<key>'` was run with the pasted key and its `status` is quoted (`paired`, `updated` or `already_paired`; `conflict`, `invalid_key` or `unsafe_path` reported as refused with its `error.message`).
+  - The host (first of `host_candidates`), `port`, `user` and the ed25519 entry of `host_key_fingerprints` are given to the person, or the fingerprint is named as not yet readable.
+  - Every entry of `next_steps` is passed on, and any step with administrator rights or a settings window is left to the person.
+  - No secret key was asked for or printed, and nothing but `omh mobile pair` or `unpair` changed the SSH login keys.
+- Recovery notes:
+  - If `omh` is not on PATH, run it by the absolute path the install reported and pair again; the forced command records the interpreter that ran `pair`.
+  - If the status is `conflict`, the same key is on a line the person wrote; tell them its line number and let them remove it.
+  - To undo, run `omh mobile unpair '<key or SHA256:fingerprint>'` or `--all`; both remove only the lines pairing tagged for the app.
+  - Use `--dry-run` first when the person asks what would change.
+- Required inputs:
+  - the public key line the app shows (`ssh-ed25519 ...`), pasted by the person
+- Expected outputs:
+  - the pair status read from `omh_mobile_pair/v1`
+  - host, port, user and host key fingerprint to enter in the app
+  - the person's remaining steps
+- Artifact expectations:
+  - one restricted key line tagged for the app in the account's SSH login keys
+- Safety rules:
+  - Never write the account's SSH login keys or the SSH server's configuration by hand; `omh mobile pair` and `omh mobile unpair` are the only writers.
+  - Never run an administrator command or switch Remote Login on yourself; give the person the step `next_steps` names.
+  - Never ask for, read, or print the phone's secret key; the app keeps it, and only its public line is pasted.
+
 ### running-work-board
 
 [omh] Live view of running coding units: showing which coding units are running right now, on which runtime and model, with observed tokens and elapsed time.

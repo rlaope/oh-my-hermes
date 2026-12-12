@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 下载 omher
 
-为 Hermes Agent 打造 · v5.0.4
+为 Hermes Agent 打造 · v5.0.5
 
 # 连接 AI 同事的 ultrawork 智能体。
 
@@ -267,11 +267,11 @@ ulw-perf
 
 05 技能
 
-## 148 项技能。无须你逐一点名。
+## 149 项技能。无须你逐一点名。
 
 路由器会在运行中加载合适的技能。
 
-148 项技能 · omh-plan
+149 项技能 · omh-plan
 
 10ulw 工作流
 
@@ -554,6 +554,47 @@ $curl -fsSL https://omher.app/omher | sh
 下载应用
 
 08
+
+## 手机上的 omh-mobile
+
+一款通过 SSH 连接你自己一台电脑的 Android 应用。它显示电脑和 OMH 的状态，在手机终端里打开 OMH TUI，状态也会显示在主屏幕小部件上。它不调用任何模型或 API。
+
+1
+### 构建并安装应用
+
+目前还没有应用商店版本，也没有预构建的 APK。在 apps/omh-mobile 里运行 pnpm install 和下面的构建（需要 Android SDK、NDK 和 JDK 17），再用 adb install 安装 APK。
+
+$pnpm tauri android build --debug --apk --target aarch64
+
+2
+### 与电脑配对
+
+应用的设置页会显示这条带有应用自身密钥的命令。复制后在电脑上运行，或交给那台电脑上的编码代理。
+
+$omh mobile pair '<key>'
+
+3
+### 固定主机密钥并打开
+
+输入命令打印出的主机、端口和用户，核对指纹后固定。终端会接入 tmux 会话 omh-mobile，手机离开时它也会继续运行。
+
+$omh mobile session
+
+### 主屏幕小部件
+
+18 个 Android 小部件：状态、todo、DAG 运行、会话、仪表和 ASCII 艺术。四个金色 Hermes 小部件会在 hermes-mobile 里打开 Hermes Agent TUI。
+
+### 不在家时
+
+通往电脑的线路需要你自己准备，比如 Tailscale。应用不开放端口，也不运行中继。
+
+### 暂不支持
+
+iOS 版暂未提供，应用也连不上 Windows 电脑。电脑需要 macOS 或 Linux、OMH、SSH 服务器和 tmux。
+
+安装指南与故障排查 ↗
+
+09
 
 ## 其他功能
 

@@ -323,7 +323,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             describe="Chat card coverage cases",
             live=_chat_card_case_count,
             # show-reel adds one dedicated production card.
-            expected=91,
+            expected=92,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -336,7 +336,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             live=_route_hint_case_count,
             # show-reel adds one coverage hint and seven fixback alignment
             # cases for operations, the static-reference owner and ko/ja/zh.
-            expected=218,
+            expected=219,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -1042,7 +1042,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # pr-review and a meeting-to-issues bot template written in Python stay off it (+2).
             # heretic: a manga page, a news site, a heretic on trial, an antenna array, the assistant's own
             # reply, customers' refusals, a plain Korean sycophancy ask and a show flat stay off it (+8).
-            expected=1640,
+            # mobile-pair: a car over Bluetooth and headphones stay off it (+2).
+            expected=1642,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1687,7 +1688,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # Python code for a pr-review bot template keeps code-review (+1).
             # heretic: six steering requests (three Korean) reach it, and serving an abliterated model and a
             # fine-tune so a model refuses less keep inference-serving and model-finetuning (+8).
-            expected=1504,
+            # mobile-pair: one English and one Korean pairing request reach it (+2).
+            expected=1506,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One label/value line of the fetch widget: never wraps; a long value ends in "…". -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/line"
+    style="@style/OmhFetchLine" />
