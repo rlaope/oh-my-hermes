@@ -211,12 +211,14 @@ class RoomOriginTests(unittest.TestCase):
             {"room_id": "r1", "name": "Active", "members": MEMBERS, "created_at": 100.0, "updated_at": 250.5},
             {"room_id": "r2", "name": "CreatedOnly", "members": MEMBERS, "created_at": 120},
             {"room_id": "r3", "name": "BadTs", "members": MEMBERS, "updated_at": True, "created_at": float("nan")},
+            {"room_id": "r4", "name": "ZeroUpdated", "members": MEMBERS, "updated_at": 0, "created_at": 300.0},
         ]
         bridge, _ = self._bridge({"groups.list": {"rooms": rooms}})
         listed = {r["room_id"]: r for r in asyncio.run(bridge.op_rooms_list({"bot": "default"}))["rooms"]}
         self.assertEqual(listed["r1"].get("updated_at"), 250.5)
         self.assertEqual(listed["r2"].get("updated_at"), 120.0)
         self.assertNotIn("updated_at", listed["r3"])
+        self.assertEqual(listed["r4"].get("updated_at"), 300.0)
 
 class ElsewhereDisbandedRoomTests(unittest.TestCase):
     SESSIONS = [

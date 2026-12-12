@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Bot, OpMap } from "../lib/protocol";
 import { getStore, pickRoomHost, useStore } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
+import { isTopDialog } from "../lib/topDialog";
 import { t } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
@@ -218,12 +219,14 @@ const BULK_PREVIEW_MAX = 6;
 function RoomsDisbandDialog({
   rooms,
   busy,
+  canConfirm,
   error,
   onCancel,
   onConfirm,
 }: {
   rooms: readonly Room[];
   busy: boolean;
+  canConfirm: boolean;
   error: string | null;
   onCancel: () => void;
   onConfirm: () => void;
@@ -232,23 +235,47 @@ function RoomsDisbandDialog({
   const titleId = useId();
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape" && !busyRef.current) {
+      const box = ref.current;
+      if (!isTopDialog(box)) return;
+      if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
-        onCancel();
+        e.stopImmediatePropagation();
+        if (!busyRef.current) onCancelRef.current();
+        return;
       }
+      if (e.key !== "Tab" || !box) return;
+      const btns = [...box.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+      if (btns.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const idx = btns.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey
+        ? btns[idx <= 0 ? btns.length - 1 : idx - 1]
+        : btns[idx < 0 || idx >= btns.length - 1 ? 0 : idx + 1];
+      e.preventDefault();
+      next?.focus();
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      const box = ref.current;
+      if (!box || !isTopDialog(box) || box.contains(e.target as Node)) return;
+      box.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
     };
     window.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocusIn);
     return () => {
       window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocusIn);
       if (back && document.contains(back)) back.focus();
     };
-  }, [onCancel]);
+  }, []);
 
   const title = rooms.length === 1 ? t("rooms.bulkConfirmOne") : t("rooms.bulkConfirmTitle", { count: rooms.length });
   const shown = rooms.slice(0, BULK_PREVIEW_MAX);
@@ -300,7 +327,7 @@ function RoomsDisbandDialog({
           <button
             type="button"
             className="upd-dlg-btn danger"
-            disabled={busy || rooms.length === 0}
+            disabled={busy || !canConfirm || rooms.length === 0}
             data-testid="rooms-bulk-confirm-ok"
             onClick={onConfirm}
           >
@@ -369,7 +396,8 @@ export function RoomsSection({
   const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
   const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
   const quietIds = useMemo(() => quietRoomIds(rooms), [rooms]);
-  const selectedRooms = useMemo(() => s.rooms.filter((r) => selectedIds.has(r.room_id)), [s.rooms, selectedIds]);
+  // Only currently visible (filtered) rooms can be bulk-disbanded, so a hidden room outside a search never gets ended.
+  const selectedRooms = useMemo(() => rooms.filter((r) => selectedIds.has(r.room_id)), [rooms, selectedIds]);
   const canSelect = rooms.length >= 2 || quietIds.length > 0;
   const [elsewhereOpen, setElsewhereOpen] = useState(false);
   const elsewhereListId = useId();
@@ -385,19 +413,40 @@ export function RoomsSection({
     onCollapsedChange?.(shut);
   }, [shut, onCollapsedChange]);
 
+  // Clear selection/confirm state if the room list empties out or selected rooms vanish while not busy.
   useEffect(() => {
-    if (!selecting || confirmOpen) return;
+    if (bulkBusy) return;
+    if (rooms.length === 0 && (selecting || confirmOpen || selectedIds.size > 0)) {
+      setSelecting(false);
+      setConfirmOpen(false);
+      setSelectedIds(new Set());
+      setBulkError(null);
+      return;
+    }
+    if (confirmOpen && selectedRooms.length === 0) {
+      setConfirmOpen(false);
+      setBulkError(null);
+    }
+  }, [rooms.length, selecting, confirmOpen, selectedIds.size, selectedRooms.length, bulkBusy]);
+
+  useEffect(() => {
+    if (!selecting || confirmOpen || rooms.length === 0) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape" && !bulkBusy) {
-        e.preventDefault();
-        setSelecting(false);
-        setSelectedIds(new Set());
-        setBulkError(null);
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || bulkBusy) return;
+      const active = (e.target instanceof Element ? e.target : document.activeElement) as Element | null;
+      if (active?.closest("input, textarea, [contenteditable=''], [contenteditable='true'], .xterm")) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-testid="goto-picker"]')) {
+        return;
       }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setSelecting(false);
+      setSelectedIds(new Set());
+      setBulkError(null);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selecting, confirmOpen, bulkBusy]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selecting, confirmOpen, bulkBusy, rooms.length]);
 
   const toggle = () => {
     setCollapsed((prev) => {
@@ -559,6 +608,9 @@ export function RoomsSection({
     if (!hostName || selectedRooms.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     setBulkError(null);
+    // Capture the open room id before loadRooms dispatches rooms.loaded (which clears ui.roomId when 0 rooms remain).
+    const prevUi = getStore().getState().ui;
+    const prevRoomId = prevUi.view === "rooms" ? prevUi.roomId : null;
     const targets = selectedRooms.map((r) => ({ id: r.room_id, name: r.name }));
     const disbanded = new Set<string>();
     const failed: { id: string; name: string; msg: string }[] = [];
@@ -576,7 +628,7 @@ export function RoomsSection({
       // keep latest store state if reload fails
     }
     const st = getStore().getState();
-    if (st.ui.view === "rooms" && st.ui.roomId && disbanded.has(st.ui.roomId)) {
+    if (st.ui.view === "rooms" && prevRoomId && disbanded.has(prevRoomId)) {
       const rest = st.rooms.filter((x) => !disbanded.has(x.room_id));
       if (rest.length > 0) s.openRooms(rest[0]!.room_id, { create: false });
       else if (st.selectedBot) void s.selectBot(st.selectedBot);
@@ -616,8 +668,9 @@ export function RoomsSection({
         ))}
       </span>
     );
+    const subId = `side-room-sub-${r.room_id}`;
     const subLine = (
-      <span className="side-room-sub">
+      <span id={subId} className="side-room-sub">
         <span>{r.members.join(", ")}</span>
         {quietDays !== null && (
           <span className="side-room-quiet" data-testid={`side-room-quiet-${r.room_id}`}>
@@ -643,6 +696,8 @@ export function RoomsSection({
             role="checkbox"
             aria-checked={checked}
             aria-label={t("rooms.bulkSelectRow", { name: r.name })}
+            aria-describedby={subId}
+            disabled={bulkBusy}
             className={`side-room-row selecting${checked ? " checked" : ""}`}
             onClick={() => toggleSelect(r.room_id)}
             data-testid={`side-room-pick-${r.room_id}`}
@@ -768,7 +823,7 @@ export function RoomsSection({
           {shut && <span className="side-rooms-count">{rooms.length}</span>}
         </button>
         <div className="side-rooms-actions">
-          {canSelect && (
+          {(canSelect || selecting) && (
             <button
               type="button"
               className={`side-rooms-select${selecting ? " on" : ""}`}
@@ -883,6 +938,7 @@ export function RoomsSection({
         <RoomsDisbandDialog
           rooms={selectedRooms}
           busy={bulkBusy}
+          canConfirm={!!hostName}
           error={bulkError}
           onCancel={() => {
             if (!bulkBusy) {

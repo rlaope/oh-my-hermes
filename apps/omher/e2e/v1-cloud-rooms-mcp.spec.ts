@@ -255,15 +255,34 @@ test("1B-cleanup: quiet rooms show days idle and multi-select disband requires c
   await expect(page.getByTestId("side-room-pick-room-quiet-2")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("side-room-pick-room-active")).toHaveAttribute("aria-checked", "false");
 
-  // Cancelling the confirm dialog disbands nothing
+  // Cancelling the confirm dialog disbands nothing; Tab stays trapped inside the modal and Escape closes it
   await page.getByTestId("side-rooms-bulk-disband").click();
   const dlg = page.getByTestId("rooms-bulk-confirm");
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText("Old Triage");
   await expect(dlg).toContainText("Old Script Room");
-  await page.getByTestId("rooms-bulk-confirm-cancel").click();
+  const cancelBtn = page.getByTestId("rooms-bulk-confirm-cancel");
+  const okBtn = page.getByTestId("rooms-bulk-confirm-ok");
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(okBtn).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(dlg).toHaveCount(0);
   await expect(page.getByTestId("side-room-pick-room-quiet-1")).toBeVisible();
+
+  // Narrowing by search restricts disband to visible rooms only (never hides & disbands off-filter rooms)
+  const search = page.getByTestId("bot-search");
+  await search.fill("Old Triage");
+  await expect(page.getByTestId("side-rooms-bulk-disband")).toContainText("(1)");
+  await page.getByTestId("side-rooms-bulk-disband").click();
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("Old Triage");
+  await expect(dlg).not.toContainText("Old Script Room");
+  await page.getByTestId("rooms-bulk-confirm-cancel").click();
+  await expect(dlg).toHaveCount(0);
+  await search.fill("");
 
   // Confirming disbands only the two selected rooms and leaves the active room intact
   await page.getByTestId("side-rooms-bulk-disband").click();
