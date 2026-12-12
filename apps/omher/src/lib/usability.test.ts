@@ -65,9 +65,11 @@ describe("shortcutFor", () => {
     expect(shortcutFor(k(",", { metaKey: true }), true)).toEqual({ kind: "settings" });
     expect(shortcutFor(k("Escape"), true)).toEqual({ kind: "stop" });
   });
-  it("leaves plain typing, 0 and modified combos alone", () => {
+  it("leaves plain typing and unbound modified combos alone, while ⌘0 resets UI zoom", () => {
     expect(shortcutFor(k("1"), true)).toBeNull();
-    expect(shortcutFor(k("0", { metaKey: true }), true)).toBeNull();
+    expect(shortcutFor(k("0"), true)).toBeNull();
+    expect(shortcutFor(k("0", { metaKey: true }), true)).toEqual({ kind: "zoom-reset" });
+    expect(shortcutFor(k("0", { metaKey: true, shiftKey: true }), true)).toBeNull();
     expect(shortcutFor(k("1", { metaKey: true, shiftKey: true }), true)).toBeNull();
     expect(shortcutFor(k("Escape", { shiftKey: true }), true)).toBeNull();
   });

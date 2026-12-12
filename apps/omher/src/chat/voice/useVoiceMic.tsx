@@ -12,6 +12,7 @@ import { useStore } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { setMicBusy, stopSpeech, voiceInfoOnce } from "./speech";
+import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import {
   allowVoice,
   blobBase64,
@@ -68,6 +69,12 @@ type Take = {
   live: number;
   pending: number;
   stopping: boolean;
+  /** optional live streaming STT relay (`/api/audio/transcribe-stream`) */
+  liveStt: { streamId: string; capture: PcmCapture; unsub: () => void; failed: boolean } | null;
+  /** warm-up lease acquired for this take */
+  leased: boolean;
+  /** non-overlapping recorder handoff pending on stop (for audio/mp4 on macOS WKWebView) */
+  cutAfterStop: boolean;
   settled: boolean;
   heard: boolean;
   provider: string;
@@ -120,6 +127,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const remote = useServerMode().mode === "remote";
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [line, setLine] = useState<Line | null>(null);
+  const [partial, setPartial] = useState("");
   const [ask, setAsk] = useState<VoiceInfo | null>(null);
   const [now, setNow] = useState(0);
   const take = useRef<Take | null>(null);
@@ -134,17 +142,31 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   useEffect(() => setMicBusy(busyNow), [busyNow]);
   useEffect(() => () => setMicBusy(false), []);
 
-  /** Stop every track, timer and the meter of a take. */
-  const closeMic = (k: Take) => {
+  /** Stop every track, timer, live STT capture and the meter of a take. */
+  const closeMic = (k: Take, cancelStream = false) => {
     k.timers.forEach((x) => clearTimeout(x));
     k.stream.getTracks().forEach((tr) => tr.stop());
     void k.meter?.ctx.close().catch(() => {});
     k.meter = null;
+    if (k.liveStt) {
+      k.liveStt.capture.stop();
+      if (cancelStream) {
+        k.liveStt.unsub();
+        const sid = k.liveStt.streamId;
+        k.liveStt = null;
+        if (bot) void s.voiceSttCancel(bot.name, sid).catch(() => {});
+      }
+    }
+    if (k.leased && bot) {
+      k.leased = false;
+      void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+    }
   };
   /** Stop every track and timer of the take and let go of it (its bytes too). */
   const release = () => {
     const k = take.current;
     take.current = null;
+    setPartial("");
     if (!k) return;
     const r = k.slice.recorder;
     r.ondataavailable = null;
@@ -158,7 +180,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       }
     }
     k.slice.chunks.length = 0;
-    closeMic(k);
+    closeMic(k, true);
   };
   const cancel = () => {
     gen.current += 1;
@@ -257,10 +279,41 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       k.live -= 1;
       const blob = new Blob(sl.chunks, { type: recorder.mimeType || k.type || "audio/webm" });
       sl.chunks.length = 0;
-      if (blob.size) send(k, blob);
+      if (blob.size && (!k.liveStt || k.liveStt.failed)) send(k, blob);
+      if (k.cutAfterStop && !k.stopping && take.current === k) {
+        k.cutAfterStop = false;
+        try {
+          k.slice = begin(k);
+        } catch (e) {
+          fail(k, micFailure(e, osOf()));
+        }
+        return;
+      }
       if (k.stopping && !k.live) {
         // the last slice has its bytes: the microphone closes, and only what is still on its way is waited for
         if (take.current === k) take.current = null;
+        if (k.liveStt && !k.liveStt.failed) {
+          k.liveStt.capture.stop();
+          k.timers.forEach((x) => clearTimeout(x));
+          k.stream.getTracks().forEach((tr) => tr.stop());
+          void k.meter?.ctx.close().catch(() => {});
+          k.meter = null;
+          k.pending += 1;
+          setPhase({ kind: "transcribing" });
+          const sid = k.liveStt.streamId;
+          const fallbackBlob = blob;
+          void s.voiceSttStop(bot.name, sid).catch(() => {
+            if (k.liveStt) {
+              k.liveStt.failed = true;
+              k.liveStt.unsub();
+              k.liveStt = null;
+            }
+            k.pending = Math.max(0, k.pending - 1);
+            if (fallbackBlob.size) send(k, fallbackBlob);
+            else settle(k);
+          });
+          return;
+        }
         closeMic(k);
         if (k.pending) setPhase({ kind: "transcribing" });
         settle(k);
@@ -274,10 +327,16 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     return sl;
   };
 
-  /** The running slice ends and the next starts at once (the next first, so no sound falls between them). */
+  /** The running slice ends and the next starts: for audio/mp4 (macOS WKWebView) stop old first to avoid
+   *  overlapping MediaRecorders on one MediaStream; for webm/ogg start the next first so no sound falls between them. */
   const cut = (k: Take) => {
     if (k.stopping || take.current !== k) return;
     const old = k.slice;
+    if (k.type.includes("mp4")) {
+      k.cutAfterStop = true;
+      if (old.recorder.state !== "inactive") old.recorder.stop();
+      return;
+    }
     try {
       k.slice = begin(k);
     } catch (e) {
@@ -313,8 +372,11 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     const type = pickMime((x) => MediaRecorder.isTypeSupported(x));
     const k: Take = {
       my, stream, type, slice: null as unknown as Slice, bytes: 0, limit: false, timers: [], meter: null,
-      sliceAt: 0, quietMs: 0, backAt: 0, live: 0, pending: 0, stopping: false, settled: false, heard: false, provider: "",
+      sliceAt: 0, quietMs: 0, backAt: 0, live: 0, pending: 0, stopping: false,
+      liveStt: null, leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
     };
+    setPartial("");
+    void s.voiceLease(bot.name, "stt", "omher-dictation", true).catch(() => {});
     try {
       k.slice = begin(k);
     } catch (e) {
@@ -324,6 +386,71 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     }
     take.current = k;
     k.meter = meterOf(stream);
+    // Try live streaming STT (`/api/audio/transcribe-stream`) when the bot has it enabled; any refusal or error falls
+    // back seamlessly to the recorded blob without losing the take.
+    void voiceInfoOnce(bot.name, s.voiceInfo)
+      .then(async (info) => {
+        if (!info.stt.streaming || k.my !== gen.current || k.stopping || take.current !== k) return;
+        let streamId = "";
+        let ready = false;
+        const cap = await startPcmCapture(stream, (pcmBase64) => {
+          if (!ready || !streamId || k.my !== gen.current || k.stopping) return;
+          void s.voiceSttChunk(bot.name, streamId, pcmBase64).catch(() => {});
+        });
+        if (!cap || k.my !== gen.current || k.stopping || take.current !== k) {
+          cap?.stop();
+          return;
+        }
+        const unsub = s.onBridgeEvent((ev) => {
+          if (k.my !== gen.current || !streamId) return;
+          if (ev.event === "voice.stt.partial" && ev.stream_id === streamId) {
+            setPartial(ev.text);
+          } else if (ev.event === "voice.stt.final" && ev.stream_id === streamId) {
+            setPartial("");
+            unsub();
+            k.liveStt = null;
+            if (ev.transcript.trim()) {
+              insertRef.current(ev.transcript);
+              k.heard = true;
+              k.provider = ev.provider;
+            }
+            if (k.leased) {
+              k.leased = false;
+              void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+            }
+            k.pending = Math.max(0, k.pending - 1);
+            settle(k);
+          } else if (ev.event === "voice.stt.error" && ev.stream_id === streamId) {
+            setPartial("");
+            unsub();
+            if (k.liveStt) {
+              k.liveStt.failed = true;
+              k.liveStt.capture.stop();
+              k.liveStt = null;
+            }
+            if (k.stopping) {
+              k.pending = Math.max(0, k.pending - 1);
+              settle(k);
+            }
+          }
+        });
+        try {
+          const started = await s.voiceSttStart(bot.name, cap.sampleRate);
+          if (k.my !== gen.current || k.stopping || take.current !== k) {
+            unsub();
+            cap.stop();
+            void s.voiceSttCancel(bot.name, started.stream_id).catch(() => {});
+            return;
+          }
+          streamId = started.stream_id;
+          ready = true;
+          k.liveStt = { streamId, capture: cap, unsub, failed: false };
+        } catch {
+          unsub();
+          cap.stop();
+        }
+      })
+      .catch(() => {});
     const started = Date.now();
     k.timers.push(setTimeout(() => stopTake(true), RECORD_MAX_MS));
     let ticks = 0;
@@ -336,10 +463,9 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
         k.quietMs = level < QUIET_LEVEL ? k.quietMs + TICK_MS : 0;
         dot.current?.style.setProperty("--lvl", String(Math.min(1, level * 10)));
       }
-      // a slice is cut only when the one before it is back from Hermes (and its recorder has ended): at most one
-      // request on its way and one slice recording, however slow Hermes is
+      // a slice is cut only when not using live streaming STT and the prior request is back
       const at = Date.now();
-      if (!k.pending && k.live === 1 && sliceDue(at - k.sliceAt, m ? k.quietMs : null, k.backAt ? at - k.backAt : null)) cut(k);
+      if (!k.liveStt && !k.cutAfterStop && !k.pending && k.live === 1 && sliceDue(at - k.sliceAt, m ? k.quietMs : null, k.backAt ? at - k.backAt : null)) cut(k);
       if (ticks++ % 5 === 0) setNow(Date.now());
       if (take.current === k) k.timers.push(setTimeout(tick, TICK_MS));
     };
@@ -426,6 +552,11 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       <span className="voice-by" aria-hidden="true">
         / {clock(RECORD_MAX_MS)}
       </span>
+      {partial && (
+        <span className="voice-partial" data-testid="mic-partial">
+          {partial}
+        </span>
+      )}
       <span className="voice-by">{t("voice.stopHint")}</span>
       {cancelBtn}
     </div>

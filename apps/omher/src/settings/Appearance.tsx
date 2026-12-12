@@ -8,6 +8,7 @@ import { Toggle } from "../pages/kit";
 import { t, tx, type Key } from "../i18n";
 import { setHerPrefs, useHerPrefs } from "../her/prefs";
 import { useLayoutConfig, type LayoutView } from "../layout/layoutConfig";
+import { applyUserZoom, useUiZoom, ZOOM_PRESETS } from "../app/zoom";
 
 // OMH is the brand's own set and Hermes is a product's name: both keep it in every language
 const BRAND_NAME = { omh: "OMH", hermes: "Hermes" } as const;
@@ -47,6 +48,9 @@ export function Appearance() {
   const look = s.ui.look;
   const her = useHerPrefs();
   const layout = useLayoutConfig();
+  const uiZoom = useUiZoom();
+  const effectiveZoom = layout.config.zoom ?? uiZoom;
+  const zoomCustom = !(ZOOM_PRESETS as readonly number[]).includes(effectiveZoom);
   const [guideSavedPath, setGuideSavedPath] = useState<string | null>(null);
   const [layoutActionError, setLayoutActionError] = useState<string | null>(null);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -173,6 +177,29 @@ export function Appearance() {
               onChange={(v) => s.setLook({ text: v as TextSize })}
               testId="text-seg"
             />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("look.zoom")}</b>
+            <span>{t("look.zoomHint")}</span>
+          </div>
+          <div className="st-v">
+            <span className="st-pair">
+              {zoomCustom && (
+                <span className="st-val mono" data-testid="zoom-custom">
+                  {Math.round(effectiveZoom * 100)}%
+                </span>
+              )}
+              <Seg
+                small
+                label={t("look.zoom")}
+                value={String(effectiveZoom)}
+                options={ZOOM_PRESETS.map((z) => ({ value: String(z), label: `${Math.round(z * 100)}%` }))}
+                onChange={(v) => applyUserZoom(Number(v))}
+                testId="zoom-seg"
+              />
+            </span>
           </div>
         </div>
         <div className="st-row">

@@ -71,6 +71,9 @@ class ParityTests(unittest.TestCase):
         "claude-mythos-5-2": ("ccapi", "anthropic", "openrouter"),
         # Retired 2026-11-10 when Claude Fable 5.2 took every Fable 5.1 slot.
         "claude-fable-5-1": ("ccapi", "anthropic", "openrouter"),
+        # Retired 2026-12-12 when GPT-6.3 Astra took every GPT-6.2 Astra slot
+        # and the head of deep-work.
+        "gpt-6.2-astra": ("openai-codex", "openai"),
         # Onboarded 2026-10-27 ahead of any chain placement.
         "gpt-6.1-terra": ("openai-codex", "openai", "openrouter"),
         # Onboarded 2026-11-06, access-gated (Daybreak Red), so never chained:
@@ -313,7 +316,7 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             # The one GPT entry is served by the confirmed openai-codex
             # provider and leads; the Claude and Kimi entries follow as
             # unserved in shipped order (Opus 5.5, Gemini 4 Carbon, Fable 5.2).
-            self.assertEqual(architect["chain"][0]["model"], "gpt-6.2-astra")
+            self.assertEqual(architect["chain"][0]["model"], "gpt-6.3-astra")
             self.assertEqual(architect["chain"][1]["model"], "claude-opus-5-5")
             self.assertEqual(architect["chain"][2]["model"], "gemini-4-carbon")
             self.assertEqual(architect["chain"][3]["model"], "claude-fable-5-2")
@@ -324,7 +327,7 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             with redirect_stdout(out):
                 _print_state(state)
             self.assertIn(
-                "architect: gpt-6.2-astra:xhigh, claude-opus-5-5:xhigh, gemini-4-carbon:high, claude-fable-5-2:xhigh,"
+                "architect: gpt-6.3-astra:xhigh, claude-opus-5-5:xhigh, gemini-4-carbon:high, claude-fable-5-2:xhigh,"
                 " kimi-k3.1-pro:xhigh",
                 out.getvalue(),
             )
@@ -347,14 +350,14 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
                 omh_delegate_route_handler({"action": "set", "category": "architect", **common}, **host)
             )
             self.assertEqual(routed["status"], "routed", routed)
-            self.assertEqual(routed["applied"]["alias"], "gpt-6.2-astra")
+            self.assertEqual(routed["applied"]["alias"], "gpt-6.3-astra")
             for expected in ("claude-opus-5-5", "gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"):
                 fallback = json.loads(
                     omh_delegate_route_handler({"action": "fallback", "category": "architect", **common}, **host)
                 )
                 self.assertEqual(fallback["applied"]["alias"], expected)
             status = json.loads(omh_delegate_route_handler({"action": "status", **common}))
-            self.assertEqual(status["categories"]["architect"][0]["alias"], "gpt-6.2-astra")
+            self.assertEqual(status["categories"]["architect"][0]["alias"], "gpt-6.3-astra")
 
 
 class ConfigReaderTests(unittest.TestCase):

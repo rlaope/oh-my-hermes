@@ -15,7 +15,8 @@ from omh.tui.kanban_actions import COMMENT, MODEL, SEND_BACK, UNBLOCK, KanbanCli
 from omh.tui.kanban_view import KanbanView
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, UP, Key, Paste
 from omh.tui.panels import HudSnapshot
-from test_tui_modes import drawn, make_app, type_text
+from omh.tui.prompts import CHOICE_MARK
+from test_tui_modes import composer_index, drawn, make_app, type_text
 
 
 READY = Ticket(TicketRef("demo", "t_1234abcd"), "Plan the next release", "ready", profiles=("default", "writer"))
@@ -133,10 +134,22 @@ class KanbanActionsTests(unittest.TestCase):
         key(app, DOWN)
         key(app, CHAR, "a")
         settled(view, wake)
+        menu = drawn(app)
+        self.assertIn(f"    {CHOICE_MARK}Assign bot", menu)
+        key(app, DOWN)
+        menu = drawn(app)
+        self.assertIn(f"    {CHOICE_MARK}Set next-run model", menu)
+        self.assertIn("      Assign bot", menu)
+        key(app, UP)
         key(app, ENTER)
         self.assertEqual(view.page, "profiles")
-        self.assertIn("writer", "\n".join(drawn(app)))
+        profiles = drawn(app)
+        self.assertIn(f"    {CHOICE_MARK}default", profiles)
+        self.assertIn("      writer", profiles)
         key(app, DOWN)
+        profiles = drawn(app)
+        self.assertIn(f"    {CHOICE_MARK}writer", profiles)
+        self.assertIn("      default", profiles)
         key(app, ENTER)
         settled(view, wake)
         self.assertEqual(client.writes, [(READY.ref, "assign", "writer")])
@@ -185,14 +198,14 @@ class KanbanActionsTests(unittest.TestCase):
                     if i > 1:
                         key(app, DOWN)
                     screen = drawn(app)
-                    active = next(line for line in screen if "› [bot]" in line)
+                    active, = [line for line in screen if line.startswith(f"  {CHOICE_MARK}[bot] ")]
                     self.assertIn(f"[bot] {i:02} ", active)
                     self.assertIn("… · blocked", active)
                     self.assertIn(f"{i}/30", "\n".join(screen))
                 key(app, CHAR, "a")
                 settled(view, wake)
                 screen = drawn(app)
-                self.assertTrue(any("› 30" in line and "… · blocked" in line for line in screen))
+                self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}30 ") and "… · blocked" in line for line in screen))
                 self.assertTrue(any("Reply & unblock" in line for line in screen))
                 self.assertFalse(app.terminal.screen.alternate)
                 self.assertEqual(view.selected.ref, client.tickets[-1].ref)
@@ -343,13 +356,21 @@ class KanbanActionsTests(unittest.TestCase):
                 view, wake = open_board(app, FixtureBoard(), visible=True)
                 listing = drawn(app)
                 self.assertIn("a actions", "\n".join(listing))
-                self.assertTrue(any("› [bot]" in line for line in listing))
+                self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] Confirm the") for line in listing))
                 key(app, DOWN)
                 self.assertEqual(view.current(), READY)
+                listing = drawn(app)
+                if cols >= 36:
+                    self.assertIn(f"  {CHOICE_MARK}[bot] {READY.title} · ready", listing)
+                    self.assertIn(f"    [bot] {BLOCKED.title} · blocked", listing)
+                else:
+                    self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] Plan the next") for line in listing))
                 key(app, CHAR, "a")
                 settled(view, wake)
                 menu = drawn(app)
-                self.assertTrue(any("Assign bot" in line for line in menu))
+                anchor = (f"  {CHOICE_MARK}{READY.title} · ready" if cols >= 36 else f" {CHOICE_MARK}{READY.title}")
+                self.assertIn(anchor, menu)
+                self.assertIn(f"    {CHOICE_MARK}Assign bot", menu)
                 self.assertIn("Esc", "\n".join(menu))
                 key(app, ESCAPE)
                 key(app, UP)
@@ -365,7 +386,7 @@ class KanbanActionsTests(unittest.TestCase):
     def test_down_focuses_the_rendered_row_and_a_opens_inline_actions(self):
         for nav in (Key(DOWN), Key(CHAR, "n", ctrl=True)):
             with self.subTest(nav=nav):
-                app, gateway = make_app()
+                app, gateway = make_app(wall_clock=lambda: 1000.0)
                 client = FixtureBoard()
                 key(app, CHAR, "a")
                 self.assertEqual(app.composer.text, "a")
@@ -376,7 +397,11 @@ class KanbanActionsTests(unittest.TestCase):
                 set_hud(app, BLOCKED, READY)
                 before = drawn(app)
                 self.assertIn("↓ Kanban", "\n".join(before))
+                self.assertEqual(before[composer_index(before)].rstrip(), "❯ Ask Hermes anything")
+                self.assertTrue(app.terminal.screen.cursor_visible)
                 row = next(line for line in before if "2345abcd" in line)
+                ready = next(line for line in before if "1234abcd" in line)
+                mark = CHOICE_MARK.strip()
                 key(app, DOWN, alt=True)
                 self.assertIsNone(app.kanban_focus)
                 with patch("omh.tui.kanban_actions.KanbanClient", return_value=client):
@@ -386,9 +411,16 @@ class KanbanActionsTests(unittest.TestCase):
                 self.assertIsNone(app.pager)
                 self.assertEqual(view.current().ref, BLOCKED.ref)
                 focused = drawn(app)
-                self.assertIn("Ask Hermes anything", "\n".join(focused))
+                self.assertEqual(focused[composer_index(focused)].rstrip(), "  Ask Hermes anything")
+                self.assertFalse(app.terminal.screen.cursor_visible)
                 self.assertIn("Transcript stays in view", "\n".join(focused))
-                self.assertTrue(any("›" in line and "2345abcd" in line for line in focused))
+                self.assertIn(mark + row[1:], focused)
+                self.assertIn(ready, focused)
+                key(app, DOWN)
+                focused = drawn(app)
+                self.assertIn(row, focused)
+                self.assertIn(mark + ready[1:], focused)
+                key(app, UP)
                 self.assertFalse(client.writes)
                 wake = Event()
                 view.wake = wake.set
@@ -412,6 +444,8 @@ class KanbanActionsTests(unittest.TestCase):
                 key(app, ESCAPE)
                 self.assertIsNone(app.kanban_focus)
                 after = drawn(app)
+                self.assertEqual(after[composer_index(after)].rstrip(), "❯ Ask Hermes anything")
+                self.assertTrue(app.terminal.screen.cursor_visible)
                 self.assertIn(row, after)
                 self.assertEqual([line for line in before if "[bot]" in line],
                                  [line for line in after if "[bot]" in line])

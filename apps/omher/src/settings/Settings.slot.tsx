@@ -8,8 +8,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
-import { getStore, notifyEnabled, notifyErrorsEnabled, setNotifyEnabled, setNotifyErrorsEnabled, useStore } from "../state/store";
-import { addToList } from "../addbot/bots";
+import { getStore, notifyEnabled, notifyErrorsEnabled, selectUnlisted, setNotifyEnabled, setNotifyErrorsEnabled, useStore } from "../state/store";
+import { addAllToList, addToList } from "../addbot/bots";
+import { listable } from "../addbot/list";
+import { openExternal } from "../lib/openExternal";
 import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, GridIcon, ModelIcon, SourceIcon } from "../ui";
@@ -454,6 +456,7 @@ function BotsPage() {
   const bots = needle ? s.bots.filter((b) => matchesSearch(needle, b.display_name, b.name, b.description, b.model)) : s.bots;
   const online = s.bots.filter((b) => b.status === "online").length;
   const working = s.bots.filter((b) => b.running || !!s.chats[b.name]?.turn).length;
+  const unlisted = listable(selectUnlisted(s));
   return (
     <div className="st-page st-wide">
       <div className="bots-h">
@@ -464,18 +467,30 @@ function BotsPage() {
             {working > 0 && t("set.botsWorking", { n: working })}
           </span>
         </div>
-        <button type="button" className="st-btn bots-new" data-testid="bots-new" onClick={() => window.dispatchEvent(new Event("omher:new-bot"))}>
-          {t("set.newBot")}
-        </button>
-        <input
-          type="search"
-          className="bots-q"
-          placeholder={t("set.findBot")}
-          aria-label={t("set.findBot")}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          data-testid="bots-search"
-        />
+        <div className="bots-acts">
+          {unlisted.length > 0 && (
+            <button
+              type="button"
+              className="st-btn bots-addall"
+              data-testid="bots-add-all"
+              onClick={() => void addAllToList(getStore(), unlisted.map((b) => b.name), { open: false })}
+            >
+              {t("set.addAllBots", { n: unlisted.length })}
+            </button>
+          )}
+          <button type="button" className="st-btn bots-new" data-testid="bots-new" onClick={() => window.dispatchEvent(new Event("omher:new-bot"))}>
+            {t("set.newBot")}
+          </button>
+          <input
+            type="search"
+            className="bots-q"
+            placeholder={t("set.findBot")}
+            aria-label={t("set.findBot")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            data-testid="bots-search"
+          />
+        </div>
       </div>
       <div className="bots-grid" data-testid="bots-grid">
         {bots.map((b) => (
@@ -821,6 +836,7 @@ function GeneralPage() {
       <div className="st-grp">
         <UpdatesRow />
         <ReportRow />
+        <FeedbackRow />
         <TraceRow />
       </div>
       <div className="st-gh">Hermes</div>
@@ -903,6 +919,19 @@ function ReportRow() {
         {t("report.open")}
       </button>
       {open && <ReportDialog onClose={closeReport} />}
+    </Row>
+  );
+}
+
+const FEEDBACK_URL = "https://github.com/rlaope/oh-my-hermes/issues";
+
+/** Settings › General: direct link to GitHub Issues for feature suggestions and feedback. */
+function FeedbackRow() {
+  return (
+    <Row title={t("feedback.row")} hint={t("feedback.rowHint")}>
+      <button type="button" className="st-btn" data-testid="feedback-open" onClick={() => void openExternal(FEEDBACK_URL)}>
+        {t("feedback.open")}
+      </button>
     </Row>
   );
 }

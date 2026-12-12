@@ -152,7 +152,7 @@ describe("the first-use notice", () => {
     expect(voiceAllowed("read", "kami", store)).toBe(false);
     expect(voiceAllowed("mic", "friren", store)).toBe(false);
     allowVoice("mic", "kami", store);
-    expect(JSON.parse(store.m.get(VOICE_OK_KEY)!)).toEqual({ mic: ["kami"], read: [] });
+    expect(JSON.parse(store.m.get(VOICE_OK_KEY)!)).toEqual({ mic: ["kami"], read: [], call: [] });
   });
 
   it("reads a broken entry as nothing allowed, and a storage that refuses keeps nothing", () => {

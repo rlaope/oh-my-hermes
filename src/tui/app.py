@@ -152,7 +152,7 @@ from ..skin_pack import (
     write_wallpaper_choice,
 )
 from . import gateway_contract as contract
-from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, NOTHING, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
+from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, NOTHING, PROMPT, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
 from .frame import INFO_INSET, MODE_ACCEPT, MODE_ACCEPT_PLAN, MODE_NORMAL, MODE_PLAN, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
 from .git_status import GitWatcher
 from .inline_image import MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, preview_from
@@ -13788,10 +13788,15 @@ class App(ModesMixin, AgentViewMixin):
         # in view over a full session (owner's choice of 2026-10-29; `screen` names what that costs a selection).
         lower = max(self.region.height - len(stable) - frame.height, 0) if padded is not None else 0
         if lower and not self.region.can_lower(rows, lower):  # the frame grew again: pad as before
-            frame = padded()
+            build = padded
+            frame = build()
             lower = 0
+        # Fitting the agent rows can release Kanban focus, so use the final owner for both marks.
+        kanban_owns_keys = self.kanban_focus is not None and self._kanban_available()
+        if kanban_owns_keys:
+            frame = build(prompt=" " * cell_width(PROMPT))
         self._keep_selection_true(stable, frame.lines)
-        cursor = None if watch_strip or (self.kanban_focus is not None and self._kanban_available()) else frame.cursor
+        cursor = None if watch_strip or kanban_owns_keys else frame.cursor
         self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
         if watch_strip is not None and frame.budget.info and self.decoder.unfocused_at is None:

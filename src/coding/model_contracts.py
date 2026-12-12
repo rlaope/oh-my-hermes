@@ -734,6 +734,65 @@ _GPT_6_2_SOL: Final[dict[str, object]] = {
     "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
+# The API page documents fixed effort only. Persistent reasoning is a separate
+# mode, not a rung or another model id. The Codex rollout announcement does not
+# establish a Codex-specific ladder or limits.
+_GPT_6_3_ASTRA: Final[dict[str, object]] = {
+    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+    "model_id": "gpt-6.3-astra",
+    "reasoning_mode": "standard",
+    "service_tier": "standard",
+    "family": "gpt",
+    "generation": "gpt-6.3",
+    "released": "2026-12-11",
+    "rollout": "available in the OpenAI API; rolling out in Codex, not account-level readiness evidence",
+    "knowledge_cutoff": "2026-05-18",
+    "context_window_tokens": 1_050_000,
+    "max_input_tokens": 922_000,
+    "max_output_tokens": 128_000,
+    "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
+    "effort_floor": "low",
+    "effort_default": "",
+    "unsupported_efforts": {
+        "off": "`none` is not a documented fixed effort; persistent reasoning omits the effort parameter instead",
+        "minimal": "not in the documented fixed-effort ladder",
+    },
+    "tool_calling": {
+        "api": "responses",
+        "note": "the model page lists Responses API tools, including `video_read`",
+    },
+    "runtime_mechanisms": {"persistent_reasoning": "documented_not_observed"},
+    "documented_traits": (
+        "the Responses API accepts audio directly and can inspect recordings with the `video_read` tool",
+        "omit reasoning effort in persistent mode; Pro and Ultrafast modes are not supported",
+    ),
+    "surface_notes": {
+        "codex": "OpenAI announced a staged rollout; no Codex-specific effort ladder or token limits are recorded",
+    },
+    "pricing_usd_per_mtok": {
+        "input": 8.0,
+        "cached_input": 0.40,
+        "cache_write": 10.0,
+        "cache_write_12h": 20.0,
+        "output": 40.0,
+        "long_context_over_272k_input": (
+            "for the entire request: 16 input, 0.80 cached input, 60 output, "
+            "20 cache write (30 minutes) or 40 cache write (12 hours)"
+        ),
+        "batch": "0.5x the Standard rate",
+        "fast_mode": "2x the Standard rate for the same context length",
+    },
+    "data_handling": _DATA_HANDLING_NOT_READ,
+    "sources": (
+        "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra",
+        "https://developers.openai.com/api/docs/changelog",
+        "https://openai.com/index/introducing-gpt-6-3-astra/",
+    ),
+    "sources_read": "2026-12-12",
+    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+}
+
 # GPT-6.1 Terra, the Terra tier's first GPT-6-generation release (the API
 # changelog's "Oct 26 ... Released GPT-6.1 Terra"). GPT-6 Luna's ladder shape,
 # not GPT-6.1 Sol's: the model page and the latest-model guide both list
@@ -2657,6 +2716,7 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "gpt-6.1-sol": _GPT_6_1_SOL,
     "gpt-6.2-astra": _GPT_6_2_ASTRA,
     "gpt-6.2-sol": _GPT_6_2_SOL,
+    "gpt-6.3-astra": _GPT_6_3_ASTRA,
     "gpt-6.1-terra": _GPT_6_1_TERRA,
     "gpt-6-cyber": _GPT_6_CYBER,
     "gpt-6-luna": _GPT_6_LUNA,

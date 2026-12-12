@@ -120,8 +120,18 @@ class Request(unittest.TestCase):
         self.send("speak", b'{"text": "hi"}')
         self.assertEqual(self.hermes.seen[1]["path"], "/api/audio/speak")
 
-    def test_only_the_two_fixed_paths(self):
-        self.assertEqual(ob.VOICE_PATHS, {"transcribe": "/api/audio/transcribe", "speak": "/api/audio/speak"})
+    def test_only_the_fixed_paths(self):
+        self.assertEqual(
+            ob.VOICE_PATHS,
+            {
+                "transcribe": "/api/audio/transcribe",
+                "speak": "/api/audio/speak",
+                "live_status": "/api/audio/voice-live/status",
+                "live_session": "/api/audio/voice-live/session",
+                "stt_lease": "/api/audio/stt-lease",
+                "tts_lease": "/api/audio/tts-lease",
+            },
+        )
         for which in ("voice-config", "/api/audio/voice-config", "transcribe-stream", ""):
             with self.assertRaises(KeyError):
                 self.send(which)
@@ -405,16 +415,20 @@ class Config(unittest.TestCase):
         return ob.voice_config(self.dir)
 
     def test_what_the_config_names_and_where_it_goes(self):
-        self.assertEqual(self.read("model: x\n"), {"stt": {"enabled": True, "provider": "", "where": "auto"},
-                                                    "tts": {"provider": "edge", "where": "edge"}})
-        self.assertEqual(self.read("stt:\n  provider: local\ntts:\n  provider: piper\n"),
-                         {"stt": {"enabled": True, "provider": "local", "where": "local"}, "tts": {"provider": "piper", "where": "local"}})
+        self.assertEqual(self.read("model: x\n"), {"stt": {"enabled": True, "provider": "", "where": "auto", "streaming": False},
+                                                    "tts": {"provider": "edge", "where": "edge"}, "mode": "chained"})
+        self.assertEqual(self.read("stt:\n  provider: local\n  streaming: true\ntts:\n  provider: piper\nvoice:\n  voice_chat_mode: gpt-live\n"),
+                         {"stt": {"enabled": True, "provider": "local", "where": "local", "streaming": True},
+                          "tts": {"provider": "piper", "where": "local"}, "mode": "gpt-live"})
         self.assertEqual(self.read("stt:\n  provider: OpenAI\ntts:\n  provider: elevenlabs\n"),
-                         {"stt": {"enabled": True, "provider": "openai", "where": "online"}, "tts": {"provider": "elevenlabs", "where": "online"}})
-        self.assertEqual(self.read("stt:\n  enabled: false\n  provider: groq\n")["stt"], {"enabled": False, "provider": "groq", "where": "off"})
+                         {"stt": {"enabled": True, "provider": "openai", "where": "online", "streaming": False},
+                          "tts": {"provider": "elevenlabs", "where": "online"}, "mode": "chained"})
+        self.assertEqual(self.read("stt:\n  enabled: false\n  provider: groq\n")["stt"],
+                         {"enabled": False, "provider": "groq", "where": "off", "streaming": False})
         self.assertEqual(self.read("stt:\n  enabled: 'off'\n")["stt"]["enabled"], False)
         self.assertEqual(self.read("stt:\n  use_gateway: true\ntts:\n  use_gateway: 'yes'\n"),
-                         {"stt": {"enabled": True, "provider": "nous", "where": "online"}, "tts": {"provider": "nous", "where": "online"}})
+                         {"stt": {"enabled": True, "provider": "nous", "where": "online", "streaming": False},
+                          "tts": {"provider": "nous", "where": "online"}, "mode": "chained"})
         self.assertEqual(self.read("tts:\n  provider: my-command\n")["tts"], {"provider": "my-command", "where": "other"})
         self.assertEqual(self.read("tts:\n  provider: 'a b; c'\n")["tts"], {"provider": "other", "where": "other"})
 
@@ -570,12 +584,134 @@ class Ops(unittest.TestCase):
         (self.home / "profiles" / BOT / "config.yaml").write_text("model: x\nstt:\n  provider: local\n", encoding="utf-8")
         with mock.patch.object(ob, "voice_supported", lambda: ""):
             got = self.op("info")
-        self.assertEqual(got, {"supported": True, "line": "", "stt": {"enabled": True, "provider": "local", "where": "local"},
-                               "tts": {"provider": "edge", "where": "edge"}, "text_max": ob.SPEAK_TEXT_MAX})
+        self.assertEqual(got, {"supported": True, "line": "",
+                               "stt": {"enabled": True, "provider": "local", "where": "local", "streaming": False},
+                               "tts": {"provider": "edge", "where": "edge"}, "mode": "chained",
+                               "text_max": ob.SPEAK_TEXT_MAX})
         with mock.patch.object(ob, "voice_supported", lambda: "This Hermes has no audio routes. Update Hermes to use voice."):
             got = self.op("info")
         self.assertEqual((got["supported"], got["line"]), (False, "This Hermes has no audio routes. Update Hermes to use voice."))
         self.assertEqual(self.hermes.seen, [])
+
+    def test_realtime_live_status_session_and_lease(self):
+        self.hermes.reply = lambda path, body: answer(200, {
+            "ok": True, "mode": "gpt-live", "available": True, "reason": None, "model": "gpt-live-1", "voice": "marin",
+        })
+        st = self.op("live_status")
+        self.assertEqual(self.hermes.seen[-1]["path"], "/api/audio/voice-live/status")
+        self.assertTrue(st["supported"])
+        self.assertEqual((st["mode"], st["available"], st["model"], st["voice"]), ("gpt-live", True, "gpt-live-1", "marin"))
+        self.assertIn("stt", st)
+        self.assertIn("tts", st)
+
+        # older Hermes 404 degrades cleanly instead of raising
+        self.hermes.reply = lambda path, body: answer(404, {"detail": "Not Found"})
+        old = self.op("live_status")
+        self.assertFalse(old["supported"])
+        self.assertFalse(old["available"])
+
+        # live_session preserves byte-exact SDP (including trailing CRLF) and validates history
+        offer_sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n"
+        self.hermes.reply = lambda path, body: answer(200, {
+            "ok": True, "session": {"id": "sess_123"}, "transport": {"type": "webrtc", "sdp": "v=0\r\nanswer\r\n"},
+        })
+        sess = self.op("live_session", sdp=offer_sdp, history=[
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]},
+        ])
+        self.assertEqual(sess, {"session_id": "sess_123", "sdp": "v=0\r\nanswer\r\n"})
+        sent_body = json.loads(self.hermes.seen[-1]["body"])
+        self.assertEqual(sent_body["sdp"], offer_sdp)
+        self.assertEqual(len(sent_body["history"]), 1)
+        self.refused("live_session", "bad_request", sdp="   ")
+
+        # 503 with missing OpenAI key maps to voice_no_provider (not voice_not_ready)
+        self.hermes.reply = lambda path, body: answer(503, {"detail": "GPT-Live needs an OpenAI API key"})
+        self.refused("live_session", "voice_no_provider", sdp=offer_sdp)
+
+        # lease warm-up / release + older Hermes fallback
+        self.hermes.reply = lambda path, body: answer(200, {"ok": True, "action": "warmed"})
+        self.assertEqual(self.op("lease", kind="stt", lease="omher-mic", active=True), {"supported": True, "active": True})
+        self.assertEqual(self.hermes.seen[-1]["path"], "/api/audio/stt-lease")
+        self.assertEqual(self.op("lease", kind="tts", lease="omher-call", active=False), {"supported": True, "active": False})
+        self.assertEqual(self.hermes.seen[-1]["path"], "/api/audio/tts-lease")
+        self.hermes.reply = lambda path, body: answer(404, {"detail": "Not Found"})
+        self.assertEqual(self.op("lease", kind="stt", lease="omher-mic", active=True), {"supported": False, "active": True})
+        self.refused("lease", "bad_request", kind="other", lease="omher-mic", active=True)
+
+    def test_realtime_ws_relays_for_stt_and_tts(self):
+        class FakeWs:
+            def __init__(self, incoming):
+                self.incoming = list(incoming)
+                self.sent = []
+                self.closed = False
+
+            async def send(self, payload):
+                self.sent.append(payload)
+
+            async def close(self):
+                self.closed = True
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if not self.incoming:
+                    raise StopAsyncIteration
+                return self.incoming.pop(0)
+
+        async def run():
+            dialed = []
+            emitted = []
+            stt_ws = FakeWs([
+                json.dumps({"type": "partial", "text": "hel"}),
+                json.dumps({"type": "final", "transcript": "hello world", "provider": "openai"}),
+            ])
+            tts_ws = FakeWs([
+                json.dumps({"type": "start", "sample_rate": 24000, "channels": 1}),
+                b"\x01\x02\x03\x04",
+                json.dumps({"type": "end"}),
+            ])
+            queue = [stt_ws, tts_ws]
+
+            async def fake_dial(url, **kwargs):
+                dialed.append((url, kwargs))
+                return queue.pop(0)
+
+            self.bridge.voice_ws_ticket = lambda home: (self.hermes.origin, TICKET)
+            self.bridge.voice_ws_connect = fake_dial
+
+            async def fake_emit(event, bot, **fields):
+                emitted.append((event, bot, fields))
+
+            self.bridge.emit = fake_emit
+
+            started = await self.bridge.op_voice_stt_start({"bot": BOT, "sample_rate": 16000})
+            sid = started["stream_id"]
+            self.assertEqual(dialed[0][1]["subprotocols"], [ob.VOICE_WS_SUBPROTOCOL, f"{ob.VOICE_WS_TICKET_PREFIX}{TICKET}"])
+            self.assertIn("/api/audio/transcribe-stream?profile=" + BOT, dialed[0][0])
+            self.assertEqual(json.loads(stt_ws.sent[0]), {"sample_rate": 16000})
+            await self.bridge.op_voice_stt_chunk({"bot": BOT, "stream_id": sid, "data_base64": base64.b64encode(b"\x00\x01").decode()})
+            await self.bridge.op_voice_stt_stop({"bot": BOT, "stream_id": sid})
+            await asyncio.sleep(0.05)
+
+            tstarted = await self.bridge.op_voice_tts_start({"bot": BOT})
+            tsid = tstarted["stream_id"]
+            self.assertIn("/api/audio/speak-stream?profile=" + BOT, dialed[1][0])
+            await self.bridge.op_voice_tts_feed({"bot": BOT, "stream_id": tsid, "text": "Hello."})
+            await self.bridge.op_voice_tts_finish({"bot": BOT, "stream_id": tsid})
+            await asyncio.sleep(0.05)
+            await self.bridge._close_voice_streams()
+            return emitted, stt_ws, tts_ws
+
+        emitted, stt_ws, tts_ws = asyncio.run(run())
+        names = [e[0] for e in emitted]
+        self.assertIn("voice.stt.partial", names)
+        self.assertIn("voice.stt.final", names)
+        self.assertIn("voice.tts.start", names)
+        self.assertIn("voice.tts.chunk", names)
+        self.assertIn("voice.tts.end", names)
+        self.assertTrue(stt_ws.closed)
+        self.assertTrue(tts_ws.closed)
 
     def test_nothing_is_written_to_disk_or_logged(self):
         temp = self.root / "tmp"
@@ -612,7 +748,9 @@ class Peer(unittest.TestCase):
         link = ob.PeerLink("mac", "Mac mini", "demo@host.example", "ws://127.0.0.1:1/?token=" + "0" * 32)
         link.rows = [{"name": "mini"}]
         bridge.peers["mac"] = link
-        for op in ("voice.info", "voice.transcribe", "voice.speak"):
+        for op in ("voice.info", "voice.transcribe", "voice.speak", "voice.live_status", "voice.live_session",
+                   "voice.lease", "voice.set_mode", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop",
+                   "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"):
             with self.assertRaises(ob.BridgeError) as cm:
                 asyncio.run(bridge._peer_op({"op": op, "bot": "mac:mini", "text": "x", "data_base64": AUDIO_B64, "mime": "audio/webm"}))
             self.assertEqual(cm.exception.code, "remote_bot", op)

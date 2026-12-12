@@ -9,11 +9,32 @@ All notable changes will be documented here.
   profile and lineage) or the gateway list arrives first, skips automatic focus once the user navigates, filters,
   changes scope, or acts, and orders `All local profiles` blocks by newest activity within `needs you` and ordinary
   sections while keeping the current session first inside its block.
+- **GPT-6.3 Astra is onboarded and placed in the shipped chains (`gpt-6.2-astra` retired from shipped chains).**
+  OMH records the OpenAI API's exact effort ladder and limits (`low`..`max`,
+  raising `none` and `minimal` to `low`), Standard list price estimates
+  ($8/$40 per MTok, 5% cached reads), OpenAI/Codex provider eligibility, and
+  the Astra high-effort/composition calibration override (editorial and
+  unmeasured). By owner decision (2026-12-12), `gpt-6.3-astra` takes the
+  `deep-work` head at `max` ahead of `claude-opus-5-5:max` and replaces
+  `gpt-6.2-astra` in `forensics`, `ultrabrain`, `architect`,
+  `role_suggestions.main`, and the Maestro `codex` frontier slots;
+  `gpt-6.2-astra` leaves every shipped chain under the superseded-generation
+  rule while remaining recognized, contracted, priced, provider-mapped, and
+  calibrated for explicit overrides. The catalog does not establish
+  account-level availability.
+- **OMH TUI: Kanban uses the shared `❯` focus marker and hides the composer mark while focused (#3561 by @DanRioDev).**
+  Kanban HUD rows, board listings, and action/filter/board/profile menus now draw the shared `CHOICE_MARK` (`❯`) in
+  the existing two-cell slot, and the composer hides its `❯` prompt mark without shifting the placeholder while Kanban
+  owns keyboard focus (returning on `Esc`).
 - **omher 1.3.1.** Hotfix eliminating sidebar BOTS / TERMINALS auto-split sawtooth oscillation on fractional DPI and
-  Windows font metrics: `useAutoSplit` no longer observes the `BOTS` and `TERMINALS` sections it resizes and measures
-  list content height purely from direct children (never feeding back through `scrollHeight`), `useOpenBotRoom`
-  observes the sidebar container instead of the `BOTS` section itself, `useEdgeFade` skips redundant `dataset` writes,
-  and `.ss-h` uses an explicit integer `line-height: 15px`.
+  Windows font metrics (`useAutoSplit` no longer observes the sections it resizes, measures direct child heights without
+  `scrollHeight` feedback, and applies ResizeObserver changes synchronously; `useOpenBotRoom` observes the sidebar
+  container; `useEdgeFade` skips redundant `dataset` writes; `.ss-h` uses integer `line-height: 15px`), plus desktop UX
+  upgrades: global UI zoom (`75%–125%`, `Settings › General › Appearance › UI zoom`, `Cmd/Ctrl + = / - / 0` outside
+  terminals, `~/.omher/layout.json` `zoom` for Shape by Asking, and reduced minimum window size `760×520`), Model
+  Picker favorites (`★ Favorites` filter + pinned top section + per-row star), one-click `Add all (N)` for unlisted
+  local bots in both the sidebar `+` sheet and `Settings › All bots`, an in-app `Feature requests & feedback` link to
+  GitHub Issues, and refreshed zero-jitter `omher.app` / README media.
 - **omher: rooms a script or another client made sit apart from the person's own (BOUNDARY rule 98).** Hermes
   records no maker for a hosted room, so the test rooms a script made looked exactly like the person's. The bridge now
   adds each room omher creates to `~/.omher/rooms/created.json` (600, newest 500 and fewer when non-ASCII names would

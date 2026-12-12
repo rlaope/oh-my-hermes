@@ -147,3 +147,193 @@
     opacity: 1;
   }
 }
+
+/* Realtime voice call (BOUNDARY rule 99): split button, mode selection card, and live call strip.
+   Uses 100% solid matte tokens from DESIGN.md (zero backdrop-filter, blur, or hardcoded colors). */
+.voice-partial {
+  color: var(--ink);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.voice-call-split {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-sm);
+}
+.voice-call-split.on {
+  background: var(--raise2);
+}
+.voice-call-btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.voice-call-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.voice-call-chev {
+  width: 18px;
+  padding: 0;
+  margin-left: -2px;
+  color: var(--muted);
+}
+.voice-call-chev:hover {
+  color: var(--ink);
+}
+
+.voice-call-card {
+  max-width: 560px;
+}
+.voice-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+@media (max-width: 560px) {
+  .voice-mode-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.voice-mode-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--body);
+  cursor: pointer;
+}
+.voice-mode-opt:hover {
+  background: var(--raise2);
+  border-color: var(--line-strong);
+}
+.voice-mode-opt.on {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.voice-mode-opt.unavail {
+  opacity: 0.85;
+}
+.voice-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
+}
+.voice-mode-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.voice-mode-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--raise2);
+  color: var(--muted);
+}
+.voice-mode-tag.ok {
+  color: var(--ok);
+}
+.voice-mode-tag.warn {
+  color: var(--warn);
+}
+.voice-mode-desc {
+  font-size: 11.5px;
+  color: var(--body);
+  line-height: 1.4;
+}
+.voice-mode-meta {
+  font-size: 10.5px;
+  color: var(--quiet);
+  line-height: 1.35;
+}
+
+.voice-live-setup {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--raise);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.voice-live-setup-reason {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.voice-live-setup-hint {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.voice-live-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.voice-call-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-bottom: 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--raise2);
+  font-size: 11.5px;
+  color: var(--body);
+}
+.voice-call-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--active);
+  color: var(--accent);
+}
+.voice-call-state {
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.voice-call-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-call-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--body);
+  cursor: pointer;
+}
+.voice-call-act:hover {
+  background: var(--active);
+}
+.voice-call-act.on {
+  border-color: var(--danger);
+  color: var(--danger);
+}

@@ -28,6 +28,10 @@ pub const MAX_FILE: u64 = 64 * 1024;
 pub const SIDEBAR_MIN: u32 = 180;
 pub const SIDEBAR_MAX: u32 = 480;
 
+/// Clamped bounds for global UI `zoom` scale factor.
+pub const ZOOM_MIN: f64 = 0.75;
+pub const ZOOM_MAX: f64 = 1.25;
+
 /// Caps on quick links and text fields.
 pub const MAX_QUICK_LINKS: usize = 12;
 pub const MAX_LABEL_LEN: usize = 48;
@@ -74,7 +78,8 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
   \"kanban\": {
     \"columns\": [\"working\", \"needs_you\", \"done\"]
   },
-  \"accent\": \"#f07cc4\"
+  \"accent\": \"#f07cc4\",
+  \"zoom\": 1.0
 }
 ```
 
@@ -92,6 +97,7 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
 - `sidebar.rail`: boolean (default `false`) — enables the 36px Hyprland-style Space Rail (`1..9`).
 - `kanban.columns`: ordered non-empty subset of `[\"working\", \"needs_you\", \"done\"]`.
 - `accent`: optional 6-digit hex color matching `^#[0-9a-fA-F]{6}$`.
+- `zoom`: optional UI scale factor, automatically clamped to `0.75..1.25` (e.g. `0.85` makes the whole desktop compact).
 
 ## Safe Examples
 
@@ -106,14 +112,15 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
 }
 ```
 
-### 2. Focus Terminals (Compact Sidebar + Accent)
+### 2. Focus Terminals (Compact Sidebar + Accent + Zoom)
 ```json
 {
   \"version\": 1,
   \"view\": \"focus-terminals\",
   \"topBar\": { \"enabled\": true, \"title\": \"Focus\", \"quickLinks\": [] },
   \"sidebar\": { \"hidden\": false, \"compact\": true, \"width\": 210 },
-  \"accent\": \"#5ea2f5\"
+  \"accent\": \"#5ea2f5\",
+  \"zoom\": 0.9
 }
 ```
 
@@ -223,7 +230,7 @@ impl Default for KanbanConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutConfig {
     #[serde(default = "default_version")]
@@ -238,6 +245,8 @@ pub struct LayoutConfig {
     pub kanban: KanbanConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
 }
 
 impl Default for LayoutConfig {
@@ -249,12 +258,13 @@ impl Default for LayoutConfig {
             sidebar: SidebarConfig::default(),
             kanban: KanbanConfig::default(),
             accent: None,
+            zoom: None,
         }
     }
 }
 
 /// Snapshot returned by `layout_read`, `layout_write`, `layout_reset`, and `omher-layout-changed`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutState {
     pub config: LayoutConfig,
@@ -324,6 +334,18 @@ impl LayoutConfig {
                 } else {
                     return Err(format!("invalid accent color '{trimmed}' (expected #RRGGBB)"));
                 }
+            }
+        };
+
+        // Global UI zoom: optional finite scale factor clamped to 0.75..=1.25
+        self.zoom = match self.zoom {
+            None => None,
+            Some(z) => {
+                if !z.is_finite() {
+                    return Err("zoom must be a finite number (0.75..1.25)".into());
+                }
+                let clamped = z.clamp(ZOOM_MIN, ZOOM_MAX);
+                Some((clamped * 100.0).round() / 100.0)
             }
         };
 
@@ -1200,6 +1222,20 @@ mod tests {
 
         assert_ne!(stamp_a, stamp_b);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn zoom_is_clamped_and_documented() {
+        let low = parse_config(r#"{"version":1,"zoom":0.2}"#).unwrap();
+        assert_eq!(low.zoom, Some(ZOOM_MIN));
+        let high = parse_config(r#"{"version":1,"zoom":2.4}"#).unwrap();
+        assert_eq!(high.zoom, Some(ZOOM_MAX));
+        let mid = parse_config(r#"{"version":1,"zoom":0.854}"#).unwrap();
+        assert_eq!(mid.zoom, Some(0.85));
+        let none = parse_config(r#"{"version":1}"#).unwrap();
+        assert_eq!(none.zoom, None);
+        assert!(LAYOUT_GUIDE.contains("\"zoom\""));
+        assert!(LAYOUT_GUIDE.contains("0.75..1.25"));
     }
 
     #[test]

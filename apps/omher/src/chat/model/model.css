@@ -106,6 +106,7 @@
 /* keyboard focus ring for the chips and rows: 2px ink at 40%, 2px off the edge */
 .mp-chip:focus-visible,
 .mp-opt:focus-visible,
+.mp-fav:focus-visible,
 .mp-pop .mseg button:focus-visible,
 .mp-link:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--ink) 40%, transparent);
@@ -175,6 +176,10 @@
   background: color-mix(in srgb, var(--ink) 11%, transparent);
   border-color: transparent;
 }
+.mp-chip-star {
+  display: inline-flex;
+  color: var(--warn);
+}
 .mp-h2 {
   margin-top: 8px;
 }
@@ -222,28 +227,71 @@
   border-color: var(--line-strong);
   padding: 8px;
 }
-.mp-opt {
+.mp-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
+  gap: 2px;
   border-radius: var(--r);
-  font-size: 12.5px;
-  color: var(--body);
-  text-align: left;
-  transition: background var(--dur-focus) var(--ease-out-quint), color var(--dur-focus) var(--ease-out-quint);
+  transition: background var(--dur-focus) var(--ease-out-quint);
 }
 /* one highlight row, moved by the mouse or by Up/Down from the search field
    (explicit row layout protects against layout.css .kb kanban container rule) */
-.mp-opt.kb:not(:disabled) {
+.mp-row.kb {
   flex: none;
   flex-direction: row;
   align-items: center;
   height: auto;
-  padding: 6px 8px;
+  padding: 0;
   overflow: visible;
   background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.mp-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 6px 6px 8px;
+  border-radius: var(--r);
+  font-size: 12.5px;
+  color: var(--body);
+  text-align: left;
+  transition: color var(--dur-focus) var(--ease-out-quint);
+}
+.mp-opt.kb:not(:disabled) {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  height: auto;
+  padding: 6px 6px 6px 8px;
+  overflow: visible;
+  background: transparent;
+}
+/* favorite star sibling button: quiet until hovered/focused, warm amber while starred */
+.mp-fav {
+  width: 24px;
+  height: 24px;
+  margin-right: 3px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--quiet);
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+.mp-row:hover .mp-fav,
+.mp-row.kb .mp-fav,
+.mp-fav:focus-visible,
+.mp-fav.on {
+  opacity: 1;
+}
+.mp-fav:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.mp-fav.on {
+  color: var(--warn);
 }
 /* the current model: check mark and full ink; the fill belongs to the highlight row only */
 .mp-opt.on {

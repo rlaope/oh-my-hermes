@@ -65,6 +65,7 @@ from .panels import (
     RUNNING_NODE_STATES, agent_view_count, agent_view_keep, dag_run_summary, graph_is_dag, panel_lines,
 )
 from .composer import Composer
+from .prompts import CHOICE_MARK
 from .style import Line, Span, Style
 from . import subagent_session as view_state
 from .subagent_session import (
@@ -649,9 +650,10 @@ class AgentViewMixin:
                 return line
             target_index = index
             # Give the existing row an inset focus marker; its status glyph and columns stay put.
+            mark = Span(CHOICE_MARK.strip(), self.theme.menu_current)
             if line[0].text.startswith(" "):
-                return (Span("›", self.theme.menu_current), Span(line[0].text[1:], line[0].style), *line[1:])
-            return (Span("›", self.theme.menu_current), *line)
+                return (mark, Span(line[0].text[1:], line[0].style), *line[1:])
+            return (mark, *line)
 
         index = 0  # the agents header is row zero
         lines = self._hud_view(payload, cols, cap, on_rows=selected_rows, decorate=decorate)
