@@ -155,7 +155,7 @@ class Effects(BridgeCase):
         async with ThreadEnv() as env:
             s = await self.opened(env)
             ok(await s.req("thread.list", bot="kami"))
-            for cmd in ("/usage", "  /usage reset", "/model 맥미니 헤르메스 붙여줘", "/new look at omher://terminal/abcdefgh23"):
+            for cmd in ("/usage", "  /usage reset", "/model 맥미니 헤르메스 붙여줘", "/plan look at omher://terminal/abcdefgh23"):
                 ok(await s.req("chat.send", bot="kami", text=cmd))
                 self.assertEqual(env.clients["kami"].find("prompt.submit")[-1]["text"], cmd, cmd)
             ok(await s.req("chat.send", bot="kami", text="hello"))

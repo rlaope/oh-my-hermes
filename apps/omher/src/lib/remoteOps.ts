@@ -53,6 +53,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "chat.btw": ok("side-question text the person typed"),
   "chat.branch": ok("bot, session id and optional branch title"),
   "chat.compress": ok("bot and session ids"),
+  "chat.reset": ok("bot and session ids"),
   "session.context": ok("bot and session ids"),
   "rollback.list": ok("bot and session ids"),
   "rollback.diff": ok("bot, session id and checkpoint hash the server listed"),

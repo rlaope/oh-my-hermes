@@ -18,14 +18,18 @@ function formatTtl(seconds: number | null): string {
 export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; session?: string; inline?: boolean }) {
   const s = useStore();
   const chatKey = session ? folderKey(bot.name, session) : bot.name;
-  const chatLoaded = !!s.chats[chatKey]?.loaded;
-  const btwAnswer = s.chats[chatKey]?.btw;
+  const chat = s.chats[chatKey];
+  const chatLoaded = !!chat?.loaded;
+  const chatRunning = !!chat?.turn;
+  const resetSeq = chat?.resetSeq ?? 0;
+  const btwAnswer = chat?.btw;
   const rootRef = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<ContextSnap | null>(null);
   const [open, setOpen] = useState(inline);
   const [btwOpen, setBtwOpen] = useState(inline);
   const [btwText, setBtwText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [statusLine, setStatusLine] = useState<string | null>(null);
 
   const loadCtx = useCallback(
@@ -38,7 +42,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         /* gateway may be older than v0.23.6; keep context breakdown hidden cleanly */
       }
     },
-    [bot.name, bot.status, s.conn, session, chatLoaded],
+    [bot.name, bot.status, s.conn, session, chatLoaded, resetSeq],
   );
 
   useEffect(() => {
@@ -46,6 +50,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
     setCtx(null);
     setOpen(inline);
     setBtwOpen(inline);
+    setConfirmReset(false);
     setStatusLine(null);
     void loadCtx(() => dead);
     return () => {
@@ -178,6 +183,44 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         >
           {t("ctx.branch")}
         </button>
+        {confirmReset ? (
+          <>
+            <button
+              type="button"
+              className="pn-btn"
+              disabled={busy || chatRunning}
+              onClick={() => {
+                setConfirmReset(false);
+                void runAction(async () => {
+                  await getStore().actions.chatReset(bot.name, session);
+                  return t("ctx.resetDone");
+                });
+              }}
+              data-testid="sess-reset-confirm"
+            >
+              {t("ctx.resetConfirm")}
+            </button>
+            <button
+              type="button"
+              className="pn-btn"
+              disabled={busy}
+              onClick={() => setConfirmReset(false)}
+              data-testid="sess-reset-cancel"
+            >
+              {t("ctx.resetCancel")}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="pn-btn"
+            disabled={busy || chatRunning}
+            onClick={() => setConfirmReset(true)}
+            data-testid="sess-reset-btn"
+          >
+            {t("ctx.reset")}
+          </button>
+        )}
       </div>
       {btwOpen && (
         <div className="sess-btw-box" data-testid="sess-btw-drawer">

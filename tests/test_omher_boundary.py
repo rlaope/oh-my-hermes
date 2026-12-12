@@ -9327,6 +9327,12 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn('await out(\n                "btw.answer",', src)
         self.assertIn('await self._mutate_session(conn, main, chat, "branch", payload)', src)
         self.assertIn('await self._mutate_session(conn, main, chat, "compress", {})', src)
+        self.assertIn('await self._mutate_session(conn, main, chat, "reset", {})', src)
+        self.assertIn('await self._mutate_session(conn, main, chat, "rewind", {"target_message_id": target_id})', src)
+        self.assertIn('elif typ == "session.updated":', src)
+        self.assertIn('"chat.reset"', src.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
+        self.assertIn('"chat.reset"', src.split("PEER_SESSION_OPS = frozenset({", 1)[1].split("})", 1)[0])
+        self.assertIn("SLASH_CONFIRM_REPLIES = frozenset({", src)
         self.assertNotIn("mcp.servers.set_api_key", src)
 
         audit_src = src[src.index("async def op_plugins_audit("):src.index("async def op_skills_detail(")]
