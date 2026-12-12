@@ -125,8 +125,10 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }, 
           else el.style.removeProperty("--sc-cap");
         }
         const m = edgeOf(el);
-        if (m) el.dataset.more = m;
-        else delete el.dataset.more;
+        if ((el.dataset.more ?? "") !== (m ?? "")) {
+          if (m) el.dataset.more = m;
+          else delete el.dataset.more;
+        }
         let clip = "";
         let fade = m === "both";
         let end = Infinity;
@@ -171,14 +173,18 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }, 
             else delete sec.dataset.moreLabel;
           }
         }
-        if (fade) el.dataset.fade = "true";
-        else delete el.dataset.fade;
+        if ((el.dataset.fade === "true") !== fade) {
+          if (fade) el.dataset.fade = "true";
+          else delete el.dataset.fade;
+        }
         if (el.style.clipPath !== clip) el.style.clipPath = clip;
         // scrolled, a row the top edge cuts (a list too short to show the open row and whole rows above it) gets
         // the bottom edge's cue mirrored: a fade from the sidebar's colour and a chevron (sidebar.css)
         const cutTop = (m === "above" || m === "both") && cutAbove(el.getBoundingClientRect().top, [...el.querySelectorAll(CUT_ROWS)].map((r) => r.getBoundingClientRect()));
-        if (cutTop) el.dataset.cutTop = "";
-        else delete el.dataset.cutTop;
+        if (("cutTop" in el.dataset) !== cutTop) {
+          if (cutTop) el.dataset.cutTop = "";
+          else delete el.dataset.cutTop;
+        }
       };
       let raf = 0;
       const schedule = () => {
