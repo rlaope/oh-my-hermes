@@ -1319,6 +1319,34 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertEqual(payload["rows"], [])
         self.assertEqual(payload["active"], 0)
 
+    def test_a_global_row_names_the_chat_that_delegated_it(self):
+        """Rows of every chat say whose they are; a chat's own rows stay as they were."""
+        child = {"id": "20260818_100100_titled", "model": "deepseek/deepseek-flash", "started_at": NOW - 30}
+        _build_state_db(self.home, [child])
+        connection = sqlite3.connect(self.home / "state.db")
+        connection.execute("ALTER TABLE sessions ADD COLUMN title TEXT")
+        connection.execute("UPDATE sessions SET title = ? WHERE id = ?", ("Release notes", PARENT_ID))
+        connection.commit()
+        connection.close()
+
+        (row,) = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
+        self.assertEqual((row["scope"], row["parent_session"], row["parent_title"]), ("global", PARENT_ID, "Release notes"))
+
+        (own,) = read_hermes_native_subagents(
+            self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
+        )["rows"]
+        self.assertEqual(own["scope"], "session")
+        self.assertNotIn("parent_session", own)
+        self.assertNotIn("parent_title", own)
+
+    def test_a_global_row_without_a_recorded_title_names_its_chat_by_id_only(self):
+        """A state.db from before Hermes titled sessions still reads; the row names no invented title."""
+        _build_state_db(self.home, [{"id": "20260818_100100_plain", "model": "deepseek/deepseek-flash", "started_at": NOW - 30}])
+
+        (row,) = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
+        self.assertEqual(row["parent_session"], PARENT_ID)
+        self.assertNotIn("parent_title", row)
+
     def test_a_child_labels_its_own_row_from_the_prompt_it_was_opened_with(self):
         """The label the manifest cannot supply, from a source that proves ownership.
 
