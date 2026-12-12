@@ -33,6 +33,17 @@ All notable changes will be documented here.
   approved, superseded or retired candidate stays inspectable by id: its card now carries its stored `status`,
   `recommended_action` is `none`, approve and reject are disabled, and `pending_count` counts only candidates that
   still await review. A pending candidate keeps its actions; no candidate decision changes.
+- **omher: a thread block opens threads only in a turn the person started.** The bridge acted on `omher-thread`
+  blocks in every main-chat answer, and the main chat's history already carries the threads note, so a turn nobody
+  sent (a background process completion, an automation delivered to Bot Chat, a turn the bridge did not see start)
+  could open up to three threads and send them work. Now a block opens a thread only when the person's own
+  `chat.send` (a `/` command such as a `$skill` or `/plan …`, and a `/goal`'s first turn, included) or a steer Hermes
+  confirmed taking is part of that turn; otherwise it opens nothing, sends nothing, stays hidden from the shown text,
+  and the main chat gets one line per block ("Not opened: the bot suggested the thread … in a turn you did not
+  start"). A send is matched to its turn by the admission id Hermes names, so a background completion or automation
+  Hermes admitted just before it never borrows it; on a gateway that names no admission id, the person's sends go to
+  the next turns that name none, in order. A reconnect forgets whose turn ran. Route blocks are unchanged: they only
+  ask.
 - **omher 1.3.0.** Cool-slate visual redesign across chat, sidebar, terminals, and settings; a Details Overview
   card, widened `Cmd+T` / `Ctrl+Shift+T` session launcher, `All / Spaces / Bots` sidebar switcher, and live-turn
   timeline progress stacking; plus cached sidebar thread lists, opt-in next-prompt suggestions, plan origin badges,
