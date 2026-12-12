@@ -95,7 +95,9 @@ GOAL_COMMAND = re.compile(r"/goal(?:\s|$)", re.IGNORECASE)
 # admitting a regular turn, which would fail with `AuthorityRefusal('session_busy')` or trap local chats in
 # Hermes' messaging-only `send_slash_confirm` text fallback (#3575).
 RESET_COMMAND = re.compile(r"^/(?:new|reset|clear)(?:\s|$)", re.IGNORECASE)
-UNDO_COMMAND = re.compile(r"^/undo(?:\s+(.*))?$", re.IGNORECASE)
+UNDO_COMMAND = re.compile(r"^/undo(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+# Hermes' compression handoff markers (`canonicalSessionCommands.ts` `isUserTurn`): not a human turn `/undo` can rewind.
+_COMPACTION_MARKERS = ("[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:", "[END OF PRIOR CONTEXT")
 # Bare confirmation keywords recognized by Hermes' `_hm_slash_confirm_reply` (en/ko/ja/zh): never append
 # `[omher] Open threads:` or other wrapper notes to them so any text confirmation path stays exact-matchable.
 SLASH_CONFIRM_REPLIES = frozenset({
@@ -15542,7 +15544,7 @@ class Bridge:
                 }
         if command and (undo_m := UNDO_COMMAND.match(stripped_cmd)) is not None:
             if await self._undo_command(conn, main, chat, (undo_m.group(1) or "").strip()):
-                return {"input_id": str(uuid.uuid4())}
+                return {"input_id": str(uuid.uuid4()), "rewound": True}
         if reply_to is not None:
             # A thread reference for the bot, read from the profile's own state.db. omher posts nothing.
             if reply_to in conn.main_ids:
@@ -15697,9 +15699,11 @@ class Bridge:
                 if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
                     raise BridgeError("unsupported", f"this Hermes gateway does not support session.mutate ({operation})") from None
                 if str(e) in ("revision_conflict", "stale_generation") and attempt == 0:
-                    if type(data.get("revision")) is int:
+                    has_rev = type(data.get("revision")) is int
+                    has_gen = type(data.get("execution_generation")) is int
+                    if has_rev and (str(e) != "stale_generation" or has_gen):
                         revision = data["revision"]
-                        if type(data.get("execution_generation")) is int:
+                        if has_gen:
                             generation = data["execution_generation"]
                     else:
                         snap = await self._call_optional_rpc(conn, "session.resume", session_id=main)
@@ -15726,6 +15730,9 @@ class Bridge:
             t.last_reset_target = target_id
         if type(res.get("execution_generation")) is int:
             t.generation = res["execution_generation"]
+        if chat is not None and type(res.get("revision")) is int:
+            chat.revision = res["revision"]
+        was_in_turn = t.in_turn
         if chat is None:
             conn.hint_sig = None
             conn.split_said = ""
@@ -15760,6 +15767,8 @@ class Bridge:
         t.waking = False
         t.steered = False
         t.next.reset()
+        if was_in_turn and chat is None:
+            await self.emit("bot.status", conn.name, status="online", running=False)
         await self._chat_emit(
             conn,
             chat,
@@ -15787,7 +15796,7 @@ class Bridge:
         """Route `/undo [N]` through canonical Hermes `session.mutate` (`rewind`) instead of admitting a regular turn,
         avoiding Hermes' unanswerable local text confirmation fallback (#3575). Returns False only when the gateway
         lacks canonical `session.mutate` support."""
-        if arg and not (arg.isdigit() and int(arg) > 0):
+        if arg and not (arg.isascii() and arg.isdigit() and int(arg) > 0):
             await self._command_note(conn, chat, "Usage: /undo [N]")
             return True
         turns = int(arg) if arg else 1
@@ -15798,14 +15807,35 @@ class Bridge:
                 return False
             raise
         rows = snap.get("messages") if isinstance(snap.get("messages"), list) else []
-        user_rows = [
-            row for row in rows
-            if isinstance(row, dict)
-            and row.get("role") == "user"
-            and type(row.get("row_id")) is int and row["row_id"] > 0
-            and row.get("display_kind") in (None, "", "steer")
-            and not row.get("archived")
-        ]
+        split_first = (
+            next(
+                (
+                    i for i, r in enumerate(rows)
+                    if isinstance(r, dict) and r.get("role") == "user" and r.get("display_kind") != "hidden"
+                ),
+                None,
+            )
+            if chat is not None and chat.kind == "thread" and chat.split
+            else None
+        )
+        user_rows = []
+        for i, row in enumerate(rows):
+            if (
+                not isinstance(row, dict)
+                or row.get("role") != "user"
+                or type(row.get("row_id")) is not int
+                or row["row_id"] <= 0
+                or row.get("display_kind") not in (None, "", "steer")
+                or row.get("archived")
+                or (split_first is not None and i == split_first)
+            ):
+                continue
+            raw_text = _row_text(row)
+            if any(marker in raw_text for marker in _COMPACTION_MARKERS):
+                continue
+            if chat is None and conn.watch_names and watch_of(raw_text) in conn.watch_names:
+                continue
+            user_rows.append(row)
         if len(user_rows) < turns:
             await self._command_note(conn, chat, "No previous user message to undo.")
             return True

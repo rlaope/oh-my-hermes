@@ -207,11 +207,53 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             self.assertEqual(ev["turns"], 2)
             self.assertIn("Undid 2 turns (4 message(s)).", ev["text"])
 
-            # Invalid count prints usage and does not call prompt.submit
-            r_bad = await s.req("chat.send", bot="kami", text="/undo zero")
-            self.assertTrue(r_bad["ok"], r_bad)
-            self.assertEqual(c.find("prompt.submit"), [])
-            await s.until(lambda ev: any(e["event"] == "message" and "Usage: /undo [N]" in e["text"] for e in ev))
+            # Invalid count (including Unicode digits like '²' and multiline trailing input) prints usage and never hits prompt.submit
+            for bad in ("/undo zero", "/undo ²", "/undo 2\nfoo"):
+                with self.subTest(bad=bad):
+                    r_bad = await s.req("chat.send", bot="kami", text=bad)
+                    self.assertTrue(r_bad["ok"], r_bad)
+                    self.assertTrue(r_bad["result"].get("rewound"))
+                    self.assertEqual(c.find("prompt.submit"), [])
+            await s.until(lambda ev: sum(1 for e in ev if e["event"] == "message" and "Usage: /undo [N]" in e["text"]) >= 3)
+
+    async def test_undo_skips_compaction_handoffs_and_watch_rows(self):
+        answers = {
+            "session.resume": {
+                "session_id": MAIN_RUNTIME,
+                "stored_session_id": MAIN_STORED,
+                "running": False,
+                "messages": [
+                    {"role": "user", "text": "[CONTEXT COMPACTION]: prior summary", "timestamp": 90.0, "row_id": 5},
+                    {"role": "user", "text": "human turn", "timestamp": 100.0, "row_id": 10},
+                    {"role": "assistant", "text": "a1", "timestamp": 101.0, "row_id": 11},
+                    {"role": "user", "text": '[Cronjob "slack-watch" output — scheduled job, not the user.]\nmsg', "timestamp": 102.0, "row_id": 12},
+                    {"role": "assistant", "text": "watch reply", "timestamp": 103.0, "row_id": 13},
+                ],
+                "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
+                "revision": 7,
+                "execution_generation": 3,
+                "prompts": [],
+            },
+            "session.mutate": {
+                "session_id": MAIN_RUNTIME,
+                "operation": "rewind",
+                "revision": 8,
+                "execution_generation": 4,
+                "rewound_count": 4,
+            },
+        }
+        async with Env(answers=answers) as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            env.bridge.conns["kami"].watch_names = {"slack-watch"}
+            c = env.clients["kami"]
+
+            r = await s.req("chat.send", bot="kami", text="/undo")
+            self.assertTrue(r["ok"], r)
+            self.assertTrue(r["result"].get("rewound"))
+            [mut] = [m for m in c.find("session.mutate") if m["operation"] == "rewind"]
+            # Skips compaction handoff (5) and watch delivery (12); targets the real human turn (10)
+            self.assertEqual(mut["payload"], {"target_message_id": 10})
 
     async def test_slash_confirm_keywords_never_receive_open_threads_hint(self):
         async with ThreadEnv(HermesStore()) as env:

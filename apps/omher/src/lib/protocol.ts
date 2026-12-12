@@ -1073,7 +1073,7 @@ export interface OpMap {
       voice_context?: string;
       interrupted?: boolean;
     };
-    result: { input_id: string; paused?: boolean; reset?: boolean; session_id?: string; target_session_id?: string };
+    result: { input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */

@@ -42,7 +42,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         /* gateway may be older than v0.23.6; keep context breakdown hidden cleanly */
       }
     },
-    [bot.name, bot.status, s.conn, session, chatLoaded, resetSeq],
+    [bot.name, bot.status, s.conn, session, chatLoaded],
   );
 
   useEffect(() => {
@@ -57,6 +57,20 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
       dead = true;
     };
   }, [loadCtx, inline]);
+
+  useEffect(() => {
+    if (resetSeq === 0) return;
+    let dead = false;
+    setConfirmReset(false);
+    void loadCtx(() => dead);
+    return () => {
+      dead = true;
+    };
+  }, [resetSeq, loadCtx]);
+
+  useEffect(() => {
+    if (!open) setConfirmReset(false);
+  }, [open]);
 
   useEffect(() => {
     if (inline || !open) return;
@@ -74,12 +88,12 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
     };
   }, [inline, open]);
 
-  const runAction = async (fn: () => Promise<string>) => {
+  const runAction = async (fn: () => Promise<string>, opts?: { skipReload?: boolean }) => {
     setBusy(true);
     setStatusLine(null);
     try {
       setStatusLine(await fn());
-      void loadCtx();
+      if (!opts?.skipReload) void loadCtx();
     } catch (e) {
       setStatusLine(bridgeErrorText(e));
     } finally {
@@ -191,10 +205,13 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
               disabled={busy || chatRunning}
               onClick={() => {
                 setConfirmReset(false);
-                void runAction(async () => {
-                  await getStore().actions.chatReset(bot.name, session);
-                  return t("ctx.resetDone");
-                });
+                void runAction(
+                  async () => {
+                    await getStore().actions.chatReset(bot.name, session);
+                    return t("ctx.resetDone");
+                  },
+                  { skipReload: true },
+                );
               }}
               data-testid="sess-reset-confirm"
             >

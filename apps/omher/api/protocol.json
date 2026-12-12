@@ -2046,7 +2046,7 @@
           "type": "boolean"
         }
       },
-      "result": "{ input_id: string; paused?: boolean; reset?: boolean; session_id?: string; target_session_id?: string }"
+      "result": "{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }"
     },
     "chat.set_model": {
       "params": {

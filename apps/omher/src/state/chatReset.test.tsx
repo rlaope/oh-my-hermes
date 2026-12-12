@@ -73,7 +73,7 @@ function fake() {
               turns: 1,
               text: "Undid 1 turn (2 message(s)).",
             });
-            return { input_id: "i-undo" };
+            return { input_id: "i-undo", rewound: true };
           }
           return { input_id: "i-msg" };
         }
@@ -159,6 +159,47 @@ describe("canonical chat.reset and /undo state handling (#3575)", () => {
     // Bare ACP rewound (without `turns`) still drops the last user turn cleanly
     f.emit({ event: "rewound", bot: "kami" });
     expect(store.getState().chats.kami!.items).toEqual([]);
+  });
+
+  it("preserves messages queued behind /new and delivers them into the fresh session", async () => {
+    const f = fake();
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10) });
+    await store.actions.init();
+
+    // A turn is running; user queues `/new` followed by the first prompt for the new session
+    f.emit({ event: "turn.start", bot: "kami" });
+    await store.actions.send("/new");
+    await store.actions.send("fresh follow-up");
+    expect(store.getState().chats.kami!.queue).toHaveLength(2);
+
+    // Running turn finishes -> `/new` flushes first, resets, then `fresh follow-up` flushes automatically
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.ops("chat.send").map((p) => p.text)).toEqual(["/new", "fresh follow-up"]);
+    const chat = store.getState().chats.kami!;
+    expect(chat.items.some((i) => i.kind === "system" && i.text === "Started a fresh conversation.")).toBe(true);
+    expect(chat.items.some((i) => i.kind === "user" && i.text === "fresh follow-up")).toBe(true);
+  });
+
+  it("preserves messages queued behind /undo without wedging pendingTurn", async () => {
+    const f = fake();
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10) });
+    await store.actions.init();
+
+    f.emit({ event: "turn.start", bot: "kami" });
+    await store.actions.send("/undo");
+    await store.actions.send("retry differently");
+    expect(store.getState().chats.kami!.queue).toHaveLength(2);
+
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.ops("chat.send").map((p) => p.text)).toEqual(["/undo", "retry differently"]);
+    const chat = store.getState().chats.kami!;
+    const users = chat.items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
+    // "second" was rewound; "first" and queued "retry differently" remain
+    expect(users).toEqual(["first", "retry differently"]);
   });
 
   afterEach(() => {
