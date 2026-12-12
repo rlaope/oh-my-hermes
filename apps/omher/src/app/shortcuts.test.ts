@@ -84,6 +84,18 @@ describe("cross-platform navigation and tiling shortcuts", () => {
     expect(shortcutFor(k("+", "BracketRight", { metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 
+  it("maps ⌘= / ⌘- / ⌘0 and Ctrl+= / Ctrl+- / Ctrl+0 to global UI zoom", () => {
+    expect(shortcutFor(k("=", "Equal", { metaKey: true }), true)).toEqual({ kind: "zoom-in" });
+    expect(shortcutFor(k("+", "Equal", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "zoom-in" });
+    expect(shortcutFor(k("-", "Minus", { metaKey: true }), true)).toEqual({ kind: "zoom-out" });
+    expect(shortcutFor(k("0", "Digit0", { metaKey: true }), true)).toEqual({ kind: "zoom-reset" });
+    expect(shortcutFor(k("=", "Equal", { ctrlKey: true }), false)).toEqual({ kind: "zoom-in" });
+    expect(shortcutFor(k("-", "Minus", { ctrlKey: true }), false)).toEqual({ kind: "zoom-out" });
+    expect(shortcutFor(k("0", "Digit0", { ctrlKey: true }), false)).toEqual({ kind: "zoom-reset" });
+    // Ctrl+Shift+- (readline undo) is not hijacked
+    expect(shortcutFor(k("_", "Minus", { ctrlKey: true, shiftKey: true }), false)).toBeNull();
+  });
+
   it("maps Ctrl+Shift+J and Ctrl+Shift+G on Win/Linux for terminal-safe access", () => {
     expect(shortcutFor(k("J", "KeyJ", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "next-ask" });
     expect(shortcutFor(k("G", "KeyG", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "graph" });

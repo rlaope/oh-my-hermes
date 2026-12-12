@@ -38,6 +38,7 @@ import { getTermPanel, toggleTerminal } from "../terminal/state";
 import { programReadsKeys } from "../sessions/term/engine-input";
 import { listenMenuClose } from "./menuClose";
 import { latestMru, recentMru, recordMru } from "./mru";
+import { resetUserZoom, stepUserZoom } from "./zoom";
 import { threadKey } from "../threads/types";
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -71,7 +72,10 @@ export type ShortcutHit =
         | "toggle-sidebar"
         | "goto-picker"
         | "prev-target"
-        | "terminal";
+        | "terminal"
+        | "zoom-in"
+        | "zoom-out"
+        | "zoom-reset";
     };
 
 /** `letter` on a Latin layout; on a non-Latin one (Korean, Japanese, Russian...) the key that stands where it does. */
@@ -105,6 +109,22 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (!altGrChar) {
       const idx = digitIndex(e);
       if (idx !== null) return { kind: "space", index: idx };
+    }
+  }
+  if (mod && !e.altKey) {
+    // Global UI zoom (outside a terminal; inside a terminal engine-input.ts keeps Cmd/Ctrl+(=/-/0) for terminal font size).
+    const nonAsciiZoom = !/^[\x21-\x7e]$/.test(e.key);
+    if (
+      e.key === "=" ||
+      (e.key === "+" && e.code !== "BracketRight") ||
+      e.code === "NumpadAdd" ||
+      (nonAsciiZoom && e.code === "Equal")
+    ) {
+      return { kind: "zoom-in" };
+    }
+    if (!e.shiftKey) {
+      if (e.key === "-" || e.code === "NumpadSubtract" || (nonAsciiZoom && e.code === "Minus")) return { kind: "zoom-out" };
+      if (e.key === "0" || e.code === "Numpad0" || (nonAsciiZoom && e.code === "Digit0")) return { kind: "zoom-reset" };
     }
   }
   if (mod && e.shiftKey && !e.altKey) {
@@ -424,6 +444,15 @@ export function useShortcuts(): void {
             void getSessions().interrupt(s.ui.session);
           }
         }
+        return;
+      }
+      if (hit.kind === "zoom-in" || hit.kind === "zoom-out" || hit.kind === "zoom-reset") {
+        // Inside a focused terminal, engine-input.ts handles Cmd/Ctrl+(=/-/0) as terminal font size.
+        if (inTerminal(e.target)) return;
+        e.preventDefault();
+        if (hit.kind === "zoom-in") stepUserZoom(1);
+        else if (hit.kind === "zoom-out") stepUserZoom(-1);
+        else resetUserZoom();
         return;
       }
       e.preventDefault();
