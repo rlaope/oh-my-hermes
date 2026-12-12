@@ -379,7 +379,10 @@ def _installer_self_update_release(on_stable: bool) -> ReleaseSelection | str:
     if on_stable and not is_newer(latest, __version__):
         if latest == __version__:
             return f"already on the newest stable release v{latest}"
-        return f"installed v{__version__} is newer than the newest published release v{latest}; pass --version to move"
+        return (
+            f"installed v{__version__} is newer than the newest published release v{latest}; "
+            f"pass --channel stable --version {latest} to install it"
+        )
     return package_url_for("stable", latest)
 
 

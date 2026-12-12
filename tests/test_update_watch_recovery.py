@@ -2,7 +2,7 @@
 
 The startup update-availability check (`omh.maintenance.update_check`) stores
 an upstream branch commit as a comparison cursor and re-checks it on a
-schedule. When `origin/main` is rewound, force-updated, or recreated, plain
+schedule. When upstream `main` is rewound, force-updated, or recreated, plain
 string equality misclassifies the relationship as "behind" and prints an
 "update available" notice for a fast-forward that was never verified.
 

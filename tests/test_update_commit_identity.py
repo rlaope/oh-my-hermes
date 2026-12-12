@@ -363,6 +363,7 @@ class InstalledChannelSelfUpdateTests(unittest.TestCase):
                 self.assertFalse(plan["should_update"])
                 self.assertNotIn("release", plan)
                 self.assertIn("is newer than the newest published release", plan["reason"])
+                self.assertIn(f"--channel stable --version {latest}", plan["reason"])
 
     def test_a_numerically_newer_release_is_taken_even_when_it_sorts_lower_as_text(self) -> None:
         major, minor, _patch = setup_commands.__version__.split(".")

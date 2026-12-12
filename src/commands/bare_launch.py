@@ -205,7 +205,7 @@ Need help? Run `omh doctor` to check setup or `omh --help` for all commands."""
 
 
 def _run_startup_update_check(args: argparse.Namespace) -> None:
-    """Compare the local install against `origin/main` and act per `omh update-check`.
+    """Compare the local install against upstream `main` and act per `omh update-check`.
 
     Opt-in only: `update_check.mode` defaults to `off`, which returns before
     any network attempt. Runs synchronously, right before exec'ing `hermes`,

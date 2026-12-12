@@ -6423,7 +6423,8 @@ installation; that creates a second independently managed `omh` command.
 Advanced operators using installer-managed commands can still pin or test a
 different command package with
 `omh update --channel stable --version <version>`.
-Package-manager installs reject `--version`, `--package-url`, and
+Package-manager installs take a plain `omh update`, not `--channel release`
+or `--channel stable`. They reject `--version`, `--package-url`, and
 `--source-ref` rather than silently installing a different release; use that
 manager directly for an intentional CLI rollback. They also refuse
 `--channel preview` (or `main`): the package carries one release wheel, so the
@@ -6656,8 +6657,9 @@ notice off too: what counts is a mode stored in
 `<omh_home>/setup-profile.json`, so a home that never answered keeps the
 notice on, and `notify` or `auto` leaves it on. `omh theme update-check off`
 turns off only the notice. `omh update-check`
-turns on a bounded, best-effort comparison against `origin/main` that runs
-right before bare `omh` opens the OMH TUI. This is `omh`'s own launch door
+turns on a bounded, best-effort comparison against the `main` branch of
+`rlaope/oh-my-hermes`, not your checkout's `origin`. It runs right before
+bare `omh` opens the OMH TUI. This is `omh`'s own launch door
 (`commands/bare_launch.py`); bare `hermes` execs your Hermes install directly and
 never passes through this process, so it never runs this check.
 
@@ -6682,7 +6684,7 @@ check stays off and the OMH TUI's update notice stays on. Changing your mind aft
 `omh update-check set`.
 
 `notify` prints a single line such as `OMH update available: 3f2a1c9 ->
-9b7e21d; run \`omh update\`` when the preview channel is behind `origin/main`,
+9b7e21d; run \`omh update\`` when the preview channel is behind upstream `main`,
 and nothing when it is current; the line prints only for a launch that
 actually ran a fresh probe, not for every launch that reuses the cache inside
 the same interval. `notify` never blocks or delays the launch either way.
@@ -6745,11 +6747,11 @@ which of these it is:
 | --- | --- | --- |
 | `fast_forward` | The branch moved forward over your recorded commit | The normal `OMH update available: <old> -> <new>` notice; the only class `auto` acts on |
 | `rewound` | The branch head is behind your recorded commit | Inconclusive, plus a recorded coverage gap |
-| `rewritten` | The two histories diverged, so a force-push replaced commits | Inconclusive, plus a gap: `origin/main history rewritten (ancestry: rewritten)` |
+| `rewritten` | The two histories diverged, so a force-push replaced commits | Inconclusive, plus a gap: `rlaope/oh-my-hermes@main history rewritten (ancestry: rewritten)` |
 | `cursor_unreachable` | The recorded commit is no longer reachable at all | Inconclusive, plus a gap |
 | `branch_recreated` | Unreachable commit and a head that went backwards in time. Labeled a heuristic, because one read cannot prove recreation | Inconclusive, plus a gap |
 | `default_branch_changed` | The repository's default branch is no longer the one being watched | The recorded position stays pinned; the notice names the old and new branch and points at `omh update-check status` |
-| `unknown` | The probe failed, or the remote answered without enough to decide (shallow or delayed visibility) | `origin/main ancestry could not be verified`, plus an open gap. Never `up_to_date` |
+| `unknown` | The probe failed, or the remote answered without enough to decide (shallow or delayed visibility) | `rlaope/oh-my-hermes@main ancestry could not be verified`, plus an open gap. Never `up_to_date` |
 
 Only a verified `fast_forward` may report `behind` or trigger `auto`. Everything
 else is reported as inconclusive with a **coverage gap**: a record of the
