@@ -389,13 +389,13 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         # deep, the next depth tier, and keeps deep's effort instead of the
         # last-resort one. Opus 5.5 is in the ultrabrain chain, so it routes
         # there at xhigh without a step.
-        astra = _active("gpt-6.2-astra", "openai-codex", "gpt")
+        astra = _active("gpt-6.3-astra", "openai-codex", "gpt")
         sol = _active("gpt-6.2-sol", "openai-codex", "gpt")
         for active, model, effort, category in (
             ([_OPUS], "ccapi/claude-opus-5-5", "xhigh", "ultrabrain"),
             ([sol], "openai-codex/gpt-6.2-sol", "high", "deep"),
             ([_KIMI], "apitopia/kimi-k3.1-pro", "high", "deep"),
-            ([astra, _OPUS], "openai-codex/gpt-6.2-astra", "xhigh", "ultrabrain"),
+            ([astra, _OPUS], "openai-codex/gpt-6.3-astra", "xhigh", "ultrabrain"),
         ):
             with self.subTest(active=[entry["model_alias"] for entry in active]):
                 route = resolve_model_route("hermes", role="brain", active_models=active)
@@ -521,13 +521,13 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             },
         }
         qwen = _active("qwen3-coder", "qwen-oauth", "qwen")
-        astra = _active("gpt-6.2-astra", "openai-codex", "gpt")
+        astra = _active("gpt-6.3-astra", "openai-codex", "gpt")
         alone = resolve_model_route("hermes", role="brain", active_models=[qwen], recommendation_overrides=overrides)
         self.assertEqual(alone["selected_model"], "qwen-oauth/qwen3-coder")
         beside = resolve_model_route(
             "hermes", role="brain", active_models=[qwen, astra], recommendation_overrides=overrides
         )
-        self.assertEqual(beside["selected_model"], "openai-codex/gpt-6.2-astra")
+        self.assertEqual(beside["selected_model"], "openai-codex/gpt-6.3-astra")
 
     def test_cli_category_routes_independently_from_role(self) -> None:
         inventory = {

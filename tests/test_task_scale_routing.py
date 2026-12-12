@@ -103,7 +103,7 @@ class TaskScaleResolutionTests(unittest.TestCase):
         self.assertEqual(small["selected_reasoning_effort"], "low")
         self.assertEqual(standard["selected_model"], "gpt-6.2-sol")
         self.assertEqual(standard["selected_reasoning_effort"], "medium")
-        self.assertEqual(large["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(large["selected_model"], "gpt-6.3-astra")
         self.assertEqual(large["selected_reasoning_effort"], "xhigh")
 
     def test_scale_moves_the_selected_model_on_claude_code(self) -> None:
@@ -139,7 +139,7 @@ class TaskScaleResolutionTests(unittest.TestCase):
         route = resolve_model_route(
             "codex", role="research", requested_scale="large", requested_depth="deep"
         )
-        self.assertEqual(route["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
         stage = _scale_stage(route)
         self.assertEqual(stage["outcome"], "skipped")
         self.assertIn("depth dial", stage["reason"])

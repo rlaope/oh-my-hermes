@@ -9,6 +9,19 @@ All notable changes will be documented here.
   `omher · ` session neither file holds (a folder chat from before `folder-chats.json`, a renamed one, a task title)
   no longer shows as a thread or in the main chat's open-threads note. A recorded thread whose title lost the prefix
   is still listed after a restart. No Hermes session is changed or deleted.
+- **GPT-6.3 Astra is onboarded and placed in the shipped chains (`gpt-6.2-astra` retired from shipped chains).**
+  OMH records the OpenAI API's exact effort ladder and limits (`low`..`max`,
+  raising `none` and `minimal` to `low`), Standard list price estimates
+  ($8/$40 per MTok, 5% cached reads), OpenAI/Codex provider eligibility, and
+  the Astra high-effort/composition calibration override (editorial and
+  unmeasured). By owner decision (2026-12-12), `gpt-6.3-astra` takes the
+  `deep-work` head at `max` ahead of `claude-opus-5-5:max` and replaces
+  `gpt-6.2-astra` in `forensics`, `ultrabrain`, `architect`,
+  `role_suggestions.main`, and the Maestro `codex` frontier slots;
+  `gpt-6.2-astra` leaves every shipped chain under the superseded-generation
+  rule while remaining recognized, contracted, priced, provider-mapped, and
+  calibrated for explicit overrides. The catalog does not establish
+  account-level availability.
 - **OMH TUI: Kanban uses the shared `❯` focus marker and hides the composer mark while focused (#3561 by @DanRioDev).**
   Kanban HUD rows, board listings, and action/filter/board/profile menus now draw the shared `CHOICE_MARK` (`❯`) in
   the existing two-cell slot, and the composer hides its `❯` prompt mark without shifting the placeholder while Kanban

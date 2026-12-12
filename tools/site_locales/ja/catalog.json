@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "89d1bed4f46cd4dea0700640aacce2b52509b9f3",
+  "source_commit": "d43a21389fa95d140a36bccf8fb16a0419d67a4e",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -66,8 +66,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "93d5c0d2147baa170786833951df4900fbb6f45e2d3c5889f5f80155b6cfcf83",
-        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f"
+        "site/index.html": "fcabb8cebf6398ac38295eaf5be94bc94520597e27a3207216fc4f9fbdffec2c",
+        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b"
       },
       "metadata": {
         "title": "Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ",
@@ -785,7 +785,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
-        "site/i18n.js": "4bdfe1beab6ca17b8b3f30548693920e53617db8cc4efdd343f505795f9a586f",
+        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
       "metadata": {
