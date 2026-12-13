@@ -741,6 +741,8 @@ export const ja: Record<Key, string> = {
   "look.zoom": "UI ズーム",
   "look.zoomAlias": "ui zoom scale shrink resize smaller larger ズーム 拡大 縮小 倍率",
   "look.zoomHint": "ウィンドウ全体を拡大・縮小します（⌘= / ⌘- / ⌘0、またはエージェントに layout.json を依頼）。",
+  "look.extras": "ビジュアル効果",
+  "look.extrasAlias": "visual extras effects animations motion aura blobs character 3d ビジュアル 効果 アニメーション オーラ ブロブ キャラクター",
   "look.aura": "入力欄のオーラ",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect オーラ パーティクル 雪 入力欄 アニメーション",
   "look.auraHint": "入力時にメッセージ欄の周囲へ柔らかなオーラと雪のパーティクルを表示します",

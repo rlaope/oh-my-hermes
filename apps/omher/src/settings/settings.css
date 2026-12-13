@@ -7,8 +7,8 @@
 }
 .st-nav {
   padding: 16px 10px;
-  border-right: 1px solid var(--line);
-  background: var(--side);
+  border-right: 1px solid var(--line-soft);
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: 2px;

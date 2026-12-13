@@ -103,13 +103,38 @@
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
-.ov-nav,
+.ov-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
 .ov-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.ov-row,
+.ov-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--body);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.ov-row:hover {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--ink);
+}
 .ov-item {
   display: flex;
   align-items: center;
@@ -402,13 +427,13 @@ div.ew-ss {
   color: var(--muted);
 }
 .ew-note {
-  margin: 6px 16px 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--body);
+  margin: 4px 16px 6px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--quiet);
 }
 .ew-nw {
   white-space: nowrap;

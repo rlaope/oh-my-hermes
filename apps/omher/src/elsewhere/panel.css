@@ -17,13 +17,13 @@
   margin-left: 0;
 }
 .pn-tab {
-  height: 28px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 7px;
   border-radius: var(--r);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--muted);
+  gap: 5px;
+  color: var(--quiet);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -35,11 +35,14 @@
   width: 14px;
   height: 14px;
   flex: none;
+  opacity: 0.76;
 }
-/* hover lights the icon only: the fill is the selected tab's. Leaving Details widens the panel by 100px, which
-   slides another tab under the pointer that just clicked; with a fill it read as a second selected tab. */
 .pn-tab:hover {
   color: var(--ink);
+}
+.pn-tab:hover svg,
+.pn-tab.on svg {
+  opacity: 1;
 }
 .pn-tab.on {
   background: var(--active-row);
