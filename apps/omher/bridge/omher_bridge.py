@@ -33,6 +33,7 @@ import binascii
 import contextlib
 import errno
 import hashlib
+import heapq
 import hmac
 import inspect
 import json
@@ -50,10 +51,12 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from datetime import date, datetime, time as datetime_time, timezone
 from http import HTTPStatus
+from itertools import chain
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -120,6 +123,7 @@ def is_slash_confirm_reply(text: str) -> bool:
 COMMAND_NAME = re.compile(r"/([\w-]+)(?:\s|$)")
 RUN_NOW_COMMANDS = frozenset({"usage", "status"})
 MAX_ELSEWHERE = 20
+ELSEWHERE_POLL_WORKERS = 4  # each connected bot checks three gateway lists together
 MAX_OPEN_MESSAGES = 200
 PEEK_CHARS = 400
 THINKING_MIN_GAP = 1.0
@@ -2296,14 +2300,15 @@ def _tail_lines(path: Path, needle: str, limit: int = USAGE_TAIL):
 
 
 def _newest(paths, n: int = USAGE_FILES) -> list[tuple[float, Path]]:
-    out = []
-    for p in paths:
-        try:
-            out.append((p.stat().st_mtime, p))
-        except OSError:
-            continue
-    out.sort(key=lambda t: -t[0])
-    return out[:n]
+    def candidates():
+        for p in paths:
+            try:
+                yield p.stat().st_mtime, p
+            except OSError:
+                continue
+
+    # Still stat every candidate. Keep only the few tails we'll read, in discovery order for tied mtimes.
+    return heapq.nlargest(n, candidates(), key=lambda item: item[0])
 
 
 def _window_label(minutes) -> str:
@@ -2868,16 +2873,18 @@ def _read_hermes_usage_tables(
                 "cost_status" if "cost_status" in cols else "''",
                 "last_seen",
             ]
-            rows = con.execute(
+            # Release the SQLite reader before processing a large profile, then discard raw rows as
+            # their normalized entries are retained. A failed read still skips the profile as a unit.
+            rows = deque(con.execute(
                 f"SELECT {', '.join(sel)} FROM session_model_usage WHERE last_seen >= ?",
                 (cutoff_month,),
-            ).fetchall()
+            ))
         except sqlite3.Error:
             continue
         finally:
             con.close()
 
-        for row in rows:
+        while rows:
             (
                 sid,
                 raw_model,
@@ -2893,7 +2900,7 @@ def _read_hermes_usage_tables(
                 raw_est,
                 raw_cost_status,
                 raw_seen,
-            ) = row
+            ) = rows.popleft()
             mode = str(raw_mode or "").strip().lower()
             cost_status = str(raw_cost_status or "").strip().lower()
             provider = _clean_api_provider(raw_prov)
@@ -2937,7 +2944,7 @@ def _read_hermes_usage_tables(
 
     by_provider: dict[str, dict] = {}
     sub_buckets: dict[str, dict] = {}
-    for seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost in (*deduped.values(), *anonymous_rows):
+    for seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
         if sub_bucket is not None:
             if seen >= cutoff_week and sub_bucket != "other":
                 sb = sub_buckets.get(sub_bucket)
@@ -11754,24 +11761,23 @@ def read_session_facts(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
     db = profile_dir / "state.db"
     if not ids or not db.is_file():
         return {}
+    ids = list(dict.fromkeys(ids))
     marks = ",".join("?" * len(ids))
     try:
         con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
         try:
             origins = con.execute(f"SELECT id, origin_json FROM sessions WHERE id IN ({marks})", ids).fetchall()
             try:
-                # One session's newest answer is found by walking that session's rows newest first and stopping at
-                # the first assistant row with text (idx_messages_session_id on (session_id, id)), so a session
-                # costs its few newest rows instead of every row it ever saved. The old `MAX(id) ... GROUP BY
-                # session_id` could not stop early: role and content live in the row, so the same index had to read
-                # every row of each session to see them. The ids still come from `messages` itself, so a row whose
-                # session is gone is answered as before.
+                # Start one reverse index walk per requested id. Rediscovering those ids with DISTINCT on
+                # messages visits the entire index range even when the newest row already answers the query.
+                # A message whose session row is gone still qualifies.
+                values = ",".join("(?)" for _ in ids)
                 replies = con.execute(
-                    "SELECT m.session_id, m.content, m.timestamp FROM messages m JOIN ("
-                    "SELECT d.sid AS sid, (SELECT m2.id FROM messages m2 WHERE m2.session_id = d.sid"
+                    f"WITH requested(sid) AS (VALUES {values}) "
+                    "SELECT m.session_id, m.content, m.timestamp FROM requested d JOIN messages m"
+                    " ON m.id = (SELECT m2.id FROM messages m2 WHERE m2.session_id = d.sid"
                     " AND m2.role = 'assistant' AND m2.content IS NOT NULL AND TRIM(m2.content) <> ''"
-                    " ORDER BY m2.id DESC LIMIT 1) AS mid FROM (SELECT DISTINCT session_id AS sid FROM messages"
-                    f" WHERE session_id IN ({marks})) d) x ON m.id = x.mid",
+                    " ORDER BY m2.id DESC LIMIT 1)",
                     ids).fetchall()
             except sqlite3.Error:
                 replies = []
@@ -14192,6 +14198,8 @@ class Bridge:
         # drawn live before its sender's ack was seen, drawn again with that bot once the ack comes
         self.unproved: dict[str, tuple[str, str, dict]] = {}
         self.clients: set = set()
+        self._send_locks: dict[object, asyncio.Lock] = {}
+        self._broadcasts = 0
         self.server = None
         self.port = 0
         self._env_lock = asyncio.Lock()
@@ -14382,6 +14390,7 @@ class Bridge:
 
     async def _handler(self, ws) -> None:
         self.clients.add(ws)
+        self._send_locks[ws] = asyncio.Lock()
         try:
             async for raw in ws:
                 self._spawn(self._handle_frame(ws, raw))
@@ -14389,18 +14398,36 @@ class Bridge:
             pass
         finally:
             self.clients.discard(ws)
+            self._send_locks.pop(ws, None)
             if not self.clients:
                 await self._close_voice_streams()
                 await self._fail_closed_device_asks("omher desktop UI disconnected")
 
-    async def _send(self, ws, obj: dict) -> None:
+    async def _send(self, ws, obj: dict | str) -> None:
         with contextlib.suppress(Exception):
-            await ws.send(json.dumps(obj, ensure_ascii=False))
+            async with self._send_locks.get(ws) or contextlib.nullcontext():
+                await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
     async def emit(self, event: str, bot: str, **fields) -> None:
+        if not self.clients:
+            return
         frame = {"event": event, "bot": bot, **fields}
-        for ws in list(self.clients):
-            await self._send(ws, frame)
+        # Keep the common one-page path inline. If a second page just left, an earlier broadcast
+        # may still be scheduled and an inline send would overtake it before it acquired its lock.
+        if len(self.clients) == 1 and not self._broadcasts:
+            await self._send(next(iter(self.clients)), frame)
+            return
+        # A slow page must not delay this event reaching another. Keep per-page order, and wait for
+        # all writes before the gateway pump reads the next event so background sends cannot pile up.
+        try:
+            encoded = json.dumps(frame, ensure_ascii=False)
+        except (TypeError, ValueError, RecursionError):
+            return
+        self._broadcasts += 1
+        try:
+            await asyncio.gather(*(self._send(ws, encoded) for ws in self.clients))
+        finally:
+            self._broadcasts -= 1
 
     async def _handle_frame(self, ws, raw) -> None:
         rid = None
@@ -14669,13 +14696,15 @@ class Bridge:
 
     async def _call(self, conn: Conn, method: str, **params):
         """RPC with connection-loss handling: a dead gateway turns the bot offline."""
+        client = conn.client
         try:
             return await conn.call(method, **params)
         except BridgeError:
             raise
         except Exception as e:
             if _named(e, "GatewayClientError") and not _named(e, "GatewayRPCError"):
-                await self._drop(conn, reason=str(e))
+                if conn.client is client:  # a late poll failure must not drop a new connection
+                    await self._drop(conn, reason=str(e))
                 raise BridgeError("bot_offline", f"{conn.name} lost its gateway: {e}")
             raise
 
@@ -20895,16 +20924,27 @@ class Bridge:
         return len(added)
 
     async def poll_elsewhere_once(self) -> None:
-        for conn in list(self.conns.values()):
-            if not conn.connected:
-                continue
-            try:
-                sig = [(a["id"], a["running"], a["message_count"]) for a in await self._elsewhere(conn)]
-            except Exception:
-                continue
-            if conn.elsewhere_sig is not None and sig != conn.elsewhere_sig:
-                await self.emit("elsewhere.update", conn.name)
-            conn.elsewhere_sig = sig
+        # A slow gateway should not hold up the other bots. Workers share one snapshot on this event loop.
+        connected = [conn for conn in self.conns.values() if conn.connected]
+        pending = iter(connected)
+
+        async def poll() -> None:
+            for conn in pending:
+                dropped = conn.dropped
+                if not conn.connected or self.conns.get(conn.name) is not conn:
+                    continue
+                try:
+                    sig = [(a["id"], a["running"], a["message_count"]) for a in await self._elsewhere_rows(conn)]
+                except Exception:
+                    continue
+                if dropped.is_set() or dropped is not conn.dropped or self.conns.get(conn.name) is not conn:
+                    continue  # a late answer from a lost connection must not advance its replacement
+                changed = conn.elsewhere_sig is not None and sig != conn.elsewhere_sig
+                conn.elsewhere_sig = sig
+                if changed:
+                    await self.emit("elsewhere.update", conn.name)
+
+        await asyncio.gather(*(poll() for _ in range(min(len(connected), ELSEWHERE_POLL_WORKERS))))
 
     async def _watch(self) -> None:
         self.poll_routines()  # baseline: nothing that already ran is announced
@@ -21241,7 +21281,8 @@ class Bridge:
         self._disbanded_rooms[key] = (now, ids)
         return ids
 
-    async def _elsewhere(self, conn: Conn) -> list[dict]:
+    async def _elsewhere_rows(self, conn: Conn) -> list[dict]:
+        """The same filtered, ordered window drives both change detection and the displayed list."""
         stored, live, active = await asyncio.gather(
             self._list(conn, limit=60, scope="stored"), self._list(conn, limit=60),
             self._call(conn, "session.active_list"), return_exceptions=True)
@@ -21279,7 +21320,10 @@ class Bridge:
                         "last_active": float(r.get("last_active") or started),
                         "message_count": int(r.get("message_count") or 0), "running": bool(r.get("running"))})
         out.sort(key=lambda a: a["last_active"], reverse=True)
-        out = out[:MAX_ELSEWHERE]
+        return out[:MAX_ELSEWHERE]
+
+    async def _elsewhere(self, conn: Conn) -> list[dict]:
+        out = await self._elsewhere_rows(conn)
         facts = await asyncio.to_thread(read_session_facts, conn.bot["path"], [a["id"] for a in out])
         for a in out:
             f = facts.get(a["id"]) or {}
