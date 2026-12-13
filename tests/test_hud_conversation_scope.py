@@ -315,6 +315,158 @@ class HudConversationScopeTests(unittest.TestCase):
         self.assertEqual(paired['todo']['title'], 'Private plan')
         self.assertEqual((unmapped['todo']['title'], unmapped['todo']['status']), ('', 'absent'))
 
+    def test_plan_todo_survives_compaction_continuation_without_leaking_to_branches(self):
+        # Context compaction rotates the session id (`parent_session_id` with `end_reason='compression'`).
+        # A plan declared before compaction must stay visible on the continuation segment, while
+        # branches and unrelated sessions must not borrow it.
+        self.build()
+        with closing(sqlite3.connect(self.hermes / 'state.db')) as db, db:
+            for column in ('parent_session_id TEXT', 'end_reason TEXT', 'source TEXT', 'ended_at REAL'):
+                db.execute('ALTER TABLE sessions ADD COLUMN ' + column)
+            db.execute("UPDATE sessions SET end_reason='compression', ended_at=?, source='tui' WHERE id=?",
+                       (NOW - 400, PARENT_ID))
+            for sid, parent, config, source in (
+                ('continued', PARENT_ID, {}, 'tui'),
+                ('branch', PARENT_ID, {'_branched_from': PARENT_ID}, 'tui'),
+            ):
+                db.execute('INSERT INTO sessions (id, model, model_config, started_at, parent_session_id, source) VALUES (?, ?, ?, ?, ?, ?)',
+                           (sid, 'gpt-5.6-sol', json.dumps(config), NOW - 400, parent, source))
+        from omh.plugin_bundle.omh.todo_store import TODO_SCHEMA_VERSION, todo_path
+        from datetime import datetime, timezone
+        fresh_iso = datetime.fromtimestamp(NOW - 60, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        newer_iso = datetime.fromtimestamp(NOW - 10, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        prior_path = todo_path(self.omh, PARENT_ID)
+        prior_path.parent.mkdir(parents=True, exist_ok=True)
+        prior_path.write_text(json.dumps({
+            'schema_version': TODO_SCHEMA_VERSION, 'session_ref': PARENT_ID,
+            'updated_at': fresh_iso, 'title': 'Compacted plan',
+            'items': [{'text': 'Carry over step', 'state': 'active'}],
+        }))
+        with mock.patch('omh.plugin_bundle.omh.runtime_reader._seconds_since', return_value=60.0):
+            continued = self.hud(session_ref='continued')['todo']
+            branched = self.hud(session_ref='branch')['todo']
+            other = self.hud(session_ref='other-owner')['todo']
+        self.assertEqual((continued['title'], continued['status'], continued['own_record']),
+                         ('Compacted plan', 'established', True))
+        self.assertEqual((branched['status'], branched['own_record']), ('absent', False))
+        self.assertEqual((other['status'], other['own_record']), ('absent', False))
+        # Once the continuation segment writes its own plan, that record takes precedence.
+        own_path = todo_path(self.omh, 'continued')
+        own_path.write_text(json.dumps({
+            'schema_version': TODO_SCHEMA_VERSION, 'session_ref': 'continued',
+            'updated_at': newer_iso, 'title': 'Newer continuation plan',
+            'items': [{'text': 'Next step', 'state': 'active'}],
+        }))
+        with mock.patch('omh.plugin_bundle.omh.runtime_reader._seconds_since', return_value=10.0):
+            replaced = self.hud(session_ref='continued')['todo']
+        self.assertEqual((replaced['title'], replaced['status'], replaced['own_record']),
+                         ('Newer continuation plan', 'established', True))
+
+    def test_plan_todo_compaction_lifecycle_advance_clear_hold_and_checkpoint(self):
+        # Every todo mutation path (advance, clear, set-then-clear, native todo_list hold/clear,
+        # plan_stage_gate, and completion checkpoint) must agree with HUD reads across compaction.
+        from omh.plugin_bundle.omh import plan_stage_gate
+        from omh.plugin_bundle.omh.completion_store import completion_action
+        from omh.plugin_bundle.omh.native_todo import held_native_write_note, project_native_todo
+        from omh.plugin_bundle.omh.todo_store import (
+            PLAN_STAGE_ACCEPTED,
+            PLAN_STAGE_AWAITING_ACCEPTANCE,
+            advance_todo_item,
+            build_todo_record,
+            clear_todo,
+            todo_path,
+            write_todo,
+        )
+
+        self.build()
+        with closing(sqlite3.connect(self.hermes / 'state.db')) as db, db:
+            for column in ('parent_session_id TEXT', 'end_reason TEXT', 'source TEXT', 'ended_at REAL'):
+                db.execute('ALTER TABLE sessions ADD COLUMN ' + column)
+            db.execute("UPDATE sessions SET end_reason='compression', ended_at=?, source='tui' WHERE id=?",
+                       (NOW - 400, PARENT_ID))
+            for sid, parent, config, source in (
+                ('continued', PARENT_ID, {}, 'tui'),
+                ('branch', PARENT_ID, {'_branched_from': PARENT_ID}, 'tui'),
+            ):
+                db.execute('INSERT INTO sessions (id, model, model_config, started_at, parent_session_id, source) VALUES (?, ?, ?, ?, ?, ?)',
+                           (sid, 'gpt-5.6-sol', json.dumps(config), NOW - 400, parent, source))
+
+        # 1) Plan awaiting acceptance on PARENT_ID holds native todo_list and blocks edits on 'continued',
+        #    can be advanced from 'continued', and can be cleared cleanly from 'continued'.
+        held_record = build_todo_record(
+            'Awaiting plan',
+            [{'text': 'Review scope', 'state': 'active'}, {'text': 'Ship fix', 'state': 'pending'}],
+            source='omh_todo', session_ref=PARENT_ID, plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE,
+        )
+        write_todo(self.omh, held_record, hermes_home=self.hermes)
+        # Native todo_list on 'continued' must NOT bypass PARENT_ID's omh_todo hold.
+        native_outcome = project_native_todo(
+            tool_name='todo_list',
+            args={'todos': [{'id': '1', 'content': 'Overwrite attempt', 'status': 'in_progress'}]},
+            result={'todos': [{'id': '1', 'content': 'Overwrite attempt', 'status': 'in_progress'}]},
+            status='ok', session_ref='continued', omh_home=str(self.omh), hermes_home=str(self.hermes),
+        )
+        self.assertEqual(native_outcome, 'held_by_omh_todo')
+        self.assertIn('plan awaiting acceptance', held_native_write_note('continued', self.omh, hermes_home=self.hermes))
+        # plan_stage_gate sees the awaiting plan on 'continued', and advance works in place.
+        gate_before = plan_stage_gate.plan_stage_edit_directive(
+            tool_name='patch', session_id='continued', omh_home=str(self.omh), hermes_home=str(self.hermes),
+        )
+        self.assertIsNotNone(gate_before)
+        self.assertEqual(gate_before['action'], 'approve')
+        advanced = advance_todo_item(
+            self.omh, item=1, item_text='Review scope', state='done',
+            source='omh_todo', session_ref='continued', hermes_home=self.hermes,
+        )
+        self.assertEqual(advanced['items'][0]['state'], 'done')
+        # Branch cannot clear PARENT_ID's plan.
+        self.assertFalse(clear_todo(self.omh, 'branch', hermes_home=self.hermes))
+        self.assertTrue(todo_path(self.omh, PARENT_ID).is_file())
+        # 'continued' CAN clear it, which immediately unblocks plan_stage_gate.
+        self.assertTrue(clear_todo(self.omh, 'continued', hermes_home=self.hermes))
+        self.assertFalse(todo_path(self.omh, PARENT_ID).exists())
+        self.assertEqual(self.hud(session_ref='continued')['todo']['status'], 'absent')
+        self.assertIsNone(plan_stage_gate.plan_stage_edit_directive(
+            tool_name='patch', session_id='continued', omh_home=str(self.omh), hermes_home=str(self.hermes),
+        ))
+
+        # 2) Writing a new plan on 'continued' supersedes PARENT_ID so a later clear never resurrects PARENT_ID.
+        old_rec = build_todo_record('Old plan', [{'text': 'Old step', 'state': 'active'}], source='omh_todo', session_ref=PARENT_ID)
+        write_todo(self.omh, old_rec, hermes_home=self.hermes)
+        new_rec = build_todo_record('New plan', [{'text': 'New step', 'state': 'active'}], source='omh_todo', session_ref='continued')
+        write_todo(self.omh, new_rec, hermes_home=self.hermes)
+        self.assertFalse(todo_path(self.omh, PARENT_ID).exists())
+        self.assertTrue(clear_todo(self.omh, 'continued', hermes_home=self.hermes))
+        self.assertEqual(self.hud(session_ref='continued')['todo']['status'], 'absent')
+
+        # 3) Emptying native todo_list on 'continued' removes PARENT_ID's plain plan with no resurrection.
+        plain_rec = build_todo_record('Plain plan', [{'text': 'Step 1', 'state': 'active'}], source='todo_list', session_ref=PARENT_ID)
+        write_todo(self.omh, plain_rec, hermes_home=self.hermes)
+        cleared_native = project_native_todo(
+            tool_name='todo_list', args={'todos': []}, result={'todos': []},
+            status='ok', session_ref='continued', omh_home=str(self.omh), hermes_home=str(self.hermes),
+        )
+        self.assertEqual(cleared_native, 'cleared')
+        self.assertEqual(self.hud(session_ref='continued')['todo']['status'], 'absent')
+
+        # 4) Accepted plan on PARENT_ID can be checkpointed from 'continued' (and not from 'branch').
+        self.clock.stop()
+        accepted_rec = build_todo_record(
+            'Accepted plan', [{'text': 'Deliver PR', 'state': 'active'}],
+            source='omh_todo', session_ref=PARENT_ID, plan_stage=PLAN_STAGE_ACCEPTED,
+        )
+        write_todo(self.omh, accepted_rec, hermes_home=self.hermes)
+        cp = completion_action(
+            {'action': 'checkpoint', 'accepted': True, 'revision': 'rev-1', 'environment': 'local'},
+            session='continued', hermes_home=self.hermes,
+        )
+        self.assertEqual(cp['status'], 'written')
+        branch_cp = completion_action(
+            {'action': 'checkpoint', 'accepted': True, 'revision': 'rev-1', 'environment': 'local'},
+            session='branch', hermes_home=self.hermes,
+        )
+        self.assertEqual(branch_cp['status'], 'invalid_completion')
+
     def _panel(self, payload, cols):
         return [line_text(line) for line in panel_lines(payload, cols, 30, DEFAULT_THEME, 0.0)]
 

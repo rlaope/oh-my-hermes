@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: Agents points to the DAG above when every subagent is drawn there, and Plan keeps full todo continuity across compacted segments (#3597).**
+  When a chat's native subagents are all drawn in the DAG section above (including `counts_only` and layered-cut graphs, while excluding unstarted `waiting`/`prepared` plan nodes), `agentTally()` now exposes `inGraph` so the Agents section shows `<N> subagent(s) shown in DAG above` instead of contradicting DAG with `No subagents or routes in this chat`. Plan reads, writes, advances, clears, `todo_list` holds, and completion checkpoints now share `todo_session_lineage()` across verified compaction continuations (without leaking to branches or other chats), and the empty-plan description clarifies that an OMH workflow or todo checklist populates Plan.
 - **Hermes Kanban workers route OMH workflow hints from the task body (title fallback), never board metadata or comments (#3592).**
   Initial worker prompts assembled by Hermes (`# Kanban task <id>: ...` with `work kanban task <id>`) now extract `## Body` (falling back to the title when the body is empty) for workflow routing and candidate ranking while keeping the full card context for the worker and downstream handoffs. Preloaded-skill/review-lane turns (`sdlc-review` or pinned `task.skills`) and Kanban recovery/stop nudges are treated as host-command turns so OMH does not inject competing workflow hints.
 

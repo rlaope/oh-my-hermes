@@ -22,7 +22,8 @@ from .awareness_delivery import _awareness_delivery_lock, _write_delivery_record
 from .project_identity import project_identity_root
 from .todo_store import (
     TODO_DONE_BINDING_KEYS, TODO_SCHEMA_VERSION, TODO_STALE_SECONDS, MAX_TODO_RECORD_BYTES,
-    TodoStoreError, _reject_symlink_ancestry, todo_path, validate_todo_items,
+    TodoStoreError, _reject_symlink_ancestry, resolve_todo_record_path, todo_session_lineage,
+    validate_todo_items,
 )
 
 SCHEMA = 'native_completion/v1'
@@ -225,14 +226,16 @@ def _result(value, count):
             'findings': _texts(value['findings']), 'references': safe_refs}
 
 
-def _checkpoint(home, session, args, binding):
+def _checkpoint(home, session, args, binding, *, hermes_home=None):
     if args.get('accepted') is not True:
         raise CompletionValidationError('Checkpoint only after the person accepts this exact scope')
-    path = todo_path(home, session)
+    resolved_hermes = hermes_home if hermes_home is not None else runtime_paths.default_hermes_home()
+    lineage = set(todo_session_lineage(session, hermes_home=resolved_hermes))
+    path = resolve_todo_record_path(home, session, hermes_home=resolved_hermes)
     _reject_symlink_ancestry(path, root=home)
     todo = _read_metadata(path, MAX_TODO_RECORD_BYTES)
     if (not isinstance(todo, dict) or todo.get('schema_version') != TODO_SCHEMA_VERSION
-            or todo.get('session_ref') != session
+            or todo.get('session_ref') not in lineage
             or time.time() - path.stat().st_mtime > TODO_STALE_SECONDS):
         raise CompletionValidationError('A fresh, session-owned todo record is required')
     updated = datetime.fromisoformat(_text(todo.get('updated_at'), maximum=64)).timestamp()
@@ -347,7 +350,7 @@ def read_completion_dossiers(home, *, session_ref='', checkpoint_id='', revision
             'checkpoint_count': len(checkpoints), 'dossiers': dossiers}
 
 
-def completion_action(args, *, session):
+def completion_action(args, *, session, hermes_home=None):
     """Model-selected actions on the existing native todo tool, never router I/O."""
     action = args['action']
     base = {'schema_version': SCHEMA, 'claim_boundary': CLAIM_BOUNDARY}
@@ -371,7 +374,7 @@ def completion_action(args, *, session):
                 if action == 'checkpoint':
                     if len(data['checkpoints']) >= MAX_CHECKPOINTS:
                         raise CompletionValidationError('Completion checkpoint capacity reached; archive offline before adding more')
-                    c = _checkpoint(home, session, args, binding)
+                    c = _checkpoint(home, session, args, binding, hermes_home=hermes_home)
                     data['checkpoints'].append(c)
                 else:
                     c = _select(data, args.get('checkpoint_id'), binding)

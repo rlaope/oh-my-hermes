@@ -33,6 +33,7 @@ from typing import Any, Callable, Iterator
 # import omh core; a copy here would be the third, and the policy gate in
 # `tests/test_journal_lock_portability.py` exists to stop exactly that.
 from .awareness_delivery import _awareness_delivery_lock
+from . import live_session as _live_session
 from .native_tools import NATIVE_CANCELLED_REASON, NATIVE_TODO_TOOL
 from .todo_evidence import EVIDENCE_KINDS, evidence_key, valid_evidence
 from .todo_templates import (
@@ -779,7 +780,63 @@ def todo_session_dir(omh_home: Path) -> Path:
     return omh_home / "runtime" / TODO_SESSION_DIRNAME
 
 
-def write_todo(omh_home: Path, record: dict[str, Any]) -> Path:
+def todo_session_lineage(
+    session_ref: object, *, hermes_home: str | Path | None = None
+) -> list[str]:
+    """``session_ref`` followed by its verified compaction ancestors (closest first).
+
+    Follows verified ``compression`` continuations only (`live_session.compaction_ancestors`),
+    never branches, delegate children, resets, or tool rows.
+    """
+    reference = strip_control_characters(session_ref)[:MAX_TODO_SESSION_REF_CHARS]
+    if not reference:
+        return []
+    if hermes_home is None:
+        return [reference]
+    hermes_str = str(hermes_home).strip()
+    if not hermes_str:
+        return [reference]
+    result = _live_session.compaction_ancestors(hermes_str, reference)
+    ancestors = [
+        cleaned
+        for raw in (result.get("ancestors") or [])
+        if (cleaned := strip_control_characters(raw)[:MAX_TODO_SESSION_REF_CHARS])
+        and cleaned != reference
+    ]
+    return [reference, *dict.fromkeys(ancestors)]
+
+
+def resolve_todo_record_path(
+    omh_home: Path, session_ref: object = "", *, hermes_home: str | Path | None = None
+) -> Path:
+    """Path holding ``session_ref``'s todo record (or its closest compaction ancestor's)."""
+    reference = strip_control_characters(session_ref)[:MAX_TODO_SESSION_REF_CHARS]
+    primary = todo_path(omh_home, reference)
+    if not reference or primary.is_file() or hermes_home is None or not primary.parent.is_dir():
+        return primary
+    for ancestor in todo_session_lineage(reference, hermes_home=hermes_home)[1:]:
+        candidate = todo_path(omh_home, ancestor)
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    return primary
+
+
+def clear_session_todo(
+    omh_home: Path, session_ref: object, *, hermes_home: str | Path | None = None
+) -> bool:
+    """Remove per-session todo file(s) for ``session_ref`` and any compaction ancestors, leaving home-wide ``todo.json`` untouched."""
+    lineage = todo_session_lineage(session_ref, hermes_home=hermes_home)
+    if not lineage:
+        return False
+    removed = False
+    for sid in lineage:
+        removed = remove_todo_file(omh_home, todo_path(omh_home, sid)) or removed
+    return removed
+
+
+def write_todo(
+    omh_home: Path, record: dict[str, Any], *, hermes_home: str | Path | None = None
+) -> Path:
     """Write ``record`` to the file its ``session_ref`` selects.
 
     Taken under the record's lock, and that is not about this write on its
@@ -802,6 +859,13 @@ def write_todo(omh_home: Path, record: dict[str, Any]) -> Path:
     with _todo_record_lock(destination, root=omh_home):
         _replace_todo_record(destination)(record)
     if session_ref:
+        # Supersede any older compacted segment's record so a later clear of
+        # this segment cannot resurrect the previous segment's plan.
+        if hermes_home is not None:
+            for ancestor in todo_session_lineage(session_ref, hermes_home=hermes_home)[1:]:
+                ancestor_path = todo_path(omh_home, ancestor)
+                if ancestor_path != destination:
+                    remove_todo_file(omh_home, ancestor_path)
         _prune_session_records(omh_home, keep=destination)
     return destination
 
@@ -904,6 +968,7 @@ def advance_todo_item(
     blocked_reason: object = "",
     deferred_reason: object = "",
     observed_calls: Callable[[str, set[str]], list[dict[str, Any]]] | None = None,
+    hermes_home: str | Path | None = None,
 ) -> dict[str, Any]:
     """Change ONE item's state on an existing record, and return the new record.
 
@@ -978,7 +1043,7 @@ def advance_todo_item(
     Leaving done always drops ``done_at``. A call whose record is identical
     to the stored one apart from its stamp is not written at all.
     """
-    destination = todo_path(omh_home, session_ref)
+    destination = resolve_todo_record_path(omh_home, session_ref, hermes_home=hermes_home)
     _reject_symlink_ancestry(destination, root=omh_home)
     # Asked before the lock, because taking one means creating a file in a
     # directory that may not exist, and the OSError that produces would
@@ -1096,12 +1161,13 @@ def advance_todo_item(
         # surfaces that leave its items to Hermes' own panel keep doing so.
         # ``source`` names the writer only for a record that names none.
         stored_source = record.get("source", "")
+        stored_session_ref = record.get("session_ref", "")
         try:
             advanced = build_todo_record(
                 record.get("title", ""),
                 items,
                 source=stored_source if isinstance(stored_source, str) and stored_source else source,
-                session_ref=session_ref,
+                session_ref=stored_session_ref if isinstance(stored_session_ref, str) and stored_session_ref else session_ref,
                 deferred_reason=deferred_reason,
                 template=stored_template,
                 plan_stage=stored_plan_stage,
@@ -1223,27 +1289,36 @@ def _read_todo_record(path: Path) -> dict[str, Any] | None:
     return record if isinstance(record, dict) else None
 
 
-def read_todo_record(omh_home: Path, session_ref: object = "") -> dict[str, Any] | None:
-    """The raw record ``session_ref`` selects, or ``None``; see `_read_todo_record`."""
-    return _read_todo_record(todo_path(omh_home, session_ref))
+def read_todo_record(
+    omh_home: Path, session_ref: object = "", *, hermes_home: str | Path | None = None
+) -> dict[str, Any] | None:
+    """The raw record ``session_ref`` selects (or its closest compaction ancestor's), or ``None``."""
+    return _read_todo_record(resolve_todo_record_path(omh_home, session_ref, hermes_home=hermes_home))
 
 
-def clear_todo(omh_home: Path, session_ref: object = "") -> bool:
+def clear_todo(
+    omh_home: Path, session_ref: object = "", *, hermes_home: str | Path | None = None
+) -> bool:
     """Remove the todo record ``session_ref`` selects.
 
-    A session clearing its plan also removes the home-wide record when that
-    record is one the session renders: unstamped (an operator's
-    `omh runtime todo set`, which the reader shows to the live session), or
-    stamped by this very session (the layout that predates per-session
-    files). It never touches another session's stamped record, so a clear
-    always answers for what the caller was looking at and nothing else.
+    A session clearing its plan also removes any compacted ancestor's per-session
+    record (so clearing on a continuation segment never resurrects an earlier
+    segment's plan) and the home-wide record when that record is one the session
+    renders: unstamped (an operator's `omh runtime todo set`, which the reader
+    shows to the live session), or stamped by this session lineage. It never
+    touches another session's stamped record, so a clear always answers for what
+    the caller was looking at and nothing else.
     """
     reference = strip_control_characters(session_ref)[:MAX_TODO_SESSION_REF_CHARS]
-    removed = remove_todo_file(omh_home, todo_path(omh_home, reference))
-    if reference:
-        legacy = todo_path(omh_home)
-        if _stamped_session_ref(legacy) in {"", reference}:
-            removed = remove_todo_file(omh_home, legacy) or removed
+    if not reference:
+        return remove_todo_file(omh_home, todo_path(omh_home))
+    lineage = todo_session_lineage(reference, hermes_home=hermes_home)
+    removed = False
+    for sid in lineage:
+        removed = remove_todo_file(omh_home, todo_path(omh_home, sid)) or removed
+    legacy = todo_path(omh_home)
+    if _stamped_session_ref(legacy) in {"", *lineage}:
+        removed = remove_todo_file(omh_home, legacy) or removed
     return removed
 
 

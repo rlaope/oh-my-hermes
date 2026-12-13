@@ -1278,7 +1278,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # hold kept out of the record (`native_todo`): the only place the
         # model learns why its list and the plan line disagree. A fork that
         # shares the session's id never reaches here (top of this hook).
-        held_note = held_native_write_note(session_id.strip(), omh_home)
+        held_note = held_native_write_note(session_id.strip(), omh_home, hermes_home=hermes_home)
         if held_note:
             context_parts.append(held_note)
         workflow_context = active_workflow_context(
