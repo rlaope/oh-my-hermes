@@ -560,24 +560,38 @@ let sweeping = false;
 function sweep(): void {
   if (sweeping) return;
   const now = Date.now();
-  if (![...states.values()].some((s) => due(s, now))) return;
+  const queue = [...states.values()].filter((s) => due(s, now)).reverse();
+  if (!queue.length) return;
   sweeping = true;
   void loadSerialize().then(
-    (Ctor) => {
-      // One park per task. A park serializes a whole scrollback (about 18 ms for 2 MiB); run back to back in one task,
-      // twenty terminals hidden together held the page for about half a second in WebKit, which paints only between
-      // tasks. Each terminal is asked again right before its turn: it may have come back on the page, printed, or gone.
-      const queue = [...states.values()];
-      const next = () => {
-        const s = queue.shift();
-        if (!s) {
-          sweeping = false;
-          return;
+    async (Ctor) => {
+      // WebKit can throttle a chain of zero-delay timers in a hidden window. Post one local task at
+      // a time instead, so a large scrollback never holds up the next paint for the whole sweep.
+      let channel: MessageChannel | undefined;
+      try {
+        if (queue.length > 1 && typeof MessageChannel !== "undefined") {
+          try {
+            channel = new MessageChannel();
+          } catch {
+            // The runtime exposes the API but does not allow creating a channel.
+          }
         }
-        if (due(s, Date.now())) park(s, Ctor);
-        setTimeout(next, 0);
-      };
-      next();
+        while (queue.length) {
+          const s = queue.pop()!;
+          if (!due(s, Date.now())) continue; // shown, printed or closed while another terminal parked
+          park(s, Ctor);
+          if (!queue.length) break;
+          await new Promise<void>((resume) => {
+            if (!channel) return void setTimeout(resume, 0);
+            channel.port1.onmessage = () => resume();
+            channel.port2.postMessage(null);
+          });
+        }
+      } finally {
+        channel?.port1.close();
+        channel?.port2.close();
+        sweeping = false;
+      }
     },
     () => {
       sweeping = false; // the chunk would not load: nothing is parked
