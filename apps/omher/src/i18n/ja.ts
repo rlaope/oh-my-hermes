@@ -3122,6 +3122,7 @@ export const ja: Record<Key, string> = {
   "voice.errBridge": "omher のブリッジにつながっていません",
   "voice.errFailed": "音声がうまくいきませんでした",
   "voice.errPlayback": "このウィンドウで音声を再生できませんでした",
+  "voice.errAudioCapture": "このウィンドウではリアルタイムのマイク音声を取得できません（Web Audio が利用できません）",
   "voice.micDenied": "omher はマイクを使えません",
   "voice.micAllowMac": "システム設定 › プライバシーとセキュリティ › マイク で omher を許可してから、もう一度試してください。",
   "voice.micAllowWindows": "設定 › プライバシーとセキュリティ › マイク でマイクへのアクセス（デスクトップアプリを含む）を許可してから、もう一度試してください。",

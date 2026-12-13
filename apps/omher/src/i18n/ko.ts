@@ -3122,6 +3122,7 @@ export const ko: Record<Key, string> = {
   "voice.errBridge": "omher 브리지가 연결되어 있지 않아요",
   "voice.errFailed": "음성이 동작하지 않았어요",
   "voice.errPlayback": "이 창에서 오디오를 재생하지 못했어요",
+  "voice.errAudioCapture": "이 창에서 실시간 마이크 오디오를 읽을 수 없어요 (Web Audio를 사용할 수 없음)",
   "voice.micDenied": "omher가 마이크를 쓸 수 없어요",
   "voice.micAllowMac": "시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 omher를 허용한 뒤 다시 해 보세요.",
   "voice.micAllowWindows": "설정 › 개인 정보 및 보안 › 마이크에서 마이크 접근(데스크톱 앱 포함)을 허용한 뒤 다시 해 보세요.",
