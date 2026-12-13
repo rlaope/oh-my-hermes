@@ -494,25 +494,31 @@ export function live(term: Terminal): Terminal {
   const s = states.get(next);
   // the snapshot is not the program's output: it neither counts as output nor waits for an ack. It is pending, though:
   // parked again before xterm has taken all of it, the next snapshot would miss the rest
-  if (!s)
-    next.write(p.snapshot, () => {
-      putCarried(next, p.carried);
-      if (p.restored >= 0) markRestored(next, p.restored);
-      restoring.delete(next);
-    });
-  else {
-    s.pending++;
-    // the write callback runs before xterm parses the next write, so the program's next bytes see it all
-    const took = () => {
-      putCarried(next, p.carried);
-      if (p.restored >= 0) markRestored(next, p.restored);
-      restoring.delete(next);
-      s.pending--;
-    };
-    if (s.held) s.held.push(() => next.write(p.snapshot, took));
-    else next.write(p.snapshot, took); // xterm decodes UTF-8 bytes itself
-  }
+  if (s) s.pending++;
+  const restore = () => writeSnapshot(next, p.snapshot, () => {
+    putCarried(next, p.carried);
+    if (p.restored >= 0) markRestored(next, p.restored);
+    restoring.delete(next);
+    if (s) s.pending--;
+  });
+  if (s?.held) s.held.push(restore);
+  else restore();
   return next;
+}
+
+/** xterm 6 keeps a Uint32 parser buffer sized by its largest input, up to 512 KiB, even after reset
+ *  and disposal. Enqueue consecutive views together so the parser can reuse 64 KiB for a large snapshot.
+ *  Its streaming UTF-8 decoder and escape parser carry split sequences. The final callback restores the
+ *  saved cursor and modes before any later program output is parsed. */
+export function writeSnapshot(term: Terminal, snapshot: Uint8Array, taken: () => void): void {
+  const size = 16 * 1024;
+  let offset = 0;
+  // Hidden WebKit windows throttle xterm's parser continuations. Avoid a chain of delayed
+  // callbacks there by giving xterm the original snapshot in one write.
+  if (!globalThis.document?.hidden) {
+    for (; offset + size < snapshot.length; offset += size) term.write(snapshot.subarray(offset, offset + size));
+  }
+  term.write(offset === 0 ? snapshot : snapshot.subarray(offset), taken);
 }
 
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
@@ -558,24 +564,38 @@ let sweeping = false;
 function sweep(): void {
   if (sweeping) return;
   const now = Date.now();
-  if (![...states.values()].some((s) => due(s, now))) return;
+  const queue = [...states.values()].filter((s) => due(s, now)).reverse();
+  if (!queue.length) return;
   sweeping = true;
   void loadSerialize().then(
-    (Ctor) => {
-      // One park per task. A park serializes a whole scrollback (about 18 ms for 2 MiB); run back to back in one task,
-      // twenty terminals hidden together held the page for about half a second in WebKit, which paints only between
-      // tasks. Each terminal is asked again right before its turn: it may have come back on the page, printed, or gone.
-      const queue = [...states.values()];
-      const next = () => {
-        const s = queue.shift();
-        if (!s) {
-          sweeping = false;
-          return;
+    async (Ctor) => {
+      // WebKit can throttle a chain of zero-delay timers in a hidden window. Post one local task at
+      // a time instead, so a large scrollback never holds up the next paint for the whole sweep.
+      let channel: MessageChannel | undefined;
+      try {
+        if (queue.length > 1 && typeof MessageChannel !== "undefined") {
+          try {
+            channel = new MessageChannel();
+          } catch {
+            // The runtime exposes the API but does not allow creating a channel.
+          }
         }
-        if (due(s, Date.now())) park(s, Ctor);
-        setTimeout(next, 0);
-      };
-      next();
+        while (queue.length) {
+          const s = queue.pop()!;
+          if (!due(s, Date.now())) continue; // shown, printed or closed while another terminal parked
+          park(s, Ctor);
+          if (!queue.length) break;
+          await new Promise<void>((resume) => {
+            if (!channel) return void setTimeout(resume, 0);
+            channel.port1.onmessage = () => resume();
+            channel.port2.postMessage(null);
+          });
+        }
+      } finally {
+        channel?.port1.close();
+        channel?.port2.close();
+        sweeping = false;
+      }
     },
     () => {
       sweeping = false; // the chunk would not load: nothing is parked
@@ -683,6 +703,7 @@ if (import.meta.env?.DEV && typeof window !== "undefined") {
       sweepWhenHidden();
     },
     parked: () => parked.size,
+    restoring: (term: Terminal) => restoring.has(term),
     /** the parked (disposed) xterm objects, so a bench can count what they still hold */
     held: () => [...parked.keys()],
     /** what the snapshots take (bytes) */

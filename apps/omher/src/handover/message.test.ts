@@ -184,6 +184,22 @@ describe("names from disk cannot add lines to the message", () => {
     expect(text).toContain("- Folder: `/" + "d".repeat(NAME_CHARS - 4) + "…`\n");
   });
 
+  it("formats only the listed paths while counting every change, tracked files first", () => {
+    const reads: number[] = [];
+    const files = Array.from({ length: STAT_FILES + 8 }, (_, i) => ({
+      get path() { reads.push(i); return `path-${i}`; },
+      add: 1, del: 0, untracked: i % 2 === 0,
+    }));
+    const text = handoverMessage({
+      folder: WT.path, worktree: WT, goal: "",
+      diff: { scope: "uncommitted", truncated: false, files },
+    });
+    const ids = files.map((_, i) => i);
+    expect(reads).toEqual([...ids.filter((i) => i % 2), ...ids.filter((i) => !(i % 2))].slice(0, STAT_FILES));
+    expect(text).toContain(`+${files.length / 2} -0`);
+    expect(text).toContain("  - and 8 more");
+  });
+
   it("many long names and the longest goal stay under MESSAGE_CHARS", () => {
     const long = (c: string) => c.repeat(4000) + "\n".repeat(400);
     const files = Array.from({ length: 5000 }, (_, i) => ({ path: long(String(i % 10)), add: 99999, del: 99999, untracked: i % 2 === 1 }));

@@ -908,25 +908,60 @@ export function withShot(chats: Record<string, Chat>, key: string, id: string, u
   return next;
 }
 
-/** Whether a running turn has something for its activity line to say: a tool or skill ran, or the bot sent a
- *  status of its own. Before that (only thinking) the chat shows the typing bubble instead of the line. */
-/** The part of the answer being written that can be shown already: its whole lines, after the latest tool call,
- *  never a line still being typed and never an open code block (it shows once its closing fence came). Shown in
- *  pieces of whole lines, so the answer grows a line or paragraph at a time instead of word by word. */
-export function answerSoFar(t: Turn): string {
-  const text = hideSplitBlocks(t.streaming.slice(t.cut ?? 0).replace(/^\s+/, ""));
-  const end = text.lastIndexOf("\n");
-  if (end < 0) return "";
-  const lines = text.slice(0, end).split("\n");
-  let keep = lines.length;
-  let open = -1;
-  lines.forEach((l, i) => {
-    if (/^\s*(```|~~~)/.test(l)) open = open < 0 ? i : -1;
-  });
-  if (open >= 0) keep = open;
-  return lines.slice(0, keep).join("\n").trimEnd();
+// The unfinished line starts at nextLine. An open fence hides everything from its opening line.
+// Only an append can reuse these offsets. Tool calls, sealed progress, edits and replacement turns
+// get fresh objects with no inherited cursor. The cache holds no link to any earlier turn.
+type AnswerPreview = { nextLine: number; open: number; shown: string };
+const previews = new WeakMap<Turn, AnswerPreview>();
+
+// A delta only replaces the activity item. Its immutable output array therefore still has
+// no progress seal for this segment. A seal, a history replacement or any other change to
+// the rows gets a new array and must check the history again.
+const unsealed = new WeakMap<ChatItem[], string>();
+
+function streamDelta(chat: Chat, text: string, segment?: string): Chat {
+  if (!chat.turn) return chat;
+  if (segment && unsealed.get(chat.items) !== segment &&
+      chat.items.some((item) => item.kind === "progress" && item.id === segment)) return chat;
+  const next = patchTurn(chat, (turn) => appendDelta(turn, text));
+  if (segment) unsealed.set(next.items, segment);
+  return next;
 }
 
+function appendDelta(turn: Turn, text: string): Turn {
+  const next = { ...turn, streaming: turn.streaming + text };
+  const preview = previews.get(turn);
+  if (preview) previews.set(next, preview);
+  return next;
+}
+
+function wholeLines(text: string, cut: number, previous?: AnswerPreview): AnswerPreview {
+  let nextLine = previous?.nextLine ?? cut;
+  let open = previous?.open ?? -1;
+  for (let end = text.indexOf("\n", nextLine); end >= 0; end = text.indexOf("\n", nextLine)) {
+    if (/^\s*(```|~~~)/.test(text.slice(nextLine, end))) open = open < 0 ? nextLine : -1;
+    nextLine = end + 1;
+  }
+  if (previous && nextLine === previous.nextLine) return previous;
+  return { nextLine, open, shown: text.slice(cut, open < 0 ? nextLine : open).trim() };
+}
+
+/** The whole lines after the last tool call or progress seal, excluding an unfinished code block. */
+export function answerSoFar(t: Turn): string {
+  const previous = previews.get(t);
+  const cut = t.cut ?? 0;
+  // A thread marker can straddle chunks. Check from the beginning of the unfinished line.
+  // Once one occurs, the split parser needs the entire segment (including any enclosing fence).
+  if (t.streaming.includes("omher-thread", previous?.nextLine ?? cut)) {
+    return wholeLines(hideSplitBlocks(t.streaming.slice(cut).trimStart()), 0).shown;
+  }
+  const preview = wholeLines(t.streaming, cut, previous);
+  previews.set(t, preview);
+  return preview.shown;
+}
+
+/** Whether a running turn has something for its activity line to say: a tool or skill ran, or the bot sent a
+ *  status of its own. Before that (only thinking) the chat shows the typing bubble instead of the line. */
 export function turnHasActivity(t: Turn): boolean {
   return t.steps.length > 0 || t.skills.length > 0 || !!(t.status && t.status !== THINKING && t.status !== WORKING) || !!t.plan?.length || !!t.thinking;
 }
@@ -1962,11 +1997,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         patchTurn(c, (t) => (t.skills.includes(ev.name) ? t : { ...t, skills: [...t.skills, ev.name] })),
       );
     case "delta":
-      return touchChat(state, bot, (c) =>
-        ev.segment_id && c.items.some((i) => i.kind === "progress" && i.id === ev.segment_id)
-          ? c // replay of a segment already sealed by Hermes
-          : patchTurn(c, (t) => ({ ...t, streaming: t.streaming + ev.text })),
-      );
+      return touchChat(state, bot, (c) => streamDelta(c, ev.text, ev.segment_id));
     case "progress":
       return touchChat(state, bot, (c) => {
         const t = c.turn;

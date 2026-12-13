@@ -53,6 +53,7 @@ export function Chat() {
   // a thread of this bot (sidebar tree): the same parts, fed by the thread's chat
   if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
   const chat = s.chats[bot.name];
+  const latest = latestAnswer(chat?.items);
   const asking = selectAsks(s).some((a) => a.bot === bot.name);
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
   const away = s.conn !== "open";
@@ -64,7 +65,7 @@ export function Chat() {
           bot={bot}
           speak={bot}
           // the bot's latest answer said it needed this computer's screen: one quiet line under it (rule 52)
-          afterAnswer={(it) => latestAnswer(chat?.items)?.id === it.id && <ComputerLine bot={bot} answer={it} running={!!chat?.turn} />}
+          afterAnswer={(it) => latest?.id === it.id && <ComputerLine bot={bot} answer={it} running={!!chat?.turn} />}
         />
         {/* Hermes says the bot cannot answer (no AI account): one quiet block above the composer, so a long chat
             that loses its account still shows it without scrolling */}

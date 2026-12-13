@@ -1826,10 +1826,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     let lineTimer: ReturnType<typeof setTimeout> | null = null;
     const readLine = () => {
       lineTimer = null;
-      const b = t.term.buffer.active;
-      const lines: string[] = [];
-      for (let y = 0; y < t.term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
-      const line = lastPrintedLine(lines) || undefined;
+      // Read from the bottom only as far as the card needs, including on hidden, streaming terminals.
+      const term = t.term;
+      const b = term.buffer.active;
+      const line = lastPrintedLine({ length: term.rows, at: (y) => b.getLine(b.baseY + y)?.translateToString(true) ?? "" }) || undefined;
       // its own small store: a line change re-renders that one row, never the sessions list
       if (rec(id)) termActs.patch(id, { lastLine: line });
     };

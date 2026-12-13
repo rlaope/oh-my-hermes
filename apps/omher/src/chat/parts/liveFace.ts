@@ -5,15 +5,14 @@ import { answerSoFar, turnHasActivity, type TimelineItem, type Turn } from "../.
  *  interim progress note rather than staying pinned above them. Turns without progress notes keep
  *  their exact original order (and return the input reference unchanged). */
 export function orderTimeline(items: TimelineItem[]): TimelineItem[] {
-  let changed = false;
-  const out = [...items];
-  for (let i = 0; i < out.length; i++) {
-    const cur = out[i]!;
+  let out: TimelineItem[] | undefined;
+  for (let i = 0; i < items.length; i++) {
+    const cur = items[i]!;
     if (cur.kind !== "activity") continue;
     const turnId = cur.id;
     let lastProg = -1;
-    for (let j = i + 1; j < out.length; j++) {
-      const nxt = out[j]!;
+    for (let j = i + 1; j < items.length; j++) {
+      const nxt = items[j]!;
       if (nxt.kind === "progress" && nxt.turnId === turnId) {
         lastProg = j;
       } else if (nxt.kind === "assistant" || nxt.kind === "user" || nxt.kind === "activity") {
@@ -21,13 +20,15 @@ export function orderTimeline(items: TimelineItem[]): TimelineItem[] {
       }
     }
     if (lastProg > i) {
-      out.splice(i, 1);
-      out.splice(lastProg, 0, cur);
-      changed = true;
-      i -= 1;
+      // Each affected range ends before the next activity. Shift only that range once, without
+      // splicing the rest of a long history twice for every turn that has a progress note.
+      out ??= items.slice();
+      for (let k = i; k < lastProg; k++) out[k] = items[k + 1];
+      out[lastProg] = cur;
+      i = lastProg;
     }
   }
-  return changed ? out : items;
+  return out ?? items;
 }
 
 /** Whether an interim `progress` note renders the bot's avatar: never while the turn has a live

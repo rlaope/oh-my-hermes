@@ -274,7 +274,7 @@ const EXPECTED_WRITES: Record<string, number> = {
   "sessions/termDeliver.ts": 2,
   // xterm's own screen: the read-only viewer, and a comment
   "sessions/sessions.ts": 2,
-  "sessions/term/engine.ts": 6,
+  "sessions/term/engine.ts": 5, // two snapshot chunk writes and three program-output writes
   "settings/terminal/TermPreview.tsx": 1,
   // a comment naming panelTrace's write
   "terminal/terms.ts": 1,
