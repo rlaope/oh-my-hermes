@@ -90,6 +90,7 @@ ROUTE_FRESHNESS_SECONDS: Final = 900.0
 ROOT_WALK_LIMIT: Final = 6
 TITLE_LIMIT: Final = 120
 TITLE_CACHE_LIMIT: Final = 512
+CATEGORY_CACHE_LIMIT: Final = 512
 DURATION_MS_LIMIT: Final = 10**12  # about 31 years: a duration past it is not a duration
 ROOT_CACHE_LIMIT: Final = 1024
 RESUME_LIMIT: Final = 64  # times one child's resumes are counted; Hermes itself resumes a child at most twice
@@ -123,6 +124,7 @@ _GOAL_MARKER_TEXT: Final = re.compile(rf"\A\s*{_GOAL_MARKER}\s*|\s?{_GOAL_MARKER
 _TASK_LABEL: Final = re.compile(r"^(?:TASK|Task)\s*:\s*")
 _roots: OrderedDict[str, str] = OrderedDict()
 _titles: OrderedDict[str, str] = OrderedDict()
+_child_categories: OrderedDict[str, str] = OrderedDict()
 # Top-level children started in this process, per conversation root; never written to disk.
 _spawned: OrderedDict[str, int] = OrderedDict()
 _spawned_ids: OrderedDict[str, str] = OrderedDict()
@@ -179,6 +181,59 @@ def dag_binding(goal: object) -> dict[str, str]:
 def child_title(subagent_id: str) -> str:
     """The title this process saw at `subagent_start`, or "" (never written to disk)."""
     return _titles.get(subagent_id, "")
+
+
+def child_category_for_session(child_session_id: object, *, omh_home: object = None) -> str:
+    """The OMH mixture category bound to ``child_session_id`` at ``subagent_start``, or ``""``.
+
+    Fast-path hits the in-memory cache populated by ``observe_subagent_start`` right before
+    Hermes builds the child's system prompt. On a cross-process resume (``action='continue'``
+    or ``auto_resume`` after restart), falls back read-only to the persisted delegation ledger
+    and (for DAG nodes) the run record under ``omh_home``. Returns ``""`` when the child carries
+    a custom ``identity`` prompt or was not routed through an OMH category. Never raises.
+    """
+    sid = _text(child_session_id)
+    if not sid:
+        return ""
+    cached = _child_categories.get(sid)
+    if cached is not None:
+        return cached
+    try:
+        root = Path(omh_home).expanduser() if isinstance(omh_home, (str, Path)) and str(omh_home).strip() else runtime_paths.plugin_home(None)
+        directory = ledger_dir(root)
+        if not directory.is_dir():
+            return ""
+        for path in sorted(directory.glob("*.json")):
+            data = _LEDGER_CACHE.read_dict(path, max_bytes=LEDGER_MAX_BYTES, no_symlink=True)
+            if not isinstance(data, dict):
+                continue
+            children = data.get("children")
+            if not isinstance(children, list):
+                continue
+            for item in reversed(children):
+                if not isinstance(item, dict) or item.get("child_session_id") != sid:
+                    continue
+                route = item.get("route")
+                if isinstance(route, dict) and _text(route.get("identity")):
+                    return ""
+                category = ""
+                dag = item.get("dag")
+                parent = _text(item.get("parent_session_id"))
+                if isinstance(dag, dict) and parent and _text(dag.get("run")) and _text(dag.get("node")):
+                    run = _dag_run.read_run(_dag_run.record_path(root, parent, _text(dag.get("run"))))
+                    node = next((n for n in run["nodes"] if n["id"] == dag["node"]), None) if run else None
+                    if isinstance(node, dict):
+                        if _text(node.get("identity")):
+                            return ""
+                        category = _text(node.get("category"), WORD_LIMIT)
+                if not category and isinstance(route, dict):
+                    category = _text(route.get("category"), WORD_LIMIT)
+                if category:
+                    _remember(_child_categories, sid, category, CATEGORY_CACHE_LIMIT)
+                return category
+    except (OSError, ValueError, TypeError):
+        return ""
+    return ""
 
 
 def oneshot_children_spawned(session_ids: Sequence[str]) -> int:
@@ -671,6 +726,8 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         "started_at": moment,
         "route": _route_now(omh_home, parent, moment),
     }
+    dag_category = ""
+    dag_has_identity = False
     binding = dag_binding(kwargs.get("child_goal"))
     if binding:
         entry["dag"] = binding
@@ -679,16 +736,26 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
             run = _dag_run.read_run(_dag_run.record_path(omh_home, owner, binding["run"]))
             node = next((item for item in run["nodes"] if item["id"] == binding["node"]), None) if run else None
             attempts = node.get("attempts") or [] if node else []
-            if attempts:
+            if node and attempts:
                 attempt = attempts[-1]
                 binding["attempt"] = attempt["n"]
                 if node.get("identity"):
+                    dag_has_identity = True
                     entry["route"].update(identity=node["identity"], identity_digest=attempt.get("identity_digest", ""))
+                elif node.get("category"):
+                    dag_category = _text(node.get("category"), WORD_LIMIT)
                 break
         # The Hermes process the child runs in and ends with: a restart fires no `subagent_stop`, so `omh_dag`
         # tells a node whose child it ended from one still running by this.
         if (process := this_process()) is not None:
             entry["host"] = process
+    bound_category = (
+        ""
+        if dag_has_identity or _text(entry["route"].get("identity"))
+        else (dag_category or _text(entry["route"].get("category"), WORD_LIMIT))
+    )
+    if bound_category:
+        _remember(_child_categories, child, bound_category, CATEGORY_CACHE_LIMIT)
 
     def add(record: dict[str, Any]) -> bool:
         for item in record["children"]:

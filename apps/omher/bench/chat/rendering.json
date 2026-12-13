@@ -1,0 +1,49 @@
+{
+  "base": "da7f51c0e985ec34f9d85a801148c20688f4fe37",
+  "newBlobs": {
+    "apps/omher/src/chat/parts/Markdown.tsx": "234027f9e49e301b3209afaf7f329472f3dea245",
+    "apps/omher/src/state/store.ts": "4bc38b83f9bdfab405b78f8b7aa70d03a0197c1a"
+  },
+  "machine": "macOS 26.6.2 arm64, M4 Pro, 48 GiB",
+  "units": "ms unless a count",
+  "window": [
+    {"label": "new1", "first": 40, "order": ["plain", "mixed", "rich"], "back": [49.0, 43.0, 52], "plain": 32, "plainFrame": 85.0, "mixed": 50, "mixedFrame": 97, "rich": 82, "richFrame": 127},
+    {"label": "base1", "first": 86.0, "order": ["plain", "mixed", "rich"], "back": [66.0, 50, 65.0], "plain": 62, "plainFrame": 116, "mixed": 71, "mixedFrame": 113, "rich": 85.0, "richFrame": 134},
+    {"label": "base2", "first": 103.0, "order": ["mixed", "rich", "plain"], "back": [66, 57, 56], "mixed": 75, "mixedFrame": 125, "rich": 112, "richFrame": 155, "plain": 67.0, "plainFrame": 109.0},
+    {"label": "new2", "first": 45.0, "order": ["mixed", "rich", "plain"], "back": [63, 48.0, 48.0], "mixed": 63, "mixedFrame": 121, "rich": 78.0, "richFrame": 120.0, "plain": 37, "plainFrame": 80},
+    {"label": "new3", "first": 54, "order": ["rich", "plain", "mixed"], "back": [57, 50, 47], "rich": 85, "richFrame": 129, "plain": 34, "plainFrame": 90, "mixed": 50, "mixedFrame": 96.0},
+    {"label": "base3", "first": 169, "order": ["rich", "plain", "mixed"], "back": [73, 57, 47], "rich": 100, "richFrame": 146, "plain": 62.0, "plainFrame": 118.0, "mixed": 68, "mixedFrame": 112},
+    {"label": "base4", "first": 92, "order": ["plain", "mixed", "rich"], "back": [73.0, 54.0, 77], "plain": 66, "plainFrame": 120, "mixed": 76, "mixedFrame": 117, "rich": 88, "richFrame": 133},
+    {"label": "new4", "first": 48, "order": ["plain", "mixed", "rich"], "back": [109, 42, 51.0], "plain": 43, "plainFrame": 103, "mixed": 57, "mixedFrame": 105, "rich": 88, "richFrame": 129},
+    {"label": "new5", "first": 43.0, "order": ["mixed", "rich", "plain"], "back": [64, 45, 46], "mixed": 45, "mixedFrame": 97, "rich": 82, "richFrame": 126, "plain": 36, "plainFrame": 78},
+    {"label": "base5", "first": 94.0, "order": ["mixed", "rich", "plain"], "back": [77.0, 54.0, 54], "mixed": 74, "mixedFrame": 121, "rich": 95.0, "richFrame": 138.0, "plain": 63, "plainFrame": 103},
+    {"label": "base6", "first": 90, "order": ["rich", "plain", "mixed"], "back": [75, 58, 53], "rich": 113.0, "richFrame": 155, "plain": 66, "plainFrame": 115, "mixed": 95, "mixedFrame": 131},
+    {"label": "new6", "first": 51, "order": ["rich", "plain", "mixed"], "back": [67.0, 45, 44], "rich": 104, "richFrame": 146, "plain": 33, "plainFrame": 84, "mixed": 44, "mixedFrame": 86}
+  ],
+  "bubbleHtmlSha256": {
+    "first": "ed7544a1e8a07b6351cf5dad0fe5ab6421e7738371d266fafc908d12e19931de",
+    "plain": "6aa7366b911fdd3abce26eaa983b26337ce72f93dc7617bd8de2610e469edfc8",
+    "mixed": "2003363355f996fd56c379bf4162984a2929cc92517c0f76007570ec98e95aea",
+    "rich": "f80d4712755a6b9f11de36b98570066dfb010477c09b5f9d94e5d64e69340570"
+  },
+  "react": [
+    {"base": "da7f51c0e", "source": ["f588473a190c5d972d044bfb254e5b09ea4fb03462b77231f759b786b3bb5cc5", "92da28aba6e57c1935473f67e5dc3475d3dca7bdace9c069c2c518a015db2264"], "node": "v26.7.0", "react": "19.3.1"},
+    {"name": "rich", "count": 450, "hash": "e871ff14e3a0ed63f6a71b660fa0b985e6bee01bbf07268456eb928d103a290d", "median": {"before": 34.66, "after": 24.183}, "result": {"before": [35.634, 34.6, 34.479, 34.66, 33.248, 50.174, 34.567, 37.567, 37.321], "after": [24.482, 24.594, 24.183, 23.42, 23.682, 23.637, 23.658, 24.766, 25.174]}},
+    {"name": "simple", "count": 450, "hash": "296a613b27a2dfad13f6fa97818bd111dc4c541d157d94ec9b81bbd11cbfe3a6", "median": {"before": 24.323, "after": 0.22}, "result": {"before": [24.323, 23.535, 23.977, 24.848, 24.952, 23.454, 24.743, 23.536, 25.138], "after": [0.228, 0.192, 0.226, 0.223, 0.207, 0.22, 0.213, 0.194, 0.234]}},
+    {"name": "bold", "count": 450, "hash": "2d641ae68bd05878e772ebb4cf3896de7c448b7078e01b266733d2fa2baabf97", "median": {"before": 28.259, "after": 0.375}, "result": {"before": [28.236, 29.088, 28.852, 28.259, 27.144, 28.022, 29.23, 28.997, 28.09], "after": [0.431, 0.494, 0.394, 0.375, 0.349, 0.326, 0.369, 0.395, 0.341]}},
+    {"name": "complex", "count": 450, "hash": "7857d4e43813ef9c2b1564c54db0292fda646603ae557600461ced763caf21a1", "median": {"before": 40.261, "after": 30.444}, "result": {"before": [42.218, 41.317, 40.897, 40.261, 40.063, 40.363, 37.964, 37.233, 36.98], "after": [31.681, 31.604, 30.984, 30.634, 30.347, 30.444, 28.902, 28.702, 29.211]}}
+  ],
+  "store": [
+    {"name": "live200x100", "raw": {"baseline": [3.718, 3.921, 3.84, 3.758, 4.012, 3.86, 3.859, 3.707, 3.742], "candidate": [2.481, 2.136, 2.582, 2.135, 2.795, 2.257, 2.68, 2.178, 2.733]}, "median_ms": {"baseline": 3.84, "candidate": 2.481}, "hash": "30d74dafac90b55d19895a8b272787c444779dba02752d6f84856bb4e2d156ca"},
+    {"name": "reducerOnly", "raw": {"baseline": [1.852, 1.689, 1.559, 2.009, 1.737, 1.966, 1.639, 1.903, 1.689], "candidate": [1.611, 1.822, 1.538, 1.531, 1.77, 1.53, 1.946, 1.705, 1.87]}, "median_ms": {"baseline": 1.737, "candidate": 1.705}, "hash": "f124d77e449a7e59b48747c5219a93bfd1e694d0923e2254a684ae4f2fee7861"},
+    {"name": "live100", "raw": {"baseline": [5.358, 5.55, 5.228, 5.168, 5.276, 5.411, 5.378, 5.441, 5.33], "candidate": [5.12, 3.681, 3.947, 3.919, 3.969, 4.179, 4.173, 4.307, 4.313]}, "median_ms": {"baseline": 5.358, "candidate": 4.173}, "hash": "f124d77e449a7e59b48747c5219a93bfd1e694d0923e2254a684ae4f2fee7861"}
+  ],
+  "equivalence": [
+    {"cases": 24759, "seed": "0xf89ab9", "mismatches": 0},
+    {"node": "v26.7.0", "baseRev": "da7f51c0e", "seed": "0x5c605172", "n": 1200, "compared": 18428, "scope": "chat states and selectAsks on reopened snapshots, queued rows, unordered and duplicate ids, reads, approvals, seals, local files, and deltas", "result": "matched"}
+  ],
+  "retention": [
+    {"label": "base", "source": "0c184591dfb91bbc1d80d0a621b43e46aa3d069eb6c2a89e1588c0a894828f19", "notices": 502000, "seen": 20000, "live": 0, "digest": "45b7f5ebd3df5a652faf62eb0310b63d386f1782058f228472a8dfc4a8acd564"},
+    {"label": "new", "source": "375eed3d3d8fd3814be019ecca359c8dc8de9cdc86accb41f0c8b24f5d53bfed", "notices": 502000, "seen": 20000, "live": 0, "digest": "45b7f5ebd3df5a652faf62eb0310b63d386f1782058f228472a8dfc4a8acd564"}
+  ]
+}
