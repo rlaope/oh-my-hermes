@@ -4264,8 +4264,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn pwsh_waits_for_editor_output_at_the_current_prompt() {
-        let prompt = "\x1b[?1h\x1b=\x1b[6n\x1b]7;file://host/tmp\x07\x1b]133;A\x07PS /tmp> \x1b]133;B\x07";
-        assert!(!integrated_prompt_reads(prompt, 1, true));
+        let prompt = format!("\x1b[?1h\x1b=\x1b[6n\x1b]7;file://host/tmp\x07PS /tmp> {}", crate::shell_init::MARK_B);
+        assert!(!integrated_prompt_reads(&prompt, 1, true));
         assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[?1"), 1, true));
         assert!(integrated_prompt_reads(&format!("{prompt}\x1b[?1h"), 1, true));
         assert!(integrated_prompt_reads(&format!("{prompt}\x1b[6n"), 1, true));
