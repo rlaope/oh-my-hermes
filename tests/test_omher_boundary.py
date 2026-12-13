@@ -434,6 +434,11 @@ RULES = (
     " admission's id and generation (`chat.discard`); omher never sends the lost turn again.",
     "an `omher-thread-route` block in an answer only asks the person whether to send their message to an open thread,"
     " and nothing is sent until they press Send there.",
+    "When the person turns Thread mode off for a bot (`auto_thread: false` on `chat.send` or `chat.steer`, saved per"
+    " bot on this computer in `omher.threadModeOff`, default on), the bridge omits the open-threads split note"
+    " (sending one `THREAD_HINT_OFF` note stripped on readback only when that main chat's history already carries a"
+    " split note) and opens no thread and emits no route card for that turn; existing threads and manual"
+    " `thread.create` stay unchanged.",
     "The SESSIONS entry is back as TERMINALS (the sidebar section, its `+` menu and background menu, ⌘N/⌘T and ⌘⇧[ ])"
     " and lists terminal sessions only:",
     "Chat mode is not offered (chat-mode CLI sessions are replaced by bot threads): no Chat/Terminal choice,",
@@ -9329,6 +9334,12 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn('await out(\n                "btw.answer",', src)
         self.assertIn('await self._mutate_session(conn, main, chat, "branch", payload)', src)
         self.assertIn('await self._mutate_session(conn, main, chat, "compress", {})', src)
+        self.assertIn('await self._mutate_session(conn, main, chat, "reset", {})', src)
+        self.assertIn('await self._mutate_session(conn, main, chat, "rewind", {"target_message_id": target_id})', src)
+        self.assertIn('elif typ == "session.updated":', src)
+        self.assertIn('"chat.reset"', src.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
+        self.assertIn('"chat.reset"', src.split("PEER_SESSION_OPS = frozenset({", 1)[1].split("})", 1)[0])
+        self.assertIn("SLASH_CONFIRM_REPLIES = frozenset({", src)
         self.assertNotIn("mcp.servers.set_api_key", src)
 
         audit_src = src[src.index("async def op_plugins_audit("):src.index("async def op_skills_detail(")]

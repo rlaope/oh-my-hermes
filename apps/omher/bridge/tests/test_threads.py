@@ -103,6 +103,14 @@ class ThreadClient(FakeClient):
             elif op == "reasoning" and set(payload) == {"effort"}:
                 self.thread_info[sid] = {**self.thread_info.get(sid, self.model_info), "reasoning_effort": payload["effort"]}
                 out = {}
+            elif op == "reset" and not payload:
+                row["messages"] = []
+                row["generation"] = row.get("generation", 0) + 1
+                out = {
+                    "target_session_id": f"{sid}-reset-{row['generation']}",
+                    "previous_target_session_id": sid,
+                    "execution_generation": row["generation"],
+                }
             else:
                 raise GatewayRPCError("invalid_params")
             row["revision"] = row.get("revision", 0) + 1

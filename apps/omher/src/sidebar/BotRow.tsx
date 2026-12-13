@@ -92,11 +92,14 @@ const flat = (t: string) =>
     .trim();
 
 const MENU_W = 188;
-const MENU_H = 272;
+const MENU_H = 308;
 
 export interface RowMenu {
   /** "New thread · <name>": a new, empty thread under this bot, opened with the composer focused. */
   onNewThread?: () => void;
+  /** Automatic Thread mode (`omher-thread` splitting) on for this bot (default true). */
+  threadMode: boolean;
+  onToggleThreadMode: () => void;
   pinned: boolean;
   onPin: () => void;
   onEdit: () => void;
@@ -110,8 +113,8 @@ export interface RowMenu {
   onRemove?: () => void;
 }
 
-/** Right-click or ⋯ menu of a bot row: New thread · <name> first, in a group of its own (its icon, a divider under
- *  it: it is work with the bot, not managing the bot; owner, 2026-11-18), then Pin to top, Edit bot, Restart (Start
+/** Right-click or ⋯ menu of a bot row: thread actions first (New thread · <name> when online + Thread mode checkbox,
+ *  separated by a divider: it is work with the bot, not managing the bot), then Pin to top, Edit bot, Restart (Start
  *  when offline), Remove from list. Nothing that would create, stop or delete a Hermes profile, and no "restart all". */
 function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClose: (restoreFocus?: boolean) => void; name: string; bot: string; at: { x: number; y: number }; onDelete?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -129,12 +132,13 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
     onClose(true);
     fn();
   };
-  const items: [string, (() => void) | undefined][] = [
-    ...(menu.onNewThread ? ([[t("thread.new", { name }), menu.onNewThread]] as [string, () => void][]) : []),
-    [menu.pinned ? t("row.unpin") : t("row.pin"), menu.onPin],
-    [t("row.edit"), menu.onEdit],
-    ...(menu.onRestart ? ([[menu.offline ? t("row.start") : t("row.restart"), menu.onRestart]] as [string, () => void][]) : []),
-    [t("row.remove"), menu.onRemove],
+  type ManageItem = { kind: "pin" | "threadMode" | "edit" | "restart" | "remove"; label: string; fn?: () => void };
+  const manageItems: ManageItem[] = [
+    { kind: "pin", label: menu.pinned ? t("row.unpin") : t("row.pin"), fn: menu.onPin },
+    { kind: "threadMode", label: t("row.threadMode"), fn: menu.onToggleThreadMode },
+    { kind: "edit", label: t("row.edit"), fn: menu.onEdit },
+    ...(menu.onRestart ? [{ kind: "restart" as const, label: menu.offline ? t("row.start") : t("row.restart"), fn: menu.onRestart }] : []),
+    { kind: "remove", label: t("row.remove"), fn: menu.onRemove },
   ];
   return (
     <div
@@ -157,20 +161,37 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
         btns[(at + (e.key === "ArrowDown" ? 1 : btns.length - 1)) % btns.length]?.focus();
       }}
     >
-      {items.map(([label, fn], at) => {
-        // the fixed items keep their places (Restart is 2, Remove 3; 2 when there is no Restart) after the New thread line
-        const i0 = at - (menu.onNewThread ? 1 : 0);
-        const i = !menu.onRestart && i0 === 2 ? 3 : i0;
-        return i === -1 && fn ? (
-          <div key={label} role="none" className="row-mg">
-            <button type="button" role="menuitem" className="row-mi row-mi-new" onClick={run(fn)} data-testid="row-new-thread">
-              <NewThreadIcon size={14} />
-              <span className="row-mi-l">{label}</span>
-            </button>
-            <div role="separator" className="row-sep" data-testid="row-menu-sep" />
-          </div>
-        ) : i === 2 && mates.length && fn ? (
-          <button key={label} type="button" role="menuitem" className="row-mi two" onClick={run(fn)} data-testid="row-restart">
+      {menu.onNewThread && (
+        <div role="none" className="row-mg">
+          <button type="button" role="menuitem" className="row-mi row-mi-new" onClick={run(menu.onNewThread)} data-testid="row-new-thread">
+            <NewThreadIcon size={14} />
+            <span className="row-mi-l">{t("thread.new", { name })}</span>
+          </button>
+          <div role="separator" className="row-sep" data-testid="row-menu-sep" />
+        </div>
+      )}
+      {manageItems.map(({ kind, label, fn }) =>
+        kind === "threadMode" && fn ? (
+          <button
+            key={kind}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={menu.threadMode}
+            className={`row-mi row-mi-check${menu.threadMode ? " checked" : ""}`}
+            onClick={run(fn)}
+            data-testid="row-thread-mode"
+          >
+            <span className="row-mi-chk" aria-hidden="true">
+              {menu.threadMode && (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M2.5 6.3 5 8.8 9.7 3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </span>
+            <span className="row-mi-l">{label}</span>
+          </button>
+        ) : kind === "restart" && mates.length && fn ? (
+          <button key={kind} type="button" role="menuitem" className="row-mi two" onClick={run(fn)} data-testid="row-restart">
             {label}
             <span className="row-mi-sub" data-testid="row-restart-with">
               {t("row.restartWith", { list: listText(mates.map((m) => m.display_name)) })}
@@ -178,19 +199,19 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
           </button>
         ) : (
           <button
-            key={label}
+            key={kind}
             type="button"
             role="menuitem"
             className="row-mi"
             onClick={fn ? run(fn) : undefined}
             aria-disabled={!fn || undefined}
-            title={!fn && i === 3 ? t("row.removeLast") : undefined}
-            data-testid={i === 2 ? "row-restart" : i === 3 ? "row-remove" : undefined}
+            title={!fn && kind === "remove" ? t("row.removeLast") : undefined}
+            data-testid={kind === "restart" ? "row-restart" : kind === "remove" ? "row-remove" : undefined}
           >
             {label}
           </button>
-        );
-      })}
+        ),
+      )}
       {/* Delete bot… (BOUNDARY rule 76): last, after a separator, in red words; never for `default`, a bot on another
           computer or on a server */}
       {onDelete && (

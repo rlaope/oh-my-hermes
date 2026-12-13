@@ -15,7 +15,7 @@ import { awayTime, sourceName } from "../elsewhere/format";
 import { useNow } from "../elsewhere/useNow";
 import { scheduleWords } from "../pages/schedule";
 import { statusOf } from "../pages/Automations";
-import { errorLine } from "../pages/kit";
+import { errorLine, Toggle } from "../pages/kit";
 import { rowStatus } from "../threads/ThreadTree";
 import { StatusGlyph } from "../threads/StatusGlyph";
 import { botAutomations, botElsewhere, editDraft, fileProblem, memoryUse, type DraftKind } from "./botPage";
@@ -90,6 +90,23 @@ export function BotSections({ bot }: { bot: Bot }) {
       <PlatformsSection bot={bot} />
       <WhereToReply bot={bot} />
       <BotTraits bot={bot} role={info?.description} />
+
+      <div className="st-grp" data-testid="bp-thread-mode-group">
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("bp.threadMode")}</b>
+            <span>{t("bp.threadModeHint")}</span>
+          </div>
+          <div className="st-v">
+            <Toggle
+              on={!s.ui.threadModeOff.includes(bot.name)}
+              label={t("bp.threadMode")}
+              onChange={(v) => s.setThreadMode(bot.name, v)}
+              testId="bp-thread-mode"
+            />
+          </div>
+        </div>
+      </div>
 
       <div className="st-gh">{t("bp.persona")}</div>
       <div className="st-grp bp-grp" data-testid="bp-persona">
@@ -345,10 +362,16 @@ function Elsewhere({ bot }: { bot: Bot }) {
 function Threads({ bot }: { bot: Bot }) {
   const s = useStore();
   const rows = s.threads[bot.name] ?? [];
+  const off = s.ui.threadModeOff.includes(bot.name);
   return (
     <>
       <div className="st-gh">{t("bp.threads")}</div>
       <div className="st-grp bp-grp" data-testid="bp-threads">
+        {off && (
+          <p className="bp-note" data-testid="bp-threads-off-note">
+            {t("bp.threadModeOffNote")}
+          </p>
+        )}
         {rows.length === 0 ? (
           <p className="bp-empty">{t("bp.noThreads")}</p>
         ) : (

@@ -1074,8 +1074,10 @@ export interface OpMap {
       surface?: "voice-live";
       voice_context?: string;
       interrupted?: boolean;
+      /** False disables automatic `omher-thread` / `omher-thread-route` splitting for this main-chat send (default true). */
+      auto_thread?: boolean;
     };
-    result: { input_id: string; paused?: boolean };
+    result: { input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */
@@ -1083,7 +1085,7 @@ export interface OpMap {
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
   /** queued = taken; rejected = no agent saw it (safe to send normally); uncertain = may already be with the agent */
-  "chat.steer": { params: { bot: string; text: string; session?: string }; result: { status: "queued" | "rejected" | "uncertain" } };
+  "chat.steer": { params: { bot: string; text: string; session?: string; auto_thread?: boolean }; result: { status: "queued" | "rejected" | "uncertain" } };
   /** `/usage` or `/status` typed while the chat's turn runs: Hermes' `slash.exec` runs it at once, beside the turn; its
    *  answer comes as `command.output` (rule 48). */
   "chat.command": { params: { bot: string; text: string; session?: string }; result: Record<string, never> };
@@ -1096,6 +1098,11 @@ export interface OpMap {
   };
   /** Compact a bridge-owned chat via canonical Hermes `session.mutate` (`operation: "compress"`, rule 86). */
   "chat.compress": { params: { bot: string; session?: string }; result: { output: string } };
+  /** Reset a bridge-owned chat to a fresh conversation via canonical Hermes `session.mutate` (`operation: "reset"`, rule 86). */
+  "chat.reset": {
+    params: { bot: string; session?: string };
+    result: { session_id: string; target_session_id: string; previous_target_session_id: string };
+  };
   /** Live context & prompt-cache breakdown via Hermes `session.context_breakdown` (rule 86). */
   "session.context": {
     params: { bot: string; session?: string };
@@ -2003,6 +2010,8 @@ export type BridgeEvent =
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
   /** Answer to a non-blocking `/btw` side-question (`chat.btw` -> Hermes `btw.complete`, rule 86). */
   | (EventBase & { event: "btw.answer"; task_id: string; question: string; text: string; error: string })
+  /** The chat was reset to a fresh conversation (`chat.reset`, `/new`, `/reset`, `/clear`, or Hermes `session.updated`, rule 86). */
+  | (EventBase & { event: "chat.reset"; session_id?: string; target_session_id?: string; previous_target_session_id?: string })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */
   | (EventBase & { event: "session.title"; title: string })
   | (EventBase & {
@@ -2094,9 +2103,8 @@ export type BridgeEvent =
   | (EventBase & { event: "tool.diff"; tool_id: string; files: DiffFile[] })
   /** A SESSIONS agent's own todo list or plan as it stands now (the whole list each time). */
   | (EventBase & { event: "plan"; items: PlanItem[] })
-  /** A SESSIONS agent took back the person's last message and what came after it (its own rewind); `text` is
-   *  that message as the agent read it, when it says. */
-  | (EventBase & { event: "rewound"; text?: string })
+  /** A SESSIONS agent or Hermes `/undo` took back the last turn(s); `text` is a summary or the removed prompt. */
+  | (EventBase & { event: "rewound"; text?: string; turns?: number })
   /** Hosted multi-bot room moved (forwarded from Hermes `groups.changed` watcher). */
   | (EventBase & { event: "rooms.changed"; room_ids: string[]; broadcast_id?: string })
   /** Rule 92: Hermes v1.0.0 reverse `user_device` server->client asks and expiry. */

@@ -285,6 +285,30 @@
         }
       }
     },
+    "chat.reset": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "previous_target_session_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "session_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "target_session_id": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "clarify.request": {
       "fields": {
         "bot": {
@@ -802,6 +826,10 @@
         "text": {
           "optional": true,
           "type": "string"
+        },
+        "turns": {
+          "optional": true,
+          "type": "number"
         }
       }
     },
@@ -1982,11 +2010,28 @@
       },
       "result": "ChatOpenResult"
     },
+    "chat.reset": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ session_id: string; target_session_id: string; previous_target_session_id: string }"
+    },
     "chat.send": {
       "params": {
         "attachment_ids": {
           "optional": true,
           "type": "string[]"
+        },
+        "auto_thread": {
+          "optional": true,
+          "type": "boolean"
         },
         "bot": {
           "optional": false,
@@ -2025,7 +2070,7 @@
           "type": "boolean"
         }
       },
-      "result": "{ input_id: string; paused?: boolean }"
+      "result": "{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }"
     },
     "chat.set_model": {
       "params": {
@@ -2054,6 +2099,10 @@
     },
     "chat.steer": {
       "params": {
+        "auto_thread": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"

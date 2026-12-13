@@ -91,6 +91,30 @@ READY_RETRY = (0.5, 1.0, None)
 RUNNING_STATUSES = frozenset({"working", "streaming", "waiting", "starting"})
 # `/goal …` as the person typed it: sent through Hermes' `slash.exec` (Bridge._goal_command), never as a prompt
 GOAL_COMMAND = re.compile(r"/goal(?:\s|$)", re.IGNORECASE)
+# Destructive session commands routed through canonical Hermes `session.mutate` (`reset` / `rewind`) instead of
+# admitting a regular turn, which would fail with `AuthorityRefusal('session_busy')` or trap local chats in
+# Hermes' messaging-only `send_slash_confirm` text fallback (#3575).
+RESET_COMMAND = re.compile(r"^/(?:new|reset|clear)(?:\s|$)", re.IGNORECASE)
+UNDO_COMMAND = re.compile(r"^/undo(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+# Hermes' compression handoff markers (`canonicalSessionCommands.ts` `isUserTurn`): not a human turn `/undo` can rewind.
+_COMPACTION_MARKERS = ("[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:", "[END OF PRIOR CONTEXT")
+# Bare confirmation keywords recognized by Hermes' `_hm_slash_confirm_reply` (en/ko/ja/zh): never append
+# `[omher] Open threads:` or other wrapper notes to them so any text confirmation path stays exact-matchable.
+SLASH_CONFIRM_REPLIES = frozenset({
+    "approve", "approve once", "once", "yes", "ok", "confirm",
+    "always", "always approve", "remember",
+    "cancel", "nevermind", "no", "deny",
+    "승인", "한 번 승인", "한 번", "예", "네", "확인", "항상", "항상 승인", "기억", "취소", "아니요", "아니", "거부", "됐어요",
+    "承認", "一度だけ承認", "一度だけ", "今回のみ", "はい", "確認", "常に", "常に承認", "記憶", "キャンセル", "やめる", "いいえ", "拒否",
+    "批准", "批准一次", "僅此一次", "一次", "是", "好", "确认", "確認", "始终", "始终批准", "總是", "一律批准", "记住", "記住", "取消", "算了", "否", "不", "拒绝", "拒絕",
+})
+
+
+def is_slash_confirm_reply(text: str) -> bool:
+    """True when *text* is a bare slash-confirm keyword (with optional leading ``!``)."""
+    return " ".join(text.strip().lstrip("!").lower().split()) in SLASH_CONFIRM_REPLIES
+
+
 # The read commands `chat.command` runs at once during a turn, through the same `slash.exec` (Claude Code runs its
 # `/cost` and `/status` mid-turn); every other command waits for the turn in the app's queue.
 COMMAND_NAME = re.compile(r"/([\w-]+)(?:\s|$)")
@@ -12850,7 +12874,7 @@ PEER_PLATFORMS_TIMEOUT = OMH_READ_TIMEOUT + PEER_LIST_TIMEOUT
 # Bot-scoped ops a peer's bot takes: sent to the peer with the bare name, its answer passed back as it came.
 PEER_FORWARD = frozenset({
     "chat.open", "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "chat.btw", "chat.branch",
-    "chat.compress", "session.context",
+    "chat.compress", "chat.reset", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "subagents.roster", "delegation.status", "delegation.pause",
@@ -12873,7 +12897,7 @@ PEER_FORWARD = frozenset({
 # Ops that take ``session=<thread>`` for a peer's bot, forwarded only when the id is one of that bot's threads.
 PEER_SESSION_OPS = frozenset({
     "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "chat.btw", "chat.branch",
-    "chat.compress", "session.context",
+    "chat.compress", "chat.reset", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "approval.respond", "clarify.respond", "chat.set_model",
@@ -13268,6 +13292,10 @@ THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```om
 THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
                      "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
                      "for an open thread.")
+# Sent once when the person switches Thread mode off in a main chat whose history already carries a split hint, so
+# the model stops emitting ```omher-thread``` / ```omher-thread-route``` blocks and handles work directly in main.
+THREAD_HINT_OFF = (f"{THREAD_HINT_HEAD} off. Thread mode is disabled for this chat. Do not emit omher-thread or "
+                   "omher-thread-route blocks; handle the full request directly in this main chat.")
 THREAD_HINT_MAX = 900  # characters of the whole note
 THREAD_HINT_ROWS = 8
 THREAD_HINT_LAST = 80
@@ -13310,17 +13338,40 @@ def thread_hint(rows: list[dict]) -> str:
             rows = rows[:-1]
 
 
-def split_thread_hint(text: str) -> str:
-    """A user row sent with the threads note, back as what the person typed (the note is always last)."""
+def _thread_hint_kind(text: str) -> tuple[int, str] | None:
+    """Return ``(start_index, 'on' | 'off')`` when ``text`` ends with one of omher's thread notes, else None."""
     if not isinstance(text, str):
-        return text
+        return None
     at = text.rfind(THREAD_HINT_HEAD)
     if at < 0:
-        return text
+        return None
     tail = text[at:].rstrip()
-    if not (tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT):
+    if tail == THREAD_HINT_OFF:
+        return at, "off"
+    if tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT:
+        return at, "on"
+    return None
+
+
+def _thread_hint_state(raw_messages) -> str | None:
+    """The latest thread-note state ('on' or 'off') carried by a saved main-chat transcript, or None."""
+    if not isinstance(raw_messages, list):
+        return None
+    for row in reversed(raw_messages):
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        found = _thread_hint_kind(_row_text(row))
+        if found is not None:
+            return found[1]
+    return None
+
+
+def split_thread_hint(text: str) -> str:
+    """A user row sent with the threads note, back as what the person typed (the note is always last)."""
+    found = _thread_hint_kind(text)
+    if found is None:
         return text
-    return text[:at].rstrip()
+    return text[:found[0]].rstrip()
 
 
 def thread_hint_sig(rows: list[dict]) -> tuple:
@@ -13872,6 +13923,7 @@ class FolderChat:
         self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by this session
         self.next = NextStream()  # rule 96: the reply segment streaming now
+        self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
 
     @property
     def ids(self) -> set[str]:
@@ -13931,6 +13983,7 @@ class Conn:
         # `_split_start` hands each to the turn that answers it (`_split_answer`: only such a turn opens threads).
         self.split_sends: list[dict] = []
         self.split_mine = False  # this main-chat turn is the person's (their send started it, or they steered it)
+        self.split_allowed = True  # false when the person sent/steered with auto_thread=False (Thread mode off)
         self.split_aid: str | None = None  # the running main-chat turn's admission id, as its message.start said
         self.split_unasked: set[str] = set()  # blocks refused this turn as unasked: a later steer may still open them
         self.split_steers: list[dict | None] = []  # steers Hermes took (None: uncertain), read at the next tool result
@@ -13938,7 +13991,8 @@ class Conn:
         self.split_turn: list[dict] = []  # the inputs this turn answered: their Hermes row ids come at its end
         self.split_threads: dict[str, dict] = {}  # thread stored id -> omher's record of it (`record_split_thread`)
         self.split_rows: dict[str, dict] = {}  # thread stored id -> the input it quotes, still without its row id
-        self.hint_sig: tuple | None = None  # (main id, open threads) of the last full note Hermes took (None: send it)
+        self.hint_sig: tuple | None = None  # (main id, open threads | "off") of the last note Hermes took (None: send it)
+        self.hint_saw_split = False  # true when this main chat's history currently carries a split-on note
         self.split_route: tuple[str, dict] | None = None
         self.split_tag = ""
         self.split_n = 0
@@ -13949,6 +14003,7 @@ class Conn:
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by the main chat
         self.bg_watch: asyncio.Task | None = None  # rule 100: polls process.list only while bg_waiting > 0
         self.next = NextStream()  # rule 96: the reply segment streaming now
+        self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -14154,7 +14209,8 @@ class Bridge:
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
             "chat.discard": self.op_chat_discard, "chat.steer": self.op_chat_steer, "chat.command": self.op_chat_command,
             "chat.btw": self.op_chat_btw, "chat.branch": self.op_chat_branch,
-            "chat.compress": self.op_chat_compress, "session.context": self.op_session_context,
+            "chat.compress": self.op_chat_compress, "chat.reset": self.op_chat_reset,
+            "session.context": self.op_session_context,
             "rollback.list": self.op_rollback_list, "rollback.diff": self.op_rollback_diff,
             "rollback.restore": self.op_rollback_restore,
             "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
@@ -14569,7 +14625,8 @@ class Bridge:
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
         conn.split_turn, conn.split_asked, conn.split_sends, conn.split_steers = [], None, [], []
-        conn.split_mine, conn.split_aid, conn.split_unasked = False, None, set()
+        conn.split_mine, conn.split_allowed, conn.split_aid, conn.split_unasked = False, True, None, set()
+        conn.hint_sig, conn.hint_saw_split = None, False
         conn.prompts.clear()
         folders = list(conn.folders.values())
         conn.folders.clear()
@@ -14931,7 +14988,7 @@ class Bridge:
             conn.split_over, conn.split_unasked = set(), set()
             conn.split_steers = []
             # a later turn this bridge does not see start is nobody's (its blocks open nothing)
-            conn.split_turn, conn.split_mine, conn.split_aid = [], False, None
+            conn.split_turn, conn.split_mine, conn.split_allowed, conn.split_aid = [], False, True, None
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
@@ -15196,7 +15253,7 @@ class Bridge:
                     if isinstance(raw, str):
                         text = shown
                     self._split_answer(conn, str(mid), creates, route)
-                if status not in ("interrupted", "error") and conn.split_route and not conn.split_keys:
+                if status not in ("interrupted", "error") and conn.split_allowed and conn.split_route and not conn.split_keys:
                     rid, route = conn.split_route  # a turn that opens threads does not also move the message
                     self._spawn(self._split_effects(conn, rid, [], route))
             elif chat.kind == "thread" and text.strip():
@@ -15261,6 +15318,10 @@ class Bridge:
                 text=str(p.get("text") or ""),
                 error=str(p.get("error") or ""),
             )
+        elif typ == "session.updated":
+            if p.get("operation") == "reset":
+                sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
+                await self._apply_session_reset(conn, sid, chat, p)
 
     def _bot_names(self) -> dict[str, str]:
         """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
@@ -15525,6 +15586,16 @@ class Bridge:
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
         conn.cli_turns = _cli_viewer(snap)
+        if "messages" in snap:
+            prior_hint = _thread_hint_state(snap.get("messages"))
+            if prior_hint == "on":
+                conn.hint_saw_split = True
+            elif prior_hint == "off":
+                conn.hint_saw_split = False
+                if conn.main_id:
+                    conn.hint_sig = (conn.main_id, "off")
+            else:
+                conn.hint_saw_split = False
         return snap
 
     async def _main(self, conn: Conn) -> str:
@@ -15618,6 +15689,10 @@ class Bridge:
         attachment_ids = p.get("attachment_ids")
         if command and attachment_ids:
             raise BridgeError("bad_request", "a slash command takes no attachments")
+        auto_thread_raw = p.get("auto_thread")
+        if auto_thread_raw is not None and not isinstance(auto_thread_raw, bool):
+            raise BridgeError("bad_request", "auto_thread must be a boolean")
+        auto_thread = True if auto_thread_raw is None else auto_thread_raw
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
         her_prime = False
@@ -15631,6 +15706,23 @@ class Bridge:
             if not chat.her_primed:
                 text = f"{HER_NOTE}\n\n{text.strip()}"
                 her_prime = True
+        stripped_cmd = text.lstrip()
+        if command and RESET_COMMAND.match(stripped_cmd) is not None:
+            try:
+                res = await self._reset_session(conn, main, chat)
+            except BridgeError as e:
+                if e.code != "unsupported":
+                    raise
+            else:
+                return {
+                    "input_id": str(uuid.uuid4()),
+                    "reset": True,
+                    "session_id": res["session_id"],
+                    **({"target_session_id": res["target_session_id"]} if res["target_session_id"] else {}),
+                }
+        if command and (undo_m := UNDO_COMMAND.match(stripped_cmd)) is not None:
+            if await self._undo_command(conn, main, chat, (undo_m.group(1) or "").strip()):
+                return {"input_id": str(uuid.uuid4()), "rewound": True}
         if reply_to is not None:
             # A thread reference for the bot, read from the profile's own state.db. omher posts nothing.
             if reply_to in conn.main_ids:
@@ -15640,23 +15732,33 @@ class Bridge:
             if ref is None:
                 raise BridgeError("bad_request", "that session has no thread to reply in")
             text = f"{text.rstrip()}\n\n{reply_block(*ref)}"
-        if chat is None and not command:
+        confirm_reply = (not command) and reply_to is None and not attachment_ids and is_slash_confirm_reply(text)
+        if chat is None and not command and not confirm_reply:
             blocks = await asyncio.to_thread(term_link_blocks, text, self.omher_home)
             if blocks:
                 text = f"{text.rstrip()}\n\n{blocks}"
-        if (chat is None or chat.kind != "her") and not command and peer_hint_wanted(text):
+        if (chat is None or chat.kind != "her") and not command and not confirm_reply and peer_hint_wanted(text):
             text = f"{text.rstrip()}\n\n{PEER_HINT}"
         if chat is None and command:
             conn.hint_sig = None  # `/new` and the like: the next message may reach a session that saw no note
-        note = None  # the full note's (main id, open threads), kept only once Hermes took the message
-        if chat is None and conn.threads_shown and not command:
-            rows = self._hint_rows(conn)
-            sig = (main, thread_hint_sig(rows))
-            if sig != conn.hint_sig:
-                note = sig
-                text = f"{text.rstrip()}\n\n{thread_hint(rows)}"
-            else:
-                text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
+            conn.hint_saw_split = False
+        note = None  # the full note's (main id, open threads) or (main id, "off"), kept only once Hermes took the message
+        saw_split_next: bool | None = None
+        if chat is None and not command and not confirm_reply:
+            if auto_thread:
+                if conn.threads_shown:
+                    rows = self._hint_rows(conn)
+                    sig = (main, thread_hint_sig(rows))
+                    if sig != conn.hint_sig:
+                        note = sig
+                        text = f"{text.rstrip()}\n\n{thread_hint(rows)}"
+                    else:
+                        text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
+                    saw_split_next = True
+            elif conn.hint_saw_split or (conn.hint_sig is not None and conn.hint_sig != (main, "off")):
+                note = (main, "off")
+                text = f"{text.rstrip()}\n\n{THREAD_HINT_OFF}"
+                saw_split_next = False
         input_id = str(uuid.uuid4())
         # the person's words, quoted on the threads the turn answering them opens (`split_asked`); a `/` command (a
         # skill, `/plan ...`) and a /goal's first turn are the person's turn too, with no words to quote
@@ -15688,7 +15790,7 @@ class Bridge:
         if text:
             # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
             # the turn's start can beat its reply
-            send = {"asked": asked, "input": input_id} if chat is None else None
+            send = {"asked": asked, "input": input_id, "allow_split": auto_thread} if chat is None else None
             if send is not None:
                 conn.split_sends.append(send)
                 while len(conn.split_sends) > 32:
@@ -15704,6 +15806,8 @@ class Bridge:
                 chat.her_primed = True
             if note is not None:
                 conn.hint_sig = note
+            if saw_split_next is not None:
+                conn.hint_saw_split = saw_split_next
             if asked is not None and type(res.get("user_row_id")) is int:
                 asked["row"] = str(res["user_row_id"])
             aid = res.get("admission_id")
@@ -15716,7 +15820,7 @@ class Bridge:
             if send is not None and isinstance(aid, str) and any(s is send for s in conn.split_sends):
                 if conn.in_turn and conn.split_aid == aid and not conn.split_mine:
                     conn.split_sends = [s for s in conn.split_sends if s is not send]
-                    conn.split_mine, conn.split_asked = True, asked
+                    conn.split_mine, conn.split_allowed, conn.split_asked = True, send["allow_split"], asked
                     conn.split_turn = [asked] if asked else []
                 else:
                     send["aid"] = aid
@@ -15783,13 +15887,171 @@ class Bridge:
                 data = getattr(e, "data", None) or {}
                 if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
                     raise BridgeError("unsupported", f"this Hermes gateway does not support session.mutate ({operation})") from None
-                if str(e) == "revision_conflict" and attempt == 0 and type(data.get("revision")) is int:
-                    revision = data["revision"]
-                    if type(data.get("execution_generation")) is int:
-                        generation = data["execution_generation"]
+                if str(e) in ("revision_conflict", "stale_generation") and attempt == 0:
+                    has_rev = type(data.get("revision")) is int
+                    has_gen = type(data.get("execution_generation")) is int
+                    if has_rev and (str(e) != "stale_generation" or has_gen):
+                        revision = data["revision"]
+                        if has_gen:
+                            generation = data["execution_generation"]
+                    else:
+                        snap = await self._call_optional_rpc(conn, "session.resume", session_id=main)
+                        revision = snap.get("revision", revision)
+                        generation = snap.get("execution_generation", generation)
                     continue
                 raise
         return {}
+
+    async def _apply_session_reset(self, conn: Conn, main: str, chat: FolderChat | None, res: dict) -> dict:
+        """Apply a committed `session.mutate(operation='reset')` result (or `session.updated` event) and emit
+        `chat.reset` once per target session so the UI clears its timeline and the next message re-sends hints."""
+        t = chat or conn
+        target_id = str(res.get("target_session_id") or "")
+        prev_id = str(res.get("previous_target_session_id") or "")
+        out = {
+            "session_id": main,
+            "target_session_id": target_id,
+            "previous_target_session_id": prev_id,
+        }
+        if target_id and t.last_reset_target == target_id:
+            return out
+        if target_id:
+            t.last_reset_target = target_id
+        if type(res.get("execution_generation")) is int:
+            t.generation = res["execution_generation"]
+        if chat is not None and type(res.get("revision")) is int:
+            chat.revision = res["revision"]
+        was_in_turn = t.in_turn
+        if chat is None:
+            conn.hint_sig = None
+            conn.hint_saw_split = False
+            conn.split_allowed = True
+            conn.split_said = ""
+            conn.split_marks.clear()
+            conn.split_keys.clear()
+            conn.split_over.clear()
+            conn.split_route = None
+            conn.split_tag = ""
+            conn.split_n = 0
+            conn.split_asked = None
+            conn.split_sends.clear()
+            conn.split_mine = False
+            conn.split_aid = None
+            conn.split_unasked.clear()
+            conn.split_steers.clear()
+            conn.split_slot = 0
+            conn.split_turn.clear()
+            conn.bot_in.clear()
+        elif chat.kind == "thread":
+            chat.last = ""
+            chat.last_at = 0.0
+        t.in_turn = False
+        t.prompts.clear()
+        t.asked.clear()
+        t.batches.clear()
+        t.lost_turns.clear()
+        t.queued_seen.clear()
+        t.pending_inputs.clear()
+        t.acked.clear()
+        t.woken.clear()
+        t.carded.clear()
+        t.waking = False
+        t.steered = False
+        t.next.reset()
+        if was_in_turn and chat is None:
+            await self.emit("bot.status", conn.name, status="online", running=False)
+        await self._chat_emit(
+            conn,
+            chat,
+            "chat.reset",
+            session_id=main,
+            **({"target_session_id": target_id} if target_id else {}),
+            **({"previous_target_session_id": prev_id} if prev_id else {}),
+        )
+        return out
+
+    async def _reset_session(self, conn: Conn, main: str, chat: FolderChat | None) -> dict:
+        """Reset a bridge-owned chat via canonical Hermes `session.mutate` (`operation='reset'`, rule 86)."""
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "reset is not supported in oh-my-her")
+        res = await self._mutate_session(conn, main, chat, "reset", {})
+        return await self._apply_session_reset(conn, main, chat, res)
+
+    async def op_chat_reset(self, p) -> dict:
+        """Reset a bridge-owned chat to a fresh conversation via canonical Hermes `session.mutate` (`reset`, rule 86)."""
+        conn = await self._conn(p.get("bot"))
+        main, chat = await self._target(conn, p)
+        return await self._reset_session(conn, main, chat)
+
+    async def _undo_command(self, conn: Conn, main: str, chat: FolderChat | None, arg: str) -> bool:
+        """Route `/undo [N]` through canonical Hermes `session.mutate` (`rewind`) instead of admitting a regular turn,
+        avoiding Hermes' unanswerable local text confirmation fallback (#3575). Returns False only when the gateway
+        lacks canonical `session.mutate` support."""
+        if arg and not (arg.isascii() and arg.isdigit() and int(arg) > 0):
+            await self._command_note(conn, chat, "Usage: /undo [N]")
+            return True
+        turns = int(arg) if arg else 1
+        try:
+            snap = await self._call_optional_rpc(conn, "session.resume", session_id=main)
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return False
+            raise
+        rows = snap.get("messages") if isinstance(snap.get("messages"), list) else []
+        split_first = (
+            next(
+                (
+                    i for i, r in enumerate(rows)
+                    if isinstance(r, dict) and r.get("role") == "user" and r.get("display_kind") != "hidden"
+                ),
+                None,
+            )
+            if chat is not None and chat.kind == "thread" and chat.split
+            else None
+        )
+        user_rows: list[tuple[int, dict]] = []
+        for i, row in enumerate(rows):
+            if (
+                not isinstance(row, dict)
+                or row.get("role") != "user"
+                or type(row.get("row_id")) is not int
+                or row["row_id"] <= 0
+                or row.get("display_kind") not in (None, "", "steer")
+                or row.get("archived")
+                or (split_first is not None and i == split_first)
+            ):
+                continue
+            raw_text = _row_text(row)
+            if any(marker in raw_text for marker in _COMPACTION_MARKERS):
+                continue
+            if chat is None and conn.watch_names and watch_of(raw_text) in conn.watch_names:
+                continue
+            user_rows.append((i, row))
+        if len(user_rows) < turns:
+            await self._command_note(conn, chat, "No previous user message to undo.")
+            return True
+        target_idx, target_row = user_rows[-turns]
+        target_id = target_row["row_id"]
+        try:
+            res = await self._mutate_session(conn, main, chat, "rewind", {"target_message_id": target_id})
+        except BridgeError as e:
+            if e.code == "unsupported":
+                return False
+            raise
+        rewound = int(res.get("rewound_count") or 0)
+        if res.get("status") == "nothing" or rewound <= 0:
+            await self._command_note(conn, chat, "No previous user message to undo.")
+            return True
+        t = chat or conn
+        if type(res.get("execution_generation")) is int:
+            t.generation = res["execution_generation"]
+        if chat is None:
+            prior_hint = _thread_hint_state(rows[:target_idx])
+            conn.hint_saw_split = prior_hint == "on"
+            conn.hint_sig = (main, "off") if prior_hint == "off" else None
+        summary = f"Undid {turns} turn{'s' if turns != 1 else ''} ({rewound} message(s))."
+        await self._chat_emit(conn, chat, "rewound", turns=turns, text=summary)
+        return True
 
     async def op_chat_btw(self, p) -> dict:
         """Non-blocking side-question via Hermes `prompt.btw` scoped strictly to a bridge-owned chat (rule 86)."""
@@ -16311,6 +16573,10 @@ class Bridge:
         text = p.get("text")
         if not isinstance(text, str) or not text.strip():
             raise BridgeError("bad_request", "missing text")
+        auto_thread_raw = p.get("auto_thread")
+        if auto_thread_raw is not None and not isinstance(auto_thread_raw, bool):
+            raise BridgeError("bad_request", "auto_thread must be a boolean")
+        auto_thread = True if auto_thread_raw is None else auto_thread_raw
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
         # Mark before the RPC awaits: message.complete can beat its reply, but its receipt still settles the steer.
@@ -16328,7 +16594,7 @@ class Bridge:
         res = res if isinstance(res, dict) else {}
         status = res.get("status")
         if status == "queued":
-            took.append({"text": text.strip()})
+            took.append({"text": text.strip(), "allow_split": auto_thread})
             return {"status": "queued"}
         # canonical gateway: a live agent's plain 'rejected' may follow delivery; only delivered: false is safe.
         # The older tui_gateway reply has no execution_generation and answers 'rejected' only when idle.
@@ -17337,6 +17603,8 @@ class Bridge:
         if aid in conn.split_done:
             return
         conn.split_done.add(aid)
+        if not conn.split_allowed:
+            return
         fresh = []
         for block in creates:
             key = json.dumps(block, sort_keys=True, ensure_ascii=False)
@@ -17381,6 +17649,7 @@ class Bridge:
         if send is not None:
             sends.remove(send)
         conn.split_mine = send is not None
+        conn.split_allowed = bool(send.get("allow_split", True)) if send is not None else True
         conn.split_asked = send["asked"] if send else None
         conn.split_turn = [conn.split_asked] if conn.split_asked else []
 
@@ -17393,8 +17662,12 @@ class Bridge:
         took, conn.split_steers = conn.split_steers, []
         for one in took:
             conn.split_slot = conn.split_slot + 1 if one is not None and conn.split_slot >= 0 else -1
-        if any(one is not None for one in took):
+        certain = [one for one in took if one is not None]
+        if certain:
             conn.split_mine = True
+            conn.split_allowed = all(one.get("allow_split", True) for one in certain)
+            if not conn.split_allowed:
+                conn.split_route = None
         one = took[0] if len(took) == 1 else None
         conn.split_asked = {"text": one["text"], "slot": conn.split_slot if conn.split_slot > 0 else None} if one else None
         if conn.split_asked:
