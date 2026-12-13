@@ -545,7 +545,7 @@ def _is_block_scalar_header(rest: str) -> bool:
 
 def _consume_block_scalar(
     rows: list[tuple[int, str, str]], index: int, parent_indent: int, header: str
-) -> tuple[str, int]:
+) -> tuple[Quoted, int]:
     style = header.strip()[0]
     raw_lines: list[tuple[int, str]] = []
     block_indent: int | None = None
@@ -568,11 +568,11 @@ def _consume_block_scalar(
     while raw_lines and raw_lines[-1][0] < 0:
         raw_lines.pop()
     if block_indent is None:
-        return "", scan
+        return Quoted(""), scan
     text_lines = ["" if row_indent < 0 else raw[block_indent:] for row_indent, raw in raw_lines]
     if style == ">":
-        return " ".join(line.strip() for line in text_lines if line.strip()), scan
-    return "\n".join(text_lines), scan
+        return Quoted(" ".join(line.strip() for line in text_lines if line.strip())), scan
+    return Quoted("\n".join(text_lines)), scan
 
 
 def delegation_section(text: str) -> dict[str, Any] | None:

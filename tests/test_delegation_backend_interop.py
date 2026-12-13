@@ -203,6 +203,13 @@ delegation:
           model: gpt-6.2-sol
           reasoning_effort: high
           daybreak: "true"
+        - name: bad-block-daybreak
+          description: Block scalar is a string, not a YAML bool.
+          provider: openai-codex
+          model: gpt-6.2-sol
+          reasoning_effort: high
+          daybreak: |
+            true
         - name: plain-sol
           description: Standard Sol high.
           provider: openai-codex
