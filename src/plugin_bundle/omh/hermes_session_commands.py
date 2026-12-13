@@ -160,6 +160,15 @@ HOST_COMMAND_TURN_FRAMES = (
     HostFrame("[Goal set] Continue with the goal you were just given; there is no need to re-read it."),
     HostFrame("[Continuing toward this kanban task — judge says it is not done yet]", "Reason: "),
     HostFrame("[The work looks complete, but the task is still open]", "Reason: "),
+    HostFrame(
+        "[System: the previous turn ended UNFINISHED — the API call failed after all retries and the turn was interrupted (recovery attempt ",
+        "Task `",
+        holds="). Error: ",
+    ),
+    HostFrame(
+        "[System: You are a Hermes kanban worker. A plain-text reply is NOT a terminal state for the board.",
+        "Task `",
+    ),
     HostFrame("[Heartbeat — recurring instruction, fires every ", open_ended=True),
     HostFrame(
         "[/learn] The user wants you to learn a reusable skill from the request below, and save it.",
@@ -253,10 +262,37 @@ _BUNDLE_FRAME = re.compile(
     r'\[IMPORTANT: The user has invoked the "([^"\n]*)" (stacked )?skill bundle, loading \d+ skills together\. '
     r"Treat every skill below as active guidance for this turn\.\]\n"
 )
+# `build_preloaded_skills_prompt` (`agent/skill_commands.py`): review-lane
+# cards (`sdlc-review`) and cards with pinned `task.skills` prepend this block
+# in `gateway/session_kanban.py`. Treating it as a host-command turn keeps OMH
+# from injecting a competing workflow hint over a preloaded skill.
+_PRELOADED_SKILL_FRAME = re.compile(
+    r'\[IMPORTANT: The user launched this CLI session with the "([^"\n]*)" skill preloaded\. '
+    r"Treat its instructions as active guidance for the duration of this session unless the user overrides them\.\]\n"
+)
 _SINGLE_SKILL_INSTRUCTION = "The user has provided the following instruction alongside the skill invocation: "
 _RUNTIME_NOTE = "\n\n[Runtime note:"
 _BUNDLE_USER_INSTRUCTION = "\nUser instruction: "
 _BUNDLE_FIRST_SKILL_BLOCK = "\n\n[Loaded as part of the "
+
+# -- Hermes kanban worker prompt (`gateway/session_kanban.py`, `hermes_cli/kanban_db_context.py`) --
+_KANBAN_HEADER_LINE = re.compile(r"^# Kanban task ([^\s:]+):(?: ([^\n]*))?$")
+_KANBAN_META_PREFIXES = (
+    "Assignee:",
+    "Status:",
+    "Tenant:",
+    "Workspace:",
+    "Max runtime:",
+    "Terminal timeout:",
+    "Branch:",
+)
+_KANBAN_REQUIRED_META = frozenset({"Assignee:", "Status:", "Workspace:"})
+_KANBAN_STATIC_SECTION_SIGNATURES = (
+    re.compile(r"## Attachments\nFiles attached to this task\."),
+    re.compile(r"## Prior attempts on this task\n(?:### Attempt |_\(\d+ earlier attempts? omitted)"),
+    re.compile(r"## Parent task results\n_Handoffs from upstream tasks,"),
+    re.compile(r"## Comment thread\n(?:comment from worker `|_\(\d+ earlier comments? omitted)"),
+)
 
 # -- the cadence -------------------------------------------------------------
 _TIMER_UNITS = frozenset(
@@ -527,6 +563,102 @@ def _skill_invocation(text: str, *, after_sender: bool) -> tuple[str, bool | Non
     return (f"{label} {instruction}" if instruction else label), owned
 
 
+def _kanban_section_patterns(assignee: str) -> tuple[re.Pattern[str], ...]:
+    if assignee and assignee != "(unassigned)":
+        recent = re.compile(rf"## Recent work by @{re.escape(assignee)}\n- ")
+        return (*_KANBAN_STATIC_SECTION_SIGNATURES, recent)
+    return _KANBAN_STATIC_SECTION_SIGNATURES
+
+
+def _earliest_kanban_section(text: str, assignee: str) -> int | None:
+    """Start offset of the first Hermes board section after a blank line in `text`, or None.
+
+    Only Hermes' known `kanban_db_context` section headings paired with their
+    host-written next line count, so a markdown subheading inside `## Body`
+    stays part of the task body.
+    """
+    padded = "\n" + text
+    earliest: int | None = None
+    for sig in _kanban_section_patterns(assignee):
+        pattern = re.compile(r"\n\n+" + sig.pattern)
+        match = pattern.search(padded)
+        if match is not None:
+            pos = max(0, match.start() - 1)
+            if earliest is None or pos < earliest:
+                earliest = pos
+    return earliest
+
+
+def _starts_with_kanban_section(text: str, assignee: str) -> bool:
+    return any(sig.match(text) is not None for sig in _kanban_section_patterns(assignee))
+
+
+def _kanban_worker_request(text: str) -> tuple[str, bool] | None:
+    """`(request_text, has_extra_context)` when `text` is Hermes' initial Kanban worker prompt, else None.
+
+    Hermes assembles `gateway/session_kanban.py`'s initial turn as
+    `build_worker_context(conn, task_id) + "\\n\\n" + f"work kanban task {task_id}"`.
+    Routing reads `## Body` when non-empty and falls back to the card title;
+    metadata, attachments, prior attempts, parent results, role history and
+    comments stay in the full turn for the worker and for `handed_on_text`
+    without driving workflow selection.
+    """
+    normalized = text.replace("\r\n", "\n")
+    trimmed = normalized.rstrip()
+    first_line, sep, after_first = trimmed.partition("\n")
+    if not sep:
+        return None
+    header = _KANBAN_HEADER_LINE.match(first_line)
+    if header is None:
+        return None
+    task_id = header.group(1)
+    title = (header.group(2) or "").strip()
+    frame = f"work kanban task {task_id}"
+    if not trimmed.endswith(frame):
+        return None
+    before_frame = trimmed[: -len(frame)]
+    if not before_frame.endswith("\n\n"):
+        return None
+    card = before_frame.rstrip("\n")
+    _, _, after_header = card.partition("\n")
+    if not after_header.startswith("\n"):
+        return None
+    after_blank = after_header.lstrip("\n")
+    meta_block, _, body_and_sections = after_blank.partition("\n\n")
+    meta_lines = [line for line in meta_block.split("\n") if line]
+    if not meta_lines:
+        return None
+    seen_required: set[str] = set()
+    assignee = ""
+    for line in meta_lines:
+        matched_prefix = next((prefix for prefix in _KANBAN_META_PREFIXES if line.startswith(prefix)), None)
+        if matched_prefix is None:
+            return None
+        if matched_prefix in _KANBAN_REQUIRED_META:
+            seen_required.add(matched_prefix)
+        if matched_prefix == "Assignee:":
+            assignee = line[len("Assignee:"):].strip()
+    if seen_required != _KANBAN_REQUIRED_META:
+        return None
+    rest = body_and_sections.lstrip("\n")
+    if rest.startswith("## Body\n"):
+        after_body = rest[len("## Body\n"):]
+        cut = _earliest_kanban_section(after_body, assignee)
+        if cut is not None:
+            raw_body, has_extra_context = after_body[:cut], True
+        else:
+            raw_body, has_extra_context = after_body, False
+        body_text = raw_body.strip()
+        return (body_text if body_text else title), has_extra_context
+    if rest == "## Body":
+        return title, False
+    if not rest:
+        return title, False
+    if _starts_with_kanban_section(rest, assignee):
+        return title, True
+    return None
+
+
 def person_request_text(message: str, *, messaging: bool = False) -> str:
     """The words the person wrote in this turn, which is all OMH routes on.
 
@@ -550,6 +682,10 @@ def person_request_text(message: str, *, messaging: bool = False) -> str:
     did before. Any other skill's scaffold is left whole, for
     `host_command_turn`.
 
+    An initial Hermes Kanban worker prompt (`_kanban_worker_request`) is read
+    as its `## Body` (falling back to the task title when the body is empty),
+    so board metadata and quoted comments never drive workflow selection.
+
     Only what decides a route reads this. What OMH hands on -- a forwarded
     routing prompt, a coding handoff, a plan -- carries the whole turn, so the
     quote, an attachment's path and the backfill still reach it as context.
@@ -560,6 +696,9 @@ def person_request_text(message: str, *, messaging: bool = False) -> str:
     invocation = _skill_invocation(text, after_sender=messaging)
     if invocation is not None and invocation[1] is not False:
         return invocation[0]
+    kanban = _kanban_worker_request(text)
+    if kanban is not None:
+        return kanban[0]
     return text
 
 
@@ -571,7 +710,7 @@ _CONTEXT_BLOCK_OPENERS = ("[Replying to", "[The user sent", "[If you need a clos
 
 
 def host_context_removed(message: str) -> bool:
-    """Whether `person_request_text` removes a reply pointer, an attachment note or the channel backfill from this turn.
+    """Whether `person_request_text` removes a reply pointer, an attachment note, channel backfill, or extra Kanban board sections from this turn.
 
     Routing reads only the person's words; a reader that must prove the request
     whole (a closed show-reel form) treats removed context like masked text.
@@ -586,8 +725,12 @@ def host_context_removed(message: str) -> bool:
         backfill, after = removed.rsplit(BACKFILL_SEPARATOR, 1)
         if backfill.startswith("[Triggering message id:"):
             backfill = backfill.partition(HOST_BLOCK_END)[2]
-        return bool(after.strip()) or not backfill_is_inert(backfill)
-    return any(opener in removed for opener in _CONTEXT_BLOCK_OPENERS)
+        if bool(after.strip()) or not backfill_is_inert(backfill):
+            return True
+    elif any(opener in removed for opener in _CONTEXT_BLOCK_OPENERS):
+        return True
+    kanban = _kanban_worker_request(text)
+    return bool(kanban and kanban[1])
 
 
 def handed_on_text(message: str) -> str:
@@ -610,13 +753,18 @@ def _host_command_turn(text: str) -> bool:
     # A host block still open here never closed; what follows it is inside it.
     if text.startswith(HOST_BLOCK_OPENERS):
         return False
+    if _PRELOADED_SKILL_FRAME.match(text):
+        return True
     invocation = _skill_invocation(text, after_sender=True)
     if invocation is not None:
         return invocation[1] is False
     if _opens_with_frame(_fold(text)):
         return True
     sender = SENDER_PREFIX.match(text)
-    return bool(sender) and _opens_with_frame(_fold(text[sender.end():]))
+    return bool(sender) and (
+        bool(_PRELOADED_SKILL_FRAME.match(text[sender.end():]))
+        or _opens_with_frame(_fold(text[sender.end():]))
+    )
 
 
 def host_command_turn(message: object) -> bool:
