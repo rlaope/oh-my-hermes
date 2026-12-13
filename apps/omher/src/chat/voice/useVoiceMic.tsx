@@ -71,6 +71,13 @@ type Take = {
   stopping: boolean;
   /** optional live streaming STT relay (`/api/audio/transcribe-stream`) */
   liveStt: { streamId: string; capture: PcmCapture; unsub: () => void; failed: boolean } | null;
+  /** buffered MediaRecorder clip kept until live streaming STT produces a final transcript, for error fallback */
+  liveFallbackBlob: Blob | null;
+  /** true while waiting for `voice.stt.final` or `voice.stt.error` after `voiceSttStop` */
+  liveSttStopPending: boolean;
+  /** true once live streaming STT already delivered a final result for this take */
+  liveSttDone: boolean;
+  liveSttStopTimer: ReturnType<typeof setTimeout> | null;
   /** warm-up lease acquired for this take */
   leased: boolean;
   /** non-overlapping recorder handoff pending on stop (for audio/mp4 on macOS WKWebView) */
@@ -145,6 +152,13 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   /** Stop every track, timer, live STT capture and the meter of a take. */
   const closeMic = (k: Take, cancelStream = false) => {
     k.timers.forEach((x) => clearTimeout(x));
+    k.timers.length = 0;
+    if (k.liveSttStopTimer !== null) {
+      clearTimeout(k.liveSttStopTimer);
+      k.liveSttStopTimer = null;
+    }
+    k.liveFallbackBlob = null;
+    k.liveSttStopPending = false;
     k.stream.getTracks().forEach((tr) => tr.stop());
     void k.meter?.ctx.close().catch(() => {});
     k.meter = null;
@@ -225,6 +239,10 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const settle = (k: Take) => {
     if (k.my !== gen.current || !k.stopping || k.live || k.pending || k.settled) return;
     k.settled = true;
+    if (k.leased) {
+      k.leased = false;
+      void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+    }
     setLine(k.heard ? { kind: "done", provider: k.provider, limit: k.limit } : { kind: "silent", limit: k.limit });
     setPhase({ kind: "idle" });
   };
@@ -264,6 +282,21 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     });
   };
 
+  /** Finalize the pending `voiceSttStop` wait once, falling back to the buffered MediaRecorder clip on error/timeout. */
+  const finishLiveSttStop = (k: Take, useFallback: boolean) => {
+    if (k.liveSttStopTimer !== null) {
+      clearTimeout(k.liveSttStopTimer);
+      k.liveSttStopTimer = null;
+    }
+    if (!k.liveSttStopPending) return;
+    k.liveSttStopPending = false;
+    const fb = k.liveFallbackBlob;
+    k.liveFallbackBlob = null;
+    k.pending = Math.max(0, k.pending - 1);
+    if (useFallback && fb && fb.size) send(k, fb);
+    else settle(k);
+  };
+
   /** A new slice on the take's stream: a fresh recorder, so the slice is a file of its own. */
   const begin = (k: Take): Slice => {
     const recorder = new MediaRecorder(k.stream, k.type ? { mimeType: k.type } : undefined);
@@ -279,7 +312,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       k.live -= 1;
       const blob = new Blob(sl.chunks, { type: recorder.mimeType || k.type || "audio/webm" });
       sl.chunks.length = 0;
-      if (blob.size && (!k.liveStt || k.liveStt.failed)) send(k, blob);
+      if (blob.size && !k.liveSttDone && (!k.liveStt || k.liveStt.failed)) send(k, blob);
       if (k.cutAfterStop && !k.stopping && take.current === k) {
         k.cutAfterStop = false;
         try {
@@ -295,22 +328,33 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
         if (k.liveStt && !k.liveStt.failed) {
           k.liveStt.capture.stop();
           k.timers.forEach((x) => clearTimeout(x));
+          k.timers.length = 0;
           k.stream.getTracks().forEach((tr) => tr.stop());
           void k.meter?.ctx.close().catch(() => {});
           k.meter = null;
+          k.liveFallbackBlob = blob;
+          k.liveSttStopPending = true;
           k.pending += 1;
           setPhase({ kind: "transcribing" });
           const sid = k.liveStt.streamId;
-          const fallbackBlob = blob;
+          k.liveSttStopTimer = setTimeout(() => {
+            if (k.my !== gen.current || !k.liveSttStopPending) return;
+            setPartial("");
+            if (k.liveStt) {
+              k.liveStt.failed = true;
+              k.liveStt.unsub();
+              k.liveStt = null;
+            }
+            void s.voiceSttCancel(bot.name, sid).catch(() => {});
+            finishLiveSttStop(k, true);
+          }, 12_000);
           void s.voiceSttStop(bot.name, sid).catch(() => {
             if (k.liveStt) {
               k.liveStt.failed = true;
               k.liveStt.unsub();
               k.liveStt = null;
             }
-            k.pending = Math.max(0, k.pending - 1);
-            if (fallbackBlob.size) send(k, fallbackBlob);
-            else settle(k);
+            finishLiveSttStop(k, true);
           });
           return;
         }
@@ -373,7 +417,8 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     const k: Take = {
       my, stream, type, slice: null as unknown as Slice, bytes: 0, limit: false, timers: [], meter: null,
       sliceAt: 0, quietMs: 0, backAt: 0, live: 0, pending: 0, stopping: false,
-      liveStt: null, leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
+      liveStt: null, liveFallbackBlob: null, liveSttStopPending: false, liveSttDone: false, liveSttStopTimer: null,
+      leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
     };
     setPartial("");
     void s.voiceLease(bot.name, "stt", "omher-dictation", true).catch(() => {});
@@ -381,6 +426,10 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       k.slice = begin(k);
     } catch (e) {
       stream.getTracks().forEach((tr) => tr.stop());
+      if (k.leased) {
+        k.leased = false;
+        void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+      }
       setLine({ kind: "fail", ...micFailure(e, osOf()) });
       return setPhase({ kind: "idle" });
     }
@@ -409,17 +458,13 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
             setPartial("");
             unsub();
             k.liveStt = null;
+            k.liveSttDone = true;
             if (ev.transcript.trim()) {
               insertRef.current(ev.transcript);
               k.heard = true;
               k.provider = ev.provider;
             }
-            if (k.leased) {
-              k.leased = false;
-              void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
-            }
-            k.pending = Math.max(0, k.pending - 1);
-            settle(k);
+            finishLiveSttStop(k, false);
           } else if (ev.event === "voice.stt.error" && ev.stream_id === streamId) {
             setPartial("");
             unsub();
@@ -429,8 +474,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
               k.liveStt = null;
             }
             if (k.stopping) {
-              k.pending = Math.max(0, k.pending - 1);
-              settle(k);
+              finishLiveSttStop(k, true);
             }
           }
         });

@@ -17,7 +17,7 @@ import { openTtsStream, type TtsStreamSession } from "./pcmPlayer";
 import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import { readAloud, setMicBusy, stopSpeech } from "./speech";
 import { allowVoice, blobBase64, canRecord, micFailure, osOf, pickMime, voiceAllowed, voiceFailure } from "./voice";
-import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, type AudibleHandle } from "./voiceGuard";
+import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta, type AudibleHandle } from "./voiceGuard";
 import { delegationPrompt, toLiveHistory, VoiceLiveSession } from "./voiceLive";
 import { VoiceCallCard } from "./VoiceCallCard";
 import "./voice.css";
@@ -31,8 +31,12 @@ export interface VoiceCall {
   strip: ReactNode;
   /** True while a voice call is active (connecting/listening/transcribing/thinking/speaking). */
   active: boolean;
+  /** True while the mode selection card is open. */
+  cardOpen: boolean;
   /** End the active voice call immediately. */
   end(): void;
+  /** Dismiss the mode selection card and restore focus to the call button. */
+  closeCard(): void;
 }
 
 const WaveIcon = () => (
@@ -109,6 +113,7 @@ interface ChainedState {
   bargeAboveMs: number;
   bargeArmedAt: number;
   /** active reply streaming TTS */
+  ttsTurnSeq: number;
   ttsSession: TtsStreamSession | null;
   ttsOpening: boolean;
   ttsStartedForTurn: boolean;
@@ -119,7 +124,7 @@ interface ChainedState {
   turnBaselineCount: number;
   turnObserved: boolean;
   turnSubmittedAt: number;
-  spokenChars: number;
+  spokenText: string;
   pollTimer: number | null;
   audible: AudibleWindow;
   leases: boolean;
@@ -132,7 +137,7 @@ interface LiveState {
   turnBaselineCount: number;
   turnObserved: boolean;
   turnSubmittedAt: number;
-  spokenChars: number;
+  spokenText: string;
   lastTool: string | null;
   pollTimer: number | null;
   utteranceBuf: string;
@@ -187,6 +192,7 @@ export function useVoiceCall({
   const chainedRef = useRef<ChainedState | null>(null);
   const liveRef = useRef<LiveState | null>(null);
   const dotRef = useRef<HTMLSpanElement>(null);
+  const callBtnRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef(onVoiceSend);
   sendRef.current = onVoiceSend;
   const stopRef = useRef(onStop);
@@ -294,14 +300,19 @@ export function useVoiceCall({
   }, []);
 
   if (!bot || !onVoiceSend) {
-    return { button: null, strip: null, active: false, end: () => {} };
+    return { button: null, strip: null, active: false, cardOpen: false, end: () => {}, closeCard: () => {} };
   }
+  const closeCard = () => {
+    setCard(null);
+    requestAnimationFrame(() => callBtnRef.current?.focus());
+  };
   const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : !supported ? "voice.noApi" : null;
 
   // ── Chained realtime engine ────────────────────────────────────────────────────────────────────
   const beginChainedListening = (c: ChainedState, sttStreaming: boolean) => {
     if (c.my !== gen.current || chainedRef.current !== c) return;
     stopChainedUtteranceResources(c, true);
+    c.ttsTurnSeq += 1;
     c.listening = true;
     c.speaking = false;
     c.thinking = false;
@@ -472,7 +483,8 @@ export function useVoiceCall({
     c.turnBaselineCount = snap?.assistantCount ?? 0;
     c.turnObserved = false;
     c.turnSubmittedAt = Date.now();
-    c.spokenChars = 0;
+    c.spokenText = "";
+    c.ttsTurnSeq += 1;
     c.ttsStartedForTurn = false;
     c.ttsOpening = false;
     c.ttsPendingDeltas = [];
@@ -547,6 +559,7 @@ export function useVoiceCall({
       closingUtterance: false,
       bargeAboveMs: 0,
       bargeArmedAt: 0,
+      ttsTurnSeq: 0,
       ttsSession: null,
       ttsOpening: false,
       ttsStartedForTurn: false,
@@ -557,7 +570,7 @@ export function useVoiceCall({
       turnBaselineCount: 0,
       turnObserved: false,
       turnSubmittedAt: 0,
-      spokenChars: 0,
+      spokenText: "",
       pollTimer: null,
       audible: new AudibleWindow(),
       leases: true,
@@ -606,6 +619,7 @@ export function useVoiceCall({
           c.bargeAboveMs += dt;
           if (c.bargeAboveMs >= SPEECH_CONFIRM_MS) {
             c.bargeAboveMs = 0;
+            c.ttsTurnSeq += 1;
             c.ttsAudibleHandle?.end();
             c.ttsAudibleHandle = null;
             c.ttsSession?.stop();
@@ -628,11 +642,18 @@ export function useVoiceCall({
       cap?.stop();
       return;
     }
+    if (!cap) {
+      teardown();
+      setFail({ head: "voice.errAudioCapture" });
+      return;
+    }
     c.capture = cap;
 
-    const speakBatchFallback = () => {
+    const speakBatchFallback = (ttsTurn: number) => {
+      if (c.my !== gen.current || chainedRef.current !== c || c.ttsTurnSeq !== ttsTurn || c.listening) return;
       const finalSnap = chatSnapshot(chatKeyRef.current);
-      const full = finalSnap?.lastAssistant?.text?.trim() || "";
+      const hasNewFinal = !!finalSnap && finalSnap.assistantCount > c.turnBaselineCount;
+      const full = hasNewFinal ? (finalSnap.lastAssistant?.text?.trim() || "") : "";
       if (!full) {
         c.speaking = false;
         if (!c.listening) beginChainedListening(c, sttStreaming);
@@ -646,7 +667,7 @@ export function useVoiceCall({
       void r.done.catch(() => {}).finally(() => {
         h.end();
         if (c.ttsAudibleHandle === h) c.ttsAudibleHandle = null;
-        if (c.my === gen.current && chainedRef.current === c && !c.listening) {
+        if (c.my === gen.current && chainedRef.current === c && c.ttsTurnSeq === ttsTurn && !c.listening) {
           c.speaking = false;
           beginChainedListening(c, sttStreaming);
         }
@@ -662,10 +683,11 @@ export function useVoiceCall({
       const hasNewFinal = snap.assistantCount > c.turnBaselineCount && !snap.running;
       if (hasNewFinal) c.turnObserved = true;
       const currentText = snap.running ? snap.streaming : hasNewFinal ? (snap.lastAssistant?.text ?? "") : "";
+      const ttsTurn = c.ttsTurnSeq;
 
-      if (currentText.length > c.spokenChars) {
-        const delta = currentText.slice(c.spokenChars);
-        c.spokenChars = currentText.length;
+      const delta = unsentReplyDelta(c.spokenText, currentText);
+      if (delta) {
+        c.spokenText = currentText;
         c.ttsSpokenBuffer += delta;
         if (c.ttsAudibleHandle) c.ttsAudibleHandle.append(delta);
         if (!c.ttsStartedForTurn) {
@@ -673,21 +695,21 @@ export function useVoiceCall({
           c.ttsOpening = true;
           c.ttsPendingDeltas = [delta];
           void openTtsStream(bot.name, store, () => {
-            if (c.my !== gen.current) return;
+            if (c.my !== gen.current || chainedRef.current !== c || c.ttsTurnSeq !== ttsTurn || c.listening) return;
             c.speaking = true;
             c.bargeArmedAt = Date.now() + BARGE_GRACE_MS;
             c.ttsAudibleHandle = c.audible.markStart(c.ttsSpokenBuffer);
             setStatus("speaking");
           }).then((sess) => {
-            c.ttsOpening = false;
-            if (c.my !== gen.current || chainedRef.current !== c) {
+            if (c.ttsTurnSeq === ttsTurn) c.ttsOpening = false;
+            if (c.my !== gen.current || chainedRef.current !== c || c.ttsTurnSeq !== ttsTurn || c.listening) {
               sess?.stop();
               return;
             }
             if (!sess) {
               c.ttsSession = null;
               c.ttsPendingDeltas = [];
-              if (!c.thinking && !c.listening) speakBatchFallback();
+              if (!c.thinking && !c.listening) speakBatchFallback(ttsTurn);
               return;
             }
             c.ttsSession = sess;
@@ -697,12 +719,14 @@ export function useVoiceCall({
               sess.finish();
             }
             void sess.done.then((outcome) => {
-              c.ttsAudibleHandle?.end();
-              c.ttsAudibleHandle = null;
-              if (c.my !== gen.current || chainedRef.current !== c) return;
+              if (c.ttsTurnSeq === ttsTurn) {
+                c.ttsAudibleHandle?.end();
+                c.ttsAudibleHandle = null;
+              }
+              if (c.my !== gen.current || chainedRef.current !== c || c.ttsTurnSeq !== ttsTurn || c.listening) return;
               c.ttsSession = null;
               if (outcome === "fallback") {
-                speakBatchFallback();
+                speakBatchFallback(ttsTurn);
                 return;
               }
               c.speaking = false;
@@ -724,7 +748,7 @@ export function useVoiceCall({
         } else if (c.ttsOpening) {
           c.ttsPendingFinish = true;
         } else {
-          speakBatchFallback();
+          speakBatchFallback(ttsTurn);
         }
       }
     }, TURN_POLL_MS);
@@ -749,7 +773,7 @@ export function useVoiceCall({
       turnBaselineCount: 0,
       turnObserved: false,
       turnSubmittedAt: 0,
-      spokenChars: 0,
+      spokenText: "",
       lastTool: null,
       pollTimer: null,
       utteranceBuf: "",
@@ -791,7 +815,7 @@ export function useVoiceCall({
           lv.turnBaselineCount = snap?.assistantCount ?? 0;
           lv.turnObserved = false;
           lv.turnSubmittedAt = Date.now();
-          lv.spokenChars = 0;
+          lv.spokenText = "";
           lv.lastTool = null;
           setCaption(prompt);
           setStatus("thinking");
@@ -836,16 +860,16 @@ export function useVoiceCall({
       }
 
       const currentText = snap.running ? snap.streaming : hasNewFinal ? (snap.lastAssistant?.text ?? "") : "";
-      if (currentText.length > lv.spokenChars) {
-        const unsent = currentText.slice(lv.spokenChars);
+      const unsent = unsentReplyDelta(lv.spokenText, currentText);
+      if (unsent) {
         if (!snap.running) {
-          lv.spokenChars = currentText.length;
+          lv.spokenText = currentText;
           session.speak(lv.delegationId, unsent);
         } else {
           // Stream up through the last completed sentence boundary during generation so GPT-Live speaks naturally.
           const match = unsent.match(/^([\s\S]*[.!?。！？](?:\s+|$))/);
           if (match) {
-            lv.spokenChars += match[1].length;
+            lv.spokenText = currentText.slice(0, currentText.length - unsent.length + match[1].length);
             session.speak(lv.delegationId, match[1]);
           }
         }
@@ -947,6 +971,7 @@ export function useVoiceCall({
   const button = (
     <div className={`voice-call-split${active ? " on" : ""}`}>
       <button
+        ref={callBtnRef}
         type="button"
         className={`att-plus voice-call-btn${active ? " on" : ""}`}
         aria-label={label}
@@ -955,7 +980,7 @@ export function useVoiceCall({
         aria-disabled={off || offline ? true : undefined}
         onClick={() => {
           if (active) teardown();
-          else if (card) setCard(null);
+          else if (card) closeCard();
           else void openModeCard(false);
         }}
         data-testid="voice-call"
@@ -969,8 +994,9 @@ export function useVoiceCall({
           className="att-plus voice-call-chev"
           aria-label={t("voice.callModeLabel")}
           title={t("voice.callModeLabel")}
+          aria-expanded={Boolean(card)}
           onClick={() => {
-            if (card) setCard(null);
+            if (card) closeCard();
             else void openModeCard(true);
           }}
           data-testid="voice-call-mode"
@@ -999,11 +1025,18 @@ export function useVoiceCall({
           .catch(() => setCard((prev) => (prev ? { ...prev, checking: false } : prev)));
       }}
       onStart={(mode) => void launchMode(mode, card.status)}
-      onCancel={() => setCard(null)}
+      onCancel={closeCard}
     />
   ) : active ? (
-    <div className="voice-call-strip" role="status" data-testid="voice-call-strip" data-engine={engine} data-status={status}>
-      <span ref={dotRef} className={`voice-dot${status === "listening" || status === "speaking" ? " lvl" : ""}`} aria-hidden="true" />
+    <div
+      className="voice-call-strip"
+      role="status"
+      data-testid="voice-call-strip"
+      data-engine={engine}
+      data-status={status}
+      data-muted={muted ? "true" : undefined}
+    >
+      <span ref={dotRef} className={`voice-dot${!muted && (status === "listening" || status === "speaking") ? " lvl" : ""}`} aria-hidden="true" />
       <span className="voice-call-badge">{modeLabel}</span>
       <span className="voice-call-state" data-testid="voice-call-status">
         {muted ? t("voice.callMuted") : t(statusText[status])}
@@ -1019,12 +1052,13 @@ export function useVoiceCall({
           className={`voice-call-act${muted ? " on" : ""}`}
           aria-label={muted ? t("voice.unmute") : t("voice.mute")}
           title={muted ? t("voice.unmute") : t("voice.mute")}
+          aria-pressed={muted}
           onClick={toggleMute}
           data-testid="voice-call-mute"
         >
           <MuteIcon muted={muted} />
         </button>
-        <button type="button" className="voice-link" onClick={teardown} data-testid="voice-call-end">
+        <button type="button" className="voice-call-end" onClick={teardown} data-testid="voice-call-end">
           {t("voice.callEndShort")}
         </button>
       </div>
@@ -1037,5 +1071,5 @@ export function useVoiceCall({
     </div>
   ) : null;
 
-  return { button, strip, active, end: teardown };
+  return { button, strip, active, cardOpen: Boolean(card), end: teardown, closeCard };
 }

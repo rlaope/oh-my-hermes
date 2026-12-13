@@ -3122,6 +3122,7 @@ export const zh: Record<Key, string> = {
   "voice.errBridge": "omher 的桥接未连接",
   "voice.errFailed": "语音没有成功",
   "voice.errPlayback": "这个窗口无法播放音频",
+  "voice.errAudioCapture": "此窗口无法捕获实时麦克风音频（Web Audio 不可用）",
   "voice.micDenied": "omher 不能使用麦克风",
   "voice.micAllowMac": "请在“系统设置 › 隐私与安全性 › 麦克风”中允许 omher，然后再试一次。",
   "voice.micAllowWindows": "请在“设置 › 隐私和安全性 › 麦克风”中允许访问麦克风（包括桌面应用），然后再试一次。",

@@ -3126,6 +3126,7 @@ export const en = {
   "voice.errBridge": "omher’s bridge is not connected",
   "voice.errFailed": "Voice didn’t work",
   "voice.errPlayback": "This window couldn’t play the audio",
+  "voice.errAudioCapture": "This window can’t capture live microphone audio (Web Audio unavailable)",
   "voice.micDenied": "omher may not use the microphone",
   "voice.micAllowMac": "Allow omher in System Settings › Privacy & Security › Microphone, then try again.",
   "voice.micAllowWindows": "Allow microphone access in Settings › Privacy & security › Microphone (desktop apps included), then try again.",
