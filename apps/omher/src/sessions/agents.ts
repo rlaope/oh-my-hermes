@@ -417,11 +417,11 @@ const PROMPT_END = /\s[$#%>❯›➜λ]$/;
  *  one, a leading prompt mark dropped, a shell's own prompt dropped (it only repeats the folder its header shows; what
  *  was typed after it stays), and a line of only box-drawing, block or rule characters (a frame's edge, a prompt bar)
  *  skipped. "" = none. */
-export function lastPrintedLine(lines: readonly string[]): string {
+export function lastPrintedLine(lines: Pick<readonly string[], "length" | "at">): string {
   for (let i = lines.length - 1; i >= 0; i--) {
     // an input prompt's mark before the text (Codex's › and •, Claude's ❯, ⏺ and its ✻ spinner, a quote bar, a tool
     // result's ⎿ or └ tree mark) is not part of what it says
-    let l = lines[i]!.replace(/\s+/g, " ").trim().replace(/^[›❯▌>•⏺✻✶✳✢✽·*⎿└]+ /, "");
+    let l = lines.at(i)!.replace(/\s+/g, " ").trim().replace(/^[›❯▌>•⏺✻✶✳✢✽·*⎿└]+ /, "");
     const prompt = SHELL_PROMPT.exec(l);
     if (prompt) l = (prompt[1] ?? "").trim();
     else if (PROMPT_END.test(l)) continue;

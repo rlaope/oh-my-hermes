@@ -5,6 +5,7 @@ import { Terminal, type IBufferCell } from "@xterm/xterm";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { describe, expect, it } from "vitest";
+import { writeSnapshot } from "./engine";
 import { PARK_HIDDEN_MS, PARK_IDLE_MS, PARK_SWEEP_MS, cannotPark, carriedOf, dueToPark, extras, innerOf, putCarried, type Inner } from "./park";
 
 const MIN = 60_000;
@@ -79,8 +80,8 @@ describe("extras", () => {
 });
 
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
-const make = () => {
-  const t = new Terminal({ cols: 60, rows: 12, scrollback: 200, allowProposedApi: true });
+const make = (scrollback = 200) => {
+  const t = new Terminal({ cols: 60, rows: 12, scrollback, allowProposedApi: true });
   t.loadAddon(new Unicode11Addon());
   t.unicode.activeVersion = "11";
   return t;
@@ -136,6 +137,39 @@ async function roundTrip(bytes: string, more = "\x1b[1;31mnext\x1b[0m line\r\n$ 
   await write(twin, more);
   expect(state(b)).toEqual(state(twin));
 }
+
+describe("replaying a parked terminal", () => {
+  it("bounds xterm's retained parser buffer while preserving split UTF-8, escapes and write order", async () => {
+    const term = make(800);
+    const twin = make(800);
+    const encoder = new TextEncoder();
+    // Split a Korean character and a colour sequence across successive 16 KiB boundaries.
+    const n = 16 * 1024;
+    const bytes = encoder.encode("x".repeat(8 * n - 1) + "한" + " ".repeat(n - 4) + "\x1b[31m끝");
+    const order: string[] = [];
+    const more = "\x1b[0m next";
+    await new Promise<void>((resolve) => {
+      writeSnapshot(term, bytes, () => order.push("snapshot"));
+      term.write(more, () => {
+        order.push("program");
+        resolve();
+      });
+    });
+    expect(order).toEqual(["snapshot", "program"]);
+    await new Promise<void>((resolve) => twin.write(bytes, resolve));
+    await write(twin, more);
+    const replayed = state(term);
+    expect(replayed.lines.join("")).toContain("한");
+    expect(replayed.lines.join("")).toContain("끝 next");
+    expect(replayed).toEqual(state(twin));
+    // The parked handle keeps the disposed xterm until it is reopened. Its parser scratch survives reset.
+    term.reset();
+    term.dispose();
+    twin.dispose();
+    const core = (term as unknown as { _core: { _inputHandler: { _parseBuffer: Uint32Array } } })._core;
+    expect(core._inputHandler._parseBuffer.byteLength).toBeLessThanOrEqual(64 * 1024);
+  });
+});
 
 describe("snapshot round trip (xterm 6 + addon-serialize 0.14)", () => {
   const plain = Array.from({ length: 40 }, (_, i) => `line ${i} of plain output`).join("\r\n");

@@ -12,7 +12,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function replay(spec: string, loseMarker = false) {
+const errors: string[] = [];
+
+async function replay(spec: string, loseMarker = false, delay = 0) {
+  errors.length = 0;
+  let restoring = false;
   vi.useFakeTimers();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   const marks: string[] = [];
@@ -27,11 +31,13 @@ async function replay(spec: string, loseMarker = false) {
       set: ({ hiddenMs }: { hiddenMs: number }) => {
         if (Number.isFinite(hiddenMs)) parked = terms.size - 1;
       },
-      parked: () => parked, held: () => [], snapshotBytes: () => 0,
+      restoring: () => restoring, parked: () => parked, held: () => [], snapshotBytes: () => 0,
     },
   });
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    marks.push(JSON.parse(String(init.body)).phase);
+    const m = JSON.parse(String(init.body));
+    marks.push(m.phase);
+    if (m.error) errors.push(m.error);
   });
   mocks.sessions.mockReturnValue({
     startTerminal() {
@@ -44,7 +50,14 @@ async function replay(spec: string, loseMarker = false) {
   });
   mocks.live.mockImplementation((term) => {
     parked--;
-    if (loseMarker) text = "";
+    if (loseMarker || delay) text = "";
+    if (delay) {
+      restoring = true;
+      if (Number.isFinite(delay)) setTimeout(() => {
+        restoring = false;
+        text = "BENCH_FILLED";
+      }, delay);
+    }
     return term;
   });
   const run = runBench(parseBench("n=3,hold=2,secs=1,observe=100,cycles=3," + spec));
@@ -67,4 +80,14 @@ it("restores every hidden terminal between successive park samples", async () =>
 
 it("fails a restore that loses the fill marker", async () => {
   expect(await replay("park=1", true)).toEqual(["park-start", "parked", "restore-1", "error"]);
+  expect(errors[0]).toContain("missing fill marker after restore");
+});
+
+it("waits for a throttled restore callback before checking the marker", async () => {
+  expect((await replay("park=1", false, 11_000)).at(-1)).toBe("done");
+});
+
+it("reports a stalled restore separately from a missing marker", async () => {
+  expect((await replay("park=1", false, Infinity)).at(-1)).toBe("error");
+  expect(errors[0]).toContain("restore timed out");
 });

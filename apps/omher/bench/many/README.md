@@ -58,8 +58,10 @@ CARGO_TARGET_DIR=... /usr/bin/lockf -k <lock> node bench/many/window.mjs --n 20 
 ```
 
 For a paired run use separate labels, keeping all other options fixed. With parking enabled (default),
-`--cycles 5` records five parked windows with four restores in between. Each restore checks the fill marker
-in every hidden terminal before the next cycle. This checks retention of that marker only. `--no-park`
+`--cycles 5` records five parked windows with four restores in between. For every hidden terminal the runner
+waits up to 60 seconds for xterm to finish parsing the snapshot, then checks the fill marker. A timeout
+leaves marker retention unknown. A missing marker after completion fails the run separately. This checks
+retention of that marker only. `--no-park`
 keeps the terminals live for the same total observation time, excluding the time spent parking and restoring.
 `--observe` gives milliseconds per parked window (defaults to `--hold`). Allow several seconds for sampling.
 `--out` defaults to `raw/` beside the runner. For each process group the JSON includes peak and final sampled

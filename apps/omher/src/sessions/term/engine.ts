@@ -494,25 +494,27 @@ export function live(term: Terminal): Terminal {
   const s = states.get(next);
   // the snapshot is not the program's output: it neither counts as output nor waits for an ack. It is pending, though:
   // parked again before xterm has taken all of it, the next snapshot would miss the rest
-  if (!s)
-    next.write(p.snapshot, () => {
-      putCarried(next, p.carried);
-      if (p.restored >= 0) markRestored(next, p.restored);
-      restoring.delete(next);
-    });
-  else {
-    s.pending++;
-    // the write callback runs before xterm parses the next write, so the program's next bytes see it all
-    const took = () => {
-      putCarried(next, p.carried);
-      if (p.restored >= 0) markRestored(next, p.restored);
-      restoring.delete(next);
-      s.pending--;
-    };
-    if (s.held) s.held.push(() => next.write(p.snapshot, took));
-    else next.write(p.snapshot, took); // xterm decodes UTF-8 bytes itself
-  }
+  if (s) s.pending++;
+  const restore = () => writeSnapshot(next, p.snapshot, () => {
+    putCarried(next, p.carried);
+    if (p.restored >= 0) markRestored(next, p.restored);
+    restoring.delete(next);
+    if (s) s.pending--;
+  });
+  if (s?.held) s.held.push(restore);
+  else restore();
   return next;
+}
+
+/** xterm 6 keeps a Uint32 parser buffer sized by its largest input, up to 512 KiB, even after reset
+ *  and disposal. Enqueue consecutive views together so the parser can reuse 64 KiB for a large snapshot.
+ *  Its streaming UTF-8 decoder and escape parser carry split sequences. The final callback restores the
+ *  saved cursor and modes before any later program output is parsed. */
+export function writeSnapshot(term: Terminal, snapshot: Uint8Array, taken: () => void): void {
+  const size = 16 * 1024;
+  let offset = 0;
+  for (; offset + size < snapshot.length; offset += size) term.write(snapshot.subarray(offset, offset + size));
+  term.write(snapshot.subarray(offset), taken);
 }
 
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
@@ -683,6 +685,7 @@ if (import.meta.env?.DEV && typeof window !== "undefined") {
       sweepWhenHidden();
     },
     parked: () => parked.size,
+    restoring: (term: Terminal) => restoring.has(term),
     /** the parked (disposed) xterm objects, so a bench can count what they still hold */
     held: () => [...parked.keys()],
     /** what the snapshots take (bytes) */

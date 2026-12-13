@@ -24,7 +24,7 @@ export function parseBench(spec: string): Opts {
   };
 }
 
-type Park = { set(l: Record<string, number>): void; parked(): number; held(): Terminal[]; snapshotBytes(): number };
+type Park = { set(l: Record<string, number>): void; parked(): number; restoring(term: Terminal): boolean; held(): Terminal[]; snapshotBytes(): number };
 type Dev = { __omherTerms?: Set<Terminal>; __omherPark?: Park };
 const dev = () => window as unknown as Dev;
 const terms = (): Terminal[] => [...(dev().__omherTerms ?? [])];
@@ -156,12 +156,13 @@ export async function runBench(o: Opts): Promise<void> {
     for (let i = 0; i < list.length - 1; i++) {
       const term = live(list[i]);
       list[i] = term;
-      // Wait for the snapshot to reach the buffer without injecting any terminal input.
-      const deadline = performance.now() + 10_000;
-      while (!shows(term, "BENCH_FILLED")) {
-        if (performance.now() >= deadline) return mark("error", { error: `terminal ${i} lost scrollback` });
+      // Background WebKit timers can delay parsing. Only judge the marker after xterm's final callback.
+      const deadline = performance.now() + 60_000;
+      while (p.restoring(term)) {
+        if (performance.now() >= deadline) return mark("error", { error: `terminal ${i} restore timed out in cycle ${cycle}` });
         await sleep(16);
       }
+      if (!shows(term, "BENCH_FILLED")) return mark("error", { error: `terminal ${i} missing fill marker after restore in cycle ${cycle}` });
     }
     await mark(`restored-${cycle}`, { restoreMs: Math.round(performance.now() - started) });
   }
