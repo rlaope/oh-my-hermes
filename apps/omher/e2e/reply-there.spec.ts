@@ -53,6 +53,8 @@ const ALLOWED = new Set([
   "elsewhere.list",
   "routines.list",
   "models.options",
+  // live context token breakdown shown in the Details panel's Session Controls (read-only)
+  "session.context",
   // the sidebar's usage ring and the accounts behind it: read on boot, never written here
   "usage.read",
   "accounts.list",
