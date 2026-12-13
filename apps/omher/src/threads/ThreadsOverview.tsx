@@ -49,6 +49,8 @@ function statusLabel(st: ThreadStatus): string {
       return t("thread.st.needs");
     case "running":
       return t("thread.st.running");
+    case "waiting":
+      return t("thread.st.waiting");
     case "done":
       return t("thread.st.done");
     case "failed":
