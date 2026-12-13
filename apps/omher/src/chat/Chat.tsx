@@ -61,7 +61,7 @@ export function Chat() {
   if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
   const asking = selectAsks(s).some((a) => a.bot === bot.name);
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
-  const away = s.conn !== "open";
+  const away = !(remote && bot.host) && s.conn !== "open";
   return (
     <>
       <Header bot={bot} chat={chat} />

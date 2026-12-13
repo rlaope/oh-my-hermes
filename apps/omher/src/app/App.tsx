@@ -28,7 +28,7 @@ import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { useMruTracker } from "./mru";
 import { GotoPicker } from "./GotoPicker";
-import { startPeers } from "../peers/links";
+import { refreshPeerMode, startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
 import { DeviceAuthorizeHost } from "../chat/cards/DeviceAuthorizeCard";
 import { useServerMode } from "./remote";
@@ -55,7 +55,8 @@ export function App() {
   const s = useStore();
   const layout = useLayoutConfig();
   const [kanbanFocusChat, setKanbanFocusChat] = useState(false);
-  const remote = useServerMode().mode === "remote";
+  const server = useServerMode();
+  const remote = server.mode === "remote";
   const uiZoom = useUiZoom();
   const effectiveZoom = layout.config.zoom ?? uiZoom;
   useThemeAttribute(s.ui.theme);
@@ -91,13 +92,17 @@ export function App() {
     prevCustomSideW.current = nextW;
   }, [layout.config.sidebar.width]);
   useEffect(() => {
-    void s.init();
-    void startPeers();
+    const peers = startPeers();
+    if (remote) void peers.then(() => s.init());
+    else void s.init();
     // close = hide to the tray, keep awake while agents work (Settings › General)
     void startPower();
     // init is idempotent in the store; run once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    void startPeers().then(refreshPeerMode);
+  }, [remote, server.host]);
 
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   // a new question of this bot turns an open panel to Needs you (a closed one stays closed)

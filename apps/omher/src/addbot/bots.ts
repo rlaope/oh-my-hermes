@@ -1,11 +1,14 @@
-// The store has no "re-read bots" action, so the add-bot popover asks the bridge itself over a short-lived
-// second connection (same URL resolution as the app's client) and hands the result to the store. addToList is the
-// one "bring this bot in" action: the sidebar `+` and Settings › All bots both use it.
+// The sidebar + and Settings › All bots share these operations. In remote mode the same router as the store keeps
+// listings and bot-scoped reads consistent with the active SSH links.
 import { BridgeClient } from "../lib/bridge";
 import type { Bot } from "../lib/protocol";
 import type { Store } from "../state/store";
+import { modeKnown, remoteOnly } from "../app/remote";
+import { directBridge } from "../peers/direct";
 
-export async function withBridge<T>(fn: (b: BridgeClient) => Promise<T>): Promise<T> {
+export async function withBridge<T>(fn: (b: Pick<BridgeClient, "request">) => Promise<T>): Promise<T> {
+  await modeKnown();
+  if (remoteOnly()) return fn(directBridge);
   const b = new BridgeClient();
   try {
     await b.connect();

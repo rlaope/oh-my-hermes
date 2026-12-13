@@ -505,9 +505,9 @@ RULES = (
     " the answer already in the chat, so nothing new is stored.",
     "On Linux the desktop shell turns on the webview's `enable-media-stream` setting and answers the webview's permission"
     " requests with Allow for the microphone only and the webview's own default, a refusal, for everything else",
-    "Voice is off, with its reason, for a bot on another computer (rule 31: `voice.info`, `voice.transcribe` and"
-    " `voice.speak` are refused for it) and for every bot in remote-only mode (rule 47: the page's filter refuses every"
-    " `voice.*` op on a server);",
+    "Voice stays off for bots relayed through a local bridge (rule 31).",
+    "the page names the destination server before first use and scopes consent to that server and bot.",
+    "Dictation, read aloud and Chained voice travel over the selected server's SSH tunnel to its bridge,",
     "The bridge listens on 127.0.0.1 only and refuses any connection that lacks the random token",
     "The app starts the bridge as a child process and stops it when the app exits.",
     "A bridge that stops on its own after it was ready is started again, on a new port with a new token,",
@@ -1612,8 +1612,8 @@ class DocPins(unittest.TestCase):
         # the bare op and nothing in it, once per interval, checked again here, kept in memory only); 46: rule 46 (a
         # typed `/goal` through Hermes' own `slash.exec`, its handed-back turn through the one `prompt.submit`; Stop
         # pauses only an `active` goal through Hermes' own `session.control` `goal.pause` before the interrupt); 47: rule 47
-        # (remote-only mode: one shell-written ~/.omher/remote.json, no local bridge, Python or peer links, one rule 31
-        # link to the server and the page talking only to that bridge); 48: rule 48 (a /usage or /status typed during a
+        # (remote-only mode: one shell-written ~/.omher/remote.json, no local bridge or Python, a direct rule 31
+        # link per server and no cross-server credentials); 48: rule 48 (a /usage or /status typed during a
         # turn through the same `slash.exec`, `chat.command`, its answer as `command.output`; a bare /model opens the
         # picker; every other command waits in the steer queue); 49: rule 49 (a run stopped past its time ends its whole
         # process tree on Windows through one fixed `taskkill /T /F /PID`); 50: rule 50 (an Antigravity session's
@@ -1629,7 +1629,7 @@ class DocPins(unittest.TestCase):
         # bot's own gateway's loopback `api_origin`, a one-use `native-http` ticket per request, no Origin, no proxy, no
         # redirect, never `voice-config`; the microphone opened only on a press and closed on stop, cancel, error, chat
         # switch, hide and unmount; no recording or audio kept, the transcript left in the draft like typed text; on
-        # Linux only, WebKitGTK's media stream on and the microphone alone allowed; a peer bot and a server refused).
+        # Linux only, WebKitGTK's media stream on and the microphone alone allowed; only relayed peer bots refused).
         # 55: rule 55 (Program Resume: a Shell row's or bottom-panel shell's program asks with an OSC 7577 report
         # signed over a per-start token; records under ~/.omher/resume, 0700/0600; Resume runs it once through `omher --resume-exec`, each
         # element one argument, no shell); 56: rule 56 (CPU warning: the CPU time of the person's own processes every
@@ -1698,7 +1698,7 @@ class DocPins(unittest.TestCase):
         # 71: rule 71 (a bot's backup models: Hermes' own `fallback_providers` read from its config.yaml, provider
         # and model only, and set through one fixed `hermes -p <bot> config set fallback_providers <flow list>` on a
         # press, a list written in Hermes' config never rewritten; Hermes' `fallback` status kept as one row in that
-        # chat; a peer bot and a server refused).
+        # chat; only relayed peer bots refused).
         # 72: public Hermes interim text on the existing chat subscription, not reasoning or a final reply.
         # 73: rule 73 (a bot's Hermes credential pool in Settings › Accounts: one fixed `hermes -p <bot> auth list` read
         # line by line, notes dropped, token-shaped text removed; Add opens Hermes' own `auth add` in a terminal, Reset
@@ -1762,7 +1762,9 @@ class DocPins(unittest.TestCase):
         # mode/consent card, bounded chat.send voice metadata, never /api/audio/voice-config).
         # 100: rule 100 (read-only process.list count `bg_waiting` for running notify/watch background processes; never
         # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
-        self.assertTrue(6 <= len(rules) <= 100, len(rules))
+        # 101: the mobile companion is a remote-only chat and voice client.
+        # 102: iOS App Intents request foreground navigation only.
+        self.assertTrue(6 <= len(rules) <= 102, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -4737,7 +4739,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.peers = (SHELL / "peers.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        cls.peers = (SHELL / "peers.rs").read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
         cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
         cls.bridge = BRIDGE.read_text(encoding="utf-8")
         cls.doc = DOC.read_text(encoding="utf-8")
@@ -4776,7 +4778,9 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("b[0].is_ascii_alphanumeric() || b[0] == b'_'", host)
         self.assertIn("n.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))", host)
         self.assertIn("connect(host: &str, port: Option<u16>, script: &[u8])", self.peers)
-        self.assertIn("if !valid_host(host) || !valid_port(port)", self.peers.split("pub fn connect(", 1)[1].split("\n}\n", 1)[0])
+        self.assertIn("connect_while(host, port, script, || true)", self.peers.split("pub fn connect(", 1)[1].split("\n}\n", 1)[0])
+        guarded = self.peers.split("fn connect_while(", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(guarded.index("if !valid_host(host) || !valid_port(port)"), guarded.index("connect_once("))
         # the Tauri commands take a host, label, port, mode or id, never a command, argv or script
         for fn in ("peers_check", "peers_add", "peers_remove", "peers_retry", "peers_check_close"):
             sig = re.search(rf"async fn {fn}\((.*?)\) -> ", self.lib, re.S).group(1)
@@ -4824,7 +4828,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("`hermes.cmd` shim", rule)
         self.assertIn("each bin's `.exe` before its `.cmd`", rule)
 
-    def test_the_ssh_config_is_read_only_at_two_sites_and_nothing_runs_for_it(self) -> None:
+    def test_the_ssh_config_is_read_only_for_suggestions_and_duplicate_checks(self) -> None:
         rule = self.doc.split("\n31. ", 1)[1].split("\n32. ", 1)[0]
         self.assertIn("For the host field's suggestions and to refuse a second row for the same computer, the shell reads,"
                       " never writes, only `~/.ssh/config`, and only when it resolves to a regular file of at most 1 MB"
@@ -4837,14 +4841,17 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("The person's own ssh config for that host applies to this `ssh` as to any, its `LocalForward`,"
                       " `RemoteForward` and `DynamicForward` included; omher neither reads nor clears them for the link.",
                       rule)
-        # one helper reads it, for the suggestions (lib.rs) and the duplicate check (Peers::add); no other file under
+        # one helper reads it, for the suggestions (lib.rs) and duplicate checks across both server lists; no other file under
         # ~/.ssh is named anywhere
         hosts = self.lib.split("async fn peers_hosts(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("peers::ssh_config_hosts(&peers::read_ssh_config(&home))", hosts)
         add = self.peers.split("pub fn add(self: &Arc<Self>", 1)[1].split("\n    }\n", 1)[0]
         self.assertIn("let config = read_ssh_config(&self.home);", add)
         self.assertEqual(self.lib.count("read_ssh_config("), 1)
-        self.assertEqual(self.peers.count("read_ssh_config("), 2)  # the helper and its call in add
+        for method in ("saved", "reject_primary_target", "reject_saved_remote_target"):
+            body = self.peers.split(f"fn {method}(", 1)[1].split("\n    }\n", 1)[0]
+            self.assertIn("read_ssh_config(&self.home)", body)
+        self.assertEqual(self.peers.count("read_ssh_config("), 5)  # helper, add and the three checks above
         self.assertEqual(self.lib.count('.join(".ssh")'), 0)
         self.assertEqual(self.peers.count('.join(".ssh")'), 1)
         helper = self.peers.split("pub fn read_ssh_config(", 1)[1].split("\n}\n", 1)[0]
@@ -4871,9 +4878,13 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertEqual(self.peers.count("std::env::var("), 1)
 
     def test_only_connect_writes_the_peer_list(self) -> None:
-        self.assertEqual(self.peers.count("write_peers(&self.home"), 2)  # add (Connect) and remove (Remove)
+        self.assertEqual(self.peers.count("write_peers(&self.home"), 1)
+        self.assertEqual(self.peers.count("write_remote_peers(&self.home"), 1)
+        self.assertEqual(self.peers.count("self.save("), 2)  # Connect and Remove
         add = self.peers.split("pub fn add(self: &Arc<Self>", 1)[1].split("\n    }\n", 1)[0]
-        self.assertIn("write_peers(&self.home", add)
+        self.assertIn("self.save(&scope, &peers)", add)
+        remove = self.peers.split("pub fn remove(&self,", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("self.save(&scope, &peers)", remove)
         check = self.peers.split("pub fn check(", 1)[1].split("\n    }\n", 1)[0]
         self.assertNotIn("write_peers", check)
         card = (self.ui / "AttachCard.tsx").read_text(encoding="utf-8")
@@ -6539,7 +6550,8 @@ class BotPageReadsPersonaAndMemoryOnly(unittest.TestCase):
         hits = [p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
                 if ".test." not in p.name and '"bots.page"' in p.read_text(encoding="utf-8")]
         # lib/remoteOps.ts is rule 47's audit table: it names every op and sends none, keeping no answer
-        self.assertEqual(sorted(hits), ["lib/protocol.ts", "lib/remoteOps.ts", "state/store.ts"])
+        # The direct server allowlist names the op without caching its response.
+        self.assertEqual(sorted(hits), ["lib/protocol.ts", "lib/remoteOps.ts", "peers/direct.ts", "state/store.ts"])
 
 
 class MessagingPlatformsThroughOmh(unittest.TestCase):
@@ -7078,21 +7090,18 @@ class StopRunEndsTheTreeOnWindows(unittest.TestCase):
 
 
 class RemoteOnlyMode(unittest.TestCase):
-    """Rule 47: remote-only mode is one shell-written mode file; in it the shell starts no local bridge, no Python and no
-    peer links, keeps one link made by rule 31's `peers::connect`, and the peer commands refuse."""
+    """Rule 47: the primary and additional SSH bridges are isolated from local-mode peers."""
 
     RULE_47 = (
         "47. omher can run with nothing installed on this computer, using the Hermes on a server the person reaches over"
         " `ssh` (remote-only mode, issue #3229).",
         "The mode is one file, `~/.omher/remote.json` (`{\"v\":1,\"host\":\"user@host\",\"port\":22|null,\"label\":\"...\"}`),"
         " which only the desktop shell writes, and only when the person presses Connect",
-        "While the file is valid the shell starts no local bridge and no Python (no Hermes discovery, no install screen)"
-        " and runs no rule 31 peer links: `peers_check`, `peers_add` and `peers_retry` refuse,",
-        "It keeps one link to the server, made by rule 31's `peers::connect` with rule 31's fixed `ssh` argv,",
-        "the shell starts no other process for this mode, except rule 68's terminal rows on that server.",
-        "The page talks only to that server's omher bridge, through the forwarded loopback port and its token,",
-        "Nothing about this computer is sent to the server beyond what rule 31 already sends and what a terminal row on the"
-        " server sends (rule 68):",
+        "While the file is valid the shell starts no local bridge and no Python",
+        "The primary server and each additional server have independent rule 31 SSH tunnels.",
+        "additional Hermes servers in `~/.omher/remote-peers.json`, separate from local mode's `peers.json`.",
+        "It never gives one server another server's bridge URL or token.",
+        "A missing additional link cannot fall back to the primary.",
         "TERMINALS and the bottom terminal panel stay this computer's own shells, except a TERMINALS row the person opens on"
         " the server itself (rule 68).",
         "a saved folder chat from local mode is never resumed there (not by the restart, not by Resume;",
@@ -7107,7 +7116,7 @@ class RemoteOnlyMode(unittest.TestCase):
         " this computer's Hermes, oh-my-hermes or Hermes' Python (`install_engine`, `open_hermes_auth`,"
         " `open_hermes_sign_in`, and `session_start` for oh-my-hermes), and `sessions_agents` looks for no Hermes here in"
         " that mode.",
-        "Use this computer (Disconnect) deletes the file, stops the link and starts the local bridge and peer links again.",
+        "Use this computer (Disconnect) deletes the primary mode file, stops all remote-mode links and starts the local bridge and local-mode peer links again.",
     )
 
     @classmethod
@@ -7120,7 +7129,7 @@ class RemoteOnlyMode(unittest.TestCase):
         for sentence in self.RULE_47:
             self.assertIn(_flat(sentence), text)
 
-    def test_the_one_link_is_rule_31s_connect_and_nothing_else_spawns(self) -> None:
+    def test_primary_uses_rule_31s_connect_and_nothing_else_spawns(self) -> None:
         for banned in ("Command::new", "spawn_command", "TcpStream"):
             self.assertNotIn(banned, self.remote)
         self.assertIn("peers::connect(host, port, &script)", self.remote)
@@ -7175,24 +7184,39 @@ class RemoteOnlyMode(unittest.TestCase):
             self.assertIn(f'"{op}": {{ send: "without", field: "{field}"', ops)
         # the page writes to a bridge socket in one place only (lib/bridge.ts); rule 99's opt-in GPT-Live WebRTC
         # DataChannel (`oai-events` in chat/voice/voiceLive.ts) is the sole other `.send(JSON.stringify(` call and is
-        # gated by `voice.live_session` being refused in remoteOps.ts.
+        # opened only by an explicit GPT-Live call.
         sends = sorted(p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
                        if ".test." not in p.name and ".send(JSON.stringify(" in p.read_text(encoding="utf-8"))
         self.assertEqual(sends, ["chat/voice/voiceLive.ts", "lib/bridge.ts"])
 
-    def test_startup_in_remote_mode_starts_no_bridge_and_no_peers(self) -> None:
-        start = self.lib.index("match remote::read_mode(&home) {")
-        arm = self.lib[start: self.lib.index("None =>", start)]
-        self.assertIn("bridge.stop();", arm)
-        self.assertIn("remote.start(mode, None);", arm)
-        self.assertNotIn("bridge.start(", arm)
-        self.assertNotIn("start_all", arm)
+    def test_remote_mode_uses_its_own_hermes_server_list(self) -> None:
+        peers = (SHELL / "peers.rs").read_text(encoding="utf-8")
+        self.assertIn('home.join(".omher").join("remote-peers.json")', peers)
+        self.assertIn("peer.valid() && peer.mode.is_hermes() && peer.id.strip_prefix(REMOTE_PEER_ID_PREFIX)", peers)
+        self.assertIn("parse_peers(&text).into_iter().filter(valid_remote_peer)", peers)
+        self.assertIn("crate::remote::write_private_json(&path, body.as_bytes())", peers)
+        self.assertIn("read_remote_peers(&self.home)", peers)
+        self.assertIn("write_remote_peers(&self.home, peers)", peers)
+        self.assertIn("read_peers(&self.home)", peers)
+        self.assertIn("self.reject_primary_target(", peers)
+        self.assertIn("peers::Peers::for_mode(home.clone(), mode.clone())", self.lib)
+        startup = self.lib.split("let mode = remote::read_mode(&home);", 1)[1].split("None =>", 1)[0]
+        self.assertIn("bridge.stop();", startup)
+        self.assertIn("remote.start(mode, None);", startup)
+        self.assertNotIn("bridge.start(", startup)
+        self.assertIn("peers.start_all()", self.lib)
 
-    def test_peer_link_commands_refuse_in_remote_mode(self) -> None:
+    def test_remote_chat_fails_closed_before_using_another_server(self) -> None:
+        direct = (UI_SRC / "peers" / "direct.ts").read_text(encoding="utf-8")
+        self.assertIn("remoteRefusal(op,", direct)
+        self.assertIn("link.client.request(op,", direct)
+        self.assertIn("link.bots.some(", direct)
+        for op in ("peers.attach", "peers.probe", "peers.detach"):
+            self.assertNotIn(f'request("{op}"', direct)
         for cmd in ("async fn peers_check(", "async fn peers_add(", "async fn peers_retry("):
             body = self.lib[self.lib.index(cmd):]
             body = body[: body.index("\n}\n")]
-            self.assertIn("no_peer_links_in_remote_mode(&shell.remote)", body, cmd)
+            self.assertNotIn("refuse_local_peer_tools_in_remote(&shell.remote)", body, cmd)
 
 
 class PeerPlatformsThroughTheirOwnBridge(unittest.TestCase):
@@ -7807,7 +7831,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         for bad in ("api_key", "key", "write", "save", "dump"):
             self.assertNotIn(f"'{bad}'", config, bad)
 
-    def test_a_peer_bot_and_a_server_are_refused(self) -> None:
+    def test_only_direct_server_connections_allow_voice(self) -> None:
         refused = ast.literal_eval(self._const("PEER_REFUSED"))
         forward = ast.literal_eval(self._const("PEER_FORWARD").args[0])
         for op in ("voice.info", "voice.transcribe", "voice.speak", "voice.live_status", "voice.live_session",
@@ -7819,15 +7843,20 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         for op in ("voice.info", "voice.transcribe", "voice.speak", "voice.live_status", "voice.live_session",
                    "voice.lease", "voice.set_mode", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop",
                    "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"):
-            self.assertIn(f'"{op}": {{ send: "never", key: VOICE,', ops)
-        self.assertIn('const VOICE: Key = "voice.offRemote";', ops)
+            self.assertIn(f'"{op}": ok(', ops)
+        for op in ("peers.attach", "peers.probe", "peers.detach"):
+            self.assertIn(f'"{op}": {{ send: "never"', ops)
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         self.assertIn('voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),', store)
         self.assertIn('voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),', store)
-        # the page offers voice only for a bot here: a peer bot and a server show it off with the reason, sending nothing
+        # A direct remote bridge handles voice. Local peer relays remain blocked.
         for name in ("useVoiceMic.tsx", "ReadAloud.tsx", "useVoiceCall.tsx"):
             ui = (UI_SRC / "chat" / "voice" / name).read_text(encoding="utf-8")
-            self.assertIn('bot.host ? "voice.offPeer" : remote ? "voice.offRemote"', ui, name)
+            self.assertIn("useVoiceTarget(", ui, name)
+        voice = (UI_SRC / "chat" / "voice" / "voice.ts").read_text(encoding="utf-8")
+        self.assertIn('bot.host ? "voice.offPeer"', voice)
+        self.assertIn('["ssh-primary", server.host, server.port, bot.name]', voice)
+        self.assertIn('["ssh-peer", bot.host.peer, bot.host.host, bot.name]', voice)
 
     def test_the_microphone_opens_on_a_press_and_closes_on_every_way_out(self) -> None:
         mic = (UI_SRC / "chat" / "voice" / "useVoiceMic.tsx").read_text(encoding="utf-8")
@@ -8130,7 +8159,7 @@ class PeerLocalhostForward(unittest.TestCase):
         sig = re.search(r"async fn forward_open\((.*?)\) -> ", self.lib, re.S).group(1)
         self.assertEqual([x.split(":", 1)[0].strip() for x in sig.split(",") if ":" in x], ["shell", "peer", "url"])
         body = self._fn(self.lib, "async fn forward_open(")
-        self.assertIn("no_peer_links_in_remote_mode(&shell.remote)?;", body)
+        self.assertIn("refuse_local_peer_tools_in_remote(&shell.remote)?;", body)
         self.assertIn("if !web_link(&to) {", body)
         self.assertIn("system_open_url(&to)?;", body)
         self.assertIn("let peer = read_peers(&self.home).into_iter().find(|p| p.id == id)", self.peers)
@@ -9820,7 +9849,7 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
         call = (voice_dir / "useVoiceCall.tsx").read_text(encoding="utf-8")
         self.assertIn('document.addEventListener("visibilitychange", onVis);', call)
         self.assertIn('window.addEventListener("pagehide", onHide);', call)
-        self.assertIn('allowVoice("call", bot.name);', call)
+        self.assertIn('allowVoice("call", callConsentScope(target.scope, mode));', call)
 
 
 class BackgroundWaitingIsRule100(unittest.TestCase):
@@ -9859,3 +9888,89 @@ class BackgroundWaitingIsRule100(unittest.TestCase):
         self.assertIn("watch_patterns", counter)
         self.assertIn("watch_hit", counter)
         self.assertIn("started_epoch", counter)
+
+
+class MobileCompanion(unittest.TestCase):
+    """Rules 101 and 102 keep phone SSH and foreground shortcuts separate from desktop authority."""
+
+    mobile = ROOT / "apps" / "omher-mobile"
+    shell = mobile / "src-tauri"
+
+    def test_mobile_protocol_has_no_desktop_or_attachment_authority(self) -> None:
+        self.assertIn("101. The remote-only companion", DOC.read_text(encoding="utf-8"))
+        transport = (self.mobile / "src" / "transport.ts").read_text(encoding="utf-8")
+        fields = transport.split("const FIELDS = {", 1)[1].split("}", 1)[0]
+        self.assertEqual(set(re.findall(r'^\s*"([^"]+)":', fields, re.M)), {
+            "bots.list", "chat.open", "chat.send", "chat.interrupt", "approval.respond", "clarify.respond",
+            "voice.info", "voice.transcribe", "voice.speak", "voice.live_status", "voice.live_session",
+            "voice.lease", "voice.set_mode", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop",
+            "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
+        })
+        self.assertIn('envelope.auto_thread !== false', transport)
+        for field in ('"attachments"', '"cwd"', '"path"', '"url"'):
+            self.assertNotIn(field, fields)
+        tunnel = (self.mobile / "src" / "tunnel.ts").read_text(encoding="utf-8")
+        self.assertIn("ws://127.0.0.1:", tunnel)
+        self.assertNotIn("private_key", tunnel)
+
+    def test_mobile_ssh_requires_a_pinned_key_and_loopback_forward(self) -> None:
+        import json
+        import xml.etree.ElementTree as ET
+
+        capability = json.loads((self.shell / "capabilities/phone.json").read_text(encoding="utf-8"))
+        self.assertNotIn("remote", capability)
+        self.assertEqual(capability["windows"], ["main"])
+        self.assertEqual(set(capability["permissions"]), {
+            "allow-mobile-public-key", "allow-mobile-fingerprint", "allow-mobile-connect",
+            "allow-mobile-disconnect", "allow-mobile-take-shortcut",
+        })
+        config = json.loads((self.shell / "tauri.conf.json").read_text(encoding="utf-8"))
+        security = config["app"]["security"]
+        self.assertEqual(security["capabilities"], ["phone"])
+        self.assertEqual(set(security["csp"]["connect-src"].split()), {
+            "ipc:", "http://ipc.localhost", "ws://127.0.0.1:*",
+        })
+        native = self.shell / "native/android"
+        manifest = ET.parse(native / "AndroidManifest.xml")
+        attr = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(manifest.find("application").get(attr + "allowBackup"), "false")
+        self.assertEqual({permission.get(attr + "name") for permission in manifest.findall("uses-permission")}, {
+            "android.permission.INTERNET", "android.permission.ACCESS_LOCAL_NETWORK",
+            "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
+        })
+        network = ET.parse(native / "network_security_config.xml")
+        self.assertEqual(network.find("base-config").get("cleartextTrafficPermitted"), "false")
+        self.assertEqual({node.text for node in network.findall(".//domain")}, {
+            "127.0.0.1", "localhost", "tauri.localhost",
+        })
+        ssh = self.shell / "ssh" / "src"
+        client = (ssh / "ssh.rs").read_text(encoding="utf-8")
+        self.assertIn("Self::Pinned(expected) if *expected == received => Ok(true)", client)
+        self.assertIn("Self::Pinned(_) => Err(SshError::ChangedKey)", client)
+        self.assertIn("Ipv4Addr::LOCALHOST", client)
+        self.assertIn("TcpListener::bind((LOOPBACK, 0))", (ssh / "lib.rs").read_text(encoding="utf-8"))
+        bootstrap = (ssh / "bootstrap.rs").read_text(encoding="utf-8")
+        self.assertEqual(bootstrap.count("send_token(channel, token)"), 1)
+        self.assertLess(bootstrap.index('"OMHER_PEER_TOKEN"'), bootstrap.index("send_token(channel, token)"))
+        android = (self.shell / "native/android/SshIdentity.kt").read_text(encoding="utf-8")
+        self.assertIn("AndroidKeyStore", android)
+        self.assertIn("AES/GCM/NoPadding", android)
+        self.assertIn("noBackupFilesDir", android)
+        ios = (self.shell / "native/ios/PhoneNative.mm").read_text(encoding="utf-8")
+        self.assertIn("kSecAttrAccessibleWhenUnlockedThisDeviceOnly", ios)
+
+    def test_siri_is_a_one_time_foreground_destination(self) -> None:
+        self.assertIn("102. On iOS 16 or later", DOC.read_text(encoding="utf-8"))
+        ios = self.shell / "native/ios"
+        intents = (ios / "Siri/OmherShortcuts.swift").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"OmherDestination\.(\w+)\.request\(\)", intents), ["bots", "voice"])
+        self.assertEqual(intents.count("openAppWhenRun = true"), 2)
+        for forbidden in ("@Parameter", "URLSession", "AVAudio", "chat.send", "mobile_connect"):
+            self.assertNotIn(forbidden, intents)
+        consume = (ios / "PhoneNative.mm").read_text(encoding="utf-8")
+        self.assertIn("age >= 0 && age <= 60", consume)
+        for key in ("omher.pendingShortcut", "omher.pendingShortcutAt"):
+            self.assertIn(f'removeObjectForKey:@"{key}"', consume)
+        for language in ("en", "ko", "ja", "zh-Hans"):
+            phrases = (ios / f"Siri/{language}.lproj/AppShortcuts.strings").read_text(encoding="utf-8")
+            self.assertEqual(phrases.count("${applicationName}"), 4)

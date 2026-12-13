@@ -93,13 +93,15 @@ export function readAloud(
   text: string,
   speak: (text: string, part: number) => Promise<VoiceSpeech>,
   onState: (s: SpeechState) => void,
-  stream?: () => Promise<{ feed(d: string): void; finish(): void; stop(): void; done: Promise<"done" | "fallback"> } | null>,
+  stream?: (signal: AbortSignal) => Promise<{ feed(d: string): void; finish(): void; stop(): void; done: Promise<"done" | "fallback"> } | null>,
 ): { stop(): void; done: Promise<void> } {
   stopSpeech();
   const live: { stopped: boolean; halt?: () => void } = { stopped: false };
+  const controller = new AbortController();
   const me: Playing = {
     stop() {
       live.stopped = true;
+      controller.abort();
       live.halt?.();
     },
   };
@@ -112,7 +114,7 @@ export function readAloud(
   const done = (async () => {
     onState({ kind: "loading" });
     if (stream) {
-      const s = await stream().catch(() => null);
+      const s = await stream(controller.signal).catch(() => null);
       if (live.stopped) {
         s?.stop();
         return;
@@ -164,14 +166,20 @@ export function useMicBusy(): boolean {
   );
 }
 
-/** `voice.info` per bot, asked once per window (a failed ask is asked again next time). */
+/** `voice.info` per destination, asked once per window (a failed ask is asked again next time). */
 const infos = new Map<string, Promise<VoiceInfo>>();
-export function voiceInfoOnce(bot: string, ask: (bot: string) => Promise<VoiceInfo>): Promise<VoiceInfo> {
-  let p = infos.get(bot);
+export function voiceInfoOnce(bot: string, ask: (bot: string) => Promise<VoiceInfo>, scope = bot): Promise<VoiceInfo> {
+  let p = infos.get(scope);
   if (!p) {
     p = ask(bot);
-    infos.set(bot, p);
-    p.catch(() => infos.delete(bot));
+    infos.set(scope, p);
+    p.catch(() => {
+      if (infos.get(scope) === p) infos.delete(scope);
+    });
   }
   return p;
+}
+
+export function forgetVoiceInfo(scope: string): void {
+  infos.delete(scope);
 }

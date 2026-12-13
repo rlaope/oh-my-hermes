@@ -217,10 +217,9 @@ test("Chained barge-in while openTtsStream is in flight does not replay an older
 
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [], call: ["kami"] })));
 
-  // Start Chained voice call directly (consent already saved)
   await page.getByTestId("voice-call").click();
+  await page.getByTestId("voice-call-card").getByTestId("voice-call-start").click();
   await expect(page.getByTestId("voice-call-strip")).toHaveAttribute("data-status", "listening");
 
   // Push loud speech (>250ms) then silence (>1500ms) to submit a voice turn
@@ -307,7 +306,7 @@ test("live streaming dictation falls back to voice.transcribe and releases lease
 
   // Server reports async live STT error -> must fall back to voice.transcribe with buffered recording
   await mock("mock.emit", {
-    events: [{ event: "voice.stt.error", stream_id: "mock-stt-1", message: "upstream closed" }],
+    events: [{ event: "voice.stt.error", bot: "kami", stream_id: "mock-stt-1", message: "upstream closed" }],
   });
 
   await expect(box).toHaveValue("recovered after live stt error", { timeout: 5000 });

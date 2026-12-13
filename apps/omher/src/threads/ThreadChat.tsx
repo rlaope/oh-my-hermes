@@ -28,7 +28,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const chat = s.chats[key];
   const row = (s.threads[bot.name] ?? []).find((r) => r.thread === thread);
   const title = row?.title || t("thread.untitled");
-  const away = s.conn !== "open";
+  const away = !(serverMode && bot.host) && s.conn !== "open";
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
   const running = !!chat?.turn;
   const model = chat?.model || bot.model;

@@ -2,7 +2,8 @@
 // draft, the first-use memory, and what each failure says. The recording is made in this window; its bytes go to the
 // bridge only, which sends them to the bot's own Hermes. Nothing here records, plays or keeps audio.
 import type { Key } from "../../i18n";
-import type { VoiceWhere } from "../../lib/protocol";
+import { serverLabel, type ServerMode } from "../../app/remote";
+import type { Bot, VoiceChatMode, VoiceWhere } from "../../lib/protocol";
 
 /** MediaRecorder types in the order Hermes' own Desktop tries them (use-mic-recorder.ts); Hermes takes each. */
 export const RECORD_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg", "audio/wav"] as const;
@@ -104,7 +105,32 @@ export function clock(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-// The first-use notice, once per bot and use on this computer: a list of bots per use in one localStorage entry.
+/** The consent and configuration cache scope, independent of the server's editable display label. */
+export function voiceDestination(bot: Pick<Bot, "name" | "host"> | undefined, server: ServerMode) {
+  if (!bot) return { scope: "", serverName: "", off: null };
+  if (server.mode === "local") {
+    return { scope: bot.name, serverName: "", off: bot.host ? "voice.offPeer" as const : null };
+  }
+  if (bot.host) {
+    return {
+      scope: JSON.stringify(["ssh-peer", bot.host.peer, bot.host.host, bot.name]),
+      serverName: serverLabel(bot.host),
+      off: null,
+    };
+  }
+  return {
+    scope: JSON.stringify(["ssh-primary", server.host, server.port, bot.name]),
+    serverName: serverLabel(server),
+    off: !server.host || server.port === undefined ? "voice.checkingServer" as const : null,
+  };
+}
+
+/** A mode change can change where the microphone audio goes, so consent applies to the chosen mode. */
+export function callConsentScope(scope: string, mode: VoiceChatMode): string {
+  return JSON.stringify([scope, mode]);
+}
+
+// The first-use notice, once per destination and use: a list of scopes per use in one localStorage entry.
 export const VOICE_OK_KEY = "omher.voice.ok";
 export type VoiceUse = "mic" | "read" | "call";
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -126,16 +152,16 @@ function readOk(store: Store | null): Record<VoiceUse, string[]> {
   }
 }
 
-/** The person has already said Continue to this use for this bot on this computer. */
-export function voiceAllowed(use: VoiceUse, bot: string, store: Store | null = storage()): boolean {
-  return readOk(store)[use].includes(bot);
+/** The person has already consented to this use for this destination. */
+export function voiceAllowed(use: VoiceUse, scope: string, store: Store | null = storage()): boolean {
+  return readOk(store)[use].includes(scope);
 }
 
 /** Remember the person's Continue (a storage that refuses keeps nothing: the notice shows again next time). */
-export function allowVoice(use: VoiceUse, bot: string, store: Store | null = storage()): void {
+export function allowVoice(use: VoiceUse, scope: string, store: Store | null = storage()): void {
   const ok = readOk(store);
-  if (ok[use].includes(bot)) return;
-  ok[use] = [...ok[use], bot];
+  if (ok[use].includes(scope)) return;
+  ok[use] = [...ok[use], scope];
   try {
     store?.setItem(VOICE_OK_KEY, JSON.stringify(ok));
   } catch {
@@ -180,24 +206,40 @@ const HEADS: Record<string, Key> = {
 };
 
 /** A bridge refusal as a headline key and Hermes' (or the bridge's) own words under it. */
-export function voiceFailure(e: unknown): { head: Key; said: string } {
+export function voiceFailure(e: unknown, serverName = ""): { head: Key; said: string } {
   const o = (typeof e === "object" && e ? e : {}) as { code?: unknown; message?: unknown };
   const code = typeof o.code === "string" ? o.code : "";
+  if (code === "disconnected" && serverName) return { head: "voice.errServerDisconnected", said: serverName };
   return { head: HEADS[code] ?? "voice.errFailed", said: typeof o.message === "string" ? o.message : "" };
 }
 
-export type Os = "mac" | "windows" | "linux";
-export function osOf(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent): Os {
-  if (/Mac OS X|Macintosh/.test(ua)) return "mac";
+export type Os = "mac" | "windows" | "linux" | "android" | "ios";
+/** The platform whose settings hold the microphone switch. Android is checked before Linux (its user agent names
+ * Linux), and an iPad's desktop-class user agent ("Macintosh") is told from a Mac by its touch points. */
+export function osOf(
+  ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent,
+  touchPoints: number = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0,
+): Os {
+  if (/Android/.test(ua)) return "android";
+  if (/iPhone|iPad|iPod/.test(ua)) return "ios";
+  if (/Mac OS X|Macintosh/.test(ua)) return touchPoints > 1 ? "ios" : "mac";
   if (/Windows/.test(ua)) return "windows";
   return "linux";
 }
+
+const MIC_ALLOW: Record<Os, Key> = {
+  mac: "voice.micAllowMac",
+  windows: "voice.micAllowWindows",
+  linux: "voice.micAllowLinux",
+  android: "voice.micAllowAndroid",
+  ios: "voice.micAllowIos",
+};
 
 /** A microphone that did not open, by the DOMException's name, as Hermes' own Desktop tells them apart (micError). */
 export function micFailure(e: unknown, os: Os = osOf()): { head: Key; hint?: Key } {
   const name = typeof e === "object" && e && "name" in e ? String((e as { name: unknown }).name) : "";
   if (name === "NotAllowedError" || name === "SecurityError")
-    return { head: "voice.micDenied", hint: os === "mac" ? "voice.micAllowMac" : os === "windows" ? "voice.micAllowWindows" : "voice.micAllowLinux" };
+    return { head: "voice.micDenied", hint: MIC_ALLOW[os] };
   if (name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError") return { head: "voice.micNone" };
   if (name === "NotReadableError" || name === "TrackStartError") return { head: "voice.micBusy" };
   if (name === "NotSupportedError") return { head: "voice.noApi" };

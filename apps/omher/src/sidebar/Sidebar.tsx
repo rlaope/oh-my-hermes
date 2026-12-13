@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { getRestarts } from "./restart";
 import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
@@ -39,6 +39,9 @@ import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { getLayoutSnapshot, useLayoutConfig, writeLayout } from "../layout/layoutConfig";
 import { RoomsSection } from "./RoomsSection";
+import { serverLabel, useServerMode } from "../app/remote";
+import { usePeers } from "../peers/links";
+import { linkText, SshIcon } from "../peers/SshMarker";
 
 const sessionBackground = (target: EventTarget) => target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
 
@@ -48,7 +51,10 @@ function useRevealBot(bot: string | null, thread: string | null, inChat: boolean
     if (!inChat || !bot) return;
     // a bot clicked in the sidebar or the dock rises to the top on its own (revealBot): no nearest-scroll under it
     if (!thread && revealPending(bot)) return;
-    const sel = thread ? `[data-testid="thread-row-${CSS.escape(thread)}"]` : `[data-testid="bot-${CSS.escape(bot)}"]`;
+    const name = CSS.escape(bot);
+    const sel = thread
+      ? `[data-testid="bot-row-${name}"] [data-testid="thread-row-${CSS.escape(thread)}"]`
+      : `[data-testid="bot-${name}"]`;
     document.querySelector(sel)?.scrollIntoView({ block: "nearest" });
     // then the top edge on a whole row, once the list has its final size (a jump from the Needs strip closes the
     // strip's list above it): a jump to an ask lands the row at the bottom edge, which cut the row at the top
@@ -83,10 +89,20 @@ export function Sidebar() {
   const [allThreads, setAllThreads] = useState<readonly string[]>([]);
   const AddBot = slots.addBot;
   const needle = searchKey(q.trim());
+  const server = useServerMode();
+  const peers = usePeers();
+  const grouped = server.mode === "remote" && peers.length > 0;
   const listed = selectSidebarBots(s);
   const bots = needle
     ? listed.filter((b) => matchesSearch(needle, b.display_name, b.name))
     : listed;
+  const groups = grouped
+    ? ["", ...peers.map((p) => p.id)].map((id) => ({
+        id,
+        rows: bots.filter((b) => (b.host?.peer ?? "") === id),
+      })).filter((group) => !needle || group.rows.length > 0)
+    : [{ id: "", rows: bots }];
+  const order = groups.flatMap((group) => group.rows.map((b) => b.name));
   const asks = selectAsks(s);
   // the Kanban board (rule 77), for the tasks blocked on the person: polled once a minute while the bridge on this
   // computer is up and a bot of this computer is listed, never at boot and never in remote-only mode
@@ -97,10 +113,11 @@ export function Sidebar() {
     .filter((f) => (s.threads[f.bot] ?? []).some((r) => r.thread === f.thread));
   // hold a row to drag it; off while searching, where a row's place in the filtered list is not its sidebar place
   const drag = useRowDrag(
-    listed.map((b) => b.name),
+    order,
     s.ui.pinned,
     !needle,
-    (bot, to) => s.moveBot(bot, to),
+    (bot, to) => s.moveBot(bot, listed.findIndex((b) => b.name === order[to])),
+    grouped ? groups.flatMap((group) => group.rows.map(() => group.id)) : undefined,
   );
   const inSettings = s.ui.view === "settings";
   const automations = s.automations?.length ?? 0;
@@ -175,7 +192,7 @@ export function Sidebar() {
   };
   const [roomsCollapsed, setRoomsCollapsed] = useState(false);
   // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row
-  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
+  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed, peers.length]);
 
   return (
     <aside
@@ -271,56 +288,87 @@ export function Sidebar() {
           <span>{t("nav.bots")}</span>
           <WorkSummary />
         </div>
-        <nav ref={botNav} className="bot-list" aria-label={t("nav.bots")} role="tree">
-          {bots.map((b) => {
-            const pinned = s.ui.pinned.includes(b.name);
-            const threadMode = !s.ui.threadModeOff.includes(b.name);
-            const hasThreads = (s.threads[b.name]?.length ?? 0) > 0;
-            // a new thread on a bot that is up; a bot on another computer gets it too (its thread is a session on its
-            // own gateway, made by that computer's bridge); an offline bot gets none, as in the menu
-            const onNew = b.status === "offline" ? undefined : () => void s.newThread(b.name);
-            const groupId = `threads-of-${b.name.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-            const allShown = allThreads.includes(b.name);
-            return (
-            <BotRow
-              key={b.name}
-              bot={b}
-              chat={s.chats[b.name]}
-              unread={(s.unread[b.name] ?? 0) + hiddenThreadUnread(s, b.name, allShown)}
-              active={inChat && s.selectedBot === b.name && !s.ui.thread}
-              asks={asks.filter((a) => a.bot === b.name)}
-              pinned={pinned}
-              onSelect={() => {
-                revealBotTop(b.name);
-                void s.selectBot(b.name);
-              }}
-              drag={drag.row(b.name)}
-              groupId={hasThreads ? groupId : undefined}
-              platforms={s.platforms}
-              menu={{
-                onNewThread: onNew,
-                threadMode,
-                onToggleThreadMode: () => s.setThreadMode(b.name, !threadMode),
-                pinned,
-                onPin: () => s.pinBot(b.name, !pinned),
-                onEdit: () => s.openSettings(`bot:${b.name}`),
-                onRestart: b.host ? undefined : () => void getRestarts().press(b.name),
-                offline: b.status === "offline",
-                onRemove: listed.length > 1 ? () => s.listBot(b.name, false) : undefined,
-              }}
-            >
-              {/* its threads; a new one opens from the row's + (hover), its menu, or ./thread */}
-              {hasThreads && (
-                <ThreadTree
-                  bot={b.name}
-                  id={groupId}
-                  all={allShown}
-                  onAll={(on) => setAllThreads((was) => (on ? [...was, b.name] : was.filter((n) => n !== b.name)))}
-                />
+        <nav ref={botNav} className={`bot-list${grouped ? " bot-list-servers" : ""}`} aria-label={t("nav.bots")} role="tree">
+          {groups.map(({ id, rows }) => {
+            const peer = peers.find((p) => p.id === id);
+            const label = peer?.label ?? (serverLabel(server) || t("remote.server"));
+            const host = peer?.host ?? server.host;
+            const status = peer ? linkText(peer, true) || t("peer.connected")
+              : t(s.conn === "open" ? "peer.connected" : s.conn === "connecting" ? "peer.connecting" : "bot.offline");
+            const manage = () => {
+              s.openSettings("general");
+              requestAnimationFrame(() => {
+                const selector = id ? `[data-testid="remote-${CSS.escape(id)}"]` : '[data-testid="server-block"]';
+                const row = document.querySelector<HTMLElement>(selector);
+                row?.scrollIntoView({ block: "nearest" });
+                row?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+              });
+            };
+            return <Fragment key={id}>
+              {grouped && (
+                <div className="bot-server" data-testid={`bot-server-${id || "primary"}`} role="presentation">
+                  <SshIcon size={12} />
+                  <div className="bot-server-text">
+                    <span className="bot-server-name" title={host && host !== label ? `${label} · ${host}` : label}>{label}</span>
+                    <span className="bot-server-state" title={status}>{status}</span>
+                  </div>
+                  <span className="bot-server-count" aria-label={t("remote.serverBots", { n: rows.length })}>{rows.length}</span>
+                  <IconButton className="bot-server-more" label={t("remote.manageServer", { label })} onClick={manage}>
+                    <span aria-hidden="true">⋯</span>
+                  </IconButton>
+                </div>
               )}
-              {s.threadsFailed[b.name] && <ThreadsFailed bot={b.name} name={b.display_name} />}
-            </BotRow>
-            );
+              {rows.map((b) => {
+                const pinned = s.ui.pinned.includes(b.name);
+                const threadMode = !s.ui.threadModeOff.includes(b.name);
+                const hasThreads = (s.threads[b.name]?.length ?? 0) > 0;
+                // a new thread on a bot that is up; a bot on another computer gets it too (its thread is a session on its
+                // own gateway, made by that computer's bridge); an offline bot gets none, as in the menu
+                const onNew = b.status === "offline" ? undefined : () => void s.newThread(b.name);
+                const groupId = `threads-of-${encodeURIComponent(b.name)}`;
+                const allShown = allThreads.includes(b.name);
+                return (
+                  <BotRow
+                    key={b.name}
+                    bot={b}
+                    chat={s.chats[b.name]}
+                    unread={(s.unread[b.name] ?? 0) + hiddenThreadUnread(s, b.name, allShown)}
+                    active={inChat && s.selectedBot === b.name && !s.ui.thread}
+                    asks={asks.filter((a) => a.bot === b.name)}
+                    pinned={pinned}
+                    onSelect={() => {
+                      revealBotTop(b.name);
+                      void s.selectBot(b.name);
+                    }}
+                    drag={drag.row(b.name)}
+                    groupId={hasThreads ? groupId : undefined}
+                    platforms={s.platforms}
+                    menu={{
+                      onNewThread: onNew,
+                      threadMode,
+                      onToggleThreadMode: () => s.setThreadMode(b.name, !threadMode),
+                      pinned,
+                      onPin: () => s.pinBot(b.name, !pinned),
+                      onEdit: () => s.openSettings(`bot:${b.name}`),
+                      onRestart: b.host ? undefined : () => void getRestarts().press(b.name),
+                      offline: b.status === "offline",
+                      onRemove: listed.length > 1 ? () => s.listBot(b.name, false) : undefined,
+                    }}
+                  >
+                    {/* its threads; a new one opens from the row's + (hover), its menu, or ./thread */}
+                    {hasThreads && (
+                      <ThreadTree
+                        bot={b.name}
+                        id={groupId}
+                        all={allShown}
+                        onAll={(on) => setAllThreads((was) => (on ? [...was, b.name] : was.filter((n) => n !== b.name)))}
+                      />
+                    )}
+                    {s.threadsFailed[b.name] && <ThreadsFailed bot={b.name} name={b.display_name} />}
+                  </BotRow>
+                );
+              })}
+            </Fragment>;
           })}
           {needle && bots.length === 0 && <div className="bot-empty">{t("side.noBot", { q: q.trim() })}</div>}
           {!needle && listed.length === 0 && <FirstRunHint text={t("onb.botsHint")} testId="onb-hint-bots" />}

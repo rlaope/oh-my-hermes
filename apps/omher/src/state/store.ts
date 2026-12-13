@@ -2,7 +2,8 @@
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { useSyncExternalStore } from "react";
-import { BridgeClient, type BridgeStatus } from "../lib/bridge";
+import type { BridgeClient, BridgeStatus } from "../lib/bridge";
+import { directBridge, type DirectBridge } from "../peers/direct";
 import { createNoteGate, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { promptText } from "../chat/parts/attachFiles";
@@ -92,6 +93,7 @@ import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
 import { doneOf, sleptFor, type LastDone } from "./workStatus";
+import { carryAssistants } from "../chat/voice/assistantSummary";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
@@ -926,6 +928,8 @@ function streamDelta(chat: Chat, text: string, segment?: string): Chat {
   // Only answer text changed. The ask rows, their owning turns' lifetimes and their subagents are unchanged.
   const waiting = asksByItems.get(chat.items);
   if (waiting) asksByItems.set(next.items, waiting);
+  // Nor are its user and assistant rows: a voice call's poll keeps its reply summary (assistantSummary.ts).
+  carryAssistants(chat.items, next.items);
   return next;
 }
 
@@ -1587,7 +1591,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
 // ---- reducer --------------------------------------------------------------------------------
 
 export type Action =
-  | { type: "conn"; status: BridgeStatus; now?: number }
+  | { type: "conn"; status: BridgeStatus; now?: number; primaryOnly?: boolean }
+  | { type: "direct.lost"; bots: string[]; now: number }
   /** The machine woke from sleep: each running turn's quiet clock starts at `now` (silence while asleep is not news). */
   | { type: "woke"; now: number }
   | { type: "chat.failed"; bot: string; message: string }
@@ -2381,26 +2386,39 @@ function reduceAction(state: AppState, a: Action): AppState {
       for (const [k, c] of Object.entries(state.chats)) if (c.turn && (c.lastEventAt ?? 0) < a.now) (chats ??= { ...state.chats })[k] = { ...c, lastEventAt: a.now };
       return chats ? { ...state, chats } : state;
     }
-    case "conn": {
-      if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
+    case "conn":
+    case "direct.lost": {
+      if (a.type === "conn" && (a.status === "open" || a.status === state.conn)) return { ...state, conn: a.status };
       // The bridge went away: whatever was running is no longer observed. End live turns as interrupted
       // now, so the activity line and Stop do not stay up for the whole outage (a later chat.open with
       // running:false must not turn them into "done").
       const t = a.now ?? Date.now();
       const chats: AppState["chats"] = {};
+      const names = botNames(state);
+      const scoped = a.type === "direct.lost" ? new Set(a.bots) : new Set(state.bots.filter((b) => b.host).map((b) => b.name));
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
+        const { bot: owner, session } = chatTarget(b, names);
+        if (a.type === "direct.lost" ? !scoped.has(owner) : a.primaryOnly && scoped.has(owner)) {
+          chats[b] = c;
+          continue;
+        }
         const observed = b.startsWith("agent:") ? c : settleSteers(c, { unknown: true });
         const ended =
           observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost"), false) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
         // is read again too (rereadThreads), after thread.list: what it holds waits for that read like the main chat
-        const { bot: owner, session } = chatTarget(b, botNames(state));
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
         const her = !!session && state.herSession[owner] === session;
         chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
-      return { ...state, conn: a.status, chats };
+      if (a.type === "conn") return { ...state, conn: a.status, chats };
+      const bots = state.bots.map((b): Bot => a.bots.includes(b.name) ? { ...b, status: "offline", running: false } : b);
+      const threads = { ...state.threads };
+      for (const name of a.bots) {
+        if (threads[name]) threads[name] = threads[name].map((row) => ({ ...row, running: false, bg_waiting: 0 }));
+      }
+      return { ...state, chats, bots, threads };
     }
     case "chat.failed":
       // read again (or tried): the steer queue no longer waits on a re-read that is not coming
@@ -2968,8 +2986,18 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
  *  for its turn to start, and no steer is waiting for Hermes' answer. */
 export function queueReady(state: AppState, bot: string): string | null {
   const c = state.chats[bot];
-  if (!c?.queue?.length || state.conn !== "open" || !c.loaded || c.turn || c.pendingTurn || c.stale || c.steering) return null;
+  if (!c?.queue?.length || !chatBridgeOpen(state, bot) || !c.loaded || c.turn || c.pendingTurn || c.stale || c.steering) return null;
   return c.queue[0];
+}
+
+/** Extra SSH chats have a connection of their own, even when the primary bridge reconnects. */
+function chatBridgeOpen(state: AppState, key: string): boolean {
+  if (remoteOnly()) {
+    const owner = chatTarget(key, botNames(state)).bot;
+    const direct = state.bots.find((b) => b.name === owner && b.host);
+    if (direct) return direct.status !== "offline";
+  }
+  return state.conn === "open";
 }
 
 /** The drafts to save before a reload or quit, with every chat's held messages (and unknown steers) put back in
@@ -3611,7 +3639,8 @@ export interface Actions {
   skillsDetail(bot: string): Promise<OpMap["skills.detail"]["result"]>;
 }
 
-export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus">;
+export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus">
+  & Partial<Pick<DirectBridge, "onDirectLost">>;
 
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
@@ -4060,7 +4089,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** readChat for a loaded chat while the bridge is up, then `then`. False when no read started (not loaded, the
    *  bridge is down, or one is already in flight). */
   const reread = (key: string, then?: () => void): boolean => {
-    if (!state.chats[key]?.loaded || state.conn !== "open" || reading.has(key)) return false;
+    if (!state.chats[key]?.loaded || !chatBridgeOpen(state, key) || reading.has(key)) return false;
     void readChat(key)
       .catch(() => {})
       .finally(() => then?.());
@@ -4159,7 +4188,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
-      if (current()) dispatch({ type: "chat.failed", bot, message: errText(e) });
+      if (current() && (!state.chats[bot]?.stale || chatBridgeOpen(state, bot))) {
+        dispatch({ type: "chat.failed", bot, message: errText(e) });
+      }
       throw e;
     }
     if (!current()) return;
@@ -4310,18 +4341,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (next) void selectBot(next.name, state.ui.view !== "chat");
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(state.bots.map((b) => b.name));
+      const reachable = new Set(state.bots.filter(online).map((b) => b.name));
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
       // minute's poll
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
         void loadPlatforms();
-      const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
+      const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && reachable.has(n)).map(([n]) => n);
       // and the bots whose threads or oh-my-her chat it left unread (stale)
       const staleThreads = new Set<string>();
       const staleHer = new Set<string>();
       for (const [n, c] of Object.entries(state.chats)) {
         if (!c.stale || !c.loaded || !n.startsWith("fold:")) continue;
         const t = chatTarget(n, names);
-        if (!names.has(t.bot)) continue;
+        if (!reachable.has(t.bot)) continue;
         if (t.session && state.herSession[t.bot] === t.session) staleHer.add(t.bot);
         else staleThreads.add(t.bot);
       }
@@ -4610,11 +4642,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }, 15_000);
       }
       bridge.onStatus((status) => {
-        dispatch({ type: "conn", status, now: now() });
+        dispatch({ type: "conn", status, now: now(), primaryOnly: !!bridge.onDirectLost && remoteOnly() });
         if (status === "open") {
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
+      });
+      bridge.onDirectLost?.((bots) => {
+        for (const bot of bots) threadsListed.delete(bot);
+        dispatch({ type: "direct.lost", bots, now: now() });
       });
       bridge.onAny((ev) => {
         dispatch({ type: "event", ev, now: now() });
@@ -5663,7 +5699,7 @@ export function setNotifyErrorsEnabled(on: boolean): void {
 
 let singleton: Store | null = null;
 export function getStore(): Store {
-  return (singleton ??= createStore(new BridgeClient(), {
+  return (singleton ??= createStore(directBridge, {
     onEvent(ev, state) {
       notifySessionEvent(ev, state);
     },

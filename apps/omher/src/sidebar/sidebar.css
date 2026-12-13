@@ -210,6 +210,45 @@
   overflow-y: auto;
   min-height: 0;
 }
+.bot-server {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: none;
+  margin-top: 4px;
+  padding: 4px var(--side-x);
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+}
+.bot-server-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 14px;
+}
+.bot-server-name,
+.bot-server-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-server-name {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bot-server-state,
+.bot-server-count {
+  font-size: 11px;
+}
+.bot-server-more {
+  flex: none;
+}
+.bot-list-servers .bot-w[data-offline="true"] .bot-n {
+  color: var(--quiet);
+}
 /* BOTS scrolled with a row cut at its top edge (edgeFade.ts `data-cut-top`): the bottom edge's cue mirrored, a fade
    from the sidebar's colour over the cut row with an up chevron, so a lone subtitle under the header reads as more
    above, not as a stray line. It takes no room (sticky, pulled back by its own height). */

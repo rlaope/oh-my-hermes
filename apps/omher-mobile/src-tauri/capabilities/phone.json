@@ -1,0 +1,13 @@
+{
+  "identifier": "phone",
+  "description": "Manage selected SSH tunnels and consume a pending phone shortcut.",
+  "windows": ["main"],
+  "platforms": ["android", "iOS"],
+  "permissions": [
+    "allow-mobile-public-key",
+    "allow-mobile-fingerprint",
+    "allow-mobile-connect",
+    "allow-mobile-disconnect",
+    "allow-mobile-take-shortcut"
+  ]
+}

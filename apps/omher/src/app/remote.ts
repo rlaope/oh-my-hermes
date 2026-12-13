@@ -7,6 +7,8 @@ import { useSyncExternalStore } from "react";
 export interface ServerMode {
   mode: "local" | "remote";
   host?: string;
+  /** null is SSH's default. Undefined means the gate has yet to read the server settings. */
+  port?: number | null;
   label?: string;
 }
 
@@ -25,10 +27,16 @@ export const modeKnown = (): Promise<void> => known;
 export const modeIsKnown = (): boolean => isKnown;
 
 /** The gate's latest `bridge_status`: the mode it names (a status without one is local, as before rule 47). */
-export function noteServerMode(s: { mode?: string; host?: string; label?: string } | null | undefined): void {
-  const next: ServerMode = s?.mode === "remote" ? { mode: "remote", host: s.host, label: s.label } : { mode: "local" };
+export function noteServerMode(s: { mode?: string; host?: string; label?: string; port?: number | null } | null | undefined): void {
+  const sameHost = current.mode === "remote" && s?.host === current.host;
+  const next: ServerMode = s?.mode === "remote" ? {
+    mode: "remote",
+    host: s.host,
+    label: s.label ?? (sameHost ? current.label : undefined),
+    port: s.port === undefined && sameHost ? current.port : s.port,
+  } : { mode: "local" };
   markKnown();
-  if (next.mode === current.mode && next.host === current.host && next.label === current.label) return;
+  if (next.mode === current.mode && next.host === current.host && next.label === current.label && next.port === current.port) return;
   current = next;
   for (const f of subs) f();
 }

@@ -13,9 +13,19 @@ describe("remote-only mode from bridge_status", () => {
     expect(remoteOnly()).toBe(false);
     noteServerMode({ mode: "remote", host: "demo@vps" });
     expect(remoteOnly()).toBe(true);
-    expect(serverMode()).toEqual({ mode: "remote", host: "demo@vps", label: undefined });
+    expect(serverMode()).toMatchObject({ mode: "remote", host: "demo@vps" });
     noteServerMode({});
     expect(remoteOnly()).toBe(false);
+  });
+  it("keeps the SSH settings through bridge status polls for the same host", () => {
+    noteServerMode({ mode: "remote", host: "demo@vps", port: 2201, label: "VPS" });
+    noteServerMode({ mode: "remote", host: "demo@vps" });
+    expect(serverMode()).toEqual({ mode: "remote", host: "demo@vps", port: 2201, label: "VPS" });
+    noteServerMode({ mode: "remote", host: "demo@other" });
+    expect(serverMode().port).toBeUndefined();
+    expect(serverMode().label).toBeUndefined();
+    noteServerMode({ mode: "remote", host: "demo@other", port: null });
+    expect(serverMode().port).toBeNull();
   });
   it("names the server by its label, else its host", () => {
     expect(serverLabel({ host: "demo@vps", label: "VPS" })).toBe("VPS");

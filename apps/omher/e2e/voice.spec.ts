@@ -2,9 +2,10 @@
 // `navigator.mediaDevices.getUserMedia` and `MediaRecorder`; no device is opened) and playback is stubbed (no sound is
 // made): a recording's transcript lands in the draft at the caret and nothing is sent; the first-use notice shows once
 // per bot; Cancel and Escape discard; no speech, a denied microphone and a missing recording API each say so; read
-// aloud plays an answer's parts, Stop stops, and a second answer stops the first; a bot on another computer is off with
+// aloud plays an answer's parts, Stop stops, and a second answer stops the first; a relayed SSH bot in local mode is off with
 // the reason; and the bridge's refusal shows Hermes' own words.
 import { expect, test, type Page } from "@playwright/test";
+import { fakeVoice as fake, voiceState as voice, type Fakes } from "./voice-harness";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -28,93 +29,6 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
-
-type Fakes = { deny?: boolean; noApi?: boolean; silent?: boolean; playMs?: number };
-
-/** The page's recording and playback, faked: what was opened, stopped and played is counted on `window.__voice`. */
-async function fake(page: Page, opts: Fakes = {}) {
-  await page.addInitScript((o: Fakes) => {
-    const w = window as unknown as Record<string, any>;
-    const v = (w.__voice = { opened: 0, live: 0, recorders: 0, types: [] as string[], plays: [] as string[], pauses: 0 });
-    if (o.noApi) {
-      Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
-      w.MediaRecorder = undefined;
-    } else {
-      class Track {
-        stopped = false;
-        stop() {
-          if (this.stopped) return;
-          this.stopped = true;
-          v.live -= 1;
-        }
-      }
-      class Stream {
-        tracks = [new Track()];
-        constructor() {
-          v.live += 1;
-        }
-        getTracks() {
-          return this.tracks;
-        }
-      }
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: {
-          getUserMedia: async () => {
-            v.opened += 1;
-            if (o.deny) throw new DOMException("Permission denied", "NotAllowedError");
-            return new Stream();
-          },
-        },
-      });
-      class Recorder {
-        static isTypeSupported(t: string) {
-          return t === "audio/mp4"; // as WKWebView answers
-        }
-        state = "inactive";
-        mimeType: string;
-        ondataavailable: ((e: { data: Blob }) => void) | null = null;
-        onstop: (() => void) | null = null;
-        onerror: ((e: Event) => void) | null = null;
-        constructor(_s: unknown, opt?: { mimeType?: string }) {
-          this.mimeType = opt?.mimeType ?? "";
-          v.recorders += 1;
-          v.types.push(this.mimeType);
-        }
-        id = v.recorders;
-        start() {
-          this.state = "recording";
-        }
-        stop() {
-          if (this.state === "inactive") return;
-          this.state = "inactive";
-          // like a real recorder, only its first bytes carry the file's header: a slice is a whole file only when
-          // it comes from a recorder of its own
-          setTimeout(() => {
-            this.ondataavailable?.({ data: new Blob(o.silent ? [] : [`HDR${this.id}|fake audio bytes`], { type: this.mimeType }) });
-            this.onstop?.();
-          }, 10);
-        }
-      }
-      w.MediaRecorder = Recorder;
-    }
-    // playback makes no sound: play() only records what it was asked to play and ends after playMs unless paused
-    const halted = new WeakSet<HTMLMediaElement>();
-    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
-      v.plays.push(this.src);
-      setTimeout(() => {
-        if (!halted.has(this)) this.dispatchEvent(new Event("ended"));
-      }, o.playMs ?? 120);
-      return Promise.resolve();
-    };
-    HTMLMediaElement.prototype.pause = function (this: HTMLMediaElement) {
-      halted.add(this);
-      v.pauses += 1;
-    };
-  }, opts);
-}
-
-const voice = (page: Page) => page.evaluate(() => (window as unknown as { __voice: Record<string, any> }).__voice);
 
 async function open(page: Page, opts: Fakes = {}) {
   await fake(page, opts);
@@ -467,16 +381,17 @@ test("a long answer is read in parts, one after another", async ({ page }) => {
   expect((await voice(page)).plays).toHaveLength(3);
 });
 
-test("a bot on another computer has voice off with the reason, and nothing is asked for it", async ({ page }) => {
+test("a relayed SSH bot in local mode has voice off and no voice operation is forwarded", async ({ page }) => {
   await mock("peers.attach", { peer: "mac", label: "Mac mini", host: "demo@mini.local", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` });
   await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["kami", "friren", "mac:mini"])));
   await open(page);
   await page.getByTestId("bot-mac:mini").click();
   const mic = page.getByTestId("mic");
+  const unavailable = "Voice for SSH bots requires remote mode.";
   await expect(mic).toHaveAttribute("aria-disabled", "true");
-  await expect(mic).toHaveAttribute("title", "Voice works with bots on this computer only.");
+  await expect(mic).toHaveAttribute("title", unavailable);
   await mic.click({ force: true });
-  await expect(page.getByTestId("mic-error")).toContainText("Voice works with bots on this computer only.");
+  await expect(page.getByTestId("mic-error")).toContainText(unavailable);
   // an answer of that bot: its read aloud is off with the same reason
   await mock("mock.answer", { bot: "mac:mini", text: "The Mac mini finished its backup." });
   await page.getByTestId("composer").fill("backup done?");
@@ -486,6 +401,6 @@ test("a bot on another computer has voice off with the reason, and nothing is as
   await said.hover();
   await expect(said.getByTestId("read-aloud")).toHaveAttribute("aria-disabled", "true");
   await said.getByTestId("read-aloud").click({ force: true });
-  await expect(page.getByTestId("read-error")).toContainText("Voice works with bots on this computer only.");
+  await expect(page.getByTestId("read-error")).toContainText(unavailable);
   for (const op of ["voice.info", "voice.transcribe", "voice.speak"]) expect(await calls(op)).toEqual([]);
 });

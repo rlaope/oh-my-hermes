@@ -2711,7 +2711,7 @@ const OPS = {
   "voice.tts.feed": () => ({}),
   "voice.tts.finish": (p) => {
     if (voiceInfo.ttsStream) {
-      setTimeout(() => broadcast({ event: "voice.tts.fallback", stream_id: p.stream_id || "mock-tts-1", reason: "empty" }), 10);
+      setTimeout(() => broadcast({ event: "voice.tts.fallback", bot: p.bot, stream_id: p.stream_id || "mock-tts-1", reason: "empty" }), 10);
     }
     return {};
   },

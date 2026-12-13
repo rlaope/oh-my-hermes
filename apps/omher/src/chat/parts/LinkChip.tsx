@@ -11,6 +11,7 @@ import type { NodePr, PrState } from "../../lib/runs";
 import type { LinkPlaces } from "../../lib/protocol";
 import { openExternal } from "../../lib/openExternal";
 import { getStore } from "../../state/store";
+import { remoteOnly } from "../../app/remote";
 import { classifyLink, findUrls, type LinkInfo } from "./linkKinds";
 import { findTermLinks } from "../../sessions/termLink";
 import { TermLinkChip } from "./TermLinkChip";
@@ -84,6 +85,10 @@ function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
   const s = getStore().getState();
   const fwd = forwardFor(url, s.selectedBot, s.ui.view);
   if (fwd) {
+    if (remoteOnly()) {
+      getStore().dispatch({ type: "error", message: t("remote.serverChatOnly") });
+      return;
+    }
     void clickForward({ ...fwd, url: new URL(url.trim()).href, at: e.currentTarget.getBoundingClientRect() });
     return;
   }

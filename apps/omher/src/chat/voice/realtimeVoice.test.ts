@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { float32ToS16leBase64 } from "./pcmCapture";
-import { decodeS16leBase64 } from "./pcmPlayer";
+import { describe, expect, it, vi } from "vitest";
+import type { BridgeEvent } from "../../lib/protocol";
+import { float32ToS16leBase64, startPcmCapture } from "./pcmCapture";
+import { decodeS16leBase64, openTtsStream } from "./pcmPlayer";
 import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta } from "./voiceGuard";
-import { chunkForCommentary, delegationPrompt, toLiveHistory } from "./voiceLive";
-import { allowVoice, voiceAllowed } from "./voice";
+import { chunkForCommentary, delegationPrompt, toLiveHistory, VoiceLiveSession } from "./voiceLive";
+import { allowVoice, callConsentScope, voiceAllowed } from "./voice";
 import { mouthFromSamples } from "../../her/lipsync";
 
 const memory = () => {
@@ -19,6 +20,27 @@ describe("PCM s16le encode/decode", () => {
     expect(out.length).toBe(src.length);
     for (let i = 0; i < src.length; i += 1) {
       expect(Math.abs(out[i] - src[i])).toBeLessThan(0.001);
+    }
+  });
+
+  it("closes a capture immediately while its audio context is resuming", async () => {
+    let resume!: () => void;
+    const resuming = new Promise<void>((resolve) => { resume = resolve; });
+    const close = vi.fn(async () => {});
+    vi.stubGlobal("AudioContext", class {
+      state = "suspended";
+      resume = () => resuming;
+      close = close;
+    });
+    try {
+      const abort = new AbortController();
+      const opening = startPcmCapture({} as MediaStream, vi.fn(), abort.signal);
+      abort.abort();
+      expect(close).toHaveBeenCalledOnce();
+      resume();
+      expect(await opening).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -58,6 +80,31 @@ describe("voice stop phrase & speaker echo guard", () => {
 });
 
 describe("GPT-Live commentary, history and delegation helpers", () => {
+  it("stops microphone tracks delivered after the session was closed", async () => {
+    const stop = vi.fn();
+    const peerClose = vi.fn();
+    const onClosed = vi.fn();
+    const exchange = vi.fn();
+    let grant!: (stream: unknown) => void;
+    const capture = new Promise((resolve) => { grant = resolve; });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => capture } });
+    vi.stubGlobal("RTCPeerConnection", class extends EventTarget { close = peerClose; });
+    vi.stubGlobal("Audio", class { pause() {} });
+    try {
+      const session = new VoiceLiveSession({ onClosed, onDelegation: vi.fn(), onError: vi.fn() }, exchange);
+      const starting = session.start([]);
+      session.close();
+      expect(peerClose).toHaveBeenCalledOnce();
+      expect(onClosed).toHaveBeenCalledWith("close_requested", null);
+      grant({ getTracks: () => [{ stop }] });
+      await starting;
+      expect(stop).toHaveBeenCalledOnce();
+      expect(exchange).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("chunks long commentary on sentence boundaries under the vendor limit", () => {
     const text = "First sentence here. Second sentence here. Third sentence here.";
     const chunks = chunkForCommentary(text, 44);
@@ -96,13 +143,15 @@ describe("GPT-Live commentary, history and delegation helpers", () => {
 });
 
 describe("voice call first-use consent memory & live lip-sync", () => {
-  it("remembers voice call consent independently per bot", () => {
+  it("remembers voice call consent independently per bot and mode", () => {
     const store = memory();
-    expect(voiceAllowed("call", "kami", store)).toBe(false);
-    allowVoice("call", "kami", store);
-    expect(voiceAllowed("call", "kami", store)).toBe(true);
-    expect(voiceAllowed("mic", "kami", store)).toBe(false);
-    expect(voiceAllowed("call", "other", store)).toBe(false);
+    const chained = callConsentScope("kami", "chained");
+    expect(voiceAllowed("call", chained, store)).toBe(false);
+    allowVoice("call", chained, store);
+    expect(voiceAllowed("call", chained, store)).toBe(true);
+    expect(voiceAllowed("mic", chained, store)).toBe(false);
+    expect(voiceAllowed("call", callConsentScope("kami", "gpt-live"), store)).toBe(false);
+    expect(voiceAllowed("call", callConsentScope("other", "chained"), store)).toBe(false);
   });
 
   it("computes closed mouth on silence and open mouth on loud speech samples", () => {
@@ -111,6 +160,53 @@ describe("voice call first-use consent memory & live lip-sync", () => {
     for (let i = 0; i < loud.length; i += 1) loud[i] = Math.sin(i * 0.15) * 0.4;
     const m = mouthFromSamples(loud);
     expect(m.aa + m.ih + m.oh).toBeGreaterThan(0.2);
+  });
+});
+
+describe("TTS stream isolation and cancellation", () => {
+  const fake = () => {
+    let receive = (_event: BridgeEvent) => {};
+    let start!: (result: { stream_id: string }) => void;
+    const opening = new Promise<{ stream_id: string }>((r) => { start = r; });
+    const unsubscribe = vi.fn();
+    return {
+      start,
+      receive: (event: BridgeEvent) => receive(event),
+      unsubscribe,
+      bridge: {
+        voiceTtsStart: () => opening,
+        voiceTtsFeed: vi.fn(async () => ({})),
+        voiceTtsFinish: vi.fn(async () => ({})),
+        voiceTtsStop: vi.fn(async () => ({})),
+        onBridgeEvent: (fn: typeof receive) => {
+          receive = fn;
+          return unsubscribe;
+        },
+      },
+    };
+  };
+
+  it("ignores another server's event even when its stream id matches", async () => {
+    const f = fake();
+    const opening = openTtsStream("extra:kami", f.bridge);
+    f.receive({ event: "voice.tts.end", bot: "other:kami", stream_id: "same" });
+    f.start({ stream_id: "same" });
+    const session = await opening;
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+    f.receive({ event: "voice.tts.end", bot: "extra:kami", stream_id: "same" });
+    expect(await session?.done).toBe("fallback");
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("detaches immediately on abort and stops a relay whose id arrives later", async () => {
+    const f = fake();
+    const abort = new AbortController();
+    const opening = openTtsStream("extra:kami", f.bridge, undefined, abort.signal);
+    abort.abort();
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+    f.start({ stream_id: "late" });
+    expect(await opening).toBeNull();
+    expect(f.bridge.voiceTtsStop).toHaveBeenCalledWith("extra:kami", "late");
   });
 });
 

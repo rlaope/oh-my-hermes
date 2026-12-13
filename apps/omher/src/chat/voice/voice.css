@@ -72,14 +72,6 @@
   transform: scale(calc(0.88 + var(--lvl, 0) * 0.48));
   transition: transform 0.1s linear, opacity 0.1s linear;
 }
-@media (prefers-reduced-motion: reduce) {
-  .voice-dot,
-  .voice-dot.lvl {
-    animation: none;
-    transform: none;
-    transition: none;
-  }
-}
 .voice-link {
   color: var(--accent);
   font-size: inherit;
@@ -110,6 +102,9 @@
 }
 .voice-keep {
   color: var(--muted);
+}
+.voice-server {
+  overflow-wrap: anywhere;
 }
 .voice-notice-row {
   display: flex;
@@ -492,4 +487,20 @@
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, var(--raise));
   color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot,
+  .voice-dot.lvl {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .voice-dot.lvl,
+  .voice-btn,
+  .voice-mode-opt,
+  .voice-call-act,
+  .voice-call-end {
+    transition: none;
+  }
 }

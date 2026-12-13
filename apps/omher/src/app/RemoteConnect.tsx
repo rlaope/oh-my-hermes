@@ -4,8 +4,6 @@
 // Connect. Only Connect writes ~/.omher/remote.json (the shell's `remote_use`). Failures read as a peer's do; a key
 // the server refuses names `ssh-copy-id`, since omher never takes a password.
 import { useEffect, useRef, useState } from "react";
-import { BridgeClient } from "../lib/bridge";
-import type { Bot, HelloResult } from "../lib/protocol";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
 import { CopyButton } from "../chat/parts/Copy";
@@ -14,12 +12,8 @@ import { failKey, type CheckResult, type Failure } from "../peers/host";
 import { labelFor, validHost, validLabel } from "../peers/draft";
 import { parsePort } from "./remote";
 import type { GateShell } from "./BridgeGate";
+import { probeRemote, type RemoteProbe } from "../peers/probeRemote";
 import "../peers/peers.css";
-
-export interface RemoteProbe {
-  hello: HelloResult;
-  bots: Bot[];
-}
 
 type Step =
   | { at: "form" }
@@ -27,30 +21,6 @@ type Step =
   | { at: "found"; check: CheckResult; probe: RemoteProbe }
   | { at: "failed"; fail: Failure }
   | { at: "connecting" };
-
-const PROBE_MS = 15_000;
-
-/** The server's `hello` and `bots.list`, read through the URL Check returned (its own bridge, at the end of the link). */
-export async function probeRemote(url: string, ms = PROBE_MS): Promise<RemoteProbe> {
-  const b = new BridgeClient({ url, maxDelay: 1000 });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const late = new Promise<never>((_, rej) => {
-      timer = setTimeout(() => rej({ kind: "timeout", line: "" }), ms);
-    });
-    return await Promise.race([
-      (async () => {
-        await b.connect();
-        const [hello, list] = await Promise.all([b.request("hello"), b.request("bots.list")]);
-        return { hello, bots: list.bots };
-      })(),
-      late,
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-    b.close();
-  }
-}
 
 /** What went wrong, as the shell's `peers::Failure`, or the bridge's own words. */
 export const failOf = (e: unknown): Failure => {

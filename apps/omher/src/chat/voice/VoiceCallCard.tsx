@@ -11,6 +11,7 @@ import { STT_WHERE, TTS_WHERE } from "./voice";
 
 export function VoiceCallCard({
   botName,
+  serverName,
   status,
   selected,
   checking,
@@ -20,6 +21,7 @@ export function VoiceCallCard({
   onCancel,
 }: {
   botName: string;
+  serverName: string;
   status: VoiceLiveStatus;
   selected: VoiceChatMode;
   checking: boolean;
@@ -63,6 +65,7 @@ export function VoiceCallCard({
     >
       <div className="voice-notice-h">{t("voice.callCardTitle")}</div>
       <p className="voice-keep">{t("voice.callCardBody", { bot: botName })}</p>
+      {serverName && <p className="voice-keep voice-server">{t("voice.serverRoute", { server: serverName })}</p>}
 
       <div className="voice-mode-grid" role="radiogroup" aria-label={t("voice.callModeLabel")}>
         <button
@@ -112,7 +115,7 @@ export function VoiceCallCard({
               {liveReady ? t("voice.modeReady") : t("voice.modeKeyNeeded")}
             </span>
           </div>
-          <div className="voice-mode-desc">{t("voice.modeLiveDesc")}</div>
+          <div className="voice-mode-desc">{t("voice.modeLiveDesc", { model: status.model || "gpt-live-1" })}</div>
           <div className="voice-mode-meta">{t("voice.modeLiveCost")}</div>
         </button>
       </div>

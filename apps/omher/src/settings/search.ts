@@ -108,6 +108,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "ud.grantsTitle", alias: "ud.grantsAlias" },
     { title: "peer.machines", alias: "peer.machinesAlias" },
     { title: "peer.add", alias: "peer.addAlias", when: "local" },
+    { title: "remote.addServer", alias: "peer.addAlias", when: "remote" },
   ],
   usage: [
     { title: "use.setMeters", alias: "use.setMetersAlias" },

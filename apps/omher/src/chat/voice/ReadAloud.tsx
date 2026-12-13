@@ -1,15 +1,15 @@
 // Read aloud on a bot's answer (BOUNDARY rule 54): beside the copy button, a quiet speaker that has the bot's own
 // Hermes read the answer's text and plays it in this window, with Stop. One answer plays at a time; a chat switch or
 // the bubble going away stops it. Before the first use per bot a notice says where the text goes.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceInfo } from "../../lib/protocol";
 import { getStore } from "../../state/store";
-import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
-import { readAloud, useMicBusy, voiceInfoOnce, type SpeechState } from "./speech";
+import { forgetVoiceInfo, readAloud, useMicBusy, voiceInfoOnce, type SpeechState } from "./speech";
 import { openTtsStream } from "./pcmPlayer";
 import { allowVoice, TTS_WHERE, voiceAllowed, voiceFailure } from "./voice";
 import { VoiceNotice } from "./VoiceNotice";
+import { useVoiceTarget } from "./useVoiceTarget";
 import "./voice.css";
 
 const SpeakIcon = () => (
@@ -31,20 +31,46 @@ type Fail = { head: Key; said: string };
 /** The read-aloud control of one answer: its button (for inside the bubble, beside copy) and its line (under it). With
  *  no `bot` (a SESSIONS chat) there is neither. */
 export function useReadAloud(bot: Bot | undefined, text: string): { button: ReactNode; note: ReactNode } {
-  // the actions only, read on a press: a bubble does not subscribe to the store (it stays memoized while tokens stream)
+  // Subscribe only to voice's link state, so the bubble stays memoized while chat tokens stream.
   const s = getStore().actions;
-  const remote = useServerMode().mode === "remote";
+  const target = useVoiceTarget(bot);
   const [play, setPlay] = useState<SpeechState | null>(null);
   const [ask, setAsk] = useState<VoiceInfo | null>(null);
   const [fail, setFail] = useState<Fail | null>(null);
   const run = useRef<{ stop(): void } | null>(null);
+  const gen = useRef(0);
+  const checking = useRef(false);
+  const previousScope = useRef(target.scope);
   const btn = useRef<HTMLButtonElement>(null);
   // the composer's microphone runs in this chat: what plays would be recorded with the voice, so read aloud waits
   const recording = useMicBusy();
   // the bubble goes (a chat switch, the chat closing): what it plays stops with it
-  useEffect(() => () => run.current?.stop(), []);
+  const stop = () => {
+    run.current?.stop();
+    run.current = null;
+    setPlay(null);
+  };
+  useLayoutEffect(() => () => {
+    gen.current += 1;
+    run.current?.stop();
+    run.current = null;
+  }, []);
+  useLayoutEffect(() => {
+    const switched = previousScope.current !== target.scope;
+    previousScope.current = target.scope;
+    if (!switched && !target.linkDown) return;
+    const working = !!run.current || checking.current || !!ask;
+    if (target.linkDown) forgetVoiceInfo(target.scope);
+    gen.current += 1;
+    checking.current = false;
+    stop();
+    setAsk(null);
+    if (target.linkDown && working) setFail({ head: "voice.errServerDisconnected", said: target.serverName });
+    else if (switched) setFail(null);
+  }, [target.scope, target.linkDown]);
   if (!bot) return { button: null, note: null };
-  const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : recording ? "voice.offRecording" : null;
+  const off: Key | null =
+    target.off ?? (target.linkDown ? "voice.errServerDisconnected" : recording ? "voice.offRecording" : null);
   /** The notice closed: the keyboard goes back to the button that opened it (Stop, after Continue). */
   const back = () => requestAnimationFrame(() => btn.current?.focus());
 
@@ -55,33 +81,47 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
       text,
       (words, part) => s.voiceSpeak(bot.name, words, part),
       setPlay,
-      () =>
-        openTtsStream(bot.name, s, () =>
-          setPlay({ kind: "playing", part: 0, parts: 1, cut: false, textMax: 20_000, provider: "" }),
-        ),
+      (signal) => openTtsStream(
+        bot.name,
+        s,
+        () => setPlay({ kind: "playing", part: 0, parts: 1, cut: false, textMax: 20_000, provider: "" }),
+        signal,
+      ),
     );
     run.current = r;
     r.done
       .catch((e: unknown) => {
         if (run.current !== r) return;
         const bridge = typeof e === "object" && e !== null && "code" in e;
-        setFail(bridge ? voiceFailure(e) : { head: "voice.errPlayback", said: "" });
+        setFail(bridge ? voiceFailure(e, target.serverName) : { head: "voice.errPlayback", said: "" });
       })
       .finally(() => {
-        if (run.current === r) run.current = null;
+        if (run.current !== r) return;
+        run.current = null;
         setPlay(null);
       });
   };
   const press = () => {
     if (off) return setFail({ head: off, said: "" });
-    if (run.current) return run.current.stop();
+    if (run.current) return stop();
     if (ask) return setAsk(null);
     setFail(null);
-    if (voiceAllowed("read", bot.name)) return start();
-    voiceInfoOnce(bot.name, s.voiceInfo).then(
-      (info) => (info.supported ? setAsk(info) : setFail({ head: "voice.errUnsupported", said: info.line })),
-      (e: unknown) => setFail(voiceFailure(e)),
-    );
+    if (voiceAllowed("read", target.scope)) return start();
+    if (checking.current) return;
+    checking.current = true;
+    const my = gen.current;
+    void voiceInfoOnce(bot.name, s.voiceInfo, target.scope).then(
+      (info) => {
+        if (my !== gen.current) return;
+        if (info.supported) setAsk(info);
+        else setFail({ head: "voice.errUnsupported", said: info.line });
+      },
+      (e: unknown) => {
+        if (my === gen.current) setFail(voiceFailure(e, target.serverName));
+      },
+    ).finally(() => {
+      if (my === gen.current) checking.current = false;
+    });
   };
   const busy = !!play;
   const label = off ? t(off) : busy ? t("voice.stopReading") : t("voice.readAloud");
@@ -110,8 +150,10 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
       title={t("voice.readTitle")}
       body={t("voice.readBody", { bot: bot.display_name })}
       where={t(TTS_WHERE[ask.tts.where], { provider: ask.tts.provider })}
+      serverName={target.serverName}
       onContinue={() => {
-        allowVoice("read", bot.name);
+        if (off) return;
+        allowVoice("read", target.scope);
         start();
         back();
       }}

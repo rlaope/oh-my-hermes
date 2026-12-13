@@ -310,6 +310,7 @@ export function BotRow({
       onPointerDown={drag?.onPointerDown}
       onKeyDown={drag?.onKeyDown}
       data-testid={`bot-row-${bot.name}`}
+      data-offline={bot.status === "offline" || undefined}
       role="treeitem"
       aria-level={1}
       aria-selected={active}

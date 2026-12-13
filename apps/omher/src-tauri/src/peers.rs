@@ -1,7 +1,8 @@
 //! SSH peers: Hermes bots that live on another computer, reached over the person's own `ssh` (BOUNDARY rule 31).
 //!
-//! A peer is one row of `~/.omher/peers.json` (id, label, host, optional port), written only by the confirm card's
-//! Connect and checked on every read. omher stores no password or key: `ssh` runs with `BatchMode=yes`, so only a key
+//! A peer is one row of `~/.omher/peers.json` in local mode or `~/.omher/remote-peers.json` in remote-only mode
+//! (id, label, host, optional port). The confirm card's Connect adds a row, and every read checks it.
+//! omher stores no password or key: `ssh` runs with `BatchMode=yes`, so only a key
 //! or the agent can log in, and a host that wants a password fails with a plain line naming `ssh-copy-id`.
 //!
 //! The link is one `ssh` child per peer with a fixed argv built here ([`ssh_args`]): a loopback forward
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{bridge_ws_url, hex, new_token, no_console_window, parse_ready_line};
+use crate::remote::RemoteMode;
 
 /// The fixed `-o` options every link runs with: key or agent login only, a bounded connect, and an exit (not a
 /// half-open tunnel) when the forward cannot be set up or the link goes quiet. A keepalive every 5 s ends a dead link
@@ -177,6 +179,51 @@ pub fn write_peers(home: &Path, peers: &[Peer]) -> Result<(), String> {
     let tmp = dir.join("peers.json.tmp");
     std::fs::write(&tmp, body + "\n").map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+const MAX_REMOTE_PEERS_FILE: u64 = 64 * 1024;
+const REMOTE_PEER_ID_PREFIX: &str = "remote--";
+
+fn valid_remote_peer(peer: &Peer) -> bool {
+    peer.valid() && peer.mode.is_hermes() && peer.id.strip_prefix(REMOTE_PEER_ID_PREFIX)
+        .is_some_and(|id| id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn remote_peers_path(home: &Path) -> PathBuf {
+    home.join(".omher").join("remote-peers.json")
+}
+
+fn read_remote_peers(home: &Path) -> Vec<Peer> {
+    let mut text = String::new();
+    let path = remote_peers_path(home);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else { return Vec::new() };
+    if !meta.file_type().is_file() || meta.len() > MAX_REMOTE_PEERS_FILE {
+        return Vec::new();
+    }
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = open.open(path) else { return Vec::new() };
+    if !file.metadata().is_ok_and(|m| m.is_file())
+        || file.take(MAX_REMOTE_PEERS_FILE + 1).read_to_string(&mut text).is_err()
+        || text.len() as u64 > MAX_REMOTE_PEERS_FILE
+    {
+        return Vec::new();
+    }
+    parse_peers(&text).into_iter().filter(valid_remote_peer).collect()
+}
+
+fn write_remote_peers(home: &Path, peers: &[Peer]) -> Result<(), String> {
+    if peers.iter().any(|p| !valid_remote_peer(p)) {
+        return Err("a remote server in the list is not valid".into());
+    }
+    let path = remote_peers_path(home);
+    let body = serde_json::to_string_pretty(&serde_json::json!({ "peers": peers })).map_err(|e| e.to_string())? + "\n";
+    crate::remote::write_private_json(&path, body.as_bytes())
 }
 
 /// An id for a new peer from its label (`Mac mini` -> `mac-mini`), unique among `taken`.
@@ -703,6 +750,7 @@ pub struct Up {
     /// The checked host and port this link reaches.
     pub host: String,
     pub port: Option<u16>,
+    local_port: u16,
     child: Child,
     stdin: Option<ChildStdin>,
     tail: Arc<Mutex<Vec<String>>>,
@@ -735,12 +783,19 @@ fn spawn_ssh(args: &[String]) -> std::io::Result<Child> {
 /// Bring one link up: start `ssh`, copy the bridge script when the remote asks for it, and wait for the remote
 /// bridge's ready line. A taken port is tried again with new ports.
 pub fn connect(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Failure> {
+    connect_while(host, port, script, || true)
+}
+
+fn connect_while(host: &str, port: Option<u16>, script: &[u8], current: impl Fn() -> bool) -> Result<Up, Failure> {
     if !valid_host(host) || !valid_port(port) {
         return Err(Failure { kind: FailKind::Unreachable, line: "not a host omher can use".into() });
     }
     let mut last = Failure { kind: FailKind::Port, line: String::new() };
     for _ in 0..PORT_TRIES {
-        match connect_once(host, port, script) {
+        if !current() {
+            return Err(changed_scope());
+        }
+        match connect_once(host, port, script, &current) {
             Err(f) if f.kind == FailKind::Port => last = f,
             other => return other,
         }
@@ -748,7 +803,7 @@ pub fn connect(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Failu
     Err(last)
 }
 
-fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Failure> {
+fn connect_once(host: &str, port: Option<u16>, script: &[u8], current: &impl Fn() -> bool) -> Result<Up, Failure> {
     let fail = |kind, line: String| Failure { kind, line };
     let local = free_local_port().map_err(|e| fail(FailKind::Port, e))?;
     let remote_port = random_remote_port();
@@ -807,6 +862,10 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
         let _ = child.wait();
     };
     loop {
+        if !current() {
+            stop(&mut child, &mut stdin);
+            return Err(changed_scope());
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             stop(&mut child, &mut stdin);
@@ -823,7 +882,7 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
             Ok(Line::Python(p)) => found.python = p,
             Ok(Line::PyVer(v)) => found.pyver = v,
             Ok(Line::Ready(p)) if p == remote_port => {
-                return Ok(Up { url: bridge_ws_url(local, &token), found, host: host.to_string(), port, child, stdin, tail });
+                return Ok(Up { url: bridge_ws_url(local, &token), found, host: host.to_string(), port, local_port: local, child, stdin, tail });
             }
             Ok(Line::Ready(_)) => {}
             Ok(Line::Other(l)) => push_tail(&tail, l),
@@ -848,6 +907,10 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
             }
         }
     }
+}
+
+fn changed_scope() -> Failure {
+    Failure { kind: FailKind::Bridge, line: "the connection is no longer active".into() }
 }
 
 impl Up {
@@ -883,6 +946,9 @@ pub struct PeerStatus {
     pub mode: PeerMode,
     /// `connecting` | `connected` | `ready` (ssh-only) | `reconnecting` | `failed` | `removed`
     pub state: &'static str,
+    /// A row left the active mode's list, but is still saved in the other mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inactive: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -950,6 +1016,7 @@ impl PeerStatus {
             port: p.port,
             mode: p.mode,
             state,
+            inactive: None,
             url: None,
             kind: None,
             reason: String::new(),
@@ -969,6 +1036,7 @@ impl PeerStatus {
             port: self.port,
             mode: self.mode,
             state,
+            inactive: None,
             url: None,
             kind: None,
             reason: String::new(),
@@ -1025,8 +1093,18 @@ struct Link {
     up: Option<Up>,
 }
 
+#[derive(Default)]
+struct Scope {
+    primary: Option<RemoteMode>,
+    epoch: u64,
+    closed: bool,
+}
+
 pub struct Peers {
     home: PathBuf,
+    // Serializes reads, mutations and event publication across mode changes. The lengthy SSH check itself runs
+    // outside this lock and can only publish a result in the epoch where it started.
+    scope: Mutex<Scope>,
     script: Mutex<Option<PathBuf>>,
     links: Mutex<HashMap<String, Link>>,
     sinks: Mutex<Vec<Sink>>,
@@ -1037,9 +1115,15 @@ pub struct Peers {
 }
 
 impl Peers {
+    #[cfg(test)]
     pub fn new(home: PathBuf) -> Arc<Peers> {
+        Self::for_mode(home, None)
+    }
+
+    pub fn for_mode(home: PathBuf, primary: Option<RemoteMode>) -> Arc<Peers> {
         Arc::new(Peers {
             home,
+            scope: Mutex::new(Scope { primary, ..Scope::default() }),
             script: Mutex::new(None),
             links: Mutex::new(HashMap::new()),
             sinks: Mutex::new(Vec::new()),
@@ -1069,9 +1153,107 @@ impl Peers {
         }
     }
 
+    fn publish_current(&self, generation: u64, st: PeerStatus) {
+        let _scope = self.scope.lock().unwrap();
+        if self.current(&st.id, generation) {
+            self.publish(st);
+        }
+    }
+
+    fn saved(&self, scope: &Scope) -> Vec<Peer> {
+        if let Some(primary) = &scope.primary {
+            let config = read_ssh_config(&self.home);
+            let me = local_user();
+            let mut out: Vec<Peer> = Vec::new();
+            for p in read_remote_peers(&self.home) {
+                let target = (p.host.as_str(), p.port);
+                if !same_target(&config, &me, (&primary.host, primary.port), target)
+                    && !out.iter().any(|other| same_target(&config, &me, (&other.host, other.port), target))
+                {
+                    out.push(p);
+                }
+            }
+            out
+        } else {
+            read_peers(&self.home)
+        }
+    }
+
+    fn save(&self, scope: &Scope, peers: &[Peer]) -> Result<(), String> {
+        if scope.primary.is_some() {
+            write_remote_peers(&self.home, peers)
+        } else {
+            write_peers(&self.home, peers)
+        }
+    }
+
+    fn reject_primary_target(&self, scope: &Scope, target: (&str, Option<u16>)) -> Result<(), String> {
+        if let Some(primary) = &scope.primary {
+            let config = read_ssh_config(&self.home);
+            if same_target(&config, &local_user(), (&primary.host, primary.port), target) {
+                return Err(format!("that computer is already the primary server ({})", primary.label));
+            }
+        }
+        Ok(())
+    }
+
+    fn reject_saved_remote_target(&self, scope: &Scope, target: (&str, Option<u16>)) -> Result<(), String> {
+        let Some(primary) = &scope.primary else { return Ok(()) };
+        let config = read_ssh_config(&self.home);
+        let me = local_user();
+        if same_target(&config, &me, (&primary.host, primary.port), target) {
+            return Ok(());
+        }
+        if let Some(peer) = read_remote_peers(&self.home).iter().find(|p| same_target(&config, &me, (&p.host, p.port), target)) {
+            return Err(format!("that computer is already connected as {}", peer.label));
+        }
+        Ok(())
+    }
+
+    /// Change modes under the same lock as peer commands. When only the primary server changes, all additional
+    /// links stay up. Persist before retiring the previous mode or taking ownership of its Check tunnel.
+    pub fn switch_scope(
+        self: &Arc<Self>,
+        primary: Option<RemoteMode>,
+        check: Option<&str>,
+        persist: impl FnOnce() -> Result<(), String>,
+        activate: impl FnOnce(Option<Up>),
+    ) -> Result<(), String> {
+        let mut scope = self.scope.lock().unwrap();
+        if scope.closed {
+            return Err(changed_scope().line);
+        }
+        if let Some(mode) = &primary {
+            self.reject_saved_remote_target(&scope, (&mode.host, mode.port))?;
+        }
+        persist()?;
+        let adopt = check.zip(primary.as_ref()).and_then(|(c, m)| self.take_check(c, &m.host, m.port));
+        let changed_mode = scope.primary.is_some() != primary.is_some();
+        let inactive = if changed_mode { self.saved(&scope) } else { Vec::new() };
+        scope.epoch += 1;
+        if changed_mode {
+            self.forwards.stop_all();
+            self.stop_links();
+        }
+        self.stop_checks();
+        scope.primary = primary;
+        activate(adopt);
+        for p in inactive {
+            self.publish(PeerStatus { inactive: Some(true), ..PeerStatus::of(&p, "removed") });
+        }
+        if changed_mode || scope.primary.is_some() {
+            self.start_saved(&scope);
+        }
+        Ok(())
+    }
+
     pub fn statuses(&self) -> Vec<PeerStatus> {
+        let scope = self.scope.lock().unwrap();
+        if scope.closed {
+            return Vec::new();
+        }
         let links = self.links.lock().unwrap();
-        let mut out: Vec<PeerStatus> = read_peers(&self.home)
+        let mut out: Vec<PeerStatus> = self.saved(&scope)
             .iter()
             .map(|p| {
                 if p.mode == PeerMode::Ssh {
@@ -1085,13 +1267,26 @@ impl Peers {
         out
     }
 
-    /// Start a link for every Hermes peer in peers.json (app start). Terminal-only (`ssh`) peers run no bridge link.
+    /// Keep the preview proxy away from the authenticated bridge listeners, including a form's Check tunnel.
+    pub fn owns_port(&self, port: u16) -> bool {
+        self.links.lock().unwrap().values().any(|l| l.up.as_ref().is_some_and(|up| up.local_port == port))
+            || self.checks.lock().unwrap().values().any(|(up, _)| up.local_port == port)
+    }
+
+    /// Start the saved links of the active mode on app launch.
     pub fn start_all(self: &Arc<Self>) {
-        for p in read_peers(&self.home) {
+        let scope = self.scope.lock().unwrap();
+        if !scope.closed {
+            self.start_saved(&scope);
+        }
+    }
+
+    fn start_saved(self: &Arc<Self>, scope: &Scope) {
+        for p in self.saved(scope) {
             if p.mode == PeerMode::Ssh {
                 self.publish(PeerStatus::of(&p, "ready"));
-            } else {
-                self.start(p);
+            } else if !self.links.lock().unwrap().contains_key(&p.id) {
+                self.start(p, None);
             }
         }
     }
@@ -1102,24 +1297,28 @@ impl Peers {
         *g
     }
 
-    fn start(self: &Arc<Self>, peer: Peer) {
+    fn start(self: &Arc<Self>, peer: Peer, adopt: Option<Up>) {
         let generation = self.next_generation();
         let mut status = PeerStatus::of(&peer, "connecting");
-        {
+        let old = {
             let mut links = self.links.lock().unwrap();
-            if let Some(old) = links.remove(&peer.id) {
-                // Retry keeps what happened so far: the history says why the person pressed it
+            let old = links.remove(&peer.id).and_then(|old| {
+                // Retry keeps the history that explains why it was pressed.
                 status.connected_at = old.status.connected_at;
                 status.events = old.status.events;
-                if let Some(up) = old.up {
-                    thread::spawn(move || up.stop());
-                }
-            }
+                old.up
+            });
             links.insert(peer.id.clone(), Link { status: status.clone(), generation, up: None });
-        }
+            old
+        };
         self.publish(status);
         let me = Arc::clone(self);
-        thread::spawn(move || me.run(peer, generation));
+        thread::spawn(move || {
+            if let Some(up) = old {
+                up.stop();
+            }
+            me.run(peer, generation, adopt);
+        });
     }
 
     fn current(&self, id: &str, generation: u64) -> bool {
@@ -1136,13 +1335,21 @@ impl Peers {
     /// One peer's life: connect, watch the child, and on a drop reconnect with backoff until removed or stopped by
     /// a failure a retry cannot fix. The streak is reset only by a link that stayed up ([`after_exit`]), never by a
     /// connect alone, so a bridge that dies right after its ready line backs off instead of re-running every 2 s.
-    fn run(self: Arc<Self>, peer: Peer, generation: u64) {
+    fn run(self: Arc<Self>, peer: Peer, generation: u64, mut adopt: Option<Up>) {
         let mut attempt = 0u32;
         loop {
             if !self.current(&peer.id, generation) {
+                if let Some(up) = adopt.take() {
+                    up.stop();
+                }
                 return;
             }
-            let result = self.script_bytes().and_then(|s| connect(&peer.host, peer.port, &s));
+            let result = match adopt.take() {
+                Some(up) => Ok(up),
+                None => self.script_bytes().and_then(|s| {
+                    connect_while(&peer.host, peer.port, &s, || self.current(&peer.id, generation))
+                }),
+            };
             let mut lived = None;
             let kind = match result {
                 Ok(up) => {
@@ -1154,7 +1361,7 @@ impl Peers {
                         l.up = up.take();
                     });
                     match st {
-                        Some(st) => self.publish(st),
+                        Some(st) => self.publish_current(generation, st),
                         None => {
                             if let Some(up) = up {
                                 up.stop();
@@ -1188,14 +1395,14 @@ impl Peers {
             match plan {
                 Plan::Stop => {
                     if let Some(st) = st {
-                        self.publish(st);
+                        self.publish_current(generation, st);
                     }
                     return;
                 }
                 Plan::Retry { attempt: next, wait } => {
                     attempt = next;
                     if let Some(st) = st {
-                        self.publish(st);
+                        self.publish_current(generation, st);
                     }
                     let until = Instant::now() + wait;
                     while Instant::now() < until {
@@ -1211,30 +1418,54 @@ impl Peers {
 
     /// Try a failed or waiting peer again now. Terminal-only (`ssh`) peers run no bridge link and stay ready.
     pub fn retry(self: &Arc<Self>, id: &str) -> Result<(), String> {
-        let peer = read_peers(&self.home).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
+        let scope = self.scope.lock().unwrap();
+        if scope.closed {
+            return Err(changed_scope().line);
+        }
+        let peer = self.saved(&scope).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
         if peer.mode == PeerMode::Ssh {
             self.publish(PeerStatus::of(&peer, "ready"));
             return Ok(());
         }
-        self.start(peer);
+        self.start(peer, None);
         Ok(())
     }
 
     /// Check a host before it is saved: bring a link up, keep it for the card (the UI reads the remote's bots
     /// through it), and say what was found. Writes nothing on this computer.
-    pub fn check(&self, host: &str, port: Option<u16>) -> Result<(String, String, Found), Failure> {
+    pub fn check(&self, host: &str, port: Option<u16>, primary: bool) -> Result<(String, String, Found), Failure> {
+        let epoch = {
+            let scope = self.scope.lock().unwrap();
+            if scope.closed {
+                return Err(changed_scope());
+            }
+            let target = (host, port);
+            let duplicate = if primary {
+                self.reject_saved_remote_target(&scope, target)
+            } else {
+                self.reject_primary_target(&scope, target).and_then(|_| self.reject_saved_remote_target(&scope, target))
+            };
+            duplicate.map_err(|line| Failure { kind: FailKind::Bridge, line })?;
+            scope.epoch
+        };
         self.reap_checks();
         let script = self.script_bytes()?;
-        let up = connect(host, port, &script)?;
+        let up = connect_while(host, port, &script, || self.scope.lock().unwrap().epoch == epoch)?;
+        let scope = self.scope.lock().unwrap();
+        if scope.epoch != epoch {
+            drop(scope);
+            up.stop();
+            return Err(changed_scope());
+        }
         let id = format!("c{}", self.next_generation());
         let (url, found) = (up.url.clone(), up.found.clone());
         self.checks.lock().unwrap().insert(id.clone(), (up, Instant::now()));
         Ok((id, url, found))
     }
 
-    /// Hand a Check's link over (remote-only mode's Connect keeps it as its one link) instead of closing it. A check
+    /// Hand a Check's link over to a remote-only connection instead of closing it. A check
     /// of another host or port is closed, not handed over.
-    pub fn take_check(&self, id: &str, host: &str, port: Option<u16>) -> Option<Up> {
+    fn take_check(&self, id: &str, host: &str, port: Option<u16>) -> Option<Up> {
         let (up, _) = self.checks.lock().unwrap().remove(id)?;
         if up.host == host && up.port == port {
             Some(up)
@@ -1262,9 +1493,8 @@ impl Peers {
         }
     }
 
-    /// The confirm card's Connect: the one write of peers.json that adds a row. A check tunnel the card used is
-    /// closed first; for a Hermes peer the link then starts as its own `ssh`, while a terminal-only (`ssh`) peer
-    /// runs no background bridge link and is ready for remote terminals at once.
+    /// Save the confirmed server in the active mode. A remote-only server keeps the card's checked link when
+    /// available. A local terminal-only (`ssh`) peer runs no background bridge link.
     pub fn add(self: &Arc<Self>, label: &str, host: &str, port: Option<u16>, check: Option<&str>, mode: PeerMode) -> Result<PeerStatus, String> {
         let label = label.trim();
         if !valid_label(label) {
@@ -1273,39 +1503,65 @@ impl Peers {
         if !valid_host(host) || !valid_port(port) {
             return Err("not a host omher can use".into());
         }
-        if let Some(c) = check {
-            self.check_close(c);
+        let scope = self.scope.lock().unwrap();
+        if scope.closed {
+            return Err(changed_scope().line);
         }
-        let mut peers = read_peers(&self.home);
+        let remote = scope.primary.is_some();
+        if remote && !mode.is_hermes() {
+            return Err("remote-only mode can add only Hermes servers".into());
+        }
+        if !remote {
+            if let Some(c) = check {
+                self.check_close(c);
+            }
+        }
+        let mut peers = if remote { read_remote_peers(&self.home) } else { read_peers(&self.home) };
         // the same computer under another name is refused too: read from the ssh config the host field's
         // suggestions come from (read only), and the account running omher as ssh's default user
         let config = read_ssh_config(&self.home);
         let me = local_user();
+        if let Some(primary) = &scope.primary {
+            if same_target(&config, &me, (&primary.host, primary.port), (host, port)) {
+                return Err(format!("that computer is already the primary server ({})", primary.label));
+            }
+        }
         if let Some(p) = peers.iter().find(|p| same_target(&config, &me, (&p.host, p.port), (host, port))) {
             return Err(format!("that computer is already connected as {}", p.label));
         }
         if peers.len() >= MAX_PEERS {
             return Err(format!("at most {MAX_PEERS} remote machines"));
         }
-        let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
-        let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
+        let id = if remote {
+            let token = new_token().map_err(|e| e.to_string())?;
+            format!("{REMOTE_PEER_ID_PREFIX}{}", &token[..24])
+        } else {
+            let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
+            id_for(label, &taken)
+        };
+        let peer = Peer { id, label: label.to_string(), host: host.to_string(), port, mode };
         peers.push(peer.clone());
-        write_peers(&self.home, &peers)?;
+        self.save(&scope, &peers)?;
+        let adopt = if remote { check.and_then(|c| self.take_check(c, host, port)) } else { None };
         if mode == PeerMode::Ssh {
             let st = PeerStatus::of(&peer, "ready");
             self.publish(st.clone());
             return Ok(st);
         }
-        self.start(peer.clone());
+        self.start(peer.clone(), adopt);
         Ok(PeerStatus::of(&peer, "connecting"))
     }
 
-    /// Remove a peer: its row leaves peers.json and its link stops (the remote bridge ends on stdin EOF).
+    /// Remove a peer from the active mode and stop its link (the remote bridge ends on stdin EOF).
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let mut peers = read_peers(&self.home);
+        let scope = self.scope.lock().unwrap();
+        if scope.closed {
+            return Err(changed_scope().line);
+        }
+        let mut peers = if scope.primary.is_some() { read_remote_peers(&self.home) } else { read_peers(&self.home) };
         let Some(peer) = peers.iter().find(|p| p.id == id).cloned() else { return Err("no such remote machine".into()) };
         peers.retain(|p| p.id != id);
-        write_peers(&self.home, &peers)?;
+        self.save(&scope, &peers)?;
         let link = self.links.lock().unwrap().remove(id);
         if let Some(up) = link.and_then(|l| l.up) {
             up.stop();
@@ -1317,16 +1573,34 @@ impl Peers {
 
     /// A link of a peer's bot opened through a forward (rule 63): the computer by its id in peers.json, checked on read.
     pub fn forward_open(&self, id: &str, url: &str) -> Result<String, String> {
+        let scope = self.scope.lock().unwrap();
+        if scope.primary.is_some() {
+            return Err("peer forwards are off while omher runs on a server; use this computer first".into());
+        }
         let peer = read_peers(&self.home).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
         self.forwards.open(&peer, url)
     }
 
-    /// App exit (and a switch to a server): every link, check tunnel and forward stops.
+    /// App exit: every link, check tunnel and forward stops.
     pub fn stop_all(&self) {
+        let mut scope = self.scope.lock().unwrap();
+        scope.closed = true;
+        scope.epoch += 1;
         self.forwards.stop_all();
+        self.stop_links();
+        self.stop_checks();
+    }
+
+    fn stop_links(&self) {
         let ups: Vec<Up> = self.links.lock().unwrap().drain().filter_map(|(_, l)| l.up).collect();
+        for up in ups {
+            up.stop();
+        }
+    }
+
+    fn stop_checks(&self) {
         let checks: Vec<Up> = self.checks.lock().unwrap().drain().map(|(_, (u, _))| u).collect();
-        for up in ups.into_iter().chain(checks) {
+        for up in checks {
             up.stop();
         }
     }
@@ -2001,6 +2275,170 @@ mod tests {
         let legacy = parse_peers(r#"{"peers":[{"id":"mini","label":"Mac mini","host":"mini"}]}"#);
         assert_eq!(legacy[0].mode, PeerMode::Hermes);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn scope_home(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("omher-peer-scope-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    fn primary(host: &str) -> RemoteMode {
+        RemoteMode::new("Primary", host, None).unwrap()
+    }
+
+    #[test]
+    fn saved_peers_are_isolated_across_switches_and_restarts() {
+        let home = scope_home("switch");
+        let peers = Peers::new(home.clone());
+        let local = peers.add("Build", "local.example", None, None, PeerMode::Ssh).unwrap();
+        let (send, recv) = mpsc::channel();
+        peers.watch(Arc::new(move |st| { let _ = send.send(st); }));
+        let mode = primary("primary.example");
+        peers.switch_scope(Some(mode.clone()), None, || Ok(()), |_| {}).unwrap();
+        let old = recv.try_recv().unwrap();
+        assert_eq!((old.id, old.state, old.inactive), (local.id.clone(), "removed", Some(true)));
+        assert!(peers.statuses().is_empty());
+        assert!(peers.retry(&local.id).is_err());
+        assert!(peers.remove(&local.id).is_err());
+        assert!(peers.forward_open(&local.id, "http://127.0.0.1:3000").is_err());
+        assert!(peers.add("SSH only", "ssh.example", None, None, PeerMode::Ssh).is_err());
+        let extra = peers.add("Build", "extra.example", None, None, PeerMode::Hermes).unwrap();
+        assert_ne!(local.id, extra.id);
+        assert_eq!(peers.statuses()[0].id, extra.id);
+        assert_eq!(read_peers(&home)[0].id, local.id);
+        assert_eq!(read_remote_peers(&home)[0].id, extra.id);
+
+        peers.switch_scope(None, None, || Ok(()), |_| {}).unwrap();
+        assert_eq!(peers.statuses()[0].id, local.id);
+        assert!(peers.retry(&extra.id).is_err());
+        assert!(peers.remove(&extra.id).is_err());
+        peers.stop_all();
+
+        let reopened = Peers::for_mode(home.clone(), Some(mode));
+        reopened.start_all();
+        assert_eq!(reopened.statuses()[0].id, extra.id);
+        assert_eq!(reopened.links.lock().unwrap().len(), 1);
+        reopened.remove(&extra.id).unwrap();
+        let replacement = reopened.add("Build", "other.example", None, None, PeerMode::Hermes).unwrap();
+        assert_ne!(replacement.id, extra.id, "a new server never gets a removed server's identity");
+        reopened.stop_all();
+        assert_eq!(read_peers(&home)[0].id, local.id);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn remote_primary_duplicates_are_refused_and_a_saved_extra_can_be_primary_from_local_mode() {
+        let home = scope_home("primary");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/config"), "Host primary\n  HostName primary.example\n  User demo\n").unwrap();
+        let peers = Peers::for_mode(home.clone(), Some(primary("primary")));
+        let line = "that computer is already the primary server (Primary)";
+        assert_eq!(peers.check("demo@PRIMARY.example.", Some(22), false).unwrap_err().line, line);
+        assert_eq!(peers.add("Again", "demo@PRIMARY.example.", Some(22), None, PeerMode::Hermes).unwrap_err(), line);
+        assert!(read_remote_peers(&home).is_empty());
+        let extra = peers.add("Other", "demo@other.example", None, None, PeerMode::Hermes).unwrap();
+        let promoted = primary("demo@other.example");
+        assert!(peers.switch_scope(Some(promoted.clone()), None, || Ok(()), |_| {}).is_err());
+
+        peers.switch_scope(None, None, || Ok(()), |_| {}).unwrap();
+        peers.switch_scope(Some(promoted.clone()), None, || Ok(()), |_| {}).unwrap();
+        assert!(peers.statuses().is_empty());
+        assert_eq!(read_remote_peers(&home)[0].id, extra.id);
+        let reopened = Peers::for_mode(home.clone(), Some(promoted));
+        reopened.start_all();
+        assert!(reopened.links.lock().unwrap().is_empty());
+        reopened.switch_scope(Some(primary("primary")), None, || Ok(()), |_| {}).unwrap();
+        assert_eq!(reopened.statuses()[0].id, extra.id);
+        assert!(reopened.links.lock().unwrap().contains_key(&extra.id));
+        reopened.stop_all();
+        peers.stop_all();
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_peer_file_is_private_bounded_and_does_not_follow_links() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let home = scope_home("private-file");
+        let peers = Peers::for_mode(home.clone(), Some(primary("primary.example")));
+        peers.add("Extra", "extra.example", None, None, PeerMode::Hermes).unwrap();
+        let path = remote_peers_path(&home);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let contents = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{contents}{}", " ".repeat(MAX_REMOTE_PEERS_FILE as usize))).unwrap();
+        assert!(read_remote_peers(&home).is_empty());
+
+        let elsewhere = home.join("elsewhere.json");
+        std::fs::rename(&path, &elsewhere).unwrap();
+        std::fs::write(&elsewhere, &contents).unwrap();
+        symlink(&elsewhere, &path).unwrap();
+        assert!(read_remote_peers(&home).is_empty());
+        write_remote_peers(&home, &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), contents);
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_file());
+        peers.stop_all();
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn additional_servers_keep_independent_check_links_and_only_the_active_scope_keeps_tunnels() {
+        fn check_up(host: &str, port: u16) -> Up {
+            let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let stdin = child.stdin.take();
+            Up {
+                url: bridge_ws_url(port, "test"),
+                found: Found { python: String::new(), pyver: String::new(), command: String::new(), script: String::new() },
+                host: host.into(),
+                port: None,
+                local_port: port,
+                child,
+                stdin,
+                tail: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+
+        let home = scope_home("independent");
+        let peers = Peers::for_mode(home.clone(), Some(primary("primary.example")));
+        let (send, recv) = mpsc::channel();
+        peers.watch(Arc::new(move |st| { let _ = send.send(st); }));
+        let mut ids = Vec::new();
+        for (check, host, port) in [("c1", "one.example", 18081), ("c2", "two.example", 18082)] {
+            peers.checks.lock().unwrap().insert(check.into(), (check_up(host, port), Instant::now()));
+            assert!(peers.owns_port(port));
+            ids.push(peers.add(host, host, None, Some(check), PeerMode::Hermes).unwrap().id);
+        }
+        let mut connected = Vec::new();
+        while connected.len() < 2 {
+            let st = recv.recv_timeout(Duration::from_secs(5)).unwrap();
+            if st.state == "connected" {
+                connected.push((st.id, st.url.unwrap()));
+            }
+        }
+        connected.sort();
+        let mut expected = vec![(ids[0].clone(), bridge_ws_url(18081, "test")), (ids[1].clone(), bridge_ws_url(18082, "test"))];
+        expected.sort();
+        assert_eq!(connected, expected);
+        assert!(peers.checks.lock().unwrap().is_empty());
+
+        peers.switch_scope(Some(primary("next-primary.example")), None, || Ok(()), |_| {}).unwrap();
+        assert!(peers.statuses().iter().all(|st| st.state == "connected"));
+        peers.remove(&ids[0]).unwrap();
+        assert!(!peers.owns_port(18081));
+        assert!(peers.owns_port(18082));
+        assert_eq!(recv.recv_timeout(Duration::from_secs(5)).unwrap().inactive, None);
+        peers.checks.lock().unwrap().insert("unused".into(), (check_up("other.example", 18083), Instant::now()));
+        peers.switch_scope(None, None, || Ok(()), |_| {}).unwrap();
+        let retired = recv.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((retired.id, retired.state, retired.inactive), (ids[1].clone(), "removed", Some(true)));
+        assert!(!peers.owns_port(18082));
+        assert!(!peers.owns_port(18083));
+        assert_eq!(read_remote_peers(&home)[0].id, ids[1]);
+        peers.stop_all();
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

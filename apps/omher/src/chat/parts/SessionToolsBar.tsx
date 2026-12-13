@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useServerMode } from "../../app/remote";
 import type { Bot, OpMap } from "../../lib/protocol";
 import { bridgeErrorText } from "../../lib/bridge";
 import { folderKey, getStore, useStore } from "../../state/store";
@@ -31,10 +32,11 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [statusLine, setStatusLine] = useState<string | null>(null);
+  const direct = useServerMode().mode === "remote" && !!bot.host;
 
   const loadCtx = useCallback(
     async (cancelled?: () => boolean) => {
-      if (bot.status !== "online" || s.conn !== "open") return;
+      if (bot.status !== "online" || (!direct && s.conn !== "open")) return;
       try {
         const res = await getStore().actions.sessionContext(bot.name, session);
         if (!cancelled?.()) setCtx(res);
@@ -42,7 +44,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         /* gateway may be older than v0.23.6; keep context breakdown hidden cleanly */
       }
     },
-    [bot.name, bot.status, s.conn, session, chatLoaded],
+    [bot.name, bot.status, direct, s.conn, session, chatLoaded],
   );
 
   useEffect(() => {

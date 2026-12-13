@@ -55,6 +55,7 @@ export class BridgeClient {
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
+  private generation = 0;
   private firstOpen: { resolve: () => void; reject: (e: unknown) => void }[] = [];
 
   constructor(private opts: BridgeOptions = {}) {}
@@ -72,6 +73,7 @@ export class BridgeClient {
 
   close(): void {
     this.stopped = true;
+    this.generation++;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const ws = this.ws;
@@ -83,13 +85,17 @@ export class BridgeClient {
     for (const w of waiting) w.reject({ code: "disconnected", message: "bridge connection closed" });
   }
 
-  request<K extends Op>(op: K, params?: OpParams<K>): Promise<OpResult<K>> {
+  request<K extends Op>(op: K, params?: OpParams<K>, timeoutMs?: number): Promise<OpResult<K>> {
     // Remote-only mode's one outgoing filter (rule 47, remoteOps.ts): an op that could carry this computer's folder,
     // path or file bytes waits until the mode is known, and on a server it is refused here, before the socket
-    if (mayRefuse(op) && !modeIsKnown()) return modeKnown().then(() => this.request(op, params));
+    if (mayRefuse(op) && !modeIsKnown()) return modeKnown().then(() => this.request(op, params, timeoutMs));
     if (remoteOnly()) {
       const why = remoteRefusal(op, params as Record<string, unknown> | undefined);
       if (why) return Promise.reject<OpResult<K>>({ code: "remote_only", message: t(why), sent: false });
+      const bot = (params as { bot?: unknown } | undefined)?.bot;
+      if (typeof bot === "string" && bot.includes(":")) {
+        return Promise.reject<OpResult<K>>({ code: "remote_only", message: t("remote.serverChatOnly"), sent: false });
+      }
     }
     const ws = this.ws;
     if (!ws || ws.readyState !== 1) {
@@ -98,8 +104,21 @@ export class BridgeClient {
     }
     const id = `r${++this.seq}`;
     return new Promise<OpResult<K>>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: never) => void, reject });
-      ws.send(JSON.stringify({ ...(params ?? {}), id, op }));
+      const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+        this.pending.delete(id);
+        reject({ code: "timeout", message: "bridge request timed out" });
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      });
+      try {
+        ws.send(JSON.stringify({ ...(params ?? {}), id, op }));
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   }
 
@@ -128,16 +147,17 @@ export class BridgeClient {
 
   private async dial(): Promise<void> {
     if (this.stopped) return;
+    const generation = ++this.generation;
     this.setStatus("connecting");
     let url: string;
     try {
       const u = this.opts.url;
       url = typeof u === "string" ? u : u ? await u() : await resolveBridgeUrl();
     } catch {
-      this.scheduleReconnect();
+      if (generation === this.generation) this.scheduleReconnect();
       return;
     }
-    if (this.stopped) return;
+    if (this.stopped || generation !== this.generation) return;
     const WS = this.opts.WebSocketImpl ?? WebSocket;
     let ws: WebSocket;
     try {
@@ -153,7 +173,9 @@ export class BridgeClient {
       this.setStatus("open");
       for (const w of this.firstOpen.splice(0)) w.resolve();
     };
-    ws.onmessage = (m) => this.onFrame(typeof m.data === "string" ? m.data : String(m.data));
+    ws.onmessage = (m) => {
+      if (this.ws === ws) this.onFrame(typeof m.data === "string" ? m.data : String(m.data));
+    };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;

@@ -2,6 +2,7 @@
 // Connect and Remove. In a plain browser (dev, e2e) a mock host plays the shell with fixed answers, so the whole flow
 // runs against the mock bridge; it never starts anything.
 import type { BridgeEvent } from "../lib/protocol";
+import { remoteOnly } from "../app/remote";
 
 /** Why a link failed, as the shell sorts `ssh`'s own words (peers.rs `FailKind`). */
 export type FailKind = "auth" | "host_key" | "unreachable" | "timeout" | "no_hermes" | "bad_copy" | "bridge" | "port" | "dropped" | "no_ssh";
@@ -16,6 +17,8 @@ export interface PeerStatus {
   port?: number;
   mode?: PeerMode;
   state: "connecting" | "connected" | "ready" | "reconnecting" | "failed" | "removed";
+  /** This row left the active mode's list and remains saved there. */
+  inactive?: boolean;
   /** The forwarded loopback address while connected. */
   url?: string;
   kind?: FailKind;
@@ -143,21 +146,26 @@ class MockPeers implements PeersHost {
   private peers: PeerStatus[] = [];
   private fns: ((st: PeerStatus) => void)[] = [];
   private seq = 0;
-  constructor() {
+  private key = "";
+  private load() {
+    const key = remoteOnly() ? "omher.mockRemotePeers" : "omher.mockPeers";
+    if (key === this.key) return;
+    this.key = key;
     try {
-      const saved = JSON.parse(localStorage.getItem("omher.mockPeers") || "[]") as PeerStatus[];
+      const saved = JSON.parse(localStorage.getItem(key) || "[]") as PeerStatus[];
       this.peers = saved.map((p) => (p.mode === "ssh" ? { ...p, mode: "ssh", state: "ready", attempt: 0 } : { ...p, state: "connected", url: mockPeerUrl(), attempt: 0 }));
     } catch {
       this.peers = [];
     }
   }
   private save() {
-    localStorage.setItem("omher.mockPeers", JSON.stringify(this.peers.map(({ id, label, host, port, mode }) => ({ id, label, host, port, ...(mode === "ssh" ? { mode } : {}) }))));
+    localStorage.setItem(this.key, JSON.stringify(this.peers.map(({ id, label, host, port, mode }) => ({ id, label, host, port, ...(mode === "ssh" ? { mode } : {}) }))));
   }
   private tell(st: PeerStatus) {
     for (const f of this.fns) f(st);
   }
   async list() {
+    this.load();
     return this.peers.map((p) => ({ ...p }));
   }
   async watch(fn: (st: PeerStatus) => void) {
@@ -190,8 +198,10 @@ class MockPeers implements PeersHost {
     return { home: "/Users/demo", os: "Darwin", arch: "arm64", has_tmux: true, agents: ["claude", "codex", "omo", "agy"] };
   }
   async add(label: string, host: string, port: number | undefined, _check?: string, mode?: PeerMode) {
+    this.load();
     if (this.peers.some((p) => p.host === host)) throw new Error("that computer is already connected");
-    const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "peer";
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 20) || "peer";
+    const base = remoteOnly() ? `remote--${slug}` : slug;
     let id = base;
     for (let n = 2; this.peers.some((p) => p.id === id); n++) id = `${base}-${n}`;
     if (mode === "ssh") {
@@ -204,7 +214,10 @@ class MockPeers implements PeersHost {
     const st: PeerStatus = { id, label, host, ...(port ? { port } : {}), state: "connecting", attempt: 0 };
     this.peers.push(st);
     this.save();
+    const key = this.key;
     setTimeout(() => {
+      this.load();
+      if (key !== this.key || !this.peers.some((p) => p.id === id)) return;
       const up = { ...st, state: "connected" as const, url: mockPeerUrl() };
       this.peers = this.peers.map((p) => (p.id === id ? up : p));
       this.tell(up);
@@ -212,14 +225,15 @@ class MockPeers implements PeersHost {
     return st;
   }
   async remove(id: string) {
+    this.load();
     const p = this.peers.find((x) => x.id === id);
     this.peers = this.peers.filter((x) => x.id !== id);
     this.save();
     if (p) this.tell({ ...p, state: "removed" });
   }
   async retry(id: string) {
-    const p = this.peers.find((x) => x.id === id);
-    if (p) this.tell({ ...p, state: "connected", url: mockPeerUrl() });
+    this.load();
+    this.set(id, { state: "connected", url: mockPeerUrl() });
   }
   /** The mock computer's name, as the terminal host's mock reports it (macOS, with `.local`). */
   async thisName() {
@@ -227,6 +241,7 @@ class MockPeers implements PeersHost {
   }
   /** e2e: a link changes state (`mock.peerState` in the page). */
   set(id: string, patch: Partial<PeerStatus>) {
+    this.load();
     const p = this.peers.find((x) => x.id === id);
     if (!p) return;
     const next = { ...p, ...patch };

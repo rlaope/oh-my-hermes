@@ -101,6 +101,8 @@ describe("Settings search: only what is shown is offered", () => {
     expect(titles("change server", ctx({ remote: true }))[0]).toBe("Change server · General");
     expect(titles("this computer")).toContain("This computer · Computer");
     expect(titles("this computer", ctx({ remote: true }))).not.toContain("This computer · Computer");
+    expect(titles("add server", ctx({ remote: true }))).toContain("Add server · General");
+    expect(titles("add server")).not.toContain("Add server · General");
   });
 
   it("offers Default shell once this computer's shells are known", () => {
@@ -181,7 +183,7 @@ const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, stri
   },
 };
 
-type Found = { key: string; at: number; text: string };
+type Found = { key: string; at: number; text: string; when?: When };
 
 /** The i18n keys a page's source uses as a setting row's label or a section heading, with where each sits. */
 function labels(text: string): Found[] {
@@ -197,6 +199,9 @@ function labels(text: string): Found[] {
   }
   // a row written out: <div className="st-k"><b>{t("key")}</b>
   add(/className="st-k[^"]*">\s*<b[^>]*>\{t\("([\w.-]+)"\)\}/g);
+  for (const m of text.matchAll(/className="st-k[^"]*">\s*<b[^>]*>\{t\(remote \? "([\w.-]+)" : "([\w.-]+)"\)\}/g)) {
+    out.push({ key: m[1], at: m.index, text, when: "remote" }, { key: m[2], at: m.index, text, when: "local" });
+  }
   // a section heading, plain or with its label in a span
   add(/className="st-gh[^"]*">\s*(?:<span>)?\{t\("([\w.-]+)"\)/g);
   // Accounts › GitHub's heading
@@ -206,6 +211,7 @@ function labels(text: string): Found[] {
 
 /** The condition a label sits behind in its source, from the checks the pages use. */
 function guard(f: Found): When | undefined {
+  if (f.when) return f.when;
   const before = f.text.slice(Math.max(0, f.at - 160), f.at);
   if (/isMac(Platform)?\(\) && \(\s*$/.test(before)) return "mac";
   if (/shells && shells\.length > 0 && \(\s*$/.test(before)) return "shells";

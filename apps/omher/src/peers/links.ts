@@ -1,14 +1,16 @@
-// Keeps the bridge in step with the desktop shell's SSH links: a link that comes up is attached to the bridge
-// (`peers.attach`, its bots join the list as `<peer>:<name>`), and a link that goes away or is removed is detached.
+// The shell owns the SSH links. Local mode attaches them to its bridge, while remote mode opens them directly.
 // The same state feeds the SSH marker's status line and Settings › Remote machines.
 import { useEffect, useSyncExternalStore } from "react";
+import { modeKnown, remoteOnly, serverMode } from "../app/remote";
 import { BridgeClient } from "../lib/bridge";
 import { getStore } from "../state/store";
+import { directBridge } from "./direct";
 import { getPeersHost, type PeerStatus } from "./host";
 
 type Listener = () => void;
 
 let peers: PeerStatus[] = [];
+const shellPeers = new Map<string, PeerStatus>();
 const listeners = new Set<Listener>();
 const attached = new Map<string, string>(); // peer id -> the url attached to the bridge
 const fresh = new Set<string>(); // peers the person just pressed Connect for: their bots join the sidebar list once
@@ -18,16 +20,41 @@ const fresh = new Set<string>(); // peers the person just pressed Connect for: t
 export function markFresh(id: string): void {
   fresh.add(id);
   // the link may have come up before Connect returned: list its bots now
-  const st = peers.find((p) => p.id === id);
+  if (remoteOnly()) {
+    listFreshDirect();
+    return;
+  }
+  const st = shellPeers.get(id);
   if (st?.state === "connected" && attached.has(id)) {
     attached.delete(id);
     void sync(st);
   }
 }
-let started = false;
+let started: Promise<void> | undefined;
+let scope: string | undefined;
 
 function emit() {
   for (const l of [...listeners]) l();
+}
+
+function updatePeerSnapshot() {
+  peers = [...shellPeers.values()].sort((a, b) => a.label.localeCompare(b.label)).map((st) => {
+    if (!remoteOnly() || st.state !== "connected" || directBridge.isReady(st.id)) return st;
+    return { ...st, state: directBridge.hasOpened(st.id) ? "reconnecting" : "connecting" };
+  });
+  emit();
+}
+
+function listFreshDirect() {
+  for (const id of fresh) {
+    if (!directBridge.isReady(id)) continue;
+    fresh.delete(id);
+    const { actions, getState } = getStore();
+    void actions.reloadBots().then(() => {
+      if (!remoteOnly() || !directBridge.isReady(id)) return;
+      for (const bot of getState().bots) if (bot.host?.peer === id) actions.listBot(bot.name, true);
+    });
+  }
 }
 
 /** One short-lived bridge connection for a peers op (the store's own client keeps its events). */
@@ -42,11 +69,18 @@ async function withBridge<T>(fn: (b: BridgeClient) => Promise<T>): Promise<T> {
 }
 
 async function sync(st: PeerStatus) {
+  if (remoteOnly()) {
+    directBridge.sync(st);
+    return;
+  }
   if (st.state === "connected" && st.url) {
     if (attached.get(st.id) === st.url) return;
     attached.set(st.id, st.url);
     try {
-      const r = await withBridge((b) => b.request("peers.attach", { peer: st.id, label: st.label, host: st.host, url: st.url! }));
+      const r = await withBridge((b) => {
+        if (remoteOnly() || shellPeers.get(st.id)?.url !== st.url) throw new Error("SSH link changed");
+        return b.request("peers.attach", { peer: st.id, label: st.label, host: st.host, url: st.url! });
+      });
       if (fresh.delete(st.id)) {
         await getStore().actions.reloadBots();
         for (const b of r.bots) getStore().actions.listBot(b.name, true);
@@ -60,7 +94,10 @@ async function sync(st: PeerStatus) {
     // only a removed peer leaves the list: a link that is reconnecting or failed keeps its bots, shown offline
     // with the link's state on their SSH marker, and a new link replaces the old one when it comes up
     attached.delete(st.id);
-    await withBridge((b) => b.request("peers.detach", { peer: st.id })).catch(() => undefined);
+    await withBridge((b) => {
+      if (remoteOnly() || shellPeers.has(st.id)) throw new Error("SSH link changed");
+      return b.request("peers.detach", { peer: st.id });
+    }).catch(() => undefined);
   }
   void getStore().actions.reloadBots();
 }
@@ -76,20 +113,53 @@ export function peerRemoved(id: string): void {
 }
 
 function put(st: PeerStatus) {
-  if (st.state === "removed") peerRemoved(st.id);
-  peers = st.state === "removed" ? peers.filter((p) => p.id !== st.id) : [...peers.filter((p) => p.id !== st.id), st].sort((a, b) => a.label.localeCompare(b.label));
-  emit();
+  if (st.state === "removed") {
+    shellPeers.delete(st.id);
+    fresh.delete(st.id);
+    if (!st.inactive) peerRemoved(st.id);
+  } else {
+    shellPeers.set(st.id, st);
+  }
   void sync(st);
+  updatePeerSnapshot();
 }
 
-/** Start following the shell's links (once, at app start). */
-export async function startPeers(): Promise<void> {
-  if (started) return;
-  started = true;
+/** Re-read the shell's active list when the primary changes. Drop watch events from an older list snapshot. */
+export async function refreshPeerMode(): Promise<void> {
+  await modeKnown();
+  const mode = serverMode();
+  const next = mode.mode === "remote" ? `remote:${mode.host ?? ""}` : "local";
+  if (scope === next) return;
+  scope = next;
+  shellPeers.clear();
+  attached.clear();
+  fresh.clear();
+  directBridge.clear();
+  updatePeerSnapshot();
+  const touched = new Set<string>();
+  watchUpdates = touched;
+  const list = await getPeersHost().list().catch(() => []);
+  if (watchUpdates !== touched) return;
+  watchUpdates = undefined;
+  for (const st of list) if (!touched.has(st.id)) put(st);
+}
+
+let watchUpdates: Set<string> | undefined;
+
+async function watchPeers() {
+  await modeKnown();
   const host = getPeersHost();
-  await host.watch(put).catch(() => undefined);
-  const list = await host.list().catch(() => [] as PeerStatus[]);
-  for (const st of list) put(st);
+  directBridge.onDirectChange(() => {
+    updatePeerSnapshot();
+    listFreshDirect();
+  });
+  await host.watch((st) => {
+    // The shell reserves this id namespace for remote mode. Old mode events may arrive before the gate updates.
+    if (st.state !== "removed" && (st.id.startsWith("remote--") !== remoteOnly())) return;
+    watchUpdates?.add(st.id);
+    put(st);
+  }).catch(() => undefined);
+  await refreshPeerMode();
   // the bridge restarted (an app retry) or the UI reconnected: attach again what is up
   getStore().subscribe(() => {
     const conn = getStore().getState().conn;
@@ -98,9 +168,14 @@ export async function startPeers(): Promise<void> {
   let last = getStore().getState().conn;
   getStore().subscribe(() => {
     const conn = getStore().getState().conn;
-    if (conn === "open" && last !== "open") for (const st of peers) void sync(st);
+    if (!remoteOnly() && conn === "open" && last !== "open") for (const st of shellPeers.values()) void sync(st);
     last = conn;
   });
+}
+
+/** Start following the shell's links once, before the first remote bot listing. */
+export function startPeers(): Promise<void> {
+  return (started ??= watchPeers());
 }
 
 export const peerList = () => peers;

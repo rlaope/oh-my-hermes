@@ -121,7 +121,15 @@ If Hermes runs on a server you reach over SSH, nothing needs to be installed on 
 press Check to see the server's bots, then Connect. omher saves `~/.omher/remote.json`, starts no local bridge or
 Python, and keeps one `ssh` link (the same one Remote machines uses) to that server's own omher bridge, reconnecting
 when it drops. Settings › General › Server has Change server and Use this computer, which deletes the file.
-Terminals stay this computer's own, apart from a terminal opened on that server itself (rule 68); handing a bot a folder here and remote machines are off. `BOUNDARY.md` rule 47.
+To work with more servers at the same time, open **Settings › Remote machines**, add a host, check its bots and
+press Connect. Select a bot under its server in the sidebar to chat, dictate, start a voice call or listen to an
+answer. Two servers can each have a bot called `default`. Each has its own conversation and voice consent.
+Additional servers reconnect independently and are saved in `~/.omher/remote-peers.json`, separate from local
+mode's Remote machines. Removing an additional server leaves the primary connected. Local folders and file
+attachments stay unavailable. Terminals run here unless opened on the primary server (rules 47 and 68).
+
+For phones and tablets, see the [mobile companion](../omher-mobile/README.md).
+Each device has its own SSH key and verifies the server fingerprint before connecting.
 
 ## Command line
 
@@ -193,7 +201,9 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   Cancel. The bridge sends both requests to the bot's own gateway on loopback with a one-use ticket. omher keeps no
   recording and no audio; a transcript stays in the box like anything typed until it is sent or cleared, and read
   aloud sends only the answer already in the chat. A Hermes whose gateway listens over https is not used for voice
-  (omher has no TLS client for it). A bot on another computer and remote-only mode have voice off with the reason. On macOS the
+  (omher has no TLS client for it). In remote-only mode the microphone and speakers stay here. Dictation, read aloud
+  and Chained voice use the selected server's SSH tunnel. With GPT-Live, audio goes directly to OpenAI over WebRTC
+  and the server handles session setup. Voice stays off for bots relayed through a local bridge. On macOS the
   first press brings up macOS' own microphone dialog; on Windows, WebView2's; on Linux see
   [`docs/omher-linux.md`](../../docs/omher-linux.md). `BOUNDARY.md` rule 54.
 - **Browser steps and their screenshots** (`src/chat/activity/browserSteps.ts`, `e2e/browser-steps.spec.ts`): in a

@@ -8,18 +8,19 @@
 //    delegating real work to Hermes (`surface: "voice-live"`, `voice_context`) and streaming tool progress & reply
 //    commentary back to the live voice.
 // Before the first voice call per bot (or via the mode chevron, or when GPT-Live lacks a key), shows VoiceCallCard.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceChatMode, VoiceLiveStatus, VoiceSendOptions } from "../../lib/protocol";
-import { getStore, type MessageItem } from "../../state/store";
-import { useServerMode } from "../../app/remote";
+import { getStore } from "../../state/store";
+import { chatMessages, chatSnapshot } from "./callChat";
 import { t, type Key } from "../../i18n";
 import { openTtsStream, type TtsStreamSession } from "./pcmPlayer";
 import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import { readAloud, setMicBusy, stopSpeech } from "./speech";
-import { allowVoice, blobBase64, canRecord, micFailure, osOf, pickMime, voiceAllowed, voiceFailure } from "./voice";
+import { allowVoice, blobBase64, callConsentScope, canRecord, micFailure, osOf, pickMime, voiceAllowed, voiceFailure } from "./voice";
 import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta, type AudibleHandle } from "./voiceGuard";
 import { delegationPrompt, toLiveHistory, VoiceLiveSession } from "./voiceLive";
 import { VoiceCallCard } from "./VoiceCallCard";
+import { useVoiceTarget } from "./useVoiceTarget";
 import "./voice.css";
 
 export type CallStatus = "idle" | "connecting" | "listening" | "transcribing" | "thinking" | "speaking";
@@ -88,8 +89,10 @@ type Fail = { head: Key; said?: string; hint?: Key };
 
 interface ChainedState {
   my: number;
+  bot: string;
   stream: MediaStream;
   capture: PcmCapture | null;
+  captureAbort: AbortController;
   muted: boolean;
   listening: boolean;
   speaking: boolean;
@@ -116,6 +119,7 @@ interface ChainedState {
   ttsTurnSeq: number;
   ttsSession: TtsStreamSession | null;
   ttsOpening: boolean;
+  ttsAbort: AbortController | null;
   ttsStartedForTurn: boolean;
   ttsPendingDeltas: string[];
   ttsPendingFinish: boolean;
@@ -144,24 +148,6 @@ interface LiveState {
   utteranceTimer: number | null;
 }
 
-function chatSnapshot(chatKey: string) {
-  const chat = getStore().getState().chats[chatKey];
-  if (!chat) return null;
-  const messages = chat.items.filter((it): it is MessageItem => it.kind === "user" || it.kind === "assistant");
-  const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant") ?? null;
-  const activeTool = chat.turn?.steps
-    ? [...chat.turn.steps].reverse().find((st) => st.endedAt === undefined)?.name ?? null
-    : null;
-  return {
-    running: Boolean(chat.turn),
-    streaming: chat.turn?.streaming ?? "",
-    activeTool,
-    assistantCount: messages.filter((m) => m.kind === "assistant").length,
-    lastAssistant,
-    messages,
-  };
-}
-
 export function useVoiceCall({
   bot,
   chatKey,
@@ -178,7 +164,7 @@ export function useVoiceCall({
   cancelDictation: () => void;
 }): VoiceCall {
   const store = getStore().actions;
-  const remote = useServerMode().mode === "remote";
+  const target = useVoiceTarget(bot);
   const [supported] = useState(() => canRecord());
   const [status, setStatus] = useState<CallStatus>("idle");
   const [engine, setEngine] = useState<VoiceChatMode>("chained");
@@ -189,6 +175,8 @@ export function useVoiceCall({
   const [cachedStatus, setCachedStatus] = useState<VoiceLiveStatus | null>(null);
 
   const gen = useRef(0);
+  const checking = useRef(false);
+  const previousScope = useRef(target.scope);
   const chainedRef = useRef<ChainedState | null>(null);
   const liveRef = useRef<LiveState | null>(null);
   const dotRef = useRef<HTMLSpanElement>(null);
@@ -199,9 +187,6 @@ export function useVoiceCall({
   stopRef.current = onStop;
   const chatKeyRef = useRef(chatKey);
   chatKeyRef.current = chatKey;
-  const botRef = useRef(bot);
-  botRef.current = bot;
-
   const active = status !== "idle";
   useEffect(() => {
     if (active) setMicBusy(true);
@@ -230,10 +215,10 @@ export function useVoiceCall({
       c.sttUnsub();
       c.sttUnsub = null;
     }
-    if (cancelRemote && c.sttStreamId && botRef.current) {
+    if (cancelRemote && c.sttStreamId) {
       const sid = c.sttStreamId;
       c.sttStreamId = "";
-      void store.voiceSttCancel(botRef.current.name, sid).catch(() => {});
+      void store.voiceSttCancel(c.bot, sid).catch(() => {});
     } else {
       c.sttStreamId = "";
     }
@@ -246,6 +231,7 @@ export function useVoiceCall({
 
   const teardown = () => {
     gen.current += 1;
+    checking.current = false;
     const c = chainedRef.current;
     chainedRef.current = null;
     if (c) {
@@ -253,17 +239,19 @@ export function useVoiceCall({
       stopChainedUtteranceResources(c, true);
       c.ttsAudibleHandle?.end();
       c.ttsAudibleHandle = null;
+      c.ttsAbort?.abort();
+      c.ttsAbort = null;
       c.ttsSession?.stop();
       c.ttsSession = null;
       stopSpeech();
-      c.capture?.stop();
+      c.captureAbort.abort();
       c.capture = null;
       c.stream.getTracks().forEach((tr) => tr.stop());
       c.audible.clear();
-      if (c.leases && botRef.current) {
+      if (c.leases) {
         c.leases = false;
-        void store.voiceLease(botRef.current.name, "stt", "omher-call", false).catch(() => {});
-        void store.voiceLease(botRef.current.name, "tts", "omher-call", false).catch(() => {});
+        void store.voiceLease(c.bot, "stt", "omher-call", false).catch(() => {});
+        void store.voiceLease(c.bot, "tts", "omher-call", false).catch(() => {});
       }
     }
     const lv = liveRef.current;
@@ -280,16 +268,26 @@ export function useVoiceCall({
 
   const teardownRef = useRef(teardown);
   teardownRef.current = teardown;
+  useLayoutEffect(() => {
+    const switched = previousScope.current !== target.scope;
+    previousScope.current = target.scope;
+    if (!switched && !target.linkDown) return;
+    const working = active || checking.current || !!card;
+    teardown();
+    setCard(null);
+    setCachedStatus(null);
+    if (target.linkDown && working) setFail({ head: "voice.errServerDisconnected", said: target.serverName });
+    else if (switched) setFail(null);
+  }, [target.scope, target.linkDown]);
 
   useEffect(() => () => teardownRef.current(), []);
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === "hidden" && (chainedRef.current || liveRef.current)) {
-        teardownRef.current();
-      }
+      if (document.visibilityState === "hidden") onHide();
     };
     const onHide = () => {
-      if (chainedRef.current || liveRef.current) teardownRef.current();
+      teardownRef.current();
+      setCard(null);
     };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onHide);
@@ -303,10 +301,11 @@ export function useVoiceCall({
     return { button: null, strip: null, active: false, cardOpen: false, end: () => {}, closeCard: () => {} };
   }
   const closeCard = () => {
+    gen.current += 1;
     setCard(null);
     requestAnimationFrame(() => callBtnRef.current?.focus());
   };
-  const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : !supported ? "voice.noApi" : null;
+  const off: Key | null = target.off ?? (target.linkDown ? "voice.errServerDisconnected" : !supported ? "voice.noApi" : null);
 
   // ── Chained realtime engine ────────────────────────────────────────────────────────────────────
   const beginChainedListening = (c: ChainedState, sttStreaming: boolean) => {
@@ -342,7 +341,7 @@ export function useVoiceCall({
     if (sttStreaming && c.capture) {
       const rate = c.capture.sampleRate;
       const unsub = store.onBridgeEvent((ev) => {
-        if (c.my !== gen.current || !c.sttStreamId) return;
+        if (c.my !== gen.current || !c.sttStreamId || !("bot" in ev) || ev.bot !== bot.name) return;
         if (ev.event === "voice.stt.partial" && ev.stream_id === c.sttStreamId) {
           setCaption(ev.text);
         } else if (ev.event === "voice.stt.final" && ev.stream_id === c.sttStreamId) {
@@ -366,15 +365,16 @@ export function useVoiceCall({
       void store
         .voiceSttStart(bot.name, rate)
         .then((res) => {
-          if (c.my !== gen.current || !c.listening) {
+          if (c.my !== gen.current || c.sttUnsub !== unsub || !c.listening) {
             void store.voiceSttCancel(bot.name, res.stream_id).catch(() => {});
             return;
           }
           c.sttStreamId = res.stream_id;
         })
         .catch(() => {
+          if (c.sttUnsub !== unsub) return;
           c.sttLiveFailed = true;
-          c.sttUnsub?.();
+          unsub();
           c.sttUnsub = null;
         });
     }
@@ -426,23 +426,15 @@ export function useVoiceCall({
     try {
       if (c.sttStreamId && !c.sttLiveFailed) {
         const liveOut = await new Promise<{ transcript: string; provider: string } | null>((resolve) => {
-          c.sttFinalResolve = resolve;
           const sid = c.sttStreamId;
-          const timer = window.setTimeout(() => {
-            if (c.sttFinalResolve === resolve) {
-              c.sttFinalResolve = null;
-              resolve(null);
-            }
-          }, 12_000);
-          void store
-            .voiceSttStop(bot.name, sid)
-            .catch(() => {
-              window.clearTimeout(timer);
-              if (c.sttFinalResolve === resolve) {
-                c.sttFinalResolve = null;
-                resolve(null);
-              }
-            });
+          const finish = (out: { transcript: string; provider: string } | null) => {
+            window.clearTimeout(timer);
+            if (c.sttFinalResolve === finish) c.sttFinalResolve = null;
+            resolve(out);
+          };
+          const timer = window.setTimeout(() => finish(null), 12_000);
+          c.sttFinalResolve = finish;
+          void store.voiceSttStop(bot.name, sid).catch(() => finish(null));
         });
         if (liveOut?.transcript) transcript = liveOut.transcript.trim();
       }
@@ -458,7 +450,7 @@ export function useVoiceCall({
       }
     } catch (e: unknown) {
       if (c.my !== gen.current) return;
-      setFail(voiceFailure(e));
+      setFail(voiceFailure(e, target.serverName));
       beginChainedListening(c, sttStreaming);
       return;
     }
@@ -503,7 +495,7 @@ export function useVoiceCall({
       await sendRef.current?.(transcript, { voice_turn: true });
     } catch (e: unknown) {
       if (c.my !== gen.current) return;
-      setFail(voiceFailure(e));
+      setFail(voiceFailure(e, target.serverName));
       beginChainedListening(c, sttStreaming);
     }
   };
@@ -537,8 +529,10 @@ export function useVoiceCall({
     const sttStreaming = Boolean(liveInfo.stt.streaming);
     const c: ChainedState = {
       my,
+      bot: bot.name,
       stream,
       capture: null,
+      captureAbort: new AbortController(),
       muted: false,
       listening: false,
       speaking: false,
@@ -562,6 +556,7 @@ export function useVoiceCall({
       ttsTurnSeq: 0,
       ttsSession: null,
       ttsOpening: false,
+      ttsAbort: null,
       ttsStartedForTurn: false,
       ttsPendingDeltas: [],
       ttsPendingFinish: false,
@@ -625,6 +620,8 @@ export function useVoiceCall({
             c.ttsSession?.stop();
             c.ttsSession = null;
             c.ttsOpening = false;
+            c.ttsAbort?.abort();
+            c.ttsAbort = null;
             c.ttsPendingDeltas = [];
             c.ttsPendingFinish = false;
             stopSpeech();
@@ -637,7 +634,7 @@ export function useVoiceCall({
           c.bargeAboveMs = Math.max(0, c.bargeAboveMs - dt);
         }
       }
-    });
+    }, c.captureAbort.signal);
     if (c.my !== gen.current || chainedRef.current !== c) {
       cap?.stop();
       return;
@@ -694,13 +691,15 @@ export function useVoiceCall({
           c.ttsStartedForTurn = true;
           c.ttsOpening = true;
           c.ttsPendingDeltas = [delta];
+          const abort = new AbortController();
+          c.ttsAbort = abort;
           void openTtsStream(bot.name, store, () => {
             if (c.my !== gen.current || chainedRef.current !== c || c.ttsTurnSeq !== ttsTurn || c.listening) return;
             c.speaking = true;
             c.bargeArmedAt = Date.now() + BARGE_GRACE_MS;
             c.ttsAudibleHandle = c.audible.markStart(c.ttsSpokenBuffer);
             setStatus("speaking");
-          }).then((sess) => {
+          }, abort.signal).then((sess) => {
             if (c.ttsTurnSeq === ttsTurn) c.ttsOpening = false;
             if (c.my !== gen.current || chainedRef.current !== c || c.ttsTurnSeq !== ttsTurn || c.listening) {
               sess?.stop();
@@ -883,9 +882,8 @@ export function useVoiceCall({
     }, TURN_POLL_MS);
 
     try {
-      const snap = chatSnapshot(chatKeyRef.current);
       const history = toLiveHistory(
-        (snap?.messages ?? []).map((m) => ({ role: m.kind, text: m.text })),
+        chatMessages(chatKeyRef.current).map((m) => ({ role: m.kind, text: m.text })),
       );
       await session.start(history);
       if (lv.my !== gen.current || liveRef.current !== lv) {
@@ -896,28 +894,29 @@ export function useVoiceCall({
     } catch (e: unknown) {
       if (lv.my !== gen.current) return;
       teardown();
-      setFail(e instanceof DOMException ? micFailure(e, osOf()) : voiceFailure(e));
+      setFail(e instanceof DOMException ? micFailure(e, osOf()) : voiceFailure(e, target.serverName));
     }
   };
 
   const launchMode = async (mode: VoiceChatMode, liveInfo: VoiceLiveStatus) => {
-    allowVoice("call", bot.name);
+    if (off || offline) return;
+    if (mode === "gpt-live" && (!liveInfo.supported || !liveInfo.available)) {
+      setCard({ status: liveInfo, selected: mode, checking: false });
+      return;
+    }
+    allowVoice("call", callConsentScope(target.scope, mode));
     setCard(null);
+    const call = mode === "gpt-live" ? startGptLive() : startChained(liveInfo);
+    const my = gen.current;
     if (mode !== liveInfo.mode && liveInfo.supported) {
       void store
         .voiceSetMode(bot.name, mode)
-        .then((next) => setCachedStatus(next))
+        .then((next) => {
+          if (my === gen.current) setCachedStatus(next);
+        })
         .catch(() => {});
     }
-    if (mode === "gpt-live") {
-      if (!liveInfo.supported || !liveInfo.available) {
-        setCard({ status: liveInfo, selected: "gpt-live", checking: false });
-        return;
-      }
-      await startGptLive();
-    } else {
-      await startChained(liveInfo);
-    }
+    await call;
   };
 
   const openModeCard = async (forceCard = false) => {
@@ -925,18 +924,24 @@ export function useVoiceCall({
       setFail({ head: off, hint: off === "voice.noApi" && osOf() === "linux" ? "voice.noApiLinux" : undefined });
       return;
     }
-    if (offline) return;
+    if (offline || checking.current) return;
+    const my = gen.current;
+    checking.current = true;
     setFail(null);
     let info: VoiceLiveStatus;
     try {
       info = await store.voiceLiveStatus(bot.name);
+      if (my !== gen.current) return;
       setCachedStatus(info);
     } catch (e: unknown) {
-      setFail(voiceFailure(e));
+      if (my === gen.current) setFail(voiceFailure(e, target.serverName));
       return;
+    } finally {
+      if (my === gen.current) checking.current = false;
     }
     const preferred: VoiceChatMode = info.mode === "gpt-live" ? "gpt-live" : "chained";
-    const needsCard = forceCard || !voiceAllowed("call", bot.name) || (preferred === "gpt-live" && (!info.supported || !info.available));
+    const needsCard = forceCard || !voiceAllowed("call", callConsentScope(target.scope, preferred))
+      || (preferred === "gpt-live" && (!info.supported || !info.available));
     if (needsCard) {
       setCard({ status: info, selected: preferred, checking: false });
       return;
@@ -1010,19 +1015,24 @@ export function useVoiceCall({
   const strip: ReactNode = card ? (
     <VoiceCallCard
       botName={bot.display_name}
+      serverName={target.serverName}
       status={card.status}
       selected={card.selected}
       checking={card.checking}
       onSelect={(mode) => setCard((prev) => (prev ? { ...prev, selected: mode } : prev))}
       onRecheck={() => {
+        const my = gen.current;
         setCard((prev) => (prev ? { ...prev, checking: true } : prev));
         void store
           .voiceLiveStatus(bot.name)
           .then((next) => {
+            if (my !== gen.current) return;
             setCachedStatus(next);
             setCard((prev) => (prev ? { ...prev, status: next, checking: false } : prev));
           })
-          .catch(() => setCard((prev) => (prev ? { ...prev, checking: false } : prev)));
+          .catch(() => {
+            if (my === gen.current) setCard((prev) => (prev ? { ...prev, checking: false } : prev));
+          });
       }}
       onStart={(mode) => void launchMode(mode, card.status)}
       onCancel={closeCard}

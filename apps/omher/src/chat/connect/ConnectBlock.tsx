@@ -25,12 +25,14 @@ export const signInCommand = (provider: SignIn, bot?: string) =>
 
 export function ConnectBlock({ bot }: { bot: Bot }) {
   const r = useBotReady(bot.name);
-  const conn = useStore().conn;
+  // Each direct bot's setup reads follow its own connection.
+  const remote = useServerMode().mode === "remote";
+  const primaryConn = useStore().conn;
+  const conn = remote && bot.host ? (bot.status === "offline" ? "closed" : "open") : primaryConn;
   const [problem, setProblem] = useState<{ provider: SignIn; error?: string } | null>(null);
   const was = useRef(r.status);
   const prevConn = useRef(conn);
   // on a server (rule 47) the sign-in runs there: the block says so instead of offering this computer's `hermes`
-  const remote = useServerMode().mode === "remote";
   useEffect(() => {
     const reconnected = prevConn.current !== "open" && conn === "open";
     prevConn.current = conn;
@@ -67,7 +69,7 @@ export function ConnectBlock({ bot }: { bot: Bot }) {
       </div>
       {remote ? (
         <div className="cn-t cn-sub" data-testid="connect-on-server">
-          {tx("remote.authOnServer", { cmd: <code>{signInCommand("nous", bot.name)}</code> })}
+          {tx("remote.authOnServer", { cmd: <code>{signInCommand("nous", bot.name.slice(bot.name.indexOf(":") + 1))}</code> })}
         </div>
       ) : (
       <div className="cn-row">

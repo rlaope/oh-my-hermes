@@ -85,6 +85,27 @@
   font-weight: 500;
   align-self: center;
 }
+.bot-list-servers .bot-n.has-ssh .bot-nt {
+  flex: 0 1 auto;
+  max-width: none;
+}
+.bot-list-servers .bot-n .ssh-mark {
+  flex: none;
+  max-width: none;
+}
+.bot-list-servers .ssh-mark :is(.ssh-l, .ssh-sep) {
+  display: none;
+}
+/* The grouped row's button takes the status slot on hover and focus. Leave the chip its own space. */
+body:not(.row-dragging) .bot-list-servers .bot-w:is(:hover, .menu-open, :has(.bot-more:focus-visible, .bot-new:focus-visible)) .bot-t {
+  display: none;
+}
+.bot-list-servers .bot-w:is(:hover, .menu-open, :has(.bot-more:focus-visible)) .bot-r1 {
+  padding-right: 18px;
+}
+.bot-list-servers .bot-w.can-new:is(:hover, .menu-open, :has(.bot-more:focus-visible, .bot-new:focus-visible)) .bot-r1 {
+  padding-right: 44px;
+}
 /* on the selected row (--active-row) the tint would melt in: the page colour sets it apart instead */
 .bot.active .ssh-mark {
   background: var(--bg);
@@ -339,12 +360,27 @@
 }
 
 /* Settings › Remote machines */
-.peer-row-h {
+.peer-row .st-k .st-kt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.peer-row .st-kt .ssh-ic {
+  flex: none;
+}
+.peer-row .st-k .peer-row-h {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .peer-row-h code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--muted);

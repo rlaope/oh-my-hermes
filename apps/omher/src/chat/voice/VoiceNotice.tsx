@@ -5,11 +5,12 @@
 import type { KeyboardEvent } from "react";
 import { t } from "../../i18n";
 
-export function VoiceNotice({ testId, title, body, where, onContinue, onCancel }: {
+export function VoiceNotice({ testId, title, body, where, serverName, onContinue, onCancel }: {
   testId: string;
   title: string;
   body: string;
   where: string;
+  serverName: string;
   onContinue: () => void;
   onCancel: () => void;
 }) {
@@ -36,6 +37,7 @@ export function VoiceNotice({ testId, title, body, where, onContinue, onCancel }
       <p>
         {body} {where}
       </p>
+      {serverName && <p className="voice-keep voice-server">{t("voice.serverRoute", { server: serverName })}</p>}
       <p className="voice-keep">{t("voice.keepsNothing")}</p>
       <div className="voice-notice-row">
         <button type="button" className="voice-btn" onClick={onCancel} data-testid={`${testId}-cancel`}>

@@ -178,7 +178,9 @@ export async function openTtsStream(
   bot: string,
   bridge: TtsStreamBridge,
   onSpeaking?: () => void,
+  signal?: AbortSignal,
 ): Promise<TtsStreamSession | null> {
+  if (signal?.aborted) return null;
   let streamId = "";
   let settled = false;
   let finished = false;
@@ -194,14 +196,17 @@ export async function openTtsStream(
   const cleanup = (outcome: "done" | "fallback", tellServer: boolean) => {
     if (settled) return;
     settled = true;
+    signal?.removeEventListener("abort", onAbort);
     unsub?.();
     unsub = null;
     if (tellServer && streamId) {
       void bridge.voiceTtsStop(bot, streamId).catch(() => {});
     }
     player.stop();
+    buffered.length = 0;
     resolveDone(outcome);
   };
+  const onAbort = () => cleanup("done", true);
 
   // Subscribe BEFORE calling start so early events cannot race past us.
   const buffered: BridgeEvent[] = [];
@@ -215,6 +220,7 @@ export async function openTtsStream(
     ) {
       return;
     }
+    if (ev.bot !== bot) return;
     if (!streamId) {
       buffered.push(ev);
       return;
@@ -231,19 +237,21 @@ export async function openTtsStream(
       unsub = null;
       void player.drain().then(() => {
         if (!settled) {
-          settled = true;
-          const hadAudio = player.started;
-          player.stop();
-          resolveDone(hadAudio ? "done" : "fallback");
+          cleanup(player.started ? "done" : "fallback", false);
         }
       });
     }
   };
 
   unsub = bridge.onBridgeEvent(handle);
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const started = await bridge.voiceTtsStart(bot);
     streamId = started.stream_id;
+    if (settled) {
+      void bridge.voiceTtsStop(bot, streamId).catch(() => {});
+      return null;
+    }
     for (const ev of buffered.splice(0)) handle(ev);
   } catch {
     cleanup("fallback", false);

@@ -6,12 +6,11 @@
 // speech: a stop waits for what is on its way plus the last slice, about one transcription.
 // The microphone opens only on the press and every track is stopped on stop, cancel, an error, a chat switch, the
 // window being hidden and the composer going away.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceInfo } from "../../lib/protocol";
 import { useStore } from "../../state/store";
-import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
-import { setMicBusy, stopSpeech, voiceInfoOnce } from "./speech";
+import { forgetVoiceInfo, setMicBusy, stopSpeech, voiceInfoOnce } from "./speech";
 import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import {
   allowVoice,
@@ -33,6 +32,7 @@ import {
 } from "./voice";
 import { SquareIcon } from "./ReadAloud";
 import { VoiceNotice } from "./VoiceNotice";
+import { useVoiceTarget } from "./useVoiceTarget";
 import "./voice.css";
 
 const MicIcon = () => (
@@ -52,6 +52,7 @@ type Line =
 type Slice = { recorder: MediaRecorder; chunks: Blob[] };
 type Take = {
   my: number;
+  bot: string;
   stream: MediaStream;
   slice: Slice;
   type: string;
@@ -71,6 +72,7 @@ type Take = {
   stopping: boolean;
   /** optional live streaming STT relay (`/api/audio/transcribe-stream`) */
   liveStt: { streamId: string; capture: PcmCapture; unsub: () => void; failed: boolean } | null;
+  stopOpeningStt: (() => void) | null;
   /** buffered MediaRecorder clip kept until live streaming STT produces a final transcript, for error fallback */
   liveFallbackBlob: Blob | null;
   /** true while waiting for `voice.stt.final` or `voice.stt.error` after `voiceSttStop` */
@@ -131,7 +133,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   focusBox: () => void;
 }): VoiceMic {
   const s = useStore();
-  const remote = useServerMode().mode === "remote";
+  const target = useVoiceTarget(bot);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [line, setLine] = useState<Line | null>(null);
   const [partial, setPartial] = useState("");
@@ -139,6 +141,8 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const [now, setNow] = useState(0);
   const take = useRef<Take | null>(null);
   const gen = useRef(0);
+  const checking = useRef(false);
+  const previousScope = useRef(target.scope);
   const [supported] = useState(() => canRecord());
   const insertRef = useRef(insert);
   insertRef.current = insert;
@@ -162,18 +166,20 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     k.stream.getTracks().forEach((tr) => tr.stop());
     void k.meter?.ctx.close().catch(() => {});
     k.meter = null;
+    k.stopOpeningStt?.();
+    k.stopOpeningStt = null;
     if (k.liveStt) {
       k.liveStt.capture.stop();
       if (cancelStream) {
         k.liveStt.unsub();
         const sid = k.liveStt.streamId;
         k.liveStt = null;
-        if (bot) void s.voiceSttCancel(bot.name, sid).catch(() => {});
+        void s.voiceSttCancel(k.bot, sid).catch(() => {});
       }
     }
-    if (k.leased && bot) {
+    if (k.leased) {
       k.leased = false;
-      void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+      void s.voiceLease(k.bot, "stt", "omher-dictation", false).catch(() => {});
     }
   };
   /** Stop every track and timer of the take and let go of it (its bytes too). */
@@ -198,11 +204,25 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   };
   const cancel = () => {
     gen.current += 1;
+    checking.current = false;
     release();
     setPhase({ kind: "idle" });
   };
+  useLayoutEffect(() => {
+    const switched = previousScope.current !== target.scope;
+    previousScope.current = target.scope;
+    if (!switched && !target.linkDown) return;
+    const working = phase.kind !== "idle" || checking.current || ask !== null;
+    if (target.linkDown) forgetVoiceInfo(target.scope);
+    cancel();
+    setAsk(null);
+    if (target.linkDown && working) setLine({ kind: "fail", head: "voice.errServerDisconnected", said: target.serverName });
+    else if (switched) setLine(null);
+  }, [target.scope, target.linkDown]);
   const releaseRef = useRef(release);
   releaseRef.current = release;
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
   // the composer goes (a chat switch, Settings): the microphone closes and an answer still on its way is dropped
   useEffect(
     () => () => {
@@ -214,16 +234,9 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   // the window is hidden or the page unloads: nothing records in the background
   useEffect(() => {
     const away = () => {
-      if (document.visibilityState === "hidden" && take.current) {
-        gen.current += 1;
-        releaseRef.current();
-        setPhase({ kind: "idle" });
-      }
+      if (document.visibilityState === "hidden") cancelRef.current();
     };
-    const gone = () => {
-      gen.current += 1;
-      releaseRef.current();
-    };
+    const gone = () => cancelRef.current();
     document.addEventListener("visibilitychange", away);
     window.addEventListener("pagehide", gone);
     return () => {
@@ -233,12 +246,13 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   }, []);
 
   if (!bot) return { button: null, line: null, recording: false, busy: false, stop: () => {}, cancel: () => {} };
-  const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : !supported ? "voice.noApi" : null;
+  const off: Key | null = target.off ?? (target.linkDown ? "voice.errServerDisconnected" : !supported ? "voice.noApi" : null);
 
   /** The take is over (stopped, every slice ended and transcribed): how it went, in one line. */
   const settle = (k: Take) => {
     if (k.my !== gen.current || !k.stopping || k.live || k.pending || k.settled) return;
     k.settled = true;
+    if (take.current === k) take.current = null;
     if (k.leased) {
       k.leased = false;
       void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
@@ -274,7 +288,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
           k.provider = out.provider;
         }
       },
-      (e: unknown) => fail(k, voiceFailure(e)),
+      (e: unknown) => fail(k, voiceFailure(e, target.serverName)),
     ).finally(() => {
       k.pending -= 1;
       k.backAt = Date.now();
@@ -324,7 +338,6 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       }
       if (k.stopping && !k.live) {
         // the last slice has its bytes: the microphone closes, and only what is still on its way is waited for
-        if (take.current === k) take.current = null;
         if (k.liveStt && !k.liveStt.failed) {
           k.liveStt.capture.stop();
           k.timers.forEach((x) => clearTimeout(x));
@@ -398,6 +411,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   };
 
   const open = async () => {
+    if (off || offline) return;
     stopSpeech(); // an answer being read aloud would be recorded with the voice
     const my = ++gen.current;
     setLine(null);
@@ -415,9 +429,9 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     if (my !== gen.current) return stream.getTracks().forEach((tr) => tr.stop());
     const type = pickMime((x) => MediaRecorder.isTypeSupported(x));
     const k: Take = {
-      my, stream, type, slice: null as unknown as Slice, bytes: 0, limit: false, timers: [], meter: null,
+      my, bot: bot.name, stream, type, slice: null as unknown as Slice, bytes: 0, limit: false, timers: [], meter: null,
       sliceAt: 0, quietMs: 0, backAt: 0, live: 0, pending: 0, stopping: false,
-      liveStt: null, liveFallbackBlob: null, liveSttStopPending: false, liveSttDone: false, liveSttStopTimer: null,
+      liveStt: null, stopOpeningStt: null, liveFallbackBlob: null, liveSttStopPending: false, liveSttDone: false, liveSttStopTimer: null,
       leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
     };
     setPartial("");
@@ -437,26 +451,30 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     k.meter = meterOf(stream);
     // Try live streaming STT (`/api/audio/transcribe-stream`) when the bot has it enabled; any refusal or error falls
     // back seamlessly to the recorded blob without losing the take.
-    void voiceInfoOnce(bot.name, s.voiceInfo)
+    void voiceInfoOnce(bot.name, s.voiceInfo, target.scope)
       .then(async (info) => {
         if (!info.stt.streaming || k.my !== gen.current || k.stopping || take.current !== k) return;
         let streamId = "";
         let ready = false;
+        const abort = new AbortController();
+        k.stopOpeningStt = () => abort.abort();
         const cap = await startPcmCapture(stream, (pcmBase64) => {
           if (!ready || !streamId || k.my !== gen.current || k.stopping) return;
           void s.voiceSttChunk(bot.name, streamId, pcmBase64).catch(() => {});
-        });
+        }, abort.signal);
         if (!cap || k.my !== gen.current || k.stopping || take.current !== k) {
+          k.stopOpeningStt = null;
           cap?.stop();
           return;
         }
         const unsub = s.onBridgeEvent((ev) => {
-          if (k.my !== gen.current || !streamId) return;
+          if (k.my !== gen.current || !streamId || !("bot" in ev) || ev.bot !== bot.name) return;
           if (ev.event === "voice.stt.partial" && ev.stream_id === streamId) {
             setPartial(ev.text);
           } else if (ev.event === "voice.stt.final" && ev.stream_id === streamId) {
             setPartial("");
             unsub();
+            cap.stop();
             k.liveStt = null;
             k.liveSttDone = true;
             if (ev.transcript.trim()) {
@@ -478,11 +496,15 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
             }
           }
         });
+        const stopOpening = () => {
+          unsub();
+          cap.stop();
+        };
+        k.stopOpeningStt = stopOpening;
         try {
           const started = await s.voiceSttStart(bot.name, cap.sampleRate);
           if (k.my !== gen.current || k.stopping || take.current !== k) {
-            unsub();
-            cap.stop();
+            stopOpening();
             void s.voiceSttCancel(bot.name, started.stream_id).catch(() => {});
             return;
           }
@@ -490,8 +512,9 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
           ready = true;
           k.liveStt = { streamId, capture: cap, unsub, failed: false };
         } catch {
-          unsub();
-          cap.stop();
+          stopOpening();
+        } finally {
+          k.stopOpeningStt = null;
         }
       })
       .catch(() => {});
@@ -524,11 +547,22 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     if (phase.kind !== "idle") return cancel();
     if (ask) return setAsk(null);
     setLine(null);
-    if (voiceAllowed("mic", bot.name)) return void open();
-    voiceInfoOnce(bot.name, s.voiceInfo).then(
-      (info) => (info.supported ? setAsk(info) : setLine({ kind: "fail", head: "voice.errUnsupported", said: info.line })),
-      (e: unknown) => setLine({ kind: "fail", ...voiceFailure(e) }),
-    );
+    if (voiceAllowed("mic", target.scope)) return void open();
+    if (checking.current) return;
+    checking.current = true;
+    const my = gen.current;
+    void voiceInfoOnce(bot.name, s.voiceInfo, target.scope).then(
+      (info) => {
+        if (my !== gen.current) return;
+        if (info.supported) setAsk(info);
+        else setLine({ kind: "fail", head: "voice.errUnsupported", said: info.line });
+      },
+      (e: unknown) => {
+        if (my === gen.current) setLine({ kind: "fail", ...voiceFailure(e, target.serverName) });
+      },
+    ).finally(() => {
+      if (my === gen.current) checking.current = false;
+    });
   };
 
   const recording = phase.kind === "recording";
@@ -567,8 +601,10 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       title={t("voice.micTitle")}
       body={t("voice.micBody", { bot: bot.display_name })}
       where={t(STT_WHERE[ask.stt.where], { provider: ask.stt.provider })}
+      serverName={target.serverName}
       onContinue={() => {
-        allowVoice("mic", bot.name);
+        if (off || offline) return;
+        allowVoice("mic", target.scope);
         setAsk(null);
         void open();
         // the keyboard goes to the text box, where Enter stops the recording and Escape cancels it

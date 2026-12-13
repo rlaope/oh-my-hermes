@@ -17,7 +17,7 @@ import { faceSrc } from "../ui/Avatar";
 import type { CheckResult, FailKind } from "../peers/host";
 import { UpdateButton } from "../sidebar/UpdateButton";
 import "../sidebar/sidebar.css";
-import { CHANGE_SERVER_EVENT, noteServerMode, serverLabel } from "./remote";
+import { CHANGE_SERVER_EVENT, noteServerMode, serverLabel, serverMode, useServerMode } from "./remote";
 import { RemoteConnect } from "./RemoteConnect";
 
 /** `bridge_status`. Local mode may name `missing: "hermes"`; remote-only mode (rule 47) names the server's `host` and
@@ -232,11 +232,19 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     let alive = true;
     const poll = async () => {
       try {
-        const s = await (await shell()).status();
+        const gate = await shell();
+        const s = await gate.status();
+        if (!alive) return;
         // the mode is known before the app under the gate renders (its effects run before this one's)
         if (s.mode || s.state === "ready") noteServerMode(s);
         // the same answer keeps the same object: a steady "ready" every 2 s re-renders nothing
-        if (alive) setStatus((prev) => (sameStatus(prev, s) ? prev : s));
+        setStatus((prev) => (sameStatus(prev, s) ? prev : s));
+        if (s.mode === "remote" && s.host && serverMode().port === undefined) {
+          const details = await gate.remoteStatus?.().catch(() => undefined);
+          if (alive && details?.mode === "remote" && details.host === serverMode().host) {
+            noteServerMode({ ...details, port: details.port ?? null });
+          }
+        }
       } catch (e) {
         // once the bridge is up, one refused ask (a webview reload, say) is not a failure: the shell answers the next one
         if (alive) setStatus((prev) => (prev?.state === "ready" ? prev : { state: "failed", error: String(e) }));
@@ -252,29 +260,8 @@ export function BridgeGate({ children }: { children: ReactNode }) {
 
   const remote = status?.mode === "remote";
   const host = remote ? status?.host : undefined;
-  useEffect(() => {
-    // only the shell's own answer names the mode (with no shell the page is local and nothing waits for one); a
-    // refused ask is no answer (an older stand-in that names no mode reads as local once its bridge is ready)
-    if (status && hasShell() && (status.mode || status.state === "ready")) noteServerMode(status);
-  }, [status]);
-  // the server's name (the mode file's label) for "Connecting to <label>…": asked once per host
-  const [label, setLabel] = useState("");
-  useEffect(() => {
-    if (!host) return;
-    let alive = true;
-    void shell()
-      .then((s) => s.remoteStatus?.())
-      .then((r) => {
-        if (!alive || !r || r.mode !== "remote") return;
-        setLabel(r.label);
-        noteServerMode({ mode: "remote", host: r.host, label: r.label });
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [host, shell]);
-  const name = serverLabel({ host, label });
+  const server = useServerMode();
+  const name = serverLabel(server.host === host ? server : { host });
 
   // Settings › Server › Change server: the Connect form over the app; a Connect there reloads onto the new server
   const [changing, setChanging] = useState(false);

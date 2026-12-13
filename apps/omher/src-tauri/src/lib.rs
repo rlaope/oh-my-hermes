@@ -75,7 +75,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 struct Shell {
     bridge: Arc<Bridge>,
     peers: Arc<peers::Peers>,
-    /// Remote-only mode's one link (remote.rs); idle in local mode.
+    /// Remote-only mode's primary link (remote.rs); idle in local mode.
     remote: Arc<remote::Remote>,
     resource_dir: Option<PathBuf>,
     installing: Arc<AtomicBool>,
@@ -635,7 +635,7 @@ async fn rterm_probe(shell: State<'_, Shell>, on: String) -> Result<rterm::Remot
 /// Read-only probe of a checked SSH target during Connect over SSH when Hermes is not installed on that computer.
 #[tauri::command]
 async fn rterm_probe_host(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<rterm::RemoteProbe, String> {
-    no_peer_links_in_remote_mode(&shell.remote)?;
+    refuse_local_peer_tools_in_remote(&shell.remote)?;
     tauri::async_runtime::spawn_blocking(move || rterm::probe_host(rterm::ssh_here()?.as_os_str(), &host, port, rterm::LOOK_WAIT, rterm::PROBE_WAIT))
         .await
         .map_err(|e| e.to_string())?
@@ -1471,13 +1471,13 @@ fn autostart_set(enabled: bool) -> Result<autostart::AutostartState, String> {
     autostart::set_state(&home, enabled)
 }
 
-/// The remote machines (`~/.omher/peers.json`, checked on read) and each link's state.
+/// The active mode's saved peers and each link's state. In remote-only mode this lists additional Hermes servers.
 #[tauri::command]
 async fn peers_list(shell: State<'_, Shell>) -> Result<Vec<peers::PeerStatus>, String> {
     Ok(shell.peers.statuses())
 }
 
-/// Every link state change, as it happens (the UI attaches a connected peer to its bridge, detaches the rest).
+/// Every link state change in the active mode, including rows retired from the list when switching modes.
 #[tauri::command]
 async fn peers_watch(shell: State<'_, Shell>, on_event: Channel<peers::PeerStatus>) -> Result<(), String> {
     shell.peers.watch(Arc::new(move |st| {
@@ -1486,11 +1486,10 @@ async fn peers_watch(shell: State<'_, Shell>, on_event: Channel<peers::PeerStatu
     Ok(())
 }
 
-/// Remote-only mode (rule 47) runs no peer links, so the commands that would start one (`peers_check`, `peers_add`,
-/// `peers_retry`) refuse there, whatever the page shows. `remote_check` stays open: Change server uses it.
-fn no_peer_links_in_remote_mode(remote: &remote::Remote) -> Result<(), String> {
+/// Local-mode peers can also provide port forwards and terminal-only hosts (rules 63 and 68).
+fn refuse_local_peer_tools_in_remote(remote: &remote::Remote) -> Result<(), String> {
     if remote.active() {
-        return Err("remote machines are off while omher runs on a server; use this computer first".into());
+        return Err("this action needs local mode; use this computer first".into());
     }
     Ok(())
 }
@@ -1507,9 +1506,8 @@ async fn peers_hosts() -> Result<Vec<String>, String> {
 /// the returned loopback URL. Nothing is written on this computer; `peers_check_close` (or Connect) ends it.
 #[tauri::command]
 async fn peers_check(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<serde_json::Value, peers::Failure> {
-    no_peer_links_in_remote_mode(&shell.remote).map_err(|line| peers::Failure { kind: peers::FailKind::Bridge, line })?;
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.check(&host, port))
+    tauri::async_runtime::spawn_blocking(move || p.check(&host, port, false))
         .await
         .map_err(|e| peers::Failure { kind: peers::FailKind::Bridge, line: e.to_string() })?
         .map(|(check, url, found)| serde_json::json!({"check": check, "url": url, "found": found}))
@@ -1521,15 +1519,14 @@ async fn peers_check_close(shell: State<'_, Shell>, check: String) -> Result<(),
     tauri::async_runtime::spawn_blocking(move || p.check_close(&check)).await.map_err(|e| e.to_string())
 }
 
-/// The confirm card's Connect: the one call that adds a row to `~/.omher/peers.json`.
+/// The confirm card's Connect: saves the peer in the active mode.
 #[tauri::command]
 async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, mode: Option<peers::PeerMode>) -> Result<peers::PeerStatus, String> {
-    no_peer_links_in_remote_mode(&shell.remote)?;
     let p = shell.peers.clone();
     tauri::async_runtime::spawn_blocking(move || p.add(&label, &host, port, check.as_deref(), mode.unwrap_or_default())).await.map_err(|e| e.to_string())?
 }
 
-/// Settings › Remote machines' Remove: the row leaves peers.json and the link stops.
+/// Settings › Remote machines' Remove: deletes the saved row and stops the link.
 #[tauri::command]
 async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String> {
     let p = shell.peers.clone();
@@ -1541,7 +1538,7 @@ async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String>
 /// forward and opens the rewritten `http(s)://localhost:<local>/…` through the system opener. The address it opened.
 #[tauri::command]
 async fn forward_open(shell: State<'_, Shell>, peer: String, url: String) -> Result<String, String> {
-    no_peer_links_in_remote_mode(&shell.remote)?;
+    refuse_local_peer_tools_in_remote(&shell.remote)?;
     let p = shell.peers.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let to = p.forward_open(&peer, &url)?;
@@ -1575,15 +1572,15 @@ async fn forward_stop(shell: State<'_, Shell>, peer: String, port: u16) -> Resul
 /// Try a failed link again now.
 #[tauri::command]
 async fn peers_retry(shell: State<'_, Shell>, id: String) -> Result<(), String> {
-    no_peer_links_in_remote_mode(&shell.remote)?;
-    shell.peers.retry(&id)
+    let p = shell.peers.clone();
+    tauri::async_runtime::spawn_blocking(move || p.retry(&id)).await.map_err(|e| e.to_string())?
 }
 
 /// Start the bridge again (the Retry button on the failed screen); in remote-only mode, the link to the server.
 #[tauri::command]
 async fn bridge_retry(shell: State<'_, Shell>) -> Result<(), String> {
     if !shell.remote.retry() {
-        shell.bridge.start(shell.resource_dir.clone());
+        remote::after_install(&shell.remote, &shell.bridge, true, shell.resource_dir.clone());
     }
     Ok(())
 }
@@ -1593,22 +1590,20 @@ async fn bridge_retry(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn remote_check(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<serde_json::Value, peers::Failure> {
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.check(&host, port))
+    tauri::async_runtime::spawn_blocking(move || p.check(&host, port, true))
         .await
         .map_err(|e| peers::Failure { kind: peers::FailKind::Bridge, line: e.to_string() })?
         .map(|(check, url, found)| serde_json::json!({"check": check, "url": url, "found": found}))
 }
 
-/// The gate's Connect: the one write of `~/.omher/remote.json`. Stops the local bridge and any peer links and brings
-/// the server link up now (no restart), keeping the Check's link when `check` names one for the same host.
+/// The gate's Connect: saves the primary server and brings it up, keeping the Check link when it matches.
 #[tauri::command]
 async fn remote_use(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>) -> Result<remote::RemoteStatus, String> {
     let (bridge, peers, link) = (Arc::clone(&shell.bridge), Arc::clone(&shell.peers), Arc::clone(&shell.remote));
     tauri::async_runtime::spawn_blocking(move || {
         let mode = remote::RemoteMode::new(&label, &host, port)?;
         let home = user_home()?;
-        let adopt = check.and_then(|c| peers.take_check(&c, &mode.host, mode.port)).map(|up| Box::new(up) as Box<dyn remote::Link>);
-        remote::use_remote(&home, &link, &bridge, &peers, mode, adopt)
+        remote::use_remote(&home, &link, &bridge, &peers, mode, check.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1879,29 +1874,32 @@ pub fn run() {
             let resource_dir = app.path().resource_dir().ok();
             let manifest = if cfg!(debug_assertions) { Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) } else { None };
             let home = user_home().unwrap_or_default();
-            let peers = peers::Peers::new(home.clone());
+            let mode = remote::read_mode(&home);
+            let peers = peers::Peers::for_mode(home.clone(), mode.clone());
             if let Ok(script) = bridge::resolve_script(resource_dir.as_deref(), manifest, |p| p.is_file()) {
                 peers.set_script(script);
             }
             let remote = remote::Remote::new(remote::ssh_connector(Arc::clone(&peers)));
-            match remote::read_mode(&home) {
-                // remote-only mode (rule 47): no local bridge, no Python, no peer links; one link to the server
+            match mode {
+                // Remote-only mode uses the primary server's bridge and separate links for added servers.
                 Some(mode) => {
                     bridge.stop();
                     remote.start(mode, None);
                 }
                 None => {
                     bridge.start(resource_dir.clone());
-                    peers.start_all();
                 }
             }
+            peers.start_all();
             app.manage(Arc::new(tasks::Tasks::default()));
             // Reverse remote/Cloud agent -> local PC execution authority (rule 92, default off)
             app.manage(Arc::new(user_device::UserDevice::new(home.clone(), env!("CARGO_PKG_VERSION"))));
             let bridge_for_preview = Arc::clone(&bridge);
             let remote_for_preview = Arc::clone(&remote);
+            let peers_for_preview = Arc::clone(&peers);
             app.manage(Arc::new(preview::PreviewProxies::with_forbidden_check(move |port| {
                 bridge_for_preview.ready_port() == Some(port) || remote_for_preview.ready_port() == Some(port)
+                    || peers_for_preview.owns_port(port)
             })));
             app.manage(Arc::new(gh_me::Me::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
@@ -2092,17 +2090,17 @@ mod tests {
     }
 
     #[test]
-    fn peer_links_are_refused_in_remote_only_mode() {
+    fn local_peer_tools_are_refused_in_remote_only_mode() {
         let connect: crate::remote::Connect = std::sync::Arc::new(|_: &str, _: Option<u16>| {
             Err(crate::peers::Failure { kind: crate::peers::FailKind::Unreachable, line: "no route".into() })
         });
         let remote = crate::remote::Remote::new(connect);
-        assert_eq!(super::no_peer_links_in_remote_mode(&remote), Ok(()));
+        assert_eq!(super::refuse_local_peer_tools_in_remote(&remote), Ok(()));
         remote.start(crate::remote::RemoteMode::new("VPS", "demo@host.example", Some(2222)).unwrap(), None);
-        let err = super::no_peer_links_in_remote_mode(&remote).unwrap_err();
-        assert!(err.contains("remote machines are off"), "{err}");
+        let err = super::refuse_local_peer_tools_in_remote(&remote).unwrap_err();
+        assert!(err.contains("needs local mode"), "{err}");
         remote.stop();
-        assert_eq!(super::no_peer_links_in_remote_mode(&remote), Ok(()));
+        assert_eq!(super::refuse_local_peer_tools_in_remote(&remote), Ok(()));
     }
 
     #[test]

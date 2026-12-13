@@ -44,7 +44,13 @@ export function dropIndex(mids: readonly number[], from: number, range: readonly
 /** Hold a bot row to pick it up, drag it up or down, let go to drop it (`onMove(bot, index)`); Escape puts it back.
  *  ⌥↑ / ⌥↓ on a focused row moves it one place. Its thread rows (`.th-tree`, inside the row) start neither. Off while
  *  the list is filtered by search, where a row's index is not its sidebar index. */
-export function useRowDrag(order: readonly string[], pinned: readonly string[], on: boolean, onMove: (bot: string, to: number) => void) {
+export function useRowDrag(
+  order: readonly string[],
+  pinned: readonly string[],
+  on: boolean,
+  onMove: (bot: string, to: number) => void,
+  groups?: readonly string[],
+) {
   const [lift, setLift] = useState<Lift | null>(null);
   const liftRef = useRef<Lift | null>(null);
   liftRef.current = lift;
@@ -102,6 +108,14 @@ export function useRowDrag(order: readonly string[], pinned: readonly string[], 
   const row = (bot: string): RowDrag | null => {
     if (!on) return null;
     const index = order.indexOf(bot);
+    const range = groups && index >= 0 ? (() => {
+      const same = (i: number) => groups[i] === groups[index] && pinned.includes(order[i]) === pinned.includes(bot);
+      let first = index;
+      let last = index;
+      while (first > 0 && same(first - 1)) first--;
+      while (last + 1 < order.length && same(last + 1)) last++;
+      return [first, last] as [number, number];
+    })() : moveRange(order, pinned, bot);
     const l = lift;
     let dy = 0;
     if (l) {
@@ -117,7 +131,6 @@ export function useRowDrag(order: readonly string[], pinned: readonly string[], 
         // the primary button only, and not on the ⋯ button, an open menu or the bot's thread rows (inside this row's
         // element, but a press there is the thread's)
         if (e.button !== 0 || liftRef.current || (e.target as Element).closest(".bot-more, .bot-new, [role=menu], .th-tree")) return;
-        const range = moveRange(order, pinned, bot);
         if (!range || range[0] === range[1]) return;
         const el = e.currentTarget;
         const x = e.clientX;
@@ -154,7 +167,8 @@ export function useRowDrag(order: readonly string[], pinned: readonly string[], 
         // ⌥↑ / ⌥↓ on a focused thread row is not the bot's
         if ((e.target as Element).closest(".th-tree")) return;
         e.preventDefault();
-        moveRef.current(bot, index + (e.key === "ArrowUp" ? -1 : 1));
+        const to = index + (e.key === "ArrowUp" ? -1 : 1);
+        if (range && to >= range[0] && to <= range[1]) moveRef.current(bot, to);
       },
     };
   };

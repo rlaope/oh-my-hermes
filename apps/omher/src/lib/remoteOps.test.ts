@@ -95,6 +95,19 @@ describe("the page's one outgoing filter (rule 47)", () => {
     expect(sock.sent).toEqual([]);
   });
 
+  it("allows audio captured for voice and still refuses file attachments", async () => {
+    noteServerMode({ mode: "remote", host: "demo@vps" });
+    const { b, sock } = await client();
+    const voiceOps = ops.filter(([op]) => op.startsWith("voice."));
+    expect(voiceOps).toHaveLength(15);
+    for (const [op] of voiceOps) expect(remoteRefusal(op, { bot: "kami" }), op).toBeNull();
+    const recording = { bot: "kami", data_base64: LOCAL.data_base64, mime: "audio/webm" };
+    await expect(send(b, "voice.transcribe", recording)).resolves.toEqual({});
+    await expect(send(b, "voice.stt.chunk", { bot: "kami", stream_id: "s1", data_base64: LOCAL.data_base64 })).resolves.toEqual({});
+    await expect(send(b, "chat.attach", recording)).rejects.toMatchObject({ code: "remote_only" });
+    expect(sentOps(sock).map((m) => m.op)).toEqual(["voice.transcribe", "voice.stt.chunk"]);
+  });
+
   it("in local mode every audited op is sent as before, with its fields", async () => {
     noteServerMode({ mode: "local" });
     const { b, sock } = await client();

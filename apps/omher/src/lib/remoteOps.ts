@@ -35,7 +35,6 @@ const FOLDER: Key = "remote.noFolderChat";
 const FILES: Key = "remote.noFiles";
 const HERE: Key = "remote.notHere";
 const SCREEN: Key = "cu.offRemote";
-const VOICE: Key = "voice.offRemote";
 const BACKUP: Key = "backup.offRemote";
 const DELETE: Key = "del.offRemote";
 const ROUTES: Key = "wr.offRemote";
@@ -131,22 +130,22 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "computer.toggle": { send: "never", key: SCREEN, why: "turns on computer use on the server's screen" },
   "computer.install": { send: "never", key: SCREEN, why: "installs a screen driver on the server" },
   "computer.grant": { send: "never", key: SCREEN, why: "asks the server's macOS for screen permissions" },
-  // rule 54 & rule 99: voice is built for a bot's Hermes on this computer only; a recording here would go to the server
-  "voice.info": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.transcribe": { send: "never", key: VOICE, why: "data_base64 is a recording made on this computer" },
-  "voice.speak": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.live_status": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.live_session": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.lease": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.set_mode": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.stt.start": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.stt.chunk": { send: "never", key: VOICE, why: "data_base64 is audio recorded on this computer" },
-  "voice.stt.stop": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.stt.cancel": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.tts.start": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.tts.feed": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.tts.finish": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  "voice.tts.stop": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
+  // Voice goes to the selected bot's own SSH bridge after first-use consent. No file path is sent.
+  "voice.info": ok("bot name only"),
+  "voice.transcribe": ok("microphone recording explicitly made for this bot and its audio type"),
+  "voice.speak": ok("answer text the person asked to hear and a part number"),
+  "voice.live_status": ok("bot name only"),
+  "voice.live_session": ok("WebRTC offer and recent chat text, after GPT-Live consent"),
+  "voice.lease": ok("bot, speech kind, lease name and active flag"),
+  "voice.set_mode": ok("bot name and the person's selected call mode"),
+  "voice.stt.start": ok("bot name and recording sample rate"),
+  "voice.stt.chunk": ok("live microphone audio explicitly recorded for this bot"),
+  "voice.stt.stop": ok("bot name and server-issued stream id"),
+  "voice.stt.cancel": ok("bot name and server-issued stream id"),
+  "voice.tts.start": ok("bot name only"),
+  "voice.tts.feed": ok("server-issued stream id and answer text to speak"),
+  "voice.tts.finish": ok("bot name and server-issued stream id"),
+  "voice.tts.stop": ok("bot name and server-issued stream id"),
   // rule 88: Hermes Cloud machines come from this computer's local default Hermes gateway over loopback
   "cloud.machines": { send: "never", key: HERE, why: "reads this computer's local Hermes Cloud login via loopback gateway" },
   "cloud.refresh": { send: "never", key: HERE, why: "refreshes this computer's local Hermes Cloud listing via loopback gateway" },

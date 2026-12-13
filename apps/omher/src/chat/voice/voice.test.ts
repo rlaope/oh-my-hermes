@@ -20,6 +20,7 @@ import {
   sliceDue,
   VOICE_OK_KEY,
   voiceAllowed,
+  voiceDestination,
   voiceFailure,
 } from "./voice";
 import { readAloud, stopSpeech, voiceInfoOnce } from "./speech";
@@ -144,6 +145,35 @@ describe("a transcript in the draft", () => {
 });
 
 describe("the first-use notice", () => {
+  const local = { mode: "local" } as const;
+  const primary = { mode: "remote", host: "me@primary", label: "Primary", port: null } as const;
+  const bot = { name: "kami" };
+  const extra = { name: "p:kami", host: { kind: "ssh" as const, peer: "p", host: "me@extra", label: "Extra" } };
+
+  it("keeps local, primary, and additional SSH consent separate, including primary ports", () => {
+    const store = memory();
+    const first = voiceDestination(bot, primary);
+    allowVoice("mic", first.scope, store);
+    expect(first.serverName).toBe("Primary");
+    expect(voiceAllowed("mic", voiceDestination(bot, { ...primary, label: "Renamed" }).scope, store)).toBe(true);
+    for (const other of [
+      voiceDestination(bot, local),
+      voiceDestination(bot, { ...primary, host: "me@other" }),
+      voiceDestination(bot, { ...primary, port: 2222 }),
+      voiceDestination({ name: "other" }, primary),
+      voiceDestination(extra, primary),
+    ]) {
+      expect(voiceAllowed("mic", other.scope, store)).toBe(false);
+    }
+  });
+
+  it("identifies the bot's own server and permits only direct remote connections for SSH bots", () => {
+    expect(voiceDestination(extra, local).off).toBe("voice.offPeer");
+    expect(voiceDestination(extra, primary)).toMatchObject({ serverName: "Extra", off: null });
+    expect(voiceDestination(bot, primary)).toMatchObject({ serverName: "Primary", off: null });
+    expect(voiceDestination(bot, { ...primary, port: undefined }).off).toBe("voice.checkingServer");
+  });
+
   it("is remembered per bot and per use on this computer", () => {
     const store = memory();
     expect(voiceAllowed("mic", "kami", store)).toBe(false);
@@ -198,9 +228,36 @@ describe("what a failure says", () => {
     expect(osOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131.0")).toBe("windows");
     expect(osOf("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15")).toBe("linux");
   });
+
+  it("tells Android, iPhone and iPad (desktop-class user agent included) apart from the desktops", () => {
+    const denied = { name: "NotAllowedError" };
+    expect(micFailure(denied, "android")).toEqual({ head: "voice.micDenied", hint: "voice.micAllowAndroid" });
+    expect(micFailure(denied, "ios")).toEqual({ head: "voice.micDenied", hint: "voice.micAllowIos" });
+    expect(micFailure({ name: "SecurityError" }, "ios").hint).toBe("voice.micAllowIos");
+    const android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36; wv";
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+    const ipad = "Mozilla/5.0 (iPad; CPU OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+    const desktopClass = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+    expect(osOf(android, 5)).toBe("android");
+    expect(osOf(iphone, 5)).toBe("ios");
+    expect(osOf(ipad, 5)).toBe("ios");
+    // iPadOS WKWebView and Safari send a Mac user agent; only the touch screen tells it from a Mac.
+    expect(osOf(desktopClass, 5)).toBe("ios");
+    expect(osOf(desktopClass, 0)).toBe("mac");
+    expect(osOf(desktopClass, 1)).toBe("mac");
+    expect(osOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131.0", 10)).toBe("windows");
+    expect(osOf("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", 10)).toBe("linux");
+  });
 });
 
 describe("voice.info", () => {
+  it("keeps provider configuration separate for the same bot on different servers", async () => {
+    const first = { supported: true, stt: { provider: "first" } } as VoiceInfo;
+    const second = { supported: true, stt: { provider: "second" } } as VoiceInfo;
+    expect(await voiceInfoOnce("kami", async () => first, "ssh-one:kami")).toBe(first);
+    expect(await voiceInfoOnce("kami", async () => second, "ssh-two:kami")).toBe(second);
+  });
+
   it("is asked once per bot, and again after a failed ask", async () => {
     const info = { supported: true } as VoiceInfo;
     let asked = 0;

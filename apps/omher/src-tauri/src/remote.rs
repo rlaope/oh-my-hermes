@@ -4,10 +4,10 @@
 //! The mode is one file, `~/.omher/remote.json` (`{"v":1,"host":"user@host","port":22|null,"label":"..."}`), which
 //! only the shell writes (the gate's Connect) and which is checked on every read: a symlink, a file over 4 KiB, bad
 //! JSON, another version or a host, port or label the peer rules refuse all read as "no remote mode". Present and
-//! valid, the shell starts no local bridge and no Python and runs no peer links; it keeps ONE link made by
-//! [`peers::connect`] (the same fixed `ssh` argv and script), reconnects it with [`peers::after_exit`] /
-//! [`peers::backoff`] as a peer link does, and hands its loopback URL to the page as `bridge_url`. Disconnect deletes
-//! the file and starts the local bridge again.
+//! valid, the shell starts no local bridge and no Python. The primary link uses [`peers::connect`] (the same fixed
+//! `ssh` argv and script), reconnects with [`peers::after_exit`] / [`peers::backoff`], and serves `bridge_url`.
+//! Additional Hermes servers have independent links managed by [`Peers`]. Disconnect deletes the mode file and
+//! starts the local bridge and its peers again.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -80,16 +80,20 @@ pub fn parse_mode(text: &str) -> Option<RemoteMode> {
 
 /// Write the mode (checked again) through a new temp file in the same folder, owner-only on Unix.
 pub fn write_mode(home: &Path, mode: &RemoteMode) -> Result<(), String> {
-    use std::io::Write;
     if !mode.valid() {
         return Err("not a host omher can use".into());
     }
-    let path = mode_path(home);
-    let dir = path.parent().ok_or("no folder for remote.json")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     let body = serde_json::to_string_pretty(mode).map_err(|e| e.to_string())? + "\n";
-    let tmp = dir.join("remote.json.tmp");
-    let _ = std::fs::remove_file(&tmp);
+    write_private_json(&mode_path(home), body.as_bytes())
+}
+
+/// Atomic owner-only write for the two files that configure remote-only mode.
+pub(crate) fn write_private_json(path: &Path, body: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or("no folder for remote configuration")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    let suffix = crate::bridge::new_token().map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("json.{suffix}.tmp"));
     let mut open = std::fs::OpenOptions::new();
     // create_new: never writes through a symlink someone left at the temp name
     open.write(true).create_new(true);
@@ -98,12 +102,14 @@ pub fn write_mode(home: &Path, mode: &RemoteMode) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         open.mode(0o600);
     }
-    let written = open.open(&tmp).and_then(|mut f| f.write_all(body.as_bytes()).and_then(|_| f.sync_all()));
+    let mut file = open.open(&tmp).map_err(|e| format!("could not create {}: {e}", tmp.display()))?;
+    let written = file.write_all(body).and_then(|_| file.sync_all());
+    drop(file);
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("could not write {}: {e}", tmp.display()));
     }
-    std::fs::rename(&tmp, &path).map_err(|e| {
+    std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("could not write {}: {e}", path.display())
     })
@@ -196,6 +202,19 @@ struct Inner {
     link: Option<Box<dyn Link>>,
 }
 
+impl Inner {
+    fn reset(&mut self, mode: Option<RemoteMode>) -> Option<Box<dyn Link>> {
+        self.generation += 1;
+        self.mode = mode;
+        self.state = "connecting";
+        self.url = None;
+        self.kind = None;
+        self.reason.clear();
+        self.attempt = 0;
+        self.link.take()
+    }
+}
+
 pub struct Remote {
     connect: Connect,
     inner: Mutex<Inner>,
@@ -230,48 +249,38 @@ impl Remote {
     pub fn start(self: &Arc<Self>, mode: RemoteMode, adopt: Option<Box<dyn Link>>) {
         let (old, generation) = {
             let mut g = self.inner.lock().unwrap();
-            g.generation += 1;
-            g.mode = Some(mode.clone());
-            g.state = "connecting";
-            g.url = None;
-            g.kind = None;
-            g.reason.clear();
-            g.attempt = 0;
-            (g.link.take(), g.generation)
+            let old = g.reset(Some(mode.clone()));
+            (old, g.generation)
         };
-        self.changed.notify_all();
-        if let Some(old) = old {
-            thread::spawn(move || old.stop());
-        }
-        let me = Arc::clone(self);
-        thread::spawn(move || me.run(generation, mode, adopt));
+        self.launch(generation, mode, old, adopt);
     }
 
     /// Try a failed link again now (the failed screen's Retry). Nothing in local mode.
     pub fn retry(self: &Arc<Self>) -> bool {
-        let mode = self.inner.lock().unwrap().mode.clone();
-        match mode {
-            Some(m) => {
-                self.start(m, None);
-                true
+        let (mode, old, generation) = {
+            let mut g = self.inner.lock().unwrap();
+            let Some(mode) = g.mode.clone() else { return false };
+            let old = g.reset(Some(mode.clone()));
+            (mode, old, g.generation)
+        };
+        self.launch(generation, mode, old, None);
+        true
+    }
+
+    fn launch(self: &Arc<Self>, generation: u64, mode: RemoteMode, old: Option<Box<dyn Link>>, adopt: Option<Box<dyn Link>>) {
+        self.changed.notify_all();
+        let me = Arc::clone(self);
+        thread::spawn(move || {
+            if let Some(old) = old {
+                old.stop();
             }
-            None => false,
-        }
+            me.run(generation, mode, adopt);
+        });
     }
 
     /// Leave remote mode in memory and stop the link (app exit, Disconnect). The mode file is not touched here.
     pub fn stop(&self) {
-        let old = {
-            let mut g = self.inner.lock().unwrap();
-            g.generation += 1;
-            g.mode = None;
-            g.state = "connecting";
-            g.url = None;
-            g.kind = None;
-            g.reason.clear();
-            g.attempt = 0;
-            g.link.take()
-        };
+        let old = self.inner.lock().unwrap().reset(None);
         self.changed.notify_all();
         if let Some(old) = old {
             old.stop();
@@ -465,14 +474,13 @@ pub fn bridge_url(remote: &Remote, bridge: &Arc<Bridge>, wait: Duration) -> Resu
     }
 }
 
-/// `remote_use`: save the mode, bring the remote link up now, and stop the local bridge and any peer links. The mode
-/// is set before the bridge stops, so an installer ending meanwhile (`after_install`) either sees it and starts
-/// nothing, or started the local bridge before it and this stop ends that one.
-pub fn use_remote(home: &Path, remote: &Arc<Remote>, bridge: &Bridge, peers: &Peers, mode: RemoteMode, adopt: Option<Box<dyn Link>>) -> Result<RemoteStatus, String> {
-    write_mode(home, &mode)?;
-    remote.start(mode, adopt);
-    bridge.stop();
-    peers.stop_all();
+/// `remote_use`: save the primary server and start its link. The mode is set before the local bridge stops, so
+/// an installer ending meanwhile (`after_install`) cannot leave a local bridge running in remote-only mode.
+pub fn use_remote(home: &Path, remote: &Arc<Remote>, bridge: &Bridge, peers: &Arc<Peers>, mode: RemoteMode, check: Option<&str>) -> Result<RemoteStatus, String> {
+    peers.switch_scope(Some(mode.clone()), check, || write_mode(home, &mode), |adopt| {
+        remote.start(mode.clone(), adopt.map(|up| Box::new(up) as Box<dyn Link>));
+        bridge.stop();
+    })?;
     Ok(remote.status())
 }
 
@@ -496,12 +504,12 @@ pub fn after_install(remote: &Remote, bridge: &Arc<Bridge>, clean: bool, resourc
 /// `remote_leave`: delete the mode file, stop the link, and start the local bridge and peer links again (the gate
 /// then shows Install when Hermes is missing here).
 pub fn leave_remote(home: &Path, remote: &Remote, bridge: &Arc<Bridge>, peers: &Arc<Peers>, resource_dir: Option<PathBuf>) -> Result<RemoteStatus, String> {
-    clear_mode(home)?;
-    if remote.active() {
-        remote.stop();
-        bridge.start(resource_dir);
-        peers.start_all();
-    }
+    peers.switch_scope(None, None, || clear_mode(home), |_| {
+        if remote.active() {
+            remote.stop();
+            bridge.start(resource_dir);
+        }
+    })?;
     Ok(remote.status())
 }
 

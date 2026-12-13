@@ -34,7 +34,6 @@ export interface VoiceLiveHandlers {
   onSpeakingChange?: (speaking: boolean) => void;
 }
 
-const CLOSE_TIMEOUT_MS = 15_000;
 const ICE_GATHER_TIMEOUT_MS = 10_000;
 const APPEND_CHAR_LIMIT = 1_400;
 const CONTEXT_WINDOW_MS = 5 * 60_000;
@@ -107,26 +106,32 @@ export function delegationPrompt(context: LiveTranscriptFragment[]): { context: 
   return { context: transcript, prompt: prompt || transcript.slice(-400) };
 }
 
-async function waitForIceGathering(connection: RTCPeerConnection): Promise<void> {
-  if (connection.iceGatheringState === "complete") return;
+async function waitForIceGathering(connection: RTCPeerConnection, signal: AbortSignal): Promise<void> {
+  if (connection.iceGatheringState === "complete" || signal.aborted) return;
   await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      connection.removeEventListener("icegatheringstatechange", onState);
-      resolve();
-    }, ICE_GATHER_TIMEOUT_MS);
-    const onState = () => {
-      if (connection.iceGatheringState !== "complete") return;
+    const cleanup = () => {
       window.clearTimeout(timer);
       connection.removeEventListener("icegatheringstatechange", onState);
+      signal.removeEventListener("abort", onAbort);
+      connection.removeEventListener("connectionstatechange", onConnection);
+    };
+    const onAbort = () => {
+      cleanup();
       resolve();
     };
-    connection.addEventListener("icegatheringstatechange", onState);
-    connection.addEventListener("connectionstatechange", () => {
+    const timer = window.setTimeout(onAbort, ICE_GATHER_TIMEOUT_MS);
+    const onState = () => {
+      if (connection.iceGatheringState === "complete") onAbort();
+    };
+    const onConnection = () => {
       if (connection.connectionState === "failed") {
-        window.clearTimeout(timer);
+        cleanup();
         reject(new Error("WebRTC connection failed"));
       }
-    });
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    connection.addEventListener("icegatheringstatechange", onState);
+    connection.addEventListener("connectionstatechange", onConnection);
   });
 }
 
@@ -137,7 +142,7 @@ export class VoiceLiveSession {
   private peer: RTCPeerConnection | null = null;
   private events: RTCDataChannel | null = null;
   private microphone: MediaStream | null = null;
-  private closeTimer: number | null = null;
+  private readonly controller = new AbortController();
   private finalized = false;
   private started = false;
   private eventCounter = 0;
@@ -182,6 +187,7 @@ export class VoiceLiveSession {
   }
 
   async start(history: VoiceLiveHistoryMessage[]): Promise<void> {
+    if (this.finalized) return;
     if (this.peer) throw new Error("GPT-Live session already started");
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection !== "function") {
       throw new DOMException("WebRTC voice is unavailable in this window", "NotSupportedError");
@@ -191,6 +197,7 @@ export class VoiceLiveSession {
     this.peer = connection;
 
     connection.addEventListener("track", (event) => {
+      if (this.finalized) return;
       const stream = new MediaStream([event.track]);
       this.audio.srcObject = stream;
       void this.audio.play().catch(() => {});
@@ -202,11 +209,16 @@ export class VoiceLiveSession {
       }
     });
 
-    this.microphone = await navigator.mediaDevices.getUserMedia({
+    const microphone = await navigator.mediaDevices.getUserMedia({
       audio: { autoGainControl: true, echoCancellation: true, noiseSuppression: true },
     });
-    for (const track of this.microphone.getAudioTracks()) {
-      connection.addTrack(track, this.microphone);
+    if (this.finalized) {
+      microphone.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.microphone = microphone;
+    for (const track of microphone.getAudioTracks()) {
+      connection.addTrack(track, microphone);
     }
 
     const events = connection.createDataChannel("oai-events");
@@ -217,13 +229,16 @@ export class VoiceLiveSession {
     });
 
     const offer = await connection.createOffer();
+    if (this.finalized) return;
     await connection.setLocalDescription(offer);
-    await waitForIceGathering(connection);
+    await waitForIceGathering(connection, this.controller.signal);
+    if (this.finalized) return;
 
     const sdp = connection.localDescription?.sdp;
     if (!sdp) throw new Error("Missing local SDP offer");
 
     const response = await this.exchangeSdp(sdp, history);
+    if (this.finalized) return;
     if (!response?.sdp) throw new Error("GPT-Live session creation failed");
     this.sessionId = response.session_id || null;
     await connection.setRemoteDescription({ sdp: response.sdp, type: "answer" });
@@ -265,6 +280,7 @@ export class VoiceLiveSession {
   }
 
   private handleEvent(raw: string): void {
+    if (this.finalized) return;
     let event: LiveServerEvent;
     try {
       event = JSON.parse(raw) as LiveServerEvent;
@@ -343,20 +359,19 @@ export class VoiceLiveSession {
 
   close(): void {
     if (this.finalized) return;
-    if (!this.send({ type: "session.close" })) {
+    try {
+      this.send({ type: "session.close" });
+    } catch {
+      // The connection may have closed as the call ended.
+    } finally {
       this.finish("close_requested", null);
-      return;
     }
-    this.closeTimer = window.setTimeout(() => this.finish("close_requested", null), CLOSE_TIMEOUT_MS);
   }
 
   private finish(reason: string, usageSeconds: number | null): void {
     if (this.finalized) return;
     this.finalized = true;
-    if (this.closeTimer !== null) {
-      window.clearTimeout(this.closeTimer);
-      this.closeTimer = null;
-    }
+    this.controller.abort();
     if (this.speakingProbe !== null) {
       window.clearInterval(this.speakingProbe);
       this.speakingProbe = null;

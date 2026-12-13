@@ -52,11 +52,12 @@ export interface PcmCapture {
 export async function startPcmCapture(
   stream: MediaStream,
   onChunk: (pcmBase64: string, level: number) => void,
+  signal?: AbortSignal,
 ): Promise<PcmCapture | null> {
   const AC =
     (globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext ||
     (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AC) return null;
+  if (!AC || signal?.aborted) return null;
 
   let ctx: AudioContext | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
@@ -65,33 +66,50 @@ export async function startPcmCapture(
   let proc: ScriptProcessorNode | null = null;
   let blobUrl: string | null = null;
   let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    signal?.removeEventListener("abort", stop);
+    if (worklet) worklet.port.onmessage = null;
+    if (proc) proc.onaudioprocess = null;
+    for (const node of [worklet, proc, source, sink]) {
+      try {
+        node?.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    blobUrl = null;
+    void ctx?.close().catch(() => {});
+    ctx = null;
+  };
 
   const deliver = (samples: Float32Array) => {
     if (stopped || !samples.length) return;
     onChunk(float32ToS16leBase64(samples), rms(samples));
   };
 
+  signal?.addEventListener("abort", stop, { once: true });
   try {
-    ctx = new AC();
-    if (ctx.state === "suspended") {
-      await ctx.resume().catch(() => {});
+    const context = new AC();
+    ctx = context;
+    if (context.state === "suspended") {
+      await context.resume().catch(() => {});
     }
-    source = ctx.createMediaStreamSource(stream);
-    sink = ctx.createGain();
+    if (stopped) return null;
+    source = context.createMediaStreamSource(stream);
+    sink = context.createGain();
     sink.gain.value = 0;
-    sink.connect(ctx.destination);
+    sink.connect(context.destination);
 
     let wired = false;
-    if (typeof AudioWorkletNode === "function" && ctx.audioWorklet && typeof URL.createObjectURL === "function") {
+    if (typeof AudioWorkletNode === "function" && context.audioWorklet && typeof URL.createObjectURL === "function") {
       try {
         blobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
-        await ctx.audioWorklet.addModule(blobUrl);
-        if (stopped) {
-          URL.revokeObjectURL(blobUrl);
-          void ctx.close().catch(() => {});
-          return null;
-        }
-        worklet = new AudioWorkletNode(ctx, "omher-pcm-processor", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+        await context.audioWorklet.addModule(blobUrl);
+        if (stopped) return null;
+        worklet = new AudioWorkletNode(context, "omher-pcm-processor", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
         worklet.port.onmessage = (ev: MessageEvent<Float32Array>) => {
           if (ev.data instanceof Float32Array) deliver(ev.data);
         };
@@ -99,6 +117,7 @@ export async function startPcmCapture(
         worklet.connect(sink);
         wired = true;
       } catch {
+        if (stopped) return null;
         if (blobUrl) {
           URL.revokeObjectURL(blobUrl);
           blobUrl = null;
@@ -107,7 +126,7 @@ export async function startPcmCapture(
     }
 
     if (!wired) {
-      proc = ctx.createScriptProcessor(4096, 1, 1);
+      proc = context.createScriptProcessor(4096, 1, 1);
       proc.onaudioprocess = (ev) => {
         const ch = ev.inputBuffer.getChannelData(0);
         if (ch.length) deliver(new Float32Array(ch));
@@ -115,46 +134,9 @@ export async function startPcmCapture(
       source.connect(proc);
       proc.connect(sink);
     }
+    return { sampleRate: Math.min(48000, Math.max(8000, Math.round(context.sampleRate || 16000))), stop };
   } catch {
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
-    void ctx?.close().catch(() => {});
+    stop();
     return null;
   }
-
-  const rate = Math.min(48000, Math.max(8000, Math.round(ctx.sampleRate || 16000)));
-  return {
-    sampleRate: rate,
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      if (worklet) {
-        worklet.port.onmessage = null;
-        try {
-          worklet.disconnect();
-        } catch {
-          /* ignore */
-        }
-      }
-      if (proc) {
-        proc.onaudioprocess = null;
-        try {
-          proc.disconnect();
-        } catch {
-          /* ignore */
-        }
-      }
-      try {
-        source?.disconnect();
-        sink?.disconnect();
-      } catch {
-        /* ignore */
-      }
-      if (blobUrl) {
-        URL.revokeObjectURL(blobUrl);
-        blobUrl = null;
-      }
-      void ctx?.close().catch(() => {});
-      ctx = null;
-    },
-  };
 }

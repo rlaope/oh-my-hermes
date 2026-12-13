@@ -1,0 +1,136 @@
+name: omher mobile
+
+# omher mobile (apps/omher-mobile): the phone client's typecheck, production build, unit tests and Playwright suite
+# against disposable fixtures, plus the SSH crate's tests, including the OpenSSH run against a disposable loopback
+# sshd and the real desktop bridge. The client compiles desktop sources, and the SSH crate embeds the desktop bridge
+# and derives its bootstrap from peers.rs and bridge.rs, so changes there run this too. Android and iOS packages are
+# built by hand (apps/omher-mobile/README.md).
+
+on:
+  pull_request:
+    paths:
+      - "apps/omher-mobile/**"
+      # Desktop sources the phone client compiles (protocol, i18n, store, voice, cards, theme), the desktop
+      # dependencies they resolve, and the voice harness and mock bridge (with the fixtures it loads at
+      # startup) its Playwright specs use.
+      - "apps/omher/src/**"
+      - "apps/omher/package.json"
+      - "apps/omher/pnpm-lock.yaml"
+      - "apps/omher/pnpm-workspace.yaml"
+      - "apps/omher/e2e/voice-harness.ts"
+      - "apps/omher/e2e/mock-bridge.mjs"
+      - "apps/omher/e2e/fixtures/**"
+      # What the SSH crate embeds or derives at build time.
+      - "apps/omher/bridge/omher_bridge.py"
+      - "apps/omher/src-tauri/src/peers.rs"
+      - "apps/omher/src-tauri/src/bridge.rs"
+      - "apps/omher/scripts/linux-build-deps.sh"
+      - "docs/OMHER-BOUNDARY.md"
+      - "tests/test_omher_boundary.py"
+      - ".github/workflows/omher-mobile.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: omher-mobile-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install pnpm
+        run: npm install --global pnpm@11
+      - name: Locate pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: omher-mobile-pnpm-${{ runner.os }}-${{ hashFiles('apps/omher/pnpm-lock.yaml', 'apps/omher-mobile/pnpm-lock.yaml') }}
+          restore-keys: |
+            omher-mobile-pnpm-${{ runner.os }}-
+      # The shared desktop sources resolve their packages from apps/omher/node_modules.
+      - name: Install the desktop dependencies
+        working-directory: apps/omher
+        run: pnpm install --frozen-lockfile
+      - name: Install dependencies
+        working-directory: apps/omher-mobile
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck and production build
+        working-directory: apps/omher-mobile
+        run: pnpm build
+      - name: Unit tests (vitest)
+        working-directory: apps/omher-mobile
+        run: pnpm test
+      # CJK fonts: the Korean layouts are checked for overflow.
+      - name: Install Chromium and its Linux libraries, with CJK fonts
+        working-directory: apps/omher-mobile
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      # playwright.config.ts builds and serves the fixture app through Corepack's pinned pnpm.
+      - name: End-to-end tests against disposable fixtures
+        working-directory: apps/omher-mobile
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+          OMHER_MOBILE_E2E_RESULTS: ${{ runner.temp }}/omher-mobile-e2e
+        run: pnpm e2e
+      - name: Keep the Playwright traces of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omher-mobile-e2e-results
+          path: ${{ runner.temp }}/omher-mobile-e2e
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ssh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
+      - name: Install the bridge's test dependencies
+        run: python -m pip install "websockets>=14" pyyaml "ruamel.yaml>=0.18"  # ruamel: the YAML of Hermes 0.22+
+      # omher.yml runs these only for desktop paths; a mobile-only change needs rules 101 and 102 checked too.
+      - name: Boundary pins
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest tests.test_omher_boundary -v
+      # The test starts its own sshd as the runner user; sshd still needs its privilege-separation directory.
+      - name: Install the OpenSSH server
+        timeout-minutes: 15
+        run: |
+          [ -x /usr/sbin/sshd ] || bash apps/omher/scripts/linux-build-deps.sh openssh-server
+          sudo install -d -m 0755 /run/sshd
+      # The crate's own lockfile is not committed. Start from the app's, so the tests resolve the shipped
+      # versions; only test-only crates are added to it.
+      - name: Use the mobile app's dependency versions
+        run: cp apps/omher-mobile/src-tauri/Cargo.lock apps/omher-mobile/src-tauri/ssh/Cargo.lock
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "apps/omher-mobile/src-tauri/ssh -> target"
+      - name: SSH crate tests
+        working-directory: apps/omher-mobile/src-tauri/ssh
+        run: cargo test
+      - name: OpenSSH interoperability (real sshd and bridge, buffered head, cached copy)
+        working-directory: apps/omher-mobile/src-tauri/ssh
+        timeout-minutes: 5
+        run: |
+          OMHER_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')" \
+            cargo test --test openssh -- --ignored

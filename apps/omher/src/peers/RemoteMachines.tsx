@@ -61,7 +61,6 @@ export function RemoteMachines() {
   const [open, setOpen] = useState<string | null>(null);
   // a countdown ticks each second; "up for" and "ago" every ten
   const now = useNow(peers.some((p) => !!p.connected_at || !!p.events?.length), peers.some((p) => p.state === "reconnecting" && !!p.retry_at) ? 1000 : 10_000);
-  // on a server (rule 47) other computers are that server's to reach: no peer link starts from here
   const remote = useServerMode().mode === "remote";
   return (
     <div className="peer-set" data-testid="remote-machines">
@@ -69,7 +68,7 @@ export function RemoteMachines() {
       <CloudMachines />
       <div className="st-gh">{t("peer.machines")}</div>
       <div className="st-grp">
-        {peers.length === 0 && (
+        {peers.length === 0 && !remote && (
           <div className="st-row">
             <div className="st-k">
               <b>{t("peer.noMachines")}</b>
@@ -116,7 +115,7 @@ export function RemoteMachines() {
                   ))}
                 </ol>
               )}
-              {forwards.some((f) => f.peer === p.id) && (
+              {!remote && forwards.some((f) => f.peer === p.id) && (
                 <ul className="peer-fwd" aria-label={t("fwd.title")} data-testid={`remote-forwards-${p.id}`}>
                   {forwards
                     .filter((f) => f.peer === p.id)
@@ -159,8 +158,8 @@ export function RemoteMachines() {
                 </>
               ) : (
                 <>
-                  {p.state === "failed" && p.mode !== "ssh" && (
-                    <button type="button" className="st-btn" onClick={() => void retryPeer(p.id)} data-testid={`remote-retry-${p.id}`}>
+                  {(p.state === "failed" || (remote && p.state === "reconnecting")) && p.mode !== "ssh" && (
+                    <button type="button" className="st-btn" onClick={() => void retryPeer(p.id).catch((e) => setErr(String((e as { message?: string })?.message ?? e)))} data-testid={`remote-retry-${p.id}`}>
                       {t("peer.retry")}
                     </button>
                   )}
@@ -172,28 +171,20 @@ export function RemoteMachines() {
             </div>
           </div>
         ))}
-        {remote ? (
-          <div className="st-row" data-testid="remote-add-off">
-            <div className="st-k">
-              <span>{t("remote.noPeers")}</span>
-            </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t(remote ? "remote.addServer" : "peer.add")}</b>
+            <span>{t(remote ? "remote.addServerHint" : "peer.addHint")}</span>
           </div>
-        ) : (
-          <div className="st-row">
-            <div className="st-k">
-              <b>{t("peer.add")}</b>
-              <span>{t("peer.addHint")}</span>
-            </div>
-            <div className="st-v">
-              <button type="button" className="st-btn" onClick={() => setAdding(true)} data-testid="remote-add">
-                {t("peer.title")}
-              </button>
-            </div>
+          <div className="st-v">
+            <button type="button" className="st-btn" onClick={() => setAdding(true)} data-testid="remote-add">
+              {t("peer.title")}
+            </button>
           </div>
-        )}
+        </div>
       </div>
       {err && <p className="peer-warn" role="alert">{err}</p>}
-      {adding && !remote && <AttachCard seed={{}} onClose={() => setAdding(false)} />}
+      {adding && <AttachCard key={String(remote)} seed={{}} onClose={() => setAdding(false)} />}
     </div>
   );
 }
