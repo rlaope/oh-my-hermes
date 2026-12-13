@@ -12,8 +12,9 @@ picker is open. It holds no IO: the app sends the list call, feeds keys in,
 and runs the switch with the id it gets back.
 
 Keys: Up/Down move one session, PageUp/PageDown one page, past the headings;
-printable text filters (by title, first prompt or id, ignoring case), keeping
-the headings of the groups with a match, and Backspace takes a filter
+printable text filters (exact titles, title prefixes, other title substrings,
+first prompt or id, then fuzzy matches, ignoring case), keeping groups
+within each match level, and Backspace takes a filter
 character back; Enter picks the highlighted row; Esc or Ctrl+C closes.
 Ctrl+G loads older conversations when offered; the filter applies to all loaded rows.
 
@@ -377,10 +378,8 @@ def _messages(count: int, digits: int) -> str:
 
 
 def _matches(needle: str, value: str) -> bool:
-    """Match a casefolded needle without scoring or allocating a search matrix."""
+    """Check for scattered characters after literal matches have already been ranked."""
     value = value.casefold()
-    if needle in value:
-        return True
     if len(needle) > len(value):
         return False
     start = 0
@@ -390,6 +389,41 @@ def _matches(needle: str, value: str) -> bool:
             return False
         start = at + 1
     return True
+
+
+_FUZZY = 4
+
+
+def _match_rank(needle: str, row: SessionRow, *, table: bool) -> int:
+    """Rank literal matches first. Callers verify scattered matches separately."""
+    title = row.title.strip().casefold()
+    if title == needle:
+        return 0
+    if title.startswith(needle):
+        return 1
+    if needle in title:
+        return 2
+    if needle in row.preview.casefold() or needle in row.id.casefold():
+        return 3
+    if table and any(needle in name.casefold() for name in row.lineage if name != row.id):
+        return 3
+    return _FUZZY
+
+
+def _match_groups(rows: list[SessionRow], needle: str, *, table: bool) -> list[list[SessionRow]]:
+    """Keep the usual profile or day ordering within each level of relevance."""
+    if not needle:
+        return [rows]
+    groups: list[list[SessionRow]] = [[] for _ in range(_FUZZY + 1)]
+    for row in rows:
+        groups[_match_rank(needle, row, table=table)].append(row)
+    if table:
+        # Thousands of local rows: check for a subsequence without building a score matrix.
+        groups[_FUZZY] = [row for row in groups[_FUZZY] if any(
+            _matches(needle, value) for value in (row.title, row.preview, row.id, *row.lineage))]
+    else:
+        groups[_FUZZY] = subsequence_tail(groups[_FUZZY], needle, lambda row: (row.title, row.preview, row.id))
+    return [group for group in groups if group]
 
 
 @dataclass
@@ -426,7 +460,7 @@ class SessionPicker:
     open_deadline: float = 0.0  # only armed while opening_local is set
     deleted_inventory: set[tuple[str, str]] = field(default_factory=set)
     waiting_by_profile: dict[str, frozenset[str]] = field(default_factory=dict)
-    _focus_current_on_arrival: bool = field(default=True, init=False, repr=False)
+    _focus_on_arrival: bool = field(default=True, init=False, repr=False)
     _table_cache: tuple[tuple[str, str, str], list[SessionRow]] | None = field(
         default=None, init=False, repr=False, compare=False)
 
@@ -449,14 +483,19 @@ class SessionPicker:
 
     def _restore_selection(self, selected: SessionRow | None) -> None:
         shown = self.visible()
-        if self.profiles is not None and self._focus_current_on_arrival:
+        if self.profiles is not None and self._focus_on_arrival and not self.query:
             for i, row in enumerate(shown):
                 if self._current(row):
                     self.index = i
-                    self._focus_current_on_arrival = False
+                    self._focus_on_arrival = False
                     return
         self.index = next((i for i, row in enumerate(shown) if selected is not None and (
             row.key == selected.key or self.same_lineage(row, selected))), 0)
+        if self._focus_on_arrival and self.query and self.index:
+            # A stronger match may arrive with the other half of the inventory.
+            needle, table = self.query.casefold(), self.profiles is not None
+            if _match_rank(needle, shown[0], table=table) < _match_rank(needle, shown[self.index], table=table):
+                self.index = 0
 
     def add_local(self, profiles: list[str], rows: list[SessionRow]) -> None:
         """Only the authenticated list contributes actions; matching local rows supply display metadata."""
@@ -563,27 +602,27 @@ class SessionPicker:
             if self._table_cache is not None and self._table_cache[0] == cache_key:
                 return self._table_cache[1]
             rows = [row for row in self.rows if row.profile == scope] if scope else self.rows
-            needle = cache_key[1]
-            if needle:
-                # This table ranks by recency, so it needs a match, not a fuzzy score.
-                rows = [row for row in rows if any(_matches(needle, value) for value in
-                        (row.title, row.preview, row.id, *row.lineage))]
-            shown = sorted(rows, key=lambda row: (
-                not self._needs_you(row), bool(scope) and not self._current(row), -(row.activity_at or row.started_at)))
-            if not scope:
-                # First encounter ranks each profile by its newest row in that section, before promoting current.
-                tagged: dict[str, list[SessionRow]] = {}
-                untagged: dict[str, list[SessionRow]] = {}
-                for row in shown:
-                    (tagged if self._needs_you(row) else untagged).setdefault(row.profile, []).append(row)
-                shown = [
-                    row for section in (tagged, untagged) for group in section.values()
-                    for row in sorted(group, key=self._current, reverse=True)
-                ]
+            shown = [row for group in _match_groups(rows, cache_key[1], table=True)
+                     for row in self._table_order(group, scope)]
             self._table_cache = cache_key, shown
             return shown
-        kept = subsequence_tail(self.rows, self.query, lambda row: (row.title, row.preview, row.id))
-        return sorted(kept, key=self._rank) if self.now > 0 else kept
+        groups = _match_groups(self.rows, self.query.casefold(), table=False)
+        return [row for group in groups for row in (sorted(group, key=self._rank) if self.now > 0 else group)]
+
+    def _table_order(self, rows: list[SessionRow], scope: str) -> list[SessionRow]:
+        shown = sorted(rows, key=lambda row: (
+            not self._needs_you(row), bool(scope) and not self._current(row), -(row.activity_at or row.started_at)))
+        if not scope:
+            # First encounter ranks each profile by its newest row in that section, before promoting current.
+            tagged: dict[str, list[SessionRow]] = {}
+            untagged: dict[str, list[SessionRow]] = {}
+            for row in shown:
+                (tagged if self._needs_you(row) else untagged).setdefault(row.profile, []).append(row)
+            shown = [
+                row for section in (tagged, untagged) for group in section.values()
+                for row in sorted(group, key=self._current, reverse=True)
+            ]
+        return shown
 
     def _current(self, row: SessionRow) -> bool:
         if row.local is None:
@@ -622,10 +661,10 @@ class SessionPicker:
         if event.name == ESCAPE or _ctrl(event, "c"):
             return PickerAction(CLOSE)
         if _ctrl(event, "g") and self.next_page and not self.loading_older:
-            self._focus_current_on_arrival = False
+            self._focus_on_arrival = False
             return PickerAction(LOAD_OLDER)
         if self.profiles and event.name == TAB and not (event.alt or event.ctrl):
-            self._focus_current_on_arrival = False
+            self._focus_on_arrival = False
             selected = self.selected()
             self.profile_index = (self.profile_index + (-1 if event.shift else 1)) % (1 + len(self.profiles))
             self._restore_selection(selected)
@@ -633,12 +672,12 @@ class SessionPicker:
         shown = self.visible()
         renaming = _ctrl(event, "r")
         if renaming or deleting:
-            self._focus_current_on_arrival = False
+            self._focus_on_arrival = False
             if shown:
                 self._edit(shown[min(self.index, len(shown) - 1)], rename=renaming)
             return None
         if event.name == ENTER:
-            self._focus_current_on_arrival = False
+            self._focus_on_arrival = False
             if not shown:
                 return None
             row = shown[min(self.index, len(shown) - 1)]
@@ -648,7 +687,7 @@ class SessionPicker:
         steps = {UP: -1, DOWN: 1, PAGE_UP: -self.page, PAGE_DOWN: self.page}
         step = list_nav_step(event) or steps.get(event.name, 0)
         if step:
-            self._focus_current_on_arrival = False
+            self._focus_on_arrival = False
             if shown:
                 self.index = min(max(self.index + step, 0), len(shown) - 1)
         elif event.name == BACKSPACE:
@@ -658,7 +697,7 @@ class SessionPicker:
         return None
 
     def _filter(self, query: str) -> None:
-        self._focus_current_on_arrival = False
+        self._focus_on_arrival = bool(query)
         self.query = query
         self.index = 0
 
@@ -792,10 +831,12 @@ class SessionPicker:
         shown = self.visible()
         self.index = min(self.index, max(len(shown) - 1, 0))
         entries: list[SessionRow | str] = []  # a session's row, or a day group's heading before its first
+        previous = ""
         for row in shown:
             group = self._group(row)
-            if group not in entries:
+            if group != previous:
                 entries.append(group)
+                previous = group
             entries.append(row)
         ages = max((cell_width(age_text(row.activity_at or row.started_at, now)) for row in shown), default=0)
         digits = max((len(str(row.message_count)) for row in shown), default=1)
