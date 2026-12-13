@@ -128,7 +128,7 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
 def _add_update_check_commands(sub) -> None:
     group = sub.add_parser(
         "update-check",
-        help="Configure the opt-in startup check that compares this install against origin/main.",
+        help="Configure the opt-in startup check against the main branch of rlaope/oh-my-hermes.",
     )
     group_sub = group.add_subparsers(dest="update_check_command", required=True)
 
