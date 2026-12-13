@@ -741,6 +741,8 @@ export const zh: Record<Key, string> = {
   "look.zoom": "界面缩放",
   "look.zoomAlias": "ui zoom scale shrink resize smaller larger 界面 缩放 放大 缩小 比例",
   "look.zoomHint": "缩放整个窗口（⌘= / ⌘- / ⌘0，或让智能体通过 layout.json 调整）。",
+  "look.extras": "视觉效果",
+  "look.extrasAlias": "visual extras effects animations motion aura blobs character 3d 视觉 效果 动画 光晕 小团子 角色",
   "look.aura": "输入框光晕效果",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect 光晕 粒子 雪花 输入框 动效",
   "look.auraHint": "输入消息时在输入框上方与两侧显示柔和光晕和飘落雪花粒子。",

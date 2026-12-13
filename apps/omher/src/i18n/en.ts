@@ -743,6 +743,8 @@ export const en = {
   "look.zoom": "UI zoom",
   "look.zoomAlias": "ui zoom scale shrink resize smaller larger",
   "look.zoomHint": "Scales the whole window (⌘= / ⌘- / ⌘0, or ask an agent via layout.json).",
+  "look.extras": "Visual extras",
+  "look.extrasAlias": "visual extras effects animations motion aura blobs character 3d",
   "look.aura": "Composer aura",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect",
   "look.auraHint": "Soft ambient aura and falling snow particles around the message box when typing",

@@ -26,7 +26,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
   const rootRef = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<ContextSnap | null>(null);
   const [open, setOpen] = useState(inline);
-  const [btwOpen, setBtwOpen] = useState(inline);
+  const [btwOpen, setBtwOpen] = useState(false);
   const [btwText, setBtwText] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -49,7 +49,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
     let dead = false;
     setCtx(null);
     setOpen(inline);
-    setBtwOpen(inline);
+    setBtwOpen(false);
     setConfirmReset(false);
     setStatusLine(null);
     void loadCtx(() => dead);
@@ -141,6 +141,11 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         <span>{t("ctx.title")}</span>
         {ctxBadge && <span className="pn-badge">{ctxBadge}</span>}
       </div>
+      {pct !== null && (
+        <div className="sess-bar" aria-hidden="true">
+          <div className="sess-bar-fill" style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
+        </div>
+      )}
       {((ctx && ctx.context_max > 0) || cacheLabel) && (
         <div className="sess-pop-meta">
           <span>
@@ -164,11 +169,9 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         </div>
       )}
       <div className="sess-pop-actions">
-        {!inline && (
-          <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
-            {t("ctx.btw")}
-          </button>
-        )}
+        <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
+          {t("ctx.btw")}
+        </button>
         <button
           type="button"
           className="pn-btn"

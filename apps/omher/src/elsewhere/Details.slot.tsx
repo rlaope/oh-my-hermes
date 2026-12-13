@@ -127,9 +127,9 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
   const chat = s.chats[bot.name];
   const now = useNow(open && away.some((a) => a.running));
   const [all, setAll] = useState(false);
-  const [tool, setTool] = useState<"session" | "rollback" | "subagents" | "desktop" | null>(null);
+  const [tool, setTool] = useState<"session" | "rollback" | "subagents" | "desktop" | null>("session");
   useEffect(() => {
-    setTool(null);
+    setTool("session");
   }, [bot.name]);
   // Running sessions first, then most recent; a short list keeps Routines on screen.
   const sorted = [...away].sort((x, y) => Number(y.running) - Number(x.running) || y.last_active - x.last_active);
@@ -173,6 +173,51 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
       </div>
       <div className="ew-scroll">
         <DetailsOverview bot={bot} onOpenSubagents={() => setTool("subagents")} />
+        <div className="ew-sec" data-testid="details-tools-sec">
+          {tr("pn.tools")}
+        </div>
+        <div className="pn-actions" style={{ marginBottom: 8 }} data-testid="details-tools">
+          <button
+            type="button"
+            className={`pn-btn${tool === "session" ? " on" : ""}`}
+            aria-expanded={tool === "session"}
+            onClick={() => setTool((cur) => (cur === "session" ? null : "session"))}
+            data-testid="details-tool-session"
+          >
+            {tr("ctx.btw")}
+          </button>
+          <button
+            type="button"
+            className={`pn-btn${tool === "rollback" ? " on" : ""}`}
+            aria-expanded={tool === "rollback"}
+            onClick={() => setTool((cur) => (cur === "rollback" ? null : "rollback"))}
+            data-testid="details-tool-rollback"
+          >
+            {tr("pn.rollback")}
+          </button>
+          <button
+            type="button"
+            className={`pn-btn${tool === "subagents" ? " on" : ""}`}
+            aria-expanded={tool === "subagents"}
+            onClick={() => setTool((cur) => (cur === "subagents" ? null : "subagents"))}
+            data-testid="details-tool-subagents"
+          >
+            {tr("pn.subagents")}
+          </button>
+          <button
+            type="button"
+            className={`pn-btn${tool === "desktop" ? " on" : ""}`}
+            aria-expanded={tool === "desktop"}
+            onClick={() => setTool((cur) => (cur === "desktop" ? null : "desktop"))}
+            data-testid="details-tool-desktop"
+          >
+            {tr("desk.title")}
+          </button>
+        </div>
+        {open && tool === "session" && <SessionToolsBar bot={bot} session={s.ui.thread ?? undefined} inline />}
+        {open && tool === "rollback" && <RollbackTab bot={bot} />}
+        {open && tool === "subagents" && <SubagentsTab bot={bot} />}
+        {open && tool === "desktop" && <BotDesktopCard bot={bot} />}
         <div className="ew-sec" data-testid="where-sec">
           {tr("pn.where", { bot: bot.display_name })}
           <span>{away.length + 1}</span>
@@ -301,51 +346,6 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
             ))}
           </ul>
         )}
-        <div className="ew-sec" data-testid="details-tools-sec">
-          {tr("pn.tools")}
-        </div>
-        <div className="pn-actions" style={{ marginBottom: 8 }} data-testid="details-tools">
-          <button
-            type="button"
-            className={`pn-btn${tool === "session" ? " on" : ""}`}
-            aria-expanded={tool === "session"}
-            onClick={() => setTool((cur) => (cur === "session" ? null : "session"))}
-            data-testid="details-tool-session"
-          >
-            {tr("ctx.btw")}
-          </button>
-          <button
-            type="button"
-            className={`pn-btn${tool === "rollback" ? " on" : ""}`}
-            aria-expanded={tool === "rollback"}
-            onClick={() => setTool((cur) => (cur === "rollback" ? null : "rollback"))}
-            data-testid="details-tool-rollback"
-          >
-            {tr("pn.rollback")}
-          </button>
-          <button
-            type="button"
-            className={`pn-btn${tool === "subagents" ? " on" : ""}`}
-            aria-expanded={tool === "subagents"}
-            onClick={() => setTool((cur) => (cur === "subagents" ? null : "subagents"))}
-            data-testid="details-tool-subagents"
-          >
-            {tr("pn.subagents")}
-          </button>
-          <button
-            type="button"
-            className={`pn-btn${tool === "desktop" ? " on" : ""}`}
-            aria-expanded={tool === "desktop"}
-            onClick={() => setTool((cur) => (cur === "desktop" ? null : "desktop"))}
-            data-testid="details-tool-desktop"
-          >
-            {tr("desk.title")}
-          </button>
-        </div>
-        {open && tool === "session" && <SessionToolsBar bot={bot} session={s.ui.thread ?? undefined} inline />}
-        {open && tool === "rollback" && <RollbackTab bot={bot} />}
-        {open && tool === "subagents" && <SubagentsTab bot={bot} />}
-        {open && tool === "desktop" && <BotDesktopCard bot={bot} />}
       </div>
     </div>
   );

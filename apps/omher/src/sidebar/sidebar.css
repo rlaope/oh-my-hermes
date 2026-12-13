@@ -370,8 +370,9 @@
 .side-foot {
   margin-top: auto;
   display: grid;
-  gap: 1px;
-  padding-top: 6px;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
   flex: none;
 }
 /* spacing (2026-11-16): Automations, Plugins and Settings are one row of icon buttons (their names in the tooltip
@@ -427,14 +428,20 @@
 }
 .nav.nav-i {
   position: relative;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   justify-content: center;
   flex: none;
+  opacity: 0.72;
+  transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
+}
+.nav.nav-i:hover,
+.nav.nav-i.on {
+  opacity: 1;
 }
 .nav.nav-i svg {
-  width: 18px;
+  width: 16px;
   height: 16px;
 }
 .nav.nav-i:focus-visible {
@@ -1949,13 +1956,13 @@ body.row-dragging .bot-w .bot-new {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 22px;
-  padding: 1px;
-  margin: 0 0 5px;
+  height: 24px;
+  padding: 2px;
+  margin: 0 0 6px;
   border: 0;
-  border-radius: var(--r);
-  background: var(--raise);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--raise2) 55%, transparent);
+  box-shadow: none;
   flex: none;
 }
 .side-mode-btn {
@@ -1965,7 +1972,7 @@ body.row-dragging .bot-w .bot-new {
   line-height: 20px;
   padding: 0 6px;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: 5px;
   background: transparent;
   color: var(--muted);
   font-size: 11px;
@@ -1987,14 +1994,12 @@ body.row-dragging .bot-w .bot-new {
   background: var(--seg-on);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 [data-theme="light"] .side-mode-btn.on,
 [data-theme="light"] .side-mode-btn.active,
 [data-theme="light"] .side-mode-btn[aria-selected="true"] {
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.08),
-    inset 0 0 0 1px var(--line);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .side-mode-btn:focus-visible,
 .side-rail-btn:focus-visible {

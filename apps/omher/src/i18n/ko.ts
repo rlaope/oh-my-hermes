@@ -741,6 +741,8 @@ export const ko: Record<Key, string> = {
   "look.zoom": "화면 배율",
   "look.zoomAlias": "ui zoom scale shrink resize smaller larger 화면 배율 확대 축소 크기",
   "look.zoomHint": "창 전체를 확대하거나 줄여요 (⌘= / ⌘- / ⌘0 또는 에이전트에게 layout.json으로 요청).",
+  "look.extras": "시각 효과",
+  "look.extrasAlias": "visual extras effects animations motion aura blobs character 3d 시각 효과 애니메이션 오라 블롭 캐릭터",
   "look.aura": "입력창 오라 효과",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect 오라 파티클 눈 입력창 효과 애니메이션",
   "look.auraHint": "메시지를 입력할 때 입력창 위와 옆면에 부드러운 오라와 눈 파티클을 보여 줘요",
