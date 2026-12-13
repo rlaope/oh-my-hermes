@@ -312,9 +312,50 @@ const OPS: Record<string, (p: Json) => unknown> = {
       setTimeout(() => hooks.folder(b.name, String(p.session), text), 0);
       return { input_id: "preview" };
     }
+    if (/^\/(?:new|reset|clear)$/i.test(text.trim())) {
+      history[b.name] = [];
+      const res = { session_id: `main-${b.name}`, target_session_id: `fresh-${Date.now()}`, previous_target_session_id: `prev-${b.name}` };
+      setTimeout(() => broadcast({ event: "chat.reset", bot: b.name, ...res }), 0);
+      return { input_id: "preview", reset: true };
+    }
     history[b.name].push({ id: `u-${Math.random().toString(36).slice(2, 9)}`, role: "user", text, ts: nowS() });
     setTimeout(() => hooks.send(b.name, text), 0);
     return { input_id: "preview" };
+  },
+  "chat.reset": (p) => {
+    const b = need(p);
+    if (p.session) {
+      const th = (threads[b.name] ?? []).find((x) => x.thread === p.session);
+      if (th) th.msgs = [];
+      const res = { session_id: String(p.session), target_session_id: `fresh-${Date.now()}`, previous_target_session_id: String(p.session) };
+      setTimeout(() => broadcast({ event: "chat.reset", bot: b.name, session: String(p.session), ...res }), 0);
+      return res;
+    }
+    history[b.name] = [];
+    const res = { session_id: `main-${b.name}`, target_session_id: `fresh-${Date.now()}`, previous_target_session_id: `prev-${b.name}` };
+    setTimeout(() => broadcast({ event: "chat.reset", bot: b.name, ...res }), 0);
+    return res;
+  },
+  "session.context": (p) => {
+    const b = need(p);
+    const msgs = p.session ? (threads[b.name] ?? []).find((x) => x.thread === p.session)?.msgs ?? [] : history[b.name] ?? [];
+    const sysTok = 6800;
+    const chatTok = msgs.length * 4200;
+    const used = sysTok + chatTok;
+    const max = 200000;
+    const pct = Math.max(1, Math.round((used / max) * 100));
+    return {
+      model: String((models[b.name] as Json)?.model ?? b.model),
+      context_used: used,
+      context_max: max,
+      context_percent: pct,
+      estimated_total: used,
+      categories: [
+        { name: "SOUL.md · system", tokens: sysTok, percent: Math.round((sysTok / max) * 100) },
+        ...(chatTok > 0 ? [{ name: "Messages", tokens: chatTok, percent: Math.round((chatTok / max) * 100) }] : []),
+      ],
+      prompt_cache: { tier: "warm", confidence: "high", warming_off: false, ttl_seconds: 240, reason: "" },
+    };
   },
   "chat.interrupt": (p) => {
     const b = need(p);
