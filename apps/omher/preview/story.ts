@@ -175,19 +175,12 @@ function openNode(id: string) {
   setTimeout(go, 60);
 }
 
-/** Bringing the open part's details into view scrolls the Plans panel; a line left half under its tab bar (the
- *  plan's goal) reads as clipped in the hero, so the panel moves on until that line is out of view. */
+/** Keep the full DAG graph framed at the top of the Plans panel when the story opens a node automatically,
+ *  so the visitor sees the live boxes instead of an empty scroll gap above Node details. */
 function snapPanel() {
   const sc = document.querySelector<HTMLElement>('[data-testid="details"] .pn-scroll');
-  if (!sc || sc.scrollTop <= 0) return;
-  const top = sc.getBoundingClientRect().top;
-  for (const el of sc.querySelectorAll<HTMLElement>(".ph-goal, [data-testid=\"run-node\"]")) {
-    const r = el.getBoundingClientRect();
-    if (r.top < top - 1 && r.bottom > top + 1) {
-      sc.scrollTop += Math.ceil(r.bottom - top);
-      return;
-    }
-  }
+  if (!sc) return;
+  sc.scrollTop = 0;
 }
 
 // ---- Kami's threads ----------------------------------------------------------------------------------------------

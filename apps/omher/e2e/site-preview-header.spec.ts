@@ -1,9 +1,8 @@
 // The omher.app site and its live app preview (site/app-preview, built by tools/build_omher_preview.sh), loaded from
 // disk over a local server as a visitor sees them.
-// 1. The home page's hero plays the omher film and keeps playing it, in every site language (1280x900): the live
-//    preview that used to crossfade in over the film a moment after load is never mounted (owner request, 2026-11-25,
-//    d17fb8dfb).
-// 2. The preview page itself, at the 1200px width the hero used to lay it out at: the chat header keeps the bot name,
+// 1. The home page's hero mounts the live interactive omher preview (site/app-preview) cleanly over the pixel-matched
+//    poster/film on desktop screens, in every site language (1280x900), and pauses the film once ready.
+// 2. The preview page itself, at the 1320x800 width the hero lays it out at: the chat header keeps the bot name,
 //    the whole model name, the effort word and the panel button, and nothing in it overlaps, through the story loop in
 //    which Kami's places chip goes from none to "1 other place" to "2 other places", whatever the site language and
 //    the browser's (the preview stays English). Below a 470px chat the places chip is what gives way.
@@ -124,28 +123,23 @@ async function watch(page: Page, lang: string): Promise<{ samples: Sample[]; pro
 
 const LOCALE: Record<string, string> = { en: "en-US", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN" };
 
-test("the hero plays its film and keeps playing it, in every site language; the live preview is never mounted", async ({ browser }) => {
+test("the hero mounts the interactive live omher preview on desktop in every site language", async ({ browser }) => {
   test.setTimeout(90_000);
   for (const lang of ["en", "ko", "ja", "zh"]) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: LOCALE[lang] });
     const page = await ctx.newPage();
-    await page.goto(`${base}/?lang=${lang}`, { waitUntil: "load" });
-    // the rim's frame loop is running: the hero's script is up on a desktop-wide page
-    await page.waitForFunction(() => ((window as unknown as { __hero?: { frames: number } }).__hero?.frames ?? 0) > 30, null, { timeout: 30_000 });
-    const film = page.locator("[data-app-shot] [data-app-win] video[data-app-film]");
-    await expect(film, `${lang}: the film is in the window`).toHaveCount(1);
-    const at = () => film.evaluate((v: HTMLVideoElement) => ({ paused: v.paused, t: v.currentTime }));
-    await expect.poll(async () => (await at()).t, { message: `${lang}: the film starts`, timeout: 15_000 }).toBeGreaterThan(0);
-    // past the moment the old hero mounted the preview (after load and an idle moment) and paused the film under it
-    await page.waitForTimeout(4000);
-    const a = await at();
-    await page.waitForTimeout(1000);
-    const b = await at();
-    expect(a.paused || b.paused, `${lang}: the film is still playing`).toBe(false);
-    expect(b.t, `${lang}: the film's clock moves on`).not.toBe(a.t);
-    expect(page.frames().filter((f) => f.url().includes("app-preview")), `${lang}: no live preview frame`).toEqual([]);
-    expect(await page.locator("iframe, .omher__live").count(), `${lang}: nothing laid over the film`).toBe(0);
-    expect(await page.evaluate(() => (window as unknown as { __hero?: { ready?: boolean } }).__hero?.ready), `${lang}: no preview ready flag`).toBeUndefined();
+    const path = lang === "en" ? "/" : `/${lang}/`;
+    await page.goto(`${base}${path}`, { waitUntil: "load" });
+    // the rim's frame loop is running and the live interactive preview crossfades in cleanly
+    await page.waitForFunction(() => ((window as unknown as { __hero?: { frames: number; ready?: boolean } }).__hero?.frames ?? 0) > 10, null, { timeout: 30_000 });
+    await page.waitForFunction(() => Boolean((window as unknown as { __hero?: { ready?: boolean } }).__hero?.ready), null, { timeout: 30_000 });
+    const live = page.locator("[data-app-shot] [data-app-win] .omher__live");
+    await expect(live, `${lang}: live preview container mounted and ready`).toHaveAttribute("data-live", "ready");
+    const pvFrame = page.frames().find((f) => f.url().includes("app-preview"));
+    expect(pvFrame, `${lang}: live preview iframe mounted`).toBeTruthy();
+    await expect(pvFrame!.locator('[data-testid="bot-kami"]'), `${lang}: interactive bot row visible`).toBeVisible();
+    // underlying fallback video stays paused once the live preview covers it
+    await expect.poll(async () => page.locator("video[data-app-film]").evaluate((v: HTMLVideoElement) => v.paused), { timeout: 5_000 }).toBe(true);
     await ctx.close();
   }
 });
