@@ -174,13 +174,13 @@ export function Timeline({
         );
       }
       case "progress":
+        // Keep the original note so the memoized bubble can skip later chunks of this answer.
         return (
           <Bubble
-            item={{ kind: "assistant", text: it.text }}
+            item={it}
             bot={bot.name}
             face={progressShowsFace(items, at, chat?.turn?.id, faceRow)}
             faceEl={face}
-            progress
           />
         );
       case "assistant":
