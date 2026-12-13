@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useClock } from "./clock";
-import { useNow } from "../elsewhere/useNow";
+import { useNow, useWakeAt } from "../elsewhere/useNow";
 
 const effects = vi.hoisted(() => ({ stops: [] as (() => void)[], update: vi.fn() }));
 vi.mock("react", () => ({
@@ -54,4 +54,13 @@ it("pauses elapsed labels while hidden and refreshes once on return without repl
   expect(effects.update).toHaveBeenCalledTimes(3);
   vi.advanceTimersByTime(1000);
   expect(effects.update).toHaveBeenCalledTimes(8);
+});
+
+it("refreshes once when a deadline computed during render has passed by effect time", () => {
+  const at = Date.now() + 1;
+  vi.advanceTimersByTime(5);
+  useWakeAt(at);
+  useWakeAt(null);
+  vi.runAllTimers();
+  expect(effects.update).toHaveBeenCalledTimes(1);
 });

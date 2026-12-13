@@ -8,15 +8,14 @@ export function useNow(on: boolean, ms = 10_000): number {
   return Date.now();
 }
 
-/** Re-renders once at `at` (ms), e.g. when a mark lapses; nothing runs while `at` is null or past. One timeout, no
- *  ticking interval. */
+/** Callers pass the next deadline or null. A deadline can pass between render and the effect.
+ *  In that case refresh once immediately so the label never waits for unrelated activity. */
 export function useWakeAt(at: number | null): void {
   const [, tick] = useState(0);
   useEffect(() => {
     if (at === null) return;
     const left = at - Date.now();
-    if (left < 0) return;
-    const h = setTimeout(() => tick((n) => n + 1), left + 1);
+    const h = setTimeout(() => tick((n) => n + 1), Math.max(0, left + 1));
     return () => clearTimeout(h);
   }, [at]);
 }
