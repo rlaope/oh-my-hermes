@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { Terminal } from "@xterm/xterm";
+import { describe, expect, it, vi } from "vitest";
 import { isTermMediaPath, termMediaKind, unpackTermMedia } from "../../lib/termMedia";
-import { isGifBase64, parseInlineGif, parseOmherMedia } from "./media-overlay";
+import { attachMediaOverlay, isGifBase64, parseInlineGif, parseOmherMedia } from "./media-overlay";
 
 describe("termMedia helpers", () => {
   it("recognizes passive image, GIF, and video paths and rejects scripts/SVG", () => {
@@ -49,6 +50,50 @@ describe("termMedia helpers", () => {
 describe("media-overlay OSC 1337 parsers", () => {
   const GIF_1X1 = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+
+  it("listens for scroll and requests layout only while a media marker is live", async () => {
+    const term = new Terminal({ cols: 40, rows: 4, scrollback: 5, allowProposedApi: true });
+    const scroll = vi.fn(term.onScroll);
+    Object.defineProperty(term, "onScroll", { value: scroll });
+    let id = 0;
+    const frame = vi.fn((_layout: FrameRequestCallback) => ++id);
+    const cancel = vi.fn();
+    const createElement = () => Object.assign(new EventTarget(), { dataset: {}, style: {}, remove: vi.fn(), setAttribute: vi.fn(), appendChild: vi.fn() });
+    const screen = createElement();
+    Object.defineProperty(term, "element", { value: { querySelector: () => screen } });
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { createElement }));
+    vi.stubGlobal("requestAnimationFrame", frame);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const overlay = attachMediaOverlay(term, null);
+    const write = (text: string) => new Promise<void>((done) => term.write(text, done));
+    const lines = "hello 한글\r\n".repeat(100);
+    const gif = "\x1b]1337;File=inline=1:" + GIF_1X1 + "\x07";
+    try {
+      await write(lines);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(frame).not.toHaveBeenCalled();
+      await write(gif);
+      expect(overlay.count).toBe(1);
+      expect(scroll).toHaveBeenCalledOnce();
+      await write("\r\n");
+      expect(frame).toHaveBeenCalledOnce();
+      frame.mock.calls[0][0](0);
+      await write("\r\n");
+      expect(frame).toHaveBeenCalledTimes(2);
+      await write(lines); // the marker leaves scrollback before its pending frame
+      expect(overlay.count).toBe(0);
+      expect(cancel).toHaveBeenCalledWith(2);
+      expect(frame).toHaveBeenCalledTimes(2);
+      await write(gif);
+      expect(overlay.count).toBe(1);
+      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(frame).toHaveBeenCalledTimes(3);
+    } finally {
+      overlay.dispose();
+      vi.unstubAllGlobals();
+      term.dispose();
+    }
+  });
 
   it("detects GIF base64 prefixes and leaves PNGs to @xterm/addon-image", () => {
     expect(isGifBase64(GIF_1X1)).toBe(true);

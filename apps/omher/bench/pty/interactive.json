@@ -1,0 +1,143 @@
+{
+  "baseline_commit": "3f421ed48ee262fdb8e73be8f6b9bfa5df690740",
+  "candidate_sessions_rs_blob": "58c8e0419a6af421c8e30fdd35744dbcd71b7e58",
+  "measured_sessions_rs_blob": "fd9532852b6394b7f32cd5382398d16f0f89886a",
+  "host": "Apple M4 Pro, 14 cores, 48 GiB, macOS 26.6.2 arm64, rustc 1.97.1 release",
+  "scope": "Real PTY to Rust sink. The interrupt scenario models a busy 20 ms page. No Tauri IPC or webview.",
+  "pair_order": {
+    "echo": [
+      "before,after",
+      "after,before",
+      "before,after",
+      "after,before"
+    ],
+    "sink_cat": [
+      "before,after",
+      "after,before",
+      "before,after",
+      "after,before"
+    ],
+    "page_interrupt_20ms": [
+      "before,after",
+      "after,before"
+    ]
+  },
+  "median_of_runs": {
+    "before": {
+      "echo_200_median_ms": 5.099874999999999,
+      "echo_200_p95_ms": 5.2855205,
+      "sink_cat_200mb_cpu_ms_per_mb": 3.073235,
+      "sink_cat_200mb_mb_s": 206.14470720628316,
+      "page_interrupt_20ms_mb_after_key": 1.5015840530395508,
+      "page_interrupt_20ms_ms_to_last_byte": 531.1454165
+    },
+    "after": {
+      "echo_200_median_ms": 0.09872899999999998,
+      "echo_200_p95_ms": 0.194854,
+      "sink_cat_200mb_cpu_ms_per_mb": 3.1079225,
+      "sink_cat_200mb_mb_s": 203.89718714130632,
+      "page_interrupt_20ms_mb_after_key": 1.3769822120666504,
+      "page_interrupt_20ms_ms_to_last_byte": 489.59875
+    }
+  },
+  "runs": {
+    "echo": {
+      "before": [
+        {
+          "echo_200_median_ms": 5.1065,
+          "echo_200_p95_ms": 5.347917
+        },
+        {
+          "echo_200_median_ms": 5.099625,
+          "echo_200_p95_ms": 5.340707999999999
+        },
+        {
+          "echo_200_median_ms": 5.100124999999999,
+          "echo_200_p95_ms": 5.214167
+        },
+        {
+          "echo_200_median_ms": 5.095625,
+          "echo_200_p95_ms": 5.230333
+        }
+      ],
+      "after": [
+        {
+          "echo_200_median_ms": 0.10070799999999999,
+          "echo_200_p95_ms": 0.220042
+        },
+        {
+          "echo_200_median_ms": 0.108084,
+          "echo_200_p95_ms": 0.228166
+        },
+        {
+          "echo_200_median_ms": 0.094625,
+          "echo_200_p95_ms": 0.169666
+        },
+        {
+          "echo_200_median_ms": 0.09674999999999999,
+          "echo_200_p95_ms": 0.161292
+        }
+      ]
+    },
+    "sink_cat": {
+      "before": [
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.1062899999999996,
+          "sink_cat_200mb_mb_s": 206.26318150644315
+        },
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.1064100000000003,
+          "sink_cat_200mb_mb_s": 206.0262329061232
+        },
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.0401800000000003,
+          "sink_cat_200mb_mb_s": 204.89912958255545
+        },
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.003235,
+          "sink_cat_200mb_mb_s": 211.16555482335775
+        }
+      ],
+      "after": [
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.09583,
+          "sink_cat_200mb_mb_s": 207.10185929577344
+        },
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.309215,
+          "sink_cat_200mb_mb_s": 189.11226330384088
+        },
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.1078549999999994,
+          "sink_cat_200mb_mb_s": 204.48294796555345
+        },
+        {
+          "sink_cat_200mb_cpu_ms_per_mb": 3.1079900000000005,
+          "sink_cat_200mb_mb_s": 203.3114263170592
+        }
+      ]
+    },
+    "page_interrupt_20ms": {
+      "before": [
+        {
+          "page_interrupt_20ms_mb_after_key": 1.376542091369629,
+          "page_interrupt_20ms_ms_to_last_byte": 498.773666
+        },
+        {
+          "page_interrupt_20ms_mb_after_key": 1.6266260147094727,
+          "page_interrupt_20ms_ms_to_last_byte": 563.517167
+        }
+      ],
+      "after": [
+        {
+          "page_interrupt_20ms_mb_after_key": 1.4400291442871094,
+          "page_interrupt_20ms_ms_to_last_byte": 501.280875
+        },
+        {
+          "page_interrupt_20ms_mb_after_key": 1.3139352798461914,
+          "page_interrupt_20ms_ms_to_last_byte": 477.916625
+        }
+      ]
+    }
+  }
+}
