@@ -504,6 +504,7 @@
   align-items: stretch;
   justify-content: flex-start;
   height: auto;
+  padding: 8px 0 8px 11px;
   gap: 3px;
   flex: 1 1 auto;
   min-width: 0;
@@ -556,7 +557,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 11px;
+  padding: 0 11px 0 0;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
   background: color-mix(in srgb, var(--raise) 58%, var(--bg));
@@ -570,6 +571,9 @@
   font-size: 12px;
   line-height: 1.45;
   padding-left: 18px;
+}
+.th-link-card .th-link-pv {
+  margin-top: 7px;
 }
 .th-link-pv {
   flex: none;
