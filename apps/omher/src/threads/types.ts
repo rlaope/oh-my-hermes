@@ -12,6 +12,8 @@ export interface ThreadRow {
   /** seconds since epoch */
   started_at: number;
   running: boolean;
+  /** Running notify/watch background processes still waiting to wake this thread (BOUNDARY rule 100). */
+  bg_waiting?: number;
   /** An approval or question of it waits (as the bridge saw it). */
   needs: boolean;
   message_count: number;
@@ -29,6 +31,8 @@ export interface ThreadOpenResult {
   cwd: string;
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number; queued?: boolean }[];
   running: boolean;
+  /** Running notify/watch background processes still waiting to wake this thread (BOUNDARY rule 100). */
+  bg_waiting?: number;
   /** Turns of this thread Hermes lost in a restart (as `chat.open`'s). */
   lost?: LostTurn[];
   model: string;
