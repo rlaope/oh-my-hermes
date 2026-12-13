@@ -4,7 +4,7 @@
 import { Terminal, type IBufferCell } from "@xterm/xterm";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { writeSnapshot } from "./engine";
 import { PARK_HIDDEN_MS, PARK_IDLE_MS, PARK_SWEEP_MS, cannotPark, carriedOf, dueToPark, extras, innerOf, putCarried, type Inner } from "./park";
 
@@ -139,6 +139,31 @@ async function roundTrip(bytes: string, more = "\x1b[1;31mnext\x1b[0m line\r\n$ 
 }
 
 describe("replaying a parked terminal", () => {
+  it.each([true, false])("queues the snapshot before program output with document.hidden = %s", async (hidden) => {
+    const term = make(800);
+    const writes = vi.spyOn(term, "write");
+    const n = 16 * 1024;
+    const bytes = new Uint8Array(2 * n + 7).fill(120);
+    const order: string[] = [];
+    const taken = () => order.push("snapshot");
+    vi.stubGlobal("document", { hidden });
+    try {
+      writeSnapshot(term, bytes, taken);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const queued = writes.mock.calls.slice();
+    await new Promise<void>((resolve) => term.write("next", () => {
+      order.push("program");
+      resolve();
+    }));
+    term.dispose();
+    expect(queued.map(([part]) => part.length)).toEqual(hidden ? [bytes.length] : [n, n, 7]);
+    if (hidden) expect(queued[0][0]).toBe(bytes);
+    expect(queued.at(-1)?.[1]).toBe(taken);
+    expect(order).toEqual(["snapshot", "program"]);
+  });
+
   it("bounds xterm's retained parser buffer while preserving split UTF-8, escapes and write order", async () => {
     const term = make(800);
     const twin = make(800);

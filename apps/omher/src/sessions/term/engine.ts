@@ -513,8 +513,12 @@ export function live(term: Terminal): Terminal {
 export function writeSnapshot(term: Terminal, snapshot: Uint8Array, taken: () => void): void {
   const size = 16 * 1024;
   let offset = 0;
-  for (; offset + size < snapshot.length; offset += size) term.write(snapshot.subarray(offset, offset + size));
-  term.write(snapshot.subarray(offset), taken);
+  // Hidden WebKit windows throttle xterm's parser continuations. Avoid a chain of delayed
+  // callbacks there by giving xterm the original snapshot in one write.
+  if (!globalThis.document?.hidden) {
+    for (; offset + size < snapshot.length; offset += size) term.write(snapshot.subarray(offset, offset + size));
+  }
+  term.write(offset === 0 ? snapshot : snapshot.subarray(offset), taken);
 }
 
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
