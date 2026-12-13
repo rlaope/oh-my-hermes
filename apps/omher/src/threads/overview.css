@@ -283,7 +283,8 @@ button.th-ov-stat.active {
   border-color: color-mix(in srgb, var(--needs) 36%, var(--line-soft));
   box-shadow: inset 2.5px 0 0 var(--needs);
 }
-.th-ov-card[data-state="running"] {
+.th-ov-card[data-state="running"],
+.th-ov-card[data-state="waiting"] {
   border-color: color-mix(in srgb, var(--accent) 26%, var(--line-soft));
   box-shadow: inset 2.5px 0 0 var(--accent);
 }

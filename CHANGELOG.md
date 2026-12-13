@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: threads waiting on background processes show as waiting instead of a done check (BOUNDARY rule 100).**
+  When a bot starts a `notify_on_complete` or `watch_patterns` background process and ends its turn to wait for
+  completion, the bridge now reads Hermes' read-only `process.list` RPC (projecting only the non-negative integer
+  count `bg_waiting` — never commands, output, PIDs, or process ids) and reports it on `turn.end`, `thread.list`,
+  `thread.open`, `chat.open`, and `chat.bg`. Sidebar threads, Overview, Kanban, and Agent Inbox now render waiting
+  threads with a violet clock indicator instead of a green check mark until the background work finishes.
 - **omher: a thread is what omher recorded, never what a session's title says.** Threads the person makes are now
   recorded in `~/.omher/threads.json` when created (bot-split threads stay in `split-threads.json`). An older
   `omher · ` session neither file holds (a folder chat from before `folder-chats.json`, a renamed one, a task title)
