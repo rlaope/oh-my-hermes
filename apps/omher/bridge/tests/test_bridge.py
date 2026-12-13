@@ -3067,6 +3067,49 @@ class ReplyThere(BridgeCase):
         self.assertNotIn("Got it", " ".join(m["text"] for m in rows if m["role"] == "assistant"))
         self.assertEqual(rows[-1]["text"], "x" * 200)
 
+    def test_consecutive_steers_share_the_next_visible_reply_without_rescanning_each_other(self):
+        reads = 0
+
+        class Row(dict):
+            def get(self, key, default=None):
+                nonlocal reads
+                if key == "role":
+                    reads += 1
+                return super().get(key, default)
+
+        rows = [Row(role="user", display_kind="steer", text=f"note {i}") for i in range(80)]
+        rows += [
+            {"role": "assistant", "display_kind": "hidden", "text": "private"},
+            {"role": "assistant", "text": '```omher-thread {"title":"t","task":"go"}```'},
+            {"role": "assistant", "text": "Got it.\nNext step", "timestamp": 7.25},
+            {"role": "assistant", "text": "Done."},
+        ]
+        shown = ob.chat_messages(rows)
+        self.assertEqual([m["text"] for m in shown], [f"note {i}" for i in range(80)] + ["Done."])
+        self.assertEqual([(m["steer_reply"], m["steer_read"]) for m in shown[:-1]], [("Got it.", 7.25)] * 80)
+        self.assertLess(reads, len(rows) * 12)
+
+    def test_hidden_user_breaks_a_steer_ack_but_a_wrapped_steer_does_not(self):
+        rows = [
+            {"role": "user", "display_kind": "steer", "text": "first"},
+            {"role": "user", "display_kind": "hidden", "text": "boundary"},
+            {"role": "user", "display_kind": "steer", "text": "second"},
+            {"role": "user", "text": "[OUT-OF-BAND USER MESSAGE]third[/OUT-OF-BAND USER MESSAGE]"},
+            {"role": "assistant", "text": "Read", "timestamp": 3.5},
+        ]
+        shown = ob.chat_messages(rows, running=True)
+        self.assertEqual([(m["text"], m.get("steer_reply")) for m in shown],
+                         [("first", None), ("second", "Read"), ("third", "Read")])
+
+    def test_only_an_unbroken_run_of_tools_keeps_a_clarify_preface(self):
+        rows = [{"role": "user", "text": "ask"},
+                {"role": "assistant", "text": "keep"},
+                {"role": "tool", "name": "read_file"},
+                {"role": "tool", "tool_name": "clarify"}]
+        for gap in (None, {"role": "assistant", "text": " "}, {"role": "assistant", "display_kind": "hidden", "text": "secret"}):
+            interrupted = rows + [{"role": "assistant", "text": "omit"}, gap, {"role": "tool", "name": "clarify"}]
+            self.assertEqual([m["text"] for m in ob.chat_messages(interrupted, running=True)], ["ask", "keep"])
+
     def test_a_reopened_chat_shows_one_bubble_per_turn_its_answer(self):
         """kami's real Bot Chat: a turn stores the commentary Hermes writes beside each tool call as assistant rows of
         their own (14 of the 20 with text in one evening). The live chat shows only the answer; a reopened one too."""

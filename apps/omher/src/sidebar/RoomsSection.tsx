@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Bot, OpMap } from "../lib/protocol";
-import { getStore, pickRoomHost, useStore } from "../state/store";
+import { getStore, pickRoomHost, useStore, type Actions, type AppState } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
 import { isTopDialog } from "../lib/topDialog";
 import { t } from "../i18n";
@@ -340,18 +340,30 @@ function RoomsDisbandDialog({
   );
 }
 
+type RoomsProps = { needle: string; onCollapsedChange?: (collapsed: boolean) => void };
+
+/** Only the list's inputs cross the memo boundary. With a fixed list each age moves in
+ *  the same direction, so a sum changes whenever a quiet label changes, even on clock rollback. */
+export function roomListInputs(s: AppState, now = Date.now()) {
+  const { bots, rooms, conn, selectedBot } = s;
+  const { view, roomsCreating, roomId, lang } = s.ui;
+  const quietDays = rooms.reduce((sum, room) => sum + (quietDaysOf(room, now) ?? 0), 0);
+  return { bots, rooms, conn, selectedBot, view, roomsCreating, roomId, lang, quietDays };
+}
+
 /** Compact ROOMS section in the left sidebar (1-click access to active hosted Multi-Bot Rooms without a double sidebar).
  *  Zero height when no rooms exist yet (1-click creation lives in TasksBar & GotoPicker until the first room is created).
  *  Collapsible via the section header, resizable via its top drag handle, and supports right-click / ⋯ menu with inline
  *  rename, room settings, and delete. */
-export function RoomsSection({
-  needle,
-  onCollapsedChange,
-}: {
-  needle: string;
-  onCollapsedChange?: (collapsed: boolean) => void;
-}) {
+export function RoomsSection(props: RoomsProps) {
   const s = useStore();
+  return <RoomList {...props} {...roomListInputs(s)} openRooms={s.openRooms} selectBot={s.selectBot} />;
+}
+
+type ListProps = RoomsProps & ReturnType<typeof roomListInputs> & Pick<Actions, "openRooms" | "selectBot">;
+
+const RoomList = memo(function RoomList(s: ListProps) {
+  const { needle, onCollapsedChange } = s;
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [listH, setListH] = useState<number | null>(readRoomsH);
   const [menu, setMenu] = useState<RoomMenuState | null>(null);
@@ -395,7 +407,7 @@ export function RoomsSection({
   // BOUNDARY rule 98: keep omher and unknown-origin rooms in the main list, in their existing order.
   const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
   const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
-  const quietIds = useMemo(() => quietRoomIds(rooms), [rooms]);
+  const quietIds = useMemo(() => quietRoomIds(rooms), [rooms, s.quietDays]);
   // Only currently visible (filtered) rooms can be bulk-disbanded, so a hidden room outside a search never gets ended.
   const selectedRooms = useMemo(() => rooms.filter((r) => selectedIds.has(r.room_id)), [rooms, selectedIds]);
   const canSelect = rooms.length >= 2 || quietIds.length > 0;
@@ -404,7 +416,7 @@ export function RoomsSection({
   // Search and selection (including the first room picked by rooms.loaded) reveal the matching group.
   const revealElsewhere =
     !!needle ||
-    elsewhere.some((r) => r.room_id === s.ui.roomId) ||
+    elsewhere.some((r) => r.room_id === s.roomId) ||
     (selecting && elsewhere.some((r) => selectedIds.has(r.room_id)));
   const showElsewhere = elsewhereOpen || revealElsewhere;
   const shut = collapsed && !needle && !selecting;
@@ -557,7 +569,7 @@ export function RoomsSection({
     try {
       await getStore().actions.roomsDisband(hostName, roomId);
       await getStore().actions.loadRooms(hostName, { quiet: true });
-      if (s.ui.view === "rooms" && s.ui.roomId === roomId) {
+      if (s.view === "rooms" && s.roomId === roomId) {
         const rest = getStore().getState().rooms.filter((x) => x.room_id !== roomId);
         if (rest.length > 0) s.openRooms(rest[0]!.room_id, { create: false });
         else if (s.selectedBot) void s.selectBot(s.selectedBot);
@@ -653,11 +665,11 @@ export function RoomsSection({
   // Keep 0px vertical footprint until at least one room exists (or matches the active search).
   if (!canHost || rooms.length === 0) return null;
 
-  const inRooms = s.ui.view === "rooms";
+  const inRooms = s.view === "rooms";
   const toggleLabel = shut ? t("rooms.expand") : t("rooms.collapse");
 
   const renderRow = (r: Room) => {
-    const active = inRooms && !s.ui.roomsCreating && s.ui.roomId === r.room_id;
+    const active = inRooms && !s.roomsCreating && s.roomId === r.room_id;
     const editing = !selecting && renamingId === r.room_id;
     const checked = selecting && selectedIds.has(r.room_id);
     const quietDays = quietDaysOf(r);
@@ -842,7 +854,7 @@ export function RoomsSection({
           )}
           <button
             type="button"
-            className={`side-rooms-add${inRooms && s.ui.roomsCreating ? " on" : ""}`}
+            className={`side-rooms-add${inRooms && s.roomsCreating ? " on" : ""}`}
             onClick={() => s.openRooms(undefined, { create: true })}
             aria-label={t("rooms.create")}
             title={t("rooms.create")}
@@ -951,4 +963,4 @@ export function RoomsSection({
       )}
     </div>
   );
-}
+});

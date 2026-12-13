@@ -4,9 +4,9 @@
 // ("· 2 of 6 steps failed" when some failed) and a click opens the steps: runs of one tool as one row each
 // (groups.ts), a failed step with its reason's first line and whether the turn carried on. A finished turn that ran
 // no step draws no line.
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { SlotProps } from "../../features";
-import { activityText, askOpen, ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, useStore, WORKING, type Step, type Turn } from "../../state/store";
+import { activityText, askOpen, ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, WORKING, type Step, type Turn } from "../../state/store";
 import { ChevronRight, OmhBookIcon } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
@@ -340,6 +340,8 @@ function GroupRow({ steps, label, live, now, raw, shotOf }: { steps: Step[]; lab
   );
 }
 
+const noUpdates = () => () => {};
+
 export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   const t = item.turn;
   const [open, setOpen] = useState(false);
@@ -360,7 +362,12 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   const canOpen = n > 0;
   // the turn waits on the person (an approval or a question of this chat is open): the needs dot, as the bot's
   // sidebar row shows, never the working spinner (a blocked turn is not busy)
-  const chat = useStore().chats[bot];
+  // Collapsed, finished steps have everything in the row. Opening reads current screenshots.
+  // A background subagent may still update after the parent turn finishes.
+  const store = getStore();
+  const tracking = live || open || !!t.fanouts?.length;
+  const read = () => tracking ? store.getState().chats[bot] : undefined;
+  const chat = useSyncExternalStore(tracking ? store.subscribe : noUpdates, read, read);
   const items = chat?.items;
   const entries = open ? groupSteps(t.steps) : [];
   const hidden = hiddenRaw(entries);

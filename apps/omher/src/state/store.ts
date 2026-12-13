@@ -554,9 +554,10 @@ export function foldQuietWakes(items: ChatItem[]): ChatItem[] {
   let out: ChatItem[] | null = null;
   for (let k = 0; k < items.length; k++) {
     const it = items[k];
-    const acc: ChatItem[] = out ?? items.slice(0, k);
-    const prev = acc[acc.length - 1];
+    const prev = out ? out[out.length - 1] : items[k - 1];
     if (it.kind === "processDone" && it.quiet && prev?.kind === "processDone" && prev.quiet) {
+      // Copy the prefix just once, and only when two lines actually fold.
+      const acc: ChatItem[] = out ?? items.slice(0, k);
       const { id: _i, ts: _t, times: _n, ...latest } = it;
       acc[acc.length - 1] = { ...prev, ...latest, id: prev.id, ts: prev.ts, times: (prev.times ?? 1) + (it.times ?? 1) };
       out = acc;
@@ -783,9 +784,6 @@ export interface AppState {
   /** Hermes Cloud accounts and machines from the local default gateway (`cloud.machines`, rule 88); null until read. */
   cloud: CloudMachinesResult | null;
   cloudLoading: boolean;
-  /** Monotonic push counter + affected room ids from bridge `rooms.changed` (Hermes `groups.changed`). */
-  roomsChangedSeq: number;
-  roomsChangedIds: string[];
   /** Every local bot's messaging platforms (`bots.platforms`, OMH's read-only reader); null until read. */
   platforms: PlatformsRead | null;
   models: Record<string, ModelOptions>;
@@ -925,6 +923,9 @@ function streamDelta(chat: Chat, text: string, segment?: string): Chat {
       chat.items.some((item) => item.kind === "progress" && item.id === segment)) return chat;
   const next = patchTurn(chat, (turn) => appendDelta(turn, text));
   if (segment) unsealed.set(next.items, segment);
+  // Only answer text changed. The ask rows, their owning turns' lifetimes and their subagents are unchanged.
+  const waiting = asksByItems.get(chat.items);
+  if (waiting) asksByItems.set(next.items, waiting);
   return next;
 }
 
@@ -1082,8 +1083,6 @@ export function initialState(): AppState {
     roomsLoaded: false,
     cloud: null,
     cloudLoading: false,
-    roomsChangedSeq: 0,
-    roomsChangedIds: [],
     platforms: null,
     models: {},
     replyTo: {},
@@ -1359,6 +1358,20 @@ export function answerSlot(chat: Chat): number {
 
 /** Insert `extra` rows into `base` by ts, after the last row whose ts is <= theirs. */
 function mergeByTs(base: ChatItem[], extra: ChatItem[]): ChatItem[] {
+  if (!extra.length) return base;
+  // Ordinary reopens interleave a sorted history with sorted retained events. Take server rows
+  // first on ties. Reordered rows (e.g. a steer) still need the original last-match rule below.
+  const ordered = (rows: ChatItem[]) => rows.every((r, i) => i === 0 || rows[i - 1].ts <= r.ts);
+  if (ordered(base) && ordered(extra)) {
+    const merged: ChatItem[] = [];
+    let index = 0;
+    for (const r of extra) {
+      while (index < base.length && base[index].ts <= r.ts) merged.push(base[index++]);
+      merged.push(r);
+    }
+    while (index < base.length) merged.push(base[index++]);
+    return merged;
+  }
   const out = [...base];
   for (const r of extra) {
     let idx = out.length;
@@ -1409,15 +1422,21 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
   // steer at the time of the bot's first words after it); in a turn still running, its last row did too
-  server.forEach((m, k) => {
-    if (m.kind !== "user" || m.waiting) return;
-    const next = server.slice(k + 1).find((x) => x.kind === "assistant");
-    const steerAt = res.messages[k]?.steer_read;
-    if (next || steerAt) m.readAt = (steerAt ?? next?.ts ?? 0) * 1000;
-  });
-  const lastUser = [...server].reverse().find((m) => m.kind === "user" && !m.waiting);
+  // Walk back once for the next answer. Indexing in reverse keeps the first match on duplicate ids.
+  const byId = new Map<string, MessageItem>();
+  let nextAnswer: MessageItem | undefined;
+  let lastUser: MessageItem | undefined;
+  for (let k = server.length - 1; k >= 0; k--) {
+    const m = server[k];
+    if (chat.items.length) byId.set(m.id, m);
+    if (m.kind === "assistant") nextAnswer = m;
+    else if (!m.waiting) {
+      lastUser ??= m;
+      const steerAt = res.messages[k]?.steer_read;
+      if (nextAnswer || steerAt) m.readAt = (steerAt ?? nextAnswer?.ts ?? 0) * 1000;
+    }
+  }
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
-  const ids = new Set(server.map((m) => m.id));
   const teammates = new Map<string, ChatItem>();
   for (const m of opened.messages) {
     const it = m.kind ? teammateItem(m) : null;
@@ -1446,19 +1465,19 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     }
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
-    if (ids.has(i.id)) {
-      const twin = server.find((s) => s.id === i.id);
-      if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
+    const twin = byId.get(i.id);
+    if (twin) {
+      if (i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
       // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
       // text as typed with its skill tokens. History carries neither, so every later read used to drop them and the
       // picture the person sent vanished from the chat on the next re-read (a background notice, a reconnect)
-      if (twin && i.kind === "user" && i.steerPending) twin.steerPending = true;
-      if (twin && i.kind === "user" && (i.files || i.sent || i.skills))
+      if (i.kind === "user" && i.steerPending) twin.steerPending = true;
+      if (i.kind === "user" && (i.files || i.sent || i.skills))
         Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
     }
     // the words before a question, kept live above its card: the history now carries that row too (bridge
-    // `_ask_notes`), so the local copy goes once the server has it
+    // `_turn_answers`), so the local copy goes once the server has it
     if (i.kind === "assistant" && i.id.startsWith("clarify-note-")) {
       const said = i.text.trim();
       return !server.some((s) => s.kind === "assistant" && s.text.trim() === said);
@@ -2258,11 +2277,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c) => withItems(c, [...c.items, item]));
     }
     case "rooms.changed":
-      return {
-        ...state,
-        roomsChangedSeq: state.roomsChangedSeq + 1,
-        roomsChangedIds: Array.isArray(ev.room_ids) ? ev.room_ids : [],
-      };
+      // The room page consumes each push through onBridgeEvent. A broad change reloads the list below.
+      return state;
     case "plugin.added": {
       const id = `plugin-added-${ev.name}-${ev.ts}`;
       if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
@@ -3723,7 +3739,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     snapshot = null;
     for (const l of [...listeners]) l();
     opts.onAction?.(a, state);
-    if (!restoringQueue) flushQueues();
+    // A text chunk cannot release a queue or alter its persisted rows. The bridge still resets
+    // this chat's quiet timer on every event, including deltas.
+    if (!restoringQueue && !(a.type === "event" && a.ev.event === "delta")) flushQueues();
   };
   // Thread chats (`fold:<bot>:<thread>` keys threadRoute made) and the ones removed here: a removed thread's held
   // rows never go out, not even when the archive itself ends its turn
@@ -3747,7 +3765,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (items.length && !threadGone(key)) out[key] = items;
     }
     for (const [key, c] of Object.entries(state.chats)) {
-      if (threadGone(key) || !c.queue?.length) continue;
+      if (!c.queue?.length || threadGone(key)) continue;
       const rows: SavedHeldItem[] = [];
       for (const id of c.queue) {
         const p = held.get(id);
@@ -3846,7 +3864,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). */
   const flushQueues = () => {
     for (const bot of Object.keys(state.chats)) {
-      if (threadGone(bot)) continue;
+      if (!state.chats[bot].queue?.length || threadGone(bot)) continue;
       const id = queueReady(state, bot);
       if (id && !flushing.has(bot)) void sendHeld(bot, id);
       // a message now held behind a turn (any path: typed, files, put back by a refused steer)
@@ -4602,10 +4620,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "event", ev, now: now() });
         if (ev.event === "steer.leftover") {
           const key = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+          let recovered = false;
           for (const row of state.chats[key]?.items ?? []) {
-            if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id))
+            if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id)) {
               held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
+              recovered = true;
+            }
           }
+          // This entry was recovered after dispatch. Save it without waiting for another event.
+          if (recovered) persistHeldQueues();
         }
         // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
         if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
@@ -4672,9 +4695,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           }
           // a thread the bot opened itself (or another window made): the list re-reads
           else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
-        } else {
+        } else if (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "chat.bg" || ev.event === "message" || ev.event === "session.title") {
           const row = threadOf(ev);
-          if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "chat.bg" || ev.event === "message" || ev.event === "session.title")) {
+          if (row) {
             const title = ev.event === "session.title" ? ev.title.trim() : row.title;
             const bg_waiting =
               ev.event === "turn.end" || ev.event === "chat.bg"
