@@ -2820,7 +2820,7 @@ def _todo_summary(
         session_ref or tui_session_ref,
         mru_allowed=not (tui_identity_expected and not session_ref and not tui_session_ref),
     )
-    record, own_record = _own_todo_record(home, session_id)
+    record, own_record = _own_todo_record(home, session_id, hermes=hermes)
     if not own_record:
         # No per-session record: the home-wide file answers, gated below by
         # the identity or write-time rule so another session's plan stays out.
@@ -3077,12 +3077,31 @@ def _live_deferred_reason(record: dict[str, Any], items: list[dict[str, Any]]) -
     return reason
 
 
-def _own_todo_record(home: Path, session_id: str) -> tuple[dict[str, Any], bool]:
-    """The per-session record for ``session_id``, and whether it is one."""
+def _own_todo_record(
+    home: Path, session_id: str, *, hermes: Path | None = None
+) -> tuple[dict[str, Any], bool]:
+    """The per-session record for ``session_id`` (or an earlier compacted segment of it), and whether it is one."""
     if not session_id:
         return {}, False
-    record = _read_hud_json(todo_path(home, session_id), root=home)
-    return record, record.get("schema_version") == TODO_SCHEMA_VERSION
+    primary = todo_path(home, session_id)
+    record = _read_hud_json(primary, root=home)
+    if record.get("schema_version") == TODO_SCHEMA_VERSION:
+        return record, True
+    if hermes is None or not primary.parent.is_dir():
+        return record, False
+    best: dict[str, Any] | None = None
+    best_age: float | None = None
+    for other in graph_segments(hermes, session_id)[1:]:
+        candidate = _read_hud_json(todo_path(home, other), root=home)
+        if candidate.get("schema_version") != TODO_SCHEMA_VERSION:
+            continue
+        age = _seconds_since(strip_control_characters(candidate.get("updated_at", ""))[:40])
+        if best is None or (age is not None and (best_age is None or age < best_age)):
+            best = candidate
+            best_age = age
+    if best is not None:
+        return best, True
+    return record, False
 
 
 def _reading_session(

@@ -315,6 +315,53 @@ class HudConversationScopeTests(unittest.TestCase):
         self.assertEqual(paired['todo']['title'], 'Private plan')
         self.assertEqual((unmapped['todo']['title'], unmapped['todo']['status']), ('', 'absent'))
 
+    def test_plan_todo_survives_compaction_continuation_without_leaking_to_branches(self):
+        # Context compaction rotates the session id (`parent_session_id` with `end_reason='compression'`).
+        # A plan declared before compaction must stay visible on the continuation segment, while
+        # branches and unrelated sessions must not borrow it.
+        self.build()
+        with closing(sqlite3.connect(self.hermes / 'state.db')) as db, db:
+            for column in ('parent_session_id TEXT', 'end_reason TEXT', 'source TEXT', 'ended_at REAL'):
+                db.execute('ALTER TABLE sessions ADD COLUMN ' + column)
+            db.execute("UPDATE sessions SET end_reason='compression', ended_at=?, source='tui' WHERE id=?",
+                       (NOW - 400, PARENT_ID))
+            for sid, parent, config, source in (
+                ('continued', PARENT_ID, {}, 'tui'),
+                ('branch', PARENT_ID, {'_branched_from': PARENT_ID}, 'tui'),
+            ):
+                db.execute('INSERT INTO sessions (id, model, model_config, started_at, parent_session_id, source) VALUES (?, ?, ?, ?, ?, ?)',
+                           (sid, 'gpt-5.6-sol', json.dumps(config), NOW - 400, parent, source))
+        from omh.plugin_bundle.omh.todo_store import TODO_SCHEMA_VERSION, todo_path
+        from datetime import datetime, timezone
+        fresh_iso = datetime.fromtimestamp(NOW - 60, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        newer_iso = datetime.fromtimestamp(NOW - 10, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        prior_path = todo_path(self.omh, PARENT_ID)
+        prior_path.parent.mkdir(parents=True, exist_ok=True)
+        prior_path.write_text(json.dumps({
+            'schema_version': TODO_SCHEMA_VERSION, 'session_ref': PARENT_ID,
+            'updated_at': fresh_iso, 'title': 'Compacted plan',
+            'items': [{'text': 'Carry over step', 'state': 'active'}],
+        }))
+        with mock.patch('omh.plugin_bundle.omh.runtime_reader._seconds_since', return_value=60.0):
+            continued = self.hud(session_ref='continued')['todo']
+            branched = self.hud(session_ref='branch')['todo']
+            other = self.hud(session_ref='other-owner')['todo']
+        self.assertEqual((continued['title'], continued['status'], continued['own_record']),
+                         ('Compacted plan', 'established', True))
+        self.assertEqual((branched['status'], branched['own_record']), ('absent', False))
+        self.assertEqual((other['status'], other['own_record']), ('absent', False))
+        # Once the continuation segment writes its own plan, that record takes precedence.
+        own_path = todo_path(self.omh, 'continued')
+        own_path.write_text(json.dumps({
+            'schema_version': TODO_SCHEMA_VERSION, 'session_ref': 'continued',
+            'updated_at': newer_iso, 'title': 'Newer continuation plan',
+            'items': [{'text': 'Next step', 'state': 'active'}],
+        }))
+        with mock.patch('omh.plugin_bundle.omh.runtime_reader._seconds_since', return_value=10.0):
+            replaced = self.hud(session_ref='continued')['todo']
+        self.assertEqual((replaced['title'], replaced['status'], replaced['own_record']),
+                         ('Newer continuation plan', 'established', True))
+
     def _panel(self, payload, cols):
         return [line_text(line) for line in panel_lines(payload, cols, 30, DEFAULT_THEME, 0.0)]
 
