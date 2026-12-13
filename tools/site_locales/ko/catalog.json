@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "faa13dc3532b79460b07d655c42e29ff0903b5a8",
+  "source_commit": "d219dbb465594d489ebd00198d5ae0c890a0418a",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -55,7 +55,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "4e0558f342e51d8fa85136562cdf2cc4e36af36e06aad30d771b1c96006d78a3",
+        "site/index.html": "dcb49317df740fc68605df1459b5e60769e31047562c11476ae5256b2b89e03f",
         "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b"
       },
       "metadata": {
