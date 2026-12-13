@@ -189,8 +189,8 @@ def child_category_for_session(child_session_id: object, *, omh_home: object = N
     Fast-path hits the in-memory cache populated by ``observe_subagent_start`` right before
     Hermes builds the child's system prompt. On a cross-process resume (``action='continue'``
     or ``auto_resume`` after restart), falls back read-only to the persisted delegation ledger
-    under ``omh_home``. Returns ``""`` when the child carries a custom ``identity`` prompt or
-    was not routed through an OMH category. Never raises.
+    and (for DAG nodes) the run record under ``omh_home``. Returns ``""`` when the child carries
+    a custom ``identity`` prompt or was not routed through an OMH category. Never raises.
     """
     sid = _text(child_session_id)
     if not sid:
@@ -214,13 +214,24 @@ def child_category_for_session(child_session_id: object, *, omh_home: object = N
                 if not isinstance(item, dict) or item.get("child_session_id") != sid:
                     continue
                 route = item.get("route")
-                if not isinstance(route, dict) or _text(route.get("identity")):
+                if isinstance(route, dict) and _text(route.get("identity")):
                     return ""
-                category = _text(route.get("category"), WORD_LIMIT)
+                category = ""
+                dag = item.get("dag")
+                parent = _text(item.get("parent_session_id"))
+                if isinstance(dag, dict) and parent and _text(dag.get("run")) and _text(dag.get("node")):
+                    run = _dag_run.read_run(_dag_run.record_path(root, parent, _text(dag.get("run"))))
+                    node = next((n for n in run["nodes"] if n["id"] == dag["node"]), None) if run else None
+                    if isinstance(node, dict):
+                        if _text(node.get("identity")):
+                            return ""
+                        category = _text(node.get("category"), WORD_LIMIT)
+                if not category and isinstance(route, dict):
+                    category = _text(route.get("category"), WORD_LIMIT)
                 if category:
                     _remember(_child_categories, sid, category, CATEGORY_CACHE_LIMIT)
                 return category
-    except Exception:  # noqa: BLE001 - read-only prompt-section lookup must never fail a session build
+    except (OSError, ValueError, TypeError):
         return ""
     return ""
 
@@ -715,6 +726,8 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         "started_at": moment,
         "route": _route_now(omh_home, parent, moment),
     }
+    dag_category = ""
+    dag_has_identity = False
     binding = dag_binding(kwargs.get("child_goal"))
     if binding:
         entry["dag"] = binding
@@ -727,15 +740,20 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
                 attempt = attempts[-1]
                 binding["attempt"] = attempt["n"]
                 if node.get("identity"):
+                    dag_has_identity = True
                     entry["route"].update(identity=node["identity"], identity_digest=attempt.get("identity_digest", ""))
                 elif node.get("category"):
-                    entry["route"]["category"] = _text(node.get("category"), WORD_LIMIT)
+                    dag_category = _text(node.get("category"), WORD_LIMIT)
                 break
         # The Hermes process the child runs in and ends with: a restart fires no `subagent_stop`, so `omh_dag`
         # tells a node whose child it ended from one still running by this.
         if (process := this_process()) is not None:
             entry["host"] = process
-    bound_category = "" if _text(entry["route"].get("identity")) else _text(entry["route"].get("category"), WORD_LIMIT)
+    bound_category = (
+        ""
+        if dag_has_identity or _text(entry["route"].get("identity"))
+        else (dag_category or _text(entry["route"].get("category"), WORD_LIMIT))
+    )
     if bound_category:
         _remember(_child_categories, child, bound_category, CATEGORY_CACHE_LIMIT)
 

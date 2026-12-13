@@ -232,6 +232,20 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             self.assertIn("Category protocol (review-wide):", rendered)
             self.assertIn("concrete contract breaks", rendered)
 
+            # Cross-process resume fallback for a DAG node (no route_provenance, only ledger + dag run).
+            delegation_ledger._child_categories.clear()
+            self.assertEqual(
+                category_protocol.category_protocol_section(
+                    {
+                        "platform": "subagent",
+                        "session_id": "child-dag-rev",
+                        "model": "claude-opus-5-5",
+                        "omh_home": str(omh_home),
+                    }
+                ),
+                rendered,
+            )
+
             # Custom identity node keeps its own identity prompt; category protocol stays empty.
             delegation_ledger.observe_subagent_start(
                 {
