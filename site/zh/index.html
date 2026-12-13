@@ -489,13 +489,10 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
   background:radial-gradient(closest-side,rgba(108,72,181,.055),rgba(143,69,135,.018) 58%,transparent)}
 .omher__win{position:relative;display:block;width:100%;aspect-ratio:var(--win-ar);overflow:hidden;border-radius:10px;background:#08070d;
   box-shadow:0 0 0 1px rgba(255,255,255,.10),0 28px 72px -16px rgba(0,0,0,.78),0 10px 26px -8px rgba(0,0,0,.55)}
-.omher__win > picture img,.omher__win > img,.omher__win > video{position:absolute;display:block;max-width:none;object-fit:cover;
+.omher__win > picture img,.omher__win > img{position:absolute;display:block;max-width:none;object-fit:cover;
   width:calc(100% / var(--win-w));height:calc(100% / var(--win-h));left:calc(-100% * var(--win-l) / var(--win-w));top:calc(-100% * var(--win-t) / var(--win-h))}
 .omher__win > .omher__sheen,.omher__win > .omher__glow{z-index:1}
-.omher__win > video{z-index:1;background:transparent}
 .omher__win > picture{z-index:0}
-@media (max-width:600px){.omher__win > video{display:none}}
-@media (prefers-reduced-motion:reduce){.omher__win > video{display:none}}
 .omher__glow{position:absolute;inset:0;overflow:hidden;pointer-events:none;transform-origin:100% 0;transform:rotate(var(--win-rot))}
 .omher__glow::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;opacity:calc(var(--lit) * .85);
   background:linear-gradient(90deg,rgba(185,163,233,0),rgba(185,163,233,.65) 22%,rgba(245,242,248,.92) 50%,rgba(206,143,210,.65) 78%,rgba(185,163,233,0))}
@@ -660,9 +657,9 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
     <h2 class="omher__t" id="omher-t">OMHER <span data-locale-fixed="">桌面应用</span></h2>
     <p class="omher__d" data-i18n="omher.desc">你的 Hermes 机器人和编码智能体，尽在一个窗口。</p>
   </div>
-  <!-- the window slot: the promo still today; a video element with a poster drops in here (set --win-l/t/w/h to 0 0 1 1 and --win-ar to the clip's ratio) -->
+  <!-- Keep the still visible until the interactive preview has rendered. -->
   <div class="omher__stage" data-omher-stage>
-  <figure class="omher__shot" data-app-shot><div class="omher__win" data-app-win data-app-slot><video data-app-film autoplay muted loop playsinline preload="metadata" poster="/assets/omher-app.webp" width="2400" height="1240" aria-label="omher：你向 Kami 提出三项发布日工作，它自行分别打开线程；一个线程将修复交给 Claude Code，一个完成并产生 PR，一个等待你批准。终端区中，oh-my-hermes 下的 OMH 会话报告进展，api-server 并排分栏中的 Claude Code 开始工作；随后 Kami 用三个标注耗时的步骤和流式回答回应追问。"><source src="/assets/omher-app.webm" type="video/webm"><source src="/assets/omher-app.mp4" type="video/mp4"></video><picture><source media="(max-width: 600px)" srcset="/assets/omher-app-mobile.webp" width="720" height="800"><img src="/assets/omher-app.webp" alt="omher：Kami 将发布日请求拆成名下的三个线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成。下方终端区按文件夹显示名称、路径和分支：api-server 中并排运行 Codex 与 Claude Code，oh-my-hermes 中的 OMH 会话运行 /dag-ulw 计划；各自显示 CLI 标志，上方是任务区。" width="2400" height="1239" fetchpriority="high" decoding="async"></picture><span class="omher__sheen" aria-hidden="true"></span><span class="omher__glow" aria-hidden="true"></span></div></figure>
+  <figure class="omher__shot" data-app-shot><div class="omher__win" data-app-win data-app-slot><picture><source media="(max-width: 600px)" srcset="/assets/omher-app-mobile.webp" width="720" height="800"><img src="/assets/omher-app.webp" alt="omher：Kami 将发布日请求拆成名下的三个线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成。下方终端区按文件夹显示名称、路径和分支：api-server 中并排运行 Codex 与 Claude Code，oh-my-hermes 中的 OMH 会话运行 /dag-ulw 计划；各自显示 CLI 标志，上方是任务区。" width="2400" height="1239" fetchpriority="high" decoding="async"></picture><span class="omher__sheen" aria-hidden="true"></span><span class="omher__glow" aria-hidden="true"></span></div></figure>
   <div class="omher__act">
   <div class="omher__get" data-dl>
     <a class="osbtn osbtn--main" href="#omher" data-dl-k="mac-arm" data-mac-install><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.37 12.6c.02 2.4 2.1 3.2 2.13 3.21-.02.06-.33 1.14-1.1 2.26-.66.97-1.35 1.93-2.43 1.95-1.06.02-1.4-.63-2.62-.63s-1.6.61-2.6.65c-1.04.04-1.84-1.05-2.5-2.01-1.36-1.97-2.4-5.57-1-8 .69-1.21 1.93-1.97 3.28-1.99 1.02-.02 1.99.69 2.62.69.62 0 1.8-.85 3.04-.73.52.02 1.98.21 2.92 1.58-.08.05-1.74 1.02-1.74 3.02M14.37 4.68c.56-.68.93-1.62.83-2.56-.8.03-1.77.53-2.35 1.21-.51.6-.97 1.56-.85 2.48.9.07 1.81-.46 2.37-1.13"/></svg>macOS (Apple silicon)</a>
@@ -726,7 +723,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <div class="kami" data-kami><img src="/assets/omh-logo-pinklight.png" alt="Oh My Hermes 标志：Kami"></div>
       <div>
         <canvas id="wordmark" role="img" aria-label="Oh My Hermes 标志"><img src="/assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes 标志" width="2412" height="288"></canvas>
-        <div class="lockup__sub caps"><span data-i18n="hero.badge">为 Hermes Agent 打造 · v5.0.5</span></div>
+        <div class="lockup__sub caps"><span data-i18n="hero.badge">为 Hermes Agent 打造 · v5.0.6</span></div>
       </div>
     </div>
     <h1 id="h1" data-tw="[[&quot;连接 &quot;,&quot;&quot;],[&quot;AI 同事&quot;,&quot;spec&quot;],[&quot;的 ultrawork 智能体。&quot;,&quot;&quot;]]" data-locale-fixed="">连接 <span class="spec">AI 同事</span>的 ultrawork 智能体。</h1>
@@ -1800,18 +1797,6 @@ $$('[data-comm] a').forEach(a => a.addEventListener('pointermove', e => { const 
 })();
 </script>
 <script>
-/* the film in the window slot: never on phones or under reduced motion (the poster stays); paused while off-screen or
-   while the tab is hidden */
-(() => {
-  const v = document.querySelector('[data-app-film]'); if (!v) return;
-  const still = matchMedia('(prefers-reduced-motion: reduce)'), phone = matchMedia('(max-width: 600px)');
-  if (still.matches || phone.matches) { v.removeAttribute('autoplay'); v.preload = 'none'; v.pause(); v.remove(); return; }
-  let seen = true;
-  const sync = () => { if (seen && !document.hidden && !still.matches && !phone.matches) { const p = v.play(); if (p) p.catch(() => {}); } else v.pause(); };
-  new IntersectionObserver(es => { seen = es[0].isIntersecting; sync(); }, {threshold: .05}).observe(v);
-  document.addEventListener('visibilitychange', sync);
-  still.addEventListener('change', sync); phone.addEventListener('change', sync);
-})();
 /* the faces loop: no autoplay and preload="none", so the film is fetched only once the band comes on screen. It plays
    while the band is on screen and the tab is visible, and stays a still (the poster) under reduced motion. */
 (() => {

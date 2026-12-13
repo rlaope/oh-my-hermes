@@ -143,11 +143,6 @@ export function addBeat(beats: readonly Beat[] | undefined, at: number, line: bo
   return kept.length > BEATS_MAX ? kept.slice(kept.length - BEATS_MAX) : kept;
 }
 
-/** The beats that count at `now`: within the window and not the echo of a key. */
-function counted(beats: readonly Beat[], keyAt: number | undefined, now: number): readonly Beat[] {
-  return beats.filter((b) => b.at <= now && now - b.at < WINDOW_MS && (keyAt === undefined || b.at >= keyAt + KEY_MS));
-}
-
 /** Whether a terminal's output means work at `now`, from its beats and the person's last key there, with no hold:
  *  what a decision that waits for the program to be done reads. Pure. */
 export function outputWorking(beats: readonly Beat[] | undefined, keyAt: number | undefined, now: number): boolean {
@@ -176,12 +171,24 @@ export function outputWorkingHeld(beats: readonly Beat[] | undefined, keyAt: num
 function beatsWork(beats: readonly Beat[] | undefined, keyAt: number | undefined, now: number): boolean {
   if (!beats?.length) return false;
   if (keyAt !== undefined && now - keyAt < KEY_MS) return false;
-  const c = counted(beats, keyAt, now);
-  if (c.length < 2) return false;
-  const oldest = c[0]!;
-  const newest = c[c.length - 1]!;
-  if (now - newest.at >= NEWEST_MS || newest.at - oldest.at < SPAN_MS) return false;
-  return c.length >= FAST_BEATS || c.some((b) => b.line);
+  // addBeat keeps chronological order. Walk back only through the eligible window, including
+  // when checking a past beat for the hold, without building a filtered array for each check.
+  let newest = 0;
+  let count = 0;
+  let line = false;
+  for (let i = beats.length - 1; i >= 0; i--) {
+    const b = beats[i]!;
+    if (b.at > now) continue;
+    if (now - b.at >= WINDOW_MS || (keyAt !== undefined && b.at < keyAt + KEY_MS)) break;
+    if (count === 0) {
+      if (now - b.at >= NEWEST_MS) return false;
+      newest = b.at;
+    }
+    count++;
+    line ||= b.line;
+    if (newest - b.at >= SPAN_MS && (line || count >= FAST_BEATS)) return true;
+  }
+  return false;
 }
 
 /** When `outputWorking` or `outputWorkingHeld` can next give a different answer with no new beat or key (the newest

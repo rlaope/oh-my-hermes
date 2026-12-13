@@ -156,6 +156,16 @@ describe("whether the output means work", () => {
     expect(flips[1]![0]).toBe(5_000);
   });
 
+  it("counts a line at the span boundary but excludes key echoes and future beats from a historical hold", () => {
+    const beats = [{ at: 1_500, line: true }, { at: 2_300, line: false }, { at: 6_000, line: true }];
+    expect(outputWorking(beats, 0, 2_299)).toBe(false);
+    expect(outputWorking(beats, 0, 2_300)).toBe(true);
+    expect(outputWorking(beats, 1, 2_300)).toBe(false);
+    expect(outputWorkingHeld(beats, 0, 6_000)).toBe(true);
+    expect(outputWorkingHeld(beats, 1, 6_000)).toBe(false);
+    expect(outputWorkingHeld(beats, 0, 2_300 + HOLD_MS)).toBe(false);
+  });
+
   it("workChangeAt names the next time the answer can change by the clock alone", () => {
     let beats: readonly Beat[] = [];
     for (let t = 0; t <= 3_000; t += 300) beats = addBeat(beats, t, true);

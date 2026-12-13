@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { findOptionKey, fontKey, isAppKey, isClearKey, isSelectAllKey, optionTyped, isFindKey, lineEditBytes, nextFontSize, scrollKey, clipboardKey, shiftEnterBytes } from "./engine-input";
+import { Terminal } from "@xterm/xterm";
+import { describe, expect, it, vi } from "vitest";
+import { attachInput, setTermAgent, findOptionKey, fontKey, isAppKey, isClearKey, isSelectAllKey, optionTyped, isFindKey, lineEditBytes, nextFontSize, scrollKey, clipboardKey, shiftEnterBytes } from "./engine-input";
 import { validPattern } from "./engine-find";
+import { TERM_INPUT_EVENT } from "./paste-guard";
 
 const key = (o: Partial<{ key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({ key: "f", code: "KeyF", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o });
 
@@ -300,4 +302,44 @@ describe("Shift+Enter in an agent is a new line, not a send", () => {
     expect(shiftEnterBytes(k({ shiftKey: true, altKey: true }), false, "claude")).toBeNull();
     expect(shiftEnterBytes(k({ shiftKey: true, key: "a", code: "KeyA" }), false, "claude")).toBeNull();
   });
+});
+
+it("passes ordinary typing straight to xterm and looks up the live agent only for Shift+Enter", () => {
+  const term = new Terminal({ allowProposedApi: true });
+  const host = new EventTarget() as HTMLElement;
+  const agent = vi.fn(() => "codex");
+  const input = vi.spyOn(term, "input").mockImplementation(() => {});
+  const attach = vi.spyOn(term, "attachCustomKeyEventHandler");
+  const selection = vi.spyOn(term, "hasSelection");
+  const typed = vi.fn();
+  host.addEventListener(TERM_INPUT_EVENT, typed);
+  vi.stubGlobal("navigator", { platform: "Win32" });
+  vi.stubGlobal("document", new EventTarget());
+  setTermAgent(host, agent);
+  const undo = attachInput(term, host, vi.fn());
+  try {
+    const handle = attach.mock.calls[0][0];
+    const send = (name: string, type = "keydown", shiftKey = false) =>
+      handle({ ...key({ key: name, code: "", shiftKey }), type, preventDefault: vi.fn() } as unknown as KeyboardEvent);
+    for (const k of ["a", "Process", "한", "Enter", "Shift", "ArrowLeft"]) {
+      for (const type of ["keydown", "keypress", "keyup"]) expect(send(k, type)).toBe(true);
+    }
+    expect(send("A", "keydown", true)).toBe(true);
+    expect(typed).toHaveBeenCalledTimes(6);
+    expect(agent).not.toHaveBeenCalled();
+    expect(selection).not.toHaveBeenCalled();
+    expect(input).not.toHaveBeenCalled();
+    expect(send("Insert", "keydown", true)).toBe(false); // keep native paste
+    expect(agent).not.toHaveBeenCalled();
+    expect(send("Enter", "keydown", true)).toBe(false);
+    expect(input).toHaveBeenLastCalledWith("\x1b\r", true);
+    agent.mockReturnValue("pi");
+    expect(send("Enter", "keydown", true)).toBe(false);
+    expect(input).toHaveBeenLastCalledWith("\x1b[13;2u", true);
+    expect(typed).toHaveBeenCalledTimes(8);
+  } finally {
+    undo();
+    vi.unstubAllGlobals();
+    term.dispose();
+  }
 });

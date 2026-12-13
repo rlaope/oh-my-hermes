@@ -188,3 +188,19 @@ and its "no limit" row is the lane's first baseline.
   host.)
 - Windows (ConPTY) and Linux. The bench and every test that starts a program are unix-only; macOS is the only place
   they ran.
+
+## Interactive echo with a one-shot flush
+
+[interactive.json](interactive.json) compares `3f421ed48` with the same code plus the candidate
+`src-tauri/src/sessions.rs`. It records both Git blobs because only formatting, a comment and test code changed
+after timing. On one M4 Pro running macOS 26.6.2, the median of four runs of 200 single-byte writes to raw
+`/bin/cat` fell from **5.100 to 0.099 ms** and the median run p95 from **5.286 to 0.195 ms**. Timing ends at
+the Rust sink and excludes IPC and rendering. Bulk throughput fell slightly from 206.14 to 203.90 MiB/s and CPU
+time rose from 3.073 to 3.108 ms/MiB. The two Ctrl+C pairs are a check with a simulated busy page.
+
+To repeat, build each arm in `src-tauri` with `cargo test --locked --release --lib --no-run` and keep both test
+executables. Set `OMHER_PTY_BENCH_BUSY_PAGE=1` and point `OMHER_PTY_BENCH_FILE` at 200 copies of a 1 MiB block
+of repeating lowercase ASCII a–z, restarting at a for each block. Set `OMHER_PTY_BENCH_ONE` in turn to `echo`,
+`sink_cat` and `page_interrupt_20ms`. Follow each scenario's `pair_order` in the JSON, using a fresh process for
+each arm under the heavy lock above. Run the binary with `pty_bench::pty_bench_one --exact --ignored --nocapture
+--test-threads=1` and take each field's median across all `PTY_BENCH` rows for that arm and scenario.

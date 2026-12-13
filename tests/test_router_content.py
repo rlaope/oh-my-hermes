@@ -4544,19 +4544,23 @@ class RouterContentTests(unittest.TestCase):
             hero,
         )
         self.assertIn("omh setup", hero)
-        # Every image the landing page loads ships inside site/assets. Two
-        # four <video>s: the omher app film in the top block's window slot,
-        # the faces loop in the band under it with the terminals film
-        # standing in front of it, and the real /dag-ulw TUI recording
-        # transcoded from assets/omh-dag-ulw-tui.gif.
+        # The first window stays still while the interactive preview starts.
+        # Only the two films in the faces band and the DAG demo play videos.
+        for locale in ("", "ko", "ja", "zh"):
+            with self.subTest(homepage=locale or "en"):
+                home = (Path("site") / locale / "index.html").read_text(encoding="utf-8")
+                window = home.split('data-app-shot', 1)[1].split("</figure>", 1)[0]
+                self.assertIn("omher-app.webp", window)
+                self.assertIn("omher-app-mobile.webp", window)
+                self.assertNotIn("<video", window)
+                self.assertNotRegex(home, r"omher-app[.](mp4|webm)")
+                self.assertIn('hero.js"', home)
         for src in re.findall(r'<img[^>]*\ssrc="([^"]+)"', site):
             with self.subTest(img=src):
                 self.assertTrue(src.startswith("assets/"), src)
                 self.assertTrue((Path("site") / src).is_file(), src)
         self.assertEqual(site.count('src="assets/sponsors/opengateway.svg"'), 1)
-        self.assertEqual(site.count("<video"), 4)
-        self.assertEqual(site.count('src="assets/omher-app.webm"'), 1)
-        self.assertEqual(site.count('src="assets/omher-app.mp4"'), 1)
+        self.assertEqual(site.count("<video"), 3)
         self.assertEqual(site.count('src="assets/omher-faces.webm"'), 1)
         self.assertEqual(site.count('src="assets/omher-faces.mp4"'), 1)
         self.assertEqual(site.count('poster="assets/omher-faces.webp"'), 1)
@@ -4582,7 +4586,7 @@ class RouterContentTests(unittest.TestCase):
         for src in ("omher-faces.webm", "omher-faces.mp4", "omher-faces.webp"):
             with self.subTest(faces=src):
                 self.assertTrue((Path("site") / "assets" / src).is_file(), src)
-        for src in ("omher-app.webm", "omher-app.mp4", "omh-dag-ulw-tui.webm", "omh-dag-ulw-tui.mp4"):
+        for src in ("omh-dag-ulw-tui.webm", "omh-dag-ulw-tui.mp4"):
             with self.subTest(video=src):
                 self.assertTrue((Path("site") / "assets" / src).is_file(), src)
         self.assertEqual(site.count('src="assets/omh-dag-ulw-tui.webm"'), 1)
