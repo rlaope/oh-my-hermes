@@ -5,18 +5,23 @@
 // isolated HOME and samples the processes; this side only drives the scenario and says which phase it is in.
 //
 // Phases, in order (each one POSTed to the dev server's `/__omher_bench`, which window.mjs serves, and logged with
-// console.info): ready, open-start, opened, fill-start, filled, bg-start, bg-end, park-start, parked, done. After
-// ready, opened, filled, bg-end and parked the page waits `hold` ms doing nothing, so the outer script has a quiet
+// console.info): ready, open-start, opened, fill-start, filled, bg-start, bg-end, then control or one or more park / restore cycles, done. After
+// ready, opened, filled and bg-end the page waits `hold` ms (after parking, `observe` ms), so the outer script has a quiet
 // window to sample. Nothing is saved to disk and no Tauri command is used.
 import type { Terminal } from "@xterm/xterm";
+import { live } from "../sessions/term/engine";
 import { getSessions } from "../sessions/sessions";
 
-type Opts = { n: number; mb: number; secs: number; park: boolean; hold: number; dir: string };
+type Opts = { n: number; mb: number; secs: number; park: boolean; hold: number; observe: number; cycles: number; dir: string };
 
 export function parseBench(spec: string): Opts {
   const kv = new Map(spec.split(",").map((p) => p.split("=").map((s) => s.trim()) as [string, string]));
   const num = (k: string, d: number) => (Number.isFinite(Number(kv.get(k))) && kv.get(k) !== undefined ? Number(kv.get(k)) : d);
-  return { n: num("n", 20), mb: num("mb", 2), secs: num("secs", 8), park: kv.get("park") === "1", hold: num("hold", 5000), dir: kv.get("dir") || "/tmp" };
+  const hold = num("hold", 5000);
+  return {
+    n: num("n", 20), mb: num("mb", 2), secs: num("secs", 8), park: kv.get("park") === "1",
+    hold, observe: num("observe", hold), cycles: num("cycles", 1), dir: kv.get("dir") || "/tmp",
+  };
 }
 
 type Park = { set(l: Record<string, number>): void; parked(): number; held(): Terminal[]; snapshotBytes(): number };
@@ -75,6 +80,11 @@ const spinLine = (secs: number) =>
 
 export async function runBench(o: Opts): Promise<void> {
   const s = getSessions();
+  const p = dev().__omherPark;
+  if (!p) return mark("error", { error: "park instrumentation unavailable" });
+  // Keep both arms live during setup, even when it takes longer than the production timeout.
+  const disable = () => p.set({ hiddenMs: Infinity, idleMs: Infinity });
+  disable();
   for (let k = 0; k < 600 && !document.querySelector('[data-testid^="bot-"]'); k++) await sleep(100);
   await mark("ready", { opts: o, ua: navigator.userAgent });
   await sleep(o.hold);
@@ -102,6 +112,7 @@ export async function runBench(o: Opts): Promise<void> {
   for (const t of list) typeLine(t, fillLine(lines));
   const t0 = performance.now();
   while (performance.now() - t0 < 300_000 && !list.every((t) => shows(t, "BENCH_FILLED"))) await sleep(250);
+  if (!list.every((t) => shows(t, "BENCH_FILLED"))) return mark("error", { error: "incomplete terminal fill" });
   await mark("filled", { fillMs: Math.round(performance.now() - t0), done: list.filter((t) => shows(t, "BENCH_FILLED")).length, bufMB: bufMB(terms()) });
   await sleep(o.hold);
 
@@ -116,16 +127,44 @@ export async function runBench(o: Opts): Promise<void> {
   sel.off();
   await mark("bg-end", { updates, selHidden: sel.n });
   await sleep(o.hold);
-  if (!o.park) return mark("done");
+  if (!o.park) {
+    disable();
+    await mark("control");
+    await sleep(o.cycles * o.observe);
+    if (p.parked()) return mark("error", { error: "control terminal was parked" });
+    return mark("done", { ids: ids.length });
+  }
 
-  const p = dev().__omherPark;
   await mark("park-start");
-  const t1 = performance.now();
-  p?.set({ hiddenMs: 1000, idleMs: 1000, sweepMs: 250 });
-  while (performance.now() - t1 < 60_000 && !(p && p.parked() >= o.n - 1)) await sleep(100);
-  const snapMB = Math.round(((p?.snapshotBytes() ?? 0) / 1048576) * 10) / 10;
-  await mark("parked", { parked: p?.parked() ?? 0, parkMs: Math.round(performance.now() - t1), bufParkMB: bufMB([...terms(), ...(p?.held() ?? [])]), snapMB });
-  await sleep(o.hold);
+  for (let cycle = 1; cycle <= o.cycles; cycle++) {
+    const t1 = performance.now();
+    p.set({ hiddenMs: 1000, idleMs: 1000, sweepMs: 250 });
+    // A background WebKit window may throttle the timer between successive parks.
+    const budget = Math.max(60_000, o.n * 3000);
+    while (performance.now() - t1 < budget && p.parked() < o.n - 1) await sleep(100);
+    if (p.parked() !== o.n - 1) return mark("error", { error: `parked ${p.parked()} of ${o.n - 1} hidden terminals in cycle ${cycle}` });
+    const snapMB = Math.round((p.snapshotBytes() / 1048576) * 10) / 10;
+    await mark(cycle === 1 ? "parked" : `parked-${cycle}`, {
+      parked: p.parked(), parkMs: Math.round(performance.now() - t1), bufParkMB: bufMB([...terms(), ...p.held()]), snapMB,
+    });
+    await sleep(o.observe);
+    if (cycle === o.cycles) break;
+
+    disable();
+    await mark(`restore-${cycle}`);
+    const started = performance.now();
+    for (let i = 0; i < list.length - 1; i++) {
+      const term = live(list[i]);
+      list[i] = term;
+      // Wait for the snapshot to reach the buffer without injecting any terminal input.
+      const deadline = performance.now() + 10_000;
+      while (!shows(term, "BENCH_FILLED")) {
+        if (performance.now() >= deadline) return mark("error", { error: `terminal ${i} lost scrollback` });
+        await sleep(16);
+      }
+    }
+    await mark(`restored-${cycle}`, { restoreMs: Math.round(performance.now() - started) });
+  }
   await mark("done", { ids: ids.length });
 }
 
