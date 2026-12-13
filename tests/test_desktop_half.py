@@ -1116,6 +1116,29 @@ SCENARIOS["agents_every_chat"] = {
 }
 SCENARIOS["agents_every_chat_pending"] = {**SCENARIOS["agents_every_chat"], "allData": None}
 SCENARIOS["agents_every_chat_failed"] = {**SCENARIOS["agents_every_chat"], "allData": None, "allError": "HTTP 500"}
+SCENARIOS["agents_every_chat_failed_with_routes"] = {
+    **SCENARIOS["agents_every_chat_failed"],
+    "data": {
+        **ESTABLISHED_PAYLOAD,
+        "maestro": {"active": 1, "running": 1, "rows": [
+            {"task_id": "run-42", "role": "maestro", "action": "Refactor the router", "state": "running",
+             "model": "gpt-5.6", "executor": "codex", "elapsed_seconds": 30},
+        ]},
+    },
+}
+SCENARIOS["agents_every_chat_no_focus"] = {
+    **SCENARIOS["agents_every_chat"],
+    "stored": None,
+    "data": EVERY_CHAT_PAYLOAD,
+}
+SCENARIOS["dag_outside_capped_native"] = {
+    **SCENARIOS["dag_outside_running_native"],
+    "data": {
+        **SCENARIOS["dag_outside_running_native"]["data"],
+        "subagents": {**ESTABLISHED_PAYLOAD["subagents"], "active": 1, "running": 1, "completed": 0, "rows": [],
+                      "hidden_rows": 1, "hidden_in_graph": 1},
+    },
+}
 
 # A session's dag runs as the backend lists them, newest first.
 DAG_RUNS = [
@@ -2674,6 +2697,16 @@ class DesktopPluginNodeTests(unittest.TestCase):
             self._sections("agents_every_chat_failed")["AGENTS"],
             ["This session", "All sessions", "Not available: the OMH backend did not answer for every session"],
         )
+        failed_with_routes = self._sections("agents_every_chat_failed_with_routes")["AGENTS"]
+        self.assertIn("Not available: the OMH backend did not answer for every session", failed_with_routes)
+        self.assertIn("Refactor the router", failed_with_routes)
+
+    def test_every_chat_without_focused_session_keeps_parent_chat_labels(self) -> None:
+        render = self._drive()["renders"]["agents_every_chat_no_focus"]
+        self.assertEqual(self._classed(render, "omh-agent-chat"), ["in Pane work", "in Release notes", "in another session"])
+
+    def test_capped_outside_dag_lane_stays_counted_in_header_tally(self) -> None:
+        self.assertEqual(self._drive()["renders"]["dag_outside_capped_native"]["tally"]["running"], 2)
 
     def test_a_large_run_is_cards_folded_past_its_frontier(self) -> None:
         """Mutation: fall back to text past a lane count, or draw every far-off layer open by default."""

@@ -1680,10 +1680,25 @@ export function agentTally(payload) {
     })
   )
   const all = main.concat(listed)
+  const listedNative = new Set(
+    listed
+      .filter(function (row) {
+        return safeText(row.role) === 'hermes-native'
+      })
+      .map(function (row) {
+        return safeText(row.task_id)
+      })
+      .filter(Boolean)
+  )
   // The lanes an active native graph draws stand in for the rows left out
   // above, so the header and status bar still count them, each once.
-  // An outside lane is counted by its row, which AGENTS lists, not again here.
-  const lanes = drawsChildren ? runLanesOf(payload.delegation_graph) : []
+  // An outside lane is counted by its row when AGENTS lists it, and by its
+  // graph lane when the activity-row cap dropped that row.
+  const lanes = drawsChildren
+    ? lanesOf(payload.delegation_graph).filter(function (node) {
+        return node.outside_dag !== true || !listedNative.has(safeText(node.session_tail))
+      })
+    : []
   const laneCount = function (states) {
     return countOf(lanes, function (node) {
       return states.includes(node.state)
@@ -6097,14 +6112,23 @@ export function agentChatLabel(row, own, sessionId) {
   return title ? t('agentsInChat', { chat: title }) : t('agentsInOtherChat')
 }
 
-// The child session tails this chat's read accounts for: its listed rows and the lanes its graph holds.
-function ownTails(payload) {
+// The child session tails this chat's own session-scoped read accounts for: its listed rows and the lanes its graph
+// holds. When no session is focused or the read fell back to global scope, rows may belong to other chats and must keep
+// their parent labels.
+function ownTails(payload, sessionId) {
+  if (!sessionId || !payload) return new Set()
+  if (safeText(payload.subagents && payload.subagents.scope) === 'global') return new Set()
   const own = new Set(
-    (payload && payload.subagents ? rows(payload.subagents.rows) : []).map(function (row) {
-      return safeText(row.task_id)
-    })
+    (payload.subagents ? rows(payload.subagents.rows) : [])
+      .filter(function (row) {
+        return safeText(row.scope) !== 'global'
+      })
+      .map(function (row) {
+        return safeText(row.task_id)
+      })
+      .filter(Boolean)
   )
-  const graph = payload && payload.delegation_graph
+  const graph = payload.delegation_graph
   if (graph && graph.status === 'active') {
     rows(graph.nodes).forEach(function (node) {
       if (safeText(node.session_tail)) own.add(safeText(node.session_tail))
@@ -6153,17 +6177,19 @@ function AgentsScope({ all, onPick }) {
 // other chat's), each naming its chat. Until that read lands, or where it failed, the line says so.
 function allChatsView(payload, allHud, sessionId) {
   if (!allHud.data || allHud.data.error) {
-    return { subagents: [], summary: '', empty: { title: allHud.error || (allHud.data && allHud.data.error) ? t('agentsAllUnavailable') : t('agentsAllPending') } }
+    const notice = { title: allHud.error || (allHud.data && allHud.data.error) ? t('agentsAllUnavailable') : t('agentsAllPending') }
+    return { subagents: [], summary: '', empty: notice, status: notice }
   }
   const unscoped = { ...allHud.data, delegation_graph: null }
   const subagents = agentTally(unscoped).subagents
-  const own = ownTails(payload)
+  const own = ownTails(payload, sessionId)
   return {
     subagents: subagents.map(function (row) {
       return { row, chat: agentChatLabel(row, own, sessionId) }
     }),
     summary: subagentSummary(unscoped),
-    empty: subagents.length ? null : { title: t('agentsAllEmpty') }
+    empty: subagents.length ? null : { title: t('agentsAllEmpty') },
+    status: null
   }
 }
 
@@ -6181,7 +6207,8 @@ function AgentsSection({ payload, state, receivedAt, sessionId }) {
           return { row, chat: '' }
         }),
         summary: payload ? subagentSummary(payload) : '',
-        empty: null
+        empty: null,
+        status: null
       }
   const subagents = view.subagents.slice(0, AGENT_ROWS)
   const past = view.subagents.length - subagents.length
@@ -6203,6 +6230,7 @@ function AgentsSection({ payload, state, receivedAt, sessionId }) {
     // Only rows the reader capped: the title's `+N more` is all there is to say.
     empty: subagents.length || routes.length ? null : view.empty || { title: view.summary || t('agentsEmpty') },
     children: [
+      view.status && routes.length ? jsx(EmptyLine, view.status, 'all-status') : null,
       ...subagents.map(function (entry, index) {
         return jsx(RouteRow, { row: entry.row, extraSeconds, native: true, chat: entry.chat }, `sub-${safeText(entry.row.task_id)}-${index}`)
       }),
