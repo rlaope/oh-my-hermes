@@ -155,9 +155,11 @@ function gitLines(f: HandoverFacts): string[] {
     out.push("- Status: clean, no uncommitted changes");
     if (tracked.length) out.push(`- Last commit: ${plural(tracked.length, "file", "files")}, +${add} -${del}${cut}`);
   }
-  const named = [...tracked.map((x) => `  - ${name(x.path)} +${x.add} -${x.del}`), ...untracked.map((x) => `  - ${name(x.path)} untracked`)];
-  out.push(...named.slice(0, STAT_FILES));
-  if (named.length > STAT_FILES) out.push(`  - and ${named.length - STAT_FILES} more`);
+  // Count the entire diff, but escape and fence only paths the message will show.
+  const listed = [...tracked.slice(0, STAT_FILES), ...untracked.slice(0, Math.max(0, STAT_FILES - tracked.length))];
+  for (const x of listed) out.push(`  - ${name(x.path)} ${x.untracked ? "untracked" : `+${x.add} -${x.del}`}`);
+  const more = tracked.length + untracked.length - listed.length;
+  if (more) out.push(`  - and ${more} more`);
   return out;
 }
 
