@@ -2454,6 +2454,33 @@ class ChunkedShapeTests(unittest.TestCase):
         shape = composer._measured()
         self.assertEqual((shape.units, shape.bounds, shape.shown, shape.widths), whole_text_shape(composer))
 
+    def test_last_line_edits_reuse_the_unchanged_rows_including_a_full_width_line(self) -> None:
+        prefix = ("abcde\n\n" + FAMILY + " 한글\tword\n") * 25
+        composer = at(prefix + "last", len(prefix) + 4)
+        composer.render(7, 6)
+        with patch.object(composer_module, "_layout", wraps=composer_module._layout) as layout:
+            typed(composer, "!")
+            composer.render(7, 6)
+            self.assertEqual(len(layout.call_args.args[0]), len("last!"))
+        self.assert_matches_whole_text(composer)
+        for key in (Key(ENTER, shift=True), Key(CHAR, "한"), Key(BACKSPACE), Key(BACKSPACE), ctrl("_"), ctrl("y")):
+            composer.handle(key)
+            expected = at(composer.text, composer.caret)
+            expected._scroll = composer._scroll
+            self.assertEqual(composer.render(7, 6), expected.render(7, 6))
+            self.assertEqual(composer._rows(5), expected._rows(5))
+
+    def test_edits_before_the_last_line_and_a_resize_discard_stale_rows(self) -> None:
+        composer = at("label\n" + FAMILY + " 한글\ntrailing", 1)
+        composer.render(8, 4)
+        for insert in ("a", "b", "\u0301", "한"):
+            typed(composer, insert)
+        for width in (8, 10, 6):
+            reference = at(composer.text, composer.caret)
+            reference._scroll = composer._scroll
+            self.assertEqual(composer.render(width, 4), reference.render(width, 4))
+            self.assertEqual(composer._rows(width - 2), reference._rows(width - 2))
+
     def test_every_edit_of_a_random_sequence_measures_what_the_whole_text_measures(self) -> None:
         rng = random.Random(20261103)
         for masked in (False, True):
@@ -2492,12 +2519,22 @@ class ChunkedShapeTests(unittest.TestCase):
     def test_a_relabelled_token_is_drawn_with_its_new_label_after_the_next_edit(self) -> None:
         composer = Composer()
         self.assertTrue(composer.insert_image("[Image #1]", "a"))
-        composer._measured()
+        composer.handle(Key(ENTER, shift=True))
+        composer.render(15, 6)
         token = next(iter(composer.images))
+        typed(composer, "tail")  # the cached layout now predates the measured shape
         composer.images[token] = ("[Image #22]", "a")
         typed(composer, "x")
         self.assertIn("[Image #22]", composer._measured().shown)
         self.assert_matches_whole_text(composer)
+        self.assertIn("[Image #22]", lines_text(composer.render(15, 6)[0])[0])
+        typed(composer, "y")
+        composer.images.clear()  # the text prefix still matches, but its old label and wrap must go
+        typed(composer, "z")
+        self.assert_matches_whole_text(composer)
+        expected = at(composer.text, composer.caret)
+        self.assertEqual(composer.render(15, 6), expected.render(15, 6))
+        self.assertEqual(composer._rows(13), expected._rows(13))
 
     def test_the_kept_chunks_never_outnumber_the_distinct_chunks_of_the_text(self) -> None:
         composer = Composer()

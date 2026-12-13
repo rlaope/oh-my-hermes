@@ -1902,7 +1902,10 @@ class Transcript:
         block = UserBlock(text, from_queue=from_queue, known=known, recorded=recorded, images=images,
                           previews=previews, waiting=waiting)
         self._append(block)
-        self._keep_previews()
+        # A text-only history row cannot displace a preview. Scanning all older
+        # blocks for each such row makes restoring a long session quadratic.
+        if any(previews):
+            self._keep_previews()
         return block
 
     def replace_user_text(self, block: UserBlock, text: str) -> None:

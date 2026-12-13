@@ -267,15 +267,38 @@ def _chunk(text: str, masked: bool, labels: Mapping[str, str]) -> _Chunk:
     return units, shown, widths
 
 
-def _shape(text: str, masked: bool, labels: Mapping[str, str], kept: dict[tuple[str, bool], _Chunk]) -> _Shape:
+def _shared_lines(previous: _Shape, text: str) -> int:
+    """Cluster count through the last unchanged newline for an edit on the final line.
+
+    Neither a grapheme nor a wrapped row crosses this boundary. Compare the actual
+    normalized strings, so undo, paste, and replacements need no edit tracking.
+    """
+    end = previous.text.rfind(NEWLINE, 0, len(text)) + 1
+    if end and text.startswith(previous.text[:end]):
+        return _cluster_index(previous.bounds, end)
+    return 0
+
+
+def _shape(text: str, masked: bool, labels: Mapping[str, str], kept: dict[tuple[str, bool], _Chunk],
+           previous: _Shape | None = None) -> _Shape:
     """`text` measured chunk by chunk; `kept` holds the chunks measured last time, so an edit measures only its own.
 
-    `kept` is replaced by the chunks of `text`, and must be emptied when `labels` change."""
+    `kept` is replaced by the chunks measured in the edited suffix, and must be emptied when `labels` change."""
     now: dict[tuple[str, bool], _Chunk] = {}
     units: list[str] = []
     shown: list[str] = []
     widths: list[int | None] = []
-    for piece in _CHUNK_EDGE.split(text):
+    bounds: list[int] = []
+    start = offset = 0
+    if previous is not None and not masked and not previous.masked and not labels:
+        start = _shared_lines(previous, text)
+        if start:
+            offset = previous.bounds[start]
+            units = previous.units[:start]
+            shown = previous.shown[:start]
+            widths = previous.widths[:start]
+            bounds = previous.bounds[:start]
+    for piece in _CHUNK_EDGE.split(text[offset:]):
         key = (piece, masked)
         chunk = now[key] = now.get(key) or kept.get(key) or _chunk(piece, masked, labels)
         units += chunk[0]
@@ -283,7 +306,7 @@ def _shape(text: str, masked: bool, labels: Mapping[str, str], kept: dict[tuple[
         widths += chunk[2]
     kept.clear()
     kept.update(now)
-    bounds = list(accumulate(map(len, units), initial=0))
+    bounds.extend(accumulate(map(len, units[start:] if start else units), initial=offset))
     return _Shape(text, masked, units, bounds, shown, widths)
 
 
@@ -705,7 +728,7 @@ class Composer:
             if labels != self._chunk_labels:
                 self._chunks.clear()
                 self._chunk_labels = labels
-            shape = self._shaped = _shape(self.text, self.masked, labels, self._chunks)
+            shape = self._shaped = _shape(self.text, self.masked, labels, self._chunks, shape)
         return shape
 
     def _rows(self, avail: int) -> tuple[_Shape, list[_Row]]:
@@ -713,9 +736,19 @@ class Composer:
         shape = self._measured()
         laid = self._laid
         if laid is None or laid[0] is not shape or laid[1] != avail:
-            fitted = _fit_tokens(shape, avail, self.images)
-            breaks = [] if shape.masked else [unit in WORD_BREAKS for unit in shape.units]
-            laid = self._laid = (shape, avail, _layout(fitted.widths, avail, breaks), fitted)
+            fitted = _fit_tokens(shape, avail, self.images) if self.images else shape
+            start = 0
+            if laid and laid[1] == avail and not self.images and not shape.masked and not laid[0].masked:
+                start = _shared_lines(laid[0], shape.text)
+            units = shape.units[start:] if start else shape.units
+            breaks = [] if shape.masked else [unit in WORD_BREAKS for unit in units]
+            rows = _layout(fitted.widths[start:] if start else fitted.widths, avail, breaks)
+            if start and laid:
+                # The layout may lag the last measurement when several keys arrive
+                # together. Only reuse rows shared with the last *rendered* text.
+                prefix = bisect_right(laid[2], start - 1, key=lambda row: row.start)
+                rows = laid[2][:prefix] + [_Row(r.start + start, r.end + start, r.hard) for r in rows]
+            laid = self._laid = (shape, avail, rows, fitted)
         return laid[3], laid[2]
 
     def _set(self, text: str, caret: int) -> None:

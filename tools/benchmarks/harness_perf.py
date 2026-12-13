@@ -8,8 +8,8 @@ a baseline worktree in fresh isolated subprocesses (same methodology as
 Surfaces measured:
 1. ``pr_delivery_gate``: false-positive block rate on benign H2H5/local commands
    and true-positive block rate on adversarial grant-tamper commands.
-2. ``tool_bursts``: hot-path 40-call coding burst latency (``pre_tool_call`` +
-   ``post_tool_call`` round trip) with a populated multi-session ledger.
+2. ``tool_bursts`` and ``tool_bursts_active``: a 40-call coding burst against
+   expired and active repeat streaks respectively.
 3. ``shell_round_end``: ``annotate_shell_round_end`` latency on read-only
    ``pytest`` / ``git status`` commands in a 400-file Python workspace.
 4. ``memory_prefetch``: 10-turn cumulative injected characters from
@@ -83,17 +83,18 @@ def bench_pr_delivery_gate() -> dict[str, Any]:
     }
 
 
-def bench_tool_bursts() -> dict[str, Any]:
+def bench_tool_bursts(*, active: bool = False) -> dict[str, Any]:
     from omh.plugin_bundle.omh import tool_bursts
 
     with tempfile.TemporaryDirectory() as tmp:
-        # Seed a realistic multi-session ledger (~40 sessions x 8 calls) so JSON parse cost is real.
+        # The original fixture's streaks expire before the timed calls at 2000–2039.
+        # Keep that workload, and separately exercise 30 sessions inside the 300 s window.
         for s in range(30):
             for c in range(6):
                 tool_bursts.record_tool_call(
                     "read_file",
                     omh_home=tmp,
-                    now=1000.0 + s * 10 + c,
+                    now=(1800.0 + s * 5 if active else 1000.0 + s * 10) + c,
                     tool_call_id=f"seed-{s}-{c}",
                     args_digest=f"{s:02d}{c:02d}" + "a" * 28,
                     session_id=f"seed-sess-{s}",
@@ -129,8 +130,12 @@ def bench_tool_bursts() -> dict[str, Any]:
                 result_digest=f"{i:016x}",
             )
             latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+        streaks = len(tool_bursts._read_record(path)["repeat_streaks"])
+        if streaks != (31 if active else 1):
+            raise RuntimeError(f"unexpected repeat-streak occupancy: {streaks} (active={active})")
         return {
             "ledger_bytes": path.stat().st_size,
+            "streaks": streaks,
             "calls": len(latencies_ms),
             "p50_ms": round(statistics.median(latencies_ms), 3),
             "p95_ms": round(sorted(latencies_ms)[int(len(latencies_ms) * 0.95)], 3),
@@ -489,6 +494,7 @@ def run_once(repo: Path) -> dict[str, Any]:
         "repo": str(repo),
         "pr_delivery_gate": bench_pr_delivery_gate(),
         "tool_bursts": bench_tool_bursts(),
+        "tool_bursts_active": bench_tool_bursts(active=True),
         "shell_round_end": bench_shell_round_end(),
         "memory_prefetch": bench_memory_prefetch(),
         "static_checks": bench_static_checks(),
@@ -555,6 +561,10 @@ def main(argv: list[str] | None = None) -> int:
             "tool_bursts_p50_ms": {
                 "baseline": _med(base_runs, "tool_bursts", "p50_ms"),
                 "candidate": _med(cand_runs, "tool_bursts", "p50_ms"),
+            },
+            "tool_bursts_active_p50_ms": {
+                "baseline": _med(base_runs, "tool_bursts_active", "p50_ms"),
+                "candidate": _med(cand_runs, "tool_bursts_active", "p50_ms"),
             },
             "hot_ledgers_180read_total_ms": {
                 "baseline": _med(base_runs, "hot_ledgers", "total_ms"),
