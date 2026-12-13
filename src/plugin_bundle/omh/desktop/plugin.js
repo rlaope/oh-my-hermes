@@ -132,6 +132,149 @@ export const PAGE_PATH = '/omh-dag'
 
 // Bound in register(); ctx.rest is scoped to this plugin's namespace.
 let rest = null
+let scopedRestSupported = false
+
+// Registry identity, never an endpoint or credential. The page owns its selection;
+// changing a chat does not change it. The HUD remains the focused chat's surface.
+const machineCatalog = { entries: [], routes: [], scope: null, error: '', ready: false }
+const machineListeners = new Set()
+let catalogGeneration = 0
+
+function notifyMachines() {
+  machineListeners.forEach(function (listen) { listen() })
+}
+
+export async function refreshMachines() {
+  const generation = ++catalogGeneration
+  if (typeof host.connections !== 'function' || typeof host.profileRoutes !== 'function') {
+    machineCatalog.error = t('machineUpdateRegistry')
+    machineCatalog.ready = true
+    notifyMachines()
+    return
+  }
+  try {
+    const connections = await host.connections()
+    // Reachability is a snapshot, not permission to fall back to another host.
+    const roster = typeof host.agents === 'function' ? await host.agents().catch(function () { return null }) : null
+    const routes = await host.profileRoutes()
+    if (generation !== catalogGeneration) return
+    const previousRoute = machineRoute(machineCatalog.scope)
+    machineCatalog.entries = rows(connections).map(function (entry) {
+      const source = rows(roster && roster.sources).find(function (item) { return item.connectionId === entry.id })
+      return { id: entry.id, label: entry.label || entry.id, kind: entry.kind,
+        status: source ? source.reachable ? 'machineConnected' : source.error === 'connect-on-demand' ? 'machineOnDemand' : 'machineDisconnected' : 'machineUnknown' }
+    })
+    machineCatalog.routes = rows(routes)
+    machineCatalog.ready = true
+    machineCatalog.error = scopedRestSupported ? '' : t('machineUpdateScope')
+    if (!machineCatalog.scope && scopedRestSupported) {
+      const active = typeof host.activeConnectionId === 'function' ? host.activeConnectionId() : null
+      const first = machineCatalog.entries.find(function (entry) { return entry.id === (active || 'local') }) || machineCatalog.entries[0]
+      if (first) selectMachine(first.id, host.state.profile ? host.state.profile.get() : '')
+    } else if (machineCatalog.scope && !machineCatalog.scope.profile) {
+      selectMachine(machineCatalog.scope.connectionId)
+    } else if (machineCatalog.scope) {
+      const nextRoute = machineRoute(machineCatalog.scope)
+      if (JSON.stringify(previousRoute) !== JSON.stringify(nextRoute)) {
+        // Discovery completes an exact pending intent; losing a known route
+        // invalidates that run and every action captured from its history.
+        resetPageScope(!previousRoute && !!nextRoute)
+      }
+      machineCatalog.error = machineScopeNotice()
+      resumeScopedRuns()
+    }
+  } catch (error) {
+    if (generation !== catalogGeneration) return
+    machineCatalog.ready = true
+    machineCatalog.error = t('machineRegistryError', { message: errorText(error) })
+  }
+  notifyMachines()
+}
+
+export function machineSelection() {
+  return machineCatalog.scope ? { ...machineCatalog.scope } : null
+}
+
+function machineRoute(scope) {
+  if (!scope || !machineCatalog.ready || !machineCatalog.entries.some(function (entry) { return entry.id === scope.connectionId })) return null
+  return machineCatalog.routes.find(function (route) { return route.connectionId === scope.connectionId && route.profile === scope.profile }) || null
+}
+
+function machineScopeNotice() {
+  if (!machineCatalog.ready) return t('machinePending')
+  const scope = machineCatalog.scope
+  if (!scope) return ''
+  if (!machineCatalog.entries.some(function (entry) { return entry.id === scope.connectionId })) return t('machineRemoved')
+  return machineRoute(scope) ? '' : t('machineProfilesUnavailable')
+}
+
+function resetPageScope(keepPick) {
+  runsEpoch += 1
+  runsReading = false
+  runsStale = false
+  pushSeen = false
+  stopRuns()
+  noteRuns(null, null)
+  if (!keepPick) setPagePick({})
+}
+
+function resumeScopedRuns() {
+  if (!runsListeners.size || !machineRoute(machineCatalog.scope)) return
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onWindowVisibility)
+  if (runsTimer === null && !runsReading) readRuns()
+}
+
+export function selectMachine(connectionId, preferredProfile) {
+  if (!scopedRestSupported || typeof connectionId !== 'string' || !connectionId) return
+  const available = machineCatalog.routes.filter(function (route) { return route.connectionId === connectionId })
+  const route = available.find(function (item) { return item.profile === 'default' }) || available[0]
+  // A provided profile is an exact owner, not a preference to silently replace.
+  // No route is also an explicit selection: no guessed profile or ambient read.
+  const next = { connectionId, profile: preferredProfile || (route ? route.profile : '') }
+  const changed = JSON.stringify(next) !== JSON.stringify(machineCatalog.scope)
+  machineCatalog.scope = next
+  machineCatalog.error = machineScopeNotice()
+  if (changed) resetPageScope(false)
+  notifyMachines()
+  resumeScopedRuns()
+}
+
+function useMachines() {
+  const [, setSeen] = useState(0)
+  useEffect(function () {
+    const changed = function () { setSeen(function (value) { return value + 1 }) }
+    machineListeners.add(changed)
+    refreshMachines()
+    return function () { machineListeners.delete(changed) }
+  }, [])
+  return machineCatalog
+}
+
+function MachineSelector({ catalog }) {
+  const scope = catalog.scope
+  const routes = scope ? catalog.routes.filter(function (route) { return route.connectionId === scope.connectionId }) : []
+  const options = catalog.entries.map(function (entry) {
+    return node('option', { value: entry.id }, `${entry.label} · ${t(entry.status)}`, entry.id)
+  })
+  const profileOptions = routes.map(function (route) {
+    return node('option', { value: route.profile }, `${route.targetProfile || route.profile} · ${scope.connectionId}`, route.profile)
+  })
+  if (scope && !routes.some(function (route) { return route.profile === scope.profile })) profileOptions.unshift(node('option', { value: scope.profile }, scope.profile || t('machineProfilesUnavailable')))
+  if (!scope) options.unshift(node('option', { value: '' }, t(scopedRestSupported ? 'machinePending' : 'machineCurrent')))
+  else if (!catalog.entries.some(function (entry) { return entry.id === scope.connectionId })) options.unshift(node('option', { value: scope.connectionId }, `${scope.connectionId} · ${t(catalog.ready ? 'machineRemovedStatus' : 'machinePending')}`))
+  return node('div', { className: 'omh-pane-page-machines' }, [
+    node('label', { className: 'omh-pane-machine-label' }, [t('machineLabel'), node('select', {
+      'aria-label': t('machineLabel'), value: scope ? scope.connectionId : '', disabled: !scopedRestSupported || !catalog.entries.length,
+      onChange: function (event) { selectMachine(event.target.value) }
+    }, options)], 'machine'),
+    scope ? node('label', { className: 'omh-pane-machine-label' }, [t('machineProfileLabel'), node('select', {
+      'aria-label': t('machineProfileLabel'), value: scope.profile,
+      onChange: function (event) { selectMachine(scope.connectionId, event.target.value) }
+    }, profileOptions)], 'profile') : null,
+    node('button', { type: 'button', className: 'omh-pane-page-act', onClick: refreshMachines }, t('machineRefresh'), 'refresh'),
+    catalog.error ? node('p', { className: 'omh-pane-page-line', role: 'status' }, catalog.error, 'error') : null
+  ])
+}
 // Bound in register() when the host offers ctx.i18n; the local table otherwise.
 let pluginI18n = null
 // Bound in register() when the host offers ctx.os.openExternal: the one door a pull-request link leaves the app by.
@@ -177,11 +320,28 @@ export function hudPath(sessionId, dagRun, dagOpen) {
   return query.length ? `/hud?${query.join('&')}` : '/hud'
 }
 
-function fetchHud(sessionId, dagRun, dagOpen) {
+function focusedHudScope() {
+  const owner = scopedRestSupported && host.state.focusedSessionOwner ? host.state.focusedSessionOwner.get() : null
+  return owner && owner.connectionId && owner.profile ? { connectionId: owner.connectionId, profile: owner.profile } : null
+}
+
+function hudOwnerPending() {
+  if (!host.state.focusedSessionOwner) return false
+  const owner = host.state.focusedSessionOwner.get()
+  return !owner || !owner.connectionId || !owner.profile
+}
+
+async function fetchHud(sessionId, dagRun, dagOpen, scope) {
   if (!rest) {
-    return Promise.reject(new Error('omh plugin context is not registered'))
+    throw new Error('omh plugin context is not registered')
   }
-  return rest(hudPath(sessionId, dagRun, dagOpen))
+  const current = function () { return JSON.stringify(scope || null) === JSON.stringify(focusedHudScope()) }
+  if (hudOwnerPending()) throw new Error(t('machineOwnerPending'))
+  if (scope && !current()) throw new Error('HUD scope changed')
+  const data = await rest(hudPath(sessionId, dagRun, dagOpen), scope ? { scope } : undefined)
+  if (hudOwnerPending()) throw new Error(t('machineOwnerPending'))
+  if (scope && !current()) throw new Error('HUD scope changed')
+  return data
 }
 
 // One run in full, named as `/runs` listed it: its session key directory and its run id.
@@ -194,6 +354,18 @@ function fetchRun(key, run) {
     return Promise.reject(new Error('omh plugin context is not registered'))
   }
   return rest(runPath(key, run))
+}
+
+// A request owns its source before any promise is queued. Neither its reply nor
+// its error may publish after a machine/profile switch, even back to the first source.
+async function pageRead(path, scope, epoch) {
+  if (epoch !== runsEpoch) throw new Error('DAG scope changed')
+  if (!rest) throw new Error('omh plugin context is not registered')
+  if (scope && !machineRoute(scope)) throw new Error(t('machineProfilesUnavailable'))
+  const data = await rest(path, scope ? { scope } : undefined)
+  if (epoch !== runsEpoch) throw new Error('DAG scope changed')
+  if (scope && !machineRoute(scope)) throw new Error(t('machineProfilesUnavailable'))
+  return data
 }
 
 // A small JSON record in the app's local storage; an empty one where storage
@@ -226,6 +398,22 @@ export function plural(count, noun) {
 }
 
 export const EN = {
+  machineLabel: 'Machine',
+  machineOwnerPending: 'Focused chat owner is unresolved. Waiting for its machine and profile.',
+  machineProfileLabel: 'Profile',
+  machineRefresh: 'Refresh machines',
+  machineCurrent: 'Current app scope',
+  machinePending: 'Loading machines…',
+  machineConnected: 'connected',
+  machineDisconnected: 'disconnected',
+  machineOnDemand: 'on demand',
+  machineUnknown: 'status unknown',
+  machineRemovedStatus: 'removed',
+  machineUpdateRegistry: 'Update Hermes Desktop to select saved machines. Showing current app scope only.',
+  machineUpdateScope: 'Update Hermes Desktop: this build cannot target plugin REST at a selected machine. Showing current app scope only.',
+  machineRemoved: 'Selected machine was removed. Choose another saved machine.',
+  machineProfilesUnavailable: 'Profiles for this machine are unavailable. Connect it in Hermes and refresh.',
+  machineRegistryError: 'Machine registry unavailable: {message}. Refresh to retry.',
   brand: 'OMH',
   stateIdle: 'idle',
   stateActive: 'active',
@@ -538,6 +726,22 @@ export const EN = {
 }
 
 export const KO = {
+  machineLabel: '기기',
+  machineOwnerPending: '현재 대화의 소유 기기와 프로필을 확인하는 중입니다.',
+  machineProfileLabel: '프로필',
+  machineRefresh: '기기 새로고침',
+  machineCurrent: '현재 앱 범위',
+  machinePending: '기기를 불러오는 중…',
+  machineConnected: '연결됨',
+  machineDisconnected: '연결 끊김',
+  machineOnDemand: '필요할 때 연결',
+  machineUnknown: '상태 알 수 없음',
+  machineRemovedStatus: '삭제됨',
+  machineUpdateRegistry: '저장된 기기를 선택하려면 Hermes Desktop을 업데이트하세요. 현재 앱 범위만 표시합니다.',
+  machineUpdateScope: 'Hermes Desktop을 업데이트하세요. 이 버전은 선택한 기기로 플러그인 REST를 보낼 수 없어 현재 앱 범위만 표시합니다.',
+  machineRemoved: '선택한 기기가 삭제되었습니다. 다른 저장된 기기를 선택하세요.',
+  machineProfilesUnavailable: '이 기기의 프로필을 사용할 수 없습니다. Hermes에서 연결한 뒤 새로고침하세요.',
+  machineRegistryError: '기기 목록을 사용할 수 없습니다: {message}. 새로고침하여 다시 시도하세요.',
   brand: 'OMH',
   stateIdle: '유휴',
   stateActive: '활성',
@@ -828,6 +1032,22 @@ export const KO = {
 }
 
 export const ZH = {
+  machineLabel: '设备',
+  machineOwnerPending: '当前对话的所属设备和配置档案尚未确定，正在等待。',
+  machineProfileLabel: '配置档案',
+  machineRefresh: '刷新设备',
+  machineCurrent: '当前应用范围',
+  machinePending: '正在加载设备…',
+  machineConnected: '已连接',
+  machineDisconnected: '已断开',
+  machineOnDemand: '按需连接',
+  machineUnknown: '状态未知',
+  machineRemovedStatus: '已移除',
+  machineUpdateRegistry: '请更新 Hermes Desktop 以选择已保存的设备。目前仅显示当前应用范围。',
+  machineUpdateScope: '请更新 Hermes Desktop：此版本无法将插件 REST 定向至所选设备。目前仅显示当前应用范围。',
+  machineRemoved: '所选设备已移除。请选择其他已保存的设备。',
+  machineProfilesUnavailable: '无法获取此设备的配置档案。请在 Hermes 中连接后刷新。',
+  machineRegistryError: '设备列表不可用：{message}。请刷新重试。',
   brand: "OMH",
   stateIdle: "空闲",
   stateActive: "活跃",
@@ -3704,9 +3924,14 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 /* The DAG page: the pane's root with a page's layout. A list column of rows, then the picked run; the node detail sits
    beside the graph where the run's column is wide and under it where it is not. Its sizes are roles too. */
 .omh-pane-page{--omh-pg-pad:16px;--omh-pg-top:12px;--omh-pg-list:280px;--omh-pg-title-font:inherit;--omh-pg-title-size:15px;--omh-pg-title-weight:600}
-.omh-pane-page-head{flex:none;display:flex;align-items:baseline;gap:12px;min-width:0;padding:var(--omh-pg-top) var(--omh-pg-pad) 10px}
+.omh-pane-page-head{flex:none;display:flex;align-items:baseline;flex-wrap:wrap;gap:12px;min-width:0;padding:var(--omh-pg-top) var(--omh-pg-pad) 10px}
 .omh-pane-page-title{margin:0;font-family:var(--omh-pg-title-font);font-size:var(--omh-pg-title-size);font-weight:var(--omh-pg-title-weight);line-height:1.2;color:var(--ui-text-primary)}
 .omh-pane-page-sub{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
+.omh-pane-page-machines{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.omh-pane-machine-label{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--omh-text-readable);min-width:0}
+.omh-pane-machine-label select{max-width:240px;min-width:0;font:inherit;color:var(--ui-text-primary);background:var(--ui-bg-base,transparent);border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);padding:3px 6px}
+.omh-pane-machine-label select:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.omh-pane-page-machines .omh-pane-page-act{margin:0}
 .omh-pane-page-body{flex:1;min-height:0;display:grid;grid-template-columns:var(--omh-pg-list) minmax(0,1fr);border-top:1px solid var(--omh-edge)}
 .omh-pane-page-list{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;border-right:1px solid var(--omh-edge)}
 .omh-pane-page-main{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:14px var(--omh-pg-pad) 0}
@@ -3979,9 +4204,17 @@ function useDagOpen() {
   return dagOpenStore
 }
 
+export function hudPickedRun(pick, sessionId, scopeKey) {
+  return pick.run && pick.session === (sessionId || '') && JSON.stringify(pick.scope || []) === JSON.stringify(scopeKey) ? pick.run : ''
+}
+
 function useHud() {
   const gateway = useValue(host.state.gateway)
   const sessionId = useValue(host.state.focusedStoredSessionId)
+  useValue(host.state.focusedSessionOwner || host.state.gateway)
+  const scope = focusedHudScope()
+  const unresolvedOwner = hudOwnerPending()
+  const scopeKey = unresolvedOwner ? ['owner-pending'] : scope ? [scope.connectionId, scope.profile] : []
   // `busy` is the focused chat's turn flag, absent on an older host. A hook
   // cannot be skipped, so there the read lands on the gateway atom and its
   // value is ignored.
@@ -3989,24 +4222,24 @@ function useHud() {
   const busy = host.state.busy ? busyRead === true : false
   // The dag run the person switched to, kept for the session they switched it in; none follows the newest run.
   const [pick, setPick] = useState({ session: '', run: '' })
-  const dagRun = pick.run && pick.session === (sessionId || '') ? pick.run : ''
+  const dagRun = hudPickedRun(pick, sessionId, scopeKey)
   // The layers the DAG section holds open, for the session and run it drew them for; a new set is asked for at once.
   const opened = useDagOpen()
-  const openKey = `${sessionId || ''}|${dagRun}`
+  const openKey = `${scope ? `${JSON.stringify(scopeKey)}:` : ''}${sessionId || ''}|${dagRun}`
   const dagOpen = opened.key === openKey ? opened.layers : ''
   const query = useQuery({
-    queryKey: [PLUGIN_ID, 'hud', sessionId || '', dagRun, dagOpen],
+    queryKey: [PLUGIN_ID, 'hud', sessionId || '', dagRun, dagOpen].concat(scopeKey),
     queryFn: function () {
-      return fetchHud(sessionId, dagRun, dagOpen)
+      return fetchHud(sessionId, dagRun, dagOpen, scope)
     },
     refetchInterval: pollInterval(busy),
-    enabled: gateway === 'open',
+    enabled: gateway === 'open' && !unresolvedOwner,
     // The last answer stays on screen while a refetch is in flight and across
     // a switch of dag run, so the pane never blanks between polls. Across a
     // switch of session it does not: another chat's plan, catches and DAG are
     // not this one's, so the sections read as pending until this chat's lands.
     placeholderData: function (previous, before) {
-      return before && before.queryKey[2] === (sessionId || '') ? previous : undefined
+      return before && before.queryKey[2] === (sessionId || '') && JSON.stringify(before.queryKey.slice(5)) === JSON.stringify(scopeKey) ? previous : undefined
     }
   })
   return {
@@ -4014,13 +4247,13 @@ function useHud() {
     sessionId,
     dagRun,
     pickDagRun: function (run) {
-      setPick({ session: sessionId || '', run })
+      setPick({ session: sessionId || '', run, scope: scopeKey })
     },
     openDagLayers: function (layers) {
       setDagOpen(layers ? openKey : '', layers)
     },
-    data: query.data,
-    error: query.error,
+    data: unresolvedOwner ? undefined : query.data,
+    error: unresolvedOwner ? new Error(t('machineOwnerPending')) : query.error,
     receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0
   }
 }
@@ -6303,6 +6536,7 @@ function readRuns() {
   runsTimer = null
   if (runsReading || !runsListeners.size || windowHidden()) return
   const epoch = runsEpoch
+  const scope = machineSelection()
   const after = function () {
     if (epoch !== runsEpoch) return
     runsReading = false
@@ -6317,14 +6551,14 @@ function readRuns() {
       runsTimer = setTimeout(readRuns, pagePollInterval(runsBusy(runsFeed.data)))
     }
   }
-  if (!rest || host.state.gateway.get() !== 'open') {
+  if (!rest || (scopedRestSupported && !machineRoute(scope)) || (!scope && host.state.gateway.get() !== 'open')) {
     after()
     return
   }
   runsReading = true
   Promise.resolve()
     .then(function () {
-      return rest('/runs')
+      return pageRead('/runs', scope, epoch)
     })
     .then(
       function (data) {
@@ -6438,27 +6672,39 @@ function usePagePick() {
 
 // Opens the DAG page on a run: the pick first, so the page mounts already showing it.
 export function openDagPage(want) {
+  const owner = focusedHudScope()
+  if (hudOwnerPending()) {
+    if (typeof host.notify === 'function') host.notify({ kind: 'info', message: t('machineOwnerPending') })
+    return
+  }
+  if (owner && want && want.session) selectMachine(owner.connectionId, owner.profile)
   setPagePick(want)
   if (typeof host.navigate === 'function') host.navigate(PAGE_PATH)
+  if (owner && !machineCatalog.ready) refreshMachines()
 }
 
 // One run in full, polled as the pane polls its own route: the floor at rest, faster while the run is moving, and
 // not at all while the window is hidden (the app's query client holds interval reads then).
 function useRun(key, run, moving) {
   const gateway = useValue(host.state.gateway)
+  const scope = machineSelection()
+  const available = scope ? !!machineRoute(scope) : !scopedRestSupported
+  const epoch = runsEpoch
+  const queryKey = [PLUGIN_ID, 'run', key, run].concat(scope ? [scope.connectionId, scope.profile, epoch] : [])
   const query = useQuery({
-    queryKey: [PLUGIN_ID, 'run', key, run],
+    queryKey,
     queryFn: function () {
-      return fetchRun(key, run)
+      if (!available) return Promise.reject(new Error(t('machineProfilesUnavailable')))
+      return scope ? pageRead(runPath(key, run), scope, epoch) : fetchRun(key, run)
     },
     refetchInterval: pagePollInterval(moving),
-    enabled: gateway === 'open' && !!key && !!run,
+    enabled: available && (scope ? true : gateway === 'open') && !!key && !!run,
     // The last answer stays up across a refetch of the same run; another run's is never shown under this one.
     placeholderData: function (previous, before) {
-      return before && before.queryKey[2] === key && before.queryKey[3] === run ? previous : undefined
+      return before && JSON.stringify(before.queryKey) === JSON.stringify(queryKey) ? previous : undefined
     }
   })
-  return { data: query.data, error: query.error, receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0 }
+  return { data: available ? query.data : undefined, error: available ? query.error : null, receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0 }
 }
 
 // ---------------------------------------------------------------------------
@@ -6641,7 +6887,10 @@ function RunLink({ item }) {
 // The open node, beside the graph or under it: what it is, each attempt, what it is parked on, what it handed back,
 // the pull requests it named, and the way into its child's chat.
 function RunNode({ view, lane, onClose }) {
-  const canOpen = !!view.childSession && typeof host.openSession === 'function'
+  const scope = machineSelection()
+  const epoch = runsEpoch
+  const route = machineRoute(scope)
+  const canOpen = !!view.childSession && typeof host.openSession === 'function' && (!scope || !!route)
   const status = lane.status && lane.status !== lane.state ? ` · ${stateWord(lane.status)}` : ''
   // The close button's tip names Esc, and the sheet is not inside the graph that listens for it: a press with the
   // focus on the handoff, a link or the child's button closes it here.
@@ -6730,7 +6979,9 @@ function RunNode({ view, lane, onClose }) {
               // The open is the host's and can fail (a child pruned since, a profile that is gone): say so.
               Promise.resolve()
                 .then(function () {
-                  return host.openSession(view.childSession)
+                  if (epoch !== runsEpoch) throw new Error('DAG scope changed')
+                  if (scope && (!route || !machineRoute(scope))) throw new Error(t('machineProfilesUnavailable'))
+                  return route ? host.openSession(view.childSession, { route: { ...route } }) : host.openSession(view.childSession)
                 })
                 .catch(function (error) {
                   if (typeof host.notify === 'function') host.notify({ kind: 'error', message: t('pgOpenChildFailed', { message: error ? errorText(error) : '' }) })
@@ -6801,22 +7052,26 @@ function RunMain({ entry, focused, nodeId }) {
 
 // The page: a title line, the runs of every chat on the left, the picked run beside them.
 function DagPage() {
-  const gateway = useValue(host.state.gateway)
+  const catalog = useMachines()
+  const appGateway = useValue(host.state.gateway)
+  const gateway = catalog.scope ? 'open' : appGateway
   const focused = useValue(host.state.focusedStoredSessionId) || ''
   const feed = useRuns()
   const want = usePagePick()
-  const answered = feed.data && !feed.data.error ? feed.data : null
+  const unavailableScope = !!catalog.scope && !machineRoute(catalog.scope)
+  const answered = !unavailableScope && feed.data && !feed.data.error ? feed.data : null
   const model = runsModel(answered)
   // What stands in for the list: the gateway's state while it is not open, the pane's own words where the backend
   // did not answer, and a pending line until the first read lands.
   const failure = feed.data && feed.data.error ? safeText(feed.data.error) : feed.error ? errorText(feed.error) : ''
-  const line = gateway !== 'open' ? t('stateGateway', { state: gatewayWord(gateway) }) : answered ? '' : failure ? t('sectionUnavailable') : ''
-  const pending = gateway === 'open' && !answered && !failure
+  const line = unavailableScope ? machineScopeNotice() : gateway !== 'open' ? t('stateGateway', { state: gatewayWord(gateway) }) : answered ? '' : failure ? t('sectionUnavailable') : ''
+  const pending = !line && gateway === 'open' && !answered && !failure
   const entry = line || pending ? null : pickedRun(model, want)
   const listed = model.live.length + model.earlier.length
   return node('div', { className: 'omh-pane omh-pane-page' }, [
     node('header', { className: 'omh-pane-page-head' }, [
       node('h1', { className: 'omh-pane-page-title' }, t('pgTitle'), 'title'),
+      jsx(MachineSelector, { catalog }, 'machines'),
       entry ? span('omh-pane-page-sub omh-pane-mono', t('pgSummary', { live: model.live.length, total: listed }), 'sub') : null
     ], 'head'),
     node('div', { className: 'omh-pane-page-body' }, [
@@ -6843,6 +7098,9 @@ export function runChipLabel(entry) {
 // Nothing for a chat with no live run, so its row keeps its exact geometry.
 function RunBadge({ sessionId }) {
   const feed = useRuns()
+  // Session-row slots carry only a session id, not a connection-qualified
+  // owner. Do not put one machine's figures on another machine's same-id row.
+  if (scopedRestSupported) return null
   const entry = feed.data && !feed.data.error ? liveRunOf(feed.data, sessionId) : null
   if (!entry) return null
   return withTip(
@@ -6878,6 +7136,7 @@ export default {
   defaultEnabled: false,
   register(ctx) {
     rest = ctx.rest
+    scopedRestSupported = !!(ctx.restFeatures && ctx.restFeatures.scope)
     // The app's plugin i18n door (`createPluginI18n`): `register` takes the
     // locale bundles, `t` answers in the app's language. Older hosts lack
     // it, and the English table answers there.
@@ -6914,6 +7173,10 @@ export default {
     ctx.onDispose(function () {
       removeStyle()
       rest = null
+      scopedRestSupported = false
+      catalogGeneration += 1
+      Object.assign(machineCatalog, { entries: [], routes: [], scope: null, error: '', ready: false })
+      machineListeners.clear()
       pluginI18n = null
       Object.assign(turnClock, newTurnClock())
       turnListeners.clear()
