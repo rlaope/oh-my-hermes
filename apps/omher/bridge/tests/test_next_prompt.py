@@ -109,6 +109,57 @@ def _dag(home: Path, *, paused: bool, old: bool = False) -> None:
         os.utime(folder / "r1.json", (1.0, 1.0))
 
 
+class StreamCost(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bridge = ob.Bridge(token="test", hermes_home=self.root / "hermes", omher_home=self.root / "omher")
+        self.conn = ob.Conn({"name": "bot", "path": self.root})
+        self.deltas = []
+
+        async def emit(event, bot, **fields):
+            if event == "delta":
+                self.deltas.append(fields["text"])
+
+        self.bridge.emit = emit
+
+    async def delta(self, text):
+        await self.bridge._main_event(self.conn, "message.delta", {}, {"text": text})
+
+    async def test_ordinary_stream_never_reparses_the_growing_reply_per_delta(self):
+        parts = ["한글 📦 ", "some `text`", " continued.\n"] * 300
+        with mock.patch.object(NP, "split_next_prompt", wraps=NP.split_next_prompt) as split:
+            for part in parts:
+                await self.delta(part)
+            await self.bridge._next_segment_end(self.conn, None)
+            self.assertEqual(self.deltas, parts)
+            self.assertEqual(self.conn.next.said, "".join(parts))
+            self.assertLessEqual(split.call_count, 2)
+
+    async def test_each_delta_matches_full_segment_parsing_even_across_fence_boundaries(self):
+        for reply in (REPLY, "Before\n```python\nprint('x')\n```\nAfter `inline`",
+                      "Before\n```omh-next\nfirst\nsecond", "A\r```omh-next\rB\r```",
+                      "한글\n  ```omh-next\n다음 📦\n```\nmore text", "Before\n``",
+                      "~~~md\n```omh-next\nx\n```\n~~~\n" + REPLY):
+            for step in (1, 2, 5, 13, len(reply)):
+                self.deltas.clear()
+                raw = sent = ""
+                expected = []
+                for i in range(0, len(reply), step):
+                    part = reply[i:i + step]
+                    raw += part
+                    shown = ob.next_prompt_shown(raw, sent, NP)
+                    if shown:
+                        expected.append(shown)
+                        sent += shown
+                    await self.delta(part)
+                    self.assertEqual(self.deltas, expected, (reply, step, i))
+                await self.bridge._next_segment_end(self.conn, None)
+                self.assertEqual("".join(self.deltas), streamed(reply, step), (reply, step))
+                self.assertEqual((self.conn.next.said, self.conn.next.block), NP.split_next_prompt(reply))
+
+
 class Lookup(unittest.TestCase):
     """The contract is looked up once; a broken or partial OMH counts as none, cached, and replies pass through."""
 
