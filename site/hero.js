@@ -1,8 +1,8 @@
 /*!
  * omher.app top block, the live parts around the app window (our own code; ideas only from other sites).
- *  1. The live app: on a desktop-sized screen, once the page has loaded, the real omher UI (site/app-preview,
- *     staged data, nothing leaves the page) loads into the window and crossfades smoothly in over the pixel-matched
- *     poster/film (260 ms) when it says it is ready. Phones and reduced motion keep the still picture. The window
+ *  1. The live app: on desktop, load the real omher UI (site/app-preview, staged data) as soon as the
+ *     window exists. Keep the still picture until the preview signals readiness. Phones, reduced motion
+ *     and failed preview loads keep the still picture. The window
  *     never traps the page's scroll: the preview hands wheel movement back unless the visitor clicked into a
  *     scrollable pane.
  *  2. A feathered light orbiting the window's edge: a soft amethyst-orchid-rose comet travelling the rounded frame
@@ -150,14 +150,12 @@
     const d = e.data || {};
     if (d.type === 'omher-preview:ready' && live) {
       live.dataset.live = 'ready'; stats.ready = true; tellPreview();
-      setTimeout(() => { const v = q('[data-app-film]'); if (v) v.pause(); }, 350);
     } else if (d.type === 'omher-preview:touched' && live) {
       live.dataset.touched = '1';
     } else if (d.type === 'omher-preview:wheel') {
       scrollBy({left: 0, top: +d.dy || 0, behavior: 'instant'});
     }
   });
-  const later = () => (window.requestIdleCallback ? requestIdleCallback(mountLive, {timeout: 450}) : setTimeout(mountLive, 120));
-  if (document.readyState === 'complete') later(); else addEventListener('load', later);
+  mountLive();
   DESK.addEventListener('change', () => { if (DESK.matches) { mountLive(); kick(); } });
 })();
