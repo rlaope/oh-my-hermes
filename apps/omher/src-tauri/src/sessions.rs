@@ -4247,6 +4247,31 @@ mod tests {
         s.close(id);
     }
 
+    // Ignore cursor queries and mode changes before this prompt's folder report. On macOS CI,
+    // pwsh can switch to application cursor keys after the prompt without asking for the cursor
+    // a second time. The input check below still waits for echo.
+    #[cfg(unix)]
+    fn integrated_prompt_reads(out: &str, n: usize, pwsh: bool) -> bool {
+        let Some((at, _)) = out.match_indices("\x1b]7;file://").nth(n - 1) else { return false };
+        let after = &out[at..];
+        if !pwsh {
+            return after.contains(crate::shell_init::MARK_B);
+        }
+        after.contains("\x1b[6n") || after.split_once(crate::shell_init::MARK_B)
+            .is_some_and(|(_, tail)| tail.contains("\x1b[?1h"))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pwsh_waits_for_editor_output_at_the_current_prompt() {
+        let prompt = format!("\x1b[?1h\x1b=\x1b[6n\x1b]7;file://host/tmp\x07PS /tmp> {}", crate::shell_init::MARK_B);
+        assert!(!integrated_prompt_reads(&prompt, 1, true));
+        assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[?1"), 1, true));
+        assert!(integrated_prompt_reads(&format!("{prompt}\x1b[?1h"), 1, true));
+        assert!(integrated_prompt_reads(&format!("{prompt}\x1b[6n"), 1, true));
+        assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[6n{prompt}"), 2, true));
+    }
+
     /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
     /// variable, zsh with its folder) still read as the shell itself at their prompt, and still not once `exec` put a
     /// shell told to run a command or another program in their place: the foreground check of rule 11 gives the same
@@ -4287,11 +4312,13 @@ mod tests {
             // xterm gives in omher
             let asked = std::sync::atomic::AtomicUsize::new(0);
             let answer = || {
-                let n = text().matches("\x1b[6n").count();
+                let t = text();
+                let n = t.matches("\x1b[6n").count();
                 while asked.load(std::sync::atomic::Ordering::SeqCst) < n {
                     let _ = s.write(id, b"\x1b[1;1R");
                     asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
+                t
             };
             let transcript = || {
                 let t = text();
@@ -4299,25 +4326,25 @@ mod tests {
                 let failed = crate::shell_init::psreadline_failure(&t).map(|x| format!(" PSReadLine failed: {x};")).unwrap_or_default();
                 format!("{}{failed} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
             };
-            // the line editor reads at the `n`th prompt (as crate::shell_init::line_editor_reads): after the `n`th
-            // folder report omher's script sends at every prompt (also when another integration sends the marks), zle
-            // or readline drew the prompt's end mark (`MARK_B`), or PSReadLine asked where the cursor is (`ESC[6n`, answered
-            // above). Nothing is typed before: a line typed earlier lands before the line editor (CI macOS: pwsh dropped
-            // its Enter). PowerShell's predictions stay as this computer's profile has them; the check's answer is a
-            // line of its own either way.
-            let reads = |n: usize| {
-                let t = text();
-                let Some((at, _)) = t.match_indices("\x1b]7;file://").nth(n - 1) else { return false };
-                let after = &t[at..];
-                if e.label == "pwsh" { after.contains("\x1b[6n") } else { after.contains(crate::shell_init::MARK_B) }
-            };
-            assert!(wait_for(|| { answer(); reads(1) }), "the line editor never read at the first prompt: {}", transcript());
-            s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
-            assert!(wait_for(|| { answer(); text().contains("LOADED-") }), "no answer to the check: {}", transcript());
+            let pwsh = e.label == "pwsh";
+            let reads = |n| integrated_prompt_reads(&answer(), n, pwsh);
+            assert!(wait_for(|| reads(1)), "the line editor never read at the first prompt: {}", transcript());
+            if pwsh {
+                // An early Enter can be dropped. Wait for the last character of a harmless comment,
+                // so wrapping and syntax colouring in the command itself do not affect the check.
+                let from = text().len();
+                s.write(id, format!("{loaded} #~").as_bytes()).unwrap();
+                assert!(wait_for(|| answer().get(from..).is_some_and(|echo| echo.contains('~'))),
+                    "no echo of the check: {}", transcript());
+                s.write(id, b"\r").unwrap();
+            } else {
+                s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
+            }
+            assert!(wait_for(|| answer().contains("LOADED-")), "no answer to the check: {}", transcript());
             assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
             assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
             if let Some(replace) = replace {
-                assert!(wait_for(|| { answer(); reads(2) }), "the line editor never read at the second prompt: {}", transcript());
+                assert!(wait_for(|| reads(2)), "the line editor never read at the second prompt: {}", transcript());
                 s.write(id, format!("{replace}\r").as_bytes()).unwrap();
                 assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
             }

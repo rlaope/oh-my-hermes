@@ -12030,71 +12030,42 @@ def unwrap_steer(text: str) -> tuple[str, bool]:
 
 
 def _turn_answers(rows, running: bool = False) -> set[int]:
-    """The index of each turn's answer: its last assistant row with text. Hermes stores the commentary it writes
-    beside its tool calls ("Now I'll run the tests") as assistant rows of their own. A live `message.interim` is
-    separate from these saved answers; reopening a chat does not reconstruct progress notes from those rows.
-    A turn still `running` has no answer yet: its rows so far are all commentary."""
+    """The assistant rows shown on reopen. Keep the last visible text per finished turn, plus a
+    clarification's preface even mid-turn. Only an unbroken run of tool rows can connect an
+    assistant row to a clarify call. Other commentary stays hidden."""
     keep: set[int] = set()
-    last = None
+    last = preface = None
     for i, row in enumerate(rows or []):
-        if not isinstance(row, dict):
+        role = row.get("role") if isinstance(row, dict) else None
+        if role == "tool":
+            if preface is not None and (row.get("name") == "clarify" or row.get("tool_name") == "clarify"):
+                keep.add(preface)
+                preface = None
             continue
-        if row.get("role") == "user":
+        preface = None
+        if role == "user":
             if last is not None:
                 keep.add(last)
             last = None
-        elif row.get("role") == "assistant" and row.get("display_kind") != "hidden" and _row_text(row):
-            last = i
+        elif role == "assistant" and row.get("display_kind") != "hidden" and _row_text(row):
+            last = preface = i
     if last is not None and not running:
         keep.add(last)
-    return keep
-
-
-def _ask_notes(rows) -> set[int]:
-    """The index of each assistant row written right before a `clarify` ask: the words the question needs, which the
-    live chat shows above the card (store.ts `askNote`). Hermes keeps them as a commentary row beside the call, which
-    `_turn_answers` hides, so a reopened chat (an app restart while the question waits, too) would show the card
-    alone again. A row counts when the tool rows right after it include one named clarify; Hermes' history read
-    carries the call's name on its tool row, not the assistant row's `tool_calls`."""
-    keep: set[int] = set()
-    items = list(rows or [])
-    for i, row in enumerate(items):
-        if not isinstance(row, dict) or row.get("role") != "assistant" or row.get("display_kind") == "hidden":
-            continue
-        if not _row_text(row):
-            continue
-        for nxt in items[i + 1:]:
-            if not isinstance(nxt, dict) or nxt.get("role") != "tool":
-                break
-            if nxt.get("name") == "clarify" or nxt.get("tool_name") == "clarify":
-                keep.add(i)
-                break
     return keep
 
 
 STEER_REPLY_CHARS = 140
 
 
-def _steer_ack(rows, at: int) -> dict:
-    """What a reopened chat shows under a steered row: the first line of the next assistant row with text in the
-    same turn (the note the bot wrote after reading it, or its answer) and that row's time as when it was read.
-    Hermes keeps that note as commentary, which `_turn_answers` hides. No such row before the next real user row
-    (a steer is its own user row, so it does not end the turn): nothing, the bubble keeps "Sent to"."""
-    for row in rows[at + 1:]:
-        if not isinstance(row, dict):
-            continue
-        if row.get("role") == "user" and row.get("display_kind") != "steer" and not unwrap_steer(_row_text(row))[1]:
-            return {}
-        if row.get("role") != "assistant" or row.get("display_kind") == "hidden":
-            continue
-        line = next((ln.strip() for ln in split_blocks(_row_text(row))[2].splitlines() if ln.strip()), "")
-        if not line:
-            continue
-        out = {"steer_reply": _clip(line, STEER_REPLY_CHARS)}
-        if row.get("timestamp"):
-            out["steer_read"] = float(row["timestamp"])
-        return out
-    return {}
+def _steer_ack(row: dict) -> dict:
+    """The first public line after a steer can be commentary, even when the row itself is not a bubble."""
+    line = next((ln.strip() for ln in split_blocks(_row_text(row))[2].splitlines() if ln.strip()), "")
+    if not line:
+        return {}
+    out = {"steer_reply": _clip(line, STEER_REPLY_CHARS)}
+    if row.get("timestamp"):
+        out["steer_read"] = float(row["timestamp"])
+    return out
 
 
 # ---------------------------------------------------------------- one bot's message to another (BOUNDARY rule 59)
@@ -12684,18 +12655,27 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
     name. The window is MAX_OPEN_MESSAGES messages; the cards and lines among them do not count."""
     out = []
     rows = list(rows or [])
-    answers = _turn_answers(rows, running) | _ask_notes(rows)
+    answers = _turn_answers(rows, running)
     cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)
     silent = _silent_wakes(rows, answers)
     hushed = set(silent.values())
     first = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("role") == "user"
                   and r.get("display_kind") != "hidden"), None) if split is not None and not main else None
     watch = None  # an automation's delivered result: its inbound row is not shown, the answer after it carries `watch`
+    waiting_steers: list[dict] = []
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or row.get("role") not in ("user", "assistant"):
             continue
+        # A real user row starts another turn, even if hidden. Consecutive steers share the first
+        # public reply, so resolve them together before commentary is filtered out below.
+        if waiting_steers and row["role"] == "user" and row.get("display_kind") != "steer" and not unwrap_steer(_row_text(row))[1]:
+            waiting_steers.clear()
         if row.get("display_kind") == "hidden":
             continue
+        if waiting_steers and row["role"] == "assistant" and (ack := _steer_ack(row)):
+            for steer in waiting_steers:
+                steer.update(ack)
+            waiting_steers.clear()
         out.extend(cards.get(i, ()))
         if row["role"] == "assistant" and (i not in answers or i in hushed):
             continue
@@ -12748,7 +12728,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             m["reply_to"] = reply
         if row["role"] == "user" and steered:
             m["steered"] = True
-            m.update(_steer_ack(rows, i))
+            waiting_steers.append(m)
         if watch and row["role"] == "assistant":
             m["watch"], watch = watch, None
         out.append(m)

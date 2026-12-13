@@ -40,6 +40,36 @@ it("streaming updates only the live activity, including when a held message foll
   expect(s.chats.kami.messages.map((m) => m.text)).toEqual(["hi", "one two", "next up"]);
 });
 
+it("matches saved rows without rescanning the transcript for every id, keeping receipt times", () => {
+  const messages = Array.from({ length: 250 }, (_, i): Row => ({
+    id: "m" + i, role: i % 3 === 2 ? "assistant" : "user", text: String(i), ts: T0 / 1000 + i,
+  }));
+  const action = { type: "chat.opened" as const, bot: "kami", res: { ...opened(true), messages }, now: T0 + 300_000 };
+  const first = reduce(initialState(), action);
+  const chat = first.chats.kami;
+  let reads = 0;
+  const items = chat.items.map((row) => ({ ...row, get id() { reads++; return row.id; } }));
+  const again = reduce({ ...first, chats: { kami: { ...chat, items } } }, action);
+  expect(reads).toBeLessThan(10 * items.length);
+  expect(again.chats.kami.items).toHaveLength(251);
+  expect(again.chats.kami.items[0]).toMatchObject({ readAt: T0 + 2000 });
+  expect(again.chats.kami.items[1]).toMatchObject({ readAt: T0 + 2000 });
+  expect(again.chats.kami.items[249]).toMatchObject({ readAt: 0 });
+});
+
+it("places retained events after equal timestamps, including a history that came out of order", () => {
+  const rows = [1, 2, 3].map((ts): Row => ({ id: "m" + ts, ts, text: String(ts), role: "assistant" }));
+  const read = (s: AppState, messages: Row[]) => reduce(s, {
+    type: "chat.opened", bot: "kami", res: { ...opened(false), messages }, now: T0,
+  });
+  const first = read(initialState(), rows);
+  const items = [2, 2, 4].map((ts, i) => ({ kind: "system" as const, ts, id: "e" + i, text: "event" }));
+  const state = { ...first, chats: { kami: { ...first.chats.kami, items } } };
+  const ids = (history: Row[]) => read(state, history).chats.kami.items.map((i) => i.id);
+  expect(ids(rows)).toEqual(["m1", "m2", "e0", "e1", "m3", "e2"]);
+  expect(ids([rows[0], rows[2], rows[1]])).toEqual(["m1", "m3", "m2", "e0", "e1", "e2"]);
+});
+
 /** A turn with a tool step, and a message steered into it (Hermes took the steer). */
 function steeredTurn(): AppState {
   let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });

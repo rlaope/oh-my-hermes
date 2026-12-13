@@ -60,6 +60,22 @@ describe("selectAsks", () => {
     expect(selectAsks(s)).toEqual([]);
   });
 
+  it("streaming words into an active chat keeps its open asks without revisiting old rows", () => {
+    let s = run(initialState(), [{ event: "turn.start", bot: "kami" }, approval("kami", "q")]);
+    let reads = 0;
+    const old = { id: "old", text: "earlier", ts: 1, get kind() { reads++; return "assistant" as const; } };
+    const chat = s.chats.kami;
+    s = { ...s, chats: { kami: { ...chat, items: [old, ...chat.items] } } };
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["q"]);
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    s = run(s, [{ event: "delta", bot: "kami", text: "hello" }], T0 + 3000);
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["q"]);
+    expect(reads).toBe(0);
+    s = run(s, [{ event: "prompt.expired", bot: "kami", request_id: "q", reason: "timeout" }], T0 + 4000);
+    expect(selectAsks(s)).toEqual([]);
+  });
+
   it("lists open approvals and questions across bots, oldest first, and drops answered or expired ones", () => {
     let s = run(initialState(), [
       { event: "turn.start", bot: "friren" },

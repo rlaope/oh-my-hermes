@@ -2,14 +2,14 @@
 // selected room or a search is on, so neither hides behind a count; its toggle names the list it controls.
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { initialState, type AppState } from "../state/store";
+import { initialState, reduce, type AppState } from "../state/store";
 import type { Bot, OpMap } from "../lib/protocol";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
 let current: AppState & { openRooms: () => void } = { ...initialState(), openRooms: () => undefined };
 vi.mock("../state/store", async (orig) => ({ ...(await orig<typeof import("../state/store")>()), useStore: () => current }));
-const { RoomsSection } = await import("./RoomsSection");
+const { RoomsSection, roomListInputs } = await import("./RoomsSection");
 
 const bot = (name: string) => ({ name, display_name: name, status: "online", running: false }) as Bot;
 const room = (room_id: string, name: string, origin?: Room["origin"], updated_at?: number): Room => ({
@@ -91,4 +91,24 @@ describe("quiet room cue and bulk selection entry", () => {
     const html = render("", "r-only", [room("r-only", "Only", "omher", nowSec - 60)]);
     expect(html).not.toContain('data-testid="side-rooms-select"');
   });
+});
+
+it("keeps room-list props stable on chat deltas but refreshes room, bot, language and quiet-day changes", () => {
+  const now = 1_800_000_000_000;
+  const initial = {
+    ...initialState(),
+    bots: [bot("alpha"), bot("beta")],
+    rooms: [room("r", "Ops", "omher", now / 1000 - 7 * 86_400)],
+  };
+  const start = reduce(initial, { type: "event", ev: { event: "turn.start", bot: "alpha" }, now });
+  const delta = reduce(start, { type: "event", ev: { event: "delta", bot: "alpha", text: "part" }, now });
+  const before = roomListInputs(start, now - 1);
+  const after = roomListInputs(delta, now - 1);
+  expect(delta.chats.alpha.turn?.streaming).toBe("part");
+  for (const key of Object.keys(before) as (keyof typeof before)[]) expect(after[key]).toBe(before[key]);
+  expect(before.quietDays).toBe(0);
+  expect(roomListInputs(delta, now).quietDays).toBe(7);
+  expect(roomListInputs(delta, now + 86_400_000).quietDays).toBe(8);
+  const changed = { ...delta, rooms: [], bots: [bot("beta")], ui: { ...delta.ui, roomId: "r", lang: "ko" as const } };
+  expect(roomListInputs(changed, now)).toMatchObject({ rooms: [], bots: [bot("beta")], roomId: "r", lang: "ko" });
 });
