@@ -21,6 +21,13 @@ function replay(r: Replay): AppState {
   });
   r.events.forEach((ev, i) => {
     s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 } as Action);
+    // An activity update reuses the message list. Verify that it still matches a fresh projection after every
+    // event, including a message, a rewind and a late subagent update.
+    const chat = s.chats[key];
+    const messages = chat.items.flatMap((row) =>
+      row.kind === "user" || row.kind === "assistant" ? [{ id: row.id, role: row.kind, text: row.text, ts: row.ts }] : [],
+    );
+    expect(chat.messages, `${r.name} event ${i}`).toEqual(messages);
   });
   return s;
 }
