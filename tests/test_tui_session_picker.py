@@ -74,6 +74,74 @@ class KeyTests(unittest.TestCase):
         chooser.handle_key(Paste("bbbbbb\nignored"))
         self.assertEqual([row.id for row in chooser.visible()], ["20261001_090000_bbbbbb"])
 
+    def test_title_matches_lead_across_profiles_days_and_current_or_waiting_rows(self) -> None:
+        rows = [
+            SessionRow("active", "Other", "spring", NOW, 1, profile="work", needs_you=True),
+            SessionRow("fuzzy", "S-p-r-i-n-g", "", NOW, 1, profile="home", needs_you=True),
+            SessionRow("local-spring", "By ID", "", NOW, 1, profile="work"),
+            SessionRow("inner", "Review Spring", "", NOW, 1, profile="home"),
+            SessionRow("prefix", "Spring 프레임워크 Rust", "", NOW - 86400, 1, profile="work"),
+            SessionRow("exact", "SPRING", "", NOW - 864000, 1, profile="work"),
+        ]
+        for profiles in (None, ("home", "work")):
+            with self.subTest(profiles=profiles):
+                chooser = SessionPicker(rows.copy(), current="active", profiles=profiles, now=NOW)
+                before = chooser.visible()
+                for char in "spring":
+                    chooser.handle_key(Key(CHAR, char))
+                lines = chooser.card_lines(80, DEFAULT_THEME, 40, NOW)
+                self.assertTrue(any("❯" in line_text(line) and "SPRING" in line_text(line) for line in lines))
+                self.assertEqual([row.id for row in chooser.visible()],
+                                 ["exact", "prefix", "inner", "active", "local-spring", "fuzzy"])
+                self.assertEqual(chooser.handle_key(Key(ENTER)), PickerAction(PICK, "exact"))
+                chooser.handle_key(Paste(" 프레임"))
+                self.assertEqual(chooser.handle_key(Key(ENTER)), PickerAction(PICK, "prefix"))
+                while chooser.query:
+                    chooser.handle_key(Key(BACKSPACE))
+                self.assertEqual(chooser.visible(), before)
+
+    def test_search_follows_a_better_late_match_only_until_navigation(self) -> None:
+        rows = [SessionRow("first", "Notes", "spring", NOW, 1, profile="work"),
+                SessionRow("second", "Plans", "spring", NOW - 1, 1, profile="work")]
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                chooser = SessionPicker(rows.copy(), current="", profiles=("work",), profile_index=1)
+                chooser.handle_key(Paste("Spring"))
+                if moved:
+                    chooser.handle_key(Key(DOWN))
+                chooser.add_older([SessionRow("target", "Spring 프레임워크", "", 1, 1, profile="work")], "")
+                self.assertEqual(chooser.visible()[0].id, "target")
+                self.assertEqual(chooser.handle_key(Key(ENTER)), PickerAction(PICK, "second" if moved else "target"))
+
+    def test_late_local_title_promotes_the_authorized_row_without_stealing_manual_focus(self) -> None:
+        rows = session_rows({"sessions": [
+            {"id": "first", "title": "Notes", "preview": "Spring", "started_at": NOW},
+            {"id": "second", "title": "Plans", "preview": "Spring", "started_at": NOW - 1},
+            {"id": "owner", "resolved_id": "tip", "started_at": 1},
+        ]}, profile="work")
+        local = SessionRow("", "Spring 프레임워크", "", 1, 1, profile="work", local=object(),
+                           lineage=frozenset({"tip"}), resumable=False)
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                chooser = SessionPicker(rows.copy(), current="first", profiles=(), gateway_profile="work")
+                chooser.handle_key(Paste("spring"))
+                self.assertEqual([row.id for row in chooser.visible()], ["first", "second"])
+                if moved:
+                    chooser.handle_key(Key(DOWN))
+                chooser.add_local(["work"], [local])
+                self.assertEqual([row.id for row in chooser.visible()], ["owner", "first", "second"])
+                self.assertEqual(chooser.visible()[0].label, local.title)
+                self.assertEqual(chooser.handle_key(Key(ENTER)), PickerAction(PICK, "second" if moved else "owner"))
+
+    def test_compact_day_headings_follow_each_run_of_ranked_results(self) -> None:
+        rows = [SessionRow("new", "Spring", "", NOW, 1),
+                SessionRow("old", "Spring plans", "", NOW - 86400, 1),
+                SessionRow("other", "Other", "Spring", NOW, 1)]
+        chooser = SessionPicker(rows, current="", query="spring")
+        lines = chooser.lines(70, DEFAULT_THEME, 20, NOW)
+        self.assertEqual([line_text(line).strip() for line in lines if line_text(line).strip() in DAY_GROUPS],
+                         ["Today", "Yesterday", "Today"])
+
     def test_enter_with_nothing_matching_picks_nothing(self) -> None:
         chooser = picker(query="zzz")
         self.assertIsNone(chooser.handle_key(Key(ENTER)))
