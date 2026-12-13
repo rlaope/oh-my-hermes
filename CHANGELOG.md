@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Kanban workers route OMH workflow hints from the task body (title fallback), never board metadata or comments (#3592).**
+  Initial worker prompts assembled by Hermes (`# Kanban task <id>: ...` with `work kanban task <id>`) now extract `## Body` (falling back to the title when the body is empty) for workflow routing and candidate ranking while keeping the full card context for the worker and downstream handoffs. Preloaded-skill/review-lane turns (`sdlc-review` or pinned `task.skills`) and Kanban recovery/stop nudges are treated as host-command turns so OMH does not inject competing workflow hints.
+
 ## 5.0.6 - 2026-12-13
 
 - **OMH starts help and version requests with fewer imports (#3585).** The terminal restores text-only
