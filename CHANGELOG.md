@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes `advanced-delegation` (`model_map`) interop handles Daybreak routes, saved presets, quoted escapes, block scalars, and provider aliases.**
+  OMH's read-only `delegation.backends.model_map` reader now parses YAML block scalars (`|` / `>`), escaped quoted strings, and saved `presets` without falling back to `unreadable`, normalizes Hermes provider aliases (`chatgpt`/`codex` → `openai-codex`, `claude` → `anthropic`, `z.ai` → `zai`, etc.) during option matching, validates `daybreak` options the same way `advanced-delegation` does, and excludes `daybreak: true` trusted-access routes from automatic ordinary-category selection so non-CLI/Desktop surfaces and general lanes never get routed to a Daybreak-only option by accident.
 - **Hermes Desktop: Agents points to the DAG above when every subagent is drawn there, and Plan keeps full todo continuity across compacted segments (#3597).**
   When a chat's native subagents are all drawn in the DAG section above (including `counts_only` and layered-cut graphs, while excluding unstarted `waiting`/`prepared` plan nodes), `agentTally()` now exposes `inGraph` so the Agents section shows `<N> subagent(s) shown in DAG above` instead of contradicting DAG with `No subagents or routes in this chat`. Plan reads, writes, advances, clears, `todo_list` holds, and completion checkpoints now share `todo_session_lineage()` across verified compaction continuations (without leaking to branches or other chats), and the empty-plan description clarifies that an OMH workflow or todo checklist populates Plan.
 - **Hermes Kanban workers route OMH workflow hints from the task body (title fallback), never board metadata or comments (#3592).**

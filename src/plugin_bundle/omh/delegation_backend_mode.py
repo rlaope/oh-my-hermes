@@ -6,31 +6,38 @@ config.yaml names the one that routes the next `delegate_task` spawn:
 * ``default`` (or unset, or a Hermes before 0.22.5): the child is built from
   `delegation.model` / `provider` / `reasoning_effort`, which is the route
   `omh_delegate_route` writes.
-* ``model_map`` (the bundled `advanced-delegation` plugin): each task names
+* ``model_map`` (the official `advanced-delegation` plugin): each task names
   one of the user's `delegation.backends.model_map.options` in an ``option``
-  field, and `delegation.model` / `provider` are ignored.
+  field, and `delegation.model` / `provider` are ignored. Options with
+  ``daybreak: true`` (OpenAI Daybreak trusted-access routes) are parsed and
+  validated like `advanced-delegation` does, and never auto-selected for
+  ordinary categories.
 * ``profile_routes``: each task names one of
   `delegation.backends.profile_routes.profiles` in a ``profile`` field; the
   child runs as that whole Hermes profile, credentials and tools included.
 
-`/delegation <backend>` rewrites `delegation.backend` in config.yaml (the
-``--now`` form included), so the file is what the next spawn uses. A backend
-OMH does not know is reported as such and never guessed at.
+`/delegation <backend>` rewrites `delegation.backend` in config.yaml for the
+next session (`/new`); `--now` also rebuilds the calling session's tools at
+its next turn. A backend OMH does not know is reported as such and never
+guessed at.
 
 OMH does not register a backend and never writes these keys: under a
 non-default backend it hands the matching option name to the parent, and the
 backend that Hermes runs decides. This module only reads.
 
 The reader is stdlib-only (the plugin runs without PyYAML) and understands
-block-style YAML, which is what Hermes' own config writer emits. Flow
-collections, block scalars, anchors, tags, or any line it cannot place make
-the backend section ``unreadable``; a caller then names no option rather
-than guessing one.
+block-style YAML, including quoted escapes and block scalars (`|` / `>`),
+which is what Hermes' own config writer and `advanced-delegation` emit
+(including saved `presets` and multi-line `description`/`instructions`). Flow
+collections in `options`/`profiles`, anchors, tags, or any line it cannot
+place make the backend section ``unreadable``; a caller then names no option
+rather than guessing one.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlparse
@@ -50,6 +57,84 @@ STATUS_UNREADABLE = "unreadable"
 
 _NAME_LIMIT = 128
 _OPTION_FIELDS = ("provider", "model", "reasoning_effort", "base_url", "service_tier")
+_BLOCK_SCALAR_RE = re.compile(r"^[|>](?:[+-]?[1-9]?|[1-9][+-]?)(?:\s+#.*)?$")
+_DOUBLE_ESCAPES = {
+    '"': '"',
+    "\\": "\\",
+    "/": "/",
+    "'": "'",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "b": "\b",
+    "f": "\f",
+    "0": "\0",
+}
+
+# Cloud/vendor provider aliases Hermes normalizes (`hermes_cli/models_catalog_static.py`
+# and `hermes_cli/auth.py`). Local runtime ids (`ollama`, `llamacpp`, `lmstudio`, ...)
+# stay unmapped so `is_local_option` still tells them apart from generic `custom`.
+_PROVIDER_ALIASES: dict[str, str] = {
+    "openai-api": "openai",
+    "chatgpt": "openai-codex",
+    "chatgpt-codex": "openai-codex",
+    "codex": "openai-codex",
+    "claude": "anthropic",
+    "claude-code": "anthropic",
+    "google": "gemini",
+    "google-gemini": "gemini",
+    "google-ai-studio": "gemini",
+    "google-account": "google-ai-ultra",
+    "solstice": "google-ai-ultra",
+    "solstice-oauth": "google-ai-ultra",
+    "glm": "zai",
+    "z-ai": "zai",
+    "z.ai": "zai",
+    "zhipu": "zai",
+    "kimi": "kimi-coding",
+    "kimi-for-coding": "kimi-coding",
+    "moonshot": "kimi-coding",
+    "kimi-cn": "kimi-coding-cn",
+    "moonshot-cn": "kimi-coding-cn",
+    "deep-seek": "deepseek",
+    "x-ai": "xai",
+    "x.ai": "xai",
+    "grok": "xai",
+    "grok-oauth": "xai-oauth",
+    "x-ai-oauth": "xai-oauth",
+    "xai-grok-oauth": "xai-oauth",
+    "opencode": "opencode-zen",
+    "zen": "opencode-zen",
+    "go": "opencode-go",
+    "opencode-go-sub": "opencode-go",
+    "aws": "bedrock",
+    "aws-bedrock": "bedrock",
+    "amazon-bedrock": "bedrock",
+    "amazon": "bedrock",
+    "google-vertex": "vertex",
+    "vertex-ai": "vertex",
+    "gcp-vertex": "vertex",
+    "vertexai": "vertex",
+    "step": "stepfun",
+    "stepfun-coding-plan": "stepfun",
+    "minimax-china": "minimax-cn",
+    "minimax_cn": "minimax-cn",
+    "minimax-portal": "minimax-oauth",
+    "minimax-global": "minimax-oauth",
+    "minimax_oauth": "minimax-oauth",
+    "qwen-portal": "qwen-oauth",
+    "qwen-cli": "qwen-oauth",
+    "hf": "huggingface",
+    "hugging-face": "huggingface",
+    "huggingface-hub": "huggingface",
+    "aigateway": "ai-gateway",
+    "vercel": "ai-gateway",
+    "vercel-ai-gateway": "ai-gateway",
+    "kilo": "kilocode",
+    "kilo-code": "kilocode",
+    "kilo-gateway": "kilocode",
+    "ollama_cloud": "ollama-cloud",
+}
 
 # Categories whose work is many small or parallel children: an option with a
 # fast speed tier (`service_tier` fast/priority/ultrafast, Hermes' `/fast`
@@ -198,14 +283,35 @@ def backend_mode_from_section(section: Mapping[str, Any] | None) -> dict[str, An
 def _name(value: object) -> str:
     if not isinstance(value, str):
         return ""
-    name = value.strip()
+    name = " ".join(value.split())
     return name if 0 < len(name) <= _NAME_LIMIT else ""
 
 
-def _options(raw: object) -> list[dict[str, str]]:
+def _normalize_provider(provider: str) -> str:
+    key = provider.strip().casefold()
+    return _PROVIDER_ALIASES.get(key, key)
+
+
+def _parse_daybreak(value: object) -> bool | None:
+    """Hermes `model_map`'s ``daybreak`` field: bool or absent; anything else skips the option."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, Quoted) or not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if raw in {"true", "True", "TRUE"}:
+        return True
+    if raw in {"false", "False", "FALSE"}:
+        return False
+    return None
+
+
+def _options(raw: object) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
-    options: list[dict[str, str]] = []
+    options: list[dict[str, Any]] = []
     seen: set[str] = set()
     for entry in raw:
         if not isinstance(entry, Mapping):
@@ -213,11 +319,17 @@ def _options(raw: object) -> list[dict[str, str]]:
         name = _name(entry.get("name"))
         if not name or name in seen:
             continue
-        seen.add(name)
-        option = {"name": name}
+        daybreak = _parse_daybreak(entry.get("daybreak"))
+        if daybreak is None:
+            continue
+        option: dict[str, Any] = {"name": name}
         for field in _OPTION_FIELDS:
             value = entry.get(field)
             option[field] = value.strip() if isinstance(value, str) else ""
+        if daybreak and _normalize_provider(option["provider"]) != "openai-codex":
+            continue
+        option["daybreak"] = daybreak
+        seen.add(name)
         options.append(option)
     return options
 
@@ -243,13 +355,18 @@ def _same_model(left: str, right: str) -> bool:
     return a == b or a.rsplit("/", 1)[-1] == b.rsplit("/", 1)[-1]
 
 
-def is_fast_tier(option: Mapping[str, str]) -> bool:
+def is_fast_tier(option: Mapping[str, Any]) -> bool:
     """Whether a model_map option asks Hermes for a fast speed tier."""
     return str(option.get("service_tier", "") or "").strip().casefold() in _FAST_TIERS
 
 
+def is_daybreak_option(option: Mapping[str, Any]) -> bool:
+    """Whether a model_map option opts into OpenAI's Daybreak trusted-access program."""
+    return option.get("daybreak") is True
+
+
 def options_for(
-    options: Sequence[Mapping[str, str]],
+    options: Sequence[Mapping[str, Any]],
     alias: str,
     effort: str,
     *,
@@ -259,22 +376,26 @@ def options_for(
 ) -> list[str]:
     """Every model_map option that runs this chain entry, the preferred speed tier first.
 
-    An option matches when its model is the entry's alias or wire model
-    (provider path ignored), its provider -- when both name one -- agrees,
-    and its effort is the entry's or unset. An option with a different
-    effort is not the same lane and does not match. Options whose speed tier
-    is the preferred one (fast under ``prefer_fast``, normal otherwise) come
-    first; within a tier the user's own order holds.
+    An option matches when it is not a Daybreak-only route, its model is the
+    entry's alias or wire model (provider path ignored), its provider -- when
+    both name one, after Hermes alias normalization -- agrees, and its effort
+    is the entry's or unset. An option with a different effort is not the same
+    lane and does not match. Options whose speed tier is the preferred one
+    (fast under ``prefer_fast``, normal otherwise) come first; within a tier
+    the user's own order holds.
     """
-    matched: list[Mapping[str, str]] = []
+    wanted_provider = _normalize_provider(provider) if provider else ""
+    matched: list[Mapping[str, Any]] = []
     for option in options:
-        model = option.get("model", "")
+        if is_daybreak_option(option):
+            continue
+        model = str(option.get("model", "") or "")
         if not (_same_model(model, alias) or (wire_model and _same_model(model, wire_model))):
             continue
-        option_provider = option.get("provider", "").strip().casefold()
-        if provider and option_provider and option_provider != provider.strip().casefold():
+        option_provider = _normalize_provider(str(option.get("provider", "") or ""))
+        if wanted_provider and option_provider and option_provider != wanted_provider:
             continue
-        option_effort = option.get("reasoning_effort", "").strip().casefold()
+        option_effort = str(option.get("reasoning_effort", "") or "").strip().casefold()
         if option_effort and option_effort != effort.strip().casefold():
             continue
         matched.append(option)
@@ -284,7 +405,7 @@ def options_for(
 
 
 def option_for(
-    options: Sequence[Mapping[str, str]],
+    options: Sequence[Mapping[str, Any]],
     alias: str,
     effort: str,
     *,
@@ -299,7 +420,7 @@ def option_for(
 
 def option_chain(
     chain: Sequence[tuple[str, str]],
-    options: Sequence[Mapping[str, str]],
+    options: Sequence[Mapping[str, Any]],
     routes: Mapping[str, tuple[str, str]] | None = None,
     *,
     prefer_fast: bool = False,
@@ -407,6 +528,51 @@ def category_local_options(
 
 
 # ── a block-YAML reader for the `delegation` section ─────────────────────
+# Each row is ``(indent, stripped, raw_line)``: blank lines have ``indent == -1``
+# and comment lines keep their original text so block scalars (`|` / `>`) can
+# include `#` lines and blank lines while structural steps skip them.
+
+
+def _skip_trivia(rows: list[tuple[int, str, str]], index: int) -> int:
+    while index < len(rows) and (rows[index][0] < 0 or rows[index][1].startswith("#")):
+        index += 1
+    return index
+
+
+def _is_block_scalar_header(rest: str) -> bool:
+    return bool(_BLOCK_SCALAR_RE.match(rest.strip()))
+
+
+def _consume_block_scalar(
+    rows: list[tuple[int, str, str]], index: int, parent_indent: int, header: str
+) -> tuple[str, int]:
+    style = header.strip()[0]
+    raw_lines: list[tuple[int, str]] = []
+    block_indent: int | None = None
+    scan = index
+    while scan < len(rows):
+        row_indent, _stripped, raw = rows[scan]
+        if row_indent < 0:
+            raw_lines.append((-1, ""))
+            scan += 1
+            continue
+        if row_indent <= parent_indent:
+            break
+        if block_indent is None:
+            block_indent = row_indent
+        elif row_indent < block_indent:
+            raise _Unsupported("inconsistent block scalar indentation")
+        raw_lines.append((row_indent, raw))
+        scan += 1
+    # Trim trailing blank lines (the section's inter-key spacing, not scalar body).
+    while raw_lines and raw_lines[-1][0] < 0:
+        raw_lines.pop()
+    if block_indent is None:
+        return "", scan
+    text_lines = ["" if row_indent < 0 else raw[block_indent:] for row_indent, raw in raw_lines]
+    if style == ">":
+        return " ".join(line.strip() for line in text_lines if line.strip()), scan
+    return "\n".join(text_lines), scan
 
 
 def delegation_section(text: str) -> dict[str, Any] | None:
@@ -429,34 +595,45 @@ def delegation_section(text: str) -> dict[str, Any] | None:
             start = index + 1  # last occurrence wins, as YAML loaders do
     if start is None:
         return None
-    body: list[tuple[int, str]] = []
+    body: list[tuple[int, str, str]] = []
     for line in lines[start:]:
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
+            body.append((-1, "", ""))
             continue
         if not line[:1].isspace():
+            if stripped.startswith("#"):
+                body.append((0, stripped, line))
+                continue
             break
-        if "\t" in line[: len(line) - len(line.lstrip())]:
+        lead = line[: len(line) - len(line.lstrip())]
+        if "\t" in lead:
             raise _Unsupported("tab indentation")
-        body.append((len(line) - len(line.lstrip(" ")), stripped))
-    if not body:
+        body.append((len(lead), stripped, line))
+    first = _skip_trivia(body, 0)
+    if first >= len(body):
         return {}
-    value, consumed = _block(body, 0, body[0][0])
+    value, consumed = _block(body, first, body[first][0])
+    consumed = _skip_trivia(body, consumed)
     if consumed != len(body) or not isinstance(value, dict):
         raise _Unsupported("unplaced line")
     return value
 
 
-def _block(rows: list[tuple[int, str]], index: int, indent: int) -> tuple[Any, int]:
+def _block(rows: list[tuple[int, str, str]], index: int, indent: int) -> tuple[Any, int]:
+    index = _skip_trivia(rows, index)
     if rows[index][1].startswith("- ") or rows[index][1] == "-":
         return _sequence(rows, index, indent)
     return _mapping(rows, index, indent)
 
 
-def _mapping(rows: list[tuple[int, str]], index: int, indent: int) -> tuple[dict[str, Any], int]:
+def _mapping(rows: list[tuple[int, str, str]], index: int, indent: int) -> tuple[dict[str, Any], int]:
     mapping: dict[str, Any] = {}
-    while index < len(rows):
-        row_indent, content = rows[index]
+    while True:
+        index = _skip_trivia(rows, index)
+        if index >= len(rows):
+            break
+        row_indent, content, _raw = rows[index]
         if row_indent < indent:
             break
         if row_indent > indent or content.startswith("- ") or content == "-":
@@ -465,24 +642,32 @@ def _mapping(rows: list[tuple[int, str]], index: int, indent: int) -> tuple[dict
         if key is None:
             raise _Unsupported("not a mapping entry")
         index += 1
-        if _scalar_text(rest):
-            mapping[key] = _scalar(rest)
+        scalar_text = _scalar_text(rest)
+        if scalar_text:
+            if _is_block_scalar_header(scalar_text):
+                mapping[key], index = _consume_block_scalar(rows, index, indent, scalar_text)
+            else:
+                mapping[key] = _scalar(rest)
             continue
-        if index < len(rows) and (
-            rows[index][0] > indent
-            or (rows[index][0] == indent and rows[index][1].startswith("-"))
+        next_index = _skip_trivia(rows, index)
+        if next_index < len(rows) and (
+            rows[next_index][0] > indent
+            or (rows[next_index][0] == indent and rows[next_index][1].startswith("-"))
         ):
-            child_indent = rows[index][0]
-            mapping[key], index = _block(rows, index, child_indent)
+            child_indent = rows[next_index][0]
+            mapping[key], index = _block(rows, next_index, child_indent)
         else:
             mapping[key] = None
     return mapping, index
 
 
-def _sequence(rows: list[tuple[int, str]], index: int, indent: int) -> tuple[list[Any], int]:
+def _sequence(rows: list[tuple[int, str, str]], index: int, indent: int) -> tuple[list[Any], int]:
     items: list[Any] = []
-    while index < len(rows):
-        row_indent, content = rows[index]
+    while True:
+        index = _skip_trivia(rows, index)
+        if index >= len(rows):
+            break
+        row_indent, content, _raw = rows[index]
         if row_indent < indent or not (content.startswith("- ") or content == "-"):
             if row_indent > indent:
                 raise _Unsupported("unexpected indentation")
@@ -493,22 +678,36 @@ def _sequence(rows: list[tuple[int, str]], index: int, indent: int) -> tuple[lis
         item_indent = indent + (len(content) - len(rest))
         index += 1
         if not rest:
-            if index < len(rows) and rows[index][0] > indent:
-                value, index = _block(rows, index, rows[index][0])
+            next_index = _skip_trivia(rows, index)
+            if next_index < len(rows) and rows[next_index][0] > indent:
+                value, index = _block(rows, next_index, rows[next_index][0])
                 items.append(value)
             else:
                 items.append(None)
+            continue
+        if _is_block_scalar_header(rest):
+            value, index = _consume_block_scalar(rows, index, indent, rest)
+            items.append(value)
             continue
         key, _ = _split_key(rest)
         if key is None:
             items.append(_scalar(rest))
             continue
         # `- key: value` opens a mapping whose further keys sit at item_indent.
-        head: list[tuple[int, str]] = [(item_indent, rest)]
-        while index < len(rows) and rows[index][0] >= item_indent:
-            head.append(rows[index])
-            index += 1
+        head: list[tuple[int, str, str]] = [(item_indent, rest, " " * item_indent + rest)]
+        while index < len(rows):
+            next_indent, next_stripped, next_raw = rows[index]
+            if next_indent < 0:
+                head.append(rows[index])
+                index += 1
+                continue
+            if next_indent >= item_indent:
+                head.append((next_indent, next_stripped, next_raw))
+                index += 1
+                continue
+            break
         value, consumed = _mapping(head, 0, item_indent)
+        consumed = _skip_trivia(head, consumed)
         if consumed != len(head):
             raise _Unsupported("unplaced line")
         items.append(value)
@@ -543,24 +742,75 @@ def _scalar_text(rest: str) -> str:
     return value
 
 
+def _decode_single_quoted(value: str) -> Quoted:
+    out: list[str] = []
+    pos = 1
+    length = len(value)
+    while pos < length:
+        char = value[pos]
+        if char == "'":
+            if pos + 1 < length and value[pos + 1] == "'":
+                out.append("'")
+                pos += 2
+                continue
+            trailing = value[pos + 1 :].strip()
+            if trailing and not trailing.startswith("#"):
+                raise _Unsupported("text after quoted scalar")
+            return Quoted("".join(out))
+        out.append(char)
+        pos += 1
+    raise _Unsupported("unterminated quote")
+
+
+def _decode_double_quoted(value: str) -> Quoted:
+    out: list[str] = []
+    pos = 1
+    length = len(value)
+    while pos < length:
+        char = value[pos]
+        if char == '"':
+            trailing = value[pos + 1 :].strip()
+            if trailing and not trailing.startswith("#"):
+                raise _Unsupported("text after quoted scalar")
+            return Quoted("".join(out))
+        if char == "\\":
+            if pos + 1 >= length:
+                raise _Unsupported("unterminated escape")
+            nxt = value[pos + 1]
+            if nxt in _DOUBLE_ESCAPES:
+                out.append(_DOUBLE_ESCAPES[nxt])
+                pos += 2
+                continue
+            if nxt == "x" and pos + 4 <= length:
+                try:
+                    out.append(chr(int(value[pos + 2 : pos + 4], 16)))
+                except ValueError as exc:
+                    raise _Unsupported("invalid hex escape") from exc
+                pos += 4
+                continue
+            if nxt == "u" and pos + 6 <= length:
+                try:
+                    out.append(chr(int(value[pos + 2 : pos + 6], 16)))
+                except ValueError as exc:
+                    raise _Unsupported("invalid unicode escape") from exc
+                pos += 6
+                continue
+            raise _Unsupported("unsupported escape")
+        out.append(char)
+        pos += 1
+    raise _Unsupported("unterminated quote")
+
+
 def _scalar(rest: str) -> Any:
     value = rest.strip()
     if value[:1] in {"[", "{"}:
         return _flow_value(value)
     if value[:1] in {"&", "*", "!", "|", ">"}:
         raise _Unsupported("unsupported scalar")
-    if value[:1] in {"'", '"'}:
-        quote = value[0]
-        end = value.find(quote, 1)
-        if end < 0:
-            raise _Unsupported("unterminated quote")
-        trailing = value[end + 1 :].strip()
-        if trailing and not trailing.startswith("#"):
-            raise _Unsupported("text after quoted scalar")
-        inner = value[1:end]
-        if quote == '"' and "\\" in inner:
-            raise _Unsupported("escaped scalar")
-        return Quoted(inner)
+    if value[:1] == "'":
+        return _decode_single_quoted(value)
+    if value[:1] == '"':
+        return _decode_double_quoted(value)
     for position, char in enumerate(value):
         if char == "#" and position and value[position - 1].isspace():
             value = value[:position].rstrip()

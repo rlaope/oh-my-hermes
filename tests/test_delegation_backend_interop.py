@@ -112,9 +112,125 @@ class BackendModeReaderTest(unittest.TestCase):
         )
         self.assertEqual((mode["backend"], mode["status"], mode["options"]), ("model_map", "unreadable", []))
 
-    def test_block_scalar_in_section_is_unreadable_but_backend_still_known(self):
-        mode = self._read("delegation:\n  backend: model_map\n  note: |\n    text\n")
-        self.assertEqual((mode["backend"], mode["status"]), ("model_map", "unreadable"))
+    def test_unsupported_yaml_anchor_is_unreadable_but_backend_still_known(self):
+        for yaml_text in (
+            "delegation:\n  backend: model_map\n  note: &ref text\n",
+            "delegation:\n  backend: model_map\n  note: !custom text\n",
+        ):
+            with self.subTest(yaml_text=yaml_text):
+                mode = self._read(yaml_text)
+                self.assertEqual((mode["backend"], mode["status"]), ("model_map", "unreadable"))
+
+    def test_block_scalars_escaped_quotes_and_presets_read_cleanly(self):
+        cfg = """\
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: deep
+      options:
+        - name: deep
+          description: >-
+            Hard debugging with "quoted" text
+            wrapped across two lines.
+          instructions: |
+            # Specialist rules
+
+            Verify every edit before replying.
+          provider: anthropic
+          model: claude-opus-5-5
+          reasoning_effort: high
+          fallback_providers:
+            - provider: openrouter
+              model: anthropic/claude-opus-5.5
+        - name: quick
+          description: "Run \\"fast\\" checks; don't linger"
+          provider: og
+          model: glm-5.3-flash
+          reasoning_effort: low
+        - name: single-quote
+          description: 'It''s a narrow route'
+          provider: openrouter
+          model: kimi-k3.1-pro
+      presets:
+        - name: coding
+          default: deep
+          options:
+            - name: deep
+              description: "Saved \\"preset\\" description"
+              provider: anthropic
+              model: claude-opus-5-5
+"""
+        mode = self._read(cfg)
+        self.assertEqual((mode["backend"], mode["status"], mode["default"]), ("model_map", "read", "deep"))
+        self.assertEqual([o["name"] for o in mode["options"]], ["deep", "quick", "single-quote"])
+        section = delegation_section(cfg)
+        opts = section["backends"]["model_map"]["options"]
+        self.assertEqual(opts[0]["description"], 'Hard debugging with "quoted" text wrapped across two lines.')
+        self.assertEqual(opts[0]["instructions"], "# Specialist rules\n\nVerify every edit before replying.")
+        self.assertEqual(opts[1]["description"], 'Run "fast" checks; don\'t linger')
+        self.assertEqual(opts[2]["description"], "It's a narrow route")
+
+    def test_daybreak_options_follow_hermes_validation_and_skip_auto_matching(self):
+        cfg = """\
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: plain-sol
+      options:
+        - name: sec-daybreak
+          description: Sol with reduced guardrails; security work.
+          provider: openai-codex
+          model: gpt-6.2-sol
+          reasoning_effort: high
+          daybreak: true
+        - name: codex-alias-daybreak
+          description: Daybreak via chatgpt alias.
+          provider: chatgpt
+          model: gpt-6.2-sol
+          reasoning_effort: high
+          daybreak: true
+        - name: bad-provider-daybreak
+          description: Non-codex daybreak is skipped by Hermes.
+          provider: anthropic
+          model: claude-opus-5-5
+          reasoning_effort: high
+          daybreak: true
+        - name: bad-quoted-daybreak
+          description: Quoted string is not a YAML bool.
+          provider: openai-codex
+          model: gpt-6.2-sol
+          reasoning_effort: high
+          daybreak: "true"
+        - name: plain-sol
+          description: Standard Sol high.
+          provider: openai-codex
+          model: gpt-6.2-sol
+          reasoning_effort: high
+          daybreak: false
+"""
+        mode = self._read(cfg)
+        self.assertEqual(mode["status"], "read")
+        self.assertEqual(
+            [(o["name"], o["daybreak"]) for o in mode["options"]],
+            [("sec-daybreak", True), ("codex-alias-daybreak", True), ("plain-sol", False)],
+        )
+        chain = (("gpt-6.2-sol", "high"),)
+        routes = {"gpt-6.2-sol": ("openai-codex", "gpt-6.2-sol")}
+        self.assertEqual([e["option"] for e in option_chain(chain, mode["options"], routes)], ["plain-sol"])
+        only_daybreak = [o for o in mode["options"] if o["daybreak"]]
+        self.assertEqual(option_chain(chain, only_daybreak, routes), [])
+
+    def test_provider_aliases_match_canonical_routes(self):
+        options = [
+            {"name": "sol", "provider": "chatgpt", "model": "gpt-6.2-sol", "reasoning_effort": "high"},
+            {"name": "opus", "provider": "claude", "model": "claude-opus-5-5", "reasoning_effort": "high"},
+            {"name": "flash", "provider": "z.ai", "model": "glm-5.3-flash", "reasoning_effort": "low"},
+        ]
+        self.assertEqual(option_for(options, "gpt-6.2-sol", "high", provider="openai-codex"), "sol")
+        self.assertEqual(option_for(options, "claude-opus-5-5", "high", provider="anthropic"), "opus")
+        self.assertEqual(option_for(options, "glm-5.3-flash", "low", provider="zai"), "flash")
 
     def test_hand_written_indentation_reads(self):
         section = delegation_section(
@@ -208,6 +324,26 @@ class RouteToolPerBackendTest(unittest.TestCase):
         result = self._call(action="set", category="deep")
         self.assertEqual((result["status"], result["reason"]), ("not_applied", "no_matching_option"))
         self.assertEqual(result["available_options"], ["deep-opus", "sol", "everyday"])
+
+    def test_model_map_never_auto_selects_daybreak_route(self):
+        cfg = """\
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: sol-daybreak
+      options:
+        - name: sol-daybreak
+          description: Daybreak security route.
+          provider: openai-codex
+          model: gpt-6.2-sol
+          reasoning_effort: high
+          daybreak: true
+"""
+        self.config.write_text(cfg, encoding="utf-8")
+        result = self._call(action="set", category="deep", model="gpt-6.2-sol", reasoning_effort="high")
+        self.assertEqual((result["status"], result["reason"]), ("not_applied", "no_matching_option"))
+        self.assertEqual(result["available_options"], ["sol-daybreak"])
 
     def test_explicit_model_matches_its_option(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
