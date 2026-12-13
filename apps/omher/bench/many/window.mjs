@@ -39,6 +39,13 @@ const SECS = Number(arg("secs", "8"));
 const RUNS = Number(arg("runs", "3"));
 const HOLD = Number(arg("hold", "5000"));
 const LABEL = arg("label", "window");
+const CONTROL = argv.includes("--no-park");
+const OBSERVE = Number(arg("observe", String(HOLD)));
+const CYCLES = Number(arg("cycles", "1"));
+const OUT = arg("out", join(here, "raw"));
+if (!Number.isSafeInteger(CYCLES) || CYCLES < 1 || !Number.isSafeInteger(OBSERVE) || OBSERVE < 0) {
+  throw new Error("--cycles must be a positive integer and --observe a non-negative duration in ms");
+}
 const PORT = Number(arg("port", "5315"));
 const SCRATCH = process.env.TMPDIR || os.tmpdir();
 const IDENT = "dev.ohmyhermes.omher.bench";
@@ -128,8 +135,8 @@ async function run(k, bin, marks) {
   const load = os.loadavg().map((x) => x.toFixed(1));
   try {
     while (!marks.some((m) => m.phase === "done" || m.phase === "error")) {
-      if (child.exitCode !== null) throw new Error(`app exited ${child.exitCode}: ${errTail.split("\n").slice(-15).join("\n")}`);
-      if (Date.now() - t0 > 15 * 60_000) throw new Error(`timed out; marks ${JSON.stringify(marks.map((m) => m.phase))}; stderr ${errTail.slice(-1500)}`);
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`app exited ${child.exitCode ?? child.signalCode}: ${errTail.split("\n").slice(-15).join("\n")}`);
+      if (Date.now() - t0 > 15 * 60_000 + CYCLES * (OBSERVE + Math.max(60_000, N * 3000))) throw new Error(`timed out; marks ${JSON.stringify(marks.map((m) => m.phase))}; stderr ${errTail.slice(-1500)}`);
       const s = sample(child.pid, before);
       if (s) samples.push(s);
       await new Promise((r) => setTimeout(r, 500));
@@ -144,7 +151,13 @@ async function run(k, bin, marks) {
   if (err) throw new Error(`page: ${err.error}`);
   const at = (p) => marks.find((m) => m.phase === p)?.t;
   // quiet holds after a mark, and bg from its start to its end
-  const windows = { idle: ["ready", "open-start"], opened: ["opened", "fill-start"], filled: ["filled", "bg-start"], bg: ["bg-start", "bg-end"], parked: ["parked", "done"] };
+  const windows = { idle: ["ready", "open-start"], opened: ["opened", "fill-start"], filled: ["filled", "bg-start"], bg: ["bg-start", "bg-end"], parked: ["parked", CYCLES > 1 ? "restore-1" : "done"] };
+  if (CONTROL) {
+    windows.control = ["control", "done"];
+    delete windows.parked;
+  } else {
+    for (let i = 2; i <= CYCLES; i++) windows[`parked-${i}`] = [`parked-${i}`, i < CYCLES ? `restore-${i}` : "done"];
+  }
   const phases = {};
   const med = (v) => (v.sort((a, b) => a - b), v[Math.floor(v.length / 2)]);
   for (const [name, [a, b]] of Object.entries(windows)) {
@@ -155,6 +168,8 @@ async function run(k, bin, marks) {
     if (in_.length < 2) continue;
     const ph = { samples: in_.length };
     for (const g of ["app", "webkit", "shells"]) {
+      ph[`${g}PeakMB`] = Math.max(...in_.map((s) => s[g].rssMB));
+      ph[`${g}EndMB`] = in_.at(-1)[g].rssMB;
       ph[`${g}RssMB`] = med(in_.map((s) => s[g].rssMB));
       ph[`${g}Cpu`] = Math.round(((in_.at(-1)[g].cpuS - in_[0][g].cpuS) / ((in_.at(-1).t - in_[0].t) / 1000)) * 1000) / 10;
     }
@@ -171,12 +186,12 @@ async function main() {
   const bin = arg("bin", "") || build();
   const marks = [];
   const work = mkdtempSync(join(SCRATCH, "omher-window-work-"));
-  process.env.VITE_OMHER_BENCH = `n=${N},mb=${MB},secs=${SECS},park=1,hold=${HOLD},dir=${work}`;
+  process.env.VITE_OMHER_BENCH = `n=${N},mb=${MB},secs=${SECS},park=${CONTROL ? 0 : 1},hold=${HOLD},observe=${OBSERVE},cycles=${CYCLES},dir=${work}`;
   const { createServer } = require("vite");
   const vite = await createServer({
     root: app,
     configFile: join(app, "vite.config.ts"),
-    server: { port: PORT, strictPort: true, host: "127.0.0.1" },
+    server: { port: PORT, strictPort: true, host: "127.0.0.1", hmr: false, watch: null },
     plugins: [
       {
         name: "omher-window-bench",
@@ -200,8 +215,9 @@ async function main() {
   await vite.listen();
   const out = [];
   const meta = {
-    label: LABEL, n: N, mb: MB, secs: SECS, hold: HOLD,
+    label: LABEL, n: N, mb: MB, secs: SECS, hold: HOLD, observe: OBSERVE, cycles: CYCLES, control: CONTROL,
     commit: execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: app, encoding: "utf8" }).trim(),
+    dirty: Boolean(execFileSync("git", ["status", "--porcelain", "--", "src", "src-tauri", "bench/many"], { cwd: app, encoding: "utf8" }).trim()),
     macos: execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
     cpu: execFileSync("sysctl", ["-n", "machdep.cpu.brand_string"], { encoding: "utf8" }).trim(),
     memGB: Math.round(Number(execFileSync("sysctl", ["-n", "hw.memsize"], { encoding: "utf8" })) / 2 ** 30),
@@ -210,8 +226,8 @@ async function main() {
   try {
     for (let k = 1; k <= RUNS; k++) {
       const r = await run(k, bin, marks);
-      mkdirSync(join(here, "raw"), { recursive: true });
-      writeFileSync(join(here, "raw", `window-${LABEL}-r${k}.json`), JSON.stringify({ meta, ...r }, null, 2));
+      mkdirSync(OUT, { recursive: true });
+      writeFileSync(join(OUT, `window-${LABEL}-r${k}.json`), JSON.stringify({ meta, ...r }, null, 2));
       console.log(LABEL, `r${k}`, JSON.stringify({ load: r.load, phases: r.phases, webkit: r.webkitNames }));
       out.push(r);
     }
@@ -222,7 +238,7 @@ async function main() {
   // median (min-max) over the runs, per phase and metric
   const summary = { ...meta, runs: out.length, loads: out.map((r) => r.load[0]), phases: {} };
   const mmm = (v) => (v.sort((a, b) => a - b), v.length ? { median: v[Math.floor(v.length / 2)], min: v[0], max: v.at(-1) } : undefined);
-  for (const p of ["idle", "opened", "filled", "bg", "parked"]) {
+  for (const p of Object.keys(out[0].phases)) {
     const keys = Object.keys(out[0].phases[p] ?? {}).filter((x) => x !== "samples");
     summary.phases[p] = {};
     for (const key of keys) summary.phases[p][key] = mmm(out.map((r) => r.phases[p]?.[key]).filter((x) => typeof x === "number"));
@@ -230,7 +246,7 @@ async function main() {
   const pageKeys = { filled: ["fillMs", "bufMB"], "bg-end": ["updates", "selHidden"], parked: ["parked", "parkMs", "bufParkMB", "snapMB"] };
   for (const [ph, keys] of Object.entries(pageKeys)) for (const key of keys) summary[key] = mmm(out.map((r) => r.page[ph]?.[key]).filter((x) => typeof x === "number"));
   summary.webkitNames = [...new Set(out.flatMap((r) => r.webkitNames))];
-  writeFileSync(join(here, "raw", `window-${LABEL}-summary.json`), JSON.stringify(summary, null, 2));
+  writeFileSync(join(OUT, `window-${LABEL}-summary.json`), JSON.stringify(summary, null, 2));
   const f = (x) => (x ? `${x.median} (${x.min}-${x.max})` : "-");
   console.log("| phase | app+WebKit RSS MB | shells RSS MB | app+WebKit CPU % |");
   for (const [p, m] of Object.entries(summary.phases)) console.log(`| ${p} | ${f(m.uiRssMB)} | ${f(m.shellsRssMB)} | ${f(m.uiCpu)} |`);

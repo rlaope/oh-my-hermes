@@ -27,21 +27,21 @@
 <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
 <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
 <link rel="manifest" href="/site.webmanifest">
-<meta name="theme-color" content="#0c0a12">
+<meta name="theme-color" content="#050408">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 @property --ang{syntax:"<angle>";inherits:false;initial-value:0deg}
 :root{
-  --bg:#0c0a12; --bg-2:#110e18; --bg-3:#17131f;
-  --ink:#f4f1f8; --ink-2:#c8c1d4; --ink-3:#a29bb0; --ink-4:#7d7689;
-  --line:rgba(242,238,248,.08); --line-2:rgba(242,238,248,.16);
-  --violet:#d08cf2; --pink:#f27bb6; --peach:#f4a462; --lime:#c9dc6b; --amber:#f5b76b;
-  --spectrum:linear-gradient(90deg,#d08cf2 0%,#f27bb6 38%,#f4a462 72%,#c9dc6b 100%);
+  --bg:#050408; --bg-2:#100d14; --bg-3:#13111a;
+  --ink:#f5f2f8; --ink-2:#ddd7e9; --ink-3:#a39bb3; --ink-4:#8e81a6;
+  --line:rgba(185,163,233,.11); --line-2:rgba(185,163,233,.22);
+  --violet:#b9a3e9; --pink:#ce8fd2; --peach:#e0a2ba; --lime:#6fd1a0; --amber:#eaaf55;
+  --spectrum:linear-gradient(90deg,#b9a3e9 0%,#ce8fd2 46%,#e0a2ba 78%,#eaaf55 100%);
   --sans:"Geist","Pretendard","Apple SD Gothic Neo",ui-sans-serif,system-ui,sans-serif;
   --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
-  --page:1200px; --gut:clamp(20px,5vw,72px); --edge:max(var(--gut), calc((100vw - var(--page)) / 2));
+  --page:1320px; --gut:clamp(20px,4.5vw,68px); --edge:max(var(--gut), calc((100vw - var(--page)) / 2));
   --fast:150ms; --base:220ms; --slow:300ms; --scene:600ms;
   --ease:cubic-bezier(.2,.7,.2,1); --spring:cubic-bezier(.34,1.4,.5,1);
 }
@@ -170,7 +170,7 @@ h1 code{white-space:nowrap;font:500 .86em var(--mono);color:var(--ink);backgroun
 
 .show{position:relative;height:340vh}
 .show__stick{position:sticky;top:0;height:100vh;display:flex;align-items:center;justify-content:center;overflow-x:clip}
-.show__panel{position:relative;width:min(96vw,1560px);height:min(88vh,900px);overflow:hidden;background:#07060b;will-change:transform;box-shadow:inset 0 0 0 1px rgba(208,140,242,.2)}
+.show__panel{position:relative;width:min(96vw,1716px);height:min(90vh,990px);overflow:hidden;background:#08070d;will-change:transform;box-shadow:inset 0 0 0 1px rgba(185,163,233,.22)}
 #showlanes{position:absolute;inset:0;width:100%;height:100%;opacity:.55;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 90px);mask-image:linear-gradient(180deg,transparent 0,#000 90px)}
 .show__glow{position:absolute;inset:-20% 0;pointer-events:none;background:radial-gradient(120% 80% at 50% 120%,rgba(242,123,182,.22),transparent 60%),radial-gradient(80% 60% at 50% -10%,rgba(208,140,242,.14),transparent 60%)}
 .beat{position:absolute;inset:0;display:flex;align-items:center;padding:56px clamp(28px,6vw,96px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
@@ -322,7 +322,7 @@ details.agent pre{white-space:pre-wrap;font:400 12.5px/1.7 var(--mono);color:var
 .meet__gh img{width:22px;height:22px;border-radius:50%;background:#fff;object-fit:cover}
 .meet__gh::after{content:"↗";font-size:12px;color:var(--ink-3)}
 .meet__gh:hover{transform:translateY(-2px);box-shadow:0 10px 30px rgba(242,123,182,.22)}
-.meet__stage{position:relative;width:min(1100px,100%);margin:0 auto;--w:min(1100px,100%)}
+.meet__stage{position:relative;width:min(1210px,100%);margin:0 auto;--w:min(1210px,100%)}
 .meet__kami{position:absolute;left:0;top:0;filter:drop-shadow(0 0 28px rgba(242,123,182,.22)) drop-shadow(0 0 70px rgba(208,140,242,.14));touch-action:pan-y;cursor:grab;-webkit-tap-highlight-color:transparent}
 .meet__kami.grab{cursor:grabbing}
 .meet__ledge{position:relative;z-index:2;width:100%;aspect-ratio:2412/288;background:var(--spectrum);-webkit-mask:url(/assets/oh-my-hermes-wordmark.png) center/100% 100% no-repeat;mask:url(/assets/oh-my-hermes-wordmark.png) center/100% 100% no-repeat;filter:drop-shadow(0 -2px 0 rgba(255,255,255,.35))}
@@ -361,7 +361,7 @@ details.agent pre{white-space:pre-wrap;font:400 12.5px/1.7 var(--mono);color:var
 @keyframes sweep{from{background-position:100% 0}to{background-position:-100% 0}}
 
 footer{position:relative;padding:110px var(--edge) 40px;overflow:hidden;border-top:1px solid var(--line)}
-.bigword{position:relative;margin:0 auto 64px;max-width:1200px}
+.bigword{position:relative;margin:0 auto 64px;max-width:1320px}
 .bigword img{display:block;width:100%;opacity:.18;image-rendering:pixelated;-webkit-mask-image:linear-gradient(180deg,#000 30%,transparent);mask-image:linear-gradient(180deg,#000 30%,transparent)}
 .bigword::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 40%,rgba(255,255,255,.35) 50%,transparent 60%);background-size:250% 100%;animation:sweep 6s linear infinite;
   -webkit-mask:url(/assets/oh-my-hermes-wordmark.png) center/100% 100% no-repeat;mask:url(/assets/oh-my-hermes-wordmark.png) center/100% 100% no-repeat;opacity:.6}
@@ -460,125 +460,96 @@ details.chains[open] summary::before{transform:rotate(90deg)}
 details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var(--line-2);border-radius:999px}
 @media (max-width:900px){.route-states{grid-template-columns:1fr}.route-states div + div{padding-left:0;border-left:0}}
 
-/* omher at the top: header Download pill, the beam under it, then one promo shot, OS downloads and a one-line install */
-.nav > a.dlpill{position:relative;gap:7px;padding:0 15px 0 12px;border:0;background:#f4f1f8;color:#0c0a12;font:600 12.5px var(--sans);letter-spacing:0;text-transform:none;
-  box-shadow:-12px 12px 28px -8px rgba(176,107,255,.55),0 16px 30px -8px rgba(224,76,224,.42),12px 12px 28px -8px rgba(255,95,162,.55),0 0 0 1px rgba(255,255,255,.4);
+/* omher at the top: header Download pill, amethyst-orchid aura, interactive live preview window (~10% wider & taller), OS downloads and one-line install */
+.nav > a.dlpill{position:relative;gap:7px;padding:0 15px 0 12px;border:0;background:#f5f2f8;color:#050408;font:600 12.5px var(--sans);letter-spacing:0;text-transform:none;
+  box-shadow:-10px 10px 26px -8px rgba(108,72,181,.55),0 14px 28px -8px rgba(143,69,135,.42),10px 10px 26px -8px rgba(206,143,210,.45),0 0 0 1px rgba(255,255,255,.38);
   transition:transform var(--fast),background var(--fast),box-shadow var(--fast)}
 .nav > a.dlpill:hover{background:#fff;
-  box-shadow:-12px 12px 30px -6px rgba(176,107,255,.7),0 16px 34px -6px rgba(224,76,224,.55),12px 12px 30px -6px rgba(255,95,162,.7),0 0 0 1px #fff}
-/* a faint brand rim on the pill (pink, magenta, violet) and a soft glow under it, in the light's own colours */
-.nav > a.dlpill::before{content:"";position:absolute;inset:-1.5px;border-radius:inherit;padding:1.5px;pointer-events:none;opacity:.8;
-  background:linear-gradient(90deg,#b06bff,#e04ce0,#ff5fa2,#e04ce0,#b06bff);
+  box-shadow:-10px 10px 28px -6px rgba(108,72,181,.7),0 14px 32px -6px rgba(143,69,135,.55),10px 10px 28px -6px rgba(206,143,210,.65),0 0 0 1px #fff}
+.nav > a.dlpill::before{content:"";position:absolute;inset:-1.5px;border-radius:inherit;padding:1.5px;pointer-events:none;opacity:.85;
+  background:linear-gradient(90deg,#6c48b5,#b9a3e9,#ce8fd2,#e0a2ba,#6c48b5);
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 
 .nav > a.dlpill svg{width:15px;height:15px}
 @media (max-width:720px){.nav > a.dlpill span{display:none}.nav > a.dlpill{padding:0 10px}}
 @media (max-width:480px){.nav .nav__icon{display:none}.top__in{padding:0 16px}}
-/* the rain canvas: over the header so the light reaches the translucent pills. No CSS blend mode or filter on it: the
-   shader already writes light as premultiplied colour with alpha = its brightest channel, which composites like a screen
-   blend over the dark page, and a blend mode on a full-viewport layer costs a compositor pass every frame */
 @property --reveal{syntax:"<number>";inherits:true;initial-value:1}
 @property --lit{syntax:"<number>";inherits:true;initial-value:0}
 .dlbeam{position:fixed;inset:0;width:100%;height:100%;z-index:51;pointer-events:none}
-.omher{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:calc(100svh - 8px);padding:var(--pt) var(--gut) clamp(160px,22vh,240px);text-align:center;overflow:hidden;overflow:clip;
-  /* the composition is sized by the viewport's height as well as its width: the title block on top, then the window with its centre
-     at ~60% of the screen on load and never taller than the screen allows; --top is where the window starts on load */
-  --pt:clamp(84px,11svh,112px);--tf:clamp(40px,min(6.4vw,8.5svh),96px);--gt:clamp(28px,5svh,56px);
-  --top:calc(var(--pt) + var(--tf) * .98 + 14px + clamp(17px,1.5vw,22px) * 1.35 + var(--gt));
-  /* about 20% larger than the first cut (896 -> ~1075px wide at 1440x900): bound by 76vw and by the screen's height
-     (the settled window leaves at least 60px above and below it); the title still shows on load because the window starts
-     at .9 scale, lower down */
-  --ww:max(320px,min(1180px,74.5vw,calc((100svh - 120px) * 1817 / 1109)))}
-/* desktop: a tall block, so the window has room to rise into place as the page scrolls (beam.js) */
-@media (min-width:761px){.omher{min-height:195svh}}
-/* the window and the download row ride together: they rise from the load position and settle with the window centred on the
-   screen, held there while the block scrolls (sticky), then leave with the block */
-.omher__stage{position:sticky;top:calc(50svh - var(--ww) * 1109 / 1817 / 2);z-index:2;order:1;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:var(--gt)}
-/* no grid behind the block: the pink aura carries the background on its own */
-/* the seam into the OMH hero: one soft spectrum hairline */
-/* the seam into the OMH hero: no line; the light fades out above the breathing room and the page background carries on */
-/* The window slot. .omher__win[data-app-win] is the app window itself: beam.js lands the light on its box and draws the rim
-   around it. It holds either the promo still (a picture/img) or a video element with a poster. --win-l/t/w/h (unitless fractions of the
-   media) say where the window sits inside the media, so the slot crops a composition down to the window alone; a clip that is
-   only the window sets them to 0 0 1 1. --win-ar is the window's aspect ratio. Today's still is 2400x1239 with the window at
-   14.167% 5.246% 75.708% x 89.508% (1817x1109); a new still at the same layout, or a video, is a markup and variable swap. */
+.omher{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:100svh;padding:var(--pt) var(--gut) clamp(64px,8vh,104px);text-align:center;overflow:hidden;overflow:clip;
+  --pt:clamp(68px,6.8svh,84px);--tf:clamp(36px,min(5.2vw,6.4svh),72px);--gt:clamp(16px,2.2svh,24px);
+  /* ~10% wider & taller hero window (~1180x720 at 1440x900, up to 1300x794 on wider displays) */
+  --ww:max(320px,min(1300px,82vw,calc((100svh - 108px) * 1817 / 1109)))}
+.omher__stage{position:relative;z-index:2;order:1;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:var(--gt)}
 .omher__shot{position:relative;z-index:2;flex:none;width:var(--ww);max-width:100%;margin:0 auto;
   --win-l:.14167;--win-t:.05246;--win-w:.75708;--win-h:.89508;--win-ar:1817 / 1109;--win-dy:0;--win-rot:0deg;
-  --reveal:1;--lit:0;--bx:80%;--gx:600px;--gy:300px;--glare:0;--hit:0;
-  /* the one-time reveal under the light is a CSS transition, off the frame loop */
-  transition:--reveal 1.3s cubic-bezier(.2,.7,.2,1),--lit 1.2s ease;
-  /* the scroll-rise: beam.js writes transform and opacity from scrollY in rAF; origin at the window's centre */
-  transform-origin:50% 50%}
+  --reveal:1;--lit:.9;--bx:80%;--gx:600px;--gy:300px;--glare:0;--hit:0;
+  animation:omher-rise .55s cubic-bezier(.16,1,.3,1) .12s backwards}
 .omher__shot::before{content:"";position:absolute;left:-6%;right:-6%;top:-10%;bottom:-12%;z-index:-1;pointer-events:none;
-  background:radial-gradient(closest-side,rgba(255,95,162,.07),rgba(224,76,224,.03) 60%,transparent)}
-.omher__win{position:relative;display:block;width:100%;aspect-ratio:var(--win-ar);overflow:hidden;border-radius:7px;background:#0e0d12;
-  box-shadow:0 0 0 1px rgba(255,255,255,.08),0 28px 70px -12px rgba(0,0,0,.7),0 10px 24px -8px rgba(0,0,0,.5)}
+  background:radial-gradient(closest-side,rgba(108,72,181,.12),rgba(143,69,135,.05) 60%,transparent)}
+.omher__win{position:relative;display:block;width:100%;aspect-ratio:var(--win-ar);overflow:hidden;border-radius:10px;background:#08070d;
+  box-shadow:0 0 0 1px rgba(185,163,233,.16),0 30px 76px -14px rgba(0,0,0,.76),0 12px 28px -8px rgba(0,0,0,.55)}
 .omher__win > picture img,.omher__win > img,.omher__win > video{position:absolute;display:block;max-width:none;object-fit:cover;
-  width:calc(100% / var(--win-w));height:calc(100% / var(--win-h));left:calc(-100% * var(--win-l) / var(--win-w));top:calc(-100% * var(--win-t) / var(--win-h));
-  -webkit-mask-image:linear-gradient(180deg,#000 calc(var(--reveal) * 130% - 30%),transparent calc(var(--reveal) * 130%));mask-image:linear-gradient(180deg,#000 calc(var(--reveal) * 130% - 30%),transparent calc(var(--reveal) * 130%))}
+  width:calc(100% / var(--win-w));height:calc(100% / var(--win-h));left:calc(-100% * var(--win-l) / var(--win-w));top:calc(-100% * var(--win-t) / var(--win-h))}
 .omher__win > .omher__sheen,.omher__win > .omher__glow{z-index:1}
-/* the film plays over its own poster (the picture under it). It is encoded on the poster's canvas (2400x1239 plus one
-   repeated bottom row for yuv420p, the window at 340,65 1817x1109), so the same --win-* box frames both, and it starts
-   and ends on the poster's own pixels. Phones keep the cropped still; reduced motion keeps the poster */
 .omher__win > video{z-index:1;background:transparent}
-/* the poster: a static <picture> takes no z-index, so its absolute <img> (later in the DOM) painted over the film at the
-   same level; the film now sits one level up, under the sheen and glow (z 1, later in the DOM) */
 .omher__win > picture{z-index:0}
 @media (max-width:600px){.omher__win > video{display:none}}
 @media (prefers-reduced-motion:reduce){.omher__win > video{display:none}}
-.omher__glow{position:absolute;inset:0;overflow:hidden;pointer-events:none;transform-origin:100% 0;transform:rotate(var(--win-rot));
-  -webkit-mask-image:linear-gradient(180deg,#000 calc(var(--reveal) * 130% - 30%),transparent calc(var(--reveal) * 130%));mask-image:linear-gradient(180deg,#000 calc(var(--reveal) * 130% - 30%),transparent calc(var(--reveal) * 130%))}
-/* the window's top edge: one crisp 1px highlight where the backlight catches it, brightest in the middle (no contact glow) */
+.omher__glow{position:absolute;inset:0;overflow:hidden;pointer-events:none;transform-origin:100% 0;transform:rotate(var(--win-rot))}
 .omher__glow::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;opacity:calc(var(--lit) * .85);
-  background:linear-gradient(90deg,rgba(186,160,240,0),rgba(214,170,232,.7) 20%,rgba(255,230,245,.95) 50%,rgba(214,170,232,.7) 80%,rgba(186,160,240,0))}
-/* glass: a faint spectrum sheen that sweeps across now and then, and a glare that follows the cursor */
-.omher__sheen{position:absolute;inset:0;overflow:hidden;pointer-events:none;mix-blend-mode:screen;border-radius:6px;opacity:max(var(--glare),calc(var(--lit) * .9))}
-.omher__sheen::before{content:"";position:absolute;top:-20%;bottom:-20%;left:-60%;width:38%;transform:skewX(-18deg) translateX(0);
-  background:linear-gradient(90deg,transparent,rgba(176,107,255,.03) 25%,rgba(224,76,224,.035) 45%,rgba(255,95,162,.04) 60%,rgba(255,220,235,.03) 75%,transparent);
-  animation:omher-sheen 9s cubic-bezier(.45,.05,.3,1) 2.6s infinite}
-@keyframes omher-sheen{0%{transform:skewX(-18deg) translateX(0)}38%,100%{transform:skewX(-18deg) translateX(560%)}}
+  background:linear-gradient(90deg,rgba(185,163,233,0),rgba(185,163,233,.65) 22%,rgba(245,242,248,.92) 50%,rgba(206,143,210,.65) 78%,rgba(185,163,233,0))}
+.omher__sheen{position:absolute;inset:0;overflow:hidden;pointer-events:none;mix-blend-mode:screen;border-radius:10px;opacity:max(var(--glare),calc(var(--lit) * .75))}
+.omher__sheen::before{content:"";position:absolute;top:-20%;bottom:-20%;left:-60%;width:36%;transform:skewX(-18deg) translateX(0);
+  background:linear-gradient(90deg,transparent,rgba(108,72,181,.025) 25%,rgba(185,163,233,.035) 50%,rgba(224,162,186,.03) 72%,transparent);
+  animation:omher-sheen 10s cubic-bezier(.45,.05,.3,1) 2.6s infinite}
+@keyframes omher-sheen{0%{transform:skewX(-18deg) translateX(0)}36%,100%{transform:skewX(-18deg) translateX(560%)}}
 .omher__sheen::after{content:"";position:absolute;inset:0;opacity:var(--glare);
-  /* the cursor glare stays a faint glass glint (<=6%), never a coloured spot over the UI */
-  background:radial-gradient(30px 26px at var(--gx) var(--gy),rgba(255,255,255,.06),rgba(255,255,255,.015) 60%,transparent 85%),
-    linear-gradient(118deg,transparent 14%,rgba(176,107,255,.05) 30%,rgba(224,76,224,.05) 48%,rgba(255,95,162,.055) 64%,rgba(255,225,238,.04) 80%,transparent 90%) calc(var(--gx) - 130px) calc(var(--gy) - 100px)/260px 200px no-repeat;
+  background:radial-gradient(30px 26px at var(--gx) var(--gy),rgba(245,242,248,.05),rgba(245,242,248,.012) 60%,transparent 85%),
+    linear-gradient(118deg,transparent 14%,rgba(108,72,181,.04) 30%,rgba(185,163,233,.045) 52%,rgba(224,162,186,.04) 72%,transparent 90%) calc(var(--gx) - 130px) calc(var(--gy) - 100px)/260px 200px no-repeat;
   -webkit-mask-image:radial-gradient(102px 80px at var(--gx) var(--gy),#000 30%,rgba(0,0,0,.4) 64%,transparent);mask-image:radial-gradient(102px 80px at var(--gx) var(--gy),#000 30%,rgba(0,0,0,.4) 64%,transparent)}
-/* the rim around the window (hero.js): a faint base line, a pink rim while a light source is hovered, a spotlight
-   that follows the cursor along the edge, and a short comet orbiting the frame (white core, pink tail, soft bloom).
-   The blooms are masked to outside the window, so nothing lies over the traffic lights or the app */
-.omher__rim{position:absolute;left:-12px;top:-12px;z-index:3;pointer-events:none;overflow:visible;fill:none;--hot:0;--glow:1;--off:0}
+/* feathered amethyst-orchid orbiting rim inside a 36px-padded SVG so bloom never clips */
+.omher__rim{position:absolute;left:-36px;top:-36px;z-index:3;pointer-events:none;overflow:visible;fill:none;--hot:0;--glow:1;--off:0}
 .omher__rim rect{vector-effect:non-scaling-stroke}
-.omher__rim .r-base{stroke:rgba(255,214,232,.11);stroke-width:1}
-.omher__rim .r-hot{stroke:#ff5fa2;stroke-width:1;opacity:calc(var(--hot) * .7)}
+.omher__rim .r-base{stroke:rgba(185,163,233,.16);stroke-width:1}
+.omher__rim .r-hot{stroke:#b9a3e9;stroke-width:1.25;opacity:calc(var(--hot) * .72)}
 .omher__rim .r-spot{stroke-width:1.5;opacity:0}
 .omher__rim .r-c{stroke-linecap:round;stroke-dashoffset:calc(var(--d) - var(--off,0))}
-.omher__rim .r-b3{stroke:#ff5fa2;stroke-width:22;opacity:calc(.11 * var(--glow))}
-.omher__rim .r-b2{stroke:#ff6fae;stroke-width:11;opacity:calc(.24 * var(--glow))}
-.omher__rim .r-b1{stroke:#ffa3cc;stroke-width:5;opacity:calc(.55 * var(--glow))}
-.omher__rim .r-t{stroke:#ff5fa2;stroke-width:2;opacity:min(1,calc(.95 * var(--glow)))}
-.omher__rim .r-m{stroke:#ffd6e8;stroke-width:1.8;opacity:min(1,calc(.95 * var(--glow)))}
-.omher__rim .r-h{stroke:#fff3f8;stroke-width:2.2;opacity:1}
+.omher__rim .r-b3{stroke:#8f4587;stroke-width:14;opacity:calc(.24 * var(--glow))}
+.omher__rim .r-b2{stroke:#b9a3e9;stroke-width:7;opacity:calc(.34 * var(--glow))}
+.omher__rim .r-b1{stroke:#ce8fd2;stroke-width:3.5;opacity:calc(.48 * var(--glow))}
+.omher__rim .r-t{stroke:#ce8fd2;stroke-width:1.8;opacity:min(1,calc(.92 * var(--glow)))}
+.omher__rim .r-m{stroke:#e0a2ba;stroke-width:1.6;opacity:min(1,calc(.95 * var(--glow)))}
+.omher__rim .r-h{stroke:#f5f2f8;stroke-width:2;opacity:1}
 .omher__rim.still .r-c{display:none}
-.omher__rim.still .r-base{stroke:rgba(255,200,226,.16)}
-/* a light source is hovered: a soft pink rim on the pill too */
-.nav > a.dlpill.is-hot{box-shadow:-12px 12px 30px -6px rgba(176,107,255,.7),0 16px 34px -6px rgba(224,76,224,.55),12px 12px 30px -6px rgba(255,95,162,.7),0 0 0 1px #fff,0 0 14px 2px rgba(255,95,162,.55)}
-/* on load: the header slides in, then the title, the line under it and the downloads rise out of a blur one after
-   another, and the window fades in (backwards fill only, so nothing is held after) */
-@keyframes omher-rise{from{opacity:0;transform:translateY(8px);filter:blur(6px)}}
-@keyframes omher-fade{from{opacity:0}}
-@keyframes omher-top{from{opacity:0;transform:translateY(-10px)}}
-.top__in{animation:omher-top .24s cubic-bezier(.2,.7,.2,1) backwards}
-.omher__t{animation:omher-rise .48s cubic-bezier(.2,.7,.2,1) .06s backwards}
-.omher__d{animation:omher-rise .48s cubic-bezier(.2,.7,.2,1) .13s backwards}
-.omher__win{animation:omher-fade .24s ease .2s backwards}
-.omher__get{animation:omher-rise .48s cubic-bezier(.2,.7,.2,1) .27s backwards}
-.omher__cmd{animation:omher-rise .48s cubic-bezier(.2,.7,.2,1) .34s backwards}
-@media (prefers-reduced-motion:reduce){.top__in,.omher__t,.omher__d,.omher__win,.omher__get,.omher__cmd{animation:none}}
-.omher__meta{position:relative;z-index:2;order:0;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:14px}
-/* the block's title: large, in the site's own type; the light pours past it onto the window */
-.omher__t{margin:0;min-height:0;font:650 var(--tf)/.98 var(--sans);letter-spacing:-.045em;color:var(--ink);text-shadow:0 2px 24px rgba(12,10,18,.55)}
-.omher__t span{color:var(--ink-2);font-weight:500}
-.omher__d{margin:0;font:450 clamp(17px,1.5vw,22px)/1.35 var(--sans);letter-spacing:-.005em;color:var(--ink-2)}
-.omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:76px;opacity:var(--rise,1)}
+.omher__rim.still .r-base{stroke:rgba(185,163,233,.2)}
+/* interactive live omher preview inside the hero window */
+.omher__live{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;background:#08070d;opacity:0;visibility:hidden;transition:opacity .26s ease,visibility 0s linear .26s}
+.omher__live[data-live="ready"]{opacity:1;visibility:visible;transition:opacity .26s ease}
+.omher__bar{flex:none;position:relative;display:flex;align-items:center;gap:7px;height:max(26px,3.42%);padding:0 12px;background:#100d14;border-bottom:1px solid rgba(185,163,233,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.omher__bar i{width:10px;height:10px;border-radius:50%;background:#ff5f57;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25)}
+.omher__bar i:nth-child(2){background:#febc2e}.omher__bar i:nth-child(3){background:#28c840}
+.omher__bar span{position:absolute;left:50%;transform:translateX(-50%);font:500 11.5px var(--sans);color:#8e81a6;letter-spacing:.01em}
+.omher__try{position:absolute;right:12px;display:flex;align-items:center;gap:6px;font:600 11px var(--sans);color:#ddd7e9;letter-spacing:.01em;transition:opacity .4s ease}
+.omher__try::before{content:"";width:6px;height:6px;border-radius:50%;background:#6fd1a0;box-shadow:0 0 8px rgba(111,209,160,.8);animation:omher-try 2.2s ease-in-out infinite}
+@keyframes omher-try{50%{opacity:.35}}
+.omher__live[data-touched] .omher__try{opacity:0}
+.omher__lbody{position:relative;flex:1;min-height:0;overflow:hidden}
+.omher__lbody iframe{position:absolute;left:0;top:0;width:1320px;border:0;transform-origin:0 0;background:#08070d;color-scheme:dark}
+.nav > a.dlpill.is-hot{box-shadow:-10px 10px 28px -6px rgba(108,72,181,.7),0 14px 32px -6px rgba(143,69,135,.55),10px 10px 28px -6px rgba(206,143,210,.65),0 0 0 1px #fff,0 0 14px 2px rgba(185,163,233,.5)}
+@keyframes omher-rise{from{opacity:0;transform:translateY(14px)}}
+@keyframes omher-top{from{opacity:0;transform:translateY(-8px)}}
+.top__in{animation:omher-top .28s cubic-bezier(.16,1,.3,1) backwards}
+.omher__t{animation:omher-rise .46s cubic-bezier(.16,1,.3,1) .04s backwards}
+.omher__d{animation:omher-rise .46s cubic-bezier(.16,1,.3,1) .09s backwards}
+.omher__get{animation:omher-rise .48s cubic-bezier(.16,1,.3,1) .18s backwards}
+.omher__cmd{animation:omher-rise .48s cubic-bezier(.16,1,.3,1) .23s backwards}
+@media (prefers-reduced-motion:reduce){.top__in,.omher__t,.omher__d,.omher__shot,.omher__get,.omher__cmd,.omher__try::before{animation:none}.omher__live{transition:none}}
+.omher__meta{position:relative;z-index:2;order:0;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:10px}
+.omher__t{margin:0;min-height:0;font:650 var(--tf)/1.02 var(--sans);letter-spacing:-.045em;color:var(--ink);text-shadow:0 2px 24px rgba(5,4,8,.55)}
+.omher__t span{background:var(--spectrum);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:600}
+.omher__d{margin:0;font:450 clamp(16px,1.4vw,20px)/1.35 var(--sans);letter-spacing:-.005em;color:var(--ink-2)}
+.omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:26px;opacity:1}
 .omher__get{position:relative;z-index:2;display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin:0 auto 16px}
 @media (min-width:1100px){.omher__act{flex-direction:row;justify-content:center;gap:12px}.omher__act .omher__get,.omher__act .omher__cmd{margin:0}}
 .osbtn{display:inline-flex;align-items:center;gap:9px;height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line-2);color:var(--ink);font:500 14px var(--sans);transition:border-color var(--fast),background var(--fast),transform var(--fast)}
@@ -617,10 +588,10 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
    as a 4 s loop over its poster (the loop's first frame). Wide screens set the copy on the sky; phones stack it above. */
 .faces{position:relative;z-index:3;padding:0 var(--gut) clamp(72px,11vh,128px)}
 /* as wide as the app window above it (the first two terms of .omher's --ww), so the two share their left and right edges */
-.faces__in{position:relative;display:flex;flex-direction:column;width:min(1480px,92vw);margin:0 auto}
+.faces__in{position:relative;display:flex;flex-direction:column;width:min(1628px,94vw);margin:0 auto}
 .faces__in::before{content:"";position:absolute;left:6%;right:6%;top:-110px;height:220px;z-index:-1;pointer-events:none;
-  background:radial-gradient(closest-side,rgba(255,95,162,.2),rgba(224,76,224,.07) 62%,transparent)}
-@media (min-width:761px){.faces{margin-top:-64px}}
+  background:radial-gradient(closest-side,rgba(108,72,181,.22),rgba(143,69,135,.09) 62%,transparent)}
+@media (min-width:761px){.faces{margin-top:0}}
 .faces__pic{position:relative;aspect-ratio:16 / 9;border-radius:10px;overflow:hidden;background:#f3b6d4 url("/assets/omher-faces.webp") center/cover no-repeat;
   box-shadow:0 0 0 1px rgba(255,255,255,.08),0 0 150px -50px rgba(255,95,162,.55)}
 .faces__pic > video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
@@ -649,7 +620,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
 @media (prefers-reduced-motion:reduce){.faces__pic > video,.faces__screen > video{display:none}.faces__go{transition:none}}
 @media (max-width:600px){.omher__shot{--win-l:.03611;--win-t:.01625;--win-w:.92917;--win-h:.9675;--win-ar:669 / 774}}
 @media (max-width:760px){.omher__rim{display:none}}
-@media (max-width:760px){.omher{min-height:0;padding:96px 20px 40px;--ww:min(350px,100%)}.omher__stage{position:static;margin-top:150px}.omher__act{margin-top:0}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:6px}.omher__cmd{border-radius:10px}.omher__cmd > div{padding:10px 28px 10px 18px}.omher__d{font-size:16px;max-width:330px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(350px,100%);max-width:none;margin:28px auto 12px}.omher__cmd{width:min(350px,100%)}.omher__cmd > div{padding-right:28px}}
+@media (max-width:760px){.omher{min-height:0;padding:88px 18px 40px;--ww:min(380px,100%)}.omher__stage{position:static;margin-top:24px}.omher__act{margin-top:0}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:8px}.omher__cmd{border-radius:10px}.omher__cmd > div{padding:10px 28px 10px 18px}.omher__d{font-size:16px;max-width:340px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(380px,100%);max-width:none;margin:22px auto 12px}.omher__cmd{width:min(380px,100%)}.omher__cmd > div{padding-right:28px}}
 </style>
 
 <title>Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用</title><link rel="canonical" href="https://omher.app/zh/"><meta property="og:title" content="Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用"><meta name="twitter:title" content="Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用"><meta name="description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta name="twitter:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/"><link rel="alternate" hreflang="x-default" href="https://omher.app/"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://omher.app/#website","url":"https://omher.app/zh/","name":"Oh My Hermes","alternateName":["OMH","oh-my-hermes","omher"],"inLanguage":"zh-Hans","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","publisher":{"@id":"https://omher.app/#author"}},{"@type":"SoftwareApplication","@id":"https://omher.app/#software","name":"Oh My Hermes","alternateName":"OMH","url":"https://omher.app/zh/","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://omher.app/assets/og/omh-share.png","sameAs":["https://github.com/rlaope/oh-my-hermes","https://hermes-agent.nousresearch.com/marketplace/omh"],"author":{"@id":"https://omher.app/#author"},"slogan":"连接 AI 同事的 ultrawork 智能体","installUrl":"https://omher.app/install","softwareRequirements":"Hermes Agent (https://github.com/NousResearch/hermes-agent)","inLanguage":"zh-Hans"},{"@type":"SoftwareApplication","@id":"https://omher.app/#omher","name":"omher","description":"omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。","url":"https://omher.app/#omher","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/rlaope/oh-my-hermes/releases?q=omher","image":"https://omher.app/assets/og/omh-share.png","author":{"@id":"https://omher.app/#author"},"isPartOf":{"@id":"https://omher.app/#software"},"sameAs":["https://github.com/rlaope/oh-my-hermes/tree/main/apps/omher"],"inLanguage":"zh-Hans"},{"@type":"Person","@id":"https://omher.app/#author","name":"rlaope","url":"https://github.com/rlaope","sameAs":["https://github.com/rlaope","https://x.com/rlaope"]}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>

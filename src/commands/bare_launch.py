@@ -3,9 +3,9 @@
 `omh.cli.main` reads an argv with only top-level options (`bare_launch_args`)
 and runs the launch from here, so opening the terminal imports this module and
 what the launch itself needs, not every subcommand module, and builds one
-small parser instead of the whole command tree. Anything else, `--help` and
-`--version` included, goes to `omh.commands.main`, whose parser takes the same
-top-level options from `add_top_level_options`.
+small parser instead of the whole command tree. The command parsers use the same top-level
+options from `add_top_level_options`. Standalone help and version requests
+are handled by the entry point before the launch parser runs.
 """
 
 from __future__ import annotations
@@ -205,7 +205,7 @@ Need help? Run `omh doctor` to check setup or `omh --help` for all commands."""
 
 
 def _run_startup_update_check(args: argparse.Namespace) -> None:
-    """Compare the local install against `origin/main` and act per `omh update-check`.
+    """Compare the local install against upstream `main` and act per `omh update-check`.
 
     Opt-in only: `update_check.mode` defaults to `off`, which returns before
     any network attempt. Runs synchronously, right before exec'ing `hermes`,

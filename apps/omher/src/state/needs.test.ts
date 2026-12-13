@@ -35,6 +35,31 @@ const approval = (b: string, id: string): BridgeEvent => ({
 });
 
 describe("selectAsks", () => {
+  it("streaming in another bot skips an unchanged history, but ending the owning turn removes its card", () => {
+    let s = run(initialState(), [
+      { event: "turn.start", bot: "busy" },
+      { event: "turn.start", bot: "waiting" },
+      approval("waiting", "a1"),
+    ]);
+    let reads = 0;
+    const waiting = s.chats.waiting;
+    const items = new Proxy(waiting.items, {
+      get(target, key, receiver) {
+        if (key === "0") reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    s = { ...s, chats: { ...s.chats, waiting: { ...waiting, items } } };
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["a1"]);
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    s = run(s, [{ event: "delta", bot: "busy", text: "answer" }], T0 + 3000);
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["a1"]);
+    expect(reads).toBe(0);
+    s = run(s, [{ event: "turn.end", bot: "waiting", outcome: "interrupted" }], T0 + 4000);
+    expect(selectAsks(s)).toEqual([]);
+  });
+
   it("lists open approvals and questions across bots, oldest first, and drops answered or expired ones", () => {
     let s = run(initialState(), [
       { event: "turn.start", bot: "friren" },

@@ -14,12 +14,12 @@
 
 **The ultrawork agent with AI coworkers wired into you. Just type `dag-ulw`.**
 
-[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=58a6ff&labelColor=black&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
-[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=3fb950&labelColor=black&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
-[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=bc8cff&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
-[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=e3b341&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
-[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=white&labelColor=black&style=flat-square)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-omher.app-58a6ff?labelColor=black&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
+[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
+[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
+[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
+[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
+[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [Italiano](README.it.md)
 
@@ -83,11 +83,11 @@ omh setup
 
 ### omher desktop
 
-<img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: the sidebar has Tasks with GitHub, GitLab and Linear, then the bot Kami with three threads it opened, each its own chat in a different live state (Fix flaky login test is running with Claude Code at work, Write 2.4 changelog needs you to allow gh pr create, Bump mobile SDK is done with PR #418 open), and TERMINALS in three named folders, each with its path and git branch: api-server (release/2.4) holds a side-by-side split of Codex reviewing 2.4 and Claude Code migrating the database, oh-my-hermes holds an OMH session running a /dag-ulw release plan, and tern-web holds a Claude Code session that rang with news, each with its CLI's logo; Kami's chat holds the morning check-in, the ask that opened the three threads and a live answer about a slow nightly build" width="900">
+<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: sidebar with Tasks, Needs you, bots Kami (with live threads and per-bot Thread mode), Friren, Juno and Pip, and TERMINALS for web-app running Claude Code and Codex; Kami's main chat with Slack, Discord and GitHub links over the frosted composer; and the right Plans panel showing the live six-node Docs dark mode DAG graph and Node details" width="1000"></a>
 
-Your Hermes bots and coding agents, in one window.
+Your Hermes bots and coding agents, in one window — with per-bot Thread mode, inline thread answer previews, and canonical `/new` · `/undo` session controls.
 
-[macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+[Try live preview →](https://omher.app/#omher) · [macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
 
 </div>
 
@@ -101,7 +101,7 @@ Your goal becomes a graph of small nodes that run in parallel, each on its own m
 A separate node verifies the goal before you get the report.
 
 <p align="center">
-  <img src="assets/omh-dag-ulw-tui.gif" alt="The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted" width="900">
+  <img src="assets/omh-dag-ulw-tui.gif" alt="The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted" width="1000">
 </p>
 
 > **Built on**
@@ -187,7 +187,10 @@ omh update
 
 `omh update` detects how the command was installed, upgrades it through its
 owning installer, then refreshes the managed skills, the plugin bundle, and the
-Hermes registration.
+Hermes registration. With a curl or PowerShell install, run
+`omh update --set-channel main` to follow upstream `main`, or
+`omh update --set-channel release` to return to published releases.
+Then run `omh update` to install the [selected channel](docs/INSTALLATION.md#update-channels).
 
 **Verify or troubleshoot:**
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem, type Turn } from "../../state/store";
@@ -21,6 +21,7 @@ import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { NowLine } from "./NowLine";
+import { timelineRowRef } from "./timelineRowRef";
 import { FallbackNotice } from "./FallbackNotice";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
@@ -71,10 +72,11 @@ export function Timeline({
   const chat = s.chats[bot.name];
   const notReady = useBotReady(bot.name).status === "not";
   // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
-  const writing = chat?.turn ? answerSoFar(chat.turn) : "";
-  const typing = awaitingFirstToken(chat);
+  const writing = useMemo(() => chat?.turn ? answerSoFar(chat.turn) : "", [chat?.turn]);
+  const writingItem = useMemo(() => ({ kind: "assistant" as const, text: writing }), [writing]);
+  const typing = awaitingFirstToken(chat, writing);
   // the one row of the live run that carries the bot's ringed face
-  const faceRow = liveFaceRow(items, chat?.turn, typing);
+  const faceRow = liveFaceRow(items, chat?.turn, typing, writing);
   // an approval or a question waits on the person: the turn is blocked, not busy, so the face's ring stops
   const asking = !!chat?.turn && items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
   const ref = useRef<HTMLDivElement>(null);
@@ -130,21 +132,19 @@ export function Timeline({
     nav.measure();
   }, [bot.name, items, writing, typing, nav.measure]);
 
-  // Files the bot sent load after the row is drawn and make it taller: stay at the bottom if pinned.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((rows) => {
+  // Files and fan-out cards can grow after a row is drawn. Keep observing those rows across streamed chunks.
+  const watchRow = useMemo(
+    () => timelineRowRef((rows) => {
+      const el = ref.current;
+      if (!el) return;
       const h = held.current;
       if (keepHeld()) {
         // a row other than the clicked one grew (the answer, a file loading): the pull it missed comes at the hold's end
         if (rows.some((r) => !r.target.contains(h!.el))) h!.missed = true;
       } else if (pinned.current) el.scrollTop = el.scrollHeight;
-    });
-    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
-    for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
-    return () => ro.disconnect();
-  }, [bot.name, items]);
+    }),
+    [],
+  );
 
   // a quote's click: the message it answers, brought into view and lit for a moment
   // Stable: the bubbles are memoized on `onQuote`, so a new function on every render made every answer bubble (and
@@ -275,9 +275,9 @@ export function Timeline({
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
   // making them again: a remade typing row restarted its dots and ring and redrew the face (a blink).
   const writingRow = writing ? (
-    <div key="live-writing" className="row row-assistant" data-kind="streaming">
+    <div key="live-writing" ref={watchRow} className="row row-assistant" data-kind="streaming">
       <Bubble
-        item={{ kind: "assistant", text: writing }}
+        item={writingItem}
         streaming
         bot={bot.name}
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
@@ -294,7 +294,7 @@ export function Timeline({
   const liveId = chat?.turn && turnHasActivity(chat.turn) ? chat.turn.id : undefined;
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
-    <div key="live-typing" className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
+    <div key="live-typing" ref={watchRow} className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
       <TypingRow bot={bot.name} name={bot.display_name} face={face} />
     </div>
   ) : null;
@@ -420,7 +420,8 @@ export function Timeline({
           );
         if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
         out.push(
-          <div key={it.id} className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+          <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
+            className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
             {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
             {render(it, label ? undefined : items[i - 1], i)}
           </div>,

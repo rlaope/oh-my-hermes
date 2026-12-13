@@ -1,29 +1,28 @@
 :root {
   color-scheme: dark;
-  /* Ground is the violet-black of the OMH TUI captures; the accents come
-     from the spectrum wordmark (violet, pink, orange, lime). */
-  --canvas: #0c0a12;
-  --soft: #121019;
-  --soft-blue: #14111d;
-  --ink: #f2f3f5;
-  --muted: #a0a2a8;
-  --quiet: #787a82;
-  --line: rgba(208, 140, 242, 0.14);
-  --line-strong: rgba(208, 140, 242, 0.3);
-  --accent: #f59ccb;
-  --accent-strong: #ffc4e2;
-  --accent-soft: rgba(242, 123, 182, 0.12);
-  --observed: #d08cf2;
-  --observed-soft: rgba(208, 140, 242, 0.14);
-  --warning: #f5b76b;
-  --warning-soft: rgba(245, 183, 107, 0.12);
-  --night: #0c0a12;
-  --night-muted: #8a8c94;
-  --chrome-0: #ffffff;
-  --chrome-1: #f0d6fb;
-  --chrome-2: #c98fd8;
-  --chrome-3: #4a2f5e;
-  --shadow-frame: 0 28px 80px rgba(0, 0, 0, 0.66), 0 2px 10px rgba(0, 0, 0, 0.5);
+  /* Ground follows omher's obsidian/amethyst matte surface ladder (apps/omher/DESIGN.md). */
+  --canvas: #050408;
+  --soft: #100d14;
+  --soft-blue: #13111a;
+  --ink: #f5f2f8;
+  --muted: #a39bb3;
+  --quiet: #8e81a6;
+  --line: #27222e;
+  --line-strong: #3b3350;
+  --accent: #b9a3e9;
+  --accent-strong: #ddd7e9;
+  --accent-soft: rgba(108, 72, 181, 0.16);
+  --observed: #6fd1a0;
+  --observed-soft: rgba(111, 209, 160, 0.14);
+  --warning: #eaaf55;
+  --warning-soft: rgba(234, 175, 85, 0.12);
+  --night: #050408;
+  --night-muted: #8e81a6;
+  --chrome-0: #f5f2f8;
+  --chrome-1: #ddd7e9;
+  --chrome-2: #b9a3e9;
+  --chrome-3: #3b3350;
+  --shadow-frame: 0 28px 80px rgba(0, 0, 0, 0.68), 0 2px 10px rgba(0, 0, 0, 0.5);
   --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
     "Helvetica Neue", "Pretendard", "Noto Sans KR", "Noto Sans JP",
     "Noto Sans SC", Arial, sans-serif;
@@ -32,11 +31,11 @@
     "Noto Sans SC", Arial, sans-serif;
   --font-mono: "SFMono-Regular", "SF Mono", ui-monospace, Consolas,
     "Liberation Mono", monospace;
-  --page: 1184px;
-  --measure: 720px;
+  --page: 1304px;
+  --measure: 792px;
   --gutter: 56px;
   --section: 72px;
-  --radius-frame: 8px;
+  --radius-frame: 10px;
   --radius-control: 6px;
   --transition: 160ms ease;
 }

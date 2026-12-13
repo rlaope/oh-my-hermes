@@ -10,31 +10,31 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0c0a12;
-  --bg-raise: #15121d;
-  --bg-sunk: #08070c;
-  --ink: #f2eef8;
-  --muted: #aaa2ba;
-  --line: rgba(242, 238, 248, 0.1);
-  --line-strong: rgba(242, 238, 248, 0.2);
-  --glow: rgba(208, 140, 242, 0.12);
-  --link: #f59ccb;
-  --focus: #f59ccb;
-  --code-bg: rgba(208, 140, 242, 0.13);
-  --code-ink: #ecd0ff;
-  --sp-1: #d08cf2;
-  --sp-2: #e486d6;
-  --sp-3: #f27bb6;
-  --sp-4: #f3918a;
-  --sp-5: #f4a462;
-  --sp-6: #c9dc6b;
-  --spectrum: linear-gradient(90deg, #d08cf2, #f27bb6 36%, #f4a462 68%, #c9dc6b);
-  --shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+  --bg: #050408;
+  --bg-raise: #13111a;
+  --bg-sunk: #08070d;
+  --ink: #f5f2f8;
+  --muted: #a39bb3;
+  --line: rgba(185, 163, 233, 0.14);
+  --line-strong: rgba(185, 163, 233, 0.26);
+  --glow: rgba(108, 72, 181, 0.16);
+  --link: #c0adf3;
+  --focus: #b9a3e9;
+  --code-bg: rgba(108, 72, 181, 0.18);
+  --code-ink: #ddd7e9;
+  --sp-1: #b9a3e9;
+  --sp-2: #ce8fd2;
+  --sp-3: #e0a2ba;
+  --sp-4: #e5999f;
+  --sp-5: #eaaf55;
+  --sp-6: #6fd1a0;
+  --spectrum: linear-gradient(90deg, #b9a3e9, #ce8fd2 46%, #e0a2ba 78%, #eaaf55);
+  --shadow: 0 30px 80px rgba(0, 0, 0, 0.58);
   --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI",
     "Helvetica Neue", "Pretendard", "Apple SD Gothic Neo", "Hiragino Sans", "Noto Sans KR",
     "Noto Sans JP", "PingFang SC", "Noto Sans SC", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
-  --page: 1120px;
+  --page: 1232px;
   --gutter: clamp(16px, 4vw, 40px);
   --radius: 14px;
 }

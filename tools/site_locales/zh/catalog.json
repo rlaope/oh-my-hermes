@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "d43a21389fa95d140a36bccf8fb16a0419d67a4e",
+  "source_commit": "faa13dc3532b79460b07d655c42e29ff0903b5a8",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -74,7 +74,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "fcabb8cebf6398ac38295eaf5be94bc94520597e27a3207216fc4f9fbdffec2c",
+        "site/index.html": "4e0558f342e51d8fa85136562cdf2cc4e36af36e06aad30d771b1c96006d78a3",
         "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b"
       },
       "metadata": {

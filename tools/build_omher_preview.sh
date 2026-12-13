@@ -9,7 +9,7 @@
 # into a temporary folder next to apps/omher's node_modules (pnpm install there first). Nothing in the repo is
 # changed except site/app-preview/.
 set -eu
-OMHER_PREVIEW_APP=5b0fdc178283e8cfbee6e7ecec3374c5393863e0   # main after #3197: TERMINALS folders with path · branch, split cards, a bot's page, Apps
+OMHER_PREVIEW_APP=939d8c83bbb3fa612f0a3709c9be5777f7939374   # main after #3577: cool-slate redesign, frosted composer, Thread mode, inline thread preview, canonical /new reset
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SHA=${1:-$OMHER_PREVIEW_APP}
 NM=${OMHER_NODE_MODULES:-$ROOT/apps/omher/node_modules}

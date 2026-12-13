@@ -62,9 +62,9 @@ export function progressShowsFace(
  *  run at every moment, in the same column and at the same height, so the face never blinks out or moves when the
  *  first status ("OMH — recalled 2 memories") arrives. A bot bubble that landed after the line (an answer mid-turn,
  *  an away session) carries its own face, so the line then has none. */
-export function liveFaceRow(items: TimelineItem[], turn: Turn | null | undefined, typing: boolean): "typing" | "activity" | "streaming" | null {
+export function liveFaceRow(items: TimelineItem[], turn: Turn | null | undefined, typing: boolean, writing = turn ? answerSoFar(turn) : ""): "typing" | "activity" | "streaming" | null {
   if (!turn) return null;
-  if (answerSoFar(turn)) return "streaming";
+  if (writing) return "streaming";
   if (typing) return "typing";
   if (!turnHasActivity(turn)) return null;
   const at = items.findIndex((i) => i.kind === "activity" && i.id === turn.id);

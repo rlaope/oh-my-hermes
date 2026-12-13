@@ -3,7 +3,7 @@ from __future__ import annotations
 from .. import runtime_paths
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 import errno
 from datetime import datetime, timezone
 import hashlib
@@ -409,7 +409,7 @@ def _primer_already_in_api_history(conversation_history: object, primer: str) ->
     return any(primer in injected for injected in _replayed_injections(conversation_history))
 
 
-def _replayed_injections(conversation_history: object) -> list[str]:
+def _replayed_injections(conversation_history: object) -> Iterator[str]:
     """The host-injected suffix of every replayed user turn, newest first.
 
     A string turn carries its injection in the ``api_content`` sidecar; the
@@ -420,8 +420,7 @@ def _replayed_injections(conversation_history: object) -> list[str]:
     something OMH already injected.
     """
     if not isinstance(conversation_history, (list, tuple)):
-        return []
-    injections: list[str] = []
+        return
     for message in reversed(conversation_history):
         if not isinstance(message, dict):
             continue
@@ -429,14 +428,13 @@ def _replayed_injections(conversation_history: object) -> list[str]:
         if not isinstance(api_content, str):
             injected = _typed_ask_injection(message)
             if injected:
-                injections.append(injected)
+                yield injected
             continue
         clean_content = message.get("content")
         injected_content = api_content
         if isinstance(clean_content, str) and api_content.startswith(clean_content):
             injected_content = api_content[len(clean_content) :]
-        injections.append(injected_content)
-    return injections
+        yield injected_content
 
 
 # `session_persistence._image_marker`: the line an image part becomes when

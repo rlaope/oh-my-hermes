@@ -10,9 +10,24 @@ All notable changes will be documented here.
   that child as the pane's design says (a subagent a drawn run binds is a node of DAG; every other one is a row of
   AGENTS), and the header counts it once (keeping its graph lane counted when the activity-row cap drops the row). A
   "This chat | All chats" switch in AGENTS, remembered with the section folds, lists every chat's subagents from the
-  reader's unscoped `/hud`, polled only while it is on; each row names its chat ("in this chat", the delegating chat's
-  title, or "in another chat"). The native subagent reader now adds `parent_session` and, where Hermes titled the chat,
-  `parent_title` to rows it reads for every chat; session-scoped rows are unchanged.
+  reader's unscoped `/hud` (pinned to the focused chat's HUD owner scope on scoped hosts), polled only while it is on;
+  each row names its chat ("in this chat", the delegating chat's title, or "in another chat"). The native subagent
+  reader now adds `parent_session` and, where Hermes titled the chat, `parent_title` to rows it reads for every chat;
+  session-scoped rows are unchanged.
+- **Hermes Desktop: the DAG page reads any saved machine and profile, not just the app's current one (#3579 by @AnthonyFrancis).**
+  The page lists every saved connection by its label, local included, with its status, and a profile picker for the chosen
+  machine. Runs and run details are read from that exact machine and profile through Hermes' `ctx.rest` `scope`
+  option, so the person can review another machine's runs without switching the app's machine or chat. A failed
+  remote read is shown as an error and never falls back to local data; late replies from a previous choice are
+  dropped. The HUD still follows the focused chat's owner, and its "Open in DAG page" link carries that owner across.
+  On a Hermes Desktop without `ctx.restFeatures.scope` the picker is disabled with an "Update Hermes Desktop"
+  note and the page keeps its existing behaviour.
+- **Installer-managed `omh update` can save and switch update channels (`main`/`preview` vs `release`/`stable`) (#3581 by @TyphooN-).**
+  `omh update --set-channel main|release` (with optional `--dry-run`) saves the install's default channel in
+  `self-update.json` without downloading or installing anything, while `omh update --channel main|release` overrides a
+  single run and preserves the previous default across activation and rollback. Returning to `release`/`stable` from
+  `main` resolves the latest published wheel without requiring `--version` and never falls back to `main` on a failed
+  lookup; startup update-check notices and docs now name `rlaope/oh-my-hermes@main` explicitly instead of `origin/main`.
 - **omher: threads waiting on background processes show as waiting instead of a done check (BOUNDARY rule 100).**
   When a bot starts a `notify_on_complete` or `watch_patterns` background process and ends its turn to wait for
   completion, the bridge now reads Hermes' read-only `process.list` RPC (projecting only the non-negative integer

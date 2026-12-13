@@ -627,6 +627,15 @@ class MemoryStandingDigestTests(unittest.TestCase):
 
 
 class ToolBurstsStatCacheTests(unittest.TestCase):
+    def test_benchmark_distinguishes_expired_and_active_streaks(self) -> None:
+        from tools.benchmarks.harness_perf import bench_tool_bursts
+
+        expired = bench_tool_bursts()
+        active = bench_tool_bursts(active=True)
+        self.assertEqual((expired["calls"], active["calls"]), (40, 40))
+        self.assertEqual((expired["streaks"], active["streaks"]), (1, 31))
+        self.assertGreater(active["ledger_bytes"], expired["ledger_bytes"])
+
     def test_stat_cache_tracks_external_edits_deletes_and_corrupt_reads(self) -> None:
         """M3: stat cache invalidates on overwrite, deletion, and corrupt JSON."""
         with tempfile.TemporaryDirectory() as tmp:
