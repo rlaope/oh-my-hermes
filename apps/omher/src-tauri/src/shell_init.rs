@@ -1062,7 +1062,10 @@ mod tests {
         // in a subshell without the prompt variables omher's hooks extend: bash before 5.2 prints a value holding a
         // line feed (omher's PROMPT_COMMAND) across several lines in `declare -p`, which this line-wise comparison
         // would read as extra lines (CI's bash 5.1 showed one empty line)
-        t.line(&format!("( unset PROMPT_COMMAND PS0 PS1; set -o; shopt; declare -p; declare -F; export -p; history | wc -l; echo \"HF=$HISTFILE\" ) > '{}' 2>&1; echo \"{}\"\"{}\"", file.display(), &done[..1], &done[1..]));
+        let command = format!("( unset PROMPT_COMMAND PS0 PS1; set -o; shopt; declare -p; declare -F; export -p; history | wc -l; echo \"HF=$HISTFILE\" ) > '{}' 2>&1; echo \"{}\"\"{}\"", file.display(), &done[..1], &done[1..]);
+        // Readline echoes the command before the file is complete. Only the final echo may contain the marker.
+        assert!(!command.contains(done), "completion marker already present in the echoed command");
+        t.line(&command);
         t.wait(done, |o| o.contains(done));
         const MOVING: [&str; 20] = [
             "BASH_ARGC", "BASH_ARGV", "BASH_LINENO", "BASH_SOURCE", "FUNCNAME", "RANDOM", "SRANDOM", "SECONDS", "EPOCHREALTIME", "EPOCHSECONDS", "BASHPID", "PPID", "_", "BASH_COMMAND", "COLUMNS", "LINES", "PIPESTATUS", "HISTCMD", "PS1", "BASH_REMATCH",
@@ -1098,7 +1101,7 @@ mod tests {
             std::fs::write(home.join(".bash_history"), "echo one\necho two\necho three\n").unwrap();
             let mut t = Term::start(&plan.argv, &env_for(&home, plan, &fun), &home);
             t.wait("the line editor at the first prompt", |o| line_editor_reads(o, "P> ", 1, false));
-            let state = bash_state(&mut t, &home.parent().unwrap().join(format!("omher-si-state-{which}-{}.txt", std::process::id())), "S1");
+            let state = bash_state(&mut t, &home.parent().unwrap().join(format!("omher-si-state-{which}-{}.txt", std::process::id())), "OMHER_BASH_STATE_SAVED");
             t.wait("the line editor at the second prompt", |o| line_editor_reads(o, "P> ", 2, false));
             t.line("exit");
             let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
