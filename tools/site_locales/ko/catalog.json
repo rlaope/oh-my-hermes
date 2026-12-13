@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "d219dbb465594d489ebd00198d5ae0c890a0418a",
+  "source_commit": "a82c8ea7da350f6badc8a8e8b7439dfefcb7130e",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -55,8 +55,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "dcb49317df740fc68605df1459b5e60769e31047562c11476ae5256b2b89e03f",
-        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b"
+        "site/index.html": "45392ce4160d805f065deea462680116b083651e3c89cc82d683e32dbb499b1f",
+        "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329"
       },
       "metadata": {
         "title": "Oh My Hermes(OMH) · Hermes용 ultrawork 에이전트와 데스크톱 앱",
@@ -462,15 +462,6 @@
           "inner_html": "\n  <a href=\"#run\">01<i>/dag-ulw</i></a>\n  <a href=\"#lanes\">02<i>lane</i></a>\n  <a href=\"#evidence\">03<i>증거</i></a>\n  <a href=\"#workflows\">04<i>ulw-*</i></a>\n  <a href=\"#skills\">05<i>skill</i></a>\n  <a href=\"#install\">06<i>설치</i></a>\n  <a href=\"#kami\">07<i>Kami</i></a>\n  <a href=\"#community\">08<i>커뮤니티</i></a>\n"
         },
         {
-          "selector": "[data-app-film=\"\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "omher: Kami에 릴리스 당일 작업 세 개를 요청하면 각각의 스레드를 직접 엽니다. 한 스레드는 수정을 Claude Code에 넘기고, 하나는 PR로 완료하고, 하나는 승인을 기다립니다. TERMINALS에서는 oh-my-hermes의 OMH 세션이 진행을 보고하고, 나란히 분할된 api-server의 Claude Code 칸이 작업을 시작합니다. 이어서 Kami가 후속 질문에 소요 시간이 표시된 세 단계와 스트리밍 답변으로 응답합니다."
-          }
-        },
-        {
           "selector": "[src=\"assets/omher-app.webp\"]",
           "expect": {
             "text": ""
@@ -665,7 +656,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
-        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b",
+        "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
       "metadata": {
