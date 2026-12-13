@@ -93,12 +93,23 @@ export function notConnected(read: PlatformsRead | null, bot: string): PlatformS
 
 /** What the sidebar row names: failed and disconnected at once; reconnecting only when Hermes flags it as needing the
  *  person, or after ROW_RECONNECT_MS of it, so Hermes' routine reconnects stay off the row. */
-export function rowDown(read: PlatformsRead | null, bot: string, now: number): PlatformState[] {
-  return notConnected(read, bot).filter((p) => {
-    if (p.status !== "reconnecting" || p.attention) return true;
-    const since = p.since ? Date.parse(p.since) : NaN;
-    return Number.isFinite(since) && now - since >= ROW_RECONNECT_MS;
-  });
+export function platformRow(read: PlatformsRead | null, bot: string, now: number) {
+  let wakeAt: number | null = null;
+  const down: PlatformState[] = [];
+  for (const p of notConnected(read, bot)) {
+    if (p.status === "reconnecting" && !p.attention) {
+      const at = Date.parse(p.since ?? "") + ROW_RECONNECT_MS;
+      if (!Number.isFinite(at)) continue;
+      if (at > now) {
+        // A peer's clock can be ahead of this machine. Keep even a very distant date
+        // within the browser timer range, then recheck the original threshold.
+        wakeAt = Math.min(wakeAt ?? Infinity, at, now + 2_147_483_646);
+        continue;
+      }
+    }
+    down.push(p);
+  }
+  return { down, wakeAt };
 }
 
 /** "Discord disconnected": the sidebar row's words for a platform that is not connected. */
