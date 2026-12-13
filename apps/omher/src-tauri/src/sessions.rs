@@ -939,8 +939,13 @@ pub(crate) const INPUT_QUEUE: usize = 256;
 
 /// Reads from the PTY are merged into one message of up to this many bytes...
 pub(crate) const COALESCE_BYTES: usize = 64 * 1024;
-/// ...collected for at most this long after the first byte arrives (keeps typing echo prompt).
+/// ...collected for at most this long after the first byte arrives.
 pub(crate) const COALESCE_WINDOW: Duration = Duration::from_millis(4);
+
+/// Skip the timer once for a small reply to a recent key or input-method commit. A large paste, an active
+/// batch, or a program that did not echo the input should not disable coalescing for later output.
+const ECHO_BYTES: usize = 256;
+const ECHO_MAX_AGE: Duration = Duration::from_millis(100);
 
 /// Output the page was handed and has not yet said it drew ([`Sessions::ack`]). At [`FLOW_HIGH`] the session's
 /// reader stops reading the PTY, so the kernel holds the program back as a real terminal does, and at
@@ -2043,6 +2048,8 @@ fn spawn_writer(id: u32, mut writer: Box<dyn Write + Send>, out: Arc<Out>) -> (S
     let done = writer_done.clone();
     named(format!("omher-pty-{id}-writer"), move || {
         for chunk in queued {
+            // The reader can see the echo before write_all returns. No input bytes are kept in the pipe.
+            out.pipe.note_input(chunk.len());
             if writer.write_all(&chunk).and_then(|_| writer.flush()).is_err() {
                 break;
             }
@@ -2069,15 +2076,28 @@ pub(crate) struct Pipe {
 #[derive(Default)]
 struct PipeState {
     buf: Vec<u8>,
+    echo_until: Option<Instant>,
     /// the reading side is done: what is here is the last of it
     ended: bool,
     /// the session is closed: nothing more is taken
     closed: bool,
 }
 
+impl PipeState {
+    fn take_echo_hint(&mut self, now: Instant) -> bool {
+        self.echo_until.take().is_some_and(|until| now <= until) && self.buf.len() <= ECHO_BYTES
+    }
+}
+
 impl Pipe {
     pub(crate) fn new(cap: usize) -> Pipe {
         Pipe { cap, state: Mutex::default(), filled: Condvar::new(), room: Condvar::new() }
+    }
+
+    fn note_input(&self, len: usize) {
+        let mut s = self.state.lock().unwrap();
+        s.echo_until = (s.buf.is_empty() && (1..=ECHO_BYTES).contains(&len))
+            .then(|| Instant::now() + ECHO_MAX_AGE);
     }
 
     /// Add `data`, in order, waiting while the pipe is full. False once the pipe is closed (the bytes are dropped).
@@ -2122,8 +2142,10 @@ impl Pipe {
         while s.buf.is_empty() && !s.ended && !s.closed {
             s = self.filled.wait(s).unwrap();
         }
-        let deadline = Instant::now() + window;
-        while s.buf.len() < self.cap && !s.ended && !s.closed {
+        let now = Instant::now();
+        let echo = s.take_echo_hint(now);
+        let deadline = now + window;
+        while !echo && s.buf.len() < self.cap && !s.ended && !s.closed {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
@@ -3039,6 +3061,49 @@ mod tests {
     }
 
     #[test]
+    fn the_pipe_flushes_one_small_reply_without_waiting_for_a_batch() {
+        let pipe = Arc::new(Pipe::new(COALESCE_BYTES));
+        let p = pipe.clone();
+        let (tx, rx) = mpsc::channel();
+        let t = thread::spawn(move || tx.send(p.take(Duration::from_secs(10))).unwrap());
+        // Keep this independent of how soon the test runner schedules the consumer.
+        pipe.state.lock().unwrap().echo_until = Some(Instant::now() + Duration::from_secs(10));
+        assert!(pipe.push("한".as_bytes()));
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        pipe.end();
+        t.join().unwrap();
+        assert_eq!(result.unwrap().unwrap(), "한".as_bytes());
+        assert!(pipe.state.lock().unwrap().echo_until.is_none());
+    }
+
+    #[test]
+    fn echo_hints_expire_and_do_not_split_pastes_or_batches() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        let hint = |now| pipe.state.lock().unwrap().take_echo_hint(now);
+        let now = Instant::now();
+        pipe.note_input(3);
+        assert!(pipe.push("한".as_bytes()));
+        assert!(hint(now));
+        assert!(!hint(now), "only one message is expedited");
+        assert!(pipe.take(Duration::ZERO).is_some());
+        pipe.note_input(1);
+        let expired = Instant::now() + ECHO_MAX_AGE + Duration::from_secs(1);
+        assert!(!hint(expired));
+        pipe.note_input(1);
+        pipe.note_input(ECHO_BYTES + 1);
+        assert!(!hint(Instant::now()), "a paste supersedes the last key");
+
+        pipe.note_input(1);
+        assert!(pipe.push(&[0; ECHO_BYTES + 1]));
+        assert!(!hint(Instant::now()), "large replies still batch");
+        assert!(pipe.state.lock().unwrap().echo_until.is_none());
+        assert!(pipe.take(Duration::ZERO).is_some());
+        assert!(pipe.push(b"existing output"));
+        pipe.note_input(1);
+        assert!(!hint(Instant::now()), "an active batch keeps its window");
+    }
+
+    #[test]
     fn the_pipe_hands_on_a_lone_keystroke_after_the_window() {
         let pipe = Arc::new(Pipe::new(COALESCE_BYTES));
         let (got_tx, got) = mpsc::channel();
@@ -3600,7 +3665,7 @@ mod tests {
             fastest = fastest.min(at - sent);
             thread::sleep(Duration::from_millis(40));
         }
-        // nothing but the window (4 ms) holds an echo back; the rest of this bound is the machine's own scheduling
+        // Allow for scheduling on loaded machines. The pipe test checks the timer bypass separately.
         assert!(fastest < Duration::from_millis(100), "{fastest:?}");
         s.close_all();
     }

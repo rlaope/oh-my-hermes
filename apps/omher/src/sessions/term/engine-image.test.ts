@@ -2,8 +2,8 @@
 // (it changes the terminal's size-report switches; drawing is checked on a page by e2e/term-images.spec.ts).
 import { Terminal } from "@xterm/xterm";
 import { ImageAddon } from "@xterm/addon-image";
-import { afterEach, describe, expect, it } from "vitest";
-import { IMAGE_SEQUENCE_BYTES, IMAGE_STORAGE_MB, attachImages, detachImages, drawsImages, imageBytes, imageOptions, loadImages, resetImageLoad } from "./engine-image";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { IMAGE_SEQUENCE_BYTES, IMAGE_STORAGE_MB, attachImages, detachImages, drawsImages, imageBytes, imageOptions, loadImages, resetImageLoad, virtualImages } from "./engine-image";
 
 
 afterEach(() => resetImageLoad());
@@ -53,6 +53,33 @@ describe("engine-image", () => {
     expect(drawsImages(t)).toBe(false);
     detachImages(t); // twice is nothing
     t.dispose();
+  });
+
+  it("skips add-on storage scans with no virtual images but still evicts after rescaling", () => {
+    const t = new Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    const usage = vi.spyOn(ImageAddon.prototype, "storageUsage", "get").mockReturnValue(0);
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    try {
+      expect(attachImages(t, ImageAddon)).toBe(true);
+      const store = virtualImages(t)!.store;
+      usage.mockClear();
+      t.resize(21, 5);
+      expect(usage).not.toHaveBeenCalled();
+      store.put({ id: 1, picture: { width: 1, height: 1 } as ImageBitmap, bytes: 4, cols: 1, rows: 1 });
+      expect(store.images.size).toBe(1);
+      usage.mockReturnValue(IMAGE_STORAGE_MB);
+      t.resize(22, 5);
+      expect(store.images.size).toBe(0);
+      usage.mockClear();
+      t.resize(23, 5);
+      expect(usage).not.toHaveBeenCalled();
+    } finally {
+      detachImages(t);
+      usage.mockRestore();
+      vi.unstubAllGlobals();
+      t.dispose();
+    }
   });
 
   it("puts the size reports back as they were when the add-on goes", () => {
