@@ -593,7 +593,7 @@ def _install_result(args: argparse.Namespace) -> dict[str, object]:
 def _cmd_set_update_channel(args: argparse.Namespace) -> int:
     if (
         args.channel or _explicit_release_metadata_supplied(args) or args.from_skills_dir or args.source
-        or args.full or args.core or args.pack or args.recover_known_good or args.restart_gateway
+        or args.full or args.core or args.pack or args.recover_known_good or args.restart_gateway is not None
         or args.force or args.command_package_updated
     ):
         raise OmhError("--set-channel only saves a preference; run `omh update` separately")

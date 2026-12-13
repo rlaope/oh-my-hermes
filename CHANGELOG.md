@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Installer-managed `omh update` can save and switch update channels (`main`/`preview` vs `release`/`stable`) (#3581 by @TyphooN-).**
+  `omh update --set-channel main|release` (with optional `--dry-run`) saves the install's default channel in
+  `self-update.json` without downloading or installing anything, while `omh update --channel main|release` overrides a
+  single run and preserves the previous default across activation and rollback. Returning to `release`/`stable` from
+  `main` resolves the latest published wheel without requiring `--version` and never falls back to `main` on a failed
+  lookup; startup update-check notices and docs now name `rlaope/oh-my-hermes@main` explicitly instead of `origin/main`.
 - **omher: threads waiting on background processes show as waiting instead of a done check (BOUNDARY rule 100).**
   When a bot starts a `notify_on_complete` or `watch_patterns` background process and ends its turn to wait for
   completion, the bridge now reads Hermes' read-only `process.list` RPC (projecting only the non-negative integer

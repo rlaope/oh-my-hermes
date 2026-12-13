@@ -469,7 +469,7 @@ class UpdateChannelTests(unittest.TestCase):
 
     def test_only_an_installer_can_save_a_channel_and_only_as_a_separate_operation(self) -> None:
         for flags in (["--channel", "main"], ["--version", "1.0.0"], ["--source", "skills"],
-                      ["--recover-known-good"], ["--restart-gateway"], ["--core"]):
+                      ["--recover-known-good"], ["--restart-gateway"], ["--no-restart-gateway"], ["--core"]):
             with self.subTest(flags=flags), self.assertRaisesRegex(OmhError, "separately"):
                 self._select("--set-channel", "stable", *flags)
         for manager in ("homebrew", "npm", "bun"):
