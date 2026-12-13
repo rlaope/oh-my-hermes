@@ -80,14 +80,12 @@ from ..use_cases import (
 REPOSITORY_ARCHIVE_ROOT = "https://github.com/rlaope/oh-my-hermes/archive/refs"
 RELEASE_ASSET_ROOT = "https://github.com/rlaope/oh-my-hermes/releases/download"
 RELEASE_CHANNELS = ("stable", "preview", "local")
-# `preview` is the channel that tracks branch `main`, so `--channel main` names
-# it in the words people use for it. Only the CLI flag reads the alias; every
-# record and URL keeps the canonical `preview`.
-RELEASE_CHANNEL_ALIASES = {"main": "preview"}
+# CLI spellings only: every record and URL keeps the canonical channel.
+RELEASE_CHANNEL_ALIASES = {"main": "preview", "release": "stable"}
 
 
 def normalize_release_channel(value: str) -> str:
-    """The canonical channel for a `--channel` value (`main` -> `preview`)."""
+    """The canonical channel for a `--channel` or `--set-channel` value."""
     return RELEASE_CHANNEL_ALIASES.get(value, value)
 
 

@@ -247,6 +247,8 @@ def _smoke(candidate: Path, expected_version: str, *, runner: Runner, platform: 
 # The gateway restart after an update is the started process's alone (`commands/update_gateway.py`), and a restored,
 # older generation does not know those flags, so no re-entry carries them.
 OUTER_ONLY_FLAGS = frozenset({"--recover-known-good", "--restart-gateway", "--no-restart-gateway"})
+PACKAGE_PINS = frozenset({"--version", "--package-url"})
+TARGET_METADATA = PACKAGE_PINS | {"--source-ref", "--channel"}
 
 
 def names_flag(item: str, flags: frozenset[str]) -> bool:
@@ -254,14 +256,28 @@ def names_flag(item: str, flags: frozenset[str]) -> bool:
     return item.startswith("--") and len(item) > 2 and any(flag.startswith(item) for flag in flags)
 
 
-def _reentry_argv() -> list[str]:
+def _reentry_argv(*, restoring: bool = False) -> list[str]:
+    pinned = any(names_flag(word.partition("=")[0], PACKAGE_PINS) for word in sys.argv[1:])
     argv: list[str] = []
-    for item in sys.argv[1:]:
+    words = iter(sys.argv[1:])
+    for item in words:
         if names_flag(item, OUTER_ONLY_FLAGS):
             continue
-        # `--channel main` is an alias a restored, older generation may not know.
-        if item == "--channel=main" or (item == "main" and argv[-1:] == ["--channel"]):
-            item = "--channel=preview" if item.startswith("--") else "preview"
+        flag, equals, value = item.partition("=")
+        if restoring and names_flag(flag, TARGET_METADATA):
+            # The restored generation must report its own provenance.
+            if not equals:
+                next(words, None)
+            continue
+        if names_flag(flag, frozenset({"--channel"})):
+            channel = value if equals else next(words)
+            # Older generations require a version with stable and know neither
+            # alias. An unpinned wheel (or rollback) supplies its own PEP 610 record.
+            channel = {"main": "preview", "release": "stable"}.get(channel, channel)
+            if channel == "stable" and not pinned:
+                continue
+            argv.extend([f"--channel={channel}"] if equals else ["--channel", channel])
+            continue
         argv.append(item)
     return argv if "--command-package-updated" in argv else [*argv, "--command-package-updated"]
 
@@ -332,7 +348,7 @@ def _reenter(root: Path, generation: Path, args: Any, runner: Runner, platform: 
         # OMH update complete."), which is what the owner read as a
         # downgrade; the marker lets that run label itself a rollback.
         env[ROLLBACK_RESTORE_ENV] = "1"
-    command = _omh_cli(_python(root / "current", platform), *_reentry_argv())
+    command = _omh_cli(_python(root / "current", platform), *_reentry_argv(restoring=restoring))
     # stdout stays on the terminal so the re-entered update's own progress and
     # prompts show live; stderr is captured so the failure that stops the
     # update reaches the summary line, then replayed so nothing is lost.
@@ -387,6 +403,25 @@ def _refresh_hermes_skills(root: Path, hermes_home: Path | None, result: SelfUpd
         result["hermes_skill_refresh"] = refresh_skill_dir_caches(hermes_home, root / "current" / "skills")
 
 
+def set_update_channel(legacy: Path, channel: str, *, dry_run: bool) -> None:
+    """Change only this install's preference, never a generation or Hermes profile."""
+    root = legacy.parent
+    if dry_run:
+        load_state(root, legacy)
+        return
+    try:
+        with file_lock(state_path(root), timeout_seconds=0.0, private=True) as lock:
+            if not lock.get("enforced"):
+                raise OmhError("cannot save the update channel without an enforced file lock")
+            state = load_state(root, legacy)
+            state["update_channel"] = channel
+            save_state(root, state)
+    except FileLockTimeout as exc:
+        raise OmhError("another omh update is already in progress; no changes were made") from exc
+    except OSError as exc:
+        raise OmhError(f"cannot save the update channel: {exc}") from exc
+
+
 def run_installer_self_update(args: Any, plan: Mapping[str, object], *, runner: Runner = subprocess.run, platform: SelfUpdatePlatform | None = None) -> SelfUpdateResult:
     """Run stage, verification, pointer activation, rollback, and retention."""
     release = plan.get("release")
@@ -438,6 +473,10 @@ def run_installer_self_update(args: Any, plan: Mapping[str, object], *, runner: 
                 _cleanup_candidate(root, candidate)
                 result.update(phase="migration", migration={"status": "failed", "reason": str(exc)})
                 return result
+            # Preserve the inferred default with the activation marker, so even
+            # interrupted activation cannot make a one-run override permanent.
+            if plan.get("preserve_channel") in ("stable", "preview"):
+                state.setdefault("update_channel", plan["preserve_channel"])
             return _activate(root, state, candidate, args, runner, selected, result, hermes_home=paths.hermes_home)
     except FileLockTimeout as exc:
         raise OmhError("another omh update is already in progress; no changes were made") from exc
