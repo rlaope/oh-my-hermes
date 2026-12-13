@@ -17,6 +17,29 @@ const opened = (running: boolean, extra: Row[] = []) => ({
 const ev = (s: AppState, e: Record<string, unknown>, now: number) => reduce(s, { type: "event", ev: { bot: "kami", ...e } as BridgeEvent, now });
 const order = (s: AppState) => s.chats.kami.items.map((i) => `${i.kind}:${i.id}`);
 
+it("streaming updates only the live activity, including when a held message follows it", () => {
+  const openedChat = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });
+  let s = ev(openedChat, { event: "turn.start" }, T0);
+  expect(s.chats.kami.messages).toBe(openedChat.chats.kami.messages);
+  s = reduce(s, { type: "local.user", bot: "kami", id: "next", text: "next up", now: T0 + 1, held: true });
+  const before = s.chats.kami;
+  expect(before.items.map((i) => i.kind)).toEqual(["user", "activity", "user"]);
+  expect(before.messages.map((m) => m.text)).toEqual(["hi", "next up"]);
+  for (const text of ["one", " two", "\n"]) {
+    s = ev(s, { event: "delta", text }, T0 + 2);
+    const c = s.chats.kami;
+    expect(c.messages).toBe(before.messages);
+    expect(c.items[0]).toBe(before.items[0]);
+    expect(c.items[2]).toBe(before.items[2]);
+    const activity = c.items[1];
+    expect(activity.kind === "activity" && activity.turn).toBe(c.turn);
+  }
+  expect(before.turn?.streaming).toBe("");
+  expect(s.chats.kami.turn?.streaming).toBe("one two\n");
+  s = ev(s, { event: "turn.end", outcome: "done" }, T0 + 3);
+  expect(s.chats.kami.messages.map((m) => m.text)).toEqual(["hi", "one two", "next up"]);
+});
+
 /** A turn with a tool step, and a message steered into it (Hermes took the steer). */
 function steeredTurn(): AppState {
   let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });

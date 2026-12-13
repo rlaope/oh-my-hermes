@@ -3,9 +3,10 @@
 `omh.commands.main` imports every command module up front to build the full
 parser, which costs most of a second before the command runs. When argv opens
 with a subcommand named here, `main` builds a parser with the same top-level
-options and only that subcommand's registrar, and runs it. Everything else
-(help, version, an unknown or abbreviated word, an option before the
-subcommand) goes through the full parser exactly as before.
+options and only that subcommand's registrar, and runs it. A leading
+`--pretty` takes no value and leaves the next token unambiguous. Other
+prefixes and unknown words fall back to the full parser. The entry point
+handles standalone help and version requests before reaching this module.
 
 A registrar may register more than one subcommand (`setup` registers `doctor`,
 `update`, ...); the fast parser holds them all. The table is checked against
@@ -89,10 +90,11 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
 
 
 def registrar_for(argv: list[str]):
-    """The registrar for argv's subcommand when argv opens with one named here, else None."""
-    if not argv:
+    """Look up an exact leading subcommand, optionally after a single literal --pretty."""
+    index = 1 if argv and argv[0] == "--pretty" else 0
+    if len(argv) <= index:
         return None
-    entry = SUBCOMMAND_REGISTRARS.get(argv[0])
+    entry = SUBCOMMAND_REGISTRARS.get(argv[index])
     if entry is None:
         return None
     module, function = entry
@@ -588,7 +590,7 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
 
 
 def fast_main(raw_argv: list[str]) -> int | None:
-    """Run argv through its own subcommand's parser; None when argv does not open with a known subcommand."""
+    """Run argv through its own subcommand's parser; None when the registrar is ambiguous or unknown."""
     registrar = registrar_for(raw_argv)
     if registrar is None:
         return None

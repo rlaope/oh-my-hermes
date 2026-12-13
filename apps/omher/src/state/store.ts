@@ -1140,14 +1140,22 @@ function newTurn(chat: Chat, bot: string, now: number, status = ""): [Chat, Turn
   const seq = chat.turnSeq + 1;
   const turn: Turn = { id: `${bot}-t${seq}`, startedAt: now, status, steps: [], skills: [], streaming: "" };
   const item: ActivityItem = { kind: "activity", id: turn.id, ts: now / 1000, turn };
-  return [{ ...withItems(chat, [...chat.items, item]), turn, turnSeq: seq }, turn];
+  return [{ ...chat, items: [...chat.items, item], turn, turnSeq: seq }, turn];
 }
 
+// Activity rows never contribute to chat.messages. Keep that projection (and its objects) intact on every
+// streamed chunk. The live row is usually last, but a queued message or an ask can follow it.
 function patchTurn(chat: Chat, fn: (t: Turn) => Turn): Chat {
   if (!chat.turn) return chat;
   const turn = fn(chat.turn);
-  const items = chat.items.map((i) => (i.kind === "activity" && i.id === turn.id ? { ...i, turn } : i));
-  return { ...withItems(chat, items), turn };
+  for (let index = chat.items.length - 1; index >= 0; index--) {
+    const row = chat.items[index];
+    if (row.kind !== "activity" || row.id !== turn.id) continue;
+    const items = chat.items.slice();
+    items[index] = { ...row, turn };
+    return { ...chat, items, turn };
+  }
+  return { ...chat, turn };
 }
 
 /** Applies `fn` to the turn of activity item `id`, wherever it is (the running turn, the last one, or older). */
@@ -1156,7 +1164,8 @@ function patchTurnById(chat: Chat, id: string, fn: (t: Turn) => Turn): Chat {
   const items = chat.items.map((i) => (i.kind === "activity" && i.id === id ? { ...i, turn: (next = fn(i.turn)) } : i));
   if (!next) return chat;
   return {
-    ...withItems(chat, items),
+    ...chat,
+    items,
     turn: chat.turn?.id === id ? next : chat.turn,
     lastTurn: chat.lastTurn?.id === id ? next : chat.lastTurn,
   };
@@ -2838,13 +2847,14 @@ function lastSent(c: Chat): MessageItem | undefined {
 function startWaiting(c: Chat, now: number): Chat | undefined {
   const first = c.items.find((i) => i.kind === "user" && i.waiting);
   if (!first) return undefined;
-  return withItems(c, c.items.map((i) => (i === first && i.kind === "user" ? (({ waiting: _w, ...m }) => ({ ...m, readAt: now }))(i) : i)));
+  const items = c.items.map((i) => (i === first && i.kind === "user" ? (({ waiting: _w, ...m }) => ({ ...m, readAt: now }))(i) : i));
+  return { ...c, items };
 }
 
 /** Row `id` reached the bot at `now`: it reads "Read" (an earlier mark keeps its time). */
 function markRead(c: Chat, id: string | undefined, now: number): Chat {
   if (!id || !c.items.some((i) => i.kind === "user" && i.id === id && i.readAt === undefined && !i.held && !i.error)) return c;
-  return withItems(c, c.items.map((i) => (i.kind === "user" && i.id === id ? { ...i, readAt: now } : i)));
+  return { ...c, items: c.items.map((i) => (i.kind === "user" && i.id === id ? { ...i, readAt: now } : i)) };
 }
 
 /** How long a steer's reply line may be: one glance under the bubble. */
@@ -3118,14 +3128,24 @@ export function askOpen(items: ChatItem[], it: ApprovalItem | ClarifyItem): bool
 
 let asksCache: { chats: AppState["chats"]; out: Ask[] } | null = null;
 
+// A delta in one chat replaces state.chats. Only that chat's rows can change its waiting cards: askOpen reads
+// the same immutable array, including the owning turn and its subagents. Let old snapshots be collected.
+const asksByItems = new WeakMap<ChatItem[], (ApprovalItem | ClarifyItem)[]>();
+
 /** Every open ask across bots, oldest first. Memoised on `state.chats`, so safe to call from render. */
 export function selectAsks(state: AppState): Ask[] {
   if (asksCache && asksCache.chats === state.chats) return asksCache.out;
   const out: Ask[] = [];
   for (const [bot, chat] of Object.entries(state.chats)) {
-    for (const it of chat.items) {
-      if ((it.kind === "approval" || it.kind === "clarify") && askOpen(chat.items, it)) out.push({ bot, item: it, ts: it.ts });
+    let waiting = asksByItems.get(chat.items);
+    if (!waiting) {
+      waiting = [];
+      for (const it of chat.items) {
+        if ((it.kind === "approval" || it.kind === "clarify") && askOpen(chat.items, it)) waiting.push(it);
+      }
+      asksByItems.set(chat.items, waiting);
     }
+    for (const item of waiting) out.push({ bot, item, ts: item.ts });
   }
   out.sort((a, b) => a.ts - b.ts);
   asksCache = { chats: state.chats, out };

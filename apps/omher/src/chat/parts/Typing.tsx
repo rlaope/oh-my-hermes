@@ -8,10 +8,10 @@ import { t } from "../../i18n";
  *  landed, the bot is not waiting on the person (an open card says that instead), and the live activity line has
  *  nothing to say yet. Once that line shows (a status, a tool step) it is the live sign: the dots go, the line takes
  *  their place and the ringed face (liveFaceRow), so the two never say the same thing at once. */
-export function awaitingFirstToken(chat: Chat | undefined): boolean {
+export function awaitingFirstToken(chat: Chat | undefined, writing = chat?.turn ? answerSoFar(chat.turn) : ""): boolean {
   const t = chat?.turn;
   // text being written ends the typing bubble only once a whole line of it can show (answerSoFar)
-  if (!t || answerSoFar(t)) return false;
+  if (!t || writing) return false;
   if (turnHasActivity(t) && chat.items.some((i) => i.kind === "activity" && i.id === t.id)) return false;
   const since = t.startedAt / 1000;
   for (const i of chat.items) {

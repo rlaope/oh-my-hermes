@@ -48,7 +48,7 @@ def _reply_plan(profile: Path, ids: list[str]) -> list[str]:
 
     with mock.patch.object(sqlite3, "connect", tracing):
         ob.read_session_facts(profile, ids)
-    reply_sql = [s for s in stmts if "FROM messages m JOIN" in s]
+    reply_sql = [s for s in stmts if "FROM messages" in s]
     assert len(reply_sql) == 1, stmts
     con = real(profile / "state.db")
     try:
@@ -86,15 +86,47 @@ class BoundedLastAnswer(unittest.TestCase):
         self.assertNotIn("s2", facts)
         self.assertNotIn("missing", facts)
 
-    def test_the_session_ids_come_from_the_messages_index_alone(self):
+    def test_older_history_does_not_increase_the_work_to_find_a_latest_answer(self):
+        # Count VM instructions, including both the origin and reply reads. A DISTINCT scan of the
+        # covering index reads all 12,000 historical ids even though none of their answers are needed.
+        steps = 0
+        real = sqlite3.connect
+
+        def tick():
+            nonlocal steps
+            steps += 100
+            return 0
+
+        def counting(*args, **kwargs):
+            con = real(*args, **kwargs)
+            con.set_progress_handler(tick, 100)
+            return con
+
         with tempfile.TemporaryDirectory() as d:
             profile = Path(d)
             _db(profile, rows=4000, sessions=("s1", "s2", "s3"))
-            plan = _reply_plan(profile, ["s1", "s2", "s3"])
-        joined = " | ".join(plan)
-        # The ids are listed from the index itself, so no row's text is opened to learn which sessions were asked for.
-        self.assertTrue(any("COVERING INDEX idx_messages_session_id" in p for p in plan), joined)
-        self.assertFalse(any(p.startswith("SCAN messages") for p in plan), joined)
+            with mock.patch.object(sqlite3, "connect", counting):
+                facts = ob.read_session_facts(profile, ["s1", "s2", "s3"])
+        self.assertEqual({sid: f["last_reply"] for sid, f in facts.items()},
+                         {sid: f"the newest answer of {sid}" for sid in ("s1", "s2", "s3")})
+        self.assertLess(steps, 5000)
+
+    def test_orphan_answer_survives_an_absent_session_and_trailing_tools(self):
+        with tempfile.TemporaryDirectory() as d:
+            profile = Path(d)
+            sid = "session's id"
+            _db(profile, rows=0, sessions=(sid, "other"))
+            con = sqlite3.connect(profile / "state.db")
+            con.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+            con.executemany("INSERT INTO messages(session_id, role, content) VALUES (?, 'tool', 'result')",
+                            [(sid,)] * 10000)
+            con.commit()
+            con.close()
+            with mock.patch.object(ob, "reply_gist", wraps=ob.reply_gist) as gist:
+                facts = ob.read_session_facts(profile, [sid, sid, "missing"])
+            self.assertEqual(facts, {sid: {"last_reply": f"the newest answer of {sid}", "last_reply_at": 0.0}})
+            gist.assert_called_once()
+            self.assertEqual(ob.read_session_facts(profile, []), {})
 
     def test_the_newest_answer_is_searched_newest_first(self):
         with tempfile.TemporaryDirectory() as d:

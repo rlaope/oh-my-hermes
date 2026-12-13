@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..ingress import extract_message_text, extract_source_metadata
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..system.tracker_content import loads_tracker_event_json
 from ..routing.action_copy import next_action_label, next_action_label_with_id
 from ..setup_profiles import read_setup_profile

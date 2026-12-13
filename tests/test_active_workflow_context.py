@@ -6,6 +6,7 @@ import unittest
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh.active_workflow_context import (
@@ -13,6 +14,7 @@ from omh.plugin_bundle.omh.active_workflow_context import (
     ACTIVE_WORKFLOW_HEAD,
     render_active_workflow_context,
 )
+from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
 
 
@@ -98,6 +100,16 @@ class ActiveWorkflowContextTests(unittest.TestCase):
             rows.append({"role": "user", "content": "ok", "api_content": "ok\n\n" + context})
             rows.append({"role": "assistant", "content": "done"})
         return rows
+
+    def test_newest_injection_stops_the_search_before_older_multimodal_turns(self) -> None:
+        reminder = ACTIVE_WORKFLOW_HEAD + " workflow=plan"
+        history = [{"role": "user", "content": []}, *self.replayed("the primer\n" + reminder)[:-1]]
+        with patch.object(llm_hooks, "_typed_ask_injection", wraps=llm_hooks._typed_ask_injection) as older:
+            self.assertEqual(llm_hooks._replayed_workflow_line(history), reminder)
+            self.assertTrue(llm_hooks._primer_already_in_api_history(history, "the primer"))
+            older.assert_not_called()
+            self.assertFalse(llm_hooks._primer_already_in_api_history(history, "a different primer"))
+            older.assert_called_once_with(history[0])
 
     def test_reminder_rides_once_while_history_replays_it(self) -> None:
         # Given an active workflow.

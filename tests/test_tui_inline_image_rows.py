@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
 from _tui_lines import lines_text
 from omh.tui.inline_image import PREVIEW_KEEP, Preview, preview_from
@@ -146,6 +147,20 @@ class HeldEchoTests(unittest.TestCase):
 
 
 class PreviewBoundTests(unittest.TestCase):
+    def test_text_history_does_not_rescan_previews_but_a_late_image_still_evicts_the_oldest(self) -> None:
+        transcript = Transcript()
+        preview = unicode_preview()
+        older = [transcript.add_user("old", images=(str(i),), previews=(preview,)) for i in range(PREVIEW_KEEP)]
+        with patch.object(transcript, "_keep_previews", wraps=transcript._keep_previews) as trim:
+            for i in range(100):
+                transcript.add_user(f"recorded {i}", recorded=True)
+            latest = transcript.add_user("waiting", images=("new",), previews=(None,), waiting=True)
+            trim.assert_not_called()
+            transcript.set_user_previews(lambda label: preview if label == "new" else None)
+            trim.assert_called_once()
+        self.assertEqual(older[0].previews, ())
+        self.assertTrue(all(block.previews == (preview,) for block in [*older[1:], latest]))
+
     def test_only_the_newest_prompts_keep_their_previews(self) -> None:
         transcript = Transcript()
         for number in range(PREVIEW_KEEP + 2):
