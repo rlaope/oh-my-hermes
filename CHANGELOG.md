@@ -4,6 +4,24 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.6 - 2026-12-13
+
+- **OMH starts help and version requests with fewer imports (#3585).** The terminal restores text-only
+  history without scanning earlier messages for image previews on every row.
+- **omher 1.3.2 does less work in long sessions (#3585, #3587).** Chat reuses previews while replies stream,
+  and sending a message reads only the selected bot's profile. Visible windows restore terminal snapshots in
+  smaller writes to limit parser memory. Hidden windows pause display clocks and restore each snapshot in
+  one write to avoid waiting on delayed timers.
+- **omher on macOS stops polling Notification Center for each outstanding notification (#3573).**
+  Notifications still appear, but the app no longer tracks clicks on them on macOS.
+- **omher lets you turn off automatic threads for individual bots (#3577).** Existing and manual threads
+  remain available. Use **Preview answer** to read a thread's reply without leaving the main chat.
+- **omher Bot Chat adds a confirmed New chat button (#3576).** On gateways with session controls,
+  `/new`, `/reset`, `/clear` and `/undo` act directly on the session so the command itself no longer
+  starts a turn that blocks the reset.
+- **OMH repairs broken plugin links in the primary Hermes home (#3574).** `omh update` now recognizes a
+  dangling plugin link as an existing installation. `omh doctor` also checks the new location of Hermes'
+  subagent launcher to avoid a false warning.
 - **Hermes Desktop: the DAG page reads any saved machine and profile, not just the app's current one (#3579 by @AnthonyFrancis).**
   The page lists every saved connection by its label, local included, with its status, and a profile picker for the chosen
   machine. Runs and run details are read from that exact machine and profile through Hermes' `ctx.rest` `scope`

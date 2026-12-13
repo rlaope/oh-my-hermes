@@ -34,6 +34,13 @@ SHORT_HINT = " · /whats-new lists it"
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.6": (
+        "Long text histories reopen without repeated image preview scans",
+        "Use /kanban to open a board below the composer",
+        "Enable next-prompt suggestions with omh theme suggest on",
+        "omh update --set-channel release saves the stable update channel",
+        "omher lets you preview thread answers in the main chat",
+    ),
     "5.0.5": (
         "omher: Multi-Bot Rooms in the sidebar, with @mentions and routing",
         "omher adopts Hermes v1.0.0: Cloud machines, MCP panel, subagents",
