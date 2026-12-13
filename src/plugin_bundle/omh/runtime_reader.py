@@ -112,6 +112,7 @@ from .todo_store import (
     strip_control_characters,
     todo_items_digest,
     todo_path,
+    todo_session_lineage,
 )
 from .iso_datetime import strict_fromisoformat
 
@@ -3080,7 +3081,7 @@ def _live_deferred_reason(record: dict[str, Any], items: list[dict[str, Any]]) -
 def _own_todo_record(
     home: Path, session_id: str, *, hermes: Path | None = None
 ) -> tuple[dict[str, Any], bool]:
-    """The per-session record for ``session_id`` (or an earlier compacted segment of it), and whether it is one."""
+    """The per-session record for ``session_id`` (or its closest compaction ancestor), and whether it is one."""
     if not session_id:
         return {}, False
     primary = todo_path(home, session_id)
@@ -3089,18 +3090,10 @@ def _own_todo_record(
         return record, True
     if hermes is None or not primary.parent.is_dir():
         return record, False
-    best: dict[str, Any] | None = None
-    best_age: float | None = None
-    for other in graph_segments(hermes, session_id)[1:]:
-        candidate = _read_hud_json(todo_path(home, other), root=home)
-        if candidate.get("schema_version") != TODO_SCHEMA_VERSION:
-            continue
-        age = _seconds_since(strip_control_characters(candidate.get("updated_at", ""))[:40])
-        if best is None or (age is not None and (best_age is None or age < best_age)):
-            best = candidate
-            best_age = age
-    if best is not None:
-        return best, True
+    for ancestor in todo_session_lineage(session_id, hermes_home=hermes)[1:]:
+        candidate = _read_hud_json(todo_path(home, ancestor), root=home)
+        if candidate.get("schema_version") == TODO_SCHEMA_VERSION:
+            return candidate, True
     return record, False
 
 

@@ -1836,6 +1836,26 @@ function graphSessions(payload) {
   )
 }
 
+const UNSTARTED_LANE_STATES = new Set(['waiting', 'prepared', 'ready'])
+
+// Count subagent lanes an active native DAG already draws (including hidden/counts-only
+// lanes), while excluding unstarted waiting/prepared plan nodes that never launched a child.
+function graphSubagentCount(graph) {
+  if (!graph || graph.status !== 'active' || graph.source !== 'native') return 0
+  let count = countOf(lanesOf(graph), function (node) {
+    return !!safeText(node.session_tail) || !UNSTARTED_LANE_STATES.has(safeText(node.state))
+  })
+  const hiddenByState = graph.hidden_by_state && typeof graph.hidden_by_state === 'object' ? graph.hidden_by_state : null
+  if (hiddenByState) {
+    Object.keys(hiddenByState).forEach(function (state) {
+      if (!UNSTARTED_LANE_STATES.has(state)) count += Math.max(0, Number(hiddenByState[state]) || 0)
+    })
+  } else if (exceeds(Number(graph.hidden_nodes) || 0, 0) && !safeText(graph.dag_run)) {
+    count += Math.max(0, Number(graph.hidden_nodes) || 0)
+  }
+  return count
+}
+
 export function agentTally(payload) {
   const active = !!(payload && payload.active)
   const main = active ? rows(payload.maestro && payload.maestro.rows).slice(0, 1) : []
@@ -1860,10 +1880,8 @@ export function agentTally(payload) {
   const all = main.concat(listed)
   // The lanes an active native graph draws stand in for the rows left out
   // above, so the header and status bar still count them, each once.
-  const graphLanes =
-    graph && graph.status === 'active' && graph.source === 'native' ? lanesOf(graph) : []
-  const lanes = drawn.size ? graphLanes : []
-  const inGraph = Math.max(nativeRows.length - listed.length + hiddenInGraph, graphLanes.length)
+  const lanes = drawn.size ? lanesOf(payload.delegation_graph) : []
+  const inGraph = Math.max(nativeRows.length - listed.length + hiddenInGraph, graphSubagentCount(graph))
   const laneCount = function (states) {
     return countOf(lanes, function (node) {
       return states.includes(node.state)
