@@ -2015,8 +2015,17 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c) =>
         patchTurn(c, (t) => (t.skills.includes(ev.name) ? t : { ...t, skills: [...t.skills, ev.name] })),
       );
-    case "delta":
-      return touchChat(state, bot, (c) => streamDelta(c, ev.text, ev.segment_id));
+    case "delta": {
+      // Record the heartbeat in the same snapshot as the chunk. An ignored replay stays quiet.
+      const next = touchChat(state, bot, (c) => {
+        const streamed = streamDelta(c, ev.text, ev.segment_id);
+        return streamed === c ? c : { ...streamed, lastEventAt: now, stepsUnknown: undefined };
+      });
+      // Neither a text append nor a replay changes the open asks in any chat.
+      const asks = asksByChats.get(state.chats);
+      if (asks) asksByChats.set(next.chats, asks);
+      return next;
+    }
     case "progress":
       return touchChat(state, bot, (c) => {
         const t = c.turn;
@@ -2341,9 +2350,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   }
 }
 
-/** Bridge events that say a running turn is alive (stall detection): anything the turn itself does or asks. */
+/** Bridge events that reset the stall clock here. Text deltas do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
-  "turn.start", "status", "thinking", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill", "delta",
+  "turn.start", "status", "thinking", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
   "progress", "message", "approval.request", "clarify.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
@@ -2364,7 +2373,7 @@ export function reduce(state: AppState, a: Action): AppState {
   let at = 0;
   if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) {
     const k = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
-    // only news counts: an event the chat ignored (a replayed delta of a sealed segment) says nothing new. Thinking is
+    // only news counts: an event the chat ignored says nothing new. Thinking is
     // a live heartbeat (Hermes sends a bare one per thinking/reasoning delta) and always counts, text or not
     const said = a.ev.event === "thinking";
     if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
@@ -3173,7 +3182,7 @@ export function askOpen(items: ChatItem[], it: ApprovalItem | ClarifyItem): bool
   return !!it.outside || owner === undefined || owner === -1;
 }
 
-let asksCache: { chats: AppState["chats"]; out: Ask[] } | null = null;
+const asksByChats = new WeakMap<AppState["chats"], Ask[]>();
 
 // A delta in one chat replaces state.chats. Only that chat's rows can change its waiting cards: askOpen reads
 // the same immutable array, including the owning turn and its subagents. Let old snapshots be collected.
@@ -3181,7 +3190,8 @@ const asksByItems = new WeakMap<ChatItem[], (ApprovalItem | ClarifyItem)[]>();
 
 /** Every open ask across bots, oldest first. Memoised on `state.chats`, so safe to call from render. */
 export function selectAsks(state: AppState): Ask[] {
-  if (asksCache && asksCache.chats === state.chats) return asksCache.out;
+  const cached = asksByChats.get(state.chats);
+  if (cached) return cached;
   const out: Ask[] = [];
   for (const [bot, chat] of Object.entries(state.chats)) {
     let waiting = asksByItems.get(chat.items);
@@ -3195,7 +3205,7 @@ export function selectAsks(state: AppState): Ask[] {
     for (const item of waiting) out.push({ bot, item, ts: item.ts });
   }
   out.sort((a, b) => a.ts - b.ts);
-  asksCache = { chats: state.chats, out };
+  asksByChats.set(state.chats, out);
   return out;
 }
 

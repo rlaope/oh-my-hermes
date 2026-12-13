@@ -56,3 +56,42 @@ a small extra cost in the stress case. These are local observations on
 one machine under varying load. They do not measure production package
 performance, physical keyboard or display latency, network time, or model
 generation speed. Use correctness tests as gates, not these wall times.
+
+## Opening rooms and returning to bot chat
+
+[Rendering samples](rendering.json) compare the `da7f51c0e` app to the two source
+blobs in the file. The baseline macOS window used the identical app tree from
+`03bef8029`. Six pairs ran in alternating order on the same M4 Pro with an
+isolated debug Tauri window per run. Values are medians across **all** samples
+per arm, in milliseconds. Times run from navigation until the expected last
+message appears in the DOM. The additional `Frame` fields stop after reading
+that row's geometry in the next animation frame.
+
+| Workload | Base | New | Samples per arm |
+| --- | ---: | ---: | ---: |
+| First room, simple bold | 93 | 46.5 | 6 |
+| Plain room | 64.5 | 35 | 6 |
+| Mixed room | 74.5 | 50 | 6 |
+| Rich room | 97.5 | 83.5 | 6 |
+| Return to bot chat | 57.5 | 48.5 | 18 |
+| Dispatch and select pending asks, 100 chats | 3.84 | 2.481 | 9 |
+
+Each run starts with the 200-message bot, one local send and 28 streamed
+lines. Open a 600-row room with one bold phrase per message, then replay the
+same draft, member replies and delayed snapshot described above. All 657
+rows must appear in order. Return to the bot chat before opening each of
+three more 600-row rooms in rotating order. Each has 150 user messages
+and 450 bot replies. The plain room cycles through short multilingual
+sentences. Every ten rows of the mixed room contain six plain, two bold
+and two richer messages. The rich room cycles through lists, inline code,
+emphasis, strikethrough and multiple paragraphs. Check every row ID and
+compare SHA-256 digests of all rendered bubble HTML for each workload.
+
+The separate Node store test dispatches 1,000 chunks to one 200-row chat
+with 99 other chats and calls `selectAsks` after each dispatch. It uses
+three warmups and nine paired trials. The React server render samples
+measure batches of 450 messages with two warmups and nine paired trials.
+A separate Node process per arm sampled 10,000 replaced chat maps and
+10,000 replaced item arrays across 500,000 chunks. Forced collection
+released all sampled references in both arms. This checks cache retention
+only. All runs used synthetic local data without a live model.
