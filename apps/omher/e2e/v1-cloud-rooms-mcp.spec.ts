@@ -171,6 +171,24 @@ test("long rooms follow replies, preserve scrollback and expose the whole transc
   await scrollTo("top");
   await expect(row(1)).toBeInViewport();
   await expect(row(600)).not.toBeAttached();
+  await row(2).hover();
+  await page.getByTestId("room-reply-2").click();
+  const reply = page.getByTestId("room-reply-banner");
+  await expect(reply).toBeVisible();
+  // Close the reply bar and move in the very same task. A height change must not rewind the scroll.
+  await box.evaluate((el) => {
+    document.querySelector<HTMLButtonElement>('[data-testid="room-reply-banner"] button')!.click();
+    el.scrollTop = (el.scrollHeight - el.clientHeight) * 0.42;
+  });
+  await expect(reply).not.toBeAttached();
+  await expect.poll(() => box.evaluate((el) => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll<HTMLElement>(".rm-msg")).some((row) => {
+      const n = Number(row.dataset.testid?.replace("room-msg-", ""));
+      const rect = row.getBoundingClientRect();
+      return n > 100 && n < 500 && rect.top < bottom && rect.bottom > top;
+    });
+  })).toBe(true);
   await scrollTo("bottom");
   await expect(row(600)).toBeInViewport();
   const all = box.locator(".rm-show-all");

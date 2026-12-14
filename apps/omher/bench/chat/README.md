@@ -178,3 +178,37 @@ and 399.8 MiB, with 39.5 and 35.4 MiB in the GPU service. Both arms
 kept the same visible rows and offset on a mid-history append after
 the pause. These isolated samples cannot establish a sustained idle
 CPU benefit or rule out longer-term retention.
+
+### Reply bar resize and final verification
+
+The final change keeps width-based anchoring and limits height-only
+correction to a pinned bottom that has not moved. The same immediate
+dismissal and scroll now leave IDs 273 through 281 at scrollTop 20,706
+before and after the next reply. The width check kept message 278 at the
+same offset across 1,032, 305 and 1,032 CSS pixels. Focused expansion,
+partial selection, whole-list selection and all four digest sweeps passed.
+
+[Final samples and checks](windowing-final.json) repeat the same procedure
+on the updated frontend. Only the room history source blob changed. This
+table uses all six **new** alternating pairs against `b695dc53b`, with no
+exclusions. Medians are independent of the earlier series because machine
+load changed. The longer idle diagnostics above apply to the earlier build.
+
+| Workload | Base | Final | Samples per arm |
+| --- | ---: | ---: | ---: |
+| Open 600 mixed messages, next frame with layout | 116 ms | 41.5 ms | 6 |
+| Open 600 rich messages, same endpoint | 130.5 ms | 25 ms | 6 |
+| Open 600 plain messages, same endpoint | 76 ms | 17 ms | 6 |
+| Open 5,000 mixed messages, last row in DOM | 264.5 ms | 18.5 ms | 6 |
+| Open 5,000 mixed messages, next frame with layout | 628.5 ms | 19 ms | 6 |
+| Return to the individual bot, DOM | 45 ms | 37 ms | 18 |
+| Frame-spaced bot delta to DOM | 5 ms | 5 ms | 168 |
+| Interval between scripted scroll callbacks | 75 ms | 17 ms | 534 |
+| App and WebKit CPU time for opens, returns, jumps and scroll | 11.85 s | 1.4 s | 6 |
+| App and WebKit summed RSS after opening 5,000 | 1,393.55 MiB | 725.4 MiB | 6 |
+| WebKit GPU process RSS at load | 69.55 MiB | 62.6 MiB | 6 |
+| WebKit GPU process CPU time for navigation and scroll | 0.335 s | 0.36 s | 6 |
+
+The GPU process used slightly more CPU time in this series. Its RSS,
+CPU time and the composer's drawing area are distinct measurements.
+None gives the hardware GPU's busy time.

@@ -52,7 +52,7 @@ export const RoomHistory = memo(function RoomHistory({ count, renderRow }: Props
   const start = !windowed ? 0 : Math.max(0, Math.min(range?.start ?? pages, pages - 3));
   const anchor = useRef<Anchor | null>(null);
   const focused = useRef<number | null>(null);
-  const reading = useRef<{ row: Element; offset: number; width: number; height: number; bottom: boolean } | null>(null);
+  const reading = useRef<{ row: Element; offset: number; width: number; height: number; scrollTop: number; bottom: boolean } | null>(null);
 
   const showAll = useCallback(() => {
     const list = root.current;
@@ -82,9 +82,13 @@ export const RoomHistory = memo(function RoomHistory({ count, renderRow }: Props
       if (!box.clientHeight || anchor.current) return;
       const viewport = box.getBoundingClientRect();
       const before = reading.current;
-      if (before?.row.isConnected && (before.width !== viewport.width || before.height !== viewport.height)) {
+      if (before?.row.isConnected && before.width !== viewport.width) {
         if (before.bottom) box.scrollTop = box.scrollHeight;
         else box.scrollTop += before.row.getBoundingClientRect().top - viewport.top - before.offset;
+      } else if (before?.bottom && before.height !== viewport.height && Math.abs(box.scrollTop - before.scrollTop) < 1) {
+        // Changing only the composer's height leaves line wrapping intact. Follow a pinned
+        // bottom, but never undo a scroll made while the reply bar was opening or closing.
+        box.scrollTop = box.scrollHeight;
       }
       const next = roomWindow(pages, viewport, bounds);
       // Keep the first readable row still when a panel changes the column width.
@@ -92,7 +96,8 @@ export const RoomHistory = memo(function RoomHistory({ count, renderRow }: Props
       if (rows.length) {
         const row = rows[firstVisible(rows.length, viewport.top, (i) => rows[i].getBoundingClientRect())];
         reading.current = { row, offset: row.getBoundingClientRect().top - viewport.top,
-          width: viewport.width, height: viewport.height, bottom: box.scrollHeight - box.clientHeight - box.scrollTop < 1 };
+          width: viewport.width, height: viewport.height, scrollTop: box.scrollTop,
+          bottom: box.scrollHeight - box.clientHeight - box.scrollTop < 1 };
       }
       // Do not detach either end of a drag selection, or a control with keyboard focus.
       const selection = window.getSelection();
