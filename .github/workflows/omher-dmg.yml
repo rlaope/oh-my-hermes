@@ -1,12 +1,9 @@
-name: omher DMG
+name: omher DMG + APK
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - "apps/omher/**"
-      - ".github/workflows/omher-dmg.yml"
 
 permissions:
   contents: read
@@ -57,3 +54,57 @@ jobs:
           path: |
             apps/omher/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
             apps/omher/src-tauri/target/universal-apple-darwin/release/bundle/dmg/SHA256SUMS
+
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/omher-mobile
+        shell: bash
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NDK_VERSION: "28.2.13676358"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Set up JDK 21, Android SDK 37 and ARM64 Rust
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          rustup target add aarch64-linux-android
+      - name: Install shared desktop and mobile dependencies
+        run: |
+          (cd ../omher && corepack pnpm@11.8.0 install --frozen-lockfile)
+          corepack pnpm install --frozen-lockfile
+      - name: Build debug-signed ARM64 APK
+        run: |
+          ./src-tauri/init-mobile.sh android
+          corepack pnpm tauri android build --ci --debug --target aarch64 --apk
+      - name: Verify signature, application ID, permissions and native library
+        run: |
+          apk=omher-mobile-arm64-debug.apk
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$apk"
+          apksigner verify --verbose "$apk"
+          aapt dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='dev.ohmyhermes.omher.mobile'" "$RUNNER_TEMP/badging.txt"
+          grep -F 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/badging.txt"
+          grep -F 'android.permission.ACCESS_LOCAL_NETWORK' "$RUNNER_TEMP/badging.txt"
+          unzip -t "$apk" lib/arm64-v8a/libomher_mobile_lib.so
+          sha256sum "$apk" > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omher-android-arm64-debug
+          if-no-files-found: error
+          path: |
+            apps/omher-mobile/omher-mobile-arm64-debug.apk
+            apps/omher-mobile/SHA256SUMS

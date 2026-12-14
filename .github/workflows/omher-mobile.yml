@@ -3,8 +3,8 @@ name: omher mobile
 # omher mobile (apps/omher-mobile): the phone client's typecheck, production build, unit tests and Playwright suite
 # against disposable fixtures, plus the SSH crate's tests, including the OpenSSH run against a disposable loopback
 # sshd and the real desktop bridge. The client compiles desktop sources, and the SSH crate embeds the desktop bridge
-# and derives its bootstrap from peers.rs and bridge.rs, so changes there run this too. Android and iOS packages are
-# built by hand (apps/omher-mobile/README.md).
+# and derives its bootstrap from peers.rs and bridge.rs, so changes there run this too. The DMG + APK workflow builds Android.
+# Build iOS by hand (apps/omher-mobile/README.md).
 
 on:
   pull_request:
