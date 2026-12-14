@@ -3,6 +3,7 @@ use tauri::{async_runtime::Mutex, AppHandle, Builder, Manager, State, Wry};
 use zeroize::Zeroizing;
 
 mod identity;
+mod updates;
 
 #[derive(Default)]
 struct Phone {
@@ -113,6 +114,14 @@ fn mobile_take_shortcut() -> Option<&'static str> {
     None
 }
 
+#[tauri::command]
+async fn mobile_update(
+    app: AppHandle,
+    action: String,
+) -> Result<updates::UpdateState, String> {
+    updates::run(&app, &action).await
+}
+
 pub(super) fn configure(builder: Builder<Wry>) -> Builder<Wry> {
     let builder = builder
         .manage(Phone::default())
@@ -122,9 +131,10 @@ pub(super) fn configure(builder: Builder<Wry>) -> Builder<Wry> {
             mobile_connect,
             mobile_disconnect,
             mobile_take_shortcut,
+            mobile_update,
         ]);
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(identity::plugin());
+    let builder = builder.plugin(identity::plugin()).plugin(updates::plugin());
     builder
 }
 

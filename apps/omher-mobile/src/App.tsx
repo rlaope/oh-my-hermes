@@ -3,6 +3,15 @@ import { LANG_NAMES, LANGS, locale, type Lang } from "../../omher/src/i18n";
 import { ChatIcon, ChevronRight, GearIcon, PlusIcon, SearchIcon } from "../../omher/src/ui/icons";
 import mark from "../../omher/src/assets/omher-mark-glyph.png";
 import { AskCard } from "./AskCard";
+import {
+  appUpdates,
+  dismissUpdateVersion,
+  formatCheckedTime,
+  formatUpdateSize,
+  isUpdateDismissed,
+  readDismissedUpdate,
+  type UpdateState,
+} from "./appUpdates";
 import { Chat } from "./Chat";
 import { Dialog } from "./Dialog";
 import { displayName, mobileStore, routeKey, type Ask, type Route, type ServerView } from "./model";
@@ -71,6 +80,13 @@ export function App() {
   const [pickVoice, setPickVoice] = useState(false);
   const [openVoice, setOpenVoice] = useState(false);
   const [callIndicator, setCallIndicator] = useState<HTMLDivElement | null>(null);
+  const [callActive, setCallActive] = useState(false);
+  const updates = useMemo(() => appUpdates(), []);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(() => readDismissedUpdate());
+  const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   // Recomputed when a server publishes, not on each draft keystroke. Every change to an ask publishes.
   const needs = useMemo(() => needsIn(servers), [servers]);
@@ -135,6 +151,117 @@ export function App() {
       window.removeEventListener("offline", offline);
     };
   }, []);
+
+  useEffect(() => {
+    if (!updates || !visible) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const sync = async () => {
+      if (updates.auto) {
+        timer = setInterval(() => {
+          void updates.state().then((next) => {
+            if (!cancelled) setUpdateState(next);
+          }).catch(() => {});
+        }, 500);
+      }
+      try {
+        const next = await (updates.auto ? updates.auto() : updates.state());
+        if (!cancelled) setUpdateState(next);
+      } catch {
+        /* Transient update check failures stay silent until checked manually. */
+      } finally {
+        clearInterval(timer);
+      }
+    };
+    void sync();
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [updates, visible]);
+
+  useEffect(() => {
+    if (confirmUpdate && updateState?.kind !== "ready" && updateState?.kind !== "needsPermission") {
+      setConfirmUpdate(false);
+    }
+  }, [confirmUpdate, updateState]);
+
+  async function runUpdateCheck() {
+    if (!updates || checkingUpdates || updateState?.kind === "checking" || updateState?.kind === "downloading") return;
+    setCheckingUpdates(true);
+    setUpdateState((prev) => (prev ? { kind: "checking", current: prev.current } : prev));
+    const timer = setInterval(() => {
+      void updates.state().then((next) => setUpdateState(next)).catch(() => {});
+    }, 500);
+    try {
+      setUpdateState(await updates.check());
+    } catch {
+      setUpdateState((prev) => (prev ? { kind: "failed", current: prev.current, reason: "network" } : prev));
+    } finally {
+      clearInterval(timer);
+      setCheckingUpdates(false);
+    }
+  }
+
+  async function confirmInstallUpdate() {
+    if (!updates || installingUpdate || updateState?.kind !== "ready") return;
+    setInstallingUpdate(true);
+    try {
+      const result = await updates.install();
+      const next = result ?? await updates.state();
+      setUpdateState(next);
+      if (next.kind !== "needsPermission") setConfirmUpdate(false);
+    } catch {
+      const next = await updates.state().catch(() => null);
+      if (next) setUpdateState(next);
+      setConfirmUpdate(false);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }
+
+  async function openUpdateSettings() {
+    if (!updates || installingUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      const result = await updates.openInstallSettings();
+      const next = result ?? await updates.state();
+      setUpdateState(next);
+    } catch {
+      /* User can reopen install settings from the row button. */
+    } finally {
+      setInstallingUpdate(false);
+      setConfirmUpdate(false);
+    }
+  }
+
+  function dismissReadyNotice(version: string) {
+    dismissUpdateVersion(version);
+    setDismissedUpdate(version);
+  }
+
+  function updateStatusText(state: UpdateState): string {
+    switch (state.kind) {
+      case "idle":
+        return state.checkedAt !== undefined
+          ? m("upToDate", { time: formatCheckedTime(state.checkedAt) })
+          : m("upToDatePlain");
+      case "checking":
+        return m("checking");
+      case "downloading":
+        return typeof state.percent === "number"
+          ? m("downloadingUpdate", { version: state.version, percent: state.percent })
+          : m("downloadingUpdatePlain", { version: state.version });
+      case "ready":
+        return m("updateReady", { version: state.version });
+      case "needsPermission":
+        return m("needsInstallPermission");
+      case "failed":
+        if (state.reason === "verify") return m("updateVerify");
+        if (state.reason === "storage") return m("updateStorage");
+        return m("updateNetwork");
+    }
+  }
 
   function navigate(next: Tab) {
     setTab(next);
@@ -293,9 +420,44 @@ export function App() {
             {LANGS.map((value) => <option key={value} value={value}>{LANG_NAMES[value]}</option>)}
           </select></label>
         </section>
+        {updates && updateState && (
+          <section className="settings-section" data-testid="update-section">
+            <h2>{m("updates")}</h2>
+            <div className="settings-row">
+              <span>{m("version")}</span>
+              <span className="muted update-version">{updateState.current}</span>
+            </div>
+            <div className="settings-row update-status-row">
+              <span className="muted update-status" role="status" data-testid="update-status">{updateStatusText(updateState)}</span>
+              {updateState.kind === "idle" && (
+                <button type="button" data-testid="update-action" disabled={checkingUpdates} onClick={() => void runUpdateCheck()}>{m("checkNow")}</button>
+              )}
+              {updateState.kind === "checking" && (
+                <button type="button" data-testid="update-action" disabled>{m("checkNow")}</button>
+              )}
+              {updateState.kind === "ready" && (
+                <button type="button" className="primary" data-testid="update-action" onClick={() => setConfirmUpdate(true)}>{m("install")}</button>
+              )}
+              {updateState.kind === "needsPermission" && (
+                <button type="button" data-testid="update-action" disabled={installingUpdate} onClick={() => void openUpdateSettings()}>{m("openSettings")}</button>
+              )}
+              {updateState.kind === "failed" && (
+                <button type="button" data-testid="update-action" disabled={checkingUpdates} onClick={() => void runUpdateCheck()}>{m("retry")}</button>
+              )}
+            </div>
+          </section>
+        )}
       </div>
     );
   }
+
+  const showUpdateNotice = !!(
+    updates &&
+    updateState?.kind === "ready" &&
+    tab !== "settings" &&
+    !callActive &&
+    !isUpdateDismissed(updateState.version, dismissedUpdate)
+  );
 
   return (
     <div className="app" data-tab={tab} data-chat={showChat}>
@@ -307,6 +469,15 @@ export function App() {
           {tab === "bots" && servers.length > 0 && <AddServer icon onAdd={() => setSetup(true)} />}
         </header>
         <div className="call-indicator-slot" ref={setCallIndicator} />
+        {showUpdateNotice && updateState?.kind === "ready" && (
+          <div className="banner update-notice" data-testid="update-notice" role="region" aria-label={m("updates")}>
+            <span>{m("updateNotice", { version: updateState.version })}</span>
+            <div className="update-notice-actions">
+              <button type="button" className="primary" data-testid="update-notice-install" onClick={() => setConfirmUpdate(true)}>{m("install")}</button>
+              <button type="button" data-testid="update-notice-later" onClick={() => dismissReadyNotice(updateState.version)}>{m("later")}</button>
+            </div>
+          </div>
+        )}
         <div className="main-scroll">{content}</div>
       </main>
       <div className="chat-stage" hidden={tab !== "bots"}>
@@ -314,7 +485,7 @@ export function App() {
           <Chat key={route.key} route={route} view={selected} bot={bot}
             draft={drafts[route.key] ?? ""} setDraft={(text) => setDrafts((prev) => ({ ...prev, [route.key]: text }))}
             onBack={closeChat} onReconnect={() => reconnect(selected.server)} visible={visible} active={showChat}
-            callIndicator={callIndicator} onReturnToCall={() => navigate("bots")}
+            callIndicator={callIndicator} onReturnToCall={() => navigate("bots")} onCallActive={setCallActive}
             voiceShortcut={openVoice} onVoiceShortcut={() => setOpenVoice(false)}
             shortcutNotice={shortcutAction && <div className="shortcut-in-sheet" role="status">{shortcutAction}</div>} />
         ) : <Empty tab="bots" title={m("openChat")} />}
@@ -338,6 +509,33 @@ export function App() {
           <button type="button" className="primary" onClick={() => { mobileStore.remove(removing.id); setRemoving(null); }}>{m("remove")}</button>
         </div>
       </Dialog>}
+      {confirmUpdate && updates && (updateState?.kind === "ready" || updateState?.kind === "needsPermission") && (
+        <Dialog title={m("installTitle", { version: updateState.version })} testId="update-confirm" busy={installingUpdate}
+          onClose={() => { if (!installingUpdate) setConfirmUpdate(false); }}>
+          {updateState.kind === "ready" ? (
+            <>
+              <div className="update-confirm-body">
+                <p>{m("installVerified", { size: formatUpdateSize(updateState.bytes) })}</p>
+                <p>{m("installBody")}</p>
+              </div>
+              <div className="dialog-actions">
+                <button type="button" data-testid="update-confirm-cancel" disabled={installingUpdate} onClick={() => setConfirmUpdate(false)}>{m("cancel")}</button>
+                <button type="button" className="primary" data-testid="update-confirm-install" disabled={installingUpdate} onClick={() => void confirmInstallUpdate()}>{m("install")}</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="update-confirm-body">
+                <p>{m("needsInstallPermission")}</p>
+              </div>
+              <div className="dialog-actions">
+                <button type="button" data-testid="update-confirm-cancel" disabled={installingUpdate} onClick={() => setConfirmUpdate(false)}>{m("cancel")}</button>
+                <button type="button" className="primary" data-testid="update-confirm-settings" disabled={installingUpdate} onClick={() => void openUpdateSettings()}>{m("openSettings")}</button>
+              </div>
+            </>
+          )}
+        </Dialog>
+      )}
     </div>
   );
 }

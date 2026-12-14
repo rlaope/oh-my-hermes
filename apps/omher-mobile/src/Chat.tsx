@@ -123,10 +123,10 @@ const Message = memo(function Message({ item, label, readBot, visible, language 
   );
 });
 
-export function Chat({ view, bot, route, draft, setDraft, onBack, onReconnect, visible, active, callIndicator, onReturnToCall, voiceShortcut, onVoiceShortcut, shortcutNotice }: {
+export function Chat({ view, bot, route, draft, setDraft, onBack, onReconnect, visible, active, callIndicator, onReturnToCall, onCallActive, voiceShortcut, onVoiceShortcut, shortcutNotice }: {
   view: ServerView; bot: Bot; route: Route; draft: string; setDraft: (text: string) => void;
   onBack: () => void; onReconnect: () => void; visible: boolean; active: boolean;
-  callIndicator: HTMLDivElement | null; onReturnToCall: () => void;
+  callIndicator: HTMLDivElement | null; onReturnToCall: () => void; onCallActive?: (active: boolean) => void;
   voiceShortcut: boolean; onVoiceShortcut: () => void; shortcutNotice: ReactNode;
 }) {
   const chat = view.turnState.chats[bot.name];
@@ -234,7 +234,7 @@ export function Chat({ view, bot, route, draft, setDraft, onBack, onReconnect, v
       {actionError && <p className="composer-error error" role="alert">{m(actionError)}</p>}
       {visible ? (
         <Composer key={voiceKey} bot={voiceBot} draft={draft} setDraft={setDraft} offline={offline}
-          active={active} botLabel={displayName(bot)} serverLabel={view.server.label} callIndicator={callIndicator} onReturnToCall={onReturnToCall}
+          active={active} botLabel={displayName(bot)} serverLabel={view.server.label} callIndicator={callIndicator} onReturnToCall={onReturnToCall} onCallActive={onCallActive}
           busy={busy} stopping={stopping} running={!!chat?.turn} shortcut={voiceShortcut} onShortcut={onVoiceShortcut} shortcutNotice={shortcutNotice}
           onSend={async (text, opts) => {
             setActionError(null);
@@ -261,11 +261,11 @@ function fitDraft(box: HTMLTextAreaElement) {
 }
 
 function Composer({ bot, draft, setDraft, offline, busy, running, stopping, onSend, onStop, shortcut, onShortcut, shortcutNotice,
-  active, botLabel, serverLabel, callIndicator, onReturnToCall }: {
+  active, botLabel, serverLabel, callIndicator, onReturnToCall, onCallActive }: {
   bot: Bot; draft: string; setDraft: (text: string) => void; offline: boolean; busy: boolean;
   running: boolean; stopping: boolean; onSend: (text: string, opts?: VoiceSendOptions) => Promise<void>;
   onStop: () => void; shortcut: boolean; onShortcut: () => void; shortcutNotice: ReactNode;
-  active: boolean; botLabel: string; serverLabel: string; callIndicator: HTMLDivElement | null; onReturnToCall: () => void;
+  active: boolean; botLabel: string; serverLabel: string; callIndicator: HTMLDivElement | null; onReturnToCall: () => void; onCallActive?: (active: boolean) => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLFormElement>(null);
@@ -285,6 +285,11 @@ function Composer({ bot, draft, setDraft, offline, busy, running, stopping, onSe
   const call = useVoiceCall({ bot, chatKey: bot.name, offline, onVoiceSend: onSend, onStop, cancelDictation: mic.cancel });
   const voiceModes = voiceModeProps(call.strip);
   const callStatus = voiceModes ? null : call.strip;
+
+  useEffect(() => {
+    onCallActive?.(call.active);
+    return () => onCallActive?.(false);
+  }, [call.active, onCallActive]);
 
   useLayoutEffect(() => {
     if (active || call.active) return;

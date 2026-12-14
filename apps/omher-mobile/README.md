@@ -103,7 +103,16 @@ corepack pnpm tauri android build --ci --debug --target aarch64 --apk
 ```
 
 The debug-signed APK under `src-tauri/gen/android/app/build/outputs/apk/`
-is for testing. A store release requires a separate signing configuration.
+is for local testing. Official fork CI builds produce a release-signed ARM64
+APK from repository signing secrets (`OMHER_ANDROID_STORE` and
+`OMHER_ANDROID_STORE_PASSWORD`); on Android only, the companion periodically
+checks `omher-fork-latest/android-latest.json` (at most every 6 hours in the
+background or manually from Settings), verifies SHA-256 and the pinned signing
+certificate before staging, and installs only after explicit user confirmation.
+Because earlier debug APKs used different ephemeral keys, switching to the
+release-signed APK requires one clean reinstall; subsequent signed builds
+upgrade in place.
+
 On macOS, install Xcode, XcodeGen and the Tauri iOS prerequisites, configure
 your development team and run
 
@@ -121,5 +130,5 @@ loopback. It needs an existing local forward and its 32-hex-character bridge
 token for each session. Never publish the bridge port or share a live token.
 Playwright uses disposable fixtures. Leave VITE_OMHER_MOBILE_TEST unset for
 app builds. See the [SSH tests](src-tauri/ssh/README.md) for an optional
-OpenSSH integration run and [rules 101–102](../../docs/OMHER-BOUNDARY.md)
+OpenSSH integration run and [rules 101–103](../../docs/OMHER-BOUNDARY.md)
 for the mobile permissions.

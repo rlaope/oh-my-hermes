@@ -1764,7 +1764,8 @@ class DocPins(unittest.TestCase):
         # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
         # 101: the mobile companion is a remote-only chat and voice client.
         # 102: iOS App Intents request foreground navigation only.
-        self.assertTrue(6 <= len(rules) <= 102, len(rules))
+        # 103: Android companion self-updates from one fixed manifest with certificate and SHA-256 verification and explicit install confirmation.
+        self.assertTrue(6 <= len(rules) <= 103, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9922,7 +9923,7 @@ class MobileCompanion(unittest.TestCase):
         self.assertEqual(capability["windows"], ["main"])
         self.assertEqual(set(capability["permissions"]), {
             "allow-mobile-public-key", "allow-mobile-fingerprint", "allow-mobile-connect",
-            "allow-mobile-disconnect", "allow-mobile-take-shortcut",
+            "allow-mobile-disconnect", "allow-mobile-take-shortcut", "allow-mobile-update",
         })
         config = json.loads((self.shell / "tauri.conf.json").read_text(encoding="utf-8"))
         security = config["app"]["security"]
@@ -9937,6 +9938,7 @@ class MobileCompanion(unittest.TestCase):
         self.assertEqual({permission.get(attr + "name") for permission in manifest.findall("uses-permission")}, {
             "android.permission.INTERNET", "android.permission.ACCESS_LOCAL_NETWORK",
             "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
         })
         network = ET.parse(native / "network_security_config.xml")
         self.assertEqual(network.find("base-config").get("cleartextTrafficPermitted"), "false")
@@ -9974,3 +9976,62 @@ class MobileCompanion(unittest.TestCase):
         for language in ("en", "ko", "ja", "zh-Hans"):
             phrases = (ios / f"Siri/{language}.lproj/AppShortcuts.strings").read_text(encoding="utf-8")
             self.assertEqual(phrases.count("${applicationName}"), 4)
+
+    def test_mobile_android_updater_is_fixed_verified_and_confirmed(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        self.assertIn("103. On Android only", DOC.read_text(encoding="utf-8"))
+        native = self.shell / "native/android"
+        updater_kt = (native / "AppUpdater.kt").read_text(encoding="utf-8")
+        self.assertIn(
+            "https://github.com/winstar0070/oh-my-hermes/releases/download/omher-fork-latest/android-latest.json",
+            updater_kt,
+        )
+        self.assertIn(
+            "https://github.com/winstar0070/oh-my-hermes/releases/download/omher-build-",
+            updater_kt,
+        )
+        self.assertIn(
+            "5779bed62b137a85be1bda5f947dada55108b0e8227bf4ddd0e9a0c5bd4357ef",
+            updater_kt,
+        )
+        self.assertIn("AUTO_INTERVAL_MS = 6L * 60 * 60 * 1000", updater_kt)
+        self.assertIn("conn.instanceFollowRedirects = false", updater_kt)
+        self.assertIn('host == "github.com" || host.endsWith(".githubusercontent.com")', updater_kt)
+        self.assertIn("archiveCert != PINNED_CERT_SHA256", updater_kt)
+        self.assertIn("archiveCert == installedCert", updater_kt)
+        self.assertIn("pendingPart.delete()", updater_kt)
+        self.assertIn("clearStagedFiles()", updater_kt)
+        self.assertIn("canRequestPackageInstalls()", updater_kt)
+
+        manifest = ET.parse(native / "AndroidManifest.xml")
+        attr = "{http://schemas.android.com/apk/res/android}"
+        providers = manifest.findall("application/provider")
+        self.assertEqual(len(providers), 1)
+        provider = providers[0]
+        self.assertEqual(provider.get(attr + "name"), "androidx.core.content.FileProvider")
+        self.assertEqual(provider.get(attr + "authorities"), "${applicationId}.updateprovider")
+        self.assertEqual(provider.get(attr + "exported"), "false")
+        self.assertEqual(provider.get(attr + "grantUriPermissions"), "true")
+        meta = provider.find("meta-data")
+        self.assertIsNotNone(meta)
+        self.assertEqual(meta.get(attr + "resource"), "@xml/update_file_paths")
+
+        file_paths = ET.parse(native / "update_file_paths.xml")
+        paths = file_paths.findall("files-path")
+        self.assertEqual(len(paths), 1)
+        self.assertEqual(paths[0].get("path"), "updates/")
+
+        pro = (native / "omher-identity.pro").read_text(encoding="utf-8")
+        self.assertIn("-keep class dev.ohmyhermes.omher.mobile.AppUpdater", pro)
+        self.assertIn("-keep class dev.ohmyhermes.omher.mobile.UpdateArgs", pro)
+
+        updates_rs = (self.shell / "src/phone/updates.rs").read_text(encoding="utf-8")
+        self.assertIn('ALLOWED_ACTIONS: [&str; 5] = ["state", "auto", "check", "install", "settings"]', updates_rs)
+        self.assertIn("struct UpdaterHandle(PluginHandle<Wry>);", updates_rs)
+
+        app_updates_ts = (self.mobile / "src/appUpdates.ts").read_text(encoding="utf-8")
+        self.assertIn('"__TAURI_INTERNALS__" in win && /Android/i.test(userAgent)', app_updates_ts)
+        app_tsx = (self.mobile / "src/App.tsx").read_text(encoding="utf-8")
+        self.assertEqual(app_tsx.count("updates.install()"), 1)
+        self.assertIn('data-testid="update-confirm-install"', app_tsx)

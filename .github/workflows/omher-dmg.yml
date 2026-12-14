@@ -8,17 +8,50 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: omher-dmg-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      macos_version: ${{ steps.calc.outputs.macos_version }}
+      android_version: ${{ steps.calc.outputs.android_version }}
+      android_version_code: ${{ steps.calc.outputs.android_version_code }}
+      short_sha: ${{ steps.calc.outputs.short_sha }}
+      release_tag: ${{ steps.calc.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/omher/src-tauri/tauri.conf.json
+            apps/omher-mobile/src-tauri/tauri.conf.json
+            apps/omher-mobile/scripts/fork-release.mjs
+            apps/omher/scripts/release-guard.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: calc
+        run: |
+          node apps/omher-mobile/scripts/fork-release.mjs meta \
+            --mac-config apps/omher/src-tauri/tauri.conf.json \
+            --android-config apps/omher-mobile/src-tauri/tauri.conf.json \
+            --run-number "$GITHUB_RUN_NUMBER" \
+            --sha "$GITHUB_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
   dmg:
+    needs: [meta]
     runs-on: macos-latest
     timeout-minutes: 90
+    concurrency:
+      group: omher-dmg-mac-${{ github.ref }}
+      cancel-in-progress: true
     defaults:
       run:
         working-directory: apps/omher
+    env:
+      MACOS_VERSION: ${{ needs.meta.outputs.macos_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -31,33 +64,63 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm install --global pnpm@11
           pnpm install --frozen-lockfile
-      # Keep ad-hoc app signing. Only official releases sign updater payloads.
-      - name: Build universal DMG
+      - name: Build universal DMG and signed updater tarball
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.OMHER_MAC_UPDATER_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
-          pnpm tauri build --target universal-apple-darwin --bundles app,dmg \
-            --config '{"bundle":{"createUpdaterArtifacts":false}}'
-      - name: Verify both architectures, signature, bridge and disk image
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "Missing OMHER_MAC_UPDATER_KEY secret"; exit 1; }
+          node -e '
+            const fs = require("node:fs");
+            const cfg = {
+              version: process.env.MACOS_VERSION,
+              bundle: { createUpdaterArtifacts: true },
+              plugins: {
+                updater: {
+                  pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUxNDM1NDA2QzRGNjQxNEQKUldSTlFmYkVCbFJEVWRPZ1dUSGNGQVllN1Y4YlJFOWk0N1BzUHBNT05aSXdNQjQ3NFIzMk82VzYK",
+                  endpoints: ["https://github.com/winstar0070/oh-my-hermes/releases/download/omher-fork-latest/latest.json"]
+                }
+              }
+            };
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/fork-updater.json", JSON.stringify(cfg, null, 2));
+          '
+          pnpm tauri build --target universal-apple-darwin --bundles app,dmg --config "$RUNNER_TEMP/fork-updater.json"
+      - name: Verify architectures, signature, updater payload, bridge and disk image
         run: |
           cd src-tauri/target/universal-apple-darwin/release/bundle
           app=macos/omher.app
           lipo "$app/Contents/MacOS/omher" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
           test -f "$app/Contents/Resources/bridge/omher_bridge.py"
-          cd dmg
-          hdiutil verify *.dmg
-          shasum -a 256 *.dmg > SHA256SUMS
+          dmg_src=$(ls dmg/*.dmg)
+          tar_src=$(ls macos/*.app.tar.gz)
+          sig_src=$(ls macos/*.app.tar.gz.sig)
+          hdiutil verify "$dmg_src"
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          dmg_name="omher-${MACOS_VERSION}-macos-universal.dmg"
+          tar_name="omher-${MACOS_VERSION}-macos-universal.app.tar.gz"
+          cp "$dmg_src" "$out/$dmg_name"
+          cp "$tar_src" "$out/$tar_name"
+          cp "$sig_src" "$out/$tar_name.sig"
+          node "$GITHUB_WORKSPACE/apps/omher-mobile/scripts/fork-release.mjs" verify-mac \
+            --file "$out/$tar_name" \
+            --sig "$out/$tar_name.sig" \
+            --version "$MACOS_VERSION"
+          (cd "$out" && shasum -a 256 -- * > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: omher-macos-universal
           if-no-files-found: error
           compression-level: 0
-          path: |
-            apps/omher/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            apps/omher/src-tauri/target/universal-apple-darwin/release/bundle/dmg/SHA256SUMS
+          path: ${{ runner.temp }}/out/*
 
   apk:
+    needs: [meta]
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    concurrency:
+      group: omher-dmg-apk-${{ github.ref }}
+      cancel-in-progress: true
     defaults:
       run:
         working-directory: apps/omher-mobile
@@ -65,6 +128,8 @@ jobs:
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       NDK_VERSION: "28.2.13676358"
+      ANDROID_VERSION: ${{ needs.meta.outputs.android_version }}
+      ANDROID_VERSION_CODE: ${{ needs.meta.outputs.android_version_code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -88,68 +153,168 @@ jobs:
           corepack enable pnpm
           (cd ../omher && corepack pnpm@11.8.0 install --frozen-lockfile)
           corepack pnpm install --frozen-lockfile
-      - name: Build debug-signed ARM64 APK
+      - name: Build release ARM64 APK
         run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = {
+              version: process.env.ANDROID_VERSION,
+              bundle: {
+                android: {
+                  versionCode: Number(process.env.ANDROID_VERSION_CODE)
+                }
+              }
+            };
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/android-release.json", JSON.stringify(cfg, null, 2));
+          '
           ./src-tauri/init-mobile.sh android
-          corepack pnpm tauri android build --ci --debug --target aarch64 --apk
-      - name: Verify signature, application ID, permissions and native library
+          corepack pnpm tauri android build --ci --target aarch64 --apk --config "$RUNNER_TEMP/android-release.json"
+      - name: Align, sign and verify release APK
+        env:
+          OMHER_ANDROID_STORE: ${{ secrets.OMHER_ANDROID_STORE }}
+          OMHER_ANDROID_STORE_PASSWORD: ${{ secrets.OMHER_ANDROID_STORE_PASSWORD }}
         run: |
-          apk=omher-mobile-arm64-debug.apk
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$apk"
-          apksigner verify --verbose "$apk"
-          aapt dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='dev.ohmyhermes.omher.mobile'" "$RUNNER_TEMP/badging.txt"
+          test -n "$OMHER_ANDROID_STORE" || { echo "Missing OMHER_ANDROID_STORE secret"; exit 1; }
+          test -n "$OMHER_ANDROID_STORE_PASSWORD" || { echo "Missing OMHER_ANDROID_STORE_PASSWORD secret"; exit 1; }
+          unsigned="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
+          test -f "$unsigned" || { echo "Missing expected unsigned APK at $unsigned"; exit 1; }
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          apk_name="omher-mobile-${ANDROID_VERSION}-arm64.apk"
+          aligned="$RUNNER_TEMP/aligned.apk"
+          zipalign -P 16 -f 4 "$unsigned" "$aligned"
+          ks_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$ks_dir"' EXIT
+          (
+            umask 077
+            printf '%s' "$OMHER_ANDROID_STORE" | base64 -d > "$ks_dir/omher.p12"
+            printf '%s' "$OMHER_ANDROID_STORE_PASSWORD" > "$ks_dir/android.pass"
+          )
+          apksigner sign \
+            --ks "$ks_dir/omher.p12" \
+            --ks-type PKCS12 \
+            --ks-key-alias omher \
+            --ks-pass "file:$ks_dir/android.pass" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$out/$apk_name" \
+            "$aligned"
+          zipalign -c -P 16 4 "$out/$apk_name"
+          apksigner verify --verbose --print-certs "$out/$apk_name" > "$RUNNER_TEMP/apksigner.txt"
+          cat "$RUNNER_TEMP/apksigner.txt"
+          grep -F '5779bed62b137a85be1bda5f947dada55108b0e8227bf4ddd0e9a0c5bd4357ef' "$RUNNER_TEMP/apksigner.txt"
+          aapt dump badging "$out/$apk_name" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='dev.ohmyhermes.omher.mobile' versionCode='${ANDROID_VERSION_CODE}' versionName='${ANDROID_VERSION}'" "$RUNNER_TEMP/badging.txt"
           grep -F 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/badging.txt"
           grep -F 'android.permission.ACCESS_LOCAL_NETWORK' "$RUNNER_TEMP/badging.txt"
-          unzip -t "$apk" lib/arm64-v8a/libomher_mobile_lib.so
-          sha256sum "$apk" > SHA256SUMS
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/badging.txt"
+          unzip -t "$out/$apk_name" lib/arm64-v8a/libomher_mobile_lib.so
+          dexdump -f "$out/$apk_name" > "$RUNNER_TEMP/dex.txt"
+          grep -F 'Ldev/ohmyhermes/omher/mobile/AppUpdater;' "$RUNNER_TEMP/dex.txt"
+          grep -F 'Ldev/ohmyhermes/omher/mobile/UpdateArgs;' "$RUNNER_TEMP/dex.txt"
+          grep -F 'Ldev/ohmyhermes/omher/mobile/SshIdentity;' "$RUNNER_TEMP/dex.txt"
+          grep -F 'Ldev/ohmyhermes/omher/mobile/StoreIdentityArgs;' "$RUNNER_TEMP/dex.txt"
+          (cd "$out" && sha256sum -- "$apk_name" > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: omher-android-arm64-debug
+          name: omher-android-arm64
           if-no-files-found: error
-          path: |
-            apps/omher-mobile/omher-mobile-arm64-debug.apk
-            apps/omher-mobile/SHA256SUMS
+          path: ${{ runner.temp }}/out/*
 
   publish:
-    needs: [dmg, apk]
+    needs: [meta, dmg, apk]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: omher-fork-publish
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      MACOS_VERSION: ${{ needs.meta.outputs.macos_version }}
+      ANDROID_VERSION: ${{ needs.meta.outputs.android_version }}
+      ANDROID_VERSION_CODE: ${{ needs.meta.outputs.android_version_code }}
+      SHORT_SHA: ${{ needs.meta.outputs.short_sha }}
+      RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
     steps:
-      - name: Download both installers from this run and verify their checksums
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: guard
+          persist-credentials: false
+          sparse-checkout: |
+            apps/omher/scripts/release-guard.mjs
+            apps/omher-mobile/scripts/fork-release.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Download installers and verify checksums
         shell: bash
         run: |
           gh run download "$GITHUB_RUN_ID" --name omher-macos-universal --dir macos
-          gh run download "$GITHUB_RUN_ID" --name omher-android-arm64-debug --dir android
+          gh run download "$GITHUB_RUN_ID" --name omher-android-arm64 --dir android
           (cd macos && sha256sum --check SHA256SUMS)
           (cd android && sha256sum --check SHA256SUMS)
-          mkdir out
-          cp macos/*.dmg android/omher-mobile-arm64-debug.apk out/
-          cat macos/SHA256SUMS android/SHA256SUMS > out/SHA256SUMS
-          (cd out && sha256sum --check SHA256SUMS)
-      - name: Publish a preview without changing the stable release or updater
+          mkdir -p out
+          cp macos/*.dmg macos/*.app.tar.gz macos/*.app.tar.gz.sig android/*.apk out/
+      - name: Build and verify updater manifests
         shell: bash
         run: |
-          short="${GITHUB_SHA:0:12}"
-          tag="omher-build-$short"
-          if gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx false; then
-            echo "Already published $tag"
-            exit 0
-          fi
+          mac_file="omher-${MACOS_VERSION}-macos-universal.app.tar.gz"
+          android_file="omher-mobile-${ANDROID_VERSION}-arm64.apk"
+          node guard/apps/omher-mobile/scripts/fork-release.mjs build-manifests \
+            --repo "$GH_REPO" \
+            --tag "$RELEASE_TAG" \
+            --mac-version "$MACOS_VERSION" \
+            --mac-file "$mac_file" \
+            --mac-sig "out/${mac_file}.sig" \
+            --android-version "$ANDROID_VERSION" \
+            --android-version-code "$ANDROID_VERSION_CODE" \
+            --android-file "$android_file" \
+            --dir out \
+            --out-dir out
+          node guard/apps/omher-mobile/scripts/fork-release.mjs verify \
+            --repo "$GH_REPO" \
+            --tag "$RELEASE_TAG" \
+            --dir out
+          (cd out && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Publish release build and update fork updater pointer
+        shell: bash
+        run: |
           cat > notes.md <<EOF_NOTES
-          Automatic preview of commit $GITHUB_SHA from [GitHub Actions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
+          Automatic release of commit $GITHUB_SHA from [GitHub Actions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
 
-          - macOS DMG for Apple Silicon and Intel, ad-hoc signed and not notarized.
-          - Android ARM64 debug APK. Signing keys can differ between builds, so an in-place upgrade may fail. Uninstalling clears local data and the device SSH identity.
-          - SHA256SUMS covers both downloads.
+          - macOS Universal DMG & signed updater tarball (\`${MACOS_VERSION}\`): Apple Silicon and Intel, ad-hoc signed and not notarized; updater payload signed with the fork updater key.
+          - Android ARM64 release APK (\`${ANDROID_VERSION}\`, \`versionCode=${ANDROID_VERSION_CODE}\`): signed with the fork release keystore (\`5779bed62b137a85be1bda5f947dada55108b0e8227bf4ddd0e9a0c5bd4357ef\`).
+          - Updater manifests (\`latest.json\`, \`android-latest.json\`) and \`SHA256SUMS\` cover both downloads.
           EOF_NOTES
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "omher preview · $short" --notes-file notes.md \
-            out/*.dmg out/*.apk out/SHA256SUMS
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" out/* --clobber
+          else
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "omher preview · $SHORT_SHA" --notes-file notes.md \
+              out/*
+          fi
+          node guard/apps/omher-mobile/scripts/fork-release.mjs precheck \
+            --repo "$GH_REPO" \
+            --pointer-tag omher-fork-latest \
+            --mac-manifest out/latest.json \
+            --android-manifest out/android-latest.json
+          if gh release view omher-fork-latest >/dev/null 2>&1; then
+            gh release upload omher-fork-latest out/latest.json out/android-latest.json --clobber
+          else
+            gh release create omher-fork-latest out/latest.json out/android-latest.json \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "omher fork updater" \
+              --notes "Rolling update manifests for ${GH_REPO} macOS and Android builds."
+          fi
+          node guard/apps/omher-mobile/scripts/fork-release.mjs confirm \
+            --repo "$GH_REPO" \
+            --pointer-tag omher-fork-latest \
+            --mac-manifest out/latest.json \
+            --android-manifest out/android-latest.json

@@ -184,8 +184,19 @@ pre { max-width: 100%; overflow-x: auto; white-space: pre; }
 .server-settings .group-header { padding: 0; }
 .server-settings details summary { min-height: 44px; padding-block: 11px; cursor: pointer; color: var(--muted); }
 .server-settings details code { overflow-wrap: anywhere; }
-.appearance label { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; border-bottom: 1px solid var(--line); padding-block: 3px; }
+.appearance label, .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; border-bottom: 1px solid var(--line); padding-block: 3px; }
 .appearance select { max-width: 62%; }
+.settings-row { padding-block: 6px; }
+.update-status-row { flex-wrap: wrap; }
+.update-version { font-variant-numeric: tabular-nums; flex: none; }
+.update-status { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.update-status-row button { flex: none; white-space: nowrap; }
+.update-notice { flex: none; margin: 8px max(16px, var(--safe-right)) 0 max(16px, var(--safe-left)); }
+.update-notice > span { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.update-notice-actions { display: inline-flex; flex-wrap: nowrap; gap: 8px; flex: none; margin-left: auto; }
+.update-notice-actions button { white-space: nowrap; }
+:root[data-keyboard] .update-notice, .app:has(.voice-mode-sheet[open]) .update-notice, .app:has(.call-indicator) .update-notice { display: none; }
+.update-confirm-body { display: grid; gap: 10px; }
 .mobile-dialog {
   --dialog-top: max(12px, var(--safe-top));
   --dialog-bottom: max(12px, var(--safe-bottom));
@@ -298,6 +309,8 @@ pre { max-width: 100%; overflow-x: auto; white-space: pre; }
   .main-header { padding: max(14px, var(--safe-top)) max(16px, var(--safe-right)) 13px 16px; row-gap: 9px; }
   .main-scroll { padding: 0 var(--safe-right) var(--safe-bottom) 0; }
   .call-indicator-slot { padding-left: 12px; }
+  .update-notice { margin-inline: 16px max(16px, var(--safe-right)); }
+  [data-tab="bots"] .update-notice { margin-inline: 12px; }
   .wordmark { font-size: 18px; }
   .wordmark .mobile-mark { display: none; }
   .page-title h1 { font-size: 25px; }

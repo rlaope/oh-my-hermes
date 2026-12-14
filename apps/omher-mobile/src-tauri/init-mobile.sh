@@ -21,8 +21,8 @@ case "$platform" in
         kotlin="$main/java/dev/ohmyhermes/omher/mobile"
         mkdir -p -- "$kotlin" "$main/res/xml"
         cp -- "$android/AndroidManifest.xml" "$main/AndroidManifest.xml"
-        cp -- "$android/MainActivity.kt" "$android/SshIdentity.kt" "$kotlin/"
-        cp -- "$android/network_security_config.xml" "$main/res/xml/"
+        cp -- "$android/MainActivity.kt" "$android/SshIdentity.kt" "$android/AppUpdater.kt" "$kotlin/"
+        cp -- "$android/network_security_config.xml" "$android/update_file_paths.xml" "$main/res/xml/"
         cp -- "$android/omher-identity.pro" "$project/app/"
         ;;
     ios)

@@ -8,6 +8,7 @@
     "allow-mobile-fingerprint",
     "allow-mobile-connect",
     "allow-mobile-disconnect",
-    "allow-mobile-take-shortcut"
+    "allow-mobile-take-shortcut",
+    "allow-mobile-update"
   ]
 }
