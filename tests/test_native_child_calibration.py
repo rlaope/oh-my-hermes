@@ -70,6 +70,9 @@ class NativeChildCalibrationTests(unittest.TestCase):
         cases = {
             "openai/gpt-6-astra": "gpt-6-astra",
             "gpt-6.2-astra": "gpt-6.2-astra",
+            "gpt-6.2-sol": "gpt-6.2-sol",
+            "openai-codex/gpt-6.2-sol-2026-11-17": "gpt-6.2-sol",
+            "gpt-6.2-sol-ultrafast": "gpt",
             "gpt-6.3-astra": "gpt-6.3-astra",
             "openai/gpt-6.3-astra": "gpt-6.3-astra",
             "openai-codex/gpt-6.3-astra-2099-01-01": "gpt-6.3-astra",

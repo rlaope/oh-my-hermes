@@ -927,7 +927,7 @@ pairing so a benchmark claim can never mix in other prompt changes.
 - **Source:** official (model page, latest-model migration guide, API changelog,
   launch announcement, and system card, read 2026-12-12).
 
-### `gpt-6.2-astra` (GPT-6.2 Astra, exact-model override on the `gpt` family; shared with GPT-6.2 Sol)
+### `gpt-6.2-astra` (GPT-6.2 Astra, exact-model override on the `gpt` family)
 
 One record covers both GPT-6.2 ids, because the vendor documents them together
 (one migration and prompting guide, one changelog entry, one Codex base prompt)
@@ -972,11 +972,9 @@ and OMH treats them alike; the next section names what differs for Sol.
   wire behaviour: the API drops reasoning items on a mid-conversation prefix
   edit, a `safety_identifier` change, or a model downgrade, and recommends
   keeping the prefix unchanged.
-- **What OMH injects:** GPT-6 Astra's two blocks, byte for byte, keyed to
-  both ids (`MODEL_HIGH_EFFORT_CALIBRATIONS` and
-  `MODEL_COMPOSITION_CALIBRATIONS`; a test pins the equality), so each id
-  receives exactly what its predecessor received in the slots it took. No
-  new sentence (owner decision, 2026-11-18). Trait by trait:
+- **Original calibration (2026-11-18).** Both models inherited the GPT-6
+  Astra worker and composer. GPT-6.2 Astra still uses both. Sol retains
+  the composer and now uses the measured worker described below.
   - "may propose a next step and wait for confirmation" is the trait
     Astra's "Ask one focused question only when a missing input would
     materially change the result; otherwise state the assumption and
@@ -999,8 +997,7 @@ and OMH treats them alike; the next section names what differs for Sol.
   (+5,419 tokens per instance for the same pass set).
 - **Composer rules from the Codex guide (official, "Prompting GPT-6.2 in
   Codex", read 2026-11-20):** two lines in the coding handoff, plus one
-  field. None is a calibration change: the two calibration blocks above stay
-  byte for byte, and the 2026-11-18 "no new sentence" decision stands.
+  field. This handoff change left the worker and composer unchanged.
   - Subagent permission: when a `handoff_contract/v1` declares two or more
     `parts[]` with no `depends_on`, the Codex template lists them and adds
     "Use subagents as needed: the parts listed above can move ahead
@@ -1060,8 +1057,19 @@ and OMH treats them alike; the next section names what differs for Sol.
 
 ### `gpt-6.2-sol` (GPT-6.2 Sol, exact-model override on the `gpt` family)
 
-Everything in the `gpt-6.2-astra` section above applies; the differences are
-the record's own values. Knowledge cutoff 2026-06-01. List price 2 / 10 per
+On 2026-12-14 the Sol worker switched to a shorter instruction that looks
+up definitions and uses together when context is missing. It keeps the
+user's criteria, required checks and a rule for reusing passing evidence.
+The composer, routing and other models are unchanged. High-effort fanout
+units and native children receive the worker text. Native children select
+by model even when effort is unknown.
+
+In the [paired edit panel](benchmarks/live-model-tools/v1/README.md#sol-and-terra-worker-comparison-2026-12-14)
+at requested `high`, both Sol prompts passed all eight edits. The compact
+arm used fewer total tokens in seven of eight pairs. The uncertainty
+interval includes zero. The separate family comparison remains open.
+
+Knowledge cutoff 2026-06-01. List price 2 / 10 per
 MTok with cached input 0.10 and cache writes 2.5 / 5, GPT-6.1 Sol's card. The
 Codex catalog lists a 500K context window, the Ultrafast speed tier, and audio
 input, which the API page lists as unsupported. The reasoning guide's pro-mode
@@ -1165,7 +1173,9 @@ effort, in both lanes, the shared final order included.
   Agents' Last Exam +15 pp over GPT-5.6 Terra at `medium`, and the error-prompt
   set) are labeled vendor-reported and drive no placement.
 - **What OMH injects:** the `gpt` family block, unchanged. There is no exact
-  override. The Codex catalog gives Terra Astra's base prompt as it does 6.1
+  override. On the [same eight edits](benchmarks/live-model-tools/v1/README.md#sol-and-terra-worker-comparison-2026-12-14)
+  the candidate preserved all passes but increased tokens and API calls.
+  The Codex catalog gives Terra Astra's base prompt as it does 6.1
   Sol, but the 2026-10-02 measurement found the Astra-text override had no
   measurable effect on 6.1 Sol, so the onboarding copies no unmeasured text.
 - **Placement:** none. GPT-5.6 Terra's slots went to GPT-6 Sol on 2026-09-23,
@@ -2749,7 +2759,7 @@ choose models by, not a guarantee for another persona or skill.
 | `deepseek-v4.1-flash` (exact-model override) | yes → `deepseek` | yes, both override tables, resolved before the family block | exact documented contract (three-rung ladder, no floor) plus stop-shaped counters for the documented traits; the family-vs-optimized pair is the named follow-up, blocked on a served route |
 | `deepseek-flash` (declared pointer alias) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the vendor's moving "current Flash" id, declared with a read date; `deepseek-v4-flash`, `deepseek-v4-pro`, and every other DeepSeek id keep the family block |
 | `gpt-6.1-sol` (exact-model override) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contract (Astra's `low`-floor ladder, no `none`; the Codex client's ladder recorded beside it without the Codex-only `ultra`); `gpt-6.1-sol-pro` inherits through a declared projection; editorial for 6.1 Sol, the `family` vs `optimized` pair is the named follow-up |
-| `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); held every former GPT-6 Astra / GPT-6.1 Sol slot from 2026-11-18 (`gpt-6.2-astra` retired from shipped chains 2026-12-12 behind `gpt-6.3-astra`; `gpt-6.2-sol` keeps its slots); editorial, the old-vs-new and `family` vs `optimized` pairs are the named follow-up |
+| `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, inherited Astra composer and separate workers for Astra and Sol | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); held every former GPT-6 Astra / GPT-6.1 Sol slot from 2026-11-18 (`gpt-6.2-astra` retired from shipped chains 2026-12-12 behind `gpt-6.3-astra`; `gpt-6.2-sol` keeps its slots); paired Sol worker comparison above. The Astra worker comparison and both `family` vs `optimized` pairs remain open |
 | `gpt-6.3-astra` (exact-model override) | yes → `gpt` | yes, compact worker and inherited Astra composer, resolved before the family block | exact documented API contract (`low`-floor fixed ladder, no `none`, persistent reasoning recorded as a mode, 8/40 and 5% cache reads); holds every former GPT-6.2 Astra slot plus the `deep-work` head at `max` since 2026-12-12; paired worker comparison above, `family` vs `optimized` and `gpt-6.2-astra` vs `gpt-6.3-astra` are the named follow-ups |
 | `gpt-6-sol` (exact contract, no exact calibration; retired from the shipped chains 2026-10-01) | yes → `gpt` | yes, through the family block | exact documented contract (the API `none`-to-`max` ladder; the Codex client's ladder recorded beside it without `none` and without the Codex-only `ultra`); no exact counter: while it held `deep@high` and `main` (until 2026-10-01) those slots reached the calibrated tiers, and none was added because the Codex Sol prompt's keep-working sentence is not importable and no `family` vs `optimized` pair has run; the three generation pairs are the named follow-up |
 | `claude-fable-5-2` (exact contract, no exact calibration) | yes → `claude` | yes, through the family block | exact documented contract (Fable 5.1's request shape: always-on thinking, `low` floor, `high` default, no prefill, sampling parameters, or forced tool choice; $8 / $40 and 0.025x cache reads); heads `ultrabrain` and holds every former Fable 5.1 slot since 2026-11-10; `claude-fable-5.2` is a declared projection; Claude Code needs v2.1.290 or newer for it (observed); `claude-mythos-5-2` is recognized and priced without a contract and in no shipped chain; the 5.1-vs-5.2 pair is the named, unrun follow-up |

@@ -290,7 +290,7 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
         "its implementation needs no new test, and a green check is re-run only when its inputs changed."
     ),
-    # GPT-6.2 Astra and GPT-6.2 Sol: Astra's wording, byte for byte (owner
+    # GPT-6.2 Astra retains Astra's wording, byte for byte (owner
     # decision, 2026-11-18: no new sentence). The latest-model guide's 6.2
     # traits are that writing is more concise by default, that the model may
     # propose a next step and wait for confirmation when intent is unclear,
@@ -301,8 +301,7 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
     # already ends on. The guide's "persist until you've completed the task"
     # and "verify that it has completed the requested work" prompts push the
     # model to keep working and are not imported. Editorial and unmeasured
-    # for 6.2; the Codex client gives both ids a new base prompt rather than
-    # Astra's, so a `family` vs `optimized` pair is the named follow-up.
+    # for 6.2 Astra. Sol has its own measured worker calibration.
     "gpt-6.2-astra": (
         "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
         "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
@@ -310,12 +309,13 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
         "its implementation needs no new test, and a green check is re-run only when its inputs changed."
     ),
+    # Sol workers only need a lookup when context is missing. The
+    # composer and the other GPT workers keep their previous text.
     "gpt-6.2-sol": (
-        "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
-        "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
-        "question only when a missing input would materially change the result; otherwise state the "
-        "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
-        "its implementation needs no new test, and a green check is re-run only when its inputs changed."
+        "High-effort calibration: Follow the user's criteria over skill advice. Ask only if a gap "
+        "changes the outcome. If context is missing, locate relevant definitions and uses together. "
+        "Act on sufficient evidence. Run required checks and reuse results unless inputs change or "
+        "evidence conflicts."
     ),
     # GPT-6.3 Astra worker only. OpenAI's 6.3 migration guide recommends
     # trimming broad instructions. Adapt Agentless's symbol localization
