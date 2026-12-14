@@ -3297,7 +3297,16 @@ def _run_usage_cli(kind: str, exe: str, now: float, *, run_cli=None) -> object |
             "check": False,
         }
         if sys.platform == "win32":
-            kwargs["creationflags"] = 0x08000000
+            if kind == "agy":
+                # agy can launch another agy process. Give that child a hidden
+                # console to inherit instead of letting it open a terminal (#3611).
+                startup = subprocess.STARTUPINFO()
+                startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startup.wShowWindow = subprocess.SW_HIDE
+                kwargs["startupinfo"] = startup
+                kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+            else:
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
             proc = subprocess.run(argv, **kwargs)
         except (OSError, subprocess.SubprocessError):

@@ -2737,7 +2737,9 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                 imported.append(node.module or "")
         offenders = [n for n in imported if n.split(".")[0] in banned_roots or any(p in n for p in banned_parts)]
         self.assertEqual(offenders, [])
-        runs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and ast.unparse(c.func).startswith("subprocess.")]
+        # Rule 17's Windows quota probe builds STARTUPINFO, which launches no process.
+        runs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call)
+                and ast.unparse(c.func).startswith("subprocess.") and ast.unparse(c.func) != "subprocess.STARTUPINFO"]
         self.assertEqual(sorted(ast.unparse(c.args[0]) for c in runs),
                          ["['git', '-c', 'core.quotepath=off', *args]",  # rule 93's _git_ship (DiffShipRowIsRule93)
                           "['git', *pre, *args]",
