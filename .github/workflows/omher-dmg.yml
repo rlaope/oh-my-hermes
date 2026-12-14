@@ -110,3 +110,46 @@ jobs:
           path: |
             apps/omher-mobile/omher-mobile-arm64-debug.apk
             apps/omher-mobile/SHA256SUMS
+
+  publish:
+    needs: [dmg, apk]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download both installers from this run and verify their checksums
+        shell: bash
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name omher-macos-universal --dir macos
+          gh run download "$GITHUB_RUN_ID" --name omher-android-arm64-debug --dir android
+          (cd macos && sha256sum --check SHA256SUMS)
+          (cd android && sha256sum --check SHA256SUMS)
+          mkdir out
+          cp macos/*.dmg android/omher-mobile-arm64-debug.apk out/
+          cat macos/SHA256SUMS android/SHA256SUMS > out/SHA256SUMS
+          (cd out && sha256sum --check SHA256SUMS)
+      - name: Publish a preview without changing the stable release or updater
+        shell: bash
+        run: |
+          short="${GITHUB_SHA:0:12}"
+          tag="omher-build-$short"
+          if gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo "Already published $tag"
+            exit 0
+          fi
+          cat > notes.md <<EOF_NOTES
+          Automatic preview of commit $GITHUB_SHA from [GitHub Actions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
+
+          - macOS DMG for Apple Silicon and Intel, ad-hoc signed and not notarized.
+          - Android ARM64 debug APK. Signing keys can differ between builds, so an in-place upgrade may fail. Uninstalling clears local data and the device SSH identity.
+          - SHA256SUMS covers both downloads.
+          EOF_NOTES
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "omher preview · $short" --notes-file notes.md \
+            out/*.dmg out/*.apk out/SHA256SUMS
