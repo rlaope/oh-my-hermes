@@ -16,6 +16,7 @@ from omh.tui.composer import Composer
 from omh.tui.width import line_width
 from omh.tui.style import Style
 from omh.tui.theme import DEFAULT_THEME, without_colour
+from omh.tui.transcript import NoticeBlock
 
 PAYLOAD = {"matches": [{"offset": 3, "length": 8, "message": "Agreement",
                         "replacements": [{"value": "These are"}, {"value": "This is"}]}]}
@@ -628,6 +629,143 @@ class AppTests(unittest.TestCase):
                     app._take_proofread()
                 self.assertEqual(sent, ["teh cat"])
                 self.assertEqual(client.calls, [])
+
+    def test_first_valid_alt_p_persists_and_restart_checks_without_env(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            app, _ = make_app(environ={"OMH_HOME": home})
+            app.composer.replace(0, 0, "teh cat")
+            payload = {"matches": []}
+            app.proofread_worker = proofread.Worker(lambda where, text: payload)
+            self.assertFalse(config.exists())
+            app._on_input(ALT_P)
+            self.assertFalse(config.exists())
+            app.proofread_worker.wait()
+            app._take_proofread()
+            self.assertEqual(config.read_text(encoding="utf-8"), '{\n  "enabled": true\n}\n')
+            self.assertEqual(
+                [block.text for block in app.transcript.blocks if isinstance(block, NoticeBlock)],
+                [proofread.AUTO_ENABLED_NOTICE.format(path=config)],
+            )
+
+            restarted, _ = make_app(environ={"OMH_HOME": home})
+            restarted.composer.replace(0, 0, "teh cat")
+            sent = []
+            restarted.proofread_worker = proofread.Worker(lambda where, text: (sent.append(text), payload)[1])
+            with patch.object(restarted, "clock", return_value=10) as clock:
+                restarted._take_proofread()
+                clock.return_value = 11
+                restarted._take_proofread()
+                restarted.proofread_worker.wait()
+                restarted._take_proofread()
+            self.assertEqual(sent, ["teh cat"])
+            self.assertNotIn("Proofread auto", line_text(restarted._info_line(80)))
+            self.assertFalse([block for block in restarted.transcript.blocks if isinstance(block, NoticeBlock)])
+
+            restarted.composer.replace(0, len(restarted.composer.text), "!pwd")
+            self.assertIn("enter runs", line_text(restarted._info_line(100)))
+            restarted.composer.replace(0, len(restarted.composer.text), "")
+            restarted.approvals_off = restarted.yolo_by_tui = True
+            self.assertIn("accept all on", line_text(restarted._info_line(100)))
+            restarted.approvals_off = restarted.yolo_by_tui = False
+            restarted.transcript.running = True
+            self.assertIn("steer", line_text(restarted._info_line(100)))
+            restarted.transcript.running = False
+            restarted.composer.vim = True
+            restarted.composer.normal = True
+            restarted._on_input(Key(CHAR, " "))
+            self.assertIn("SPC", line_text(restarted._info_line(40)))
+
+    def test_failed_alt_p_does_not_persist_and_later_success_does(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            calls = 0
+
+            def check(where, text):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise proofread.ProofreadError("server down")
+                return {"matches": []}
+
+            app, _ = make_app(environ={"OMH_HOME": home})
+            app.composer.replace(0, 0, "teh cat")
+            app.proofread_worker = proofread.Worker(check)
+            app._on_input(ALT_P)
+            app.proofread_worker.wait()
+            app._take_proofread()
+            self.assertFalse(config.exists())
+            self.assertFalse(app._proofread_auto())
+            self.assertFalse(app.proofread_worker.pending)
+
+            app._on_input(ALT_P)
+            app.proofread_worker.wait()
+            app._take_proofread()
+            self.assertEqual(calls, 2)
+            self.assertEqual(config.read_text(encoding="utf-8"), '{\n  "enabled": true\n}\n')
+
+    def test_edit_during_first_alt_p_cancels_persistence(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            gate = threading.Event()
+            app, _ = make_app(environ={"OMH_HOME": home})
+            app.composer.replace(0, 0, "teh cat")
+            app.proofread_worker = proofread.Worker(
+                lambda where, text: (gate.wait(2), {"matches": []})[1])
+            app._on_input(ALT_P)
+            app._on_input(Key(CHAR, "x"))
+            gate.set()
+            app.proofread_worker.wait()
+            app._take_proofread()
+            self.assertFalse(config.exists())
+            self.assertFalse(app._proofread_auto())
+
+    def test_passive_check_does_not_persist_but_alt_p_on_checked_draft_does(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            app, _ = make_app(environ={"OMH_HOME": home, "OMH_PROOFREAD": "1"})
+            app.composer.replace(0, 0, "teh cat")
+            app.proofread_worker = proofread.Worker(lambda where, text: {"matches": []})
+            self._checked(app)
+            self.assertTrue(app.proofread_checked)
+            self.assertFalse(config.exists())
+
+            app._on_input(ALT_P)
+            self.assertEqual(config.read_text(encoding="utf-8"), '{\n  "enabled": true\n}\n')
+
+    def test_saved_false_overrides_env_but_manual_check_does_not_rewrite_it(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            config.parent.mkdir()
+            config.write_text('{"enabled": false}\n', encoding="utf-8")
+            app, client = make_app(environ={"OMH_HOME": home, "OMH_PROOFREAD": "1"})
+            app.composer.replace(0, 0, "teh cat")
+            sent = []
+            app.proofread_worker = proofread.Worker(lambda where, text: (sent.append(text), {"matches": []})[1])
+            with patch.object(app, "clock", return_value=10) as clock:
+                app._take_proofread()
+                clock.return_value = 20
+                app._take_proofread()
+                self.assertEqual(sent, [])
+                app._on_input(ALT_P)
+                app.proofread_worker.wait()
+                app._take_proofread()
+            self.assertEqual(sent, ["teh cat"])
+            self.assertEqual(config.read_text(encoding="utf-8"), '{"enabled": false}\n')
+            self.assertEqual(client.calls, [])
+
+    def test_malformed_config_is_not_overwritten_by_alt_p(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            config.parent.mkdir()
+            config.write_text("not json\n", encoding="utf-8")
+            app, _ = make_app(environ={"OMH_HOME": home})
+            app.composer.replace(0, 0, "teh cat")
+            app.proofread_worker = proofread.Worker(lambda where, text: {"matches": []})
+            app._on_input(ALT_P)
+            app.proofread_worker.wait()
+            app._take_proofread()
+            self.assertEqual(config.read_text(encoding="utf-8"), "not json\n")
 
     def test_auto_opt_out_protected_masked_and_owner(self):
         for text, masked, disabled in (("teh", False, True), ("secret", True, False),

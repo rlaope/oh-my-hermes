@@ -2634,6 +2634,12 @@ class App(ModesMixin, AgentViewMixin):
         self.proofread_worker = proofread.Worker()
         omh_home = self._omh_home()
         self.proofread_dictionary = omh_home / proofread.DICTIONARY_FILE if omh_home is not None else None
+        self.proofread_config = omh_home / proofread.CONFIG_FILE if omh_home is not None else None
+        if self.proofread_config is None:
+            self.proofread_preference, self.proofread_preference_initializable = None, False
+        else:
+            self.proofread_preference, self.proofread_preference_initializable = proofread.auto_preference(
+                self.proofread_config)
         # Read on the first check and again as results come in, off the screen's thread (`proofread.DictionaryTask`):
         # a bad dictionary never blocks ordinary proofreading or gets overwritten on save.
         self.proofread_words: frozenset[str] = frozenset()
@@ -6134,6 +6140,7 @@ class App(ModesMixin, AgentViewMixin):
                 and (self.slot is None or (self.slot.method == "clarify" and not self.slot.picking))):
             self._sync_proofread()
             if self.proofread_checked:
+                self._remember_proofread_preference()
                 self._refresh_proofread_dictionary()  # another window may have saved a word since
                 self._open_proofread_issue()
             else:
@@ -6468,8 +6475,20 @@ class App(ModesMixin, AgentViewMixin):
             self.dirty = True
 
     def _proofread_auto(self) -> bool:
-        """Automatic checks are opt-in: only `OMH_PROOFREAD=1` sends a draft without Alt+P."""
+        """A valid saved preference wins; without one, retain the environment fallback."""
+        if self.proofread_preference is not None:
+            return self.proofread_preference
         return self.environ.get("OMH_PROOFREAD") == "1"
+
+    def _remember_proofread_preference(self) -> None:
+        path = self.proofread_config
+        if path is None or not self.proofread_preference_initializable:
+            return
+        self.proofread_preference, self.proofread_preference_initializable, created = proofread.remember_auto_preference(
+            path)
+        if created:
+            self.transcript.add_notice(proofread.AUTO_ENABLED_NOTICE.format(path=path))
+            self.dirty = True
 
     def _start_proofread(self) -> None:
         if self.proofread_worker.pending:
@@ -6600,6 +6619,7 @@ class App(ModesMixin, AgentViewMixin):
         self.proofread_issues = tuple(outcome.issues)
         self._refresh_proofread_dictionary()
         if self.proofread_intent:
+            self._remember_proofread_preference()
             self._open_proofread_issue()
 
     def _proofread_key(self, event: Key | Paste | Mouse) -> None:

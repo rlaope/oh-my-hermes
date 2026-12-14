@@ -7263,9 +7263,10 @@ On other platforms, run your own local LanguageTool server, for example
 Keep it bound to loopback; do not enable public access. OMH does not install or
 start Java or LanguageTool. Launch OMH with
 `OMH_PROOFREAD_URL=http://127.0.0.1:8081/v2/check` (the default) and optionally
-`OMH_PROOFREAD_LANGUAGE=en-US` (default `auto`). Press Alt+P to check the
-draft. Automatic checks are off by default; set `OMH_PROOFREAD=1` and main and
-clarify free-text fields also check after 600 ms quiet and underline issues
+`OMH_PROOFREAD_LANGUAGE=en-US` (default `auto`). Press Alt+P on an eligible draft
+to check it. The first successful check saves automatic checking in
+`$OMH_HOME/proofread/config.json` and emits a one-time notice. Main and clarify free-text fields then check
+after 600 ms quiet across restarts and underline issues
 without interrupting typing. Move the cursor onto an
 underlined issue and press Alt+P, then pick a replacement with arrows and Enter,
 or Cancel/Esc to close. With an OMH home, a spelling issue on one word of
@@ -7276,5 +7277,11 @@ and choose Remove from dictionary to restore them. Alt+P checks immediately if r
 and never opens an unrelated issue elsewhere in the draft. Corrections use normal Ctrl+_
 undo and never send. Missing servers leave the draft unchanged and show a quiet
 inline status, with bounded retry/backoff (Alt+P retries immediately).
+If the check is refused locally or LanguageTool is unavailable or returns an
+error, the config is not written and automatic checking is not enabled yet.
+To disable automatic checks, stop OMH, set `{"enabled": false}` in that config,
+and restart. Alt+P remains available. Before any preference is saved,
+`OMH_PROOFREAD=1` remains the per-process fallback; passive startup and idle do
+not create the config.
 Masked fields, command lines, code, images and paste-chip contents are
 excluded. See [proofreading boundary](OMH-TUI-BOUNDARY.md#proofreading).
