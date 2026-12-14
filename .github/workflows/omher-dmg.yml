@@ -1,0 +1,59 @@
+name: omher DMG
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/omher/**"
+      - ".github/workflows/omher-dmg.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omher-dmg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/omher
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install build tools and dependencies
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm install --global pnpm@11
+          pnpm install --frozen-lockfile
+      # Keep ad-hoc app signing. Only official releases sign updater payloads.
+      - name: Build universal DMG
+        run: |
+          pnpm tauri build --target universal-apple-darwin --bundles app,dmg \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Verify both architectures, signature, bridge and disk image
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle
+          app=macos/omher.app
+          lipo "$app/Contents/MacOS/omher" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          test -f "$app/Contents/Resources/bridge/omher_bridge.py"
+          cd dmg
+          hdiutil verify *.dmg
+          shasum -a 256 *.dmg > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omher-macos-universal
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            apps/omher/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            apps/omher/src-tauri/target/universal-apple-darwin/release/bundle/dmg/SHA256SUMS

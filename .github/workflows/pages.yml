@@ -69,6 +69,7 @@ jobs:
       - name: Stamp the public skill count from skills/*/SKILL.md
         run: python tools/render_site_geo.py --write
       - name: Configure Pages
+        if: github.repository == 'rlaope/oh-my-hermes' || vars.ENABLE_PAGES == 'true'
         uses: actions/configure-pages@v6
         with:
           enablement: true
@@ -98,7 +99,7 @@ jobs:
           path: "_site"
 
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.repository == 'rlaope/oh-my-hermes' || vars.ENABLE_PAGES == 'true')
     needs: build
     runs-on: ubuntu-latest
     permissions:
