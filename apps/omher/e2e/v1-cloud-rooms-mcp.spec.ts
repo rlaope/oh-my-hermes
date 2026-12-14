@@ -131,6 +131,92 @@ test("1B: Multi-Bot Rooms live member editing preserves history and appends syst
   await expect(page.getByTestId("room-sys-2")).toBeVisible();
 });
 
+test("long rooms follow replies, preserve scrollback and expose the whole transcript on demand", async ({ page }) => {
+  const seed = (count: number) => mock("mock.roomSeed", {
+    room_id: "long",
+    members: ["kami", "friren"],
+    events: Array.from({ length: count }, (_, i) => ({
+      seq: i + 1, event_id: `e${i}`, sender: "kami", profile: "kami", kind: "message.member",
+      text: `Row ${i + 1} — ${i % 4 ? "reply" : "**bold** text\n\n- list item"}`,
+    })),
+  });
+  const add = async (count: number) => {
+    await seed(count);
+    await mock("mock.emit", { events: [{ bot: "kami", event: "rooms.changed", room_ids: ["long"] }] });
+  };
+  await seed(96);
+  await page.goto("/");
+  await page.getByTestId("side-room-long").click();
+  const box = page.getByTestId("room-timeline");
+  const rows = box.locator(".rm-msg");
+  const scrollTo = (edge: "top" | "bottom") => box.evaluate(async (el, edge) => {
+    const top = edge === "top" ? 0 : el.scrollHeight - el.clientHeight;
+    if (el.scrollTop === top) return;
+    const scrolled = new Promise<void>((resolve) => el.addEventListener("scroll", () => resolve(), { once: true }));
+    el.scrollTop = top;
+    await scrolled;
+  }, edge);
+  const row = (i: number) => page.getByTestId(`room-msg-${i}`);
+  await expect(row(96)).toBeInViewport();
+  await scrollTo("top");
+  await expect(row(1)).toBeInViewport();
+  await add(97);
+  await expect(box.locator(".rm-show-all")).toBeAttached();
+  await expect(row(1)).toBeInViewport();
+  await scrollTo("bottom");
+  await expect(row(97)).toBeInViewport();
+  await add(600);
+  await expect(row(600)).toBeInViewport();
+  await expect(row(1)).not.toBeAttached();
+  await scrollTo("top");
+  await expect(row(1)).toBeInViewport();
+  await expect(row(600)).not.toBeAttached();
+  await scrollTo("bottom");
+  await expect(row(600)).toBeInViewport();
+  const all = box.locator(".rm-show-all");
+  await all.focus();
+  await expect(all).toBeInViewport();
+  await all.press("Enter");
+  await expect(rows).toHaveCount(600);
+  await expect(box.locator(".rm-history-pages")).toBeFocused();
+  await expect(row(600)).toBeInViewport();
+  await expect(row(1)).toContainText("Row 1");
+});
+
+test("a native whole-room selection includes earlier pages while a partial drag keeps its endpoints", async ({ page }) => {
+  await mock("mock.roomSeed", {
+    room_id: "select",
+    events: Array.from({ length: 240 }, (_, i) => ({
+      seq: i + 1, sender: "user", profile: "user", kind: "message.user", text: `Entry #${i + 1}.`,
+    })),
+  });
+  await page.goto("/");
+  await page.getByTestId("side-room-select").click();
+  const box = page.getByTestId("room-timeline");
+  await expect(page.getByTestId("room-msg-240")).toBeInViewport();
+  const before = await box.evaluate(async (el) => {
+    const bubbles = el.querySelectorAll(".rm-bubble");
+    const range = document.createRange();
+    range.setStart(bubbles[0].querySelector("span")!.firstChild!, 2);
+    range.setEnd(bubbles[bubbles.length - 1].querySelector("span")!.firstChild!, 4);
+    const selection = window.getSelection()!;
+    const changed = new Promise<void>((resolve) => document.addEventListener("selectionchange", () => resolve(), { once: true }));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const text = selection.toString();
+    await changed;
+    return text;
+  });
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(before);
+  await expect(page.getByTestId("room-msg-1")).not.toBeAttached();
+  await box.evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await expect(box.locator(".rm-msg")).toHaveCount(240);
+  const selected = await page.evaluate(() => window.getSelection()?.toString());
+  expect(selected).toContain("Entry #1.");
+  expect(selected).toContain("Entry #240.");
+  await expect(page.getByTestId("room-msg-240")).toBeInViewport();
+});
+
 test("1B-busy: Multi-Bot Rooms disables member toggles while a discussion is active", async ({ page }) => {
   await mock("mock.roomSeed", {
     room_id: "room-busy",

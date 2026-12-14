@@ -367,7 +367,7 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   const store = getStore();
   const tracking = live || open || !!t.fanouts?.length;
   const read = () => tracking ? store.getState().chats[bot] : undefined;
-  const chat = useSyncExternalStore(tracking ? store.subscribe : noUpdates, read, read);
+  const chat = useSyncExternalStore(tracking ? store.subscribeView : noUpdates, read, read);
   const items = chat?.items;
   const entries = open ? groupSteps(t.steps) : [];
   const hidden = hiddenRaw(entries);

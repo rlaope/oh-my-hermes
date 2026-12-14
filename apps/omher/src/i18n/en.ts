@@ -3715,6 +3715,7 @@ export const en = {
   "rooms.deny": "Deny",
   "rooms.retry": "Retry",
   "rooms.discard": "Discard",
+  "rooms.showHistory": "Show the full room history",
   "rooms.reply": "Reply",
   "rooms.replyingTo": "Replying to {who}",
   "rooms.attach": "Attach file",
