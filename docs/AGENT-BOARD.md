@@ -262,6 +262,27 @@ Each observed operation records only its own fact: `create`, `link`,
 not dispatch proof. `complete` proves the completion call landed; it implies
 no review approval, CI result, or merge.
 
+### Require a worker's DAG verification before completion
+
+To opt in, set `OMH_KANBAN_DAG_GUARD=on` in the worker environment before
+the worker defines a run. Keep it set through completion. The default is off.
+At `omh_dag` definition, OMH saves a digest of the dispatcher-owned task,
+native run ID, board and pinned database with the DAG. The guard requires a
+Hermes host that exposes `agent.delegation_context.owned_kanban_task` and
+those dispatcher pins. It never infers a link from a title or workspace.
+
+When the worker calls `kanban_complete`, the plugin checks matching DAGs
+in that conversation. Each active `verify` node needs an accepted attempt.
+If a verifier is held, inspect `omh_dag action=status` for the named run.
+A node with `local=true` needs eligible local inference even when the tests
+run in the workspace. Parent test results alone cannot settle a held node.
+Use `kanban_block` to report a hold you cannot resolve.
+
+This check skips cancelled, unreadable and unbound runs, including DAGs
+defined before opt-in. It leaves `kanban_request_review`, other dispatches
+and manual board edits alone. Existing task receipt and lineage checks
+still apply independently.
+
 ## Native boundaries (observed on the reviewed host)
 
 These are host facts recorded as data, not OMH failures.
