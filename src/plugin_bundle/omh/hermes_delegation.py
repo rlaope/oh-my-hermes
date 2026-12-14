@@ -2671,6 +2671,7 @@ COMPLETED_LINGER_SECONDS = 15 * 60
 # Children older than this are history, not HUD material, regardless of state.
 _SESSION_WINDOW_SECONDS = 6 * 3600
 _ACTION_LIMIT = 140
+_PARENT_TITLE_LIMIT = 80
 _ROW_LIMIT = 8
 # How many delegate children one state.db read selects, newest first.
 _CHILD_SELECT_LIMIT = 32
@@ -3336,6 +3337,8 @@ def _query_state_db(
         "children": [],
         "delegation_states": {},
         "parent_models": {},
+        # The delegating chat's title, where Hermes named it: a global row says which chat it works for.
+        "parent_titles": {},
         "owners": frozenset(),
         "scope": "global",
         # How the read went, so a caller that lists children can say a read
@@ -3422,13 +3425,16 @@ def _query_state_db(
         result["children"] = children
         children_read = True
 
+        title_column = "title" if "title" in session_columns else "NULL"
         for parent_id in parents_needed:
             cursor = connection.execute(
-                "SELECT model FROM sessions WHERE id = ?", (parent_id,)
+                f"SELECT model, {title_column} FROM sessions WHERE id = ?", (parent_id,)
             )
             row = cursor.fetchone()
             if row:
                 result["parent_models"][parent_id] = _text(row[0])
+                if row[1]:
+                    result["parent_titles"][parent_id] = _text(row[1], limit=_PARENT_TITLE_LIMIT)
 
         if children:
             placeholders = ",".join("?" for _ in children)
@@ -3864,6 +3870,11 @@ def read_hermes_native_subagents(
             "delegation_id": delegation_id,
             "model_attestation": attestation,
         }
+        if payload["scope"] == "global":
+            # Rows of every chat: each names the chat that delegated it, so a surface can label it.
+            row["parent_session"] = child["parent_id"]
+            if state["parent_titles"].get(child["parent_id"]):
+                row["parent_title"] = state["parent_titles"][child["parent_id"]]
         if route_provider:
             row["provider_source"] = "model_provider_routes"
         elif usage.get("billing_provider"):

@@ -773,11 +773,15 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
                 "write_scope, role, owner, local, read_only)", "write_scope, role, owner, local)", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
-        # The node `local` field (+37, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry) is stripped next, then `owner`.
+        # The node `local` field (+37) and inference description (+145, #3602) are stripped next, then `owner`.
         def without_local(target: dict) -> int:
             before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
             local = target["parameters"]["properties"]["nodes"]["items"]["properties"].pop("local")
-            self.assertEqual(local, {"type": "boolean"})
+            self.assertEqual(local, {
+                "type": "boolean",
+                "description": "True requires an eligible local model_map option for inference, "
+                               "even for verify. It does not control where shell commands run.",
+            })
             self.assertEqual(target["description"].count("write_scope, role, owner, local)"), 1)
             target["description"] = target["description"].replace(
                 "write_scope, role, owner, local)", "write_scope, role, owner)", 1)
@@ -894,7 +898,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_criteria(legacy), 226 + 95 + 8)
         self.assertEqual(without_identity(legacy), 122)
         self.assertEqual(without_read_only(legacy), 45)
-        self.assertEqual(without_local(legacy), 37)
+        self.assertEqual(without_local(legacy), 37 + 145)
         # The approved (pre-change) node owner enum and its description clause are stripped as before; this is the
         # approved baseline the hash pins, so its size is not a funded delta.
         approved_owner = legacy["parameters"]["properties"]["nodes"]["items"]["properties"].pop("owner")
@@ -925,7 +929,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_criteria(live), 226 + 95 + 8)
         self.assertEqual(without_identity(live), 122)
         self.assertEqual(without_read_only(live), 45)
-        self.assertEqual(without_local(live), 37)
+        self.assertEqual(without_local(live), 37 + 145)
         # The node `owner` field, with its clause, is 132 characters now (114 for the pattern field, 18 for the clause);
         # the approved enum form was 70, so the funded growth is 62.
         self.assertEqual(without_owner(live), 132)
@@ -934,7 +938,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 20 + 85 + 70 + 62 + 3 + 37 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

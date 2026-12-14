@@ -300,7 +300,7 @@ except ImportError:  # pragma: no cover - standalone plugin hosts keep the fallb
 def _router_policy_module() -> object | None:
     """`routing.policy` when the router is importable, else None.
 
-    Resolved at call time, like `_user_trigger_pack_route_decision` below, and
+    Resolved at call time, like `_trigger_pack_route_decision` below, and
     for the same reason: a module-level `from ...routing.policy import` that
     runs while `policy` is half-initialised raises the ImportError the
     standalone-host fallback catches, and the process then keeps the
@@ -5708,7 +5708,7 @@ def _awareness_context_matches_message_cached(message: str) -> tuple[bool, str]:
         or _spend_awareness_marked(raw_text)
         or _data_share_awareness_marked(raw_text)
         or show_reel_request_admitted(raw_text)
-        or _user_trigger_pack_hinted(message)
+        or _trigger_pack_hinted(message)
     )
     # `degraded[0][1]` is lossless here because the `_localized_routing_text`
     # call above is the sole guarded call in this function body, so the
@@ -6128,13 +6128,11 @@ def _awareness_route_hint_cached(
                 )
                 del hints[hint_limit:]
         if not hints:
-            # Last resort, and only here: every rule above reads shipped cue
-            # phrases, so a message whose only trigger lives in the person's own
-            # language pack falls through all of them. The original message goes
-            # in because the router has to see what the router saw.
-            user_pack_hint = _user_trigger_pack_route_hint(message)
-            if user_pack_hint:
-                hints.append(user_pack_hint)
+            # The hint rules cover only some pack phrases. Ask the router
+            # about the original message only when every rule stayed silent.
+            pack_hint = _trigger_pack_route_hint(message)
+            if pack_hint:
+                hints.append(pack_hint)
     control = dag_ulw_control(matching_message)
     if control:
         # A stop or status word for the dag-ulw run in progress: that run's own action, and no other hint, so
@@ -8457,7 +8455,7 @@ def _long_document_request_signal(text: str) -> bool:
     return _long_document_guard_applies(normalized, _routing_tokens(normalized))
 
 
-def _user_trigger_pack_route_decision(message: str) -> dict[str, str]:
+def _trigger_pack_route_decision(message: str) -> dict[str, str]:
     """Ask the router itself; empty in a standalone host with no `omh` package.
 
     The import is deferred to call time on purpose, unlike the module-level
@@ -8475,50 +8473,23 @@ def _user_trigger_pack_route_decision(message: str) -> dict[str, str]:
     was empty in every Hermes chat (#2129).
     """
     try:
-        from ...routing.chat import user_trigger_pack_route_hint
+        from ...routing.chat import trigger_pack_route_hint
     except ImportError:
         try:
-            from omh.routing.chat import user_trigger_pack_route_hint
+            from omh.routing.chat import trigger_pack_route_hint
         except ImportError:  # pragma: no cover - exercised by standalone plugin hosts.
             return {}
-    return user_trigger_pack_route_hint(message)
+    return trigger_pack_route_hint(message)
 
 
-def _user_trigger_pack_hinted(message: str) -> bool:
-    """Whether this OMH home's own trigger language pack earns the message a route hint (#2284).
-
-    The markers `awareness_context_matches_message` reads are shipped cues and
-    ASCII tokens, so a later turn written wholly in a pack's language (Cyrillic,
-    say) armed nothing and its route hint was never recomputed, while the same
-    message on a first turn was hinted. This asks the hint bridge itself rather
-    than whether a pack phrase appears: a phrase whose words the pack holds back
-    scores as a phrase only and never dispatches, and the bridge answers only a
-    dispatch, so arming on the phrase alone refreshed context for a turn that
-    had no hint to show. The bridge reads the phrase with the router's word
-    edges, so a phrase inside a longer word arms nothing either. With no user
-    pack installed the bridge answers from a cached empty tuple.
-
-    `_user_trigger_pack_route_decision` carries the deferred, doubly guarded
-    import; a standalone plugin host has no router to ask and arms nothing here.
-    """
-    return bool(_user_trigger_pack_route_decision(message))
+def _trigger_pack_hinted(message: str) -> bool:
+    """Refresh later turns only for a pack dispatch, as on the first turn (#2284)."""
+    return bool(_trigger_pack_route_decision(message))
 
 
-def _user_trigger_pack_route_hint(message: str) -> dict[str, object]:
-    """Build the hint a person's own trigger language pack earns (#1535).
-
-    The rule table above carries shipped cue phrases only, so a language added
-    through `<omh-home>/routing/trigger-packs/` reached scoring and never this
-    rail. Teaching the table to read pack files would put a second, blinder
-    matcher beside the router; instead this asks the router for the decision it
-    already made, exactly as the long-document guard above does, so a hinted
-    workflow is by construction the workflow the message routes to.
-
-    A standalone plugin host has no installed `omh` package to ask, so the
-    guarded import leaves this inert there and the rail keeps today's shape.
-    Callers reach it only when no rule fired, so no existing hint can move.
-    """
-    decision = _user_trigger_pack_route_decision(message)
+def _trigger_pack_route_hint(message: str) -> dict[str, object]:
+    """Render the router's pack decision using the workflow's existing hint card."""
+    decision = _trigger_pack_route_decision(message)
     if not decision:
         return {}
     workflow = str(decision.get("workflow") or "")
@@ -8551,7 +8522,12 @@ def _user_trigger_pack_route_hint(message: str) -> dict[str, object]:
     # decision does not rest on; the cue falls back to the rule id and the reason
     # drops the causal claim with it.
     matched_phrase = str(decision.get("matched_phrase") or "")
-    if matched_phrase:
+    hint_id = "user_trigger_pack"
+    if decision.get("origin") == "shipped":
+        hint_id = "shipped_trigger_pack"
+        matched_cue = matched_phrase
+        reason = "The router matched a bundled language pack phrase and dispatches to this workflow."
+    elif matched_phrase:
         matched_cue = matched_phrase
         reason = (
             "A trigger language pack installed in this OMH home names this phrase for this workflow, "
@@ -8564,7 +8540,7 @@ def _user_trigger_pack_route_hint(message: str) -> dict[str, object]:
             "the router weighed the whole message and dispatches it to this workflow."
         )
     hint: dict[str, object] = {
-        "id": "user_trigger_pack",
+        "id": hint_id,
         "workflow": workflow,
         "lane": lane,
         "next_action": next_action,

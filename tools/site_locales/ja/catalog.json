@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "a82c8ea7da350f6badc8a8e8b7439dfefcb7130e",
+  "source_commit": "19a12ed0187d256c16871d460b29026ee944cd13",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -66,7 +66,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "45392ce4160d805f065deea462680116b083651e3c89cc82d683e32dbb499b1f",
+        "site/index.html": "fe739bde9b29c9d8858525fcc8f2ded68ab47b7a14a94d3db4cf0f4a3bc20ef2",
         "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329"
       },
       "metadata": {

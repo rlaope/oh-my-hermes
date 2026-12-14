@@ -117,6 +117,10 @@ export function useQuery(options) {
     globalThis.__omh.statsQuery = options
     return globalThis.__omh.stats
   }
+  if (options.queryKey[1] === 'hud-all') {
+    globalThis.__omh.allQuery = options
+    return globalThis.__omh.all
+  }
   globalThis.__omh.lastQuery = options
   return globalThis.__omh.query
 }
@@ -149,7 +153,7 @@ const [pluginPath, scenariosPath, formatterCasesPath] = process.argv.slice(2)
 globalThis.__omh = {
   gateway: 'open', stored: null, model: '', usage: null, focused: '', breakdown: undefined, requests: [],
   query: { data: undefined, error: null }, lastQuery: null, context: { data: undefined, error: null }, contextQuery: null,
-  stats: { data: undefined, error: null }, statsQuery: null,
+  stats: { data: undefined, error: null }, statsQuery: null, all: { data: undefined, error: null }, allQuery: null,
   revealed: [], notified: [], tips: [], dots: [], badges: []
 }
 const styleEvents = []
@@ -250,6 +254,13 @@ for (const [name, scenario] of Object.entries(scenarios)) {
   }
   globalThis.__omh.context = { data: scenario.breakdown, error: null }
   globalThis.__omh.stats = { data: scenario.stats, error: null }
+  // Every chat's read, for a scenario that picks it; the pane's local storage, for one that names what it kept.
+  globalThis.__omh.all = { data: scenario.allData, error: scenario.allError ? new Error(scenario.allError) : null }
+  globalThis.__omh.allQuery = null
+  if (scenario.storage) {
+    const kept = { ...scenario.storage }
+    globalThis.localStorage = { getItem: key => (key in kept ? kept[key] : null), setItem: (key, value) => { kept[key] = String(value) } }
+  } else delete globalThis.localStorage
   globalThis.__omh.lastQuery = null
   globalThis.__omh.contextQuery = null
   globalThis.__omh.statsQuery = null
@@ -284,6 +295,9 @@ for (const [name, scenario] of Object.entries(scenarios)) {
   const asked = globalThis.__omh.contextQuery
   if (asked) await asked.queryFn()
   const counted = globalThis.__omh.statsQuery
+  const everyChat = globalThis.__omh.allQuery
+  const restBeforeAll = restCalls.length
+  if (everyChat && everyChat.enabled) await everyChat.queryFn()
   const sentinel = { previous: true }
   renders[name] = {
     byId,
@@ -302,6 +316,7 @@ for (const [name, scenario] of Object.entries(scenarios)) {
         }
       : null,
     stats: counted ? { enabled: counted.enabled, queryKey: counted.queryKey } : null,
+    allChats: everyChat ? { enabled: everyChat.enabled, queryKey: everyChat.queryKey, asked: restCalls.slice(restBeforeAll) } : null,
     restCalls: [...restCalls],
     revealed: clicked,
     tips: [...globalThis.__omh.tips],
@@ -1080,6 +1095,71 @@ SCENARIOS["runtime_only"] = {
     "data": {"active": True, "runtime": {"recent": True, "workflow": "fanout"}, "subagents": {"rows": []}, "todo": {"status": "absent"}},
 }
 SCENARIOS["global_idle"] = {**SCENARIOS["no_todo_declared"], "stored": None}
+
+# A dag run as the reader really draws it (a ledger graph is `native`), beside a running child no node of it binds:
+# the child is drawn under Outside DAG, and its own native row is all this chat's read lists.
+OUTSIDE_RUNNING_ROW = {**RUNNING_ROW, "task_id": "a3f9c1e2", "action": "Fix the typo"}
+SCENARIOS["dag_outside_running_native"] = {
+    **SCENARIOS["open_with_payload"],
+    "data": {
+        **ESTABLISHED_PAYLOAD,
+        "subagents": {**ESTABLISHED_PAYLOAD["subagents"], "active": 1, "running": 1, "completed": 0,
+                      "rows": [OUTSIDE_RUNNING_ROW]},
+        "delegation_graph": {
+            **OUTSIDE_DAG_GRAPH,
+            "source": "native",
+            "nodes": [
+                {**node, "state": "running", "status": "running"} if node.get("outside_dag") else node
+                for node in OUTSIDE_DAG_GRAPH["nodes"]
+            ],
+        },
+    },
+}
+# AGENTS switched to every chat (kept in the pane's local storage): this chat's own row, another chat's titled row,
+# and one an older backend could not name.
+EVERY_CHAT_PAYLOAD = {
+    **ESTABLISHED_PAYLOAD,
+    "subagents": {
+        **ESTABLISHED_PAYLOAD["subagents"], "scope": "global", "active": 3, "running": 2, "completed": 1,
+        "rows": [
+            {**RUNNING_ROW, "scope": "global", "parent_session": "20260924_101010_abc123", "parent_title": "Pane work"},
+            {**RUNNING_ROW, "scope": "global", "task_id": "f0e1d2c3", "action": "Summarise the release",
+             "parent_session": "20260924_090000_other", "parent_title": "Release notes"},
+            {**DONE_ROW, "scope": "global", "task_id": "0a0b0c0d", "action": "Old backend row"},
+        ],
+    },
+    "delegation_graph": OUTSIDE_DAG_GRAPH,
+}
+SCENARIOS["agents_every_chat"] = {
+    **SCENARIOS["open_with_payload"],
+    "storage": {"omh-pane-agents-scope": json.dumps({"all": True})},
+    "allData": EVERY_CHAT_PAYLOAD,
+}
+SCENARIOS["agents_every_chat_pending"] = {**SCENARIOS["agents_every_chat"], "allData": None}
+SCENARIOS["agents_every_chat_failed"] = {**SCENARIOS["agents_every_chat"], "allData": None, "allError": "HTTP 500"}
+SCENARIOS["agents_every_chat_failed_with_routes"] = {
+    **SCENARIOS["agents_every_chat_failed"],
+    "data": {
+        **ESTABLISHED_PAYLOAD,
+        "maestro": {"active": 1, "running": 1, "rows": [
+            {"task_id": "run-42", "role": "maestro", "action": "Refactor the router", "state": "running",
+             "model": "gpt-5.6", "executor": "codex", "elapsed_seconds": 30},
+        ]},
+    },
+}
+SCENARIOS["agents_every_chat_no_focus"] = {
+    **SCENARIOS["agents_every_chat"],
+    "stored": None,
+    "data": EVERY_CHAT_PAYLOAD,
+}
+SCENARIOS["dag_outside_capped_native"] = {
+    **SCENARIOS["dag_outside_running_native"],
+    "data": {
+        **SCENARIOS["dag_outside_running_native"]["data"],
+        "subagents": {**ESTABLISHED_PAYLOAD["subagents"], "active": 1, "running": 1, "completed": 0, "rows": [],
+                      "hidden_rows": 1, "hidden_in_graph": 1},
+    },
+}
 
 # A session's dag runs as the backend lists them, newest first.
 DAG_RUNS = [
@@ -1954,7 +2034,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(sections["CATCHES"], ["Nothing caught in this session"])
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
         self.assertEqual(sections["AGENTS"], [
-            "2 subagents · ● 1", "2",
+            "2 subagents · ● 1", "2", "This session", "All sessions",
             "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
             "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
         ])
@@ -2006,7 +2086,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         ])
         self.assertEqual(sections["PLAN"], ["Ship the pane", "✓ 1/2 (1 skipped)", "✓", "Build it", "–", "Benchmark it", "↳ no bench harness"])
         self.assertEqual(sections["AGENTS"], [
-            "2", "⠋", "Refactor the router", "run-42", "(codex/maestro gpt-5.6)", "30s",
+            "2", "This session", "All sessions", "⠋", "Refactor the router", "run-42", "(codex/maestro gpt-5.6)", "30s",
             "▲", "Triage the flaky suite", "kb-7", "kanban/unassigned(gpt-5.6:medium)", "review", "1m 1s", "+2 more",
         ])
         # A pane naming its chat never draws the home's runtime graph: it may be another session's.
@@ -2073,7 +2153,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(sections["PLAN"], ["No plan yet", "Starts when an OMH workflow runs or a todo checklist is created."])
         self.assertEqual(sections["CATCHES"], ["Nothing caught in this session"])
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
-        self.assertEqual(sections["AGENTS"], ["No subagents or routes in this session"])
+        self.assertEqual(sections["AGENTS"], ["This session", "All sessions", "No subagents or routes in this session"])
 
     def test_a_reader_error_record_is_shown_as_a_quiet_notice(self) -> None:
         render = self._drive()["renders"]["reader_error"]
@@ -2232,40 +2312,46 @@ class DesktopPluginNodeTests(unittest.TestCase):
         # instead of contradicting DAG with "No subagents or routes in this session/chat".
         single = self._sections("all_in_dag_single")
         self.assertEqual(single["AGENTS"], [
+            "This session", "All sessions",
             "1 subagent shown in DAG above",
             "Subagents outside the DAG and OMH routes appear here.",
         ])
         settled = self._sections("all_in_dag_settled")
         self.assertEqual(settled["AGENTS"], [
+            "This session", "All sessions",
             "2 subagents shown in DAG above",
             "Subagents outside the DAG and OMH routes appear here.",
         ])
         failed = self._sections("failed_without_running")
         self.assertEqual(failed["AGENTS"], [
+            "This session", "All sessions",
             "2 subagents shown in DAG above",
             "Subagents outside the DAG and OMH routes appear here.",
         ])
         ko_settled = self._sections("all_in_dag_settled", korean=True)
         self.assertEqual(ko_settled["에이전트"], [
+            "이 세션", "모든 세션",
             "하위 에이전트 2개가 위 DAG에 표시됨",
             "DAG 밖의 하위 에이전트와 OMH 경로가 여기에 표시됩니다.",
         ])
         # Unstarted dag-ulw/team waiting/prepared nodes (no session_tail) are not subagents yet.
         self.assertEqual(
             self._sections("unstarted_native_dag")["AGENTS"],
-            ["No subagents or routes in this session"],
+            ["This session", "All sessions", "No subagents or routes in this session"],
         )
         # Counts-only and layered-cut native DAG graphs include executed hidden lanes in inGraph.
         self.assertEqual(self._sections("counts_only_no_rows")["AGENTS"], [
+            "This session", "All sessions",
             "500 subagents shown in DAG above",
             "Subagents outside the DAG and OMH routes appear here.",
         ])
         self.assertEqual(self._sections("cut_settled_no_rows")["AGENTS"], [
+            "This session", "All sessions",
             "6 subagents shown in DAG above",
             "Subagents outside the DAG and OMH routes appear here.",
         ])
         self.assertEqual(self._sections("inactive_lanes")["AGENTS"], [
-            "2 subagents · ● 1", "2",
+            "2 subagents · ● 1", "2", "This session", "All sessions",
             "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
             "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
         ])
@@ -2643,6 +2729,55 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual((model["seconds"], model["timed"]), (87, 3))
         self.assertEqual(model["models"], [["glm-5.3-flash", 1, 940], ["claude-haiku-5-5", 2, 0]])
 
+    def test_agents_lists_a_running_child_the_drawn_run_does_not_bind(self) -> None:
+        """Seen live: DAG drew `Outside DAG 1 ●` while AGENTS said it had no subagents. The child is AGENTS' row."""
+        sections = self._sections("dag_outside_running_native")
+        self.assertIn("Outside DAG", sections["DAG"])
+        self.assertNotIn("No subagents or routes in this session", sections["AGENTS"])
+        self.assertIn("Fix the typo", sections["AGENTS"])
+        self.assertEqual(sections["AGENTS"][0], "1 subagent · ● 1")
+        # Counted once each: the child by its row, the run's running lane by the graph (1 + 1).
+        self.assertEqual(self._drive()["renders"]["dag_outside_running_native"]["tally"]["running"], 2)
+
+    def test_agents_can_list_every_chat_each_row_naming_its_chat(self) -> None:
+        """The choice is read from the pane's local storage; every chat is one unscoped read, polled only then."""
+        render = self._drive()["renders"]["agents_every_chat"]
+        self.assertEqual(render["allChats"]["enabled"], True)
+        self.assertEqual(render["allChats"]["queryKey"], ["omh", "hud-all"])
+        self.assertEqual(render["allChats"]["asked"], ["/hud"])
+        # The pane's own read stays this chat's.
+        self.assertEqual(render["queryKey"][2], "20260924_101010_abc123")
+        agents = self._sections("agents_every_chat")["AGENTS"]
+        self.assertEqual(agents[:4], ["3 subagents · ● 2", "3", "This session", "All sessions"])
+        self.assertEqual(self._classed(render, "omh-agent-chat"), ["in this session", "in Release notes", "in another session"])
+        self.assertIn("Summarise the release", agents)
+        pressed = [cell for cell in render["structure"] if cell["className"] == "omh-pane-seg-b"]
+        self.assertEqual([cell["text"] for cell in pressed][-2:], ["This session", "All sessions"])
+
+    def test_agents_for_this_chat_reads_no_other_chat(self) -> None:
+        """Mutation: poll every chat while AGENTS shows this one, or label this chat's rows with a chat."""
+        render = self._drive()["renders"]["open_with_payload"]
+        self.assertEqual(render["allChats"]["enabled"], False)
+        self.assertEqual(render["allChats"]["asked"], [])
+        self.assertEqual(self._classed(render, "omh-agent-chat"), [])
+
+    def test_every_chat_says_pending_or_unavailable_rather_than_none(self) -> None:
+        self.assertEqual(self._sections("agents_every_chat_pending")["AGENTS"], ["This session", "All sessions", "Reading every session…"])
+        self.assertEqual(
+            self._sections("agents_every_chat_failed")["AGENTS"],
+            ["This session", "All sessions", "Not available: the OMH backend did not answer for every session"],
+        )
+        failed_with_routes = self._sections("agents_every_chat_failed_with_routes")["AGENTS"]
+        self.assertIn("Not available: the OMH backend did not answer for every session", failed_with_routes)
+        self.assertIn("Refactor the router", failed_with_routes)
+
+    def test_every_chat_without_focused_session_keeps_parent_chat_labels(self) -> None:
+        render = self._drive()["renders"]["agents_every_chat_no_focus"]
+        self.assertEqual(self._classed(render, "omh-agent-chat"), ["in Pane work", "in Release notes", "in another session"])
+
+    def test_capped_outside_dag_lane_stays_counted_in_header_tally(self) -> None:
+        self.assertEqual(self._drive()["renders"]["dag_outside_capped_native"]["tally"]["running"], 2)
+
     def test_a_large_run_is_cards_folded_past_its_frontier(self) -> None:
         """Mutation: fall back to text past a lane count, or draw every far-off layer open by default."""
         render = self._drive()["renders"]["dag_beyond_cards"]
@@ -2658,7 +2793,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(self._classed(render, "omh-pane-fig-v"), [])
         self.assertIn("Step 0 (blocks 16)", self._classed(render, "omh-pane-dv-chip-t"))
         # The fold modes are buttons in the graph's heading, not entries in the View menu.
-        self.assertEqual(self._classed(render, "omh-pane-seg-b"), ["Auto", "Focus", "Unfold all", "Fold all"])
+        self.assertEqual(self._classed(render, "omh-pane-seg-b"), ["Auto", "Focus", "Unfold all", "Fold all", "This session", "All sessions"])
 
     def test_the_view_menu_is_drawn_opaque(self) -> None:
         """Mutation: draw the menu in the card token, which is nearly clear and lets the pane show through."""

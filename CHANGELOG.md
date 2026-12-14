@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: the pane's AGENTS section no longer says a chat has no subagents while one runs, and can list
+  every chat's (#3580 by @AnthonyFrancis).** A dag run's child that no node of the run binds was drawn under DAG's
+  "Outside DAG" group but left out of AGENTS, which then read "No subagents or routes in this chat". AGENTS now lists
+  that child as the pane's design says (a subagent a drawn run binds is a node of DAG; every other one is a row of
+  AGENTS), and the header counts it once (keeping its graph lane counted when the activity-row cap drops the row). A
+  "This chat | All chats" switch in AGENTS, remembered with the section folds, lists every chat's subagents from the
+  reader's unscoped `/hud` (pinned to the focused chat's HUD owner scope on scoped hosts), polled only while it is on;
+  each row names its chat ("in this chat", the delegating chat's title, or "in another chat"). The native subagent
+  reader now adds `parent_session` and, where Hermes titled the chat, `parent_title` to rows it reads for every chat;
+  session-scoped rows are unchanged.
 - **Per-category execution protocols and model-family micro-hints for delegated children (`omh.category-protocol`).**
   Every OMH mixture category (all 19 shipped categories plus the `review` → `review-deep` alias) now carries a concise 25–45 token execution protocol with targeted model-family micro-hints, delivered via a dedicated child-only `omh.category-protocol` system prompt section when `subagent_start` binds the child to an OMH category (through `omh_delegate_route` provenance or `omh_dag` node bindings, including under Hermes' `model_map` backend). Non-child sessions, unrouted children, and custom-identity nodes receive empty text so their prompts and section budgets stay unchanged. Measured subscription A/B across all 19 categories on `claude-sonnet-5-5` lifted rubric scores from 52/61 (85.2%) to 60/61 (98.4%) and full passes from 12/19 to 18/19 while cutting average output tokens (-6.2%) and average latency (-3.0%); `claude-haiku-5-5` rose from 49/61 (80.3%) to 55/61 (90.2%) and 11/19 to 14/19 full passes with -6.2% output tokens.
 - **Hermes `advanced-delegation` (`model_map`) interop handles Daybreak routes, saved presets, quoted escapes, block scalars, and provider aliases.**

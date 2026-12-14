@@ -90,6 +90,7 @@ from ..delegation_routing import _config_path, _read_config_snapshot, read_deleg
 from ..hermes_delegation import effective_mixture_category_chains, load_model_provider_routes
 from ..host_observation import host_session_id
 from ..host_process import process_alive
+from ..kanban_dag_guard import worker_binding
 from ..named_owner_choice import turn_owners
 from .. import user_owner_ids
 from ..user_owner_ids import configured_owner_ids
@@ -238,7 +239,9 @@ OMH_DAG_SCHEMA = {
                         "role": {"type": "string", "enum": list(dag_run.ROLES)},
                         "owner": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$",
                                   "description": "Coding owner: built-in or configured id."},
-                        "local": {"type": "boolean"},
+                        "local": {"type": "boolean",
+                                  "description": "True requires an eligible local model_map option for inference, "
+                                                 "even for verify. It does not control where shell commands run."},
                         "read_only": {"type": "boolean"},
                         "identity": {"type": "string",
                                      "description": "Optional identity reference: builtin:<name> or custom:<name>."},
@@ -668,6 +671,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
             if configured:
                 # The configured ids frozen now: a later edit to the operator file cannot retarget the run.
                 record["registered_owners"] = sorted({*record.get("registered_owners", []), *configured})
+        if binding := worker_binding():
+            record["kanban_dispatch"] = binding
         workspace = _workspace_root(task)
         if workspace:
             # The root a node's write_scope is read against (`dag_scope_guard`), fixed here so a child's `cd` cannot

@@ -476,15 +476,16 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
 @property --reveal{syntax:"<number>";inherits:true;initial-value:1}
 @property --lit{syntax:"<number>";inherits:true;initial-value:0}
 .dlbeam{position:fixed;inset:0;width:100%;height:100%;z-index:51;pointer-events:none}
-.omher{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:100svh;padding:var(--pt) var(--gut) clamp(64px,8vh,104px);text-align:center;overflow:hidden;overflow:clip;
-  --pt:clamp(68px,6.8svh,84px);--tf:clamp(36px,min(5.2vw,6.4svh),72px);--gt:clamp(16px,2.2svh,24px);
-  /* ~10% wider & taller hero window (~1180x720 at 1440x900, up to 1300x794 on wider displays) */
-  --ww:max(320px,min(1300px,82vw,calc((100svh - 108px) * 1817 / 1109)))}
-.omher__stage{position:relative;z-index:2;order:1;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:var(--gt)}
+.omher{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:calc(100svh - 8px);padding:var(--pt) var(--gut) clamp(88px,11vh,144px);text-align:center;overflow:hidden;overflow:clip;
+  --pt:clamp(76px,9svh,104px);--tf:clamp(40px,min(6.0vw,7.8svh),86px);--gt:clamp(24px,4svh,44px);
+  /* ~10% wider hero window (~1152x703 at 1440x900, up to 1260x769 on wider displays) while keeping the download bar inside the sticky viewport */
+  --ww:max(320px,min(1260px,80vw,calc((100svh - 178px) * 1817 / 1109)))}
+@media (min-width:761px){.omher{min-height:175svh}}
+.omher__stage{position:sticky;top:max(68px,calc((100svh - var(--ww) * 1109 / 1817 - 70px) / 2));z-index:2;order:1;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:var(--gt)}
 .omher__shot{position:relative;z-index:2;flex:none;width:var(--ww);max-width:100%;margin:0 auto;
   --win-l:.14167;--win-t:.05246;--win-w:.75708;--win-h:.89508;--win-ar:1817 / 1109;--win-dy:0;--win-rot:0deg;
   --reveal:1;--lit:.9;--bx:80%;--gx:600px;--gy:300px;--glare:0;--hit:0;
-  animation:omher-rise .55s cubic-bezier(.16,1,.3,1) .12s backwards}
+  transform-origin:50% 50%;backface-visibility:hidden}
 .omher__shot::before{content:"";position:absolute;left:-4%;right:-4%;top:-6%;bottom:-8%;z-index:-1;pointer-events:none;
   background:radial-gradient(closest-side,rgba(108,72,181,.055),rgba(143,69,135,.018) 58%,transparent)}
 .omher__win{position:relative;display:block;width:100%;aspect-ratio:var(--win-ar);overflow:hidden;border-radius:10px;background:#08070d;
@@ -535,18 +536,20 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
 .omher__lbody iframe{position:absolute;left:0;top:0;width:1320px;border:0;transform-origin:0 0;background:#08070d;color-scheme:dark}
 .nav > a.dlpill.is-hot{box-shadow:-10px 10px 28px -6px rgba(108,72,181,.7),0 14px 32px -6px rgba(143,69,135,.55),10px 10px 28px -6px rgba(206,143,210,.65),0 0 0 1px #fff,0 0 14px 2px rgba(185,163,233,.5)}
 @keyframes omher-rise{from{opacity:0;transform:translateY(14px)}}
+@keyframes omher-fade{from{opacity:0}}
 @keyframes omher-top{from{opacity:0;transform:translateY(-8px)}}
 .top__in{animation:omher-top .28s cubic-bezier(.16,1,.3,1) backwards}
 .omher__t{animation:omher-rise .46s cubic-bezier(.16,1,.3,1) .04s backwards}
 .omher__d{animation:omher-rise .46s cubic-bezier(.16,1,.3,1) .09s backwards}
+.omher__win{animation:omher-fade .28s ease .14s backwards}
 .omher__get{animation:omher-rise .48s cubic-bezier(.16,1,.3,1) .18s backwards}
 .omher__cmd{animation:omher-rise .48s cubic-bezier(.16,1,.3,1) .23s backwards}
-@media (prefers-reduced-motion:reduce){.top__in,.omher__t,.omher__d,.omher__shot,.omher__get,.omher__cmd,.omher__try::before{animation:none}.omher__live{transition:none}}
+@media (prefers-reduced-motion:reduce){.top__in,.omher__t,.omher__d,.omher__win,.omher__shot,.omher__get,.omher__cmd,.omher__try::before{animation:none}.omher__live{transition:none}}
 .omher__meta{position:relative;z-index:2;order:0;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:10px}
 .omher__t{margin:0;min-height:0;font:650 var(--tf)/1.02 var(--sans);letter-spacing:-.045em;color:var(--ink)}
 .omher__t span{color:#c9c1dc;font-weight:500}
 .omher__d{margin:0;font:450 clamp(16px,1.4vw,20px)/1.35 var(--sans);letter-spacing:-.005em;color:var(--ink-2)}
-.omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:24px;opacity:1}
+.omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:24px;opacity:calc(.55 + .45 * var(--rise,1));transform:translateY(calc((1 - var(--rise,1)) * 10px))}
 .omher__get{position:relative;z-index:2;display:inline-flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;padding:4px;border-radius:999px;border:1px solid rgba(255,255,255,.09);background:rgba(19,17,26,.72);margin:0 auto 14px}
 @media (min-width:1100px){.omher__act{flex-direction:row;justify-content:center;gap:12px}.omher__act .omher__get,.omher__act .omher__cmd{margin:0}}
 .osbtn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:999px;border:1px solid transparent;color:var(--ink-2);font:500 13.5px var(--sans);transition:border-color var(--fast),background var(--fast),color var(--fast),transform var(--fast)}
@@ -574,7 +577,7 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
 .macdlg__x{all:unset;cursor:pointer;padding:6px 14px;border-radius:6px;background:var(--ink);color:#0c0a12;font:600 13px var(--sans)}
 .omher__cmd.is-flash{border-color:var(--pink);transition:border-color var(--fast)}
 @media (max-width:900px){.omher__cmd > div{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 64px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 64px),transparent)}}
-@media (prefers-reduced-motion:reduce){.omher__shot{transform:none!important;opacity:1!important;will-change:auto}.omher__sheen::before{animation:none;display:none}}
+@media (prefers-reduced-motion:reduce){.omher__shot{transform:none!important;opacity:1!important;will-change:auto}.omher__act{opacity:1!important;transform:none!important}.omher__sheen::before{animation:none;display:none}}
 /* the 01-08 rail belongs to the OMH sections; it stays hidden beside the omher block */
 .rail{transition:opacity var(--base) var(--ease)}
 body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
@@ -617,7 +620,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
 @media (prefers-reduced-motion:reduce){.faces__pic > video,.faces__screen > video{display:none}.faces__go{transition:none}}
 @media (max-width:600px){.omher__shot{--win-l:.03611;--win-t:.01625;--win-w:.92917;--win-h:.9675;--win-ar:669 / 774}}
 @media (max-width:760px){.omher__rim{display:none}}
-@media (max-width:760px){.omher{min-height:0;padding:88px 18px 40px;--ww:min(380px,100%)}.omher__stage{position:static;margin-top:24px}.omher__act{margin-top:0}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:8px}.omher__cmd{border-radius:10px}.omher__cmd > div{padding:10px 28px 10px 18px}.omher__d{font-size:16px;max-width:340px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(380px,100%);max-width:none;margin:22px auto 12px}.omher__cmd{width:min(380px,100%)}.omher__cmd > div{padding-right:28px}}
+@media (max-width:760px){.omher{min-height:0;padding:88px 18px 40px;--ww:min(380px,100%)}.omher__stage{position:static;margin-top:24px}.omher__act{margin-top:0;opacity:1;transform:none}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:8px}.omher__cmd{border-radius:10px}.omher__cmd > div{padding:10px 28px 10px 18px}.omher__d{font-size:16px;max-width:340px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(380px,100%);max-width:none;margin:22px auto 12px}.omher__cmd{width:min(380px,100%)}.omher__cmd > div{padding-right:28px}}
 </style>
 
 <title>Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用</title><link rel="canonical" href="https://omher.app/zh/"><meta property="og:title" content="Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用"><meta name="twitter:title" content="Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用"><meta name="description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta name="twitter:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/"><link rel="alternate" hreflang="x-default" href="https://omher.app/"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://omher.app/#website","url":"https://omher.app/zh/","name":"Oh My Hermes","alternateName":["OMH","oh-my-hermes","omher"],"inLanguage":"zh-Hans","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","publisher":{"@id":"https://omher.app/#author"}},{"@type":"SoftwareApplication","@id":"https://omher.app/#software","name":"Oh My Hermes","alternateName":"OMH","url":"https://omher.app/zh/","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://omher.app/assets/og/omh-share.png","sameAs":["https://github.com/rlaope/oh-my-hermes","https://hermes-agent.nousresearch.com/marketplace/omh"],"author":{"@id":"https://omher.app/#author"},"slogan":"连接 AI 同事的 ultrawork 智能体","installUrl":"https://omher.app/install","softwareRequirements":"Hermes Agent (https://github.com/NousResearch/hermes-agent)","inLanguage":"zh-Hans"},{"@type":"SoftwareApplication","@id":"https://omher.app/#omher","name":"omher","description":"omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。","url":"https://omher.app/#omher","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/rlaope/oh-my-hermes/releases?q=omher","image":"https://omher.app/assets/og/omh-share.png","author":{"@id":"https://omher.app/#author"},"isPartOf":{"@id":"https://omher.app/#software"},"sameAs":["https://github.com/rlaope/oh-my-hermes/tree/main/apps/omher"],"inLanguage":"zh-Hans"},{"@type":"Person","@id":"https://omher.app/#author","name":"rlaope","url":"https://github.com/rlaope","sameAs":["https://github.com/rlaope","https://x.com/rlaope"]}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>

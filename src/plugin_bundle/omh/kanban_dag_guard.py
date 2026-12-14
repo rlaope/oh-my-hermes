@@ -1,0 +1,68 @@
+"""Opt-in verification guard for DAGs defined by a dispatched Hermes Kanban worker."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+import time
+
+from . import dag_run
+from .kanban_board_reader import conversation_session_ids
+from .runtime_reader import reading_session_id
+
+
+def worker_binding(args: Mapping[str, object] | None = None) -> str:
+    """Fingerprint the native dispatch, never a run id supplied in tool arguments.
+
+    Hermes pins worker calls to HERMES_KANBAN_DB even for an explicit board.
+    Its ownership helper excludes child and cron contexts that inherit that pin.
+    Older hosts without the helper cannot establish a binding.
+    """
+    if os.environ.get("OMH_KANBAN_DAG_GUARD", "").strip().lower() != "on":
+        return ""
+    try:
+        from agent.delegation_context import owned_kanban_task
+    except ImportError:
+        return ""
+    task = owned_kanban_task()
+    run = os.environ.get("HERMES_KANBAN_RUN_ID", "").strip()
+    board = os.environ.get("HERMES_KANBAN_BOARD", "").strip()
+    db = os.environ.get("HERMES_KANBAN_DB", "").strip()
+    if not task or not run.isascii() or not run.isdecimal() or not board or not db:
+        return ""
+    target = str((args or {}).get("task_id") or "").strip()
+    if target and target != task:
+        return ""
+    return hashlib.sha256(json.dumps([board, db, task, run]).encode()).hexdigest()
+
+
+def completion_directive(*, tool_input: object, session_id: str, omh_home: str, hermes_home: str) -> dict[str, str] | None:
+    """Only the live verify nodes of runs bound at define can hold completion."""
+    binding = worker_binding(tool_input if isinstance(tool_input, Mapping) else {})
+    if not binding or not session_id:
+        return None
+
+    durable = reading_session_id(hermes_home, session_id)
+    if not durable:
+        return None
+    for segment in sorted({durable, *conversation_session_ids(hermes_home, durable)}):
+        for record, path in dag_run.session_runs(Path(omh_home), segment):
+            if (record.get("kanban_dispatch") != binding or record.get("cancelled_at") is not None
+                    or record.get("session_id") != segment or path.stem != record["run"]):
+                continue
+            # Child activity cannot accept a node. Only a recorded settlement can.
+            states = dag_run.derive(record, [], time.time())
+            for node in record["nodes"]:
+                if dag_run.is_verification(node) and states[node["id"]]["state"] not in ("accepted", "superseded"):
+                    return {
+                        "action": "block",
+                        "message": (
+                            f"OMH blocked kanban_complete. Run {record['run']} still needs an accepted attempt "
+                            f"for verification node {node['id']}. Check omh_dag action=status run={record['run']} "
+                            "and settle the verifier before retrying. If it cannot run, report the hold with kanban_block."
+                        ),
+                    }
+    return None

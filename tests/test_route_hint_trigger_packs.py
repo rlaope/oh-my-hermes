@@ -1,12 +1,12 @@
-"""The route hint honours user trigger language packs (#1535).
+"""The route hint honours user and shipped trigger language packs (#1535, #3604).
 
 A pack under `<omh-home>/routing/trigger-packs/<lang>.json` merges at the
 scoring layer, so `omh recommend` and `route_decision` resolved a packed-language
 message while the hint rail -- the surface a chat user actually sees -- stayed
 silent, and one payload reported `no_hint` beside a high-confidence dispatch.
 
-Every case here installs a pack for a language OMH ships no pack for, so a
-positive result can only have come from the user pack.
+Shipped-pack cases run in an empty home. User-pack cases use phrases the
+product does not ship so the source of each match is unambiguous.
 """
 
 from __future__ import annotations
@@ -61,6 +61,7 @@ def _pack_for(skill: str, phrase: str = NEUTRAL_PACK_PHRASE) -> dict[str, object
 def _clear_pack_and_route_caches() -> None:
     """Drop every cache that could carry one OMH home's packs into another."""
     routing_recommend._trigger_pack_packs.cache_clear()
+    routing_recommend._shipped_trigger_pack_cues.cache_clear()
     routing_recommend._user_trigger_pack_phrases.cache_clear()
     routing_recommend._normalized_user_trigger_pack_phrases.cache_clear()
     routing_recommend._pack_trigger_token_holdback.cache_clear()
@@ -94,6 +95,57 @@ def _omh_home(pack: dict[str, object] | None):
                 yield root
             finally:
                 _clear_pack_and_route_caches()
+
+
+class ShippedTriggerPackTests(TestCase):
+    def test_clean_home_hints_only_the_selected_skills_scored_phrase(self) -> None:
+        with _omh_home(None):
+            for message, cue in (
+                ("сделай ревью кода, проверь код на баги", "проверь код на баги"),
+                ("сделай ревью кода и проверь мой код на баги", "сделай ревью кода"),
+            ):
+                with self.subTest(message=message):
+                    payload = build_chat_route_hint_payload(message)
+                    decision = payload["route_decision"]
+                    self.assertEqual((decision["action"], decision["confidence"]), ("dispatch", "high"))
+                    self.assertEqual(decision["selected_skill"], "code-review")
+                    hint = payload["route_hint"]
+                    self.assertEqual(hint["status"], "hinted")
+                    self.assertEqual(hint["selected_workflow"], decision["selected_skill"])
+                    self.assertEqual([row["id"] for row in hint["hints"]], ["shipped_trigger_pack"])
+                    self.assertEqual(hint["hints"][0]["matched_cues"], [cue])
+                    self.assertNotIn(message, json.dumps(hint, ensure_ascii=False))
+
+    def test_clarify_fallback_and_masked_text_do_not_arm_awareness(self) -> None:
+        with _omh_home(None):
+            for message, action in (
+                ("сделай ревью кода", "clarify"),
+                ("ревью кода", "fallback"),
+                ("`проверь код на баги`", "fallback"),
+            ):
+                with self.subTest(message=message):
+                    payload = build_chat_route_hint_payload(message)
+                    self.assertEqual(payload["route_decision"]["action"], action)
+                    self.assertEqual(payload["route_hint"]["status"], "no_hint")
+                    self.assertFalse(awareness.awareness_context_matches_message(message))
+
+    def test_a_medium_dispatch_or_missing_scored_phrase_is_not_enough(self) -> None:
+        message = "проверь код на баги"
+        with _omh_home(None):
+            route = routing_chat.route_chat_message(message, limit=1)
+            with patch.object(routing_chat, "route_chat_message", return_value=route):
+                route["route_decision"]["confidence"] = "medium"
+                self.assertEqual(routing_chat.trigger_pack_route_hint(message), {})
+                route["route_decision"]["confidence"] = "high"
+                route["recommendations"][0]["matched"] = ["trigger:баги"]
+                self.assertEqual(routing_chat.trigger_pack_route_hint(message), {})
+
+    def test_another_owners_high_dispatch_does_not_borrow_a_pack_phrase(self) -> None:
+        message = "проверь код на баги use the wiki skill"
+        with _omh_home(None):
+            decision = routing_chat.route_chat_message(message, limit=1)["route_decision"]
+            self.assertEqual((decision["action"], decision["selected_skill"]), ("dispatch", "wiki"))
+            self.assertEqual(routing_chat.trigger_pack_route_hint(message), {})
 
 
 class RouteHintTriggerPackTests(TestCase):
@@ -231,7 +283,7 @@ class RouteHintTriggerPackTests(TestCase):
         # rest of the process.
         with _omh_home(_PACK_DOCUMENT):
             with patch_modules({"omh.routing.chat": None}):
-                self.assertEqual(awareness._user_trigger_pack_route_decision(PACK_PHRASE), {})
+                self.assertEqual(awareness._trigger_pack_route_decision(PACK_PHRASE), {})
                 awareness._awareness_route_hint_cached.cache_clear()
                 degraded = awareness.awareness_route_hint(PACK_PHRASE)
             awareness._awareness_route_hint_cached.cache_clear()
@@ -299,6 +351,11 @@ class LaterTurnUserPackTests(TestCase):
                 is_first_turn=False,
             )
 
+    def test_a_shipped_phrase_also_arms_the_later_turn_gate(self) -> None:
+        with _omh_home(None):
+            payload = self._later_turn("сделай ревью кода и проверь мой код на баги")
+        self.assertIn("selected=code-review", (payload or {}).get("context", ""))
+
     def test_a_pack_phrase_arms_the_later_turn_gate_and_its_hint(self) -> None:
         with _omh_home(_CYRILLIC_PACK_DOCUMENT):
             self.assertTrue(awareness.awareness_context_matches_message(CYRILLIC_PACK_PHRASE))
@@ -320,7 +377,7 @@ class LaterTurnUserPackTests(TestCase):
     def test_a_host_without_the_router_arms_nothing_from_a_pack(self) -> None:
         with _omh_home(_CYRILLIC_PACK_DOCUMENT):
             with patch_modules({"omh.routing.chat": None}):
-                self.assertFalse(awareness._user_trigger_pack_hinted(CYRILLIC_PACK_PHRASE))
+                self.assertFalse(awareness._trigger_pack_hinted(CYRILLIC_PACK_PHRASE))
 
     def test_a_pack_phrase_inside_a_longer_word_arms_nothing(self) -> None:
         # The gate reads the phrase with the router's word edges: a Cyrillic
@@ -330,7 +387,7 @@ class LaterTurnUserPackTests(TestCase):
             self.assertTrue(awareness.awareness_context_matches_message(NEUTRAL_CYRILLIC_PACK_PHRASE))
             glued = f"сверх{NEUTRAL_CYRILLIC_PACK_PHRASE}"
             self.assertFalse(awareness.awareness_context_matches_message(glued))
-            self.assertEqual(awareness._user_trigger_pack_route_decision(glued), {})
+            self.assertEqual(awareness._trigger_pack_route_decision(glued), {})
 
     def test_a_phrase_whose_words_are_all_held_back_arms_nothing(self) -> None:
         # Held back, the words score only inside the phrase, and the phrase
@@ -342,7 +399,7 @@ class LaterTurnUserPackTests(TestCase):
         }
         with _omh_home(pack):
             self.assertEqual(routing_recommend.user_trigger_pack_phrase_match(NEUTRAL_CYRILLIC_PACK_PHRASE)[0], PACK_SKILL)
-            self.assertEqual(awareness._user_trigger_pack_route_decision(NEUTRAL_CYRILLIC_PACK_PHRASE), {})
+            self.assertEqual(awareness._trigger_pack_route_decision(NEUTRAL_CYRILLIC_PACK_PHRASE), {})
             self.assertFalse(awareness.awareness_context_matches_message(NEUTRAL_CYRILLIC_PACK_PHRASE))
             self.assertIsNone(self._later_turn(NEUTRAL_CYRILLIC_PACK_PHRASE))
 
@@ -392,7 +449,7 @@ awareness = importlib.import_module("hermes_plugins.omh.awareness")
 hint = awareness.awareness_route_hint(message)
 print(json.dumps({
     "package": awareness.__package__,
-    "decision": awareness._user_trigger_pack_route_decision(message),
+    "decision": awareness._trigger_pack_route_decision(message),
     "status": hint["status"],
     "selected_workflow": hint.get("selected_workflow", ""),
     "hints": [[row["id"], row["matched_cues"]] for row in hint["hints"]],

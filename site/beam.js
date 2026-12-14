@@ -1,9 +1,9 @@
 /*!
- * omher.app top block: a soft amethyst-orchid-rose aura behind the interactive app window.
+ * omher.app top block: a soft amethyst-orchid-rose aura behind the interactive app window, plus the sticky scroll-rise.
  * Light (#6C48B5 into #8F4587 and #CE8FD2, soft dusty-rose bloom #E0A2BA at the core) falls gently behind the window,
- * pooling around its top and sides without clipping or tilting the app UI.
- * The window rises naturally on load via CSS without 3D perspective blur or scroll-sticky snaps, keeping the real
- * interactive omher iframe razor-sharp at 1:1 from frame 1.
+ * pooling around its top and sides as it unfolds out of subtle 3D tilt into a settled, flat 1:1 sticky viewport frame.
+ * The stage's static offset is derived from the non-sticky title block above it so mid-scroll re-measurements never snap,
+ * and once settled (rise >= 0.9995) transform is cleared to 'none' so the live interactive omher iframe stays razor-sharp.
  * Smoothness: one WebGL2 fragment pass with zero per-frame layout reads and zero allocations; idles when hidden or
  * off-screen. Canvas 2D fallback at 30 fps; static frame under prefers-reduced-motion.
  */
@@ -13,6 +13,7 @@
   let cv = q('canvas[data-beam]');
   const pill = q('[data-dlpill]'), sec = q('[data-omher]'), shot = q('[data-app-shot]'), win = q('[data-app-win]') || shot;
   const meta = q('[data-omher] .omher__meta') || q('[data-omher] .omher__t');
+  const stage = q('[data-omher-stage]');
   if (!cv || !pill || !sec || !shot) return;
 
   // the 01-08 section rail belongs to the OMH sections, not to the omher block or the faces band under it
@@ -24,14 +25,17 @@
   [sec, q('[data-faces]')].forEach(el => el && railIO.observe(el));
 
   const PROF = /[?&]beamprof\b/.test(location.search);
-  const stats = window.__beam = {mode: '', frames: 0, cpu: [], gpu: [], lean: []};
+  const stats = window.__beam = {mode: '', frames: 0, cpu: [], gpu: [], lean: [], rise: RM ? 1 : 0};
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   let W = 0, H = 0, DPR = 1;
   const S = {I: 0, pour: RM ? 1 : 0, hov: 0, hovT: 0, tx: 0, ty: 0, in: 0, px: 0, py: 0, mz: 0, lean: 0,
-    burst: -9, t0: performance.now(), ci: 0};
-  const G = {wl: 0, wt: 0, ww: 0, wh: 0, ml: -9e3, mt: -9e3, mr: -9e3, mb: -9e3, fl: 1e9, sy: 0, gap: 999};
+    rise: RM ? 1 : 0, riseW: -1, burst: -9, t0: performance.now(), ci: 0};
+  // Geometry cached in untransformed document coordinates; the frame loop derives sticky + rise analytically (zero layout reads in rAF)
+  const G = {wl: 0, wt: 0, ww: 0, wh: 0, ml: -9e3, mt: -9e3, mr: -9e3, mb: -9e3, fl: 1e9, sy: 0, gap: 999, so: 0, sk: -1, se: 1e9, sh: 0, st0: 0};
+  const RISE = !RM;
+  const PERSP = 1400;
 
   /* ---------- WebGL2 ---------- */
   const GLSL_COMMON = `
@@ -41,8 +45,10 @@ float pocket(vec2 p, vec4 b, float k){
   vec2 q = abs(p - c) - h + 30.; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - 30.;
   return mix(.65, 1., smoothstep(-40., 240. * k, d));
 }
-float inWin(vec2 p, vec4 w){
-  return step(w.x, p.x) * step(p.x, w.z) * step(w.y + .5, p.y) * step(p.y, w.w);
+// the window as a trapezoid (its scroll-rise tilt makes the bottom slightly wider): 1 inside its opaque UI
+float inWin(vec2 p, vec4 w, float sp){
+  float f = clamp((p.y - w.y) / max(w.w - w.y, 1.), 0., 1.);
+  return step(w.x - sp * f, p.x) * step(p.x, w.z + sp * f) * step(w.y + .5, p.y) * step(p.y, w.w);
 }`;
   const VS_BOX = `#version 300 es
 uniform vec4 uBox; uniform vec2 uView;
@@ -55,7 +61,7 @@ void main(){
   const FS_GLOW = `#version 300 es
 precision highp float;
 uniform vec2 uView; uniform vec4 uWin, uMeta; uniform vec3 uM;
-uniform float uScale, uTime, uK, uI, uFlare, uLean, uFloor, uHov;
+uniform float uScale, uTime, uK, uI, uFlare, uLean, uSpread, uFloor, uHov;
 out vec4 o;
 ${GLSL_COMMON}
 const vec3 AMETHYST = vec3(.424, .282, .710), ORCHID = vec3(.650, .345, .640), ROSE = vec3(.878, .635, .729), LAVENDER = vec3(.725, .639, .914);
@@ -65,7 +71,7 @@ void main(){
   vec2 p = vec2(gl_FragCoord.x, uView.y * uScale - gl_FragCoord.y) / uScale;
   float T = uTime, K = uK;
   float wl = uWin.x, wt = uWin.y, wr = uWin.z, wb = uWin.w, ww = wr - wl, wh = wb - wt, cx = (wl + wr) * .5;
-  if (inWin(p, uWin) > .5) { o = vec4(0.); return; }
+  if (inWin(p, uWin, uSpread) > .5) { o = vec4(0.); return; }
   float L = uLean * 56. * K;
   float d = max(sdBox(p, vec2(cx, wt + wh * .5), vec2(ww * .5, wh * .5), 10.), 0.);
   float xr = (p.x - cx - L) / (ww * .5);
@@ -103,7 +109,7 @@ void main(){
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
     try {
       progG = link(VS_BOX, FS_GLOW);
-      for (const n of ['uBox', 'uView', 'uWin', 'uMeta', 'uM', 'uScale', 'uTime', 'uK', 'uI', 'uFlare', 'uLean', 'uFloor', 'uHov']) UG[n] = gl.getUniformLocation(progG, n);
+      for (const n of ['uBox', 'uView', 'uWin', 'uMeta', 'uM', 'uScale', 'uTime', 'uK', 'uI', 'uFlare', 'uLean', 'uSpread', 'uFloor', 'uHov']) UG[n] = gl.getUniformLocation(progG, n);
       gl.bindVertexArray(gl.createVertexArray());
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } catch (e) { console.warn('[beam] shader failed, using canvas 2D', e); gl = null; }
@@ -119,20 +125,64 @@ void main(){
 
   function measure() {
     const sy = scrollY, sr = sec.getBoundingClientRect(), st = sr.top + sy;
-    const wr = win.getBoundingClientRect();
     G.sy = sy;
-    G.wl = wr.left; G.wt = wr.top + sy; G.ww = wr.width; G.wh = wr.height;
+    const so = stage ? shot.offsetTop + win.offsetTop : 0;
+    // Derive the stage's scroll-invariant static offset from non-sticky .omher__meta so sticky offsetTop never drifts mid-scroll
+    const stageStaticTop = stage
+      ? (meta ? meta.offsetTop + meta.offsetHeight + (parseFloat(getComputedStyle(stage).marginTop) || 0) : stage.offsetTop)
+      : 0;
+    G.wl = sr.left + (stage ? stage.offsetLeft : 0) + shot.offsetLeft + win.offsetLeft;
+    G.ww = win.offsetWidth;
+    G.wh = win.offsetHeight;
+    G.so = so;
+    if (stage) {
+      const cs = getComputedStyle(stage), pb = parseFloat(getComputedStyle(sec).paddingBottom) || 0;
+      G.sk = cs.position === 'sticky' ? parseFloat(cs.top) || 0 : -1;
+      G.wt = st + stageStaticTop + so;
+      G.sh = stage.offsetHeight;
+      G.se = st + sec.offsetHeight - pb - G.sh;
+    } else {
+      G.sk = -1;
+      G.wt = st + shot.offsetTop + win.offsetTop;
+    }
     if (meta) { const m = meta.getBoundingClientRect(); G.ml = m.left; G.mr = m.right; G.mt = m.top + sy; G.mb = m.bottom + sy; }
-    G.fl = st + sec.offsetHeight - 40;
+    G.fl = st + sec.offsetHeight - 60;
     G.gap = G.wt - st;
+    G.st0 = st;
+  }
+  function riseDist() {
+    const travel = G.sk >= 0 ? Math.max(0, (G.wt - G.so) - G.sk) : H * .32;
+    return clamp(travel + 110, 180, Math.max(220, H * .42));
+  }
+  // Scroll-rise: starts subtly tilted back (5deg) and scaled (.92) lower beneath the hero headline, then unfolds
+  // smoothly into a flat 1:1 sticky viewport frame as the visitor scrolls. Once settled, transform clears to 'none'
+  // so the interactive omher iframe stays pixel-sharp.
+  const riseOf = e => ({ty: (1 - e) * 20, a: (1 - e) * 5.0, sc: .92 + .08 * e});
+  function applyRise(e) {
+    const r = riseOf(e);
+    if (e >= .998) {
+      shot.style.transform = 'none';
+      shot.style.willChange = 'auto';
+    } else {
+      shot.style.willChange = 'transform';
+      shot.style.transform = `perspective(${PERSP}px) translateY(${r.ty.toFixed(2)}px) rotateX(${r.a.toFixed(3)}deg) scale(${r.sc.toFixed(4)})`;
+    }
+    if (stage) stage.style.setProperty('--rise', smooth(.12, .95, e).toFixed(3));
+    stats.rise = e;
   }
   function size() {
     W = innerWidth; H = innerHeight; DPR = Math.min(devicePixelRatio || 1, 1.5);
     cv.width = Math.max(1, Math.round(W * DPR)); cv.height = Math.max(1, Math.round(H * DPR));
     measure();
+    if (RISE) {
+      const target = W > 760 ? smooth(0, riseDist(), G.sy) : 1;
+      S.rise = target;
+      applyRise(S.rise);
+      S.riseW = S.rise;
+    }
   }
 
-  function drawGL(t, wl, wt, wr, wb, k, flare, floor) {
+  function drawGL(t, wl, wt, wr, wb, k, flare, spread, floor) {
     gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     if (S.I <= .002) return;
     const sc = cv.width / W, ml = G.ml, mr = G.mr, mt = G.mt - G.sy, mb = G.mb - G.sy;
@@ -144,12 +194,12 @@ void main(){
       gl.uniform4f(UG.uWin, wl, wt, wr, wb); gl.uniform4f(UG.uMeta, ml, mt, mr, mb);
       gl.uniform3f(UG.uM, S.px, S.py, S.mz); gl.uniform1f(UG.uTime, t); gl.uniform1f(UG.uK, k);
       gl.uniform1f(UG.uI, I); gl.uniform1f(UG.uFlare, flare); gl.uniform1f(UG.uLean, S.lean);
-      gl.uniform1f(UG.uFloor, floor); gl.uniform1f(UG.uHov, S.hov);
+      gl.uniform1f(UG.uSpread, spread); gl.uniform1f(UG.uFloor, floor); gl.uniform1f(UG.uHov, S.hov);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
   }
 
-  function draw2d(t, wl, wt, wr, wb, k, flare, floor) {
+  function draw2d(t, wl, wt, wr, wb, k, flare, spread, floor) {
     cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, cv.width, cv.height);
     if (S.I <= .002) return;
     const amp = Math.min(1, S.I * (1 - Math.pow(1 - S.pour, 3)) * (1 + .22 * S.hov) * (1 + .28 * flare)) * (.93 + .07 * Math.sin(t * 6.2832 / 9.6));
@@ -167,7 +217,22 @@ void main(){
   function frame(now, dt) {
     const t = RM ? 6 : (now - S.t0) / 1000, sy = G.sy, k = clamp(W / 1440, .36, 1.15);
     const ez = rate => RM ? 1 : 1 - Math.exp(-dt / 1000 * rate);
-    const wl = G.wl, wt = G.wt - sy, wr = wl + G.ww, wb = wt + G.wh, ox = (wl + wr) * .5;
+    if (RISE) {
+      const target = W > 760 ? smooth(0, riseDist(), sy) : 1;
+      S.rise += (target - S.rise) * ez(10);
+      if (Math.abs(S.rise - target) < .002) S.rise = target;
+      if (Math.abs(S.rise - S.riseW) > .0004 || (S.rise === target && S.riseW !== target)) {
+        applyRise(S.rise);
+        S.riseW = S.rise;
+      }
+    }
+    const r = RISE ? riseOf(S.rise) : {ty: 0, a: 0, sc: 1};
+    // Sticky stage top: static top until sticky threshold, held at sticky top, then pushed upward by section bottom
+    let stTop = G.wt - G.so - sy;
+    if (G.sk >= 0) stTop = Math.min(Math.max(stTop, G.sk), G.se - sy);
+    const ox = G.wl + G.ww / 2, oy = stTop + G.so + G.wh / 2 + r.ty, ar = r.a * Math.PI / 180, hh = G.wh / 2 * r.sc;
+    const zt = hh * Math.sin(ar), fT = PERSP / (PERSP + zt), fB = PERSP / (PERSP - zt), hw = G.ww / 2 * r.sc;
+    const wt = oy - hh * Math.cos(ar) * fT, wb = oy + hh * Math.cos(ar) * fB, wl = ox - hw * fT, wr = ox + hw * fT, spread = hw * (fB - fT);
     const floor = G.fl - sy;
     const vis = smooth(60, 120, G.gap) * smooth(-80, 160, floor);
     if (RM) S.I = vis; else S.I = clamp(S.I + clamp(vis - S.I, -dt / 260, dt / 420), 0, 1);
@@ -180,8 +245,8 @@ void main(){
     S.lean += clamp((leanT - S.lean) * ez(4), -.012 * dt / 16.7, .012 * dt / 16.7);
     stats.lean[S.ci % 3000] = S.lean;
     const flare = S.burst > 0 && t > S.burst ? Math.exp(-(t - S.burst) * 2.5) : 0;
-    if (gl) drawGL(t, wl, wt, wr, wb, k, flare, floor);
-    else if (cx) draw2d(t, wl, wt, wr, wb, k, flare, floor);
+    if (gl) drawGL(t, wl, wt, wr, wb, k, flare, spread, floor);
+    else if (cx) draw2d(t, wl, wt, wr, wb, k, flare, spread, floor);
   }
 
   const PX = new Uint8Array(4);
@@ -222,7 +287,7 @@ void main(){
   addEventListener('scroll', () => { G.sy = scrollY; kick(); }, {passive: true});
   addEventListener('load', measure);
   if (document.fonts) document.fonts.ready.then(measure);
-  if (window.ResizeObserver) { const ro = new ResizeObserver(measure); ro.observe(win); if (meta) ro.observe(meta); }
+  if (window.ResizeObserver) { const ro = new ResizeObserver(measure); ro.observe(win); if (meta) ro.observe(meta); if (stage) ro.observe(stage); }
   document.addEventListener('visibilitychange', kick);
   new IntersectionObserver(es => { seen = es[0].isIntersecting; kick(); }).observe(sec);
   kick();
