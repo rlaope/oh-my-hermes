@@ -238,7 +238,9 @@ OMH_DAG_SCHEMA = {
                         "role": {"type": "string", "enum": list(dag_run.ROLES)},
                         "owner": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$",
                                   "description": "Coding owner: built-in or configured id."},
-                        "local": {"type": "boolean"},
+                        "local": {"type": "boolean",
+                                  "description": "True requires an eligible local model_map option for inference, "
+                                                 "even for verify. It does not control where shell commands run."},
                         "read_only": {"type": "boolean"},
                         "identity": {"type": "string",
                                      "description": "Optional identity reference: builtin:<name> or custom:<name>."},
