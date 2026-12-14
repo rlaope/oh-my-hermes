@@ -227,6 +227,33 @@ for (const fn of disposers) fn()
 console.log(JSON.stringify({ assertions: 'unresolved HUD owner fails closed; absent API remains compatible' }))
 """)
 
+    def test_all_chats_hud_follows_focused_owner_scope(self):
+        self._run_script(REVIEW_BOOT + r"""
+const store = { 'omh-pane-agents-scope': JSON.stringify({ all: true }) }
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v) } } })
+globalThis.__omh.stored = 'same-session'
+globalThis.__omh.owner = { connectionId: 'studio', profile: 'research' }
+globalThis.__omh.query = { data: { active: true, subagents: { rows: [] } } }
+globalThis.__omh.all = { data: undefined, error: null }
+const hud = contributions.find(c => c.id === 'hud')
+hud.render()
+const scoped = globalThis.__omh.allQuery
+assert.deepEqual(scoped.queryKey, ['omh', 'hud-all', 'studio', 'research'])
+assert.equal(scoped.enabled, true)
+await scoped.queryFn()
+assert.deepEqual(calls.at(-1).opts?.scope, { connectionId: 'studio', profile: 'research' })
+const countBefore = calls.length
+host.state.focusedSessionOwner = { get: () => null }
+hud.render()
+const pending = globalThis.__omh.allQuery
+assert.deepEqual(pending.queryKey, ['omh', 'hud-all', 'owner-pending'])
+assert.equal(pending.enabled, false, 'unresolved owner must disable all-chats HUD reads')
+await assert.rejects(pending.queryFn(), /owner|scope|unresolved/i)
+assert.equal(calls.length, countBefore, 'unresolved owner must never read ambient /hud for all-chats')
+for (const fn of disposers) fn()
+console.log(JSON.stringify({ assertions: 'all-chats HUD follows focused owner scope and fails closed when unresolved' }))
+""")
+
     def test_cold_hud_link_retains_exact_owner_and_run(self):
         self._run_script(REVIEW_BOOT + r"""
 globalThis.__omh.owner = { connectionId: 'studio', profile: 'research' }

@@ -6384,16 +6384,21 @@ function useAgentsScope() {
   ]
 }
 
-// Every chat's subagents: the reader's unscoped answer (`/hud` naming no session). Read only while AGENTS shows them.
+// Every chat's subagents: the reader's unscoped answer (`/hud` naming no session) for the focused chat's machine and
+// profile. Read only while AGENTS shows them, and fail closed while the focused owner is unresolved on scoped hosts.
 function useAllChatsHud(all) {
   const gateway = useValue(host.state.gateway)
+  useValue(host.state.focusedSessionOwner || host.state.gateway)
+  const scope = focusedHudScope()
+  const unresolvedOwner = hudOwnerPending()
+  const scopeKey = unresolvedOwner ? ['owner-pending'] : scope ? [scope.connectionId, scope.profile] : []
   const query = useQuery({
-    queryKey: [PLUGIN_ID, 'hud-all'],
+    queryKey: [PLUGIN_ID, 'hud-all'].concat(scopeKey),
     queryFn: function () {
-      return fetchHud('', '', '')
+      return fetchHud('', '', '', scope)
     },
     refetchInterval: pollInterval(false),
-    enabled: all && gateway === 'open'
+    enabled: all && gateway === 'open' && !unresolvedOwner
   })
   return all ? query : { data: undefined, error: null }
 }
