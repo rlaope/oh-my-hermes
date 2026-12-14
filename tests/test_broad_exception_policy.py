@@ -396,7 +396,7 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         INTENTIONAL,
         "The register-time warm-up only pre-loads modules; it computes and returns nothing. A failed import "
         "leaves the modules unloaded, and each call site (`context_brief._capability_family_cards`, "
-        "`awareness._user_trigger_pack_route_decision`) imports them again and takes its own guarded, "
+        "`awareness._trigger_pack_route_decision`) imports them again and takes its own guarded, "
         "reported path, exactly as it did with no warm-up.",
     ),
     ClassifiedSite(

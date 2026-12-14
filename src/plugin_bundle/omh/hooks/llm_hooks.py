@@ -703,7 +703,7 @@ def _reset_board_card_state() -> None:
 
 # The package modules a session's first turns import: the capability families the first turn's
 # brief reads (`context_brief._capability_family_cards`) and the router a later turn's route hint
-# asks (`awareness._user_trigger_pack_route_decision`). Importing them costs 80-300 ms, paid by the
+# asks (`awareness._trigger_pack_route_decision`). Importing them costs 80-300 ms, paid by the
 # first user turn that reaches each. `register()` starts this thread so they load while the person
 # types; `pre_llm_call` waits for it before doing anything, so no turn imports the same modules from
 # another thread at the same time (two threads entering one import cycle from different sides is
@@ -715,7 +715,7 @@ _import_warmup: threading.Thread | None = None
 def _warm_imports() -> None:
     try:
         from omh.capabilities.families import capability_family_cards  # noqa: F401
-        from omh.routing.chat import user_trigger_pack_route_hint  # noqa: F401
+        from omh.routing.chat import trigger_pack_route_hint  # noqa: F401
     except Exception:  # noqa: BLE001 - the call sites import again and report the failure themselves
         return
 

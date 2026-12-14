@@ -2735,6 +2735,14 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "agent-debug",
     ),
     RoutingPrecisionCase(
+        "russian-code-review-fragment-stays-silent",
+        "A fragment of the Russian review trigger stays below dispatch",
+        "ревью кода",
+        "answer_clarification",
+        "",
+        "code-review",
+    ),
+    RoutingPrecisionCase(
         "russian-film-review-is-not-code-review",
         "A Russian film review stays out of code review",
         "Почитала ревью на новый фильм, все хвалят.",
@@ -15914,6 +15922,16 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
         "clarification",
         "code-review",
         "medium",
+    ),
+    RoutingInterventionCase(
+        "russian-review-with-bug-check-dispatches",
+        "A Russian review request with an explicit bug check reaches code review",
+        "сделай ревью кода, проверь код на баги",
+        "dispatch",
+        "code-review",
+        "prepare_review_or_followup_handoff",
+        "review_check",
+        expected_confidence="high",
     ),
     RoutingInterventionCase(
         "russian-pull-request-review-dispatches",
