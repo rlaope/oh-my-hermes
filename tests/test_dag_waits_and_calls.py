@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import os
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -611,6 +613,115 @@ class GuidanceTests(unittest.TestCase):
         """One clause on the parameter: the settle that parks a node says the call in full (`_parked_say`)."""
         self.assertIn("ready: a parked node whose wait ended",
                       dag_tool.OMH_DAG_SCHEMA["parameters"]["properties"]["node"]["description"])
+
+    def test_the_skill_explains_joined_turn_batch_grouping(self) -> None:
+        steps = " ".join(DEFINITION.opening_steps)
+        self.assertIn("In a joined turn", steps)
+        self.assertIn("same `tasks` array", steps)
+        self.assertIn("same category and optional identity", steps)
+
+
+class JoinedBatchFragmentationTests(unittest.TestCase):
+    """Issue #3608: distinguish ready nodes from parallel batches in joined Hermes Kanban turns."""
+
+    def test_calls_for_groups_matching_nodes_splits_mismatched_and_withholds_dependent(self) -> None:
+        with homes() as home:
+            now = time.time()
+            # 1. Split by optional identity on A only: [[a], [b]], verify withheld
+            split_id = dag_run.new_record(PARENT, "split-id", "Split", "Goal", [
+                {**node("a", category="unspecified-high", scope=()), "identity": "builtin:researcher"},
+                node("b", category="unspecified-high", scope=()),
+                node("verify", role="verify", category="unspecified-high", scope=(), depends_on=("a", "b")),
+            ], now)
+            calls_split, held_split = dag_run.calls_for(
+                split_id, dag_run.derive(split_id, [], now),
+                free_slots=10, per_call=10, omh_home=home.omh, now=now, task_budget=10,
+            )
+            self.assertEqual([c["nodes"] for c in calls_split], [["a"], ["b"]])
+            self.assertEqual(held_split, [])
+            lint_id = dag_run.joined_batch_lint(split_id)
+            self.assertEqual(len(lint_id), 1)
+            self.assertIn("joined_batch_split:layer 0 (a,b)", lint_id[0])
+            self.assertIn("by identity", lint_id[0])
+
+            # 2. Grouped when both omit optional identity: [[a, b]], verify withheld
+            grouped = dag_run.new_record(PARENT, "grouped", "Grouped", "Goal", [
+                node("a", category="unspecified-high", scope=()),
+                node("b", category="unspecified-high", scope=()),
+                node("verify", role="verify", category="unspecified-high", scope=(), depends_on=("a", "b")),
+            ], now)
+            calls_grouped, held_grouped = dag_run.calls_for(
+                grouped, dag_run.derive(grouped, [], now),
+                free_slots=10, per_call=10, omh_home=home.omh, now=now, task_budget=10,
+            )
+            self.assertEqual([c["nodes"] for c in calls_grouped], [["a", "b"]])
+            self.assertEqual(held_grouped, [])
+            self.assertEqual(dag_run.joined_batch_lint(grouped), [])
+
+            # 3. Split by category (quick vs unspecified-low) even if both map to the same model: never merged
+            split_cat = dag_run.new_record(PARENT, "split-cat", "SplitCat", "Goal", [
+                node("a", category="quick", scope=()),
+                node("b", category="unspecified-low", scope=()),
+                node("verify", role="verify", category="unspecified-high", scope=(), depends_on=("a", "b")),
+            ], now)
+            calls_cat, _ = dag_run.calls_for(
+                split_cat, dag_run.derive(split_cat, [], now),
+                free_slots=10, per_call=10, omh_home=home.omh, now=now, task_budget=10,
+            )
+            self.assertEqual([c["nodes"] for c in calls_cat], [["a"], ["b"]])
+            lint_cat = dag_run.joined_batch_lint(split_cat)
+            self.assertEqual(len(lint_cat), 1)
+            self.assertIn("by category", lint_cat[0])
+
+    def test_joined_batch_lint_preserves_local_only_boundary(self) -> None:
+        now = time.time()
+        record = dag_run.new_record(PARENT, "local-split", "Local", "Goal", [
+            {**node("a", category="unspecified-high", scope=()), "local": True},
+            {**node("b", category="unspecified-high", scope=()), "local": False},
+            node("verify", role="verify", category="unspecified-high", scope=(), depends_on=("a", "b")),
+        ], now)
+        self.assertEqual(dag_run.joined_batch_lint(record), [])
+
+    def test_joined_turns_without_a_child_cap_still_get_planning_advice(self) -> None:
+        for mode in ("kanban", "uncapped", "finite", "lasting"):
+            with self.subTest(mode=mode), homes() as home, patch.dict(os.environ, {
+                "HERMES_KANBAN_TASK": "t_12345678" if mode == "kanban" else "",
+            }), patch.object(dag_tool, "_single_query_session", return_value=mode == "uncapped"), patch_modules({
+                "gateway.session_finite": SimpleNamespace(finite_turn_required=lambda: mode == "finite"),
+            }):
+                slots_table(home)
+                (home.hermes / "config.yaml").write_text("delegation:\n  oneshot_max_children: 0\n", encoding="utf-8")
+                self.assertIsNone(dag_tool.oneshot_budget(home.hermes, [PARENT]))
+                result = call(action="define", run="plan", nodes=[node("a"), node("b", category="unspecified-low")])
+                self.assertEqual(any(item.startswith("joined_batch_split:") for item in result["lint"]),
+                                 mode != "lasting", result)
+                self.assertEqual(_nodes(result), [["a"], ["b"]])
+
+    def test_only_an_admitted_build_owner_removes_a_native_sibling(self) -> None:
+        record = dag_run.new_record(PARENT, "owned", "Owned", "Goal", [
+            node("a", category="quick", scope=("a.py",), owner="codex"),
+            node("b", category="unspecified-low", scope=("b.py",)),
+        ], time.time())
+        self.assertEqual(len(dag_run.joined_batch_lint(record)), 1)
+        record["owners"] = ["codex"]
+        self.assertEqual(dag_run.joined_batch_lint(record), [])
+
+    def test_define_emits_joined_batch_lint_only_in_joined_mode(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            nodes = [
+                node("a", category="quick", scope=()),
+                node("b", category="unspecified-low", scope=()),
+                node("verify", role="verify", category="unspecified-high", scope=(), depends_on=("a", "b")),
+            ]
+            lasting = call(action="define", run="lasting", nodes=nodes)
+            self.assertFalse(any(item.startswith("joined_batch_split:") for item in lasting["lint"]))
+
+            budget = {"limit": 10, "spent": 0, "remaining": 10}
+            with patch.object(dag_tool, "oneshot_budget", return_value=budget):
+                joined = call(action="define", run="joined", nodes=nodes)
+            self.assertTrue(any(item.startswith("joined_batch_split:") for item in joined["lint"]))
+            self.assertEqual(_nodes(joined), [["a"], ["b"]])
 
 
 if __name__ == "__main__":

@@ -1373,6 +1373,49 @@ def define_fast_lint(record: Mapping[str, Any]) -> list[str]:
     return [] if fast_ineligible(record["nodes"]) else ["fast_eligible"]
 
 
+def joined_batch_lint(record: Mapping[str, Any]) -> list[str]:
+    """Advisory define-time lint for joined turns (one-shot / Kanban) where each `delegate_task` call runs serially.
+
+    Only siblings in the same `tasks` array run concurrently, and `calls_for` groups ready nodes by
+    `(category, fallback, retries, local, identity)`. When independent nodes in the same topological layer share
+    the same `local` setting (so no local-only boundary separates them) yet split into separate calls due to
+    differing `category` or optional `identity`, emit an advisory finding suggesting matching category and
+    identity for comparable independent tasks while keeping distinct routes, effort, or identity instructions
+    separate when needed.
+    """
+    # This is a planning hint. Slots, retries and local model availability can still
+    # change the actual number of calls. A requested owner outside the admitted set
+    # falls back to native delegation, just as in dag_tool._owner_exports.
+    owners = set(record.get("owners") or ())
+    skip = set(parent_nodes(record))
+    native = {node["id"]: node for node in record["nodes"]
+              if node["id"] not in skip and node.get("owner") not in owners
+              and not any(attempt.get("outcome") == CARRIED for attempt in node["attempts"])}
+    findings: list[str] = []
+    for layer_idx, layer in enumerate(record["topology"]["layers"]):
+        for is_local in (False, True):
+            part = [native[key] for key in layer if key in native and bool(native[key].get("local")) == is_local]
+            groups = {(node["category"], node.get("identity") or "") for node in part}
+            if len(groups) < 2:
+                continue
+            categories = {cat for cat, _ in groups}
+            identities = {ident for _, ident in groups}
+            reasons: list[str] = []
+            if len(categories) > 1:
+                reasons.append("category")
+            if len(identities) > 1:
+                reasons.append("identity")
+            node_list = ",".join(str(node["id"]) for node in part)
+            why = " and ".join(reasons)
+            findings.append(
+                f"joined_batch_split:layer {layer_idx} ({node_list}) has {len(groups)} groups by {why}. "
+                "In a joined turn delegate_task runs one call at a time, so only siblings in the same tasks array "
+                "run concurrently. Match category and optional identity for comparable independent nodes, or keep "
+                "separate calls when distinct routes, effort, or identity instructions are needed."
+            )
+    return findings
+
+
 def verification_misses(nodes: Sequence[Mapping[str, Any]], verifiers: Sequence[Mapping[str, Any]], *,
                         skip: Iterable[str] = ()) -> list[str]:
     """The producers (`is_producer`) no node of ``verifiers`` follows, sorted; ``skip`` names nodes left out.
