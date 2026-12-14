@@ -127,9 +127,20 @@ test("a list changed elsewhere since the page read it is not written over: the p
     // each provider of the list and the bot's own, as the bridge compares it
     ids: { openrouter: "openrouter", "claude-proxy": "claude-proxy" },
   });
+  // Capture the value at autofocus. Waiting for an empty field before filling would hide a late reset.
+  const reopened = await page.evaluateHandle(() => {
+    const values: string[] = [];
+    document.addEventListener("focusin", function record(e) {
+      if (!(e.target instanceof HTMLInputElement) || e.target.dataset.testid !== "backup-search") return;
+      values.push(e.target.value);
+      document.removeEventListener("focusin", record);
+    });
+    return values;
+  });
   // the next press builds on the fresh list
   await section.getByTestId("backup-add").click();
   await pickTerra(page);
+  expect(await reopened.jsonValue()).toEqual([""]);
   await expect(section.getByTestId("backup-entry")).toHaveCount(2);
   await expect(section.getByTestId("backup-error")).toHaveCount(0);
 });

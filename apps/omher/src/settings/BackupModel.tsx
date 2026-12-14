@@ -53,7 +53,6 @@ export function BackupModel({ bot }: { bot: Bot }) {
   }, [bot.name, away, offline]);
   useEffect(() => {
     if (!open) return;
-    setQuery("");
     if (!offline) void s.loadModels(bot.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -152,7 +151,11 @@ export function BackupModel({ bot }: { bot: Bot }) {
               <button
                 type="button"
                 className="st-btn"
-                onClick={() => setOpen((v) => !v)}
+                onClick={() => {
+                  // Mount the autofocus field empty. A later effect can erase the first input on reopen.
+                  setQuery("");
+                  setOpen((v) => !v);
+                }}
                 disabled={busy || full}
                 aria-haspopup="dialog"
                 aria-expanded={open}
