@@ -1,0 +1,408 @@
+{
+  "scope": "Production readAsk closure in a local deterministic harness over actual xterm buffers, with foreground identity supplied, clock and timer controlled, and the outgoing approval card captured. Counts refer to translateToString calls, including the context of a confirmed card. These are operation counts, not UI timings.",
+  "source": {
+    "baseFiles": 613,
+    "baseRevision": "2ab733f8ed53601fa64c091676b9565be26dc5c4",
+    "baseTreeSha256": "5d9eea3a4fe42057ebd65e0337d9b2e04e10541df9c9a83598539e84b55dc564",
+    "newFiles": 613,
+    "newTreeSha256": "b7608a0f2d65f33e46c9a2a353b919b8666c23bdc986b5b1a9886b30901f1ab6",
+    "terminalEdits": {
+      "src/sessions/sessions.ts": "2eb0d6b374e70e29e4a52069b491f4214c9c3cbc",
+      "src/sessions/term/screenAsk.ts": "ac19edb3e56c24f92bd683b003122b951723b686",
+      "src/sessions/termActivity.ts": "cc8a68b68fbe5f35a396b0155430c08db2a53b0a"
+    }
+  },
+  "node": "v26.7.0",
+  "xterm": "6.1.0-beta.338",
+  "scriptSha256": "c7ea3ae92d881ed253130a47aae5a09805fd329b4143fe876239e441c35876d2",
+  "fixtureSha256": {
+    "claude-bash-dialog": "3b37e38cfcabdd1814e3f53357927c8efb3d664491d693dc64d871fef795b81d",
+    "claude-bash-answered": "08ab42fd72c74b2a6a9aa0eed9c450ef6280e48acbc78122ffc69748c605fb07",
+    "codex-exec-dialog": "c5f67f0a0ffc21b385cc274e9ec59ca743f260bc672ef8cb1811f52be20bf1eb",
+    "codex-exec-cancelled": "846bd7c0895fa164bfb4764bdfabcb41d9733ca40fdd3d5ef8f2525befd4daf1"
+  },
+  "cases": 18,
+  "comparisons": 36,
+  "exactMatch": true,
+  "noRepeatedLineConversions": true,
+  "outcomes": [
+    {
+      "name": "claude-bash-dialog",
+      "front": "claude",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 30,
+          "newRows": 18,
+          "card": false,
+          "confirmIn": 300
+        },
+        {
+          "atMs": 300,
+          "baseRows": 30,
+          "newRows": 30,
+          "card": true,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-bash-answered",
+      "front": "claude",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 30,
+          "newRows": 9,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 30,
+          "newRows": 9,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-bash-dialog-shell",
+      "front": null,
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-bash-dialog-other",
+      "front": "grok",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-bash-dialog-scrolled",
+      "front": "claude",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 30,
+          "newRows": 2,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 30,
+          "newRows": 2,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-stream",
+      "front": "claude",
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 96,
+          "newRows": 1,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 96,
+          "newRows": 1,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-trailing-whitespace",
+      "front": "claude",
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 96,
+          "newRows": 3,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 96,
+          "newRows": 3,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-blank",
+      "front": "claude",
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 96,
+          "newRows": 96,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 96,
+          "newRows": 96,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "claude-nonagent-stream",
+      "front": null,
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-exec-dialog",
+      "front": "codex",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 30,
+          "newRows": 21,
+          "card": false,
+          "confirmIn": 300
+        },
+        {
+          "atMs": 300,
+          "baseRows": 30,
+          "newRows": 30,
+          "card": true,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-exec-cancelled",
+      "front": "codex",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 30,
+          "newRows": 1,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 30,
+          "newRows": 1,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-exec-dialog-shell",
+      "front": null,
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-exec-dialog-other",
+      "front": "grok",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-exec-dialog-scrolled",
+      "front": "codex",
+      "rows": 30,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 30,
+          "newRows": 2,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 30,
+          "newRows": 2,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-stream",
+      "front": "codex",
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 96,
+          "newRows": 1,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 96,
+          "newRows": 1,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-trailing-whitespace",
+      "front": "codex",
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 96,
+          "newRows": 3,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 96,
+          "newRows": 3,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-blank",
+      "front": "codex",
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 96,
+          "newRows": 96,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 96,
+          "newRows": 96,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    },
+    {
+      "name": "codex-nonagent-stream",
+      "front": null,
+      "rows": 96,
+      "reads": [
+        {
+          "atMs": 0,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        },
+        {
+          "atMs": 300,
+          "baseRows": 0,
+          "newRows": 0,
+          "card": false,
+          "confirmIn": null
+        }
+      ]
+    }
+  ]
+}

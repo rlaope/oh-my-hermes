@@ -42,6 +42,10 @@ const NONE: TermAct = Object.freeze({});
 export function createTermActivity() {
   const acts = new Map<string, TermAct>();
   const subs = new Map<string, Set<() => void>>();
+  const notify = (id: string) => {
+    const listeners = subs.get(id);
+    if (listeners) for (const fn of [...listeners]) fn();
+  };
   return {
     get: (id: string): TermAct => acts.get(id) ?? NONE,
     /** Set fields of session `id`; its readers hear of it only when a value changed, and not at all when `quiet` (a
@@ -50,8 +54,10 @@ export function createTermActivity() {
       const cur = acts.get(id) ?? NONE;
       if (!(Object.keys(p) as (keyof TermAct)[]).some((k) => cur[k] !== p[k])) return;
       acts.set(id, { ...cur, ...p });
-      if (quiet) return;
-      for (const fn of [...(subs.get(id) ?? [])]) fn();
+      if (!quiet) notify(id);
+    },
+    forget(id: string) {
+      if (acts.delete(id)) notify(id);
     },
     subscribe(id: string, fn: () => void): () => void {
       let set = subs.get(id);

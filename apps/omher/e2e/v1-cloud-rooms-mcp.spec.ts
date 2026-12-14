@@ -233,6 +233,32 @@ test("a native whole-room selection includes earlier pages while a partial drag 
   expect(selected).toContain("Entry #1.");
   expect(selected).toContain("Entry #240.");
   await expect(page.getByTestId("room-msg-240")).toBeInViewport();
+
+  // Move while copying, then release the temporary expansion. The same message
+  // must stay under the reader even when preceding pages change height.
+  const anchor = page.getByTestId("room-msg-112");
+  const y = await anchor.evaluate((el) => {
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    return el.getBoundingClientRect().top;
+  });
+  await page.evaluate(() => window.getSelection()!.removeAllRanges());
+  await expect(box.locator(".rm-msg").first()).toBeAttached();
+  await expect(box.locator(".rm-show-all")).toBeAttached();
+  await expect(page.getByTestId("room-msg-1")).not.toBeAttached();
+  await expect(page.getByTestId("room-msg-240")).not.toBeAttached();
+  await expect(anchor).toBeInViewport();
+  await expect.poll(async () => Math.abs(await anchor.evaluate((el) => el.getBoundingClientRect().top) - y)).toBeLessThan(1);
+
+  // Find while the selection is active requests persistent expansion.
+  await box.evaluate((el) => window.getSelection()!.selectAllChildren(el));
+  await expect(box.locator(".rm-msg")).toHaveCount(240);
+  await box.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true }));
+    window.getSelection()!.removeAllRanges();
+  });
+  await box.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(box.locator(".rm-msg")).toHaveCount(240);
+  await expect(anchor).toBeInViewport();
 });
 
 test("1B-busy: Multi-Bot Rooms disables member toggles while a discussion is active", async ({ page }) => {

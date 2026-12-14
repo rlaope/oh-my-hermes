@@ -1,0 +1,187 @@
+{
+  "baseline": "2ab733f8ed53601fa64c091676b9565be26dc5c4",
+  "changedSourceBlobs": {
+    "src/chat/parts/ComposerAura.tsx": "7550a25cd3eb2c272f476fcf243a5c7bb7d91317",
+    "src/chat/parts/NowLine.tsx": "b811648785db08535621f213be1dc9af31122a48",
+    "src/chat/parts/Timeline.tsx": "b01b076184bfda33d6f86edee2d1c995413085fd",
+    "src/pages/RoomHistory.tsx": "19e6bf644ec802285c37dae7a086aef5d606b898",
+    "src/pages/Rooms.tsx": "746784cefa2debb17309fcf71bf201ff7e2cbaf4",
+    "src/state/store.ts": "9099c1bf0be05751d7f03312de521d475cbc5cc6"
+  },
+  "scope": "Minified Vite in an isolated macOS M4 Pro WKWebView debug shell with a synthetic local bridge. Six alternating launches, generated data. Window focus and blur events were dispatched in the visible document.",
+  "observations": "For each arm use all runs. Median of the per-run totals, except interval and update arrays which pool all values by arm. CPU seconds = [app plus WebKit, WebKit GPU process subset]. Summed RSS can count shared memory twice. No measurement of physical GPU load, display latency, or network/model time.",
+  "checks": {
+    "rowsInitially": 5000,
+    "allAfterAppend": 5016,
+    "directMessages": 202,
+    "frameSpacedChunks": 180,
+    "unrelatedChunks": 75,
+    "backgroundSeconds": 4,
+    "visibleAtEveryMark": true,
+    "anchorMovementUnderOnePixel": true,
+    "digests": {
+      "rawAnswer": "d4a76f8f1f8c25e985e6e0ec99ba8d84d2e87ee5c95cf24847e7750b230c8899",
+      "directTranscript": "dd7a73e5a21aac570d0e98cdc69a31cb25e8a283849db5a74e27249381f8929b",
+      "originalRoomHTML": "d4057afc7cf60eb99c49a41536b04677bf6ca5c5a2d937ddf1ec32a533c90680",
+      "afterAppendHTML": "5c417ae4ce8964b6a2d3494b11c1dd2e953de57c6746b350bc5ead9d21433fe0"
+    }
+  },
+  "samples": [
+    {
+      "label": "baseRunA",
+      "cpuS": {
+        "blur": [0.43, 0.12],
+        "writing": [1.21, 0.22],
+        "navigation": [0.55, 0.13],
+        "release": [0.15, 0.01],
+        "unrelated": [1.25, 0.01],
+        "updates": [1.22, 0.07]
+      },
+      "rssMiB": {
+        "loaded": 502.1,
+        "selected": 1082.6,
+        "released": 1082.7,
+        "updatesEnd": 1090.5
+      },
+      "backgroundClears": 112,
+      "foregroundClears": 44,
+      "geometryReads": 734,
+      "openMs": 37,
+      "afterClear": 5000,
+      "afterAppend": 5016,
+      "scrollIntervalsMs": [17, 17, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 16, 18, 16, 18, 16, 16, 17, 17, 16, 17, 16, 17, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 15, 18, 17, 16, 17, 17, 16, 17, 17, 16, 17, 16, 18, 16, 17, 15, 18, 17, 16, 17, 17, 16, 17, 17, 15, 17, 18, 16, 17, 16, 17, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16],
+      "visibleLineMs": [4.0, 6.0, 4, 3, 3, 2.0, 2, 3, 3, 3, 3, 4, 4.0, 3, 4, 3],
+      "updateMs": [39, 79, 68, 64, 67, 67, 65.0, 64, 63.0, 63, 65, 62.0, 63.0, 63, 64, 64]
+    },
+    {
+      "label": "newRunA",
+      "cpuS": {
+        "blur": [0.14, 0.03],
+        "writing": [1.24, 0.23],
+        "navigation": [0.45, 0.11],
+        "release": [0.26, 0.01],
+        "unrelated": [0.24, 0.01],
+        "updates": [0.14, 0.07]
+      },
+      "rssMiB": {
+        "loaded": 492.1,
+        "selected": 1068.7,
+        "released": 1072.6,
+        "updatesEnd": 1075.4
+      },
+      "backgroundClears": 0,
+      "foregroundClears": 44,
+      "geometryReads": 78,
+      "openMs": 41,
+      "afterClear": 64,
+      "afterAppend": 64,
+      "scrollIntervalsMs": [11, 18, 16, 17, 17, 17, 16, 16, 18, 16, 17, 16, 17, 17, 16, 17, 17, 15, 18, 16, 18, 16, 18, 16, 16, 18, 15, 17, 17, 16, 16, 20, 14, 17, 17, 16, 17, 16, 18, 16, 16, 18, 16, 18, 15, 17, 17, 16, 18, 16, 16, 17, 17, 16, 18, 15, 16, 18, 18, 15, 17, 17, 15, 17, 18, 16, 17, 17, 16, 17, 17, 16, 16, 18, 16, 17, 17, 16, 17, 17, 16, 17, 16, 18, 16, 17, 16, 17, 16],
+      "visibleLineMs": [4.0, 8, 3, 4, 4, 2.0, 4.0, 4, 2, 4, 3.0, 9.0, 3, 3, 4.0, 3],
+      "updateMs": [3, 33.0, 33.0, 34.0, 32, 34.0, 33, 34, 34, 33, 33, 33, 34, 33, 33, 34]
+    },
+    {
+      "label": "newRunB",
+      "cpuS": {
+        "blur": [0.14, 0.03],
+        "writing": [1.21, 0.23],
+        "navigation": [0.55, 0.14],
+        "release": [0.26, 0.01],
+        "unrelated": [0.26, 0.01],
+        "updates": [0.14, 0.07]
+      },
+      "rssMiB": {
+        "loaded": 490.2,
+        "selected": 1109.8,
+        "released": 1113.4,
+        "updatesEnd": 1116.4
+      },
+      "backgroundClears": 0,
+      "foregroundClears": 44,
+      "geometryReads": 78,
+      "openMs": 38,
+      "afterClear": 64,
+      "afterAppend": 64,
+      "scrollIntervalsMs": [9, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 16, 17, 17, 17, 16, 17, 17, 17, 16, 17, 16, 17, 16, 18, 16, 17, 16, 16, 18, 16, 17, 16, 17, 16, 18, 16, 17, 17, 16, 17, 17, 16, 17, 16, 17, 17, 17, 16, 17, 17, 16, 16, 18, 16, 16, 17, 17, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17],
+      "visibleLineMs": [4, 6, 4, 3, 3, 4.0, 3, 4, 4, 3.0, 4, 4, 3, 4, 4.0, 3],
+      "updateMs": [10, 33, 33.0, 34.0, 33, 34, 34, 32, 34, 33, 33, 33, 33, 34, 33, 34]
+    },
+    {
+      "label": "baseRunB",
+      "cpuS": {
+        "blur": [0.38, 0.13],
+        "writing": [1.29, 0.24],
+        "navigation": [0.51, 0.13],
+        "release": [0.14, 0.01],
+        "unrelated": [1.19, 0.01],
+        "updates": [1.2, 0.07]
+      },
+      "rssMiB": {
+        "loaded": 499.1,
+        "selected": 1056.1,
+        "released": 1056.1,
+        "updatesEnd": 1063.5
+      },
+      "backgroundClears": 112,
+      "foregroundClears": 44,
+      "geometryReads": 734,
+      "openMs": 41,
+      "afterClear": 5000,
+      "afterAppend": 5016,
+      "scrollIntervalsMs": [4, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 16, 18, 16, 17, 16, 17, 16, 16, 18, 17, 16, 17, 17, 15, 17, 18, 16, 16, 18, 16, 17, 17, 16, 18, 16, 16, 16, 17, 17, 17, 16, 18, 15, 18, 16, 17, 17, 16, 17, 18, 15, 17, 16, 18, 16, 17, 16, 17, 17, 16, 17, 17, 16, 17, 16, 18, 16, 17, 16, 16, 18, 16, 17, 17, 16, 17, 16, 18, 16, 17, 16, 17, 17, 16],
+      "visibleLineMs": [4.0, 5, 4, 4, 3, 3, 3.0, 3, 3, 4.0, 4, 4, 3, 4.0, 4, 3],
+      "updateMs": [38, 76.0, 63.0, 64, 63, 63.0, 63.0, 64, 63, 64, 63, 63, 64, 62, 62, 64]
+    },
+    {
+      "label": "baseRunC",
+      "cpuS": {
+        "blur": [0.26, 0.09],
+        "writing": [1.25, 0.23],
+        "navigation": [0.55, 0.14],
+        "release": [0.14, 0.0],
+        "unrelated": [1.25, 0.01],
+        "updates": [1.21, 0.07]
+      },
+      "rssMiB": {
+        "loaded": 501.4,
+        "selected": 1060.3,
+        "released": 1060.8,
+        "updatesEnd": 1066.1
+      },
+      "backgroundClears": 113,
+      "foregroundClears": 45,
+      "geometryReads": 734,
+      "openMs": 37,
+      "afterClear": 5000,
+      "afterAppend": 5016,
+      "scrollIntervalsMs": [2, 18, 16, 17, 15, 18, 16, 18, 16, 17, 15, 17, 18, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 16, 18, 16, 16, 18, 15, 18, 15, 18, 16, 17, 17, 16, 18, 16, 16, 17, 17, 17, 16, 17, 17, 16, 17, 18, 15, 17, 17, 16, 17, 17, 16, 17, 17, 15, 18, 17, 16, 17, 17, 16, 17, 17, 15, 18, 17, 16, 17, 17, 16, 16, 18, 16, 17, 17, 16, 17, 17, 17, 16, 17, 17],
+      "visibleLineMs": [4.0, 6, 5, 2, 3, 3, 3, 4.0, 3, 5, 3, 3, 4, 2, 3, 3],
+      "updateMs": [40, 78, 65, 68, 64, 67, 64, 64, 65, 62, 65, 64.0, 64, 66.0, 65, 63]
+    },
+    {
+      "label": "newRunC",
+      "cpuS": {
+        "blur": [0.14, 0.03],
+        "writing": [1.24, 0.23],
+        "navigation": [0.51, 0.12],
+        "release": [0.27, 0.01],
+        "unrelated": [0.23, 0.01],
+        "updates": [0.17, 0.07]
+      },
+      "rssMiB": {
+        "loaded": 491.8,
+        "selected": 1072.3,
+        "released": 1076.5,
+        "updatesEnd": 1079.1
+      },
+      "backgroundClears": 0,
+      "foregroundClears": 45,
+      "geometryReads": 78,
+      "openMs": 37,
+      "afterClear": 64,
+      "afterAppend": 64,
+      "scrollIntervalsMs": [7, 17, 17, 17, 16, 16, 17, 17, 17, 16, 18, 15, 18, 16, 17, 17, 16, 16, 18, 16, 17, 16, 17, 17, 17, 16, 16, 18, 16, 17, 16, 17, 17, 17, 16, 17, 17, 16, 17, 17, 15, 18, 16, 17, 17, 17, 16, 16, 17, 17, 17, 17, 16, 17, 16, 17, 17, 16, 17, 17, 17, 16, 17, 16, 17, 17, 16, 17, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 17, 16, 17, 16, 17, 17, 17, 16, 17, 17, 16],
+      "visibleLineMs": [4, 7, 3, 4, 3, 3, 3, 4, 4, 4.0, 3, 4, 3, 3, 4, 3.0],
+      "updateMs": [4.0, 34.0, 33.0, 33.0, 33, 34, 33, 33, 34, 32, 34, 33, 34, 33, 34, 33.0]
+    }
+  ]
+}

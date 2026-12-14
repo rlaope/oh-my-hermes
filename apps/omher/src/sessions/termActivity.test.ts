@@ -35,6 +35,21 @@ describe("termActivity store", () => {
     expect(s.get("a")).toEqual({ lastLine: undefined, oscTitle: "claude" });
   });
 
+  it("drops a closed terminal's output and spinner once without touching the other rows", () => {
+    const s = createTermActivity();
+    s.patch("gone", { progress: true, cwd: "/work", lastLine: "building", oscTitle: "codex" });
+    s.patch("open", { progress: true, lastLine: "testing" });
+    const before = s.get("open");
+    const changes: string[][] = [];
+    const off = watchFlowing(["gone", "open"], s, (active) => changes.push([...active.keys()]));
+    s.forget("gone");
+    s.forget("gone");
+    expect(changes).toEqual([["gone", "open"], ["open"]]);
+    expect(s.get("gone")).toBe(s.get("unknown"));
+    expect(s.get("open")).toBe(before);
+    off();
+  });
+
   it("an unknown session reads as nothing, the same object every time", () => {
     const s = createTermActivity();
     expect(s.get("x")).toBe(s.get("y"));

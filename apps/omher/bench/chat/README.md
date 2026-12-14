@@ -212,3 +212,49 @@ load changed. The longer idle diagnostics above apply to the earlier build.
 The GPU process used slightly more CPU time in this series. Its RSS,
 CPU time and the composer's drawing area are distinct measurements.
 None gives the hardware GPU's busy time.
+
+## Streaming, focus and returning from Select All
+
+[Per-launch samples and source IDs](flow.json) compare `2ab733f8e` with the
+same tree plus the six frontend blobs in that file. The same isolated debug
+Tauri shell loaded minified Vite builds over loopback on an M4 Pro Mac.
+A local bridge supplied generated messages. All three fresh launches per arm
+are included, in base/new, new/base, base/new order. These are medians of
+launch totals or, for timings marked *pooled*, all intervals in that arm.
+
+| Workload | Base | Candidate | Observations per arm |
+| --- | ---: | ---: | ---: |
+| Visible composer canvas clears over 1.6 s with focus | 44 | 44 | 3 |
+| Canvas clears over 4 s after a blur event | 112 | 0 | 3 |
+| App and WebKit CPU during those 4 s | 0.38 s | 0.14 s | 3 |
+| Geometry reads across 180 incoming text chunks | 734 | 78 | 3 |
+| Completed line to DOM, pooled | 3 ms | 4 ms | 48 |
+| App and WebKit CPU while streaming | 1.25 s | 1.24 s | 3 |
+| Open 5,000 mixed room messages, next frame with layout | 37 ms | 38 ms | 3 |
+| Scripted scroll interval, pooled | 17 ms | 17 ms | 267 |
+| App and WebKit CPU while clearing selection and settling | 0.14 s | 0.26 s | 3 |
+| Mounted rows after clearing Select All, then receiving 16 replies | 5,016 | 64 | 3 |
+| App and WebKit CPU for 75 unrelated bot updates | 1.25 s | 0.24 s | 3 |
+| App and WebKit CPU for 16 room updates | 1.21 s | 0.14 s | 3 |
+| Room notification through history refresh and two frame callbacks, pooled | 64 ms | 33 ms | 48 |
+| Summed app and WebKit RSS after those updates | 1,066.1 MiB | 1,079.1 MiB | 3 |
+
+To repeat, keep the window visible. Dispatch focus, blur and focus on the
+window, leaving 220 ms after blur before counting clears. Confirm animation
+resumes. In a 200-message conversation send one message and emit one chunk
+per animation frame, ending every eleventh chunk in a newline. Count calls
+to `getBoundingClientRect` across the page and verify the exact raw answer
+after every chunk. Check the completed transcript, open the long room,
+scroll for 90 callbacks and discard the first interval. Select all children
+of the transcript, check every row and both selection endpoints, center
+row 2,701, then remove all ranges. Wait 580 ms and a frame. With the room
+still open, send 75 frame-spaced deltas to the original bot and append 16
+room messages one at a time. Verify the anchor moves less than one pixel
+and re-expand using Find. The final room and conversation digests matched
+across all launches.
+
+Reinstating the window costs CPU once. It saves work on subsequent updates.
+The retained RSS and line timings show no improvement in these samples.
+Summed RSS can double-count shared pages. The GPU service's CPU seconds are a
+subset of WebKit time. No hardware GPU usage, display scanout, remote model
+latency or long-term memory trend was measured here.

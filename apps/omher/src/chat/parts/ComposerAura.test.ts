@@ -26,7 +26,7 @@ function surface() {
 }
 
 let unmount: () => void;
-function mount(reduced = false) {
+function mount(reduced = false, focused = true) {
   vi.useFakeTimers();
   const css = readFileSync(new URL("../chat.css", import.meta.url), "utf8");
   const height = Number(/\.composer-aura \{[^}]*\bheight: (\d+)px/.exec(css)?.[1]);
@@ -34,7 +34,7 @@ function mount(reduced = false) {
   const buffers: ReturnType<typeof surface>[] = [];
   const attrs: Record<string, string> = { "data-theme": "dark", "data-palette": "omh" };
   const doc = Object.assign(new EventTarget(), {
-    hidden: false, documentElement: { getAttribute: (key: string) => attrs[key] },
+    hidden: false, hasFocus: () => focused, documentElement: { getAttribute: (key: string) => attrs[key] },
     createElement() { const c = surface(); buffers.push(c); return c; },
   });
   const win = Object.assign(new EventTarget(), { devicePixelRatio: 2 });
@@ -148,5 +148,40 @@ it("stops timers, frees surfaces and skips hidden palette changes, then resumes 
   show(true);
   theme();
   expect(disconnect).toHaveBeenCalledTimes(3);
+  expect([canvas.width, cache.width, vi.getTimerCount()]).toEqual([0, 0, 0]);
+});
+
+it("keeps only static frost in a secondary window and resumes a single animation on focus", () => {
+  const { canvas, cache, show, win, render, attrs, theme, resize, buffers } = mount(false, false);
+  show(true);
+  expect(canvas.width).toBe(1920);
+  expect(canvas.ctx.lineTo).toHaveBeenCalled();
+  expect([buffers.length, cache.width, vi.getTimerCount()]).toEqual([1, 0, 0]);
+  win.dispatchEvent(new Event("focus"));
+  win.dispatchEvent(new Event("focus"));
+  expect([cache.width, vi.getTimerCount()]).toEqual([1920, 1]);
+  render(2, true);
+  vi.advanceTimersByTime(48);
+  win.dispatchEvent(new Event("blur"));
+  expect(canvas.ctx.drawImage).toHaveBeenLastCalledWith(cache, 0, 0);
+  expect([canvas.width, cache.width, vi.getTimerCount()]).toEqual([1920, 0, 0]);
+  canvas.ctx.clearRect.mockClear();
+  render(3, true);
+  vi.advanceTimersByTime(500);
+  expect(canvas.ctx.clearRect).not.toHaveBeenCalled();
+  attrs["data-theme"] = "light";
+  theme();
+  canvas.clientWidth = 390;
+  resize();
+  expect([canvas.width, cache.width, vi.getTimerCount()]).toEqual([780, 0, 0]);
+  win.dispatchEvent(new Event("focus"));
+  expect([cache.width, vi.getTimerCount()]).toEqual([780, 1]);
+  canvas.ctx.lineTo.mockClear();
+  vi.advanceTimersByTime(200);
+  expect(canvas.ctx.lineTo).not.toHaveBeenCalled();
+  expect(canvas.ctx.drawImage).toHaveBeenCalledWith(cache, 0, 0);
+  show(false);
+  win.dispatchEvent(new Event("blur"));
+  win.dispatchEvent(new Event("focus"));
   expect([canvas.width, cache.width, vi.getTimerCount()]).toEqual([0, 0, 0]);
 });

@@ -43,17 +43,15 @@ const clip = (s: string) => (s.length > TITLE_MAX ? `${s.slice(0, TITLE_MAX - 1)
 const label = (s: string) => s.replace(/\s+/g, " ").replace(/ · .*$/, "").replace(/\s+\((?:[a-z]|esc|enter|tab)\)$/i, "").trim();
 
 /** The live dialog on this screen, or null. `agent` is the program in front (the row's agent, or the CLI its shell
- *  runs); anything but Claude Code or Codex reads null. */
-export function screenAsk(lines: readonly string[], agent: string | null | undefined): ScreenAsk | null {
+ *  runs); anything but Claude Code or Codex reads null. Read from the bottom on demand so ordinary
+ *  streaming output rules out a dialog without converting the whole xterm screen to strings. */
+export function screenAsk(lines: Pick<readonly string[], "length" | "at">, agent: string | null | undefined): ScreenAsk | null {
   if (!agent || !ASK_AGENTS.includes(agent)) return null;
-  let last = lines.length - 1;
-  while (last >= 0 && !lines[last].trim()) last--;
-  if (last < 0) return null;
   // the last option: the lowest numbered line with at most TAIL_MAX hint lines (and blanks) under it
   let end = -1;
   let tail = 0;
-  for (let y = last; y >= 0 && tail <= TAIL_MAX; y--) {
-    const l = lines[y];
+  for (let y = lines.length - 1; y >= 0 && tail <= TAIL_MAX; y--) {
+    const l = lines.at(y)!;
     if (!l.trim()) continue;
     if (OPTION.test(l)) {
       end = y;
@@ -69,7 +67,7 @@ export function screenAsk(lines: readonly string[], agent: string | null | undef
   let more: string[] = [];
   let y = end;
   for (; y >= 0; y--) {
-    const l = lines[y];
+    const l = lines.at(y)!;
     const m = OPTION.exec(l);
     if (m) {
       opts.unshift({ n: Number(m[2]), text: [m[3], ...more].join(" "), sel: !!m[1], y });
@@ -87,7 +85,7 @@ export function screenAsk(lines: readonly string[], agent: string | null | undef
   const top = opts[0].y;
   const block: string[] = [];
   for (let k = top - 1; k >= Math.max(0, top - HEAD_MAX); k--) {
-    const l = lines[k].trim();
+    const l = lines.at(k)!.trim();
     if (RULE.test(l)) break;
     if (l) block.unshift(l);
   }

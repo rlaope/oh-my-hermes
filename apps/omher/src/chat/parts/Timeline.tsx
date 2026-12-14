@@ -1,7 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem, type Turn } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, timelineRevision, turnHasActivity, useStore, type Actions, type Chat, type TimelineItem, type Turn } from "../../state/store";
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
@@ -47,15 +47,7 @@ const bareTurn = (t: Turn) =>
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
-export function Timeline({
-  bot,
-  face,
-  onEditLast,
-  connectionNotice = true,
-  emptyHint,
-  afterAnswer,
-  speak,
-}: {
+type TimelineProps = {
   bot: Bot;
   face?: ReactNode;
   onEditLast?: () => void;
@@ -66,14 +58,35 @@ export function Timeline({
   afterAnswer?: (it: MessageItem) => ReactNode;
   /** A bot's main chat or thread: its answers can be read aloud through this bot's own Hermes (BOUNDARY rule 54). */
   speak?: Bot;
-}) {
+};
+
+export function Timeline(props: TimelineProps) {
   const s = useStore();
-  const rawItems = selectTimeline(s, bot.name);
-  const items = useMemo(() => orderTimeline(rawItems), [rawItems]);
-  const chat = s.chats[bot.name];
+  const current = s.chats[props.bot.name];
+  const writing = useMemo(() => current?.turn ? answerSoFar(current.turn) : "", [current?.turn]);
+  // The transcript shows whole lines. An incomplete token changes the raw turn and
+  // its heartbeat, but not any row. Keep the last rendered chat only in this view.
+  const revision = timelineRevision(current);
+  const chat = useMemo(() => current, [revision, writing]);
+  return <Transcript {...props} chat={chat} writing={writing} retryMessage={s.retryMessage} language={lang()} today={new Date().toDateString()} />;
+}
+
+const Transcript = memo(function Transcript({
+  bot,
+  face,
+  onEditLast,
+  connectionNotice = true,
+  emptyHint,
+  afterAnswer,
+  speak,
+  chat,
+  writing,
+  retryMessage,
+  language,
+  today,
+}: TimelineProps & { chat?: Chat; writing: string; retryMessage: Actions["retryMessage"]; language: string; today: string }) {
+  const items = useMemo(() => orderTimeline(chat?.items ?? []), [chat?.items]);
   const notReady = useBotReady(bot.name).status === "not";
-  // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
-  const writing = useMemo(() => chat?.turn ? answerSoFar(chat.turn) : "", [chat?.turn]);
   const writingItem = useMemo(() => ({ kind: "assistant" as const, text: writing }), [writing]);
   const typing = awaitingFirstToken(chat, writing);
   // the one row of the live run that carries the bot's ringed face
@@ -168,7 +181,7 @@ export function Timeline({
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
-            onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void s.retryMessage(bot.name, it.id) : undefined}
+            onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
           />
@@ -276,8 +289,8 @@ export function Timeline({
   // rows can invalidate them, including the day labels and the actions under an answer.
   const turnId = chat?.turn?.id;
   const rows = useMemo(() => timelineRows(turnId, slotId), [
-    turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, s.retryMessage,
-    lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, lang(), new Date().toDateString(),
+    turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
+    lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, language, today,
   ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
@@ -378,7 +391,7 @@ export function Timeline({
       }}
     >
       {/* what the bot is doing while the live line is out of view; it stacks above the pinned own message (nowline.css) */}
-      <NowLine chatKey={bot.name} scroller={ref} onJump={nav.jump} />
+      <NowLine chatKey={bot.name} scroller={ref} onJump={nav.jump} rows={items} />
       <PinnedOwn nav={nav} />
       {!chat?.loaded && items.length === 0 && <div className="day">{t("tl.loading")}</div>}
       {chat?.openError && (
@@ -439,4 +452,4 @@ export function Timeline({
       <JumpPill nav={nav} />
     </div>
   );
-}
+});
