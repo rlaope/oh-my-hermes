@@ -159,7 +159,11 @@ DEFINITION = SkillDefinition(
         "`backend` (Hermes' model_map or profile_routes) runs no route tool: its tasks already carry what that "
         "backend takes. Then end the turn with one status line; never wait or poll. When `delegate_task` returns "
         "the children's results inside the call (a one-shot or other finite session), settle them and dispatch what "
-        "settle returns in the same turn instead: no completion comes back as a later turn there.",
+        "settle returns in the same turn instead: no completion comes back as a later turn there. "
+        "In a joined turn, `delegate_task` joins each call in sequence, so only siblings in the same `tasks` array "
+        "run concurrently (`omh_dag` groups ready nodes only when category, optional identity, `local`, and route/retry "
+        "state match); give comparable independent nodes the same category and optional identity to run them in one "
+        "batch, and keep distinct routes, effort, local-only requirements, or identity instructions in separate calls.",
         "On each completion read the node's handoff file and call `omh_dag action=settle` (accepted, failed, or "
         "blocked; a provider error is failed with provider_error); a verify node with criteria is accepted only when "
         "every `CRITERION` line says met, failed when one is unmet, blocked when one could not be checked here. "

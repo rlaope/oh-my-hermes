@@ -1405,6 +1405,8 @@ def _ready(
                 extra["lint"] = [*extra["lint"], "no_goal_criteria"]
             # A graph that could have run fast is told so once, on the reply that defined it.
             extra["lint"] = [*extra["lint"], *dag_run.define_fast_lint(record)]
+            if task_budget is not None:
+                extra["lint"] = [*extra["lint"], *dag_run.joined_batch_lint(record)]
     if carry is not None:
         extra["carry_forward"] = dict(carry)
         moved = carry["carried"]
