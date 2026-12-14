@@ -2062,8 +2062,8 @@ fn spawn_writer(id: u32, mut writer: Box<dyn Write + Send>, out: Arc<Out>) -> (S
 }
 
 /// Bytes on their way from the thread that reads the PTY to the thread that hands messages to the sink. At most
-/// `cap` of them wait here: a reader that is ahead waits for room, so nothing piles up between the two, and a read
-/// costs no allocation (its bytes are copied once, into the message being built).
+/// `cap` of them wait here: a reader that is ahead waits for room. Reads go straight into the message being built
+/// without a separate allocation per read.
 pub(crate) struct Pipe {
     cap: usize,
     state: Mutex<PipeState>,
@@ -2076,6 +2076,8 @@ pub(crate) struct Pipe {
 #[derive(Default)]
 struct PipeState {
     buf: Vec<u8>,
+    /// A sizing hint for the next burst. An idle terminal keeps no spare message buffer.
+    last_len: usize,
     echo_until: Option<Instant>,
     /// the reading side is done: what is here is the last of it
     ended: bool,
@@ -2084,6 +2086,18 @@ struct PipeState {
 }
 
 impl PipeState {
+    fn append(&mut self, data: &[u8], cap: usize) {
+        let needed = self.buf.len() + data.len();
+        if needed > self.buf.capacity() {
+            // Keep a small reply small. Once reads grow into another burst, use the previous
+            // batch size as a hint, bounding Vec's usual doubling even for uneven reads.
+            let limit = if needed <= ECHO_BYTES { cap.min(ECHO_BYTES) } else { cap };
+            let target = needed.max(self.last_len).max(self.buf.capacity() * 2).min(limit);
+            self.buf.reserve_exact(target - self.buf.len());
+        }
+        self.buf.extend_from_slice(data);
+    }
+
     fn take_echo_hint(&mut self, now: Instant) -> bool {
         self.echo_until.take().is_some_and(|until| now <= until) && self.buf.len() <= ECHO_BYTES
     }
@@ -2112,7 +2126,7 @@ impl Pipe {
             }
             let first = s.buf.is_empty();
             let n = data.len().min(self.cap - s.buf.len());
-            s.buf.extend_from_slice(&data[..n]);
+            s.append(&data[..n], self.cap);
             data = &data[n..];
             if first || s.buf.len() >= self.cap {
                 self.filled.notify_one();
@@ -2155,9 +2169,8 @@ impl Pipe {
         if s.closed || s.buf.is_empty() {
             return None;
         }
-        // a flood's next message gets its full room at once; a keystroke's stays small
-        let next = Vec::with_capacity(s.buf.len());
-        let message = std::mem::replace(&mut s.buf, next);
+        let message = std::mem::take(&mut s.buf);
+        s.last_len = message.len();
         self.room.notify_one();
         Some(message)
     }
@@ -3058,6 +3071,47 @@ mod tests {
         t.join().unwrap();
         assert_eq!(out.iter().sum::<usize>(), 200 * 1024);
         assert_eq!(out, [64 * 1024, 64 * 1024, 64 * 1024, 8 * 1024]);
+    }
+
+    #[test]
+    fn the_pipe_releases_a_flood_buffer_before_idle_or_a_small_echo() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        for _ in 0..3 {
+            assert!(pipe.push(&vec![b'f'; COALESCE_BYTES]));
+            assert_eq!(pipe.take(Duration::ZERO).unwrap().len(), COALESCE_BYTES);
+            assert_eq!(pipe.state.lock().unwrap().buf.capacity(), 0, "an idle terminal held the last batch's allocation");
+        }
+        pipe.note_input(1);
+        assert!(pipe.push(b"k"));
+        let key = pipe.take(Duration::ZERO).unwrap();
+        assert_eq!(key, b"k");
+        assert!(key.capacity() <= ECHO_BYTES, "one byte kept the flood's capacity");
+    }
+
+    #[test]
+    fn the_pipe_recognizes_a_flood_split_into_small_reads() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        let data = vec![b'f'; COALESCE_BYTES];
+        assert!(pipe.push(&data));
+        assert_eq!(pipe.take(Duration::ZERO).unwrap(), data);
+        assert!(pipe.push(&data[..ECHO_BYTES]));
+        assert!(pipe.state.lock().unwrap().buf.capacity() <= ECHO_BYTES);
+        assert!(pipe.push(&data[ECHO_BYTES..2 * ECHO_BYTES]));
+        assert_eq!(pipe.state.lock().unwrap().buf.capacity(), COALESCE_BYTES, "lost the flood sizing hint");
+        assert!(pipe.push(&data[2 * ECHO_BYTES..]));
+        assert_eq!(pipe.take(Duration::ZERO).unwrap(), data);
+    }
+
+    #[test]
+    fn the_pipe_keeps_uneven_reads_within_its_allocation_cap() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        let data = vec![b'x'; COALESCE_BYTES];
+        for read in data.chunks(9 * 1024) {
+            assert!(pipe.push(read));
+        }
+        let batch = pipe.take(Duration::ZERO).unwrap();
+        assert_eq!(batch, data);
+        assert!(batch.capacity() <= COALESCE_BYTES, "allocated {} bytes", batch.capacity());
     }
 
     #[test]

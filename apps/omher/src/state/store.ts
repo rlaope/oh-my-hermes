@@ -924,10 +924,15 @@ function streamDelta(chat: Chat, text: string, segment?: string): Chat {
       chat.items.some((item) => item.kind === "progress" && item.id === segment)) return chat;
   const next = patchTurn(chat, (turn) => appendDelta(turn, text));
   if (segment) unsealed.set(next.items, segment);
-  // Only answer text changed. The ask rows, their owning turns' lifetimes and their subagents are unchanged.
-  const waiting = asksByItems.get(chat.items);
-  if (waiting) asksByItems.set(next.items, waiting);
   return next;
+}
+
+function thinking(chat: Chat, text = ""): Chat {
+  if (!chat.turn) return chat;
+  const had = chat.turn.thinking ?? "";
+  const kept = typeof text === "string" && text && had.length < THINKING_MAX ? (had + text).slice(0, THINKING_MAX) : had;
+  if (chat.turn.status && kept === had) return chat;
+  return patchTurn(chat, (t) => ({ ...t, ...(t.status ? {} : { status: THINKING }), ...(kept ? { thinking: kept } : {}) }));
 }
 
 function appendDelta(turn: Turn, text: string): Turn {
@@ -1835,15 +1840,6 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return ev.fallback ? withItems(shown, [...shown.items, fallbackNotice(ev.text, now, shown.items.length)]) : shown;
       });
     }
-    case "thinking":
-      return touchChat(state, bot, (c) => {
-        if (!c.turn) return c;
-        const text = typeof ev.text === "string" ? ev.text : "";
-        const had = c.turn.thinking ?? "";
-        const kept = text && had.length < THINKING_MAX ? (had + text).slice(0, THINKING_MAX) : had;
-        if (c.turn.status && kept === had) return c;
-        return patchTurn(c, (t) => ({ ...t, ...(t.status ? {} : { status: THINKING }), ...(kept ? { thinking: kept } : {}) }));
-      });
     case "tool.diff": {
       const files = Array.isArray(ev.files) ? ev.files.filter((f) => f && typeof f.path === "string" && Array.isArray(f.lines)) : [];
       if (!files.length) return state;
@@ -2016,18 +2012,24 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c) =>
         patchTurn(c, (t) => (t.skills.includes(ev.name) ? t : { ...t, skills: [...t.skills, ev.name] })),
       );
+    case "thinking":
     case "delta": {
       // Record the heartbeat in the same snapshot as the chunk. An ignored replay stays quiet.
       const next = touchChat(state, bot, (c) => {
-        const streamed = streamDelta(c, ev.text, ev.segment_id);
-        if (streamed === c) return c;
+        if (!c.turn) return c;
+        const streamed = ev.event === "delta" ? streamDelta(c, ev.text, ev.segment_id) : thinking(c, ev.text);
+        if (ev.event === "delta" && streamed === c) return c;
         const updated = { ...streamed, lastEventAt: now, stepsUnknown: undefined };
-        // The timeline reads answerSoFar separately. None of its other inputs changed.
-        const revision = timelineRevisions.get(c);
-        if (revision) timelineRevisions.set(updated, revision);
+        // An unchanged thinking label is just a clock tick. A new label or thinking text is visible.
+        if (ev.event === "delta" || streamed === c) {
+          const revision = timelineRevisions.get(c);
+          if (revision) timelineRevisions.set(updated, revision);
+        }
+        // Neither stream changes an ask, its owning turn's lifetime or its subagents.
+        const waiting = asksByItems.get(c.items);
+        if (waiting && updated.items !== c.items) asksByItems.set(updated.items, waiting);
         return updated;
       });
-      // Neither a text append nor a replay changes the open asks in any chat.
       const asks = asksByChats.get(state.chats);
       if (asks) asksByChats.set(next.chats, asks);
       return next;
@@ -2356,9 +2358,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   }
 }
 
-/** Bridge events that reset the stall clock here. Text deltas do it in their own update. */
+/** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
-  "turn.start", "status", "thinking", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
+  "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
   "progress", "message", "approval.request", "clarify.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
@@ -2379,10 +2381,8 @@ export function reduce(state: AppState, a: Action): AppState {
   let at = 0;
   if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) {
     const k = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
-    // only news counts: an event the chat ignored says nothing new. Thinking is
-    // a live heartbeat (Hermes sends a bare one per thinking/reasoning delta) and always counts, text or not
-    const said = a.ev.event === "thinking";
-    if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
+    // An event the chat ignored says nothing new.
+    if (next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
   } else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
   const c = key ? next.chats[key] : undefined;
   const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at, stepsUnknown: undefined } } } : next;
@@ -3161,8 +3161,8 @@ export function selectTimeline(state: AppState, bot: string): TimelineItem[] {
 }
 const EMPTY_ITEMS: ChatItem[] = [];
 
-// Only the mounted timeline asks for a revision. Inherit the token across text appends,
-// never the old chat, row array or stream. Every other chat change gets a fresh token.
+// Only the mounted timeline asks for a revision. Inherit the token across text appends
+// and clock-only heartbeats, never the old chat, row array or stream.
 const timelineRevisions = new WeakMap<Chat, symbol>();
 
 /** Pair with the visible answer text. Not a revision for raw readers or the stall clock. */
@@ -3782,9 +3782,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       views.notify(continuing ? "append" : "first");
     } else views.notify("now");
     opts.onAction?.(a, state);
-    // A text chunk cannot release a queue or alter its persisted rows. The bridge still resets
-    // this chat's quiet timer on every event, including deltas.
-    if (!restoringQueue && !(a.type === "event" && a.ev.event === "delta")) flushQueues();
+    // Text and thinking chunks cannot release a queue or alter its persisted rows.
+    // The bridge still resets this chat's quiet timer on every event.
+    if (!restoringQueue && !(a.type === "event" && (a.ev.event === "delta" || a.ev.event === "thinking"))) flushQueues();
   };
   // Thread chats (`fold:<bot>:<thread>` keys threadRoute made) and the ones removed here: a removed thread's held
   // rows never go out, not even when the archive itself ends its turn

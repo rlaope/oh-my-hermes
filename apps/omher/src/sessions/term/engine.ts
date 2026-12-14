@@ -506,19 +506,19 @@ export function live(term: Terminal): Terminal {
   return next;
 }
 
-/** xterm 6 keeps a Uint32 parser buffer sized by its largest input, up to 512 KiB, even after reset
- *  and disposal. Enqueue consecutive views together so the parser can reuse 64 KiB for a large snapshot.
- *  Its streaming UTF-8 decoder and escape parser carry split sequences. The final callback restores the
- *  saved cursor and modes before any later program output is parsed. */
-export function writeSnapshot(term: Terminal, snapshot: Uint8Array, taken: () => void): void {
+/** Replay a parked snapshot (bytes) or saved history (text). xterm 6 keeps its largest Uint32 parser
+ *  buffer, up to 512 KiB, even after reset and disposal. Consecutive chunks reuse 64 KiB of scratch.
+ *  xterm carries split UTF-8, surrogate pairs and escapes. Only the final chunk marks the divider or
+ *  restores cursor and modes, before any later program output is parsed. */
+export function writeSnapshot(term: Terminal, snapshot: Uint8Array | string, taken?: () => void): void {
   const size = 16 * 1024;
-  let offset = 0;
-  // Hidden WebKit windows throttle xterm's parser continuations. Avoid a chain of delayed
-  // callbacks there by giving xterm the original snapshot in one write.
-  if (!globalThis.document?.hidden) {
-    for (; offset + size < snapshot.length; offset += size) term.write(snapshot.subarray(offset, offset + size));
+  // Hidden WebKit windows can delay each continuation by seconds. Keep a single write there.
+  if (snapshot.length <= size || globalThis.document?.hidden) return term.write(snapshot, taken);
+  for (let start = 0; start < snapshot.length; start += size) {
+    const end = start + size;
+    const part = typeof snapshot === "string" ? snapshot.slice(start, end) : snapshot.subarray(start, end);
+    term.write(part, end >= snapshot.length ? taken : undefined);
   }
-  term.write(offset === 0 ? snapshot : snapshot.subarray(offset), taken);
 }
 
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
@@ -641,19 +641,25 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
   term.dispose();
 }
 
+/** Live PTY messages are already bounded by the shell. The page supplies text, including saved history. */
+function writeOutput(term: Terminal, data: string | Uint8Array, done?: () => void): void {
+  if (typeof data === "string") writeSnapshot(term, data, done);
+  else term.write(data, done);
+}
+
 /** Output from the program into the terminal. `done` runs once the terminal has taken these bytes. */
 export function feed(term: Terminal, data: string | Uint8Array, done?: () => void): void {
   term = live(term);
   const s = states.get(term);
-  if (!s) return void term.write(data, done);
+  if (!s) return writeOutput(term, data, done);
   s.lastOut = Date.now();
   s.pending++;
   const cb = () => {
     s.pending--;
     done?.();
   };
-  if (s.held) s.held.push(() => term.write(data, cb));
-  else term.write(data, cb);
+  if (s.held) s.held.push(() => writeOutput(term, data, cb));
+  else writeOutput(term, data, cb);
 }
 
 /** What draws the terminals now: the GPU renderer, the standard one, or null while no terminal is open.

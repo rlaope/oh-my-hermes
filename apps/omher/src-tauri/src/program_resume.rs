@@ -183,6 +183,9 @@ impl Scanner {
     /// Feed `bytes`; every whole body found is handed to `found`. A body cut short (another control byte, an ESC not
     /// followed by `\`) or too long never is.
     pub fn feed(&mut self, mut bytes: &[u8], found: &mut dyn FnMut(&[u8])) {
+        if self.st == St::Ground && !crate::osc7501::may_start_osc(bytes) {
+            return;
+        }
         while !bytes.is_empty() {
             if self.st == St::Ground {
                 match bytes.iter().position(|b| *b == 0x1b) {

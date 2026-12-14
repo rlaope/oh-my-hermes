@@ -672,7 +672,10 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     }]);
     expect(readSavedHeldQueues().kami[0]).toMatchObject({ text: "later", files: [{ name: "photo.png" }] });
     reads = 0;
-    for (const text of ["one", "two", "three"]) f.emit({ event: "delta", bot: "kami", text });
+    for (const text of ["one", "two", "three"]) {
+      f.emit({ event: "thinking", bot: "kami" });
+      f.emit({ event: "delta", bot: "kami", text });
+    }
     expect(chat().turn?.streaming).toBe("onetwothree");
     expect(reads).toBe(0);
     expect(f.sends()).toEqual([]);

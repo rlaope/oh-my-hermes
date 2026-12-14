@@ -82,15 +82,9 @@ export function createRoomRefresh(read: (opts: Options, current: () => boolean) 
   return { load, cancel: () => { active = undefined; } };
 }
 
-export function mergeEventsBySeq(prev: RoomEvent[], incoming: RoomEvent[]): RoomEvent[] {
-  if (incoming.length === 0) return prev;
-  // Previous pages have already been reconciled. A strictly newer run needs no index or sort.
-  // An unsequenced tail still belongs after every positive sequence, so take the general route then.
-  const last = prev.at(-1)?.seq;
-  if ((last === undefined || last > 0) &&
-      incoming.every((e, i) => e.seq > (i ? incoming[i - 1].seq : last ?? 0))) {
-    return prev.length ? prev.concat(incoming) : incoming;
-  }
+// A correction can replace a visible message with a hidden event. Resolve duplicate
+// sequence numbers before filtering, keeping unsequenced rows at the end as before.
+function reconcile(prev: RoomEvent[], incoming: RoomEvent[]): RoomEvent[] {
   const bySeq = new Map<number, RoomEvent>();
   const unsequenced: RoomEvent[] = [];
   for (const e of prev) {
@@ -103,4 +97,76 @@ export function mergeEventsBySeq(prev: RoomEvent[], incoming: RoomEvent[]): Room
   }
   const sequenced = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
   return unsequenced.length > 0 ? [...sequenced, ...unsequenced] : sequenced;
+}
+
+function isCronPost(ev: RoomEvent): boolean {
+  const aid = ev.actor_id || "";
+  return aid.startsWith("cron:") || aid.startsWith("cron-notice:");
+}
+
+export function isUserEvent(ev: RoomEvent): boolean {
+  if (isCronPost(ev)) return false;
+  return ev.kind === "message.user" || ev.sender === "user" || ev.profile === "user";
+}
+
+function isBotMessage(ev: RoomEvent): boolean {
+  if (isCronPost(ev)) return !!ev.text.trim();
+  return ev.kind === "message.member" || (ev.kind === "message" && !isUserEvent(ev) && !!ev.text.trim());
+}
+
+export function isTurnOutcomeEvent(ev: RoomEvent): boolean {
+  return (
+    isBotMessage(ev) ||
+    ev.kind === "turn.settled" ||
+    ev.kind === "turn.failed" ||
+    ev.kind === "member.unavailable" ||
+    (ev.kind === "room.activity" && ev.status === "bounded")
+  );
+}
+
+function visible(ev: RoomEvent): boolean {
+  if (isUserEvent(ev) || isBotMessage(ev)) return true;
+  if (ev.kind === "room.routed" || ev.kind === "room.assignment") return (ev.member_ids?.length ?? 0) > 0;
+  if (ev.kind === "turn.settled" && ev.passed) return true;
+  if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") return true;
+  if (ev.kind === "room.activity" && ev.status === "bounded") return true;
+  if (ev.kind === "room.continued") return true;
+  if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") return true;
+  return false;
+}
+
+type RoomTimeline = { items: RoomEvent[]; continued: Map<string, number> };
+
+export function emptyRoomTimeline(): RoomTimeline {
+  return { items: [], continued: new Map() };
+}
+
+/** Only visible events outlive a poll. The cursor and send acknowledgements still use
+ *  the raw page. An ordinary append classifies only that page and can leave the
+ *  mounted history untouched when all that changed was background activity. */
+export function mergeRoomTimeline(prev: RoomTimeline, incoming: RoomEvent[]): RoomTimeline {
+  if (!incoming.length) return prev;
+  const last = prev.items.at(-1)?.seq ?? 0;
+  const append = (!prev.items.length || last > 0) &&
+    incoming.every((e, i) => e.seq > (i ? incoming[i - 1].seq : last));
+  const page = append ? incoming : reconcile(prev.items, incoming);
+  const base = append ? prev : emptyRoomTimeline();
+  let continued = base.continued;
+  let filtered: RoomEvent[] | undefined;
+  for (let i = 0; i < page.length; i++) {
+    const ev = page[i];
+    if (!visible(ev)) {
+      filtered ??= page.slice(0, i);
+      continue;
+    }
+    filtered?.push(ev);
+    const id = ev.discussion_event_id;
+    if (ev.kind === "room.continued" && id && ev.seq > (continued.get(id) ?? 0)) {
+      if (continued === base.continued) continued = new Map(continued);
+      continued.set(id, ev.seq);
+    }
+  }
+  const rows = filtered ?? page;
+  if (!rows.length) return base;
+  return { items: base.items.length ? base.items.concat(rows) : rows, continued };
 }

@@ -1,6 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { afterOpen, isParked, onVisible } from "./engine";
+import { afterOpen, feed, isParked, onVisible } from "./engine";
 import { PARK_HIDDEN_MS, PARK_SWEEP_MS } from "./park";
 import { readTermSettings } from "./settings";
 
@@ -40,6 +40,22 @@ async function sweep() {
   vi.advanceTimersByTime(PARK_HIDDEN_MS);
   await vi.dynamicImportSettled();
 }
+
+it("queues restored text before one intact PTY message while grapheme widths load", async () => {
+  const term = terminal();
+  const writes = vi.spyOn(term, "write");
+  const history = "x".repeat(16 * 1024 + 1);
+  const live = new Uint8Array(64 * 1024).fill(121);
+  const order: string[] = [];
+  feed(term, history, () => order.push("divider"));
+  feed(term, live, () => order.push("credit"));
+  expect(writes).not.toHaveBeenCalled();
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(writes.mock.calls.map(([part]) => part.length)).toEqual([16 * 1024, 1, live.length]);
+  expect(writes.mock.calls[2][0]).toBe(live);
+  expect(order).toEqual(["divider", "credit"]);
+});
 
 it("parks one terminal per posted task, skips terminals shown meanwhile and closes both ports", async () => {
   const posted: (() => void)[] = [];

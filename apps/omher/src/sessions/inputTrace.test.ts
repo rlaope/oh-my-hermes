@@ -221,7 +221,7 @@ describe("every writer to a terminal's program goes through writePty", () => {
 
   it("no other code writes: every write form in the page is one listed here", () => {
     // A new write must be added here on purpose. The pty hosts' `write` is reached only from writePty; the others
-    // write elsewhere: xterm's screen (engine.ts, the Terminal preview, the read-only viewer in sessions.ts), the
+    // write elsewhere: xterm's screen (engine.ts, the Terminal preview), the
     // TERMINALS status files bots read (termShare.ts's host, rule 34, which is not a terminal's input), the key hold's
     // own write function (termDeliver.ts, handed writePty by sessions.ts), and the hosts' own definitions of `write`.
     expect(writeCalls()).toEqual(EXPECTED_WRITES);
@@ -272,9 +272,9 @@ const EXPECTED_WRITES: Record<string, number> = {
   "sessions/inputTrace.ts": 3,
   // the key hold's write function (sessions.ts hands it writePty): Enter and the held keys
   "sessions/termDeliver.ts": 2,
-  // xterm's own screen: the read-only viewer, and a comment
-  "sessions/sessions.ts": 2,
-  "sessions/term/engine.ts": 5, // two snapshot chunk writes and three program-output writes
+  // xterm's own screen: the read-only viewer also uses the engine for its saved history
+  "sessions/sessions.ts": 1, // a comment
+  "sessions/term/engine.ts": 3, // whole or chunked replay, and live PTY output
   "settings/terminal/TermPreview.tsx": 1,
   // a comment naming panelTrace's write
   "terminal/terms.ts": 1,

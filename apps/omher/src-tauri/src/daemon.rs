@@ -387,7 +387,52 @@ mod imp {
         updated_at: u64,
         seq: u64,
         ring: VecDeque<u8>,
-        subscribers: Vec<mpsc::SyncSender<Vec<u8>>>,
+        subscribers: Vec<mpsc::SyncSender<Arc<[u8]>>>,
+    }
+
+    /// Copy the requested suffix only. LF cannot occur inside a UTF-8 code point, so
+    /// selecting on bytes preserves lossy decoding even if the ring starts mid-character.
+    pub(super) fn tail_bytes(ring: &VecDeque<u8>, lines: usize) -> (Vec<u8>, usize) {
+        // As in split('\n'), empty output is one line. Ignore exactly one final LF.
+        let end = ring.len() - usize::from(ring.back() == Some(&b'\n'));
+        let limit = lines.clamp(1, MAX_READ_LINES);
+        let mut count = 1;
+        let (a, b) = ring.as_slices();
+        let a = &a[..end.min(a.len())];
+        let b = &b[..end - a.len()];
+        let mut start = 0;
+        let mut pos = end;
+        // Skip blocks with no LF in bulk, so a long unbroken line does not hold
+        // the session lock for a byte-by-byte walk of the whole ring.
+        'scan: for block in b.rchunks(256).chain(a.rchunks(256)) {
+            pos -= block.len();
+            if !block.contains(&b'\n') {
+                continue;
+            }
+            for (i, &byte) in block.iter().enumerate().rev() {
+                if byte == b'\n' {
+                    if count == limit {
+                        start = pos + i + 1;
+                        break 'scan;
+                    }
+                    count += 1;
+                }
+            }
+        }
+        let mut bytes = Vec::with_capacity(end - start);
+        bytes.extend_from_slice(&a[start.min(a.len())..]);
+        bytes.extend_from_slice(&b[start.saturating_sub(a.len())..]);
+        (bytes, count)
+    }
+
+    /// The queued data is immutable, even when multiple readers are attached.
+    pub(super) fn publish_chunk(readers: &mut Vec<mpsc::SyncSender<Arc<[u8]>>>, chunk: &[u8]) {
+        if !readers.is_empty() {
+            let payload: Arc<[u8]> = Arc::from(chunk);
+            readers.retain(|tx| {
+                !matches!(tx.try_send(Arc::clone(&payload)), Err(mpsc::TrySendError::Disconnected(_)))
+            });
+        }
     }
 
     impl SessionInner {
@@ -452,22 +497,13 @@ mod imp {
 
         fn read_tail(&self, lines: usize) -> (String, usize, String, bool) {
             let g = self.inner.lock().unwrap();
-            let bytes = g.snapshot_bytes();
+            let (bytes, count) = tail_bytes(&g.ring, lines);
             let state = g.status.as_str().to_string();
             let alive = g.alive;
             drop(g);
-            let text = String::from_utf8_lossy(&bytes);
-            let all: Vec<&str> = text.split('\n').collect();
-            // Drop trailing empty line caused by final '\n' for intuitive line counting.
-            let slice = if all.len() > 1 && all.last() == Some(&"") {
-                &all[..all.len() - 1]
-            } else {
-                &all[..]
-            };
-            let take = lines.clamp(1, MAX_READ_LINES);
-            let start = slice.len().saturating_sub(take);
-            let chosen = &slice[start..];
-            (chosen.join("\n"), chosen.len(), state, alive)
+            let output = String::from_utf8(bytes)
+                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+            (output, count, state, alive)
         }
 
         fn write_input(&self, bytes: Vec<u8>) -> Result<usize, String> {
@@ -728,14 +764,7 @@ mod imp {
                                 g.seq += 1;
                                 state_changed = true;
                             }
-                            if !g.subscribers.is_empty() {
-                                let payload = chunk.to_vec();
-                                g.subscribers.retain(|tx| match tx.try_send(payload.clone()) {
-                                    Ok(()) => true,
-                                    Err(mpsc::TrySendError::Full(_)) => true,
-                                    Err(mpsc::TrySendError::Disconnected(_)) => false,
-                                });
-                            }
+                            publish_chunk(&mut g.subscribers, chunk);
                             if state_changed {
                                 s_read.changed.notify_all();
                             }
@@ -932,7 +961,7 @@ mod imp {
         if let (Some(c), Some(r)) = (cols, rows) {
             let _ = session.resize(c, r);
         }
-        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(128);
+        let (tx, rx) = mpsc::sync_channel::<Arc<[u8]>>(128);
         let (snapshot, alive, exit_code) = {
             let mut g = session.inner.lock().unwrap();
             let snap = g.snapshot_bytes();
@@ -1581,6 +1610,62 @@ pub use imp::DaemonHandle;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn tail_copies_only_requested_lines_across_wrap_and_decodes_after_selection() {
+        use std::collections::VecDeque;
+
+        // Include a partial UTF-8 character where the oldest bytes aged out, then valid
+        // non-ASCII, a blank line, CRLF and an unfinished line. Exercise every wrap point.
+        let input = b"\x80bad\n\xe2\x98\x83\r\n\nlast\n";
+        for len in 0..=input.len() {
+            let bytes = &input[..len];
+            for offset in 0..=len {
+                let mut ring = VecDeque::with_capacity(len + 1);
+                ring.extend(std::iter::repeat_n(0, offset));
+                ring.push_back(0);
+                ring.drain(..offset);
+                ring.extend(bytes);
+                ring.pop_front();
+                for limit in [0, 1, 2, 3, MAX_READ_LINES, usize::MAX] {
+                    let (tail, count) = imp::tail_bytes(&ring, limit);
+                    let decoded = String::from_utf8_lossy(bytes);
+                    let all: Vec<_> = decoded.strip_suffix('\n').unwrap_or(&decoded).split('\n').collect();
+                    let expected = &all[all.len().saturating_sub(limit.max(1))..];
+                    assert_eq!(count, expected.len());
+                    assert_eq!(String::from_utf8_lossy(&tail), expected.join("\n"));
+                }
+            }
+        }
+        let mut ring = VecDeque::from(vec![b'\n'; RING_CAP - 3]);
+        ring.extend(b"ok\n");
+        let (tail, count) = imp::tail_bytes(&ring, 1);
+        assert_eq!((tail.as_slice(), count), (&b"ok"[..], 1));
+        assert!(tail.capacity() < 64);
+        assert_eq!(imp::tail_bytes(&ring, usize::MAX).1, MAX_READ_LINES);
+        assert_eq!(ring.len(), RING_CAP);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subscribers_share_one_chunk_and_a_full_queue_does_not_block_other_readers() {
+        use std::sync::{mpsc, Arc};
+
+        let (a, first) = mpsc::sync_channel(1);
+        let (b, second) = mpsc::sync_channel(1);
+        let mut readers = vec![a, b];
+        imp::publish_chunk(&mut readers, b"one");
+        let one = first.try_recv().unwrap();
+        imp::publish_chunk(&mut readers, b"two");
+        assert!(Arc::ptr_eq(&one, &second.try_recv().unwrap()));
+        assert_eq!(&*one, b"one");
+        assert_eq!(&*first.try_recv().unwrap(), b"two");
+        drop(first);
+        imp::publish_chunk(&mut readers, b"three");
+        assert_eq!(readers.len(), 1);
+        assert_eq!(&*second.try_recv().unwrap(), b"three");
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let mut r = [0u8; 4];

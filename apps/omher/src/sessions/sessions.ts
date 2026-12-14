@@ -25,7 +25,7 @@
 import { useSyncExternalStore } from "react";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, type Remake } from "./term/engine";
+import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, writeSnapshot, type Remake } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
 import { setTermAgent } from "./term/engine-input";
 import { setTermPlace } from "./term/engine-file-links";
@@ -2467,7 +2467,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ro = new ResizeObserver(refit);
       ro.observe(container);
       // the kept text, and no cursor: nothing runs here
-      t.write(`${text}\x1b[?25l`);
+      writeSnapshot(t, `${text}\x1b[?25l`);
       shown(true);
     });
     return () => {

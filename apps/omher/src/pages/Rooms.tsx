@@ -11,7 +11,10 @@ import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
 import { RoomSettingsPopover } from "./RoomSettingsPopover";
-import { affectsRoom, createRoomRefresh, mergeEventsBySeq, readRoomDetail, sameMembers, type RoomEvent } from "./roomLog";
+import {
+  affectsRoom, createRoomRefresh, emptyRoomTimeline, isTurnOutcomeEvent, isUserEvent,
+  mergeRoomTimeline, readRoomDetail, sameMembers, type RoomEvent,
+} from "./roomLog";
 
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
@@ -21,31 +24,6 @@ type RoomAttachment = NonNullable<OpMap["rooms.send"]["params"]["attachments"]>[
 
 const DEFAULT_CONTEXT: RoomContext = { purpose: "", notes: "", routing: "everyone", lead_member_id: "" };
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-
-function isCronPost(ev: RoomEvent): boolean {
-  const aid = ev.actor_id || "";
-  return aid.startsWith("cron:") || aid.startsWith("cron-notice:");
-}
-
-function isUserEvent(ev: RoomEvent): boolean {
-  if (isCronPost(ev)) return false;
-  return ev.kind === "message.user" || ev.sender === "user" || ev.profile === "user";
-}
-
-function isBotMessage(ev: RoomEvent): boolean {
-  if (isCronPost(ev)) return !!ev.text.trim();
-  return ev.kind === "message.member" || (ev.kind === "message" && !isUserEvent(ev) && !!ev.text.trim());
-}
-
-function isTurnOutcomeEvent(ev: RoomEvent): boolean {
-  return (
-    isBotMessage(ev) ||
-    ev.kind === "turn.settled" ||
-    ev.kind === "turn.failed" ||
-    ev.kind === "member.unavailable" ||
-    (ev.kind === "room.activity" && ev.status === "bounded")
-  );
-}
 
 function formatElapsed(startedAt: number | undefined, nowSec: number): string {
   if (!startedAt || startedAt <= 0) return "";
@@ -236,7 +214,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     window.addEventListener(OPEN_ROOM_SETTINGS_EVENT, onOpenSettings);
     return () => window.removeEventListener(OPEN_ROOM_SETTINGS_EVENT, onOpenSettings);
   }, [selectedId]);
-  const [events, setEvents] = useState<RoomEvent[]>([]);
+  const [{ items: timelineItems, continued: continuedLatestSeqByDiscussion }, setTimeline] = useState(emptyRoomTimeline);
   const [driverStatus, setDriverStatus] = useState<string>("idle");
   const [memberActivity, setMemberActivity] = useState<MemberActivity[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMemberMeta[]>([]);
@@ -391,9 +369,9 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         setChangeEvents(!!st.change_events);
 
         if (opts.full) {
-          setEvents(mergeEventsBySeq([], allIncoming));
+          setTimeline(mergeRoomTimeline(emptyRoomTimeline(), allIncoming));
         } else if (allIncoming.length > 0) {
-          setEvents((prev) => mergeEventsBySeq(prev, allIncoming));
+          setTimeline((prev) => mergeRoomTimeline(prev, allIncoming));
         }
 
         const pendingOpt = optimisticTextRef.current;
@@ -465,7 +443,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     const stashedFail = !creating && selectedId ? failedFirstByRoomRef.current.get(selectedId) ?? null : null;
     if (stashedFail && selectedId) failedFirstByRoomRef.current.delete(selectedId);
 
-    setEvents([]);
+    setTimeline(emptyRoomTimeline());
     setMemberActivity([]);
     setRoomMembers([]);
     setRoomRevision(null);
@@ -638,30 +616,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   useEffect(() => {
     setMentionIndex((i) => (mentionOptions.length === 0 ? 0 : Math.min(i, mentionOptions.length - 1)));
   }, [mentionOptions.length]);
-
-  const continuedLatestSeqByDiscussion = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const ev of events) {
-      if (ev.kind === "room.continued" && ev.discussion_event_id) {
-        const prev = map.get(ev.discussion_event_id) ?? 0;
-        if (ev.seq > prev) map.set(ev.discussion_event_id, ev.seq);
-      }
-    }
-    return map;
-  }, [events]);
-
-  const timelineItems = useMemo(() => {
-    return events.filter((ev) => {
-      if (isUserEvent(ev) || isBotMessage(ev)) return true;
-      if (ev.kind === "room.routed" || ev.kind === "room.assignment") return (ev.member_ids?.length ?? 0) > 0;
-      if (ev.kind === "turn.settled" && ev.passed) return true;
-      if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") return true;
-      if (ev.kind === "room.activity" && ev.status === "bounded") return true;
-      if (ev.kind === "room.continued") return true;
-      if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") return true;
-      return false;
-    });
-  }, [events]);
 
   // A smooth pull also fires scroll events while still far from the bottom. Only a
   // move back up releases the tail. During a burst, settle before the next paint

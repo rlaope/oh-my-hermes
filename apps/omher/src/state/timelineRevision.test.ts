@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { BridgeEvent } from "../lib/protocol";
-import { answerSoFar, folderKey, initialState, reduce, timelineRevision, type AppState } from "./store";
+import { answerSoFar, folderKey, initialState, reduce, selectAsks, timelineRevision, type AppState } from "./store";
 
 const time = 1_800_000_000_000;
 function event(state: AppState, ev: BridgeEvent, now = time) {
@@ -80,4 +80,31 @@ it("never shares a timeline revision with a thread, a replaced transcript or a d
   expect(timelineRevision(state.chats.bot)).toBe(main);
   expect(timelineRevision(state.chats[key])).toBe(threadRevision);
   expect(timelineRevision({ ...state.chats.bot, items: [] })).not.toBe(main);
+});
+
+it("keeps bot and thread rows and the global ask list stable while only the heartbeat clock changes", () => {
+  const thread = { bot: "bot", session: "story" };
+  const key = folderKey(thread.bot, thread.session);
+  let state = event(start(), { ...thread, event: "turn.start" });
+  state = event(state, { event: "approval.request", bot: "bot", request_id: "a", title: "Confirm", command: "pwd", choices: ["once"] });
+  const starting = timelineRevision(state.chats[key]);
+  state = event(state, { ...thread, event: "thinking" }, time + 1);
+  const revision = timelineRevision(state.chats[key]);
+  expect(revision).not.toBe(starting);
+  const before = state;
+  const waiting = selectAsks(before);
+  expect(waiting.map((a) => a.item.request_id)).toEqual(["a"]);
+  for (let i = 2; i <= 60; i++) {
+    state = event(state, { ...thread, event: "thinking" }, time + i);
+    expect(state.chats[key].lastEventAt).toBe(time + i);
+    expect(state.chats[key].turn).toBe(before.chats[key].turn);
+    expect(timelineRevision(state.chats[key])).toBe(revision);
+    expect(selectAsks(state)).toBe(waiting);
+  }
+  expect(before.chats[key].lastEventAt).toBe(time + 1);
+  state = event(state, { ...thread, event: "thinking", text: "new details" });
+  expect(timelineRevision(state.chats[key])).not.toBe(revision);
+  expect(state.chats[key].turn?.thinking).toBe("new details");
+  state = reduce(state, { type: "approval.resolved", bot: "bot", request_id: "a", choice: "once" });
+  expect(selectAsks(state)).toEqual([]);
 });
