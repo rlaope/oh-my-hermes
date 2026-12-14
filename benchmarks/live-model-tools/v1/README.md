@@ -138,7 +138,7 @@ dispatched fanout unit prompt starts with:
   The head tells a unit to end with a `fanout_unit_result/v1` block and to
   return `input_required` to a parent. Neither exists in a benchmark run, so
   the note states that `.omh-benchmark-answer.json` is the graded deliverable
-  and takes precedence over any other return format named above it. Both
+  and takes precedence over any other return format named above it. All
   unit arms carry the note.
 - `unit_lean` sends `unit` with the head blocks named in
   `UNIT_LEAN_OMITTED_BLOCKS` (`lib/omh_live.py`) removed, and nothing else.
@@ -147,9 +147,10 @@ dispatched fanout unit prompt starts with:
   holds the head's only JSON example. A later arm can vary the set by name.
 
 Every run record carries `prompt_digest`, the SHA-256 of the exact prompt text
-its condition sent (the text itself is never kept). It also carries
-`head_omitted_blocks`: `[]` for `unit`, the omitted names for `unit_lean`, and
-`null` for conditions without the head. The offline `fake` harness receives
+its condition sent (the text itself is never kept). The field
+`head_omitted_blocks` holds `[]` for `unit` and `unit_search_kinds`, the omitted
+names for `unit_lean`, and `null` for conditions without the head.
+The offline `fake` harness receives
 the condition prompt built with an empty route (no calibration) and echoes its
 digest, so the offline matrix covers both arms. Pair the arms with
 `--baseline-condition unit --optimized-condition unit_lean`:
@@ -175,6 +176,53 @@ version-aware:
 
 Provider parameters are not claimed unless Hermes actually exposes them and the
 observation records them.
+
+### Search output contracts
+
+Use `unit_search_kinds` to test whether an explicit output vocabulary
+changes exact search scores. It sends the unchanged `unit` prompt followed
+by one line naming the allowed values for each location's `kind` field.
+The public task supplies the categories. The prompt builder reads no
+answer key, file location or expected count. Both arms retain the same
+`task_digest` and `head_omitted_blocks: []`, with distinct `prompt_digest`
+values. The validator still compares full `(path, line, kind)` triples.
+
+Only `run` supports this opt-in condition. Select the REFERENCES and
+PREDICATE templates explicitly with the D- or E- prefix for the chosen
+split. The following offline example uses fresh files because runs append.
+
+```bash
+bench=benchmarks/live-model-tools/v1
+out=$(mktemp -d)
+for arm in unit unit_search_kinds; do
+  python "$bench/bench.py" run --harness fake --condition "$arm" \
+    --split evaluation --templates E-REFERENCES,E-PREDICATE \
+    --output "$out/$arm.jsonl"
+done
+python "$bench/analyze.py" --baseline "$out/unit.jsonl" \
+  --optimized "$out/unit_search_kinds.jsonl" --baseline-condition unit \
+  --optimized-condition unit_search_kinds --output "$out/report.json"
+```
+
+For live comparisons, use a manifest limited to the actual models on
+both sides. Analysis requires both search templates at all three pinned
+evaluation seeds per live model. Other comparisons retain the full matrix.
+These six observations cannot clear the 30-observation public claim gate.
+A difference measures sensitivity to the output specification on these
+tasks. Keep it separate from claims about general coding ability or the
+backend version served by a gateway.
+
+Each search grade includes `location_diagnostics`. A submitted path and
+line count once even when several kinds share them. A missing or malformed
+kind contributes to `malformed_entries` while preserving a valid coordinate.
+An absent or non-list container sets `invalid_locations_shape`. The model's
+`search_diagnostics` summary reports each arm separately. Coordinate and
+shape errors can overlap. A kind-only failure requires complete coordinates,
+a well-formed answer and no unrelated failures. Historical grades without
+diagnostics and transport failures are excluded from the diagnostic counts.
+An arm with no diagnostics is null. If neither arm has any, the section
+is omitted. An explicitly unknown
+Hermes cost stays null even when the usage file contains a zero placeholder.
 
 ## Latest measured status
 

@@ -14,6 +14,7 @@ import uuid
 from common import CONDITIONS, append_jsonl, artifact_is_safe, load_object, tree_digest
 from corpus import all_specs, materialize
 from omh_live import (
+    SEARCH_KIND_VALUES,
     head_omitted_blocks,
     prompt_digest,
     prompt_for_condition,
@@ -109,6 +110,15 @@ def doctor(base: Path, manifest_path: Path) -> dict[str, Any]:
     }
 
 
+def require_search_templates(split: str, templates: list[str] | None) -> None:
+    allowed = {name for name, _, _ in all_specs(split) if name in SEARCH_KIND_VALUES}
+    if not templates or not set(templates) <= allowed:
+        raise ValueError(
+            "unit_search_kinds requires --templates with only REFERENCES or PREDICATE "
+            "from the selected split (D- for development, E- for evaluation)"
+        )
+
+
 def execute_one(
     base: Path,
     manifest: dict[str, Any],
@@ -132,6 +142,10 @@ def execute_one(
 ) -> dict[str, Any]:
     if condition not in CONDITIONS:
         raise ValueError(f"condition must be one of: {', '.join(CONDITIONS)}")
+    if condition == "unit_search_kinds":
+        require_search_templates(split, [template_id])
+        if task_class != "search":
+            raise ValueError("unit_search_kinds requires a search task")
     with TemporaryDirectory(prefix="omh-bench-") as root_text:
         root = Path(root_text)
         workspace = root / "workspace"
@@ -166,7 +180,7 @@ def execute_one(
             # The offline harness has no route, so the condition prompt is
             # built with an empty one (no calibration); its digest is still the
             # exact text this condition hands the harness.
-            fake_prompt = prompt_for_condition(_live_task(instance.prompt), {}, condition)
+            fake_prompt = prompt_for_condition(_live_task(instance.prompt), {}, condition, template_id=template_id)
             # Bytes, not text: a text write would emit CRLF on Windows.
             prompt_path.write_bytes(fake_prompt.encode("utf-8"))
             trial_prompt_digest = prompt_digest(fake_prompt)
@@ -219,6 +233,7 @@ def execute_one(
                     hermes_executable=hermes_executable,
                     workspace=workspace,
                     task=prompt,
+                    template_id=template_id,
                     model=str(model["id"]),
                     provider=current_session_provider or str(model["provider"]),
                     effort=str(model["effort"]),
@@ -237,6 +252,7 @@ def execute_one(
                     workspace=workspace,
                     omh_home=root / "omh-home",
                     task=prompt,
+                    template_id=template_id,
                     model=str(model["id"]),
                     provider=str(model["provider"]),
                     effort=str(model["effort"]),
@@ -348,6 +364,8 @@ def run_matrix(
     seeds: list[int] | None = None,
     omp_executable: str = "omp",
 ) -> dict[str, Any]:
+    if condition == "unit_search_kinds":
+        require_search_templates(split, templates)
     selected = models or [None]
     specs = all_specs(split)
     if templates:

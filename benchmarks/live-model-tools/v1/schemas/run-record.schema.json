@@ -21,7 +21,7 @@
     "created_at": {"type": "string"},
     "instance_id": {"type": "string"},
     "split": {"enum": ["development", "evaluation"]},
-    "condition": {"enum": ["baseline", "optimized", "family", "unit", "unit_lean"]},
+    "condition": {"enum": ["baseline", "optimized", "family", "unit", "unit_lean", "unit_search_kinds"]},
     "harness": {"enum": ["fake", "omh"]},
     "model": {"type": ["object", "null"]},
     "task_digest": {"$ref": "#/$defs/digest"},

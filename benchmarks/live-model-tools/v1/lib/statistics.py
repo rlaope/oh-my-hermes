@@ -109,8 +109,9 @@ def analyze(
     for key in baseline:
         if baseline[key]["task_digest"] != optimized[key]["task_digest"]:
             raise ValueError(f"baseline and optimized task digests differ: {key}")
-    _require_manifest_evaluation_matrix(baseline, manifest)
-    _require_manifest_evaluation_matrix(optimized, manifest)
+    search_only = "unit_search_kinds" in (baseline_condition, optimized_condition)
+    _require_manifest_evaluation_matrix(baseline, manifest, search_only=search_only)
+    _require_manifest_evaluation_matrix(optimized, manifest, search_only=search_only)
 
     rng = random.Random(seed)
     by_model: dict[
@@ -201,6 +202,12 @@ def analyze(
                 for pair in pairs
             },
         }
+        diagnostics = {
+            "baseline": _search_diagnostics(baseline_model),
+            "optimized": _search_diagnostics(optimized_model),
+        }
+        if any(diagnostics.values()):
+            models[label]["search_diagnostics"] = diagnostics
     return {
         "schema_version": "omh_live_model_tool_analysis/v1",
         "analysis_seed": seed,
@@ -229,6 +236,34 @@ def _indexed(
             raise ValueError(f"duplicate run record: {key}")
         result[key] = row
     return result
+
+
+def _search_diagnostics(rows: list[dict[str, Any]]) -> dict[str, int] | None:
+    """Count graded search cases only. Shape and coordinate errors can overlap."""
+    counts = {"n": 0, "kind_only_failures": 0, "coordinate_error_cases": 0,
+              "shape_error_cases": 0, "kind_mismatches": 0}
+    fields = ("matched_path_lines", "missing_path_lines", "extra_path_lines", "kind_mismatches", "malformed_entries")
+    for row in rows:
+        grade = row["grade"]
+        diag = grade.get("location_diagnostics")
+        if row.get("failure_receipt") is not None or row["observation"].get("status") == "failed":
+            continue
+        if not isinstance(diag, dict) or type(diag.get("invalid_locations_shape")) is not bool:
+            continue
+        if any(type(diag.get(key)) is not int or diag[key] < 0 for key in fields):
+            continue
+        coordinates = bool(diag["missing_path_lines"] or diag["extra_path_lines"])
+        shape = bool(diag["invalid_locations_shape"] or diag["malformed_entries"])
+        counts["n"] += 1
+        counts["coordinate_error_cases"] += int(coordinates)
+        counts["shape_error_cases"] += int(shape)
+        counts["kind_mismatches"] += diag["kind_mismatches"]
+        codes = grade.get("failure_codes")
+        if (grade["pass"] is False and diag["kind_mismatches"] and not coordinates and not shape
+                and isinstance(codes, list) and codes
+                and all(code in ("search_false_negative", "search_false_positive") for code in codes)):
+            counts["kind_only_failures"] += 1
+    return counts if counts["n"] else None
 
 
 def _observed_mean(values: list[object]) -> float | None:
@@ -263,6 +298,8 @@ def _harness_token_metric(row: dict[str, Any], field: str) -> object:
 def _require_manifest_evaluation_matrix(
     records: dict[tuple[str, str, str], dict[str, Any]],
     manifest: dict[str, Any],
+    *,
+    search_only: bool = False,
 ) -> None:
     configured = {
         (str(model["provider"]), str(model["id"]))
@@ -276,7 +313,8 @@ def _require_manifest_evaluation_matrix(
         raise ValueError("analysis model coverage does not match the live manifest matrix")
     expected_instances = {
         f"E-{template}-{seed}"
-        for template, _task_class in __import__("corpus").TEMPLATES
+        for template, task_class in __import__("corpus").TEMPLATES
+        if not search_only or task_class == "search"
         for seed in __import__("corpus").EVALUATION_SEEDS
     }
     for key, row in records.items():

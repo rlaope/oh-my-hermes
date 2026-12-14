@@ -344,6 +344,27 @@ class OmhLiveAdapterTests(unittest.TestCase):
         serialized = json.dumps(manifest).lower()
         self.assertNotIn(f'"{RUNTIME_SHORT_NAME}"', serialized)
 
+    def test_current_session_cost_distinguishes_unknown_from_observed_zero(self) -> None:
+        module = _load_omh_live()
+        for status, estimate, expected in (
+            ("unknown", 0.0, None),
+            ("unknown", 0.25, None),
+            ("included", 0.0, 0.0),
+            ("estimated", 0.25, 0.25),
+            (None, 0.0, 0.0),
+            (None, 0.25, 0.25),
+        ):
+            with self.subTest(status=status, estimate=estimate):
+                usage = {"provider": "custom", "model": "glm-5", "total_tokens": 41, "estimated_cost_usd": estimate}
+                if status is not None:
+                    usage["cost_status"] = status
+                observation = module._current_session_observation(
+                    route={"selected_model": "glm-5"}, usage=usage, parent_run_id="parent", run_id="child",
+                )
+                metrics = module.observation_metrics(observation)
+                self.assertEqual(metrics["cost_usd"], expected)
+                self.assertEqual(metrics["tokens"], 41)
+
     def test_current_session_trial_uses_fake_authenticated_cli_and_labels_execution(self) -> None:
         module = _load_omh_live()
         with TemporaryDirectory() as root_text:
