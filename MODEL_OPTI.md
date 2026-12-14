@@ -2101,15 +2101,21 @@ effort, in both lanes, the shared final order included.
   the next Flash release moves it. `deepseek-v4-flash` and
   `deepseek-v4-flash-vision-exp` are routed to V4.1 Flash by the vendor, while
   `deepseek-v4-pro` stays a separately priced model (pricing page re-read
-  2026-10-28). Since 2026-10-17 the pointer serves DeepSeek-V4.1-Flash-1017,
-  an upgrade of this model at "The API calling method and pricing remain
-  unchanged" (change log, re-read 2026-11-06); the relay spelling
-  `deepseek-v4.1-flash-1017` is a second declared alias of the contract.
-  Its row equals the pointer's, so a child observed under it also labels
-  the pointer's category, but nothing projects onto it in reverse. The
-  2026-09-13 measurement below predates the upgrade. Apart from
-  `deepseek-flash` and `deepseek-v4.1-flash-1017`, no spelling inherits — a routed alias is the vendor's wire concern,
-  not a catalog claim. The contract records a 1,000,000-token context,
+  2026-10-28). On 2026-10-17 the pointer moved to DeepSeek-V4.1-Flash-1017
+  ("The API calling method and pricing remain unchanged", change log re-read
+  2026-11-06), and on 2026-12-14 it moved to DeepSeek-V4.1-Flash-1214 ("It is
+  now served by DeepSeek-V4.1-Flash-1214, and the calling method remains
+  unchanged", quick-start and pricing pages re-read 2026-12-14, MIT weights at
+  `deepseek-ai/DeepSeek-V4.1-Flash-1214`, OpenRouter live listing
+  `deepseek/deepseek-v4.1-flash-1214`). Both relay spellings
+  `deepseek-v4.1-flash-1017` and `deepseek-v4.1-flash-1214` are declared
+  aliases of the contract (`1017` stays declared so existing snapshot runs and
+  overrides keep resolving). Each row equals the pointer's, so a child observed
+  under either snapshot also labels the pointer's category, while nothing
+  projects onto either snapshot in reverse. The 2026-09-13 and 2026-11-18
+  measurements below predate the 1214 upgrade. Apart from `deepseek-flash`,
+  `deepseek-v4.1-flash-1017`, and `deepseek-v4.1-flash-1214`, no spelling
+  inherits — a routed alias is the vendor's wire concern, not a catalog claim. The contract records a 1,000,000-token context,
   384,000 max output, thinking on by default at `high`, the documented
   effort ladder `low` / `high` / `max` with no floor to raise to (the
   thinking-mode guide publishes the mapping for every other rung —
@@ -2151,7 +2157,18 @@ effort, in both lanes, the shared final order included.
   arm is how OMH measures it instead. Community harness notes
   (OpenRouter's listing) describe it as strongest on long-horizon tasks that
   run to completion across many steps — the same "keeps working" trait the
-  Astra measurement found expensive on tasks a model will not pass.
+  Astra measurement found expensive on tasks a model will not pass. The
+  2026-12-14 `DeepSeek-V4.1-Flash-1214` model card (official, read 2026-12-14)
+  keeps the same architecture, limits, and API contract while adding stronger
+  parallel tool calling (comparable output length with fewer tool-call round
+  trips and shorter wall-clock completion time) and higher agent benchmark
+  scores under the Claude Code harness (Terminal-Bench 4.1 61.1 vs 39.2 on
+  1017, Terminal-Bench Science 0.1 46.5 vs 11.3, SWE-sweep 13.1 vs 4.9,
+  OSWorld V2.1 83.3 vs 74.9, THU-ResearchMath 65.7 vs 42.7), alongside the
+  `deepseek-recipe` prompt-encoding toolkit. Because the serving contract and
+  documented failure modes are unchanged, the calibration text below stays
+  unchanged pending an optional 1017-vs-1214 paired measurement on
+  `benchmarks/live-model-tools/v1` (unrun by policy against paid benchmarks).
 - **What OMH injects (subagent):** the resolved contract in one sentence —
   thinking is on and the runtime returns earlier reasoning on every tool
   turn, so the visible reply carries the change and the stop rather than a
@@ -2757,7 +2774,8 @@ choose models by, not a guarantee for another persona or skill.
 | `gpt-6.1-terra` (exact contract, no exact calibration) | yes → `gpt` | yes, through the family block | exact documented contract (Luna's `none`-to-`max` ladder, `-pro` projection, 5% cache reads); recognized, priced, and provider-mapped but in no shipped chain; Hermes' Codex route clamps its `max` to `xhigh` until Hermes adds the id to its GPT-6 tier tables |
 | `gpt-6-cyber` (exact-model override, access-gated) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contract (its own limits, endpoints, and price; Astra's `low`-floor ladder inherited and labeled `effort_ladder_source`); Daybreak Red only, in no shipped chain; editorial and unmeasured, because no route this repo can reach serves it |
 | `gpt-5.6-cyber`, `gpt-6-rosalind` (no contract, access-gated) | yes → `gpt` | yes, through the family block | priced and labeled, but neither documents a ladder, so an effort passes through as for any contract-less `gpt` id; no provider row, so every provider answers unknown; in no shipped chain |
-| `deepseek-v4.1-flash-1017` (declared alias, relay spelling) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the snapshot `deepseek-flash` has served since 2026-10-17, under a spelling DeepSeek itself does not accept; keeps the pointer's category label, not its display label, and the portfolio report reads it as `unmeasured` because it has no chain placement of its own |
+| `deepseek-v4.1-flash-1017` (declared alias, relay spelling) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the 2026-10-17 snapshot `deepseek-flash` previously served, kept declared under a spelling DeepSeek itself does not accept; keeps the pointer's category label, not its display label, and the portfolio report reads it as `unmeasured` because it has no chain placement of its own |
+| `deepseek-v4.1-flash-1214` (declared alias, relay spelling) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the snapshot `deepseek-flash` has served since 2026-12-14, under the relay spelling (`deepseek/deepseek-v4.1-flash-1214` on OpenRouter; DeepSeek itself does not accept it); inherits the V4.1 Flash contract, price, calibration, and pointer category label (not its display label), with 1017-vs-1214 measurement recorded as an optional unrun follow-up |
 | `openai-gpt-`, `anthropic-claude-` (design-qualified aliases) | yes → `gpt` / `claude` | yes, through the design family | concrete models.dev/OpenCode serving ids carry these sub-prefixes; their catalog `base_model` fields establish the underlying design family |
 | other `openai-`, `anthropic-` vendor-qualified ids | recognized as model targets, family `unknown` | no → `generic` | vendor qualification alone does not establish a design; O-series, image, and emerging ids remain uncalibrated |
 | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed` (exact contracts, no exact calibration) | yes → `kimi` | yes, through the family block | exact documented contracts (three-rung `low`/`high`/`max` ladder with `max` as default, every other rung raised on record; Highspeed has its own rate card); K3.1 Pro holds every former Kimi K3 slot since 2026-10-24, Highspeed is recognition-only; the K3-vs-K3.1 pair is the named follow-up, blocked on a served route |

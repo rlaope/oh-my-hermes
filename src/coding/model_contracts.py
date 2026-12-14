@@ -1595,17 +1595,21 @@ _DEEPSEEK_V41_FLASH: Final[dict[str, object]] = {
     "rollout": (
         "generally available on the first-party API as `deepseek-flash`; `deepseek-v4-flash` and "
         "`deepseek-v4-flash-vision-exp` are routed to it; `deepseek-v4-pro` stays a separately "
-        "priced model (pricing page re-read 2026-10-28); since 2026-10-17 the pointer serves "
-        "DeepSeek-V4.1-Flash-1017, an upgrade of this model with \"The API calling method and "
-        "pricing remain unchanged\" (change log and pricing page re-read 2026-11-06; the pricing "
-        "page names the snapshot only as the MODEL VERSION, never as a model name); a released "
-        "id is not account-level readiness evidence"
+        "priced model (pricing page re-read 2026-10-28); on 2026-10-17 the pointer moved to "
+        "DeepSeek-V4.1-Flash-1017 (\"The API calling method and pricing remain unchanged\", "
+        "change log re-read 2026-11-06) and on 2026-12-14 it moved to DeepSeek-V4.1-Flash-1214 "
+        "(\"It is now served by DeepSeek-V4.1-Flash-1214, and the calling method remains "
+        "unchanged\", quick-start and pricing pages re-read 2026-12-14; the pricing page names "
+        "the snapshot only as the MODEL VERSION, never as a model name); a released id is not "
+        "account-level readiness evidence"
     ),
     "served_ids": {
         "first_party": "deepseek-flash",
         "openrouter": "deepseek/deepseek-v4.1-flash",
         "openrouter_snapshot_1017": "deepseek/deepseek-v4.1-flash-1017",
+        "openrouter_snapshot_1214": "deepseek/deepseek-v4.1-flash-1214",
         "huggingface": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "huggingface_1214": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
     },
     "knowledge_cutoff": "",
     # The vendor documents the window and the max output literally (1M
@@ -1682,11 +1686,13 @@ _DEEPSEEK_V41_FLASH: Final[dict[str, object]] = {
     "data_handling": _DATA_HANDLING_NOT_READ,
     "sources": (
         "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "https://api-docs.deepseek.com/quick_start/your_first_api_call.md",
         "https://api-docs.deepseek.com/updates/",
         "https://api-docs.deepseek.com/quick_start/pricing",
         "https://api-docs.deepseek.com/guides/thinking_mode",
     ),
-    "sources_read": "2026-09-11",
+    "sources_read": "2026-12-14",
     "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
@@ -2838,17 +2844,28 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
         "reasoning_mode": "thinking",
         "service_tier": "standard",
     },
-    # DeepSeek-V4.1-Flash-1017, the 2026-10-17 upgrade the pointer above now
-    # serves ("The API calling method and pricing remain unchanged",
+    # DeepSeek-V4.1-Flash-1017, the 2026-10-17 upgrade the pointer above served
+    # before 2026-12-14 ("The API calling method and pricing remain unchanged",
     # api-docs.deepseek.com/updates, read 2026-11-06). DeepSeek accepts no
-    # such model name; the spelling is a relay's (Hermes' static OpenRouter
-    # catalog lists `deepseek/deepseek-v4.1-flash-1017`, "dated snapshot of
-    # v4.1-flash"), so a child observed under it keeps the V4.1 Flash
-    # contract, price, and calibration. Its row equals the pointer's, so the
-    # plugin also labels it with the pointer's category; it is not a pointer
-    # itself. The MMDD suffix is not the `-YYYY-MM-DD` shape and never
-    # projects on its own.
+    # such model name; the spelling is a relay's (OpenRouter lists
+    # `deepseek/deepseek-v4.1-flash-1017`), so a child observed under it keeps
+    # the V4.1 Flash contract, price, and calibration. Its row equals the
+    # pointer's, so the plugin also labels it with the pointer's category; it
+    # is not a pointer itself. The MMDD suffix is not the `-YYYY-MM-DD` shape
+    # and never projects on its own.
     "deepseek-v4.1-flash-1017": {
+        "contract_model_id": "deepseek-v4.1-flash",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
+    # DeepSeek-V4.1-Flash-1214, the 2026-12-14 upgrade the pointer above now
+    # serves ("It is now served by DeepSeek-V4.1-Flash-1214, and the calling
+    # method remains unchanged", api-docs.deepseek.com quick-start and pricing
+    # pages, read 2026-12-14; OpenRouter live catalog lists
+    # `deepseek/deepseek-v4.1-flash-1214` at unchanged peak/off-peak rates).
+    # Same contract, price, calibration, and pointer-category projection terms
+    # as the 1017 snapshot above.
+    "deepseek-v4.1-flash-1214": {
         "contract_model_id": "deepseek-v4.1-flash",
         "reasoning_mode": "thinking",
         "service_tier": "standard",

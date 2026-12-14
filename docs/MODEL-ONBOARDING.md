@@ -460,9 +460,10 @@ Rules that have held across every onboarding so far:
   `mixture_category_for` projects in both directions and a child observed
   under either spelling keeps its category label; a mode or tier variant is
   not a pointer and only projects forward. A declared second spelling
-  whose row equals a pointer's own row (`deepseek-v4.1-flash-1017`, the
-  snapshot the pointer serves) also labels the pointer's category; it is
-  not a pointer itself, so nothing reaches it in reverse. Read the Hermes provider
+  whose row equals a pointer's own row (`deepseek-v4.1-flash-1017` and
+  `deepseek-v4.1-flash-1214`, the dated snapshots the pointer has served) also
+  labels the pointer's category; it is not a pointer itself, so nothing reaches
+  it in reverse. Read the Hermes provider
   profile for the family before choosing the alias — it is the one place
   that shows what the wire will carry.
 - An access-restricted sibling (Mythos 5.1 = Fable 5.1 under Project
