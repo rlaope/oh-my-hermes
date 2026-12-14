@@ -21,7 +21,9 @@
 // A subagent a drawn DAG run binds is a node of DAG; every other one is a row
 // of AGENTS (a few, then `+N more`), so a subagent the run did not orchestrate
 // is never drawn as if it were part of it. Maestro and Kanban rows follow,
-// because nothing in Desktop draws the routes OMH chose.
+// because nothing in Desktop draws the routes OMH chose. AGENTS can switch to
+// every chat's subagents, each row naming its chat; that choice is kept with
+// the folds.
 //
 // Each colour has one meaning, through theme tokens only: the accent for
 // what is running (the timeline's strip shades it by how many run at
@@ -126,6 +128,8 @@ export const PLAN_WINDOW_ROWS = 8
 export const SECTION_ORDER = ['usage', 'catches', 'plan', 'dag', 'agents']
 const FOLD_STORE = 'omh-pane-folds'
 const DAG_VIEW_STORE = 'omh-pane-dag-view'
+// Whether AGENTS lists this chat's subagents or every chat's (`{ all: true }`).
+const AGENTS_SCOPE_STORE = 'omh-pane-agents-scope'
 // The DAG page's contribution id and its route: one segment, as the host's routes area takes it.
 export const PAGE_ID = 'dag'
 export const PAGE_PATH = '/omh-dag'
@@ -631,6 +635,15 @@ export const EN = {
   ubNoChat: 'Open a chat to see its usage',
   sectionAgents: 'AGENTS',
   agentsEmpty: 'No subagents or routes in this session',
+  agentsScope: 'Agents scope',
+  agentsThisChat: 'This session',
+  agentsAllChats: 'All sessions',
+  agentsAllEmpty: 'No subagents in any session',
+  agentsAllPending: 'Reading every session…',
+  agentsAllUnavailable: 'Not available: the OMH backend did not answer for every session',
+  agentsInThisChat: 'in this session',
+  agentsInChat: 'in {chat}',
+  agentsInOtherChat: 'in another session',
   agentsInDag: function (vars) {
     return `${plural(vars.count, 'subagent')} shown in DAG above`
   },
@@ -949,6 +962,15 @@ export const KO = {
   ubNoChat: '채팅을 열면 사용량이 표시됩니다',
   sectionAgents: '에이전트',
   agentsEmpty: '이 세션에 하위 에이전트나 경로가 없습니다',
+  agentsScope: '에이전트 범위',
+  agentsThisChat: '이 세션',
+  agentsAllChats: '모든 세션',
+  agentsAllEmpty: '어느 세션에도 하위 에이전트가 없습니다',
+  agentsAllPending: '모든 세션을 읽는 중…',
+  agentsAllUnavailable: '사용할 수 없음: OMH 백엔드가 모든 세션에 대해 응답하지 않았습니다',
+  agentsInThisChat: '이 세션',
+  agentsInChat: '{chat}',
+  agentsInOtherChat: '다른 세션',
   agentsInDag: '하위 에이전트 {count}개가 위 DAG에 표시됨',
   agentsInDagDescription: 'DAG 밖의 하위 에이전트와 OMH 경로가 여기에 표시됩니다.',
   catchesEmpty: '이 세션에서 잡아낸 실수가 없습니다',
@@ -1257,6 +1279,15 @@ export const ZH = {
   ubNoChat: "打开一个对话查看用量",
   sectionAgents: "AGENTS",
   agentsEmpty: "本会话没有 subagent 或 route",
+  agentsScope: "AGENTS 范围",
+  agentsThisChat: "本会话",
+  agentsAllChats: "全部会话",
+  agentsAllEmpty: "所有会话都没有 subagent",
+  agentsAllPending: "正在读取全部会话…",
+  agentsAllUnavailable: "不可用：OMH 后端没有为全部会话响应",
+  agentsInThisChat: "在本会话",
+  agentsInChat: "在 {chat}",
+  agentsInOtherChat: "在另一个会话",
   agentsInDag: "{count} 个 subagent 已在上方 DAG 显示",
   agentsInDagDescription: "DAG 之外的 subagent 和 OMH route 会显示在这里。",
   catchesEmpty: "本会话没有拦截记录",
@@ -1362,6 +1393,13 @@ export const REDESIGN_WORDING = {
     dgModelTip: "model recorded for the child's chat",
     dgSession: 'chat {tail}',
     agentsEmpty: 'No subagents or routes in this chat',
+    agentsThisChat: 'This chat',
+    agentsAllChats: 'All chats',
+    agentsAllEmpty: 'No subagents in any chat',
+    agentsAllPending: 'Reading every chat…',
+    agentsAllUnavailable: 'Not available: the OMH backend did not answer for every chat',
+    agentsInThisChat: 'in this chat',
+    agentsInOtherChat: 'in another chat',
     catchesEmpty: 'Nothing caught in this chat',
     dagEmptyTitle: 'No DAG in this chat',
     pgEmptyDescription: 'A dag-ulw run started in any chat is listed here.',
@@ -1376,6 +1414,13 @@ export const REDESIGN_WORDING = {
     dgModelTip: "子对话记录的 model",
     dgSession: "chat {tail}",
     agentsEmpty: "本对话没有 subagent 或 route",
+    agentsThisChat: "本对话",
+    agentsAllChats: "全部对话",
+    agentsAllEmpty: "所有对话都没有 subagent",
+    agentsAllPending: "正在读取全部对话…",
+    agentsAllUnavailable: "不可用：OMH 后端没有为全部对话响应",
+    agentsInThisChat: "在本对话",
+    agentsInOtherChat: "在另一个对话",
     catchesEmpty: "本对话没有拦截记录",
     dagEmptyTitle: "本对话没有 DAG",
     pgEmptyDescription: "任何对话里启动的 dag-ulw 运行都会列在这里。",
@@ -1823,12 +1868,18 @@ function isSubagentRow(row) {
 // (`+N more`) is not counted; the reader orders running rows first before
 // it caps, so the cap drops settled rows before running ones.
 // The short child session ids (`session_tail`) of the native lanes an active
-// delegation graph draws, as the TUI's `_graph_sessions` reads them.
-function graphSessions(payload) {
+// delegation graph draws, as the TUI's `_graph_sessions` reads them. An
+// `outside_dag` lane is a child the drawn run did not bind: it stays a row of
+// AGENTS, so AGENTS never says it has none while one is running; `outside`
+// counts it in anyway, for the question whether the graph draws any child.
+function graphSessions(payload, outside) {
   const graph = payload && payload.delegation_graph
   if (!graph || graph.status !== 'active' || graph.source !== 'native') return new Set()
   return new Set(
     rows(graph.nodes)
+      .filter(function (node) {
+        return outside === true || node.outside_dag !== true
+      })
       .map(function (node) {
         return safeText(node.session_tail)
       })
@@ -1840,9 +1891,10 @@ const UNSTARTED_LANE_STATES = new Set(['waiting', 'prepared', 'ready'])
 
 // Count subagent lanes an active native DAG already draws (including hidden/counts-only
 // lanes), while excluding unstarted waiting/prepared plan nodes that never launched a child.
-function graphSubagentCount(graph) {
+function graphSubagentCount(graph, listedNative) {
   if (!graph || graph.status !== 'active' || graph.source !== 'native') return 0
   let count = countOf(lanesOf(graph), function (node) {
+    if (node.outside_dag === true && listedNative && listedNative.has(safeText(node.session_tail))) return false
     return !!safeText(node.session_tail) || !UNSTARTED_LANE_STATES.has(safeText(node.state))
   })
   const hiddenByState = graph.hidden_by_state && typeof graph.hidden_by_state === 'object' ? graph.hidden_by_state : null
@@ -1861,6 +1913,7 @@ export function agentTally(payload) {
   const main = active ? rows(payload.maestro && payload.maestro.rows).slice(0, 1) : []
   const graph = payload && payload.delegation_graph
   const drawn = active ? graphSessions(payload) : new Set()
+  const drawsChildren = active && graphSessions(payload, true).size
   const nativeRows = active ? rows(payload.subagents && payload.subagents.rows) : []
   // A native row whose child the delegation graph draws is left out, so one
   // lane is not counted twice (the TUI's `_agents_view` does the same).
@@ -1868,7 +1921,7 @@ export function agentTally(payload) {
     return !drawn.size || safeText(row.role) !== 'hermes-native' || !drawn.has(safeText(row.task_id))
   })
   const hiddenRows = active ? Number(payload.subagents && payload.subagents.hidden_rows) || 0 : 0
-  const hiddenInGraph = drawn.size
+  const hiddenInGraph = drawsChildren
     ? Math.min(hiddenRows, Math.max(0, Number(payload.subagents && payload.subagents.hidden_in_graph) || 0))
     : 0
   const subagents = listed.filter(isSubagentRow)
@@ -1878,10 +1931,26 @@ export function agentTally(payload) {
     })
   )
   const all = main.concat(listed)
+  const listedNative = new Set(
+    listed
+      .filter(function (row) {
+        return safeText(row.role) === 'hermes-native'
+      })
+      .map(function (row) {
+        return safeText(row.task_id)
+      })
+      .filter(Boolean)
+  )
   // The lanes an active native graph draws stand in for the rows left out
   // above, so the header and status bar still count them, each once.
-  const lanes = drawn.size ? lanesOf(payload.delegation_graph) : []
-  const inGraph = Math.max(nativeRows.length - listed.length + hiddenInGraph, graphSubagentCount(graph))
+  // An outside lane is counted by its row when AGENTS lists it, and by its
+  // graph lane when the activity-row cap dropped that row.
+  const lanes = drawsChildren
+    ? lanesOf(payload.delegation_graph).filter(function (node) {
+        return node.outside_dag !== true || !listedNative.has(safeText(node.session_tail))
+      })
+    : []
+  const inGraph = Math.max(nativeRows.length - listed.length + hiddenInGraph, graphSubagentCount(graph, listedNative))
   const laneCount = function (states) {
     return countOf(lanes, function (node) {
       return states.includes(node.state)
@@ -3728,6 +3797,7 @@ export const PANE_CSS = `
 .omh-agent-figure{white-space:nowrap;text-align:right}
 .omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}
 .omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}
+.omh-agent-chat{grid-column:2/-1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--omh-text-readable)}
 .omh-pane-dv-outside{margin-top:8px}
 .omh-pane-tip.tooltip-bubble{max-width:min(18rem,calc(100vw - 1.5rem));padding:8px 10px;border:1px solid var(--omh-edge);border-radius:8px;background:var(--ui-bg-elevated,var(--background));color:var(--ui-text-primary);font-size:11px;font-weight:400;line-height:1.45;box-shadow:0 8px 24px color-mix(in srgb,var(--background) 70%,transparent)}
 .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--ui-bg-elevated,var(--background))}
@@ -6256,7 +6326,7 @@ const ROUTE_TONE = { route: 'tertiary', 'route-fallback': 'warn', maestro: 'tert
 // the route it went out on, in full (it wraps, where every other row cuts it), and its tokens where a second clock
 // would tick beside the host's (its time, where Hermes has counted no token for it yet). A finished one has left the
 // composer's list, so its row keeps its time. The hover card has every figure either way.
-function RouteRow({ row, extraSeconds, native }) {
+function RouteRow({ row, extraSeconds, native, chat }) {
   const id = (safeText(row.task_id) || safeText(row.role)).slice(0, 8)
   const title = longText(row.action) || id || t('untitled')
   const route = routeIdentity(row)
@@ -6290,43 +6360,159 @@ function RouteRow({ row, extraSeconds, native }) {
         span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, [jsx(ModelMark, { model: row.model }, 'mark'), route.text]),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
         span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
-      ])
+      ]),
+      chat ? span('omh-agent-chat', chat, 'chat') : null
     ])
   )
 }
 
 const AGENT_ROWS = 6
 
+// The chat an every-chat row works for, in words: this one, the title Hermes gave the delegating chat, or `another
+// chat` where the reader names none (an older backend). A row is this chat's when this chat's own read lists it, the
+// drawn run binds it, or it names this chat as its parent.
+export function agentChatLabel(row, own, sessionId) {
+  const tail = safeText(row.task_id)
+  if ((tail && own.has(tail)) || (sessionId && safeText(row.parent_session) === sessionId)) return t('agentsInThisChat')
+  const title = safeText(row.parent_title)
+  return title ? t('agentsInChat', { chat: title }) : t('agentsInOtherChat')
+}
+
+// The child session tails this chat's own session-scoped read accounts for: its listed rows and the lanes its graph
+// holds. When no session is focused or the read fell back to global scope, rows may belong to other chats and must keep
+// their parent labels.
+function ownTails(payload, sessionId) {
+  if (!sessionId || !payload) return new Set()
+  if (safeText(payload.subagents && payload.subagents.scope) === 'global') return new Set()
+  const own = new Set(
+    (payload.subagents ? rows(payload.subagents.rows) : [])
+      .filter(function (row) {
+        return safeText(row.scope) !== 'global'
+      })
+      .map(function (row) {
+        return safeText(row.task_id)
+      })
+      .filter(Boolean)
+  )
+  const graph = payload.delegation_graph
+  if (graph && graph.status === 'active') {
+    rows(graph.nodes).forEach(function (node) {
+      if (safeText(node.session_tail)) own.add(safeText(node.session_tail))
+    })
+  }
+  return own
+}
+
+// Whether AGENTS lists every chat's subagents, kept with the folds in the app's local storage.
+function useAgentsScope() {
+  const [all, setAll] = useState(function () {
+    return readStore(AGENTS_SCOPE_STORE).all === true
+  })
+  return [
+    all,
+    function (next) {
+      setAll(next)
+      writeStore(AGENTS_SCOPE_STORE, { all: next })
+    }
+  ]
+}
+
+// Every chat's subagents: the reader's unscoped answer (`/hud` naming no session) for the focused chat's machine and
+// profile. Read only while AGENTS shows them, and fail closed while the focused owner is unresolved on scoped hosts.
+function useAllChatsHud(all) {
+  const gateway = useValue(host.state.gateway)
+  useValue(host.state.focusedSessionOwner || host.state.gateway)
+  const scope = focusedHudScope()
+  const unresolvedOwner = hudOwnerPending()
+  const scopeKey = unresolvedOwner ? ['owner-pending'] : scope ? [scope.connectionId, scope.profile] : []
+  const query = useQuery({
+    queryKey: [PLUGIN_ID, 'hud-all'].concat(scopeKey),
+    queryFn: function () {
+      return fetchHud('', '', '', scope)
+    },
+    refetchInterval: pollInterval(false),
+    enabled: all && gateway === 'open' && !unresolvedOwner
+  })
+  return all ? query : { data: undefined, error: null }
+}
+
+// This chat, or every chat: AGENTS' own control, the usage board's segmented pair.
+function AgentsScope({ all, onPick }) {
+  return node('span', { className: 'omh-pane-seg', role: 'group', 'aria-label': t('agentsScope') }, [
+    node('button', { type: 'button', className: 'omh-pane-seg-b', 'aria-pressed': !all, onClick: function () { onPick(false) } }, t('agentsThisChat'), 'this'),
+    node('button', { type: 'button', className: 'omh-pane-seg-b', 'aria-pressed': all, onClick: function () { onPick(true) } }, t('agentsAllChats'), 'all')
+  ])
+}
+
+// What AGENTS lists for every chat: the unscoped read's subagents, none left out for a graph (its graph is some
+// other chat's), each naming its chat. Until that read lands, or where it failed, the line says so.
+function allChatsView(payload, allHud, sessionId) {
+  if (!allHud.data || allHud.data.error) {
+    const notice = { title: allHud.error || (allHud.data && allHud.data.error) ? t('agentsAllUnavailable') : t('agentsAllPending') }
+    return { subagents: [], summary: '', empty: notice, status: notice }
+  }
+  const unscoped = { ...allHud.data, delegation_graph: null }
+  const subagents = agentTally(unscoped).subagents
+  const own = ownTails(payload, sessionId)
+  return {
+    subagents: subagents.map(function (row) {
+      return { row, chat: agentChatLabel(row, own, sessionId) }
+    }),
+    summary: subagentSummary(unscoped),
+    empty: subagents.length ? null : { title: t('agentsAllEmpty') },
+    status: null
+  }
+}
+
 // Who works for this session outside the DAG: each subagent a row (a node a run binds is drawn in DAG, not here),
-// then the routes OMH dispatched, Maestro and Kanban.
-function AgentsSection({ payload, state, receivedAt }) {
+// then the routes OMH dispatched, Maestro and Kanban. With every chat picked, the subagents are every chat's.
+function AgentsSection({ payload, state, receivedAt, sessionId }) {
+  const [all, setAll] = useAgentsScope()
+  const allHud = useAllChatsHud(all)
   const tally = agentTally(payload)
   const routes = tally.routes
-  const subagents = tally.subagents.slice(0, AGENT_ROWS)
-  const past = tally.subagents.length - subagents.length
-  const now = useClock(routes.concat(subagents).some(isRunningRow))
+  const view = all
+    ? allChatsView(payload, allHud, sessionId)
+    : {
+        subagents: tally.subagents.map(function (row) {
+          return { row, chat: '' }
+        }),
+        summary: payload ? subagentSummary(payload) : '',
+        empty: null,
+        status: null
+      }
+  const subagents = view.subagents.slice(0, AGENT_ROWS)
+  const past = view.subagents.length - subagents.length
+  const now = useClock(
+    routes.concat(subagents.map(function (entry) {
+      return entry.row
+    })).some(isRunningRow)
+  )
   const extraSeconds = receivedAt ? Math.max(0, (now - receivedAt) / 1000) : 0
-  const summary = payload ? subagentSummary(payload) : ''
-  const count = tally.subagents.length + routes.length
+  const count = view.subagents.length + routes.length
   const emptyState = subagents.length || routes.length
     ? null
-    : summary
-      ? { title: summary }
-      : tally.inGraph
-        ? { title: t('agentsInDag', { count: tally.inGraph }), description: t('agentsInDagDescription') }
-        : { title: t('agentsEmpty') }
+    : view.empty
+      ? view.empty
+      : view.summary
+        ? { title: view.summary }
+        : !all && tally.inGraph
+          ? { title: t('agentsInDag', { count: tally.inGraph }), description: t('agentsInDagDescription') }
+          : { title: t('agentsEmpty') }
   return jsx(Section, {
     id: 'agents',
     label: t('sectionAgents'),
-    title: summary,
+    title: view.summary,
     count: count ? `${count}` : '',
     countClass: 'omh-pane-mono',
+    control: jsx(AgentsScope, { all, onPick: setAll }, 'scope'),
     state,
     // Only rows the reader capped: the title's `+N more` is all there is to say.
     empty: emptyState,
     children: [
-      ...subagents.map(function (row, index) {
-        return jsx(RouteRow, { row, extraSeconds, native: true }, `sub-${safeText(row.task_id)}-${index}`)
+      view.status && routes.length ? jsx(EmptyLine, view.status, 'all-status') : null,
+      ...subagents.map(function (entry, index) {
+        return jsx(RouteRow, { row: entry.row, extraSeconds, native: true, chat: entry.chat }, `sub-${safeText(entry.row.task_id)}-${index}`)
       }),
       exceeds(past, 0) ? div('omh-pane-more', t('subagentsMore', { count: past }), 'subs-past') : null,
       ...routes.map(function (row, index) {
@@ -6501,7 +6687,7 @@ function HudPane() {
     catches: jsx(CatchesSection, { payload, state }, 'catches'),
     plan: jsx(PlanSection, { payload, state }, 'plan'),
     dag: jsx(DagSection, { payload, state, session: hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
-    agents: jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
+    agents: jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt, sessionId: hud.sessionId }, 'agents')
   }
   const sections = sectionOrder(redesignedShell()).map(function (id) {
     return drawn[id]
