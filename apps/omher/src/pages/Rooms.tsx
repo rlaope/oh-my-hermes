@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
-import { getStore, pickRoomHost, selectSidebarBots, useStore } from "../state/store";
+import { getStore, pickRoomHost, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import { t, type Lang } from "../i18n";
 import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
@@ -193,8 +193,21 @@ const RoomMessage = memo(function RoomMessage({
  *  Room switching lives in the main left sidebar (`RoomsSection`), eliminating double sidebars. */
 export function RoomsPage() {
   const s = useStore();
+  return <RoomWorkspace
+    bots={s.bots} sidebarBots={selectSidebarBots(s)} ui={s.ui} openRooms={s.openRooms}
+    rooms={s.rooms} roomsSeatable={s.roomsSeatable} roomsLoaded={s.roomsLoaded}
+    roomsCanEditMembers={s.roomsCanEditMembers}
+  />;
+}
+
+// Background bot tokens update the global store. The room subscribes to its
+// own bridge events below and only needs these stable parts of that snapshot.
+type RoomProps = Pick<AppState, "bots" | "ui" | "rooms" | "roomsSeatable" | "roomsLoaded" | "roomsCanEditMembers">
+  & Pick<Actions, "openRooms"> & { sidebarBots: Bot[] };
+
+const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const localBots = useMemo(() => s.bots.filter((b) => !b.host), [s.bots]);
-  const sidebarBots = selectSidebarBots(s);
+  const sidebarBots = s.sidebarBots;
   const sidebarNames = useMemo(() => new Set(sidebarBots.map((b) => b.name)), [sidebarBots]);
   const hostBot = useMemo(() => pickRoomHost(s.bots), [s.bots]);
   const hostName = hostBot?.name ?? null;
@@ -1678,4 +1691,4 @@ export function RoomsPage() {
       </section>
     </div>
   );
-}
+});

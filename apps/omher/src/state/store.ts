@@ -2020,7 +2020,12 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       // Record the heartbeat in the same snapshot as the chunk. An ignored replay stays quiet.
       const next = touchChat(state, bot, (c) => {
         const streamed = streamDelta(c, ev.text, ev.segment_id);
-        return streamed === c ? c : { ...streamed, lastEventAt: now, stepsUnknown: undefined };
+        if (streamed === c) return c;
+        const updated = { ...streamed, lastEventAt: now, stepsUnknown: undefined };
+        // The timeline reads answerSoFar separately. None of its other inputs changed.
+        const revision = timelineRevisions.get(c);
+        if (revision) timelineRevisions.set(updated, revision);
+        return updated;
       });
       // Neither a text append nor a replay changes the open asks in any chat.
       const asks = asksByChats.get(state.chats);
@@ -3155,6 +3160,18 @@ export function selectTimeline(state: AppState, bot: string): TimelineItem[] {
   return state.chats[bot]?.items ?? EMPTY_ITEMS;
 }
 const EMPTY_ITEMS: ChatItem[] = [];
+
+// Only the mounted timeline asks for a revision. Inherit the token across text appends,
+// never the old chat, row array or stream. Every other chat change gets a fresh token.
+const timelineRevisions = new WeakMap<Chat, symbol>();
+
+/** Pair with the visible answer text. Not a revision for raw readers or the stall clock. */
+export function timelineRevision(chat: Chat | undefined) {
+  if (!chat) return;
+  let revision = timelineRevisions.get(chat);
+  if (!revision) timelineRevisions.set(chat, revision = Symbol());
+  return revision;
+}
 
 /** One approval or question still waiting on the person, in any bot's chat. */
 export interface Ask {

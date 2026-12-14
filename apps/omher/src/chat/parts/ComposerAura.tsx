@@ -15,6 +15,7 @@ interface Flake {
   sway: number;
   stop: number;
   tinted: boolean;
+  ink?: RGB;
 }
 
 interface PopSpark {
@@ -28,6 +29,8 @@ interface PopSpark {
   stop: number;
   tinted: boolean;
   star: boolean;
+  ink?: RGB;
+  glint?: RGB;
 }
 
 interface Ripple {
@@ -170,6 +173,7 @@ export function ComposerAura({
     let sprites: { c1: HTMLCanvasElement; c2: HTMLCanvasElement; c3: HTMLCanvasElement; white: HTMLCanvasElement } | null = null;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let focused = document.hasFocus?.() ?? true;
     let width = 0;
     let boxH = 0;
     let dpr = 1;
@@ -190,7 +194,7 @@ export function ComposerAura({
 
       const { a1, a2, a3, dark } = pal;
       const haloPeak = dark ? 0.42 : 0.3;
-      sprites ??= {
+      if (focused) sprites ??= {
         c1: makeGlowSprite(mixRgb(a1, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
         c2: makeGlowSprite(mixRgb(a2, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
         c3: makeGlowSprite(mixRgb(a3, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
@@ -359,6 +363,7 @@ export function ComposerAura({
         }
       }
       cctx.restore();
+      if (!focused) return;
       // Copy whole device pixels so fractional display scales never leave a seam through the frost.
       band.clearRect(0, 0, cache.width, cache.height);
       band.drawImage(canvas, 0, 0, cache.width, cache.height, 0, 0, cache.width, cache.height);
@@ -372,20 +377,24 @@ export function ComposerAura({
       // The corner radius saturates at 48px and needles at 30px. Taller drafts no longer change either.
       const nh = Math.max(48, Math.min(83, canvas.parentElement?.clientHeight ?? 83));
       const ndpr = Math.min(2, window.devicePixelRatio || 1);
-      if (!sprites || name !== pal.name || dark !== pal.dark) {
+      if ((focused && !sprites) || !canvas.width || name !== pal.name || dark !== pal.dark) {
         const st = getComputedStyle(root);
         const a1 = parseHexOrRgb(st.getPropertyValue("--a1"), [166, 70, 196]);
         const a2 = parseHexOrRgb(st.getPropertyValue("--a2"), [235, 109, 184]);
         const a3 = parseHexOrRgb(st.getPropertyValue("--a3"), [244, 152, 206]);
         pal = { a1, a2, a3, dark, name };
         sprites = null;
+        // A particle keeps its colour until the palette changes.
+        for (const f of flakes) f.ink = undefined;
+        for (const p of pops) p.ink = p.glint = undefined;
       } else if (nw === width && nh === boxH && ndpr === dpr) return;
       const w = Math.round(nw * ndpr);
       const h = Math.round(canvas.clientHeight * ndpr);
       const bandH = Math.ceil(BAND_HEIGHT * ndpr);
       if (canvas.height !== h) canvas.height = h;
       if (cache.height !== bandH) cache.height = bandH;
-      if (canvas.width !== w) canvas.width = cache.width = w;
+      if (canvas.width !== w) canvas.width = w;
+      if (focused && cache.width !== w) cache.width = w;
       width = nw;
       boxH = nh;
       dpr = ndpr;
@@ -446,7 +455,14 @@ export function ComposerAura({
     let disposed = false;
     let onScreen = typeof IntersectionObserver === "undefined";
 
-    const pause = () => {
+    const restoreFrost = () => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cache.width, cache.height);
+      ctx.drawImage(cache, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    const pause = (keepFrost = false) => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
       const st = stateRef.current;
@@ -456,7 +472,8 @@ export function ComposerAura({
       pops.length = ripples.length = 0;
       sprites = null;
       // Explicit CSS dimensions keep the layout observable while the bitmaps are released.
-      if (canvas.width) canvas.width = 0;
+      if (keepFrost && cache.width) restoreFrost();
+      if (!keepFrost && canvas.width) canvas.width = 0;
       if (cache.width) cache.width = 0;
     };
 
@@ -493,10 +510,7 @@ export function ComposerAura({
         if (st.sendWave > 1.35) st.sendWave = -1;
       }
 
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, cache.width, cache.height);
-      ctx.drawImage(cache, 0, 0);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      restoreFrost();
 
       const { a1, a2, a3, dark } = pal;
       const t = now * 0.001;
@@ -588,10 +602,10 @@ export function ComposerAura({
         const alpha = env * (0.46 + 0.44 * f.depth) * (dark ? 0.9 : 0.76);
         if (alpha <= 0.015) continue;
 
-        const baseCol: RGB = f.tinted
+        const baseCol = f.ink ??= f.tinted
           ? mixRgb(sampleGrad(a1, a2, a3, f.stop), [255, 255, 255], dark ? 0.38 : 0.16)
           : dark
-            ? [252, 253, 255]
+            ? [252, 253, 255] as RGB
             : mixRgb(a2, [110, 120, 145], 0.35);
 
         const sp = pickSprite(f.tinted, f.stop);
@@ -634,9 +648,13 @@ export function ComposerAura({
         const alpha = fade * edgeX * topOut * (dark ? 0.96 : 0.84);
         if (alpha <= 0.015) continue;
 
-        const col: RGB = p.tinted
-          ? mixRgb(sampleGrad(a1, a2, a3, p.stop), [255, 255, 255], dark ? 0.28 : 0.1)
-          : [255, 255, 255];
+        if (!p.ink) {
+          const col: RGB = p.tinted
+            ? mixRgb(sampleGrad(a1, a2, a3, p.stop), [255, 255, 255], dark ? 0.28 : 0.1)
+            : [255, 255, 255];
+          p.ink = dark ? [255, 255, 255] : mixRgb(col, [255, 255, 255], 0.25);
+          if (p.star) p.glint = mixRgb(col, [255, 255, 255], dark ? 0.55 : 0.15);
+        }
 
         const rad = p.r * (0.85 + 0.22 * (1 - u));
         const sp = pickSprite(p.tinted, p.stop);
@@ -647,13 +665,13 @@ export function ComposerAura({
           ctx.globalAlpha = 1;
         }
 
-        ctx.fillStyle = rgba(dark ? [255, 255, 255] : mixRgb(col, [255, 255, 255], 0.25), alpha);
+        ctx.fillStyle = rgba(p.ink, alpha);
         ctx.beginPath();
         ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
         ctx.fill();
 
-        if (p.star && fade > 0.28) {
-          drawCrystalStar(ctx, p.x, p.y, rad * 2.2, rgba(mixRgb(col, [255, 255, 255], dark ? 0.55 : 0.15), alpha * 0.78));
+        if (p.glint && fade > 0.28) {
+          drawCrystalStar(ctx, p.x, p.y, rad * 2.2, rgba(p.glint, alpha * 0.78));
         }
       }
 
@@ -667,7 +685,11 @@ export function ComposerAura({
         document.documentElement.getAttribute("data-palette") === "hermes" ||
         !canvas.clientWidth || !canvas.clientHeight
       ) return pause();
+      // A visible secondary window keeps its static frost. It needs neither
+      // animation wake-ups nor a second bitmap until the person returns.
+      if (!focused) pause(true);
       syncBackdrop();
+      if (!focused) return;
       if (!flakes.length) {
         for (let i = 0; i < 30; i++) flakes.push(spawnFlake(true));
       }
@@ -688,6 +710,10 @@ export function ComposerAura({
     mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-palette", "data-theme"] });
     motion?.addEventListener("change", sync);
     document.addEventListener("visibilitychange", sync);
+    const focus = () => { focused = true; sync(); };
+    const blur = () => { focused = false; sync(); };
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
     window.addEventListener("resize", sync);
     sync();
 
@@ -695,6 +721,8 @@ export function ComposerAura({
       disposed = true;
       pause();
       window.removeEventListener("resize", sync);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", sync);
       motion?.removeEventListener("change", sync);
       io?.disconnect();

@@ -65,16 +65,16 @@ export function nowView(chat: Chat | undefined, now: number, liveInView: boolean
 
 /** Whether the live activity inside `scroller` is in view (below the bar), re-found as the timeline changes. With
  *  none drawn, it counts as in view while the box sits at its bottom. */
-function useLiveInView(scroller: RefObject<HTMLDivElement | null>, on: boolean): boolean {
+function useLiveInView(scroller: RefObject<HTMLDivElement | null>, on: boolean, rows: Chat["items"], now: number): boolean {
   const [seen, setSeen] = useState(true);
   const [atBottom, setAtBottom] = useState(true);
   const [target, setTarget] = useState<Element | null>(null);
-  // the live element changes as the turn goes (typing bubble → activity line): looked up again on every render
-  // while on (the shared clock re-renders this four times a second), one querySelector each
+  // Re-find a changed row (typing bubble → activity line) when the displayed
+  // transcript changes. The existing clock still catches a late-mounted activity.
   useEffect(() => {
     const found = on ? (scroller.current?.querySelector(LIVE_SELECTOR) ?? null) : null;
-    if (found !== target) setTarget(found);
-  });
+    setTarget(found);
+  }, [scroller, on, rows, now]);
   useEffect(() => {
     const root = scroller.current;
     if (!on || !root) return;
@@ -94,13 +94,13 @@ function useLiveInView(scroller: RefObject<HTMLDivElement | null>, on: boolean):
 }
 
 /** The bar for chat `chatKey`; `scroller` is the timeline's scroll box, `onJump` scrolls to the live activity. */
-export function NowLine({ chatKey, scroller, onJump }: { chatKey: string; scroller: RefObject<HTMLDivElement | null>; onJump: () => void }) {
+export function NowLine({ chatKey, scroller, onJump, rows }: { chatKey: string; scroller: RefObject<HTMLDivElement | null>; onJump: () => void; rows: Chat["items"] }) {
   const chat = useStore().chats[chatKey];
   const running = !!chat?.turn;
   // ticks while a turn runs or its Done moment lasts, then stops
   const on = running || !!doneNow(chat, Date.now());
   const now = useClock(on);
-  const inView = useLiveInView(scroller, running);
+  const inView = useLiveInView(scroller, running, rows, now);
   const view = nowView(chat, now, inView);
   if (!view) return <div className="now-anchor" aria-hidden />;
   const liveRecall = view.kind === "live" && !view.code ? parseOmhRecallStatus(view.verb) : null;
