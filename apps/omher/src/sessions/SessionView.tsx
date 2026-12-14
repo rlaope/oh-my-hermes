@@ -9,8 +9,8 @@
 // Its header drags (splitDrag.ts): onto its own terminal it merges with the next session of its folder, in a split it
 // moves the focused pane as its grip does; the header's x closes the focused pane, or the session on its own as its
 // row's x does.
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { getStore, selectAsks, useStore, type OutFile } from "../state/store";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
+import { getStore, selectAsks, useStore, type Chat, type OutFile, type Ui } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { Timeline } from "../chat/parts/Timeline";
 import { LostTurnBlock } from "../chat/parts/LostTurnBlock";
@@ -27,13 +27,13 @@ import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { SessionFace } from "./SessionFace";
 import { agentDef, agentLabel, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, termStatus, tildePath, type AgentId, type OpenAs, type SessionRec, type Unseen } from "./agents";
-import { flowingShown, useTermFace } from "./termActivity";
+import { countRender, flowingShown, useTermFace } from "./termActivity";
 import { useAgentState } from "./agentState";
 import { usePendingRequests } from "./termShare";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
 import { windowWatched } from "../lib/notify";
-import { getSessions, useSessions, type ModelOption } from "./sessions";
+import { getSessions, useSessions, type ModelOption, type SessionsState } from "./sessions";
 import { FindBar } from "./term/find-bar";
 import { FIND_EVENT, type FindRequest } from "./term/engine-find";
 import { askCloseRow, sessionAccountSuffix } from "./SessionsSection";
@@ -60,11 +60,19 @@ const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.runn
  *  `background_tasks_changed` lists them beside its background commands). OmO counts commands only. */
 const COUNTS_BACKGROUND_SUBAGENTS: readonly AgentId[] = ["claude"];
 
+// Each split pane and paused preview follows the frame's look independently of chat traffic.
+function useTerminalUi() {
+  const store = getStore();
+  const ui = () => store.getState().ui;
+  return useSyncExternalStore(store.subscribeView, ui, ui);
+}
+
 function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
-  const s = useStore();
+  countRender("TerminalPane");
+  const ui = useTerminalUi();
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  const mode = useResolvedTheme(s.ui.theme);
+  const mode = useResolvedTheme(ui.theme);
   // Cmd/Ctrl+F in this terminal: the engine says so with an event, the bar opens for that terminal only
   const [find, setFind] = useState<FindRequest | null>(null);
   useEffect(() => {
@@ -120,7 +128,7 @@ function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rec.id]);
   // the colour set too: omher's own terminal theme follows it
-  const palette = s.ui.look.palette;
+  const palette = ui.look.palette;
   useEffect(() => {
     getSessions().setLook(mode);
   }, [mode, palette]);
@@ -617,12 +625,12 @@ function Paused({ rec }: { rec: SessionRec }) {
 
 /** What a paused terminal showed before omher restarted, read-only (dimmed, under its divider); nothing starts. */
 function PausedHistory({ rec }: { rec: SessionRec }) {
-  const s = useStore();
-  const mode = useResolvedTheme(s.ui.theme);
+  const ui = useTerminalUi();
+  const mode = useResolvedTheme(ui.theme);
   const box = useRef<HTMLDivElement>(null);
   const [has, setHas] = useState(true);
   // the colour set too: omher's own terminal theme follows it
-  const palette = s.ui.look.palette;
+  const palette = ui.look.palette;
   useEffect(() => {
     if (!box.current) return;
     return getSessions().previewHistory(rec.id, box.current, mode, setHas);
@@ -896,12 +904,23 @@ function TermHeadState({ rec, unseen }: { rec: SessionRec; unseen: Unseen | unde
 }
 
 export function SessionView() {
-  // on a server (rule 47) a session of this computer has no Plans panel (SessionPanel)
-  const remote = useServerMode().mode === "remote";
   const s = useStore();
   const ss = useSessions();
+  const chatKey = getSessions().chatKey(s.ui.session);
+  const chat = chatKey ? s.chats[chatKey] : undefined;
+  // An approval or question of this chat is still open (the Needs-you model).
+  const needs = !!chatKey && selectAsks(s).some((a) => a.bot === chatKey);
+  return <SessionViewBody ui={s.ui} ss={ss} chatKey={chatKey} chat={chat} needs={needs} />;
+}
+
+// Only the open session's chat can change its header. Keep the session snapshot for restarts and split changes.
+type SessionViewProps = { ui: Ui; ss: SessionsState; chatKey: string | null; chat: Chat | undefined; needs: boolean };
+const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c, needs }: SessionViewProps) {
+  countRender("SessionView");
+  // on a server (rule 47) a session of this computer has no Plans panel (SessionPanel)
+  const remote = useServerMode().mode === "remote";
   const sp = useSplit();
-  const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
+  const rec = ss.list.find((r) => r.id === ui.session) ?? null;
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
@@ -942,7 +961,6 @@ export function SessionView() {
     );
   }
   const name = pickTitle(rec, folderName(rec.cwd)).title;
-  const chatKey = getSessions().chatKey(rec.id);
   // a session opened as a terminal is one whatever its agent usually does: it has no chat, no model and no toggle
   const mode = sessionMode(ss.agents, rec);
   // a terminal names the CLI in its foreground (a Shell where `claude` runs reads Claude Code)
@@ -955,10 +973,7 @@ export function SessionView() {
   const showRight = mode !== "terminal" && (canToggle || rec.agent === "omh");
   // a session with no terminal view is its chat (one saved in its terminal while `omh` was still there included)
   const showChat = (rec.view === "chat" || noTerminal) && !!chatKey;
-  const c = chatKey ? s.chats[chatKey] : undefined;
   const turn = !!c?.turn;
-  // an approval or question of this chat is still open (the Needs-you model: answered, expired or its turn over closes it)
-  const needs = !!chatKey && selectAsks(s).some((a) => a.bot === chatKey);
   // What the agent says is left in the background. Its count can hold a command, which has no row, so nothing is
   // guessed about which task waits: the header says "waiting" only when the background subagents omher has rows
   // for are as many as the agent counts and each one's approval or question is open. Otherwise "running".
@@ -1146,4 +1161,4 @@ export function SessionView() {
       )}
     </>
   );
-}
+});
