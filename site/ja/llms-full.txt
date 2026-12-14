@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher をダウンロード
 
-Hermes Agent のための · v5.0.5
+Hermes Agent のための · v5.0.6
 
 # あなたとつながる AI の仲間を備えた ultrawork エージェントです。
 
