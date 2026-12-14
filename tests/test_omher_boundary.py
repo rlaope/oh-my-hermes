@@ -10068,6 +10068,7 @@ class MobileCompanion(unittest.TestCase):
         tf_script = self.mobile / "scripts/ios-testflight.sh"
         self.assertTrue(tf_script.is_file())
         tf_text = tf_script.read_text(encoding="utf-8")
+        self.assertNotIn("local -n", tf_text)
         self.assertNotRegex(tf_text, r"(?m)^\s*set\s+-[^\n#]*x")
         self.assertIn("umask 077", tf_text)
         self.assertIn("trap cleanup EXIT", tf_text)

@@ -167,27 +167,27 @@ ASC_KEY_NAMES=(
   OMHER_IOS_ASC_KEY_P8
 )
 
-count_present() {
-  local -n _out_missing="$1"
-  shift
-  _out_missing=()
-  local count=0
+collect_missing() {
+  local missing=""
+  local present=0
+  local name val
   for name in "$@"; do
-    if [[ -n "${!name:-}" ]]; then
-      count=$((count + 1))
+    val="${!name:-}"
+    if [[ -n "$val" ]]; then
+      present=$((present + 1))
     else
-      _out_missing+=("$name")
+      missing="${missing:+$missing }$name"
     fi
   done
-  printf '%s' "$count"
+  printf '%s|%s\n' "$present" "$missing"
 }
 
-req_missing=()
-man_missing=()
-asc_missing=()
-req_present="$(count_present req_missing "${REQ_UPLOAD_NAMES[@]}")"
-man_present="$(count_present man_missing "${OPT_MANUAL_NAMES[@]}")"
-asc_present="$(count_present asc_missing "${ASC_KEY_NAMES[@]}")"
+req_missing=""
+man_missing=""
+asc_missing=""
+IFS='|' read -r req_present req_missing < <(collect_missing "${REQ_UPLOAD_NAMES[@]}")
+IFS='|' read -r man_present man_missing < <(collect_missing "${OPT_MANUAL_NAMES[@]}")
+IFS='|' read -r asc_present asc_missing < <(collect_missing "${ASC_KEY_NAMES[@]}")
 
 EFFECTIVE_MODE=""
 SIGNING_STYLE=""
@@ -218,15 +218,15 @@ case "$MODE" in
       print_missing_checklist
     elif [[ "$req_present" -eq 0 && "$man_present" -gt 0 ]]; then
       echo "error: partial iOS configuration: manual signing secret(s) set without required upload variables/secrets." >&2
-      echo "Missing required variables/secrets: ${req_missing[*]}" >&2
+      echo "Missing required variables/secrets: ${req_missing}" >&2
       if [[ "$man_present" -lt 3 ]]; then
-        echo "Missing manual signing secrets: ${man_missing[*]}" >&2
+        echo "Missing manual signing secrets: ${man_missing}" >&2
       fi
       print_missing_checklist
       exit 1
     elif [[ "$req_present" -lt 5 ]]; then
       echo "error: partial iOS TestFlight configuration detected ($req_present/5 required set)." >&2
-      echo "Missing required variables/secrets: ${req_missing[*]}" >&2
+      echo "Missing required variables/secrets: ${req_missing}" >&2
       print_missing_checklist
       exit 1
     else
@@ -235,7 +235,7 @@ case "$MODE" in
         SIGNING_STYLE="automatic"
       elif [[ "$man_present" -lt 3 ]]; then
         echo "error: partial manual signing secrets detected ($man_present/3 set)." >&2
-        echo "Missing manual signing secrets: ${man_missing[*]}" >&2
+        echo "Missing manual signing secrets: ${man_missing}" >&2
         exit 1
       else
         EFFECTIVE_MODE="upload"
@@ -250,7 +250,7 @@ case "$MODE" in
   upload)
     if [[ "$req_present" -lt 5 ]]; then
       echo "error: --mode upload requires all 5 Apple upload variables/secrets." >&2
-      echo "Missing: ${req_missing[*]}" >&2
+      echo "Missing: ${req_missing}" >&2
       exit 1
     fi
     if [[ "$man_present" -eq 0 ]]; then
@@ -258,7 +258,7 @@ case "$MODE" in
       SIGNING_STYLE="automatic"
     elif [[ "$man_present" -lt 3 ]]; then
       echo "error: partial manual signing secrets detected ($man_present/3 set)." >&2
-      echo "Missing: ${man_missing[*]}" >&2
+      echo "Missing: ${man_missing}" >&2
       exit 1
     else
       EFFECTIVE_MODE="upload"
@@ -275,13 +275,13 @@ case "$MODE" in
       SIGNING_STYLE="manual"
     elif [[ "$man_present" -gt 0 ]]; then
       echo "error: partial manual signing secrets detected ($man_present/3 set)." >&2
-      echo "Missing: ${man_missing[*]}" >&2
+      echo "Missing: ${man_missing}" >&2
       exit 1
     elif [[ "$asc_present" -eq 3 ]]; then
       SIGNING_STYLE="automatic"
     elif [[ "$asc_present" -gt 0 ]]; then
       echo "error: partial App Store Connect API secrets detected ($asc_present/3 set)." >&2
-      echo "Missing: ${asc_missing[*]}" >&2
+      echo "Missing: ${asc_missing}" >&2
       exit 1
     else
       SIGNING_STYLE="local"
@@ -306,12 +306,13 @@ INSTALLED_AUTH_KEY_PATH=""
 INSTALLED_PROFILE_PATH=""
 EPHEMERAL_KEYCHAIN=""
 PRIOR_KEYCHAINS=()
+PRIOR_KEYCHAINS_COUNT=0
 
 cleanup() {
   local status=$?
   set +e
   if [[ -n "$EPHEMERAL_KEYCHAIN" ]]; then
-    if [[ ${#PRIOR_KEYCHAINS[@]} -gt 0 ]]; then
+    if [[ "$PRIOR_KEYCHAINS_COUNT" -gt 0 ]]; then
       security list-keychains -d user -s "${PRIOR_KEYCHAINS[@]}" >/dev/null 2>&1 || true
     fi
     security delete-keychain "$EPHEMERAL_KEYCHAIN" >/dev/null 2>&1 || true
@@ -554,6 +555,12 @@ corepack pnpm build
 echo "Preparing iOS Xcode project (version=$IOS_VERSION, build=$IOS_BUILD_NUMBER, bundle=$BUNDLE_ID, mode=$EFFECTIVE_MODE/$SIGNING_STYLE)..."
 OMHER_IOS_REINIT=1 APPLE_DEVELOPMENT_TEAM="$TEAM_ID" "$src_tauri/init-mobile.sh" ios
 
+if [[ -f "$src_tauri/gen/apple/project.yml" ]]; then
+  echo "--- Generated project.yml ---"
+  cat "$src_tauri/gen/apple/project.yml"
+  echo "--- End project.yml ---"
+fi
+
 xcodeproj="$(find "$src_tauri/gen/apple" -maxdepth 1 -name '*.xcodeproj' -print -quit)"
 test -d "$xcodeproj" || { echo "error: missing generated .xcodeproj under $src_tauri/gen/apple" >&2; exit 1; }
 
@@ -599,7 +606,10 @@ elif [[ "$SIGNING_STYLE" == "manual" ]]; then
     line="${line%"${line##*[![:space:]]}"}"
     line="${line#\"}"
     line="${line%\"}"
-    [[ -n "$line" ]] && PRIOR_KEYCHAINS+=("$line")
+    [[ -n "$line" ]] && {
+      PRIOR_KEYCHAINS+=("$line")
+      PRIOR_KEYCHAINS_COUNT=$((PRIOR_KEYCHAINS_COUNT + 1))
+    }
   done < <(security list-keychains -d user)
 
   EPHEMERAL_KEYCHAIN="$TMP_DIR/build.keychain-db"
@@ -607,7 +617,7 @@ elif [[ "$SIGNING_STYLE" == "manual" ]]; then
   security create-keychain -p "$kc_pass" "$EPHEMERAL_KEYCHAIN"
   security set-keychain-settings -lut 3600 "$EPHEMERAL_KEYCHAIN"
   security unlock-keychain -p "$kc_pass" "$EPHEMERAL_KEYCHAIN"
-  if [[ ${#PRIOR_KEYCHAINS[@]} -gt 0 ]]; then
+  if [[ "$PRIOR_KEYCHAINS_COUNT" -gt 0 ]]; then
     security list-keychains -d user -s "$EPHEMERAL_KEYCHAIN" "${PRIOR_KEYCHAINS[@]}"
   else
     security list-keychains -d user -s "$EPHEMERAL_KEYCHAIN"
