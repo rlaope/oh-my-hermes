@@ -975,17 +975,23 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Both DeepSeek spellings label the DeepSeek slots at their effort --
         # swarm since 2026-10-28, whose head it is; the vendor-routed legacy
         # id is not a declared alias and stays bare.
-        for spelling in ("deepseek-flash", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017"):
+        for spelling in (
+            "deepseek-flash",
+            "deepseek/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1214",
+        ):
             self.assertEqual(mixture_category_for(spelling, "low", parent_model="kimi-k3"), "swarm")
-        # The 1017 spelling reaches the pointer because its declared row is the
-        # pointer's own row; a mode or tier variant still does not.
-        self.assertEqual(
-            mixture_category_for(
-                "deepseek/deepseek-v4.1-flash-1017", "low", parent_model="kimi-k3",
-                chains={"swarm": (("deepseek-flash", "low"),)},
-            ),
-            "swarm",
-        )
+        # Both dated snapshot spellings reach the pointer because each declared
+        # row equals the pointer's own row; a mode or tier variant still does not.
+        for snapshot in ("deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214"):
+            self.assertEqual(
+                mixture_category_for(
+                    snapshot, "low", parent_model="kimi-k3",
+                    chains={"swarm": (("deepseek-flash", "low"),)},
+                ),
+                "swarm",
+            )
         self.assertEqual(mixture_category_for("deepseek/deepseek-v4-flash", "high", parent_model="kimi-k3"), "")
 
     def test_only_a_declared_row_equal_to_a_pointer_row_reaches_the_pointer(self):
@@ -994,7 +1000,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         candidates = hermes_delegation_module._model_alias_candidates
         shared = hermes_delegation_module._shared_model_aliases
         chains = {"swarm": (("deepseek-flash", "low"),)}
-        self.assertIn("deepseek-flash", candidates("deepseek-v4.1-flash-1017"))
+        for snapshot in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"):
+            self.assertIn("deepseek-flash", candidates(snapshot))
         # Hypothetical mode and tier variants of the same contract: declared
         # rows whose mode or tier differs from the pointer's never reach it.
         variants = {
@@ -1009,12 +1016,13 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                         mixture_category_for(alias, "low", parent_model="kimi-k3", chains=chains), ""
                     )
         # The served-model attestation reads the same list: the pointer and
-        # the snapshot it serves agree; another model or tier does not.
-        self.assertTrue(shared("deepseek-flash", "deepseek-v4.1-flash-1017"))
-        self.assertTrue(shared("deepseek-v4.1-flash-1017", "deepseek-flash"))
-        for answering in ("deepseek-v4-pro", "deepseek-v4.1-flash-ultrafast", "deepseek-v4.1-flash-1118"):
-            with self.subTest(answering=answering):
-                self.assertEqual(shared("deepseek-v4.1-flash-1017", answering), [])
+        # the snapshots it serves agree; another model or tier does not.
+        for snapshot in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"):
+            self.assertTrue(shared("deepseek-flash", snapshot))
+            self.assertTrue(shared(snapshot, "deepseek-flash"))
+            for answering in ("deepseek-v4-pro", "deepseek-v4.1-flash-ultrafast", "deepseek-v4.1-flash-1118"):
+                with self.subTest(snapshot=snapshot, answering=answering):
+                    self.assertEqual(shared(snapshot, answering), [])
         self.assertEqual(shared("gpt-6-cyber", "gpt-6-astra"), [])
 
     def test_reverse_projection_is_limited_to_pointer_aliases(self):

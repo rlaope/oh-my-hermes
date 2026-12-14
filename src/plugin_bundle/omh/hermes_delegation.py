@@ -866,14 +866,17 @@ DECLARED_MODEL_ALIAS_PROJECTIONS: dict[str, tuple[str, str, str]] = {
     # DeepSeek-V4.1-Flash. The pointer moves with the next Flash release, so
     # it is a declared projection with a read date, not an exact contract.
     "deepseek-flash": ("deepseek-v4.1-flash", "thinking", "standard"),
-    # The 2026-10-17 upgrade the pointer now serves, under a relay's
-    # spelling (DeepSeek accepts no such model name); same contract, price,
-    # and calibration. Its row equals the pointer's, so it also labels the
-    # pointer's category; it is not a pointer itself, so nothing reaches it.
-    # It inherits the base's provider families, DeepSeek's own API included,
-    # as `deepseek-v4.1-flash` already does although DeepSeek rejects both
-    # spellings.
+    # The 2026-10-17 and 2026-12-14 upgrades the pointer served/now serves,
+    # under relay spellings (DeepSeek accepts neither model name; OpenRouter
+    # lists both `deepseek/deepseek-v4.1-flash-1017` and
+    # `deepseek/deepseek-v4.1-flash-1214` at unchanged peak/off-peak rates);
+    # same contract, price, and calibration. Each row equals the pointer's, so
+    # it also labels the pointer's category; neither is a pointer itself, so
+    # nothing reaches it in reverse. Both inherit the base's provider families,
+    # DeepSeek's own API included, as `deepseek-v4.1-flash` already does
+    # although DeepSeek rejects those spellings.
     "deepseek-v4.1-flash-1017": ("deepseek-v4.1-flash", "thinking", "standard"),
+    "deepseek-v4.1-flash-1214": ("deepseek-v4.1-flash", "thinking", "standard"),
     # Claude Opus 5.5's Bedrock id (the contract's `served_ids.bedrock`) and
     # its dotted gateway spelling (OpenRouter's live listing, 2026-09-23):
     # second spellings of the same model at the contract's mode and tier.
@@ -2050,9 +2053,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # off-peak. Peak is 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday,
     # excluding Chinese public holidays; every other hour, weekends, and
     # those holidays are off-peak. Peak is the honest approximation because a
-    # fanout wave has no off-peak guarantee. Since 2026-10-17 the
-    # `deepseek-flash` pointer serves DeepSeek-V4.1-Flash-1017 at unchanged
-    # prices.
+    # fanout wave has no off-peak guarantee. The `deepseek-flash` pointer moved
+    # to DeepSeek-V4.1-Flash-1017 on 2026-10-17 and to DeepSeek-V4.1-Flash-1214
+    # on 2026-12-14 (pricing page re-read 2026-12-14) at unchanged prices.
     "deepseek-v4.1-flash": (0.30, 1.20),
     # DeepSeek list price (api-docs.deepseek.com/quick_start/pricing, read
     # 2026-10-28): peak cache-miss input 1.32 / output 3.96, cache-hit input
@@ -2725,8 +2728,9 @@ def _model_alias_candidates(observed_model: str) -> list[str]:
     # through its snapshot base; a mode or tier variant's projected base is
     # deliberately not a root here, or `-fast` would reach the pointer. A
     # declared second spelling whose row equals one of its contract's pointer
-    # rows (`deepseek-v4.1-flash-1017`, the snapshot `deepseek-flash` serves)
-    # is the same model at the same mode and tier, so its base is a root.
+    # rows (`deepseek-v4.1-flash-1017`, `deepseek-v4.1-flash-1214` — the dated
+    # snapshots `deepseek-flash` has served) is the same model at the same mode
+    # and tier, so its base is a root.
     roots = [observed_model, snapshot_base]
     declared = DECLARED_MODEL_ALIAS_PROJECTIONS.get(observed_model)
     if declared is not None and any(

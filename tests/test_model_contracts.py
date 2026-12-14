@@ -1867,9 +1867,40 @@ class DeepSeekV41Flash1017Tests(unittest.TestCase):
         self.assertNotIn("deepseek-v4.1-flash-1017", APPROX_PRICE_PER_MTOK)
         self.assertIn("DeepSeek-V4.1-Flash-1017", base["rollout"])
         self.assertEqual(base["served_ids"]["openrouter_snapshot_1017"], "deepseek/deepseek-v4.1-flash-1017")
-        # Only the declared spelling projects: another MMDD suffix stays
+        # Only the declared spellings project: another MMDD suffix stays
         # uncontracted until it gets its own row.
         for model_id in ("deepseek-v4.1-flash-1118", "deepseek-v4-pro-0813", "deepseek-flash-1017"):
+            with self.subTest(model_id=model_id):
+                self.assertIsNone(model_contract_projection(model_id))
+
+
+class DeepSeekV41Flash1214Tests(unittest.TestCase):
+    """The 2026-12-14 upgrade the `deepseek-flash` pointer now serves, under
+    the relay spelling DeepSeek itself does not accept."""
+
+    def test_the_relay_spelling_inherits_the_flash_contract_price_and_calibration(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import _approximate_cost_usd
+
+        base = model_contract("deepseek-v4.1-flash")
+        for form in ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"):
+            with self.subTest(form=form):
+                projection = model_contract_projection(form)
+                assert projection is not None
+                self.assertEqual(projection["contract_model_id"], "deepseek-v4.1-flash")
+                self.assertEqual(projection["provenance"], "declared_inheritance")
+                self.assertEqual(projection["reasoning_mode"], "thinking")
+                self.assertEqual(projection["service_tier"], "standard")
+                self.assertIs(model_contract(form), base)
+                self.assertAlmostEqual(
+                    _approximate_cost_usd(form, 1e6, 1e6, 0), _approximate_cost_usd("deepseek-v4.1-flash", 1e6, 1e6, 0)
+                )
+                route = {"selected_model": form, "model_family": "deepseek", "selected_reasoning_effort": "max"}
+                self.assertEqual(calibration_for_route(route), MODEL_HIGH_EFFORT_CALIBRATIONS["deepseek-v4.1-flash"])
+        self.assertNotIn("deepseek-v4.1-flash-1214", APPROX_PRICE_PER_MTOK)
+        self.assertIn("DeepSeek-V4.1-Flash-1214", base["rollout"])
+        self.assertEqual(base["served_ids"]["openrouter_snapshot_1214"], "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(base["served_ids"]["huggingface_1214"], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        for model_id in ("deepseek-v4.1-flash-1215", "deepseek-flash-1214"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_contract_projection(model_id))
 
