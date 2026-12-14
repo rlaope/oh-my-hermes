@@ -303,23 +303,10 @@ IOS_CONF_BACKUP=""
 CREATED_IOS_CONF=0
 AUTH_KEY_BACKUP=""
 INSTALLED_AUTH_KEY_PATH=""
-INSTALLED_PROFILE_PATH=""
-EPHEMERAL_KEYCHAIN=""
-PRIOR_KEYCHAINS=()
-PRIOR_KEYCHAINS_COUNT=0
 
 cleanup() {
   local status=$?
   set +e
-  if [[ -n "$EPHEMERAL_KEYCHAIN" ]]; then
-    if [[ "$PRIOR_KEYCHAINS_COUNT" -gt 0 ]]; then
-      security list-keychains -d user -s "${PRIOR_KEYCHAINS[@]}" >/dev/null 2>&1 || true
-    fi
-    security delete-keychain "$EPHEMERAL_KEYCHAIN" >/dev/null 2>&1 || true
-  fi
-  if [[ -n "$INSTALLED_PROFILE_PATH" && -f "$INSTALLED_PROFILE_PATH" ]]; then
-    rm -f -- "$INSTALLED_PROFILE_PATH"
-  fi
   if [[ -n "$INSTALLED_AUTH_KEY_PATH" ]]; then
     if [[ -n "$AUTH_KEY_BACKUP" && -f "$AUTH_KEY_BACKUP" ]]; then
       cp -f -- "$AUTH_KEY_BACKUP" "$INSTALLED_AUTH_KEY_PATH"
@@ -367,7 +354,7 @@ PY
 write_p8_file() {
   local dest="$1"
   mkdir -p -- "$(dirname -- "$dest")"
-  printf '%s' "$OMHER_IOS_ASC_KEY_P8" | python3 - "$dest" <<'PY'
+  printf '%s' "$OMHER_IOS_ASC_KEY_P8" | python3 -c '
 import base64, os, sys
 dest = sys.argv[1]
 raw = sys.stdin.read().replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -387,13 +374,13 @@ else:
 fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write(text + "\n")
-PY
+' "$dest"
 }
 
 decode_b64_env_to_file() {
   local var_name="$1"
   local dest="$2"
-  printf '%s' "${!var_name}" | python3 - "$dest" <<'PY'
+  printf '%s' "${!var_name}" | python3 -c '
 import base64, os, sys
 dest = sys.argv[1]
 raw = "".join(sys.stdin.read().split())
@@ -406,7 +393,23 @@ if not data:
 fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
-PY
+' "$dest"
+}
+
+strip_b64_whitespace() {
+  local var_name="$1"
+  printf '%s' "${!var_name}" | python3 -c '
+import base64, sys
+var_name = sys.argv[1]
+compact = "".join(sys.stdin.read().split())
+try:
+    raw = base64.b64decode(compact, validate=True)
+except Exception as exc:
+    raise SystemExit(f"error: {var_name} is not valid base64: {exc}")
+if not raw:
+    raise SystemExit(f"error: {var_name} decoded to empty bytes")
+sys.stdout.write(compact)
+' "$var_name"
 }
 
 verify_app_icon_opaque() {
@@ -549,9 +552,6 @@ if [[ -d "$HOME/.cargo/bin" && ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
 
-echo "Building mobile frontend bundle..."
-corepack pnpm build
-
 echo "Preparing iOS Xcode project (version=$IOS_VERSION, build=$IOS_BUILD_NUMBER, bundle=$BUNDLE_ID, mode=$EFFECTIVE_MODE/$SIGNING_STYLE)..."
 OMHER_IOS_REINIT=1 APPLE_DEVELOPMENT_TEAM="$TEAM_ID" "$src_tauri/init-mobile.sh" ios
 
@@ -561,25 +561,6 @@ if [[ -f "$src_tauri/gen/apple/project.yml" ]]; then
   echo "--- End project.yml ---"
 fi
 
-xcodeproj="$(find "$src_tauri/gen/apple" -maxdepth 1 -name '*.xcodeproj' -print -quit)"
-test -d "$xcodeproj" || { echo "error: missing generated .xcodeproj under $src_tauri/gen/apple" >&2; exit 1; }
-
-scheme="$(
-  xcodebuild -project "$xcodeproj" -list -json | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-schemes = (data.get("project") or {}).get("schemes") or []
-ios = [s for s in schemes if s.endswith("_iOS")]
-if ios:
-    print(ios[0])
-elif len(schemes) == 1:
-    print(schemes[0])
-else:
-    raise SystemExit(f"error: could not identify iOS scheme from {schemes!r}")
-'
-)"
-echo "Using Xcode project '$xcodeproj' and scheme '$scheme'."
-
 verify_app_icon_opaque
 
 BUILT_APP=""
@@ -587,54 +568,26 @@ IPA_PATH=""
 UPLOAD_STATUS="not-requested ($EFFECTIVE_MODE)"
 
 if [[ "$EFFECTIVE_MODE" == "verify-only" ]]; then
-  xcodebuild \
-    -project "$xcodeproj" \
-    -scheme "$scheme" \
-    -configuration Release \
-    -destination 'generic/platform=iOS' \
-    -derivedDataPath "$TMP_DIR/derived" \
-    CODE_SIGNING_ALLOWED=NO \
-    CODE_SIGNING_REQUIRED=NO \
-    CODE_SIGN_IDENTITY="" \
-    DEVELOPMENT_TEAM="" \
-    build
-  BUILT_APP="$(find "$TMP_DIR/derived/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -print -quit)"
+  env \
+    -u APPLE_API_KEY \
+    -u APPLE_API_ISSUER \
+    -u APPLE_API_KEY_PATH \
+    -u IOS_CERTIFICATE \
+    -u IOS_CERTIFICATE_PASSWORD \
+    -u IOS_MOBILE_PROVISION \
+    APPLE_DEVELOPMENT_TEAM="$TEAM_ID" \
+    corepack pnpm tauri ios build --ci --no-sign --archive-only
+  BUILT_APP="$(find "$src_tauri/gen/apple/build" -path '*.xcarchive/Products/Applications/*.app' -print -quit || true)"
+  if [[ -z "$BUILT_APP" || ! -d "$BUILT_APP" ]]; then
+    echo "error: missing built .app under $src_tauri/gen/apple/build" >&2
+    find "$src_tauri/gen/apple/build" -maxdepth 5 >&2 || true
+    exit 1
+  fi
   verify_app_bundle "$BUILT_APP" "$BUNDLE_ID" "$IOS_VERSION" "$IOS_BUILD_NUMBER" "unsigned" ""
 elif [[ "$SIGNING_STYLE" == "manual" ]]; then
-  while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    line="${line%"${line##*[![:space:]]}"}"
-    line="${line#\"}"
-    line="${line%\"}"
-    [[ -n "$line" ]] && {
-      PRIOR_KEYCHAINS+=("$line")
-      PRIOR_KEYCHAINS_COUNT=$((PRIOR_KEYCHAINS_COUNT + 1))
-    }
-  done < <(security list-keychains -d user)
-
-  EPHEMERAL_KEYCHAIN="$TMP_DIR/build.keychain-db"
-  kc_pass="$(openssl rand -hex 24)"
-  security create-keychain -p "$kc_pass" "$EPHEMERAL_KEYCHAIN"
-  security set-keychain-settings -lut 3600 "$EPHEMERAL_KEYCHAIN"
-  security unlock-keychain -p "$kc_pass" "$EPHEMERAL_KEYCHAIN"
-  if [[ "$PRIOR_KEYCHAINS_COUNT" -gt 0 ]]; then
-    security list-keychains -d user -s "$EPHEMERAL_KEYCHAIN" "${PRIOR_KEYCHAINS[@]}"
-  else
-    security list-keychains -d user -s "$EPHEMERAL_KEYCHAIN"
-  fi
-
-  decode_b64_env_to_file "OMHER_IOS_CERT_P12" "$TMP_DIR/dist.p12"
-  security import "$TMP_DIR/dist.p12" \
-    -k "$EPHEMERAL_KEYCHAIN" \
-    -P "$OMHER_IOS_CERT_PASSWORD" \
-    -T /usr/bin/codesign \
-    -T /usr/bin/security
-  security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pass" "$EPHEMERAL_KEYCHAIN"
-
   decode_b64_env_to_file "OMHER_IOS_PROVISION_PROFILE" "$TMP_DIR/profile.mobileprovision"
   security cms -D -i "$TMP_DIR/profile.mobileprovision" -o "$TMP_DIR/profile.plist"
-  profile_uuid="$(
-    python3 - "$TMP_DIR/profile.plist" "$TEAM_ID" "$BUNDLE_ID" <<'PY'
+  python3 - "$TMP_DIR/profile.plist" "$TEAM_ID" "$BUNDLE_ID" <<'PY'
 import plistlib, sys
 plist_path, team, bundle_id = sys.argv[1:4]
 with open(plist_path, "rb") as f:
@@ -647,59 +600,46 @@ if app_id != expected:
     raise SystemExit(f"error: provisioning profile application-identifier {app_id!r} != expected {expected!r}")
 if not uuid:
     raise SystemExit("error: provisioning profile has no UUID")
-print(uuid)
+print(f"Validated provisioning profile UUID={uuid} for {expected}")
 PY
-  )"
-  mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-  INSTALLED_PROFILE_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/${profile_uuid}.mobileprovision"
-  cp -- "$TMP_DIR/profile.mobileprovision" "$INSTALLED_PROFILE_PATH"
-
-  xcodebuild archive \
-    -project "$xcodeproj" \
-    -scheme "$scheme" \
-    -configuration Release \
-    -destination 'generic/platform=iOS' \
-    -archivePath "$TMP_DIR/omher.xcarchive" \
-    CODE_SIGN_STYLE=Manual \
-    DEVELOPMENT_TEAM="$TEAM_ID" \
-    CODE_SIGN_IDENTITY="Apple Distribution" \
-    PROVISIONING_PROFILE_SPECIFIER="$profile_uuid"
-
-  python3 - "$TMP_DIR/ExportOptions.plist" "$TEAM_ID" "$BUNDLE_ID" "$profile_uuid" <<'PY'
-import plistlib, sys
-out_path, team, bundle_id, uuid = sys.argv[1:5]
-opts = {
-    "method": "app-store-connect",
-    "signingStyle": "manual",
-    "teamID": team,
-    "manageAppVersionAndBuildNumber": False,
-    "provisioningProfiles": {
-        bundle_id: uuid,
-    },
-}
-with open(out_path, "wb") as f:
-    plistlib.dump(opts, f)
-PY
-
-  mkdir -p "$TMP_DIR/export"
-  xcodebuild -exportArchive \
-    -archivePath "$TMP_DIR/omher.xcarchive" \
-    -exportPath "$TMP_DIR/export" \
-    -exportOptionsPlist "$TMP_DIR/ExportOptions.plist"
-
-  IPA_PATH="$(find "$TMP_DIR/export" -maxdepth 1 -name '*.ipa' -print -quit)"
-  test -f "$IPA_PATH" || { echo "error: missing exported IPA under $TMP_DIR/export" >&2; exit 1; }
+  cert_b64="$(strip_b64_whitespace "OMHER_IOS_CERT_P12")"
+  profile_b64="$(strip_b64_whitespace "OMHER_IOS_PROVISION_PROFILE")"
+  env \
+    -u APPLE_API_KEY \
+    -u APPLE_API_ISSUER \
+    -u APPLE_API_KEY_PATH \
+    APPLE_DEVELOPMENT_TEAM="$TEAM_ID" \
+    IOS_CERTIFICATE="$cert_b64" \
+    IOS_CERTIFICATE_PASSWORD="$OMHER_IOS_CERT_PASSWORD" \
+    IOS_MOBILE_PROVISION="$profile_b64" \
+    corepack pnpm tauri ios build --ci --export-method app-store-connect
+  IPA_PATH="$(find "$src_tauri/gen/apple/build" -name '*.ipa' -print -quit || true)"
+  test -f "$IPA_PATH" || { echo "error: missing exported IPA under $src_tauri/gen/apple/build" >&2; exit 1; }
 else
   # Automatic cloud signing (with App Store Connect API key) or local Xcode signing.
-  export APPLE_DEVELOPMENT_TEAM="$TEAM_ID"
   if [[ "$SIGNING_STYLE" == "automatic" ]]; then
     write_p8_file "$TMP_DIR/AuthKey_${OMHER_IOS_ASC_KEY_ID}.p8"
-    export APPLE_API_KEY="$OMHER_IOS_ASC_KEY_ID"
-    export APPLE_API_ISSUER="$OMHER_IOS_ASC_ISSUER_ID"
-    export APPLE_API_KEY_PATH="$TMP_DIR/AuthKey_${OMHER_IOS_ASC_KEY_ID}.p8"
+    env \
+      -u IOS_CERTIFICATE \
+      -u IOS_CERTIFICATE_PASSWORD \
+      -u IOS_MOBILE_PROVISION \
+      APPLE_DEVELOPMENT_TEAM="$TEAM_ID" \
+      APPLE_API_KEY="$OMHER_IOS_ASC_KEY_ID" \
+      APPLE_API_ISSUER="$OMHER_IOS_ASC_ISSUER_ID" \
+      APPLE_API_KEY_PATH="$TMP_DIR/AuthKey_${OMHER_IOS_ASC_KEY_ID}.p8" \
+      corepack pnpm tauri ios build --ci --export-method app-store-connect
+  else
+    env \
+      -u APPLE_API_KEY \
+      -u APPLE_API_ISSUER \
+      -u APPLE_API_KEY_PATH \
+      -u IOS_CERTIFICATE \
+      -u IOS_CERTIFICATE_PASSWORD \
+      -u IOS_MOBILE_PROVISION \
+      APPLE_DEVELOPMENT_TEAM="$TEAM_ID" \
+      corepack pnpm tauri ios build --ci --export-method app-store-connect
   fi
-  corepack pnpm tauri ios build --ci --export-method app-store-connect
-  IPA_PATH="$(find "$src_tauri/gen/apple/build" -name '*.ipa' -print -quit)"
+  IPA_PATH="$(find "$src_tauri/gen/apple/build" -name '*.ipa' -print -quit || true)"
   test -f "$IPA_PATH" || { echo "error: missing exported IPA under $src_tauri/gen/apple/build" >&2; exit 1; }
 fi
 
