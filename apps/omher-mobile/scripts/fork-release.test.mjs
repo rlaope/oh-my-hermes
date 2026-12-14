@@ -57,6 +57,9 @@ describe("computeVersions", () => {
     assert.equal(v100000.macVersion, "1.3.2-u100000");
     assert.equal(v9.androidVersion, "0.1.0-u000009");
     assert.equal(v10.androidVersionCode, 10_000_010);
+    assert.equal(v9.iosVersion, "0.1.0");
+    assert.equal(v9.iosBuildNumber, "10000009");
+    assert.equal(v10.iosBuildNumber, "10000010");
     assert.equal(compareSemver(v9.macVersion, v10.macVersion), -1);
     assert.equal(compareSemver(v10.macVersion, v100000.macVersion), -1);
     assert.equal(compareSemver(v100000.macVersion, "1.3.2"), -1);
@@ -68,6 +71,8 @@ describe("computeVersions", () => {
     const rcBuild = computeVersions({ macBase: "1.3.3-rc.1", androidBase: "0.1.0-rc.1", runNumber: 12 });
     assert.equal(rcBuild.macVersion, "1.3.3-rc.1.u000012");
     assert.equal(rcBuild.androidVersion, "0.1.0-rc.1.u000012");
+    assert.equal(rcBuild.iosVersion, "0.1.0");
+    assert.equal(rcBuild.iosBuildNumber, "10000012");
     assert.equal(compareSemver("1.3.3-rc.1", rcBuild.macVersion), -1);
     assert.equal(compareSemver(rcBuild.macVersion, "1.3.3"), -1);
   });

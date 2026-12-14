@@ -1,7 +1,16 @@
-name: omher DMG + APK
+name: omher DMG + APK + iOS
 
 on:
   workflow_dispatch:
+    inputs:
+      ios_mode:
+        description: "iOS TestFlight mode (auto uploads when Apple secrets exist; verify-only compiles without uploading)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - verify-only
   push:
     branches: [main]
 
@@ -16,6 +25,8 @@ jobs:
       macos_version: ${{ steps.calc.outputs.macos_version }}
       android_version: ${{ steps.calc.outputs.android_version }}
       android_version_code: ${{ steps.calc.outputs.android_version_code }}
+      ios_version: ${{ steps.calc.outputs.ios_version }}
+      ios_build_number: ${{ steps.calc.outputs.ios_build_number }}
       short_sha: ${{ steps.calc.outputs.short_sha }}
       release_tag: ${{ steps.calc.outputs.release_tag }}
     steps:
@@ -220,6 +231,61 @@ jobs:
           name: omher-android-arm64
           if-no-files-found: error
           path: ${{ runner.temp }}/out/*
+
+  ios:
+    needs: [meta]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    concurrency:
+      group: omher-dmg-ios-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: apps/omher-mobile
+        shell: bash
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      IOS_MODE: ${{ inputs.ios_mode || 'auto' }}
+      IOS_VERSION: ${{ needs.meta.outputs.ios_version }}
+      IOS_BUILD_NUMBER: ${{ needs.meta.outputs.ios_build_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Set up iOS toolchain and XcodeGen
+        run: |
+          rustup target add aarch64-apple-ios
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Install shared desktop and mobile dependencies
+        run: |
+          corepack enable pnpm
+          (cd ../omher && corepack pnpm@11.8.0 install --frozen-lockfile)
+          corepack pnpm install --frozen-lockfile
+      - name: Verify iOS bundle and upload to TestFlight when configured
+        env:
+          OMHER_IOS_TEAM_ID: ${{ vars.OMHER_IOS_TEAM_ID }}
+          OMHER_IOS_BUNDLE_ID: ${{ vars.OMHER_IOS_BUNDLE_ID }}
+          OMHER_IOS_ASC_KEY_ID: ${{ secrets.OMHER_IOS_ASC_KEY_ID }}
+          OMHER_IOS_ASC_ISSUER_ID: ${{ secrets.OMHER_IOS_ASC_ISSUER_ID }}
+          OMHER_IOS_ASC_KEY_P8: ${{ secrets.OMHER_IOS_ASC_KEY_P8 }}
+          OMHER_IOS_CERT_P12: ${{ secrets.OMHER_IOS_CERT_P12 }}
+          OMHER_IOS_CERT_PASSWORD: ${{ secrets.OMHER_IOS_CERT_PASSWORD }}
+          OMHER_IOS_PROVISION_PROFILE: ${{ secrets.OMHER_IOS_PROVISION_PROFILE }}
+        run: |
+          ./scripts/ios-testflight.sh \
+            --mode "$IOS_MODE" \
+            --version "$IOS_VERSION" \
+            --build-number "$IOS_BUILD_NUMBER" \
+            --out-dir "$RUNNER_TEMP/ios-report"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omher-ios-verification
+          if-no-files-found: error
+          path: ${{ runner.temp }}/ios-report/*
+          retention-days: 14
 
   publish:
     needs: [meta, dmg, apk]

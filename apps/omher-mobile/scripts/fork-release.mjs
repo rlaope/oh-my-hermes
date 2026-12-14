@@ -1,5 +1,5 @@
 // Release manifest builder, cryptographic verifier, downgrade guard, and live-readback
-// confirmation for winstar0070/oh-my-hermes fork auto-updates (macOS + Android).
+// confirmation for winstar0070/oh-my-hermes fork auto-updates (macOS + Android) and iOS TestFlight metadata.
 // Node built-ins only, reusing minisign/SemVer primitives from ../../omher/scripts/release-guard.mjs.
 
 import { createHash } from "node:crypto";
@@ -60,7 +60,7 @@ function appendRunSuffix(base, runPad) {
 }
 
 /**
- * Computes strictly monotonic macOS and Android versions from base versions and GitHub run number.
+ * Computes strictly monotonic macOS, Android, and iOS versions from base versions and GitHub run number.
  */
 export function computeVersions({ macBase, androidBase, runNumber }) {
   const n = typeof runNumber === "string" && /^\d+$/.test(runNumber) ? Number(runNumber) : runNumber;
@@ -71,7 +71,16 @@ export function computeVersions({ macBase, androidBase, runNumber }) {
   const macVersion = appendRunSuffix(macBase, runPad);
   const androidVersion = appendRunSuffix(androidBase, runPad);
   const androidVersionCode = 10_000_000 + n;
-  return { macVersion, androidVersion, androidVersionCode };
+  const parsedAndroid = parseSemver(androidBase);
+  if (!parsedAndroid) {
+    throw new GuardError(`androidBase is not valid semver: ${JSON.stringify(androidBase)}`);
+  }
+  const iosVersion = parsedAndroid.core.map(String).join(".");
+  if (!/^\d+\.\d+\.\d+$/.test(iosVersion)) {
+    throw new GuardError(`computed iosVersion is invalid: ${JSON.stringify(iosVersion)}`);
+  }
+  const iosBuildNumber = String(androidVersionCode);
+  return { macVersion, androidVersion, androidVersionCode, iosVersion, iosBuildNumber };
 }
 
 /**
@@ -432,6 +441,8 @@ async function main(argv) {
         `macos_version=${versions.macVersion}`,
         `android_version=${versions.androidVersion}`,
         `android_version_code=${versions.androidVersionCode}`,
+        `ios_version=${versions.iosVersion}`,
+        `ios_build_number=${versions.iosBuildNumber}`,
         `short_sha=${shortSha}`,
         `release_tag=${releaseTag}`,
       ];

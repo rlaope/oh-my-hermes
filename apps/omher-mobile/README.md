@@ -125,6 +125,77 @@ corepack pnpm tauri ios build --debug --target aarch64
 Reapply the init script after native overlay changes or platform regeneration.
 Edit sources under `src-tauri/native/`. Generated projects are disposable.
 
+### iOS TestFlight distribution
+
+Unlike Android, iOS has no in-app updater; TestFlight pushes new builds
+natively to testers. The iOS metadata configures non-exempt encryption
+exemption (`ITSAppUsesNonExemptEncryption=false` in `src-tauri/Info.ios.plist`)
+and the Apple required-reason API privacy manifest
+(`src-tauri/native/ios/PrivacyInfo.xcprivacy`).
+
+`CFBundleShortVersionString` uses strict numeric `major.minor.patch` (for
+example `0.1.0`), and `CFBundleVersion` increments monotonically using
+`10000000 + GITHUB_RUN_NUMBER` in CI (matching Android `versionCode`).
+
+#### App Store Connect setup (one-time)
+
+1. In [Apple Developer](https://developer.apple.com/), register an explicit App ID
+   for your chosen reverse-DNS bundle identifier (for example,
+   `com.<your-domain>.omher.mobile`; note that `dev.ohmyhermes.omher.mobile` is
+   only a template default unless registered on your team).
+2. In [App Store Connect](https://appstoreconnect.apple.com/), create an iOS app
+   matching that Bundle ID and create at least one TestFlight internal or external
+   tester group.
+3. Under **Users and Access → Integrations → App Store Connect API**, generate
+   a Team Key with the **Admin** or **App Manager** role and save the `.p8`
+   key file, Key ID, and Issuer ID.
+
+#### Automated GitHub Actions uploads (`omher-dmg.yml`)
+
+Every push to `main` and manual workflow dispatch runs the `ios` job on
+`macos-latest` via [`scripts/ios-testflight.sh`](scripts/ios-testflight.sh).
+When no Apple credentials are set, it compiles an unsigned Release `.app` and
+verifies `Info.plist`, `PrivacyInfo.xcprivacy`, Siri localizations, `arm64`
+slice, and opaque 1024×1024 AppIcon without blocking macOS/Android releases. If
+credentials are **partially** set, it fails fast listing the missing entries.
+
+To enable automatic TestFlight uploads on `winstar0070/oh-my-hermes`
+(**Settings → Secrets and variables → Actions**):
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Variable | `OMHER_IOS_TEAM_ID` | 10-character Apple Developer Team ID |
+| Variable | `OMHER_IOS_BUNDLE_ID` | Registered App Store Connect Bundle ID |
+| Secret | `OMHER_IOS_ASC_KEY_ID` | App Store Connect API Key ID |
+| Secret | `OMHER_IOS_ASC_ISSUER_ID` | App Store Connect Issuer UUID |
+| Secret | `OMHER_IOS_ASC_KEY_P8` | Contents (or base64) of `AuthKey_<ID>.p8` |
+
+Recommended signing uses Apple Cloud Signing with the 5 entries above. If you
+prefer manual signing with your own certificate and profile, add all 3 optional
+Secrets as well:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `OMHER_IOS_CERT_P12` | Base64-encoded Apple Distribution `.p12` |
+| Secret | `OMHER_IOS_CERT_PASSWORD` | Password used when exporting `.p12` |
+| Secret | `OMHER_IOS_PROVISION_PROFILE` | Base64-encoded App Store `.mobileprovision` |
+
+#### Local Mac archive and upload
+
+From `apps/omher-mobile` on a Mac with Xcode and XcodeGen:
+
+```sh
+# Unsigned Release compilation + bundle verification
+./scripts/ios-testflight.sh --mode verify-only --out-dir /tmp/omher-ios-out
+
+# Signed archive + IPA export (uses Xcode automatic signing or manual/API env vars)
+OMHER_IOS_TEAM_ID=YOURTEAMID OMHER_IOS_BUNDLE_ID=com.example.omher.mobile \
+  ./scripts/ios-testflight.sh --mode archive-only --out-dir /tmp/omher-ios-out
+
+# Signed IPA build + verification + TestFlight upload
+./scripts/ios-testflight.sh --mode upload --out-dir /tmp/omher-ios-out
+```
+
 For frontend development, `corepack pnpm dev` runs the browser version on
 loopback. It needs an existing local forward and its 32-hex-character bridge
 token for each session. Never publish the bridge port or share a live token.

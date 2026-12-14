@@ -10035,3 +10035,40 @@ class MobileCompanion(unittest.TestCase):
         app_tsx = (self.mobile / "src/App.tsx").read_text(encoding="utf-8")
         self.assertEqual(app_tsx.count("updates.install()"), 1)
         self.assertIn('data-testid="update-confirm-install"', app_tsx)
+
+    def test_mobile_ios_packaging_and_privacy_manifest(self) -> None:
+        import plistlib
+
+        info = plistlib.loads((self.shell / "Info.ios.plist").read_bytes())
+        self.assertTrue(isinstance(info.get("NSMicrophoneUsageDescription"), str) and info["NSMicrophoneUsageDescription"].strip())
+        self.assertTrue(isinstance(info.get("NSLocalNetworkUsageDescription"), str) and info["NSLocalNetworkUsageDescription"].strip())
+        ats = info.get("NSAppTransportSecurity")
+        self.assertIsInstance(ats, dict)
+        self.assertIs(ats.get("NSAllowsLocalNetworking"), True)
+        self.assertNotIn("NSAllowsArbitraryLoads", ats)
+        self.assertIs(info.get("ITSAppUsesNonExemptEncryption"), False)
+
+        privacy = plistlib.loads((self.shell / "native/ios/PrivacyInfo.xcprivacy").read_bytes())
+        self.assertIs(privacy.get("NSPrivacyTracking"), False)
+        self.assertEqual(privacy.get("NSPrivacyTrackingDomains"), [])
+        self.assertEqual(privacy.get("NSPrivacyCollectedDataTypes"), [])
+        accessed = {
+            entry["NSPrivacyAccessedAPIType"]: entry["NSPrivacyAccessedAPITypeReasons"]
+            for entry in privacy.get("NSPrivacyAccessedAPITypes", [])
+        }
+        self.assertEqual(accessed, {
+            "NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"],
+            "NSPrivacyAccessedAPICategoryFileTimestamp": ["C617.1"],
+            "NSPrivacyAccessedAPICategorySystemBootTime": ["35F9.1"],
+        })
+
+        init_script = (self.shell / "init-mobile.sh").read_text(encoding="utf-8")
+        self.assertIn("PrivacyInfo.xcprivacy", init_script)
+
+        tf_script = self.mobile / "scripts/ios-testflight.sh"
+        self.assertTrue(tf_script.is_file())
+        tf_text = tf_script.read_text(encoding="utf-8")
+        self.assertNotRegex(tf_text, r"(?m)^\s*set\s+-[^\n#]*x")
+        self.assertIn("umask 077", tf_text)
+        self.assertIn("trap cleanup EXIT", tf_text)
+        self.assertNotIn("BEGIN PRIVATE" + " KEY", tf_text)

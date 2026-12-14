@@ -31,6 +31,9 @@ case "$platform" in
             exit 1
         fi
         project="$native_root/gen/apple"
+        if [[ "${OMHER_IOS_REINIT:-0}" == "1" ]]; then
+            rm -rf -- "$project"
+        fi
         if [[ ! -f "$project/project.yml" ]]; then
             "${tauri_cli[@]}" ios init --ci --skip-targets-install
         fi
@@ -39,6 +42,7 @@ case "$platform" in
         rm -rf -- "$overlay"
         mkdir -p -- "$overlay"
         cp -- "$ios/PhoneNative.mm" "$overlay/"
+        cp -- "$ios/PrivacyInfo.xcprivacy" "$overlay/"
         shopt -s nullglob
         for swift in "$ios"/Siri/*.swift; do
             cp -- "$swift" "$overlay/"

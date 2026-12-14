@@ -6,6 +6,8 @@
     <string>omher uses your microphone when you dictate a message or start a voice call.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>omher uses your local network to connect to the Hermes servers you add.</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
