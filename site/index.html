@@ -485,17 +485,14 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
   --win-l:.14167;--win-t:.05246;--win-w:.75708;--win-h:.89508;--win-ar:1817 / 1109;--win-dy:0;--win-rot:0deg;
   --reveal:1;--lit:.9;--bx:80%;--gx:600px;--gy:300px;--glare:0;--hit:0;
   animation:omher-rise .55s cubic-bezier(.16,1,.3,1) .12s backwards}
-.omher__shot::before{content:"";position:absolute;left:-6%;right:-6%;top:-10%;bottom:-12%;z-index:-1;pointer-events:none;
-  background:radial-gradient(closest-side,rgba(108,72,181,.12),rgba(143,69,135,.05) 60%,transparent)}
+.omher__shot::before{content:"";position:absolute;left:-4%;right:-4%;top:-6%;bottom:-8%;z-index:-1;pointer-events:none;
+  background:radial-gradient(closest-side,rgba(108,72,181,.055),rgba(143,69,135,.018) 58%,transparent)}
 .omher__win{position:relative;display:block;width:100%;aspect-ratio:var(--win-ar);overflow:hidden;border-radius:10px;background:#08070d;
-  box-shadow:0 0 0 1px rgba(185,163,233,.16),0 30px 76px -14px rgba(0,0,0,.76),0 12px 28px -8px rgba(0,0,0,.55)}
-.omher__win > picture img,.omher__win > img,.omher__win > video{position:absolute;display:block;max-width:none;object-fit:cover;
+  box-shadow:0 0 0 1px rgba(255,255,255,.10),0 28px 72px -16px rgba(0,0,0,.78),0 10px 26px -8px rgba(0,0,0,.55)}
+.omher__win > picture img,.omher__win > img{position:absolute;display:block;max-width:none;object-fit:cover;
   width:calc(100% / var(--win-w));height:calc(100% / var(--win-h));left:calc(-100% * var(--win-l) / var(--win-w));top:calc(-100% * var(--win-t) / var(--win-h))}
 .omher__win > .omher__sheen,.omher__win > .omher__glow{z-index:1}
-.omher__win > video{z-index:1;background:transparent}
 .omher__win > picture{z-index:0}
-@media (max-width:600px){.omher__win > video{display:none}}
-@media (prefers-reduced-motion:reduce){.omher__win > video{display:none}}
 .omher__glow{position:absolute;inset:0;overflow:hidden;pointer-events:none;transform-origin:100% 0;transform:rotate(var(--win-rot))}
 .omher__glow::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;opacity:calc(var(--lit) * .85);
   background:linear-gradient(90deg,rgba(185,163,233,0),rgba(185,163,233,.65) 22%,rgba(245,242,248,.92) 50%,rgba(206,143,210,.65) 78%,rgba(185,163,233,0))}
@@ -509,7 +506,7 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
     linear-gradient(118deg,transparent 14%,rgba(108,72,181,.04) 30%,rgba(185,163,233,.045) 52%,rgba(224,162,186,.04) 72%,transparent 90%) calc(var(--gx) - 130px) calc(var(--gy) - 100px)/260px 200px no-repeat;
   -webkit-mask-image:radial-gradient(102px 80px at var(--gx) var(--gy),#000 30%,rgba(0,0,0,.4) 64%,transparent);mask-image:radial-gradient(102px 80px at var(--gx) var(--gy),#000 30%,rgba(0,0,0,.4) 64%,transparent)}
 /* feathered amethyst-orchid orbiting rim inside a 36px-padded SVG so bloom never clips */
-.omher__rim{position:absolute;left:-36px;top:-36px;z-index:3;pointer-events:none;overflow:visible;fill:none;--hot:0;--glow:1;--off:0}
+.omher__rim{position:absolute;left:-36px;top:-36px;z-index:3;pointer-events:none;overflow:visible;fill:none;--hot:0;--glow:.42;--off:0}
 .omher__rim rect{vector-effect:non-scaling-stroke}
 .omher__rim .r-base{stroke:rgba(185,163,233,.16);stroke-width:1}
 .omher__rim .r-hot{stroke:#b9a3e9;stroke-width:1.25;opacity:calc(var(--hot) * .72)}
@@ -546,19 +543,19 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
 .omher__cmd{animation:omher-rise .48s cubic-bezier(.16,1,.3,1) .23s backwards}
 @media (prefers-reduced-motion:reduce){.top__in,.omher__t,.omher__d,.omher__shot,.omher__get,.omher__cmd,.omher__try::before{animation:none}.omher__live{transition:none}}
 .omher__meta{position:relative;z-index:2;order:0;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:10px}
-.omher__t{margin:0;min-height:0;font:650 var(--tf)/1.02 var(--sans);letter-spacing:-.045em;color:var(--ink);text-shadow:0 2px 24px rgba(5,4,8,.55)}
-.omher__t span{background:var(--spectrum);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:600}
+.omher__t{margin:0;min-height:0;font:650 var(--tf)/1.02 var(--sans);letter-spacing:-.045em;color:var(--ink)}
+.omher__t span{color:#c9c1dc;font-weight:500}
 .omher__d{margin:0;font:450 clamp(16px,1.4vw,20px)/1.35 var(--sans);letter-spacing:-.005em;color:var(--ink-2)}
-.omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:26px;opacity:1}
-.omher__get{position:relative;z-index:2;display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin:0 auto 16px}
+.omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:24px;opacity:1}
+.omher__get{position:relative;z-index:2;display:inline-flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;padding:4px;border-radius:999px;border:1px solid rgba(255,255,255,.09);background:rgba(19,17,26,.72);margin:0 auto 14px}
 @media (min-width:1100px){.omher__act{flex-direction:row;justify-content:center;gap:12px}.omher__act .omher__get,.omher__act .omher__cmd{margin:0}}
-.osbtn{display:inline-flex;align-items:center;gap:9px;height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line-2);color:var(--ink);font:500 14px var(--sans);transition:border-color var(--fast),background var(--fast),transform var(--fast)}
-.osbtn:hover{border-color:var(--ink-3);background:rgba(255,255,255,.03)}
-.osbtn svg{width:16px;height:16px;fill:currentColor;flex:none}
-.osbtn--main{border-color:transparent;background:var(--ink);color:#0c0a12;font-weight:600}
-.osbtn--main:hover{background:#fff;border-color:transparent;transform:translateY(-1px)}
-.omher__cmd{position:relative;z-index:2;display:flex;align-items:stretch;width:fit-content;max-width:min(920px,100%);margin:0 auto;border:1px solid var(--line-2);border-radius:12px;background:rgba(17,14,24,.78);text-align:left}
-.omher__cmd > div{flex:1;min-width:0;padding:12px 16px;font:400 12.5px/1.7 var(--mono);color:var(--ink);overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.osbtn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:999px;border:1px solid transparent;color:var(--ink-2);font:500 13.5px var(--sans);transition:border-color var(--fast),background var(--fast),color var(--fast),transform var(--fast)}
+.osbtn:hover{color:var(--ink);background:rgba(255,255,255,.06)}
+.osbtn svg{width:15px;height:15px;fill:currentColor;flex:none}
+.osbtn--main{border-color:transparent;background:var(--ink);color:#0c0a12;font-weight:600;padding:0 17px}
+.osbtn--main:hover{background:#fff;color:#0c0a12;border-color:transparent;transform:none}
+.omher__cmd{position:relative;z-index:2;display:flex;align-items:stretch;height:46px;width:fit-content;max-width:min(920px,100%);margin:0 auto;border:1px solid rgba(255,255,255,.10);border-radius:999px;background:rgba(19,17,26,.72);text-align:left;overflow:hidden}
+.omher__cmd > div{flex:1;min-width:0;display:flex;align-items:center;padding:0 16px 0 18px;font:400 12.5px/1 var(--mono);color:var(--ink-2);overflow-x:auto;white-space:nowrap;scrollbar-width:none}
 .omher__cmd > div::-webkit-scrollbar{display:none}
 .omher__cmd .p{color:var(--pink);margin-right:10px;user-select:none}
 .macdlg{width:min(520px,calc(100vw - 32px));padding:0;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-2);color:var(--ink);box-shadow:0 30px 80px -20px rgba(0,0,0,.7)}
@@ -755,9 +752,9 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
     <h2 class="omher__t" id="omher-t">OMHER <span>Desktop</span></h2>
     <p class="omher__d" data-i18n="omher.desc">Your Hermes bots and coding agents, in one window.</p>
   </div>
-  <!-- the window slot: the promo still today; a video element with a poster drops in here (set --win-l/t/w/h to 0 0 1 1 and --win-ar to the clip's ratio) -->
+  <!-- Keep the still visible until the interactive preview has rendered. -->
   <div class="omher__stage" data-omher-stage>
-  <figure class="omher__shot" data-app-shot><div class="omher__win" data-app-win data-app-slot><video data-app-film autoplay muted loop playsinline preload="metadata" poster="assets/omher-app.webp" width="2400" height="1240" aria-label="omher: you ask Kami for three release-day jobs and it opens a thread for each on its own; the threads run and one hands its fix to Claude Code, one finishes with a PR, one waits for your approval; in TERMINALS the OMH session in oh-my-hermes reports progress and the Claude Code cell of the side-by-side api-server split starts working; then Kami answers a follow-up with three timed steps and a streaming reply."><source src="assets/omher-app.webm" type="video/webm"><source src="assets/omher-app.mp4" type="video/mp4"></video><picture><source media="(max-width: 600px)" srcset="assets/omher-app-mobile.webp" width="720" height="800"><img src="assets/omher-app.webp" alt="omher: Kami split a release-day ask into three threads under its name, one running with Claude Code at work, one waiting for you, one done; TERMINALS below show named folders with their path and branch: a side-by-side Codex and Claude Code split in api-server and an OMH session running a /dag-ulw plan in oh-my-hermes, each with its CLI's logo, and Tasks sits on top." width="2400" height="1239" fetchpriority="high" decoding="async"></picture><span class="omher__sheen" aria-hidden="true"></span><span class="omher__glow" aria-hidden="true"></span></div></figure>
+  <figure class="omher__shot" data-app-shot><div class="omher__win" data-app-win data-app-slot><picture><source media="(max-width: 600px)" srcset="assets/omher-app-mobile.webp" width="720" height="800"><img src="assets/omher-app.webp" alt="omher: Kami split a release-day ask into three threads under its name, one running with Claude Code at work, one waiting for you, one done; TERMINALS below show named folders with their path and branch: a side-by-side Codex and Claude Code split in api-server and an OMH session running a /dag-ulw plan in oh-my-hermes, each with its CLI's logo, and Tasks sits on top." width="2400" height="1239" fetchpriority="high" decoding="async"></picture><span class="omher__sheen" aria-hidden="true"></span><span class="omher__glow" aria-hidden="true"></span></div></figure>
   <div class="omher__act">
   <div class="omher__get" data-dl>
     <a class="osbtn osbtn--main" href="#omher" data-dl-k="mac-arm" data-mac-install><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.37 12.6c.02 2.4 2.1 3.2 2.13 3.21-.02.06-.33 1.14-1.1 2.26-.66.97-1.35 1.93-2.43 1.95-1.06.02-1.4-.63-2.62-.63s-1.6.61-2.6.65c-1.04.04-1.84-1.05-2.5-2.01-1.36-1.97-2.4-5.57-1-8 .69-1.21 1.93-1.97 3.28-1.99 1.02-.02 1.99.69 2.62.69.62 0 1.8-.85 3.04-.73.52.02 1.98.21 2.92 1.58-.08.05-1.74 1.02-1.74 3.02M14.37 4.68c.56-.68.93-1.62.83-2.56-.8.03-1.77.53-2.35 1.21-.51.6-.97 1.56-.85 2.48.9.07 1.81-.46 2.37-1.13"/></svg>macOS (Apple silicon)</a>
@@ -821,7 +818,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <div class="kami" data-kami><img src="assets/omh-logo-pinklight.png" alt="Oh My Hermes logo: Kami"></div>
       <div>
         <canvas id="wordmark" role="img" aria-label="Oh My Hermes"><img src="assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes" width="2412" height="288"></canvas>
-        <div class="lockup__sub caps"><span data-i18n="hero.badge">For Hermes Agent · v5.0.5</span></div>
+        <div class="lockup__sub caps"><span data-i18n="hero.badge">For Hermes Agent · v5.0.6</span></div>
       </div>
     </div>
     <h1 id="h1" data-tw='[["The ultrawork agent with ",""],["AI coworkers","spec"],[" wired into you.",""]]'>The ultrawork agent with <span class="spec">AI coworkers</span> wired into you.</h1>
@@ -1895,18 +1892,6 @@ $$('[data-comm] a').forEach(a => a.addEventListener('pointermove', e => { const 
 })();
 </script>
 <script>
-/* the film in the window slot: never on phones or under reduced motion (the poster stays); paused while off-screen or
-   while the tab is hidden */
-(() => {
-  const v = document.querySelector('[data-app-film]'); if (!v) return;
-  const still = matchMedia('(prefers-reduced-motion: reduce)'), phone = matchMedia('(max-width: 600px)');
-  if (still.matches || phone.matches) { v.removeAttribute('autoplay'); v.preload = 'none'; v.pause(); v.remove(); return; }
-  let seen = true;
-  const sync = () => { if (seen && !document.hidden && !still.matches && !phone.matches) { const p = v.play(); if (p) p.catch(() => {}); } else v.pause(); };
-  new IntersectionObserver(es => { seen = es[0].isIntersecting; sync(); }, {threshold: .05}).observe(v);
-  document.addEventListener('visibilitychange', sync);
-  still.addEventListener('change', sync); phone.addEventListener('change', sync);
-})();
 /* the faces loop: no autoplay and preload="none", so the film is fetched only once the band comes on screen. It plays
    while the band is on screen and the tab is visible, and stays a still (the poster) under reduced motion. */
 (() => {

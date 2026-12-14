@@ -317,6 +317,11 @@ def register(ctx: _PluginContext) -> None:
         from .egress_attempts import register as register_egress_attempts
         register_egress_attempts(ctx, egress_config)
 
+    from .category_protocol import (
+        CATEGORY_PROTOCOL_SECTION_ID,
+        CATEGORY_PROTOCOL_SECTION_MAX_CHARS,
+        category_protocol_section,
+    )
     from .child_calibration import (
         CHILD_CALIBRATION_SECTION_ID,
         CHILD_CALIBRATION_SECTION_MAX_CHARS,
@@ -666,6 +671,18 @@ def register(ctx: _PluginContext) -> None:
             child_calibration_section,
             position="after_memory",
             max_chars=CHILD_CALIBRATION_SECTION_MAX_CHARS,
+        )
+    # Per-category execution protocol + model-family micro-hint, rendered only
+    # for delegated children bound to an OMH mixture category at `subagent_start`
+    # without a custom identity prompt (`category_protocol`).
+    if not _section_already_registered(ctx, CATEGORY_PROTOCOL_SECTION_ID):
+        _register_optional_surface(
+            ctx,
+            "register_system_prompt_section",
+            CATEGORY_PROTOCOL_SECTION_ID,
+            category_protocol_section,
+            position="after_memory",
+            max_chars=CATEGORY_PROTOCOL_SECTION_MAX_CHARS,
         )
     # Main-session counterpart: one per-family execution block, rendered once at
     # session start; children are excluded and keep their own section above.

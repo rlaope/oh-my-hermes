@@ -189,6 +189,7 @@ export function attachMediaOverlay(term: Terminal, host: HTMLElement | null): Me
     item.disposed = true;
     const idx = items.indexOf(item);
     if (idx >= 0) items.splice(idx, 1);
+    if (!items.length) stopLayout();
     totalBytes = Math.max(0, totalBytes - item.bytes);
     try {
       item.video?.pause();
@@ -248,8 +249,22 @@ export function attachMediaOverlay(term: Terminal, host: HTMLElement | null): Me
   }
 
   const schedule = () => {
-    if (!frame && !gone) frame = requestAnimationFrame(layout);
+    if (items.length && !frame && !gone) frame = requestAnimationFrame(layout);
   };
+
+  function stopLayout(): void {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisChange);
+    for (const s of subs) {
+      try {
+        s.dispose();
+      } catch {
+        /* terminal may already be disposed */
+      }
+    }
+    subs.length = 0;
+  }
 
   function mountItem(opts: {
     marker: IMarker;
@@ -340,6 +355,11 @@ export function attachMediaOverlay(term: Terminal, host: HTMLElement | null): Me
     totalBytes += opts.size;
     opts.marker.onDispose(() => removeItem(item));
     items.push(item);
+    // xterm fires onScroll for every scrolled line. Keep text-only terminals off this path.
+    if (items.length === 1) {
+      subs.push(term.onRender(schedule), term.onScroll(schedule), term.onResize(schedule), term.buffer.onBufferChange(schedule));
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisChange);
+    }
     evictOverflow();
     schedule();
   }
@@ -348,7 +368,6 @@ export function attachMediaOverlay(term: Terminal, host: HTMLElement | null): Me
     if (typeof document !== "undefined" && document.hidden) pauseAllVideos();
     else schedule();
   };
-  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisChange);
 
   const osc = term.parser.registerOscHandler(1337, (data: string) => {
     if (gone) return false;
@@ -429,31 +448,23 @@ export function attachMediaOverlay(term: Terminal, host: HTMLElement | null): Me
     return false;
   });
 
-  subs.push(osc, term.onRender(schedule), term.onScroll(schedule), term.onResize(schedule), term.buffer.onBufferChange(schedule));
-
   return {
     get count() {
       return items.length;
     },
     dispose() {
       gone = true;
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisChange);
       try {
         io?.disconnect();
       } catch {
         /* ignore */
       }
       io = null;
-      for (const s of subs) {
-        try {
-          s.dispose();
-        } catch {
-          /* ignore */
-        }
+      try {
+        osc.dispose();
+      } catch {
+        /* terminal may already be disposed */
       }
-      subs.length = 0;
       for (const it of [...items]) removeItem(it);
       layer?.remove();
       layer = null;

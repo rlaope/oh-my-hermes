@@ -239,11 +239,12 @@ def omh_todo_handler(args: dict[str, Any], **kwargs) -> str:
     # session that declared it. A host that supplies none leaves this empty:
     # the record is the home-wide one, exactly like a CLI write.
     session_ref = host_session_id(kwargs)
+    hermes_home = runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True)
     home_arg = str(args.get("omh_home", "") or "")
     action = str(args.get("action", ""))
     if action in {"checkpoint", "record", "recall"}:
         return json.dumps(attach_public_observation(
-            completion_action(args, session=session_ref), observation), ensure_ascii=False, sort_keys=True)
+            completion_action(args, session=session_ref, hermes_home=hermes_home), observation), ensure_ascii=False, sort_keys=True)
     payload: dict[str, Any] = {
         "schema_version": "omh_todo_result/v1",
         "action": action,
@@ -255,14 +256,14 @@ def omh_todo_handler(args: dict[str, Any], **kwargs) -> str:
     if action in {"set", "advance", "clear"} and home_arg:
         payload["status"] = "invalid_todo"
         payload["error"] = "omh_home override is read-only; set and clear use the configured OMH home"
-        payload["todo"] = read_omh_todo(session_ref=session_ref)
+        payload["todo"] = read_omh_todo(hermes_home=hermes_home, session_ref=session_ref)
         return json.dumps(attach_public_observation(payload, observation), ensure_ascii=False, sort_keys=True)
     if action == "set":
         try:
             items = args.get("items")
             dropped: list[dict[str, str]] = []
             if isinstance(items, list):
-                prior = read_todo_record(default_omh_home(), session_ref) or {}
+                prior = read_todo_record(default_omh_home(), session_ref, hermes_home=hermes_home) or {}
                 items, dropped = bind_declared_items(items, prior, session_ref)
             record = build_todo_record(
                 args.get("title", ""),
@@ -274,7 +275,7 @@ def omh_todo_handler(args: dict[str, Any], **kwargs) -> str:
                 plan_stage=args.get("plan_stage", ""),
                 dropped=dropped,
             )
-            write_todo(default_omh_home(), record)
+            write_todo(default_omh_home(), record, hermes_home=hermes_home)
             payload["status"] = "written"
         # Before the generic branch, and it is not a nicety. `invalid_todo`
         # tells a writer its payload was wrong, and a writer that believes
@@ -304,6 +305,7 @@ def omh_todo_handler(args: dict[str, Any], **kwargs) -> str:
                 observed_calls=lambda opened, held: _calls_since(
                     session_ref, opened, held, todo_timestamp()
                 ),
+                hermes_home=hermes_home,
             )
             payload["status"] = "written"
             # On a plan todo_list holds the store keeps todo_list's state
@@ -321,7 +323,7 @@ def omh_todo_handler(args: dict[str, Any], **kwargs) -> str:
     elif action == "clear":
         try:
             payload["status"] = (
-                "cleared" if clear_todo(default_omh_home(), session_ref) else "already_absent"
+                "cleared" if clear_todo(default_omh_home(), session_ref, hermes_home=hermes_home) else "already_absent"
             )
         except TodoStoreError as error:
             payload["status"] = "invalid_todo"
@@ -331,7 +333,9 @@ def omh_todo_handler(args: dict[str, Any], **kwargs) -> str:
     else:
         payload["status"] = "invalid_action"
         payload["error"] = 'action must be set, advance, clear, show, checkpoint, record, or recall'
-    payload["todo"] = read_omh_todo(runtime_paths.plugin_home(home_arg), session_ref=session_ref)
+    payload["todo"] = read_omh_todo(
+        runtime_paths.plugin_home(home_arg), hermes_home=hermes_home, session_ref=session_ref
+    )
     # What the stop criterion reads for this plan, returned where the writer
     # can act on it: each done item no recorded fact closes, with the reason.
     # Omitted when there is none, so a plan without one reads as it did.

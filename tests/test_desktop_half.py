@@ -238,7 +238,7 @@ const replay = scenario => {
     Date.now = realNow
   }
 }
-const koreanScenarios = ['catches_and_lanes', 'settled_lanes', 'maestro_and_board', 'maestro_unnamed', 'gateway_closed', 'open_with_payload', 'failed_lane', 'dag_cards', 'fanout_cards', 'usage_board']
+const koreanScenarios = ['catches_and_lanes', 'settled_lanes', 'all_in_dag_settled', 'maestro_and_board', 'maestro_unnamed', 'gateway_closed', 'open_with_payload', 'failed_lane', 'dag_cards', 'fanout_cards', 'usage_board']
 const renders = {}
 for (const [name, scenario] of Object.entries(scenarios)) {
   globalThis.__omh.gateway = scenario.gateway
@@ -791,6 +791,26 @@ for _name, _data in {
     },
     "catches_and_lanes": {**MAESTRO_PAYLOAD, "catches": CATCHES, "delegation_graph": NATIVE_GRAPH},
     "settled_lanes": {**ESTABLISHED_PAYLOAD, "delegation_graph": SETTLED_GRAPH},
+    "all_in_dag_single": {**ESTABLISHED_PAYLOAD, "delegation_graph": NATIVE_GRAPH, "subagents": {"rows": [RUNNING_ROW]}},
+    "all_in_dag_settled": {
+        **ESTABLISHED_PAYLOAD, "active": False, "delegation_graph": SETTLED_GRAPH, "subagents": {"rows": []},
+    },
+    "unstarted_native_dag": {
+        **ESTABLISHED_PAYLOAD, "active": False, "subagents": {"rows": []},
+        "delegation_graph": {
+            "status": "active", "source": "native", "name": "planned run", "scope": "session", "dag_run": "run-wait",
+            "nodes": [
+                {"id": "root", "kind": "root", "title": "main", "state": "running"},
+                {"id": "d:run-wait:a", "kind": "lane", "title": "Plan A", "state": "waiting"},
+                {"id": "d:run-wait:b", "kind": "lane", "title": "Plan B", "state": "prepared"},
+            ],
+            "edges": [{"from": "root", "to": "d:run-wait:a", "kind": "dispatch"}],
+        },
+    },
+    "cut_settled_no_rows": {
+        **ESTABLISHED_PAYLOAD, "active": False, "subagents": {"rows": []},
+        "delegation_graph": {**SETTLED_GRAPH, "hidden_nodes": 4, "hidden_by_state": {"done": 4}},
+    },
     "inactive_lanes": {**ESTABLISHED_PAYLOAD, "delegation_graph": {**NATIVE_GRAPH, "status": "inactive"}},
     "two_edges": {**MAESTRO_PAYLOAD, "graph": {**MAESTRO_PAYLOAD["graph"], "edges": [["a", "b"], ["b", "c"]], "edge_count": 2}},
 }.items():
@@ -1004,6 +1024,7 @@ for _name, _data in {
     "dag_outside_cards": {**ESTABLISHED_PAYLOAD, "delegation_graph": OUTSIDE_DAG_GRAPH},
     "dag_cut_cards": {**ESTABLISHED_PAYLOAD, "delegation_graph": CUT_DAG_GRAPH},
     "dag_counts_only": {**ESTABLISHED_PAYLOAD, "delegation_graph": COUNTS_ONLY_GRAPH},
+    "counts_only_no_rows": {**ESTABLISHED_PAYLOAD, "active": False, "delegation_graph": COUNTS_ONLY_GRAPH, "subagents": {"rows": []}},
 }.items():
     SCENARIOS[_name] = {**SCENARIOS["open_with_payload"], "data": _data}
 SCENARIOS["busy"] = {**SCENARIOS["open_with_payload"], "busy": True}
@@ -2129,7 +2150,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_an_undeclared_todo_is_said_rather_than_invented(self) -> None:
         sections = self._sections("no_todo_declared")
         self.assertEqual(sections["head"], ["OMH", "idle", "this session"])
-        self.assertEqual(sections["PLAN"], ["No plan yet", "A workflow adds one when it starts."])
+        self.assertEqual(sections["PLAN"], ["No plan yet", "Starts when an OMH workflow runs or a todo checklist is created."])
         self.assertEqual(sections["CATCHES"], ["Nothing caught in this session"])
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
         self.assertEqual(sections["AGENTS"], ["This session", "All sessions", "No subagents or routes in this session"])
@@ -2285,6 +2306,55 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(drawn["tally"]["hidden"], 0)
         self.assertEqual(plain["tally"]["hidden"], 2)
         self.assertEqual(self._drive()["formatters"]["agentTally"][0]["hidden"], 0)
+
+    def test_agents_section_points_to_dag_when_every_subagent_is_in_the_graph(self) -> None:
+        # When every native subagent is already drawn in DAG above, Agents must say so
+        # instead of contradicting DAG with "No subagents or routes in this session/chat".
+        single = self._sections("all_in_dag_single")
+        self.assertEqual(single["AGENTS"], [
+            "This session", "All sessions",
+            "1 subagent shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        settled = self._sections("all_in_dag_settled")
+        self.assertEqual(settled["AGENTS"], [
+            "This session", "All sessions",
+            "2 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        failed = self._sections("failed_without_running")
+        self.assertEqual(failed["AGENTS"], [
+            "This session", "All sessions",
+            "2 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        ko_settled = self._sections("all_in_dag_settled", korean=True)
+        self.assertEqual(ko_settled["에이전트"], [
+            "이 세션", "모든 세션",
+            "하위 에이전트 2개가 위 DAG에 표시됨",
+            "DAG 밖의 하위 에이전트와 OMH 경로가 여기에 표시됩니다.",
+        ])
+        # Unstarted dag-ulw/team waiting/prepared nodes (no session_tail) are not subagents yet.
+        self.assertEqual(
+            self._sections("unstarted_native_dag")["AGENTS"],
+            ["This session", "All sessions", "No subagents or routes in this session"],
+        )
+        # Counts-only and layered-cut native DAG graphs include executed hidden lanes in inGraph.
+        self.assertEqual(self._sections("counts_only_no_rows")["AGENTS"], [
+            "This session", "All sessions",
+            "500 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        self.assertEqual(self._sections("cut_settled_no_rows")["AGENTS"], [
+            "This session", "All sessions",
+            "6 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        self.assertEqual(self._sections("inactive_lanes")["AGENTS"], [
+            "2 subagents · ● 1", "2", "This session", "All sessions",
+            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
+            "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
+        ])
 
     def test_skipped_steps_have_their_own_glyph_state_and_worked_progress(self) -> None:
         report = self._drive()

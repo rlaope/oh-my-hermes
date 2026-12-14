@@ -264,8 +264,8 @@ the filesystem check and SQLite open are not atomic if the last writer closes
 at the same time. A failed profile read or a local
 limit is shown alongside the authenticated gateway results.
 
-The table starts on All local profiles. Every `needs you` row comes before
-ordinary rows. Within each section, profile blocks are ordered by their newest
+The table starts on All local profiles. With an empty filter, every `needs you`
+row comes before ordinary rows. Within each section, profile blocks are ordered by their newest
 activity in that section. Within each block the current session comes first,
 followed by the other sessions newest first. The heading shows the bot's name
 in its bot-board colour and a session count. The table highlights and scrolls
@@ -294,7 +294,12 @@ record only opaque IDs, `message_uid`, and `display_identity` (no message
 text), advance monotonically on a background worker only after foreground
 paint, and fail closed for remote gateways or unverified layouts.
 Bare `/resume` and Ctrl+X use this table; the launcher's resume picker keeps
-its gateway-only scope. Exact-title lookups still go through the gateway.
+its gateway-only scope. Both pickers search loaded rows case-insensitively.
+An exact title comes first, followed by title prefixes, other title substrings,
+literal preview or ID matches, then scattered characters in a single field.
+The usual profile or day ordering applies within each match level. A better
+match arriving while the person types takes the highlight until they navigate
+or act on a row. Exact-title lookups still go through the gateway.
 
 Leaving a session (`/new`, a switch) declines that session's open requests and
 says so in the new transcript. `/yolo` (with explicit local confirmation) is

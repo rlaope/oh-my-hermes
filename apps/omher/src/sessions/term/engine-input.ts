@@ -220,6 +220,11 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     copyHeld = false;
   };
   host.addEventListener("focusout", letGo);
+  const passThrough = (e: KeyboardEvent) => {
+    // A modifier alone sends nothing.
+    if (e.type === "keydown" && !MODIFIERS.includes(e.key)) saidInto(host);
+    return true;
+  };
   // find: xterm asks first; `false` keeps the key from the program
   term.attachCustomKeyEventHandler((e) => {
     if (copyHeld && isKey(e, "c")) {
@@ -230,6 +235,11 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
       if (e.type !== "keydown" || e.repeat) return false;
       copyHeld = false; // a new press: the last one's key-up never came
     }
+    // Only Shift+Enter and Shift+Insert can be shortcuts without Cmd/Ctrl/Alt.
+    // Keep the normal typing path out of the session list, buffer and selection.
+    const modified = e.metaKey || e.ctrlKey || e.altKey;
+    const shiftEnter = !modified && e.shiftKey && e.key === "Enter";
+    if (!modified && !shiftEnter && !(e.shiftKey && e.key === "Insert")) return passThrough(e);
     const font = fontKey(e, mac);
     if (font) {
       if (e.type === "keydown") {
@@ -238,7 +248,8 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
       }
       return false;
     }
-    const bytes = lineEditBytes(e, mac, kittyKeysOn(term));
+    const kitty = kittyKeysOn(term);
+    const bytes = lineEditBytes(e, mac, kitty);
     if (bytes !== null) {
       if (e.type === "keydown") {
         e.preventDefault();
@@ -248,7 +259,7 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
       return false;
     }
     // Shift+Enter is a new line in an agent, not a send (shiftEnterBytes)
-    const newline = shiftEnterBytes(e, kittyKeysOn(term), agentOf.get(host)?.() ?? null);
+    const newline = shiftEnter && !kitty ? shiftEnterBytes(e, kitty, agentOf.get(host)?.() ?? null) : null;
     if (newline !== null) {
       if (e.type === "keydown") {
         e.preventDefault();
@@ -331,9 +342,7 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     }
     if (!isFindKey(e, mac, term.buffer.active.type === "alternate")) {
       if (isAppKey(e, mac)) return false;
-      // a key xterm sends to the program (a modifier alone sends nothing)
-      if (e.type === "keydown" && !MODIFIERS.includes(e.key)) saidInto(host);
-      return true;
+      return passThrough(e);
     }
     if (e.type === "keydown" && !e.repeat) {
       e.preventDefault();

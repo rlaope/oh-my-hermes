@@ -120,3 +120,96 @@ export class AudibleWindow {
       .join(" ");
   }
 }
+
+interface WordSpan {
+  word: string;
+  start: number;
+  end: number;
+}
+
+function wordSpans(text: string): WordSpan[] {
+  const out: WordSpan[] = [];
+  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    if (m.index === undefined) continue;
+    out.push({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+/**
+ * Compute only the unspoken suffix of `currentText` given `alreadySpoken`, without mid-word character slicing
+ * when Hermes' committed final message differs in whitespace, markdown, or stripped interim prefixes from
+ * accumulated streaming deltas.
+ */
+export function unsentReplyDelta(alreadySpoken: string, currentText: string): string {
+  if (!currentText) return "";
+  if (!alreadySpoken) return currentText;
+  if (currentText.startsWith(alreadySpoken)) return currentText.slice(alreadySpoken.length);
+
+  const spoken = wordSpans(alreadySpoken);
+  const current = wordSpans(currentText);
+  if (!spoken.length) return currentText;
+  if (!current.length) return "";
+
+  const sliceAfter = (count: number) => (count < current.length ? currentText.slice(current[count].start) : "");
+
+  // 1. Spoken words are a normalized prefix of current words (whitespace/markdown/punctuation changed).
+  if (spoken.length <= current.length) {
+    let prefixMatch = true;
+    for (let i = 0; i < spoken.length; i += 1) {
+      if (spoken[i].word !== current[i].word) {
+        prefixMatch = false;
+        break;
+      }
+    }
+    if (prefixMatch) return sliceAfter(spoken.length);
+  }
+
+  // 2. A suffix of already-spoken words matches a prefix of current words (e.g. interim/think prefix stripped).
+  const maxOverlap = Math.min(spoken.length, current.length);
+  for (let k = maxOverlap; k >= 1; k -= 1) {
+    if (k === 1 && spoken.length > 1 && current.length > 1 && current[0].word.length < 4) continue;
+    let ok = true;
+    for (let j = 0; j < k; j += 1) {
+      if (spoken[spoken.length - k + j].word !== current[j].word) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return sliceAfter(k);
+  }
+
+  // 3. Tail anchor of already-spoken words appears inside current words.
+  const anchorLen = Math.min(3, spoken.length);
+  if (anchorLen >= 2 && current.length >= anchorLen) {
+    for (let i = current.length - anchorLen; i >= 0; i -= 1) {
+      let ok = true;
+      for (let j = 0; j < anchorLen; j += 1) {
+        if (spoken[spoken.length - anchorLen + j].word !== current[i + j].word) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return sliceAfter(i + anchorLen);
+    }
+  }
+
+  // 4. Character-level normalized fallback for unspaced CJK markdown changes.
+  let normSpoken = "";
+  for (const w of spoken) normSpoken += w.word;
+  let normCurrent = "";
+  const normCurrentMap: number[] = [];
+  for (let i = 0; i < currentText.length; i += 1) {
+    const ch = currentText[i];
+    if (/[\p{L}\p{N}]/u.test(ch)) {
+      normCurrent += ch.toLowerCase();
+      normCurrentMap.push(i);
+    }
+  }
+  if (normCurrent.startsWith(normSpoken)) {
+    return normCurrent.length > normSpoken.length ? currentText.slice(normCurrentMap[normSpoken.length]) : "";
+  }
+  if (normSpoken.endsWith(normCurrent)) return "";
+
+  return currentText;
+}

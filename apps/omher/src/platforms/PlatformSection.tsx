@@ -10,8 +10,8 @@ import { listText, t, tx, type Key } from "../i18n";
 import { Spinner } from "../ui";
 import { openExternal } from "../lib/openExternal";
 import { CopyButton } from "../chat/parts/Copy";
-import { useNow } from "../elsewhere/useNow";
-import { DISCORD_PORTAL, NOT_CONNECTED, PLATFORMS_POLL_MS, botRead, fixSteps, platformName, rowDown, rowWords, statusWords, whenText, whyWords, type FixStep, type PeerWhy } from "./platforms";
+import { useWakeAt } from "../elsewhere/useNow";
+import { DISCORD_PORTAL, NOT_CONNECTED, botRead, fixSteps, platformName, platformRow, rowWords, statusWords, whenText, whyWords, type FixStep, type PeerWhy } from "./platforms";
 import "./platforms.css";
 import { useState } from "react";
 import { openGatewaySetup } from "../addbot/connectHost";
@@ -100,11 +100,11 @@ export function ConnectSteps({ bot }: { bot: Bot }) {
   );
 }
 
-/** The sidebar row's platforms from what OMH last said, judged against the clock: it re-renders every
- *  PLATFORMS_POLL_MS, so a reconnect crosses ROW_RECONNECT_MS onto the row with no new answer. */
+/** The read itself refreshes the row. Only a quiet reconnect needs a clock to become visible. */
 export function RowPlatforms({ bot, read }: { bot: string; read: PlatformsRead | null }) {
-  const now = useNow(true, PLATFORMS_POLL_MS);
-  return <PlatformChip bot={bot} down={rowDown(read, bot, now)} />;
+  const { down, wakeAt } = platformRow(read, bot, Date.now());
+  useWakeAt(wakeAt);
+  return <PlatformChip bot={bot} down={down} />;
 }
 
 /** The row's state: the first platform that needs the person (else the first not connected), and how many more. */

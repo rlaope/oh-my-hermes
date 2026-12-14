@@ -455,7 +455,7 @@ export const EN = {
   catchPlan: 'kept going: {count} open',
   catchWait: 'wait with nothing to wake it',
   planEmptyTitle: 'No plan yet',
-  planEmptyDescription: 'A workflow adds one when it starts.',
+  planEmptyDescription: 'Starts when an OMH workflow runs or a todo checklist is created.',
   planNativeTitle: 'in Hermes todos',
   planWaiting: '{count} waiting',
   planSkipped: '({count} skipped)',
@@ -644,6 +644,10 @@ export const EN = {
   agentsInThisChat: 'in this session',
   agentsInChat: 'in {chat}',
   agentsInOtherChat: 'in another session',
+  agentsInDag: function (vars) {
+    return `${plural(vars.count, 'subagent')} shown in DAG above`
+  },
+  agentsInDagDescription: 'Subagents outside the DAG and OMH routes appear here.',
   catchesEmpty: 'Nothing caught in this session',
   planNativeHeld: 'Steps are in the Hermes todos above the composer',
   dagEmptyTitle: 'No DAG in this session',
@@ -792,7 +796,7 @@ export const KO = {
   catchPlan: '계획에 열린 항목 {count}개가 남아 계속 진행함',
   catchWait: '깨울 장치 없는 대기를 표시함',
   planEmptyTitle: '아직 계획 없음',
-  planEmptyDescription: '워크플로가 시작되면 계획을 추가합니다.',
+  planEmptyDescription: 'OMH 워크플로가 시작되거나 할 일 체크리스트가 만들어지면 표시됩니다.',
   planNativeTitle: 'Hermes 할 일에 있음',
   planWaiting: '{count}개 대기',
   planSkipped: '({count}개 건너뜀)',
@@ -967,6 +971,8 @@ export const KO = {
   agentsInThisChat: '이 세션',
   agentsInChat: '{chat}',
   agentsInOtherChat: '다른 세션',
+  agentsInDag: '하위 에이전트 {count}개가 위 DAG에 표시됨',
+  agentsInDagDescription: 'DAG 밖의 하위 에이전트와 OMH 경로가 여기에 표시됩니다.',
   catchesEmpty: '이 세션에서 잡아낸 실수가 없습니다',
   planNativeHeld: '단계는 입력창 위 Hermes 할 일에 있습니다',
   dagEmptyTitle: '이 세션에 DAG 없음',
@@ -1107,7 +1113,7 @@ export const ZH = {
   catchPlan: "继续推进：剩 {count} 项",
   catchWait: "等待未设唤醒",
   planEmptyTitle: "还没有计划",
-  planEmptyDescription: "工作流启动时会添加计划。",
+  planEmptyDescription: "OMH 工作流启动或创建待办清单后会显示在这里。",
   planNativeTitle: "在 Hermes todos 里",
   planWaiting: "{count} 等待中",
   planSkipped: "（跳过 {count}）",
@@ -1282,6 +1288,8 @@ export const ZH = {
   agentsInThisChat: "在本会话",
   agentsInChat: "在 {chat}",
   agentsInOtherChat: "在另一个会话",
+  agentsInDag: "{count} 个 subagent 已在上方 DAG 显示",
+  agentsInDagDescription: "DAG 之外的 subagent 和 OMH route 会显示在这里。",
   catchesEmpty: "本会话没有拦截记录",
   planNativeHeld: "步骤在输入框上方的 Hermes todos 里",
   dagEmptyTitle: "本会话没有 DAG",
@@ -1879,14 +1887,37 @@ function graphSessions(payload, outside) {
   )
 }
 
+const UNSTARTED_LANE_STATES = new Set(['waiting', 'prepared', 'ready'])
+
+// Count subagent lanes an active native DAG already draws (including hidden/counts-only
+// lanes), while excluding unstarted waiting/prepared plan nodes that never launched a child.
+function graphSubagentCount(graph, listedNative) {
+  if (!graph || graph.status !== 'active' || graph.source !== 'native') return 0
+  let count = countOf(lanesOf(graph), function (node) {
+    if (node.outside_dag === true && listedNative && listedNative.has(safeText(node.session_tail))) return false
+    return !!safeText(node.session_tail) || !UNSTARTED_LANE_STATES.has(safeText(node.state))
+  })
+  const hiddenByState = graph.hidden_by_state && typeof graph.hidden_by_state === 'object' ? graph.hidden_by_state : null
+  if (hiddenByState) {
+    Object.keys(hiddenByState).forEach(function (state) {
+      if (!UNSTARTED_LANE_STATES.has(state)) count += Math.max(0, Number(hiddenByState[state]) || 0)
+    })
+  } else if (exceeds(Number(graph.hidden_nodes) || 0, 0) && !safeText(graph.dag_run)) {
+    count += Math.max(0, Number(graph.hidden_nodes) || 0)
+  }
+  return count
+}
+
 export function agentTally(payload) {
   const active = !!(payload && payload.active)
   const main = active ? rows(payload.maestro && payload.maestro.rows).slice(0, 1) : []
+  const graph = payload && payload.delegation_graph
   const drawn = active ? graphSessions(payload) : new Set()
   const drawsChildren = active && graphSessions(payload, true).size
+  const nativeRows = active ? rows(payload.subagents && payload.subagents.rows) : []
   // A native row whose child the delegation graph draws is left out, so one
   // lane is not counted twice (the TUI's `_agents_view` does the same).
-  const listed = (active ? rows(payload.subagents && payload.subagents.rows) : []).filter(function (row) {
+  const listed = nativeRows.filter(function (row) {
     return !drawn.size || safeText(row.role) !== 'hermes-native' || !drawn.has(safeText(row.task_id))
   })
   const hiddenRows = active ? Number(payload.subagents && payload.subagents.hidden_rows) || 0 : 0
@@ -1919,6 +1950,7 @@ export function agentTally(payload) {
         return node.outside_dag !== true || !listedNative.has(safeText(node.session_tail))
       })
     : []
+  const inGraph = Math.max(nativeRows.length - listed.length + hiddenInGraph, graphSubagentCount(graph, listedNative))
   const laneCount = function (states) {
     return countOf(lanes, function (node) {
       return states.includes(node.state)
@@ -1941,7 +1973,8 @@ export function agentTally(payload) {
         return row.state === 'done'
       }) + laneCount(['done']),
     subagentsRunning: countOf(subagents, isRunningRow),
-    hidden: hiddenRows - hiddenInGraph
+    hidden: hiddenRows - hiddenInGraph,
+    inGraph
   }
 }
 
@@ -6457,6 +6490,15 @@ function AgentsSection({ payload, state, receivedAt, sessionId }) {
   )
   const extraSeconds = receivedAt ? Math.max(0, (now - receivedAt) / 1000) : 0
   const count = view.subagents.length + routes.length
+  const emptyState = subagents.length || routes.length
+    ? null
+    : view.empty
+      ? view.empty
+      : view.summary
+        ? { title: view.summary }
+        : !all && tally.inGraph
+          ? { title: t('agentsInDag', { count: tally.inGraph }), description: t('agentsInDagDescription') }
+          : { title: t('agentsEmpty') }
   return jsx(Section, {
     id: 'agents',
     label: t('sectionAgents'),
@@ -6466,7 +6508,7 @@ function AgentsSection({ payload, state, receivedAt, sessionId }) {
     control: jsx(AgentsScope, { all, onPick: setAll }, 'scope'),
     state,
     // Only rows the reader capped: the title's `+N more` is all there is to say.
-    empty: subagents.length || routes.length ? null : view.empty || { title: view.summary || t('agentsEmpty') },
+    empty: emptyState,
     children: [
       view.status && routes.length ? jsx(EmptyLine, view.status, 'all-status') : null,
       ...subagents.map(function (entry, index) {

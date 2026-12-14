@@ -876,8 +876,15 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     note_turn_posture(kwargs.get("session_id"), kwargs.get("platform"))
     # And what this turn's request said about keeping behaviour and changing tests, for the round-end
     # test check: set here, before anything can return early, so a previous turn's facts never apply.
-    note_test_request(kwargs.get("session_id"),
-                      "" if _tracker_event_is_present(kwargs) else kwargs.get("user_message"))
+    raw_user_message = "" if _tracker_event_is_present(kwargs) else kwargs.get("user_message")
+    messaging_turn = str(kwargs.get("platform") or "").strip().casefold() in MESSAGING_ATTENDED_PLATFORMS
+    if isinstance(raw_user_message, str):
+        test_request_text: object = (
+            "" if host_command_turn(raw_user_message) else person_request_text(raw_user_message, messaging=messaging_turn)
+        )
+    else:
+        test_request_text = raw_user_message
+    note_test_request(kwargs.get("session_id"), test_request_text)
     # Bind before any observer or awareness I/O. A failed root must not reach
     # downstream defaults as None, or fail before the status classifier runs.
     try:
@@ -1271,7 +1278,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # hold kept out of the record (`native_todo`): the only place the
         # model learns why its list and the plan line disagree. A fork that
         # shares the session's id never reaches here (top of this hook).
-        held_note = held_native_write_note(session_id.strip(), omh_home)
+        held_note = held_native_write_note(session_id.strip(), omh_home, hermes_home=hermes_home)
         if held_note:
             context_parts.append(held_note)
         workflow_context = active_workflow_context(

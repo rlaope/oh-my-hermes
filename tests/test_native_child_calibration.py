@@ -123,8 +123,11 @@ class NativeChildCalibrationTests(unittest.TestCase):
                 self.assertTrue(text)
                 self.assertLessEqual(len(text.strip()), section["max_chars"])
                 self.assertNotIn("<!-- hermes-plugin-sections:", text)
-                blocks = [_host_framed(s["id"], s["content"](info))
-                          for s in sorted(ctx.sections, key=lambda s: s["id"])]
+                blocks = [
+                    _host_framed(s["id"], rendered)
+                    for s in sorted(ctx.sections, key=lambda s: s["id"])
+                    if (rendered := s["content"](info))
+                ]
                 total = len(_HOST_SECTIONS_CONTAINER) + len("\n\n".join(blocks))
                 self.assertLess(total, 4000)  # OMH's tighter share of the host's 8000.
 

@@ -127,8 +127,7 @@ export function UserDesignChips({
 export const Bubble = memo(function Bubble({
   item,
   streaming,
-  progress,
-  passive = progress,
+  passive: previewOnly,
   bot,
   face,
   faceEl,
@@ -144,10 +143,9 @@ export const Bubble = memo(function Bubble({
   onRetry,
   speak,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">
+    | { kind: "progress"; text: string };
   streaming?: boolean;
-  /** A public progress note, without the actions of a completed reply. */
-  progress?: boolean;
   /** Interim text does not activate final reply actions, even if Hermes settles it without a final body. */
   passive?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
@@ -301,6 +299,8 @@ export const Bubble = memo(function Bubble({
       </div>
     );
   }
+  const progress = item.kind === "progress";
+  const passive = progress || previewOnly;
   const { text, paths } = passive ? { text: item.text, paths: [] } : splitMedia(item.text);
   // a draft block shows only as its chip under the reply (where the chip can show); the chips still read `text`
   const shown = bot ? draftless(text, bot, !!streaming || !!passive) : text;

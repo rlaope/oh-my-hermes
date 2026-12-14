@@ -641,6 +641,47 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     return { f, store, a: store.actions, chat: () => store.getState().chats.kami };
   };
 
+  it("persists a returned steer immediately even when a reread replaced the local id", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+    const { f, a, store, chat } = await busyPersisted();
+    f.setSteer("queued");
+    const text = "unread";
+    await a.send(text);
+    store.dispatch({
+      type: "chat.opened", bot: "kami", now: T0 + 2000,
+      res: {
+        session_id: "s-kami", running: true, model: "m", provider: "p", reasoning: "high",
+        messages: [{ id: "saved", role: "user", text, ts: T0 / 1000 + 1, steered: true }],
+      },
+    });
+    f.emit({ event: "steer.leftover", bot: "kami", text });
+    expect(heldIds(chat())).toEqual(["saved"]);
+    expect(readSavedHeldQueues().kami).toMatchObject([{ text }]);
+    await turn(f);
+    expect(f.sends()).toEqual([text]);
+  });
+
+  it("streams without rereading a queued attachment and sends it once at the end", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+    const { f, a, chat } = await busyPersisted();
+    let reads = 0;
+    await a.sendWithFiles("later", [{
+      get name() { reads++; return "photo.png"; }, size: 10, kind: "image", attach: "image", url: "blob:photo", read: async () => "AA==",
+    }]);
+    expect(readSavedHeldQueues().kami[0]).toMatchObject({ text: "later", files: [{ name: "photo.png" }] });
+    reads = 0;
+    for (const text of ["one", "two", "three"]) f.emit({ event: "delta", bot: "kami", text });
+    expect(chat().turn?.streaming).toBe("onetwothree");
+    expect(reads).toBe(0);
+    expect(f.sends()).toEqual([]);
+    await turn(f);
+    expect(f.count("chat.attach")).toBe(1);
+    expect(f.sends()).toHaveLength(1);
+    expect(readSavedHeldQueues()).toEqual({});
+  });
+
   it("restores queued messages into the timeline across reload while turn is still running, then sends on turn.end without a phantom chime", async () => {
     const ss = stubSessionStorage();
     cleanup = ss.restore;

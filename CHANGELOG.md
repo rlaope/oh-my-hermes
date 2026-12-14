@@ -14,6 +14,33 @@ All notable changes will be documented here.
   each row names its chat ("in this chat", the delegating chat's title, or "in another chat"). The native subagent
   reader now adds `parent_session` and, where Hermes titled the chat, `parent_title` to rows it reads for every chat;
   session-scoped rows are unchanged.
+- **Per-category execution protocols and model-family micro-hints for delegated children (`omh.category-protocol`).**
+  Every OMH mixture category (all 19 shipped categories plus the `review` → `review-deep` alias) now carries a concise 25–45 token execution protocol with targeted model-family micro-hints, delivered via a dedicated child-only `omh.category-protocol` system prompt section when `subagent_start` binds the child to an OMH category (through `omh_delegate_route` provenance or `omh_dag` node bindings, including under Hermes' `model_map` backend). Non-child sessions, unrouted children, and custom-identity nodes receive empty text so their prompts and section budgets stay unchanged. Measured subscription A/B across all 19 categories on `claude-sonnet-5-5` lifted rubric scores from 52/61 (85.2%) to 60/61 (98.4%) and full passes from 12/19 to 18/19 while cutting average output tokens (-6.2%) and average latency (-3.0%); `claude-haiku-5-5` rose from 49/61 (80.3%) to 55/61 (90.2%) and 11/19 to 14/19 full passes with -6.2% output tokens.
+- **Hermes `advanced-delegation` (`model_map`) interop handles Daybreak routes, saved presets, quoted escapes, block scalars, and provider aliases.**
+  OMH's read-only `delegation.backends.model_map` reader now parses YAML block scalars (`|` / `>`), escaped quoted strings, and saved `presets` without falling back to `unreadable`, normalizes Hermes provider aliases (`chatgpt`/`codex` → `openai-codex`, `claude` → `anthropic`, `z.ai` → `zai`, etc.) during option matching, validates `daybreak` options the same way `advanced-delegation` does, and excludes `daybreak: true` trusted-access routes from automatic ordinary-category selection so non-CLI/Desktop surfaces and general lanes never get routed to a Daybreak-only option by accident.
+- **Hermes Desktop: Agents points to the DAG above when every subagent is drawn there, and Plan keeps full todo continuity across compacted segments (#3597).**
+  When a chat's native subagents are all drawn in the DAG section above (including `counts_only` and layered-cut graphs, while excluding unstarted `waiting`/`prepared` plan nodes), `agentTally()` now exposes `inGraph` so the Agents section shows `<N> subagent(s) shown in DAG above` instead of contradicting DAG with `No subagents or routes in this chat`. Plan reads, writes, advances, clears, `todo_list` holds, and completion checkpoints now share `todo_session_lineage()` across verified compaction continuations (without leaking to branches or other chats), and the empty-plan description clarifies that an OMH workflow or todo checklist populates Plan.
+- **Hermes Kanban workers route OMH workflow hints from the task body (title fallback), never board metadata or comments (#3592).**
+  Initial worker prompts assembled by Hermes (`# Kanban task <id>: ...` with `work kanban task <id>`) now extract `## Body` (falling back to the title when the body is empty) for workflow routing and candidate ranking while keeping the full card context for the worker and downstream handoffs. Preloaded-skill/review-lane turns (`sdlc-review` or pinned `task.skills`) and Kanban recovery/stop nudges are treated as host-command turns so OMH does not inject competing workflow hints.
+
+## 5.0.6 - 2026-12-13
+
+- **OMH starts help and version requests with fewer imports (#3585).** The terminal restores text-only
+  history without scanning earlier messages for image previews on every row.
+- **omher 1.3.2 does less work in long sessions (#3585, #3587).** Chat reuses previews while replies stream,
+  and sending a message reads only the selected bot's profile. Visible windows restore terminal snapshots in
+  smaller writes to limit parser memory. Hidden windows pause display clocks and restore each snapshot in
+  one write to avoid waiting on delayed timers.
+- **omher on macOS stops polling Notification Center for each outstanding notification (#3573).**
+  Notifications still appear, but the app no longer tracks clicks on them on macOS.
+- **omher lets you turn off automatic threads for individual bots (#3577).** Existing and manual threads
+  remain available. Use **Preview answer** to read a thread's reply without leaving the main chat.
+- **omher Bot Chat adds a confirmed New chat button (#3576).** On gateways with session controls,
+  `/new`, `/reset`, `/clear` and `/undo` act directly on the session so the command itself no longer
+  starts a turn that blocks the reset.
+- **OMH repairs broken plugin links in the primary Hermes home (#3574).** `omh update` now recognizes a
+  dangling plugin link as an existing installation. `omh doctor` also checks the new location of Hermes'
+  subagent launcher to avoid a false warning.
 - **Hermes Desktop: the DAG page reads any saved machine and profile, not just the app's current one (#3579 by @AnthonyFrancis).**
   The page lists every saved connection by its label, local included, with its status, and a profile picker for the chosen
   machine. Runs and run details are read from that exact machine and profile through Hermes' `ctx.rest` `scope`

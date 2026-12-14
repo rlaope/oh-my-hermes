@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { float32ToS16leBase64 } from "./pcmCapture";
 import { decodeS16leBase64 } from "./pcmPlayer";
-import { AudibleWindow, isTtsEcho, isVoiceStopPhrase } from "./voiceGuard";
+import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta } from "./voiceGuard";
 import { chunkForCommentary, delegationPrompt, toLiveHistory } from "./voiceLive";
 import { allowVoice, voiceAllowed } from "./voice";
 import { mouthFromSamples } from "../../her/lipsync";
@@ -111,5 +111,30 @@ describe("voice call first-use consent memory & live lip-sync", () => {
     for (let i = 0; i < loud.length; i += 1) loud[i] = Math.sin(i * 0.15) * 0.4;
     const m = mouthFromSamples(loud);
     expect(m.aa + m.ih + m.oh).toBeGreaterThan(0.2);
+  });
+});
+
+describe("unsentReplyDelta streaming-to-final alignment", () => {
+  it("appends cleanly on monotonic streaming without altering spacing", () => {
+    expect(unsentReplyDelta("Hello ", "Hello world.")).toBe("world.");
+    expect(unsentReplyDelta("", "First sentence.")).toBe("First sentence.");
+    expect(unsentReplyDelta("Done.", "Done.")).toBe("");
+  });
+
+  it("avoids mid-word slicing when whitespace or markdown changes on final commit", () => {
+    expect(unsentReplyDelta("\n\nHello world. ", "Hello world. The build passed.")).toBe("The build passed.");
+    expect(unsentReplyDelta("Line one.\n\nLine two.", "Line one. Line two.")).toBe("");
+    expect(unsentReplyDelta("Checking... **Done**!", "Done! All 3 tests passed.")).toBe("All 3 tests passed.");
+    expect(unsentReplyDelta("Checking... **Done**!", "Done!")).toBe("");
+  });
+
+  it("speaks the full final reply when interim streaming text was completely replaced", () => {
+    expect(unsentReplyDelta("Running tests...", "All 42 unit tests passed.")).toBe("All 42 unit tests passed.");
+    expect(unsentReplyDelta("Checking the", "The build passed.")).toBe("The build passed.");
+  });
+
+  it("handles Korean and unspaced CJK markdown reformatting cleanly", () => {
+    expect(unsentReplyDelta("네, 확인했어요.", "확인했어요. 배포가 완료됐습니다.")).toBe("배포가 완료됐습니다.");
+    expect(unsentReplyDelta("**完了**しました", "完了しました。次の手順です。")).toBe("次の手順です。");
   });
 });

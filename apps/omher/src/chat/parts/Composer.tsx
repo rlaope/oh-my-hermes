@@ -532,10 +532,11 @@ export function Composer({
       onKeyDown={(e) => {
         // Escape cancels a recording (or its transcription) here, before it could stop the bot's running answer; an open
         // picker took it first
-        if (e.key === "Escape" && (mic.busy || call.active) && !e.defaultPrevented && !imeComposing(e)) {
+        if (e.key === "Escape" && (mic.busy || call.active || call.cardOpen) && !e.defaultPrevented && !imeComposing(e)) {
           e.preventDefault();
           if (mic.busy) mic.cancel();
-          else call.end();
+          else if (call.active) call.end();
+          else call.closeCard();
         }
       }}
     >

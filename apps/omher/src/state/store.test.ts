@@ -650,6 +650,8 @@ function fakeBridge() {
           return { sessions: [away("e1", T0 / 1000 - 5)] };
         case "routines.list":
           return { routines: [] };
+        case "rooms.list":
+          return { rooms: [], seatable: ["kami", "friren"] };
         case "models.options":
           return { providers: [], current: { model: "Opus 5.5", provider: "claude-proxy", reasoning: "high" }, reasoning_levels: ["low"] };
         case "chat.send":
@@ -679,6 +681,34 @@ function fakeBridge() {
 }
 
 describe("store", () => {
+  it("delivers targeted room pushes without broadcasting an app snapshot, and refreshes the list on broad changes", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    try {
+      const seen: BridgeEvent[] = [];
+      const off = store.actions.onBridgeEvent((ev) => seen.push(ev));
+      const listCalls = () => f.calls.filter(({ op }) => op === "rooms.list").length;
+      const before = listCalls();
+      let updates = 0;
+      const unsub = store.subscribe(() => updates++);
+      const first: BridgeEvent = { event: "rooms.changed", bot: "kami", room_ids: ["a"] };
+      const second: BridgeEvent = { event: "rooms.changed", bot: "kami", room_ids: ["b"] };
+      f.emit(first);
+      f.emit(second);
+      expect(seen).toEqual([first, second]);
+      expect(updates).toBe(0);
+      expect(listCalls()).toBe(before);
+      unsub();
+      off();
+      f.emit({ event: "rooms.changed", bot: "kami", room_ids: [] });
+      expect(listCalls()).toBe(before + 1);
+      expect(seen).toHaveLength(2);
+    } finally {
+      store.dispose();
+    }
+  });
+
   it("dispose stops the sleep sampler that init started (a dropped store leaves no timer)", async () => {
     const started: unknown[] = [];
     const cleared: unknown[] = [];

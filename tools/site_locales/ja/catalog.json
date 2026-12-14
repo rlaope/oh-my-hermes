@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "faa13dc3532b79460b07d655c42e29ff0903b5a8",
+  "source_commit": "a82c8ea7da350f6badc8a8e8b7439dfefcb7130e",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -66,8 +66,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "4e0558f342e51d8fa85136562cdf2cc4e36af36e06aad30d771b1c96006d78a3",
-        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b"
+        "site/index.html": "45392ce4160d805f065deea462680116b083651e3c89cc82d683e32dbb499b1f",
+        "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329"
       },
       "metadata": {
         "title": "Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ",
@@ -624,15 +624,6 @@
           }
         },
         {
-          "selector": "[aria-label=\"omher: you ask Kami for three release-day jobs and it opens a thread for each on its own; the threads run and one hands its fix to Claude Code, one finishes with a PR, one waits for your approval; in TERMINALS the OMH session in oh-my-hermes reports progress and the Claude Code cell of the side-by-side api-server split starts working; then Kami answers a follow-up with three timed steps and a streaming reply.\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "omher：リリース日の 3 つの作業を Kami に頼むと、それぞれのスレッドを自分で開きます。スレッドが動き、一つは修正を Claude Code に渡し、一つは PR を作成して完了し、一つは承認を待ちます。TERMINALS では oh-my-hermes の OMH セッションが進捗を報告し、左右に分割した api-server の Claude Code セルが作業を始めます。その後、Kami が追加質問に、時間付きの 3 手順とストリーミング回答で応じます。"
-          }
-        },
-        {
           "selector": "[src=\"assets/omher-app.webp\"]",
           "expect": {
             "text": ""
@@ -785,7 +776,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
-        "site/i18n.js": "970014b2f5b53db5c4f2da94a9d22119e92996253760e99646fdfd106b3cc65b",
+        "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
       "metadata": {

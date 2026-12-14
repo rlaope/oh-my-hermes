@@ -112,6 +112,7 @@ from .todo_store import (
     strip_control_characters,
     todo_items_digest,
     todo_path,
+    todo_session_lineage,
 )
 from .iso_datetime import strict_fromisoformat
 
@@ -2820,7 +2821,7 @@ def _todo_summary(
         session_ref or tui_session_ref,
         mru_allowed=not (tui_identity_expected and not session_ref and not tui_session_ref),
     )
-    record, own_record = _own_todo_record(home, session_id)
+    record, own_record = _own_todo_record(home, session_id, hermes=hermes)
     if not own_record:
         # No per-session record: the home-wide file answers, gated below by
         # the identity or write-time rule so another session's plan stays out.
@@ -3077,12 +3078,23 @@ def _live_deferred_reason(record: dict[str, Any], items: list[dict[str, Any]]) -
     return reason
 
 
-def _own_todo_record(home: Path, session_id: str) -> tuple[dict[str, Any], bool]:
-    """The per-session record for ``session_id``, and whether it is one."""
+def _own_todo_record(
+    home: Path, session_id: str, *, hermes: Path | None = None
+) -> tuple[dict[str, Any], bool]:
+    """The per-session record for ``session_id`` (or its closest compaction ancestor), and whether it is one."""
     if not session_id:
         return {}, False
-    record = _read_hud_json(todo_path(home, session_id), root=home)
-    return record, record.get("schema_version") == TODO_SCHEMA_VERSION
+    primary = todo_path(home, session_id)
+    record = _read_hud_json(primary, root=home)
+    if record.get("schema_version") == TODO_SCHEMA_VERSION:
+        return record, True
+    if hermes is None or not primary.parent.is_dir():
+        return record, False
+    for ancestor in todo_session_lineage(session_id, hermes_home=hermes)[1:]:
+        candidate = _read_hud_json(todo_path(home, ancestor), root=home)
+        if candidate.get("schema_version") == TODO_SCHEMA_VERSION:
+            return candidate, True
+    return record, False
 
 
 def _reading_session(

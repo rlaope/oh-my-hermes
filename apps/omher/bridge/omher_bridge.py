@@ -36,6 +36,7 @@ import hashlib
 import heapq
 import hmac
 import inspect
+import io
 import json
 import logging
 import math
@@ -69,7 +70,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
@@ -487,13 +488,16 @@ def _yaml_events(stream):
     return YAML(typ="safe", pure=True).parse(stream), kinds
 
 
-def discover_bots(home: Path) -> list[dict]:
+def discover_bots(home: Path, *, only: str | None = None) -> list[dict]:
     """Default profile + ``profiles/<name>/`` dirs holding a config.yaml, from disk only."""
     found = []
-    dirs = [("default", home)]
+    # A send, approval or interrupt needs just one profile. Match directory entries before
+    # touching their files and never construct a path from the name supplied by the page.
+    dirs = [("default", home)] if only in (None, "default") else []
     pdir = home / "profiles"
-    if pdir.is_dir():
-        dirs += [(d.name, d) for d in sorted(pdir.iterdir()) if (d / "config.yaml").is_file()]
+    if only != "default" and pdir.is_dir():
+        dirs += [(d.name, d) for d in sorted(pdir.iterdir())
+                 if (only is None or only == d.name) and (d / "config.yaml").is_file()]
     for name, path in dirs:
         cfg = _load_yaml(path / "config.yaml")
         meta = _load_yaml(path / "profile.yaml")
@@ -12026,71 +12030,42 @@ def unwrap_steer(text: str) -> tuple[str, bool]:
 
 
 def _turn_answers(rows, running: bool = False) -> set[int]:
-    """The index of each turn's answer: its last assistant row with text. Hermes stores the commentary it writes
-    beside its tool calls ("Now I'll run the tests") as assistant rows of their own. A live `message.interim` is
-    separate from these saved answers; reopening a chat does not reconstruct progress notes from those rows.
-    A turn still `running` has no answer yet: its rows so far are all commentary."""
+    """The assistant rows shown on reopen. Keep the last visible text per finished turn, plus a
+    clarification's preface even mid-turn. Only an unbroken run of tool rows can connect an
+    assistant row to a clarify call. Other commentary stays hidden."""
     keep: set[int] = set()
-    last = None
+    last = preface = None
     for i, row in enumerate(rows or []):
-        if not isinstance(row, dict):
+        role = row.get("role") if isinstance(row, dict) else None
+        if role == "tool":
+            if preface is not None and (row.get("name") == "clarify" or row.get("tool_name") == "clarify"):
+                keep.add(preface)
+                preface = None
             continue
-        if row.get("role") == "user":
+        preface = None
+        if role == "user":
             if last is not None:
                 keep.add(last)
             last = None
-        elif row.get("role") == "assistant" and row.get("display_kind") != "hidden" and _row_text(row):
-            last = i
+        elif role == "assistant" and row.get("display_kind") != "hidden" and _row_text(row):
+            last = preface = i
     if last is not None and not running:
         keep.add(last)
-    return keep
-
-
-def _ask_notes(rows) -> set[int]:
-    """The index of each assistant row written right before a `clarify` ask: the words the question needs, which the
-    live chat shows above the card (store.ts `askNote`). Hermes keeps them as a commentary row beside the call, which
-    `_turn_answers` hides, so a reopened chat (an app restart while the question waits, too) would show the card
-    alone again. A row counts when the tool rows right after it include one named clarify; Hermes' history read
-    carries the call's name on its tool row, not the assistant row's `tool_calls`."""
-    keep: set[int] = set()
-    items = list(rows or [])
-    for i, row in enumerate(items):
-        if not isinstance(row, dict) or row.get("role") != "assistant" or row.get("display_kind") == "hidden":
-            continue
-        if not _row_text(row):
-            continue
-        for nxt in items[i + 1:]:
-            if not isinstance(nxt, dict) or nxt.get("role") != "tool":
-                break
-            if nxt.get("name") == "clarify" or nxt.get("tool_name") == "clarify":
-                keep.add(i)
-                break
     return keep
 
 
 STEER_REPLY_CHARS = 140
 
 
-def _steer_ack(rows, at: int) -> dict:
-    """What a reopened chat shows under a steered row: the first line of the next assistant row with text in the
-    same turn (the note the bot wrote after reading it, or its answer) and that row's time as when it was read.
-    Hermes keeps that note as commentary, which `_turn_answers` hides. No such row before the next real user row
-    (a steer is its own user row, so it does not end the turn): nothing, the bubble keeps "Sent to"."""
-    for row in rows[at + 1:]:
-        if not isinstance(row, dict):
-            continue
-        if row.get("role") == "user" and row.get("display_kind") != "steer" and not unwrap_steer(_row_text(row))[1]:
-            return {}
-        if row.get("role") != "assistant" or row.get("display_kind") == "hidden":
-            continue
-        line = next((ln.strip() for ln in split_blocks(_row_text(row))[2].splitlines() if ln.strip()), "")
-        if not line:
-            continue
-        out = {"steer_reply": _clip(line, STEER_REPLY_CHARS)}
-        if row.get("timestamp"):
-            out["steer_read"] = float(row["timestamp"])
-        return out
-    return {}
+def _steer_ack(row: dict) -> dict:
+    """The first public line after a steer can be commentary, even when the row itself is not a bubble."""
+    line = next((ln.strip() for ln in split_blocks(_row_text(row))[2].splitlines() if ln.strip()), "")
+    if not line:
+        return {}
+    out = {"steer_reply": _clip(line, STEER_REPLY_CHARS)}
+    if row.get("timestamp"):
+        out["steer_read"] = float(row["timestamp"])
+    return out
 
 
 # ---------------------------------------------------------------- one bot's message to another (BOUNDARY rule 59)
@@ -12680,18 +12655,27 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
     name. The window is MAX_OPEN_MESSAGES messages; the cards and lines among them do not count."""
     out = []
     rows = list(rows or [])
-    answers = _turn_answers(rows, running) | _ask_notes(rows)
+    answers = _turn_answers(rows, running)
     cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)
     silent = _silent_wakes(rows, answers)
     hushed = set(silent.values())
     first = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("role") == "user"
                   and r.get("display_kind") != "hidden"), None) if split is not None and not main else None
     watch = None  # an automation's delivered result: its inbound row is not shown, the answer after it carries `watch`
+    waiting_steers: list[dict] = []
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or row.get("role") not in ("user", "assistant"):
             continue
+        # A real user row starts another turn, even if hidden. Consecutive steers share the first
+        # public reply, so resolve them together before commentary is filtered out below.
+        if waiting_steers and row["role"] == "user" and row.get("display_kind") != "steer" and not unwrap_steer(_row_text(row))[1]:
+            waiting_steers.clear()
         if row.get("display_kind") == "hidden":
             continue
+        if waiting_steers and row["role"] == "assistant" and (ack := _steer_ack(row)):
+            for steer in waiting_steers:
+                steer.update(ack)
+            waiting_steers.clear()
         out.extend(cards.get(i, ()))
         if row["role"] == "assistant" and (i not in answers or i in hushed):
             continue
@@ -12744,7 +12728,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             m["reply_to"] = reply
         if row["role"] == "user" and steered:
             m["steered"] = True
-            m.update(_steer_ack(rows, i))
+            waiting_steers.append(m)
         if watch and row["role"] == "assistant":
             m["watch"], watch = watch, None
         out.append(m)
@@ -13131,7 +13115,9 @@ def term_links(text: str) -> list[str]:
     for m in _TERM_LINK.finditer(text or ""):
         if m.group(1) not in out:
             out.append(m.group(1))
-    return out[:TERM_LINK_MAX]
+            if len(out) == TERM_LINK_MAX:
+                break
+    return out
 
 
 def read_term_status(omher_home: Path, lid: str) -> dict | None:
@@ -13256,20 +13242,43 @@ def next_prompt_shown(raw: str, sent: str, np, final: bool = False) -> str:
 
 
 class NextStream:
-    """Rule 96: one chat's streamed segment, as Hermes sent it (`raw`, `omh-next` block and all) and as the page got
-    it (`sent`); the segment's key and progress id, and of the last segment a boundary closed as a possible final
+    """Rule 96: one chat's streamed segment, the lengths received (`raw`) and already delivered to the page
+    (`sent`); the segment's key and progress id, and of the last segment a boundary closed as a possible final
     reply, its suggestion (`block`) and its reply text without the block (`said`)."""
 
     def __init__(self) -> None:
         self.reset()
 
     def reset(self, block: str = "", said: str = "") -> None:
-        self.raw = ""
-        self.sent = ""
+        self.chunks = io.StringIO()
+        self.raw = self.sent = 0
+        self.tail = ""
+        self.has_fence = False
         self.key: tuple | None = None
         self.seg: str | None = None
         self.block = block
         self.said = said
+
+    def append(self, text: str, np) -> str:
+        """Keep ordinary deltas append-only. A possible fence always goes through OMH's full parser."""
+        holding = self.sent < self.raw
+        self.chunks.write(text)
+        self.raw += len(text)
+        if not self.has_fence:
+            # Catch an opening marker split anywhere, even across many frames. Without it the only
+            # text the contract can hold is an unfinished backtick prefix on the last line.
+            marker = "```" + np.NEXT_FENCE_INFO
+            window = self.tail + text
+            self.has_fence = marker in window
+            self.tail = window[1 - len(marker):]
+            last = text.rpartition("\n")[2].strip() if "`" in text else ""
+            if not self.has_fence and not holding and not (last and marker.startswith(last)):
+                self.sent += len(text)
+                return text
+        raw = self.chunks.getvalue()
+        shown = next_prompt_shown(raw, raw[:self.sent], np)
+        self.sent += len(shown)
+        return shown
 
 
 # ---------------------------------------------------------------- the bot opens threads itself (`split`)
@@ -13974,7 +13983,7 @@ class Conn:
         # the answer being streamed, the stream offsets already read (a replayed frame is read once), the blocks acted
         # on this turn (SPLIT_MAX per turn; the same block in two answers opens one thread), the turn's first route
         # (sent at the turn's end, only when the turn opened no thread), the turn's tag and its answers so far
-        self.split_said = ""
+        self.split_said = io.StringIO()
         self.split_marks: dict[tuple[str, int], int] = {}
         self.split_keys: set[str] = set()
         self.split_over: set[str] = set()  # blocks past SPLIT_MAX this turn, each reported once (stage limit)
@@ -14534,9 +14543,9 @@ class Bridge:
     def _bot(self, name) -> dict:
         if not isinstance(name, str) or not name:
             raise BridgeError("bad_request", "missing bot")
-        for b in discover_bots(self.home):
-            if b["name"] == name:
-                return b
+        found = discover_bots(self.home, only=name)
+        if found:
+            return found[0]
         raise BridgeError("unknown_bot", f"no bot named {name}")
 
     async def _conn(self, name, endpoint=None) -> Conn:
@@ -14897,10 +14906,11 @@ class Bridge:
         if np is None or not t.next.raw:
             t.next.reset(t.next.block, t.next.said) if final else t.next.reset()
             return
-        rest = next_prompt_shown(t.next.raw, t.next.sent, np, final=True)
+        raw = t.next.chunks.getvalue()
+        rest = next_prompt_shown(raw, raw[:t.next.sent], np, final=True)
         if rest:
             await self._chat_emit(conn, chat, "delta", text=rest, **({"segment_id": t.next.seg} if t.next.seg else {}))
-        said, block = np.split_next_prompt(t.next.raw)
+        said, block = np.split_next_prompt(raw)
         t.next.reset(block, said) if final else t.next.reset()
 
     async def _next_prompt(self):
@@ -15013,7 +15023,7 @@ class Bridge:
         t.next.reset()
         t.turn_seen = self.clock()
         if chat is None:
-            conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
+            conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = io.StringIO(), set(), None, "", 0
             conn.split_over, conn.split_unasked = set(), set()
             conn.split_steers = []
             # a later turn this bridge does not see start is nobody's (its blocks open nothing)
@@ -15097,7 +15107,7 @@ class Bridge:
                 await self._wake_notice(conn, chat, params, p)
                 t.waking = p.get("display_kind") == "process_complete"
                 if chat is None:  # a new turn (also after a dropped one that never ended): its own blocks only
-                    conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
+                    conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = io.StringIO(), set(), None, "", 0
                     conn.split_over, conn.split_unasked, conn.split_steers, conn.split_slot = set(), set(), [], 0
                     self._split_start(conn, aid)
             await self._begin_turn(conn, chat)
@@ -15215,7 +15225,7 @@ class Bridge:
                 # answer streamed so far for the thread blocks (rule 39), as on main
                 self._split_flush(conn)
                 if isinstance(text, str) and not p.get("already_streamed"):
-                    conn.split_said = text
+                    conn.split_said.write(text)
                     self._split_flush(conn)
             if text is None and not interim:
                 if chat is None:
@@ -15246,9 +15256,7 @@ class Bridge:
                     if t.next.raw and key is not None and t.next.key is not None and key != t.next.key:
                         await self._next_segment_end(conn, chat)  # another segment: the last one ended
                     t.next.key, t.next.seg = key, segment_id
-                    t.next.raw += text
-                    text = next_prompt_shown(t.next.raw, t.next.sent, np)
-                    t.next.sent += text
+                    text = t.next.append(text, np)
                     if not text:
                         return
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
@@ -15274,9 +15282,9 @@ class Bridge:
             status = p.get("status")
             if chat is None:
                 self._split_rows_of(conn, turn)
-                said = raw if isinstance(raw, str) else conn.split_said
+                said = raw if isinstance(raw, str) else conn.split_said.getvalue()
                 said = np.split_next_prompt(said)[0] if np is not None else said
-                conn.split_said = ""
+                conn.split_said = io.StringIO()
                 if status not in ("interrupted", "error") and "omher-thread" in said:
                     creates, route, shown = split_blocks(said)
                     if isinstance(raw, str):
@@ -15762,7 +15770,7 @@ class Bridge:
                 raise BridgeError("bad_request", "that session has no thread to reply in")
             text = f"{text.rstrip()}\n\n{reply_block(*ref)}"
         confirm_reply = (not command) and reply_to is None and not attachment_ids and is_slash_confirm_reply(text)
-        if chat is None and not command and not confirm_reply:
+        if chat is None and not command and not confirm_reply and "omher://terminal/" in text:
             blocks = await asyncio.to_thread(term_link_blocks, text, self.omher_home)
             if blocks:
                 text = f"{text.rstrip()}\n\n{blocks}"
@@ -15955,7 +15963,7 @@ class Bridge:
             conn.hint_sig = None
             conn.hint_saw_split = False
             conn.split_allowed = True
-            conn.split_said = ""
+            conn.split_said = io.StringIO()
             conn.split_marks.clear()
             conn.split_keys.clear()
             conn.split_over.clear()
@@ -17610,11 +17618,12 @@ class Bridge:
             conn.split_marks[(tid, seg)] = off + len(text.encode("utf-16-le", errors="surrogatepass")) // 2
             while len(conn.split_marks) > 64:
                 conn.split_marks.pop(next(iter(conn.split_marks)))
-        conn.split_said += text
+        conn.split_said.write(text)
 
     def _split_flush(self, conn: Conn) -> None:
         """The answer streamed so far ended (a tool call, Hermes' segment boundary, an interim answer): its blocks."""
-        said, conn.split_said = conn.split_said, ""
+        said = conn.split_said.getvalue()
+        conn.split_said = io.StringIO()
         if "omher-thread" in said:
             conn.split_tag = conn.split_tag or uuid.uuid4().hex[:12]
             conn.split_n += 1

@@ -534,8 +534,9 @@ pnpm tauri build --bundles nsis,msi    # Windows release installers (unsigned)
 
 ## Release
 
-Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`, `package.json`), merge, then push a
-tag `omher-v<version>`. `.github/workflows/omher-release.yml` builds the macOS (arm64, x64), Windows (x64) and
+Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` together with
+`VERSION` in `bridge/omher_bridge.py`. Run Cargo in `src-tauri` to refresh the `omher` entry in
+`Cargo.lock`. Run the bridge suite to check version parity, merge, then push a tag `omher-v<version>`. `.github/workflows/omher-release.yml` builds the macOS (arm64, x64), Windows (x64) and
 Linux (x86_64) installers, writes `SHA256SUMS.txt` and attaches everything to a GitHub Release of that tag. No Apple
 Developer or Windows signing certificate is involved: macOS builds use an ad-hoc signature (`signingIdentity: "-"`).
 
@@ -575,7 +576,7 @@ and Windows, plus the bridge tests;
 `omher-ci.yml` for Linux), which run only when `apps/omher/**`, the boundary
 doc or its test changes. The dev and test commands are in
 `apps/omher/README.md` (Develop); the release steps are in its Release section
-(version in three files, then an `omher-v<version>` tag; `/releases/latest`
+(app and bridge versions, then an `omher-v<version>` tag; `/releases/latest`
 is the OMH package release, not omher's).
 
 - A change that widens what the app sends, writes, reads or runs adds a

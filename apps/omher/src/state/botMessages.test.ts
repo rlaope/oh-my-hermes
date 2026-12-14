@@ -2,7 +2,7 @@
 // teammate's own chat shows its turn) -> answered on the wake, which leaves one reply line and no person's message;
 // the teammate's chat shows the message as from the sender; a reopened chat shows the same from the history rows.
 import { describe, expect, it } from "vitest";
-import { botAskState, initialState, reduce, teammateKey, type Action, type AppState, type BotAskItem } from "./store";
+import { botAskState, foldQuietWakes, initialState, reduce, teammateKey, type Action, type AppState, type BotAskItem } from "./store";
 import type { Bot, BridgeEvent, ChatOpenResult, Msg } from "../lib/protocol";
 
 const T0 = 1_800_000_000_000;
@@ -32,6 +32,17 @@ const sendTurn = (b = "default"): BridgeEvent[] => [
   { event: "turn.end", bot: b, outcome: "done" },
 ];
 const card = (s: AppState, b = "default") => s.chats[b].items.find((i): i is BotAskItem => i.kind === "botAsk")!;
+
+it("checks a timeline without quiet completions in one pass, keeping the original rows", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ kind: "assistant" as const, text: String(i), id: "h" + i, ts: i }));
+  let reads = 0;
+  const input = new Proxy(rows, { get(target, key, receiver) {
+    if (key === "0") reads++;
+    return Reflect.get(target, key, receiver);
+  } });
+  expect(foldQuietWakes(input)).toBe(input);
+  expect(reads).toBeLessThanOrEqual(2);
+});
 
 describe("the sender's card", () => {
   it("is sent, then working once the teammate's turn runs, then answered on the wake", () => {

@@ -108,12 +108,11 @@ from .todo_store import (
     PLAN_STAGE_AWAITING_ACCEPTANCE,
     TODO_PLAN_STAGES,
     build_todo_record,
+    clear_session_todo,
     paired_with_prior,
     read_todo_record,
-    remove_todo_file,
     strip_control_characters,
     todo_items_digest,
-    todo_path,
     write_todo,
 )
 from .tools.todo_tool import bind_declared_items
@@ -164,7 +163,9 @@ _HELD_NOTES_LOCK = threading.Lock()
 _MAX_HELD_NOTES = 64
 
 
-def held_native_write_note(session_ref: str, omh_home: str | Path) -> str:
+def held_native_write_note(
+    session_ref: str, omh_home: str | Path, *, hermes_home: str | Path | None = None
+) -> str:
     """The line for a todo_list write the hold kept out of this session's plan, or ``""``.
 
     Read once: the pending fact is consumed here, so the next call answers
@@ -191,7 +192,7 @@ def held_native_write_note(session_ref: str, omh_home: str | Path) -> str:
         if key not in _HELD_NOTES:
             return ""
         del _HELD_NOTES[key]
-    record = read_todo_record(Path(omh_home), key) or {}
+    record = read_todo_record(Path(omh_home), key, hermes_home=hermes_home) or {}
     if not _held_by_omh_todo(record) or _deferral_is_live(record):
         return ""
     kind = _HELD_KINDS.get(str(record.get("plan_stage", "")), _HELD_TEMPLATE_KIND)
@@ -265,16 +266,16 @@ def project_native_todo(
         return "no_list"
     home = Path(omh_home)
     try:
-        prior = read_todo_record(home, session_ref) or {}
+        prior = read_todo_record(home, session_ref, hermes_home=hermes_home) or {}
         if _held_by_omh_todo(prior):
             _note_held_write(session_ref)
             return "held_by_omh_todo"
         _forget_held_write(session_ref)
         items = native_todo_items(todos, prior.get("items"))
         if not items:
-            # The session's own file and nothing else: `clear_todo` would also
-            # take the operator's unstamped home-wide record with it.
-            return "cleared" if remove_todo_file(home, todo_path(home, session_ref)) else "already_absent"
+            # The session lineage's own files and nothing else: `clear_todo`
+            # would also take the operator's unstamped home-wide record with it.
+            return "cleared" if clear_session_todo(home, session_ref, hermes_home=hermes_home) else "already_absent"
         bound, dropped = bind_declared_items(
             items, prior, session_ref, hermes_home=Path(hermes_home)
         )
@@ -285,12 +286,12 @@ def project_native_todo(
         if bound == prior.get("items"):
             if prior.get("source") == NATIVE_TODO_SOURCE:
                 return "unchanged"
-            _ = write_todo(home, {**prior, "source": NATIVE_TODO_SOURCE})
+            _ = write_todo(home, {**prior, "source": NATIVE_TODO_SOURCE}, hermes_home=hermes_home)
             return "adopted"
         record = build_todo_record(
             "", bound, source=NATIVE_TODO_SOURCE, session_ref=session_ref, dropped=dropped
         )
-        _ = write_todo(home, record)
+        _ = write_todo(home, record, hermes_home=hermes_home)
     except _PROJECTION_FAILURES:
         return "refused"
     return "projected"

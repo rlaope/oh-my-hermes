@@ -260,6 +260,18 @@ describe("mock session host", () => {
 });
 
 describe("TERMINALS card second line", () => {
+  it("stops reading the terminal screen at the newest useful row", () => {
+    const reads: number[] = [];
+    const text = lastPrintedLine({
+      length: 80,
+      at(y: number) {
+        reads.push(y);
+        return y === 79 ? "❯" : y === 78 ? "───" : "⏺ Read 3 files";
+      },
+    });
+    expect(text).toBe("Read 3 files");
+    expect(reads).toEqual([79, 78, 77]);
+  });
   it("takes the last line that says something, skipping blank lines, frames and bare prompts", () => {
     expect(lastPrintedLine(["╭────╮", "│ hi │", "╰────╯", "", "Running tests… (12s · esc to interrupt)", "", "  "])).toBe("Running tests… (12s · esc to interrupt)");
     expect(lastPrintedLine(["Wrote docs/RELEASE.md", "╰──────────╯", "▌ "])).toBe("Wrote docs/RELEASE.md");

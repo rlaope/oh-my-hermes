@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Bot, PlatformState, PlatformsRead } from "../lib/protocol";
 import { setLang, t, LANGS } from "../i18n";
 import { PlatformChip, PlatformItem, PlatformsBody } from "./PlatformSection";
-import { ROW_RECONNECT_MS, botRead, fixSteps, notConnected, platformName, restartGateway, rowDown, rowWords, statusWords, whyWords } from "./platforms";
+import { ROW_RECONNECT_MS, botRead, fixSteps, notConnected, platformName, platformRow, restartGateway, rowWords, statusWords, whyWords } from "./platforms";
 
 const BOT = { name: "demo-bot", display_name: "Demo" } as Bot;
 const REMOTE = { name: "far:demo-bot", display_name: "Demo", host: { kind: "ssh", peer: "far", label: "Other", host: "h" } } as Bot;
@@ -42,7 +42,7 @@ describe("which platforms the row speaks of", () => {
   it("keeps Hermes' routine reconnects off the row: only past ten minutes, or when Hermes flags it", () => {
     const at = Date.parse("2020-01-02T03:04:05Z");
     const re = (since: string, attention = false) => state({ status: "reconnecting", attention, since, reason_kind: "transient" });
-    const shown = (p: PlatformState) => rowDown(read(p), "demo-bot", at + ROW_RECONNECT_MS).length;
+    const shown = (p: PlatformState) => platformRow(read(p), "demo-bot", at + ROW_RECONNECT_MS).down.length;
     expect(ROW_RECONNECT_MS).toBe(600_000);
     expect(shown(re("2020-01-02T03:04:05Z"))).toBe(1); // exactly ten minutes
     expect(shown(re("2020-01-02T03:05:05Z"))).toBe(0); // nine
@@ -191,8 +191,8 @@ describe("a bot on another computer (rule 45)", () => {
   it("the same ten-minute threshold on the row", () => {
     const at = Date.parse("2020-01-02T03:04:05Z");
     const re = state({ status: "reconnecting", attention: false, reason_kind: "transient" });
-    expect(rowDown(peerRead(up(re)), "far:demo-bot", at + ROW_RECONNECT_MS - 1)).toHaveLength(0);
-    expect(rowDown(peerRead(up(re)), "far:demo-bot", at + ROW_RECONNECT_MS)).toHaveLength(1);
+    expect(platformRow(peerRead(up(re)), "far:demo-bot", at + ROW_RECONNECT_MS - 1).down).toHaveLength(0);
+    expect(platformRow(peerRead(up(re)), "far:demo-bot", at + ROW_RECONNECT_MS).down).toHaveLength(1);
   });
 
   it("offline, an answer it could not use, or not asked yet: cannot tell, never connected or not", () => {
@@ -240,4 +240,17 @@ describe("a bot on another computer (rule 45)", () => {
       expect(words).not.toMatch(/pf\.[a-z]/);
     }
   });
+});
+
+it("wakes a platform row only for its next unflagged reconnect deadline", () => {
+  const since = Date.parse("2020-01-02T03:04:05Z");
+  const retry = (ms: number) => state({ status: "reconnecting", attention: false, since: new Date(ms).toISOString() });
+  const mixed = read(state(), retry(since + 5000), retry(since), { ...retry(since), since: "invalid" });
+  expect(platformRow(mixed, "demo-bot", since).wakeAt).toBe(since + ROW_RECONNECT_MS);
+  const first = platformRow(mixed, "demo-bot", since + ROW_RECONNECT_MS);
+  expect(first.wakeAt).toBe(since + ROW_RECONNECT_MS + 5000);
+  expect(first.down).toEqual([state(), retry(since)]);
+  expect(platformRow(mixed, "demo-bot", since + ROW_RECONNECT_MS + 5000).wakeAt).toBeNull();
+  expect(platformRow(read({ ...retry(since), attention: true }), "demo-bot", since).wakeAt).toBeNull();
+  expect(platformRow(null, "demo-bot", since).wakeAt).toBeNull();
 });

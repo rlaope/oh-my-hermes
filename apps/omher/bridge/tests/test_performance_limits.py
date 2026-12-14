@@ -40,6 +40,41 @@ class BridgeLimits(unittest.IsolatedAsyncioTestCase):
         self.bridge.conns[name] = conn
         return conn
 
+    async def test_send_reads_only_the_selected_bot_and_skips_unneeded_terminal_work(self):
+        for name in ("alpha", "beta", "gamma"):
+            folder = self.bridge.home / "profiles" / name
+            folder.mkdir(parents=True)
+            (folder / "config.yaml").write_text(f"model: {name}\n")
+        conn = self.connect("beta")
+        conn.main_id, conn.clarify_batch = "main", False
+        self.bridge._call = mock.AsyncMock(return_value={})
+        expected = self.bridge.home / "profiles" / "beta"
+        with mock.patch.object(ob, "_load_yaml", wraps=ob._load_yaml) as read, \
+                mock.patch.object(ob, "term_link_blocks", return_value="") as blocks:
+            await self.bridge.op_chat_send({"bot": "beta", "text": "hello"})
+            self.assertEqual([c.args[0] for c in read.call_args_list],
+                             [expected / "config.yaml", expected / "profile.yaml"])
+            blocks.assert_not_called()
+            self.assertEqual(conn.bot["model"], "beta")
+            link = "omher://terminal/abcdefgh23"
+            await self.bridge.op_chat_send({"bot": "beta", "text": link})
+            blocks.assert_called_once_with(link, self.bridge.omher_home)
+        self.assertEqual(self.bridge._call.await_count, 2)
+
+    def test_lookup_never_treats_a_supplied_name_as_a_path_or_keeps_a_deleted_profile(self):
+        folder = self.bridge.home / "profiles" / "beta"
+        folder.mkdir(parents=True)
+        cfg = folder / "config.yaml"
+        cfg.write_text("model: beta\n")
+        self.assertEqual(self.bridge._bot("beta")["path"], folder)
+        self.assertEqual(self.bridge._bot("default")["path"], self.bridge.home)
+        for name in ("../profiles/beta", "./beta", str(folder), "beta/"):
+            with self.assertRaises(ob.BridgeError, msg=name):
+                self.bridge._bot(name)
+        cfg.unlink()
+        with self.assertRaises(ob.BridgeError):
+            self.bridge._bot("beta")
+
     async def test_only_opening_the_list_reads_details_and_the_poll_uses_the_same_window(self):
         conn = self.connect("bot")
         conn.main_id = "main"

@@ -2705,10 +2705,16 @@ const OPS = {
   "voice.stt.stop": () => ({}),
   "voice.stt.cancel": () => ({}),
   "voice.tts.start": (p) => voiceOp(p, "tts.start", () => {
+    if (voiceInfo.ttsStream) return { stream_id: "mock-tts-1" };
     throw new OpError("voice_unsupported", "mock uses batch voice.speak");
   }),
   "voice.tts.feed": () => ({}),
-  "voice.tts.finish": () => ({}),
+  "voice.tts.finish": (p) => {
+    if (voiceInfo.ttsStream) {
+      setTimeout(() => broadcast({ event: "voice.tts.fallback", stream_id: p.stream_id || "mock-tts-1", reason: "empty" }), 10);
+    }
+    return {};
+  },
   "voice.tts.stop": () => ({}),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
   "kanban.list": (p) => {

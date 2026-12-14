@@ -498,6 +498,26 @@
   min-width: 0;
   max-width: 100%;
 }
+.th-link-card .th-link {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  height: auto;
+  padding: 8px 0 8px 11px;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.th-link-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.4;
+}
 .th-link .line-t {
   flex: none;
 }
@@ -529,26 +549,39 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 100%;
+  max-width: max(74%, min(100%, 600px));
   min-width: 0;
 }
-.th-link-row {
+.th-link-card {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 11px 0 0;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--raise) 58%, var(--bg));
+  transition: border-color 120ms ease, background 120ms ease;
 }
-.th-link-row .th-link {
-  flex: 0 1 auto;
+.th-link-card:hover {
+  border-color: var(--line);
+}
+.th-link-card .th-link-sub {
+  display: block;
+  font-size: 12px;
+  line-height: 1.45;
+  padding-left: 18px;
+}
+.th-link-card .th-link-pv {
+  margin-top: 7px;
 }
 .th-link-pv {
   flex: none;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: var(--r-sm);
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
   border: 1px solid var(--line);
-  background: var(--raise);
+  background: var(--bg);
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;

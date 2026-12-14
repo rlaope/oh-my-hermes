@@ -61,7 +61,7 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
 
   return (
     <div className="th-link-w">
-      <div className="th-link-row">
+      <div className="th-link-card">
         <button
           type="button"
           className="line card-line th-link"
@@ -70,14 +70,16 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
           onClick={() => void s.openThread(item.bot, item.thread)}
           title={t("thread.linkOpen", { title: item.title })}
         >
-          <span className="line-ic" aria-hidden="true">
-            →
+          <span className="th-link-head">
+            <span className="line-ic" aria-hidden="true">
+              →
+            </span>
+            <span className="line-t">
+              {t("thread.link")} <span className="th-link-t">{item.title}</span>
+            </span>
+            {status && <StatusGlyph status={status} />}
           </span>
-          <span className="line-t">
-            {t("thread.link")} <span className="th-link-t">{item.title}</span>
-          </span>
-          {status && <StatusGlyph status={status} />}
-          {pv && pv.kind !== "none" && (
+          {pv && pv.kind !== "none" && !open && (
             <span className={`th-link-sub th-sub-${pv.kind}`} data-testid="thread-link-sub">
               {pv.text}
             </span>

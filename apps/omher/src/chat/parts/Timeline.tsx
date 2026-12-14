@@ -15,7 +15,8 @@ import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
 import { BotAskCard, BotInBubble, BotReplyLine, ProcessDoneLine } from "../cards/BotMessages";
 import { SplitTaskCard } from "../cards/SplitTask";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
-import { t } from "../../i18n";
+import { lang, t } from "../../i18n";
+import { timelineRows } from "./timelineRows";
 import { Avatar } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
@@ -174,13 +175,13 @@ export function Timeline({
         );
       }
       case "progress":
+        // Keep the original note so the memoized bubble can skip later chunks of this answer.
         return (
           <Bubble
-            item={{ kind: "assistant", text: it.text }}
+            item={it}
             bot={bot.name}
             face={progressShowsFace(items, at, chat?.turn?.id, faceRow)}
             faceEl={face}
-            progress
           />
         );
       case "assistant":
@@ -271,6 +272,13 @@ export function Timeline({
   // then takes: never word by word, never the bot's commentary beside its tool calls. It sits where the answer will
   // land (answerSlot): above a message the person sent while it was being written, which is answered next.
   const slotId = chat?.turn ? chat.items[answerSlot(chat)]?.id : undefined;
+  // Reuse settled rows while the live activity streams. Every non-item input to the settled
+  // rows can invalidate them, including the day labels and the actions under an answer.
+  const turnId = chat?.turn?.id;
+  const rows = useMemo(() => timelineRows(turnId, slotId), [
+    turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, s.retryMessage,
+    lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, lang(), new Date().toDateString(),
+  ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
   // making them again: a remade typing row restarted its dots and ring and redrew the face (a blink).
@@ -400,7 +408,7 @@ export function Timeline({
             <span>{t("tl.sayHi", { bot: bot.display_name })}</span>
           </div>
         ))}
-      {items.flatMap((it, i) => {
+      {rows(items, (it, i) => {
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return [];
         const label = divider(items[i - 1], it);

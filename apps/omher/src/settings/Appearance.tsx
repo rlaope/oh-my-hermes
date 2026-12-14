@@ -202,6 +202,10 @@ export function Appearance() {
             </span>
           </div>
         </div>
+      </div>
+
+      <div className="st-gh">{t("look.extras")}</div>
+      <div className="st-grp" data-testid="appearance-extras">
         <div className="st-row">
           <div className="st-k">
             <b>{t("look.aura")}</b>

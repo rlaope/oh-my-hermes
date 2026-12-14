@@ -1916,23 +1916,33 @@ mod tests {
         // a Claude Code stand-in (`sh <dir>/claude`) whose record names it
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("claude"), "sleep 30\nexit 0\n").unwrap();
-        let mut claude = std::process::Command::new("/bin/sh").arg(bin.join("claude")).stdin(std::process::Stdio::null()).spawn().unwrap();
+        // Forking sleep can make macOS KERN_PROCARGS2 fail even after a successful probe. Signal
+        // readiness from the stand-in itself, then block in the shell's read builtin until wait closes stdin.
+        let stand_in = "printf R\nread -r line || exit 0\n";
+        let spawn = |inner: Option<std::path::PathBuf>| {
+            let mut child = std::process::Command::new("/bin/sh").arg(bin.join("claude")).args(inner)
+                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let mut ready = [0];
+            std::io::Read::read_exact(&mut child.stdout.take().unwrap(), &mut ready).unwrap();
+            assert_eq!(ready, *b"R");
+            child
+        };
+        std::fs::write(bin.join("claude"), stand_in).unwrap();
+        let mut claude = spawn(None);
         let pid = claude.id();
         assert_eq!(wait_for(|| Probe::default().agent(pid).map(String::from)).as_deref(), Some("claude"));
         assert_eq!(claude_conversation(pid, &home), None, "no record yet");
         std::fs::write(home.join("sessions").join(format!("{pid}.json")), format!(r#"{{"pid":{pid},"sessionId":"{id}"}}"#)).unwrap();
         assert_eq!(claude_conversation(pid, &home).as_deref(), Some(id));
         assert_eq!(claude_conversation(pid, &home.join("other-home")), None);
-        let _ = claude.kill();
-        let _ = claude.wait();
+        assert!(claude.wait().unwrap().success());
         // a wrapper that is Claude Code by name runs the CLI as its child: the wrapper has no record, the child's
         // counts; once the wrapper has one of its own, that one wins over any under it
         let inner = home.join("inner");
         std::fs::create_dir_all(&inner).unwrap();
-        std::fs::write(inner.join("claude"), "sleep 30\nexit 0\n").unwrap();
-        std::fs::write(bin.join("claude"), format!("/bin/sh {}\nexit 0\n", inner.join("claude").display())).unwrap();
-        let mut wrapper = std::process::Command::new("/bin/sh").arg(bin.join("claude")).stdin(std::process::Stdio::null()).spawn().unwrap();
+        std::fs::write(inner.join("claude"), stand_in).unwrap();
+        std::fs::write(bin.join("claude"), "/bin/sh \"$1\"\nexit $?\n").unwrap();
+        let mut wrapper = spawn(Some(inner.join("claude")));
         let outer = wrapper.id();
         let child = wait_for(|| children(outer).first().map(|c| c.to_string())).unwrap().parse::<u32>().unwrap();
         assert_eq!(wait_for(|| Probe::default().agent(child).map(String::from)).as_deref(), Some("claude"));
@@ -1946,9 +1956,7 @@ mod tests {
         std::fs::write(home.join("sessions").join(format!("{outer}.json")), format!(r#"{{"pid":{outer},"sessionId":"{own}","kind":"sdk-cli"}}"#)).unwrap();
         std::fs::write(home.join("sessions").join(format!("{child}.json")), format!(r#"{{"pid":{child},"sessionId":"{other}","kind":"interactive"}}"#)).unwrap();
         assert_eq!(claude_conversation(outer, &home).as_deref(), Some(other));
-        unsafe { libc::kill(child as libc::pid_t, libc::SIGKILL) };
-        let _ = wrapper.kill();
-        let _ = wrapper.wait();
+        assert!(wrapper.wait().unwrap().success());
         let _ = std::fs::remove_dir_all(&home);
     }
     /// Only Antigravity's own conversation file names a conversation: `<home>/.gemini/antigravity-cli/conversations/
@@ -2291,7 +2299,8 @@ mod tests {
         let mut names = Vec::new();
         for _ in 0..100 {
             names = front_programs(sh.id()).unwrap_or_default();
-            if names.len() >= 2 {
+            // Between fork and exec the child still has the shell's name.
+            if names.iter().any(|n| n.ends_with("/sleep")) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
