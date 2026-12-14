@@ -29,6 +29,7 @@ from ..plugin_bundle.omh.show_reel_cues import show_reel_request_admitted
 from .missed_route import is_missed_route_feedback
 from .omh_help import is_omh_docs_question
 from .trigger_language_packs import (
+    ORIGIN_SHIPPED,
     ORIGIN_USER,
     TriggerLanguagePack,
     is_latin_script,
@@ -4646,6 +4647,28 @@ def user_trigger_pack_phrase_match(query: str | RoutingQuery) -> tuple[str, str]
         if matcher(normalized_query, normalized_trigger):
             return (skill, phrase)
     return ("", "")
+
+
+@lru_cache(maxsize=1)
+def _shipped_trigger_pack_cues() -> tuple[tuple[str, str, str], ...]:
+    """Index authored cue labels by the same skill and trigger fold the scorer reports."""
+    return tuple(
+        (skill, phrase, normalized_phrase(phrase))
+        for pack in _trigger_pack_packs()
+        if pack.origin == ORIGIN_SHIPPED
+        for skill, phrases in pack.skills
+        for phrase in phrases
+    )
+
+
+def shipped_trigger_pack_matches(query: str | RoutingQuery) -> dict[tuple[str, str], str]:
+    """Candidates for the hint bridge. Only the router can confirm which actually scored."""
+    normalized = RoutingQuery.coerce(query).normalized
+    return {
+        (skill, f"trigger:{folded}"): phrase
+        for skill, phrase, folded in _shipped_trigger_pack_cues()
+        if folded in normalized and _trigger_phrase_match(normalized, folded)
+    }
 
 
 @lru_cache(maxsize=1)

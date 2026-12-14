@@ -450,6 +450,10 @@ def _record_shape_ok(raw: object) -> bool:
     # The fast mark `define` decided once (`fast_ineligible`); a run defined without it has no key.
     if "fast" in raw and not isinstance(raw["fast"], bool):
         return False
+    if "kanban_dispatch" in raw and not (
+        isinstance(raw["kanban_dispatch"], str) and re.fullmatch(r"[0-9a-f]{64}", raw["kanban_dispatch"])
+    ):
+        return False
     # The person's pause (`pause`); a run never paused, or resumed since, has no key.
     if "paused_at" in raw and _number(raw["paused_at"]) is None:
         return False

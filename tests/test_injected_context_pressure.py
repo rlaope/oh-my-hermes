@@ -1208,6 +1208,13 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
         self.assertEqual(with_comment, bare)
         self.assertNotIn("ulw-work", with_comment)
 
+    def test_first_turn_shipped_pack_hint_survives_the_kanban_frame(self):
+        message = "сделай ревью кода, проверь код на баги"
+        bare = self._turn(message, session="ru-bare")
+        framed = self._turn(self._card(body=message, comment=self._COMMENT), session="ru-card")
+        self.assertIn("selected=code-review", bare)
+        self.assertEqual(framed, bare)
+
     def test_initial_worker_turn_falls_back_to_title_when_body_is_missing(self):
         bare = self._turn(self._BODY, session="kb-title-bare")
         no_body = self._turn(self._card(body=None, title=self._BODY, comment=self._COMMENT), session="kb-title-only")
