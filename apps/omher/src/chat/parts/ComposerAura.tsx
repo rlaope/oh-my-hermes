@@ -1,13 +1,5 @@
-// Antigravity-inspired frosted composer effect on a persistent, zero-flicker, ultra-lightweight canvas:
-//  - Static sculpted organic snowdrifts, radial aurora bloom, and branching corner ice crystals are pre-rendered to
-//    an offscreen cache canvas (rebuilt ONLY on resize or theme/palette change) -> < 0.3ms/frame steady CPU!
-//  - Always-on ambient multi-depth snowfall with soft two-pass halo dots (no per-particle createRadialGradient).
-//  - Tactile keystroke & send particle bursts erupting near the typing position with parabolic arcs, 4-point crystal
-//    glints, and a localized luminous ripple traveling smoothly along the snowdrift crest.
-//  - Mount-once rAF lifecycle (empty deps), MutationObserver palette sync (zero getComputedStyle polling in rAF),
-//    and automatic pause when document.hidden is true.
-//  - Honours Settings › Appearance › Composer aura, disables under flat Hermes palette and prefers-reduced-motion,
-//    and avoids `ctx.moveTo` per `tests/test_omher_boundary.py`.
+// Frost stays on the visible canvas. Only the strip behind falling snow, ripples and sparks
+// needs a saved copy, even when attachments or a multiline draft make the composer very tall.
 import { useEffect, useRef } from "react";
 
 type RGB = [number, number, number];
@@ -67,11 +59,12 @@ const sampleGrad = (a1: RGB, a2: RGB, a3: RGB, u: number): RGB =>
 
 const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 
-// Matches .composer-aura CSS inset: left/right -20px, top -66px, bottom -6px
+// Matches .composer-aura in chat.css. The deepest needle ends at most 2 + 30 + 20px below the rim.
 const PAD_X = 20;
 const PAD_TOP = 66;
-const PAD_BOT = 6;
 const BOX_R = 16;
+// Sparks stop at the rim + 1px. Even the largest glow (1.43 * 1.07 * 2.4) fits with room for antialiasing.
+const BAND_HEIGHT = PAD_TOP + 8;
 
 /** Pre-render a tiny silky radial glow sprite (no hard disc edge, zero per-frame gradient allocations). */
 function makeGlowSprite(col: RGB, peakAlpha: number): HTMLCanvasElement {
@@ -133,7 +126,6 @@ function drawCrystalStar(ctx: CanvasRenderingContext2D, x: number, y: number, ar
 }
 
 export function ComposerAura({
-  active,
   typing,
   running,
   spark,
@@ -151,67 +143,54 @@ export function ComposerAura({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef({
-    active,
+    enabled: false,
     typing,
     running,
-    spark,
-    caretFrac,
-    burst: 0,
     sendWave: -1,
     pendingPops: 0,
     pendingOriginU: 0.25,
   });
   const prevPulseRef = useRef(pulse);
   const prevSparkRef = useRef(spark);
-  const kickRef = useRef<(() => void) | null>(null);
 
-  stateRef.current.active = active;
   stateRef.current.typing = typing;
   stateRef.current.running = running;
-  stateRef.current.spark = spark;
-  stateRef.current.caretFrac = caretFrac;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
+    const motion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // Offscreen static backdrop cache (aurora bloom + sculpted snowbank + organic corner frost)
     const cache = document.createElement("canvas");
-    const cctx = cache.getContext("2d");
-    // Cached feathered particle glow sprites (rebuilt only on palette/theme change — zero hard disc rings!)
+    cache.width = 0;
+    const band = cache.getContext("2d");
+    if (!band) return;
     let sprites: { c1: HTMLCanvasElement; c2: HTMLCanvasElement; c3: HTMLCanvasElement; white: HTMLCanvasElement } | null = null;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let width = Math.max(240, canvas.clientWidth || 700);
-    let height = Math.max(120, canvas.clientHeight || 148);
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    let width = 0;
+    let boxH = 0;
+    let dpr = 1;
 
-    let pal: { a1: RGB; a2: RGB; a3: RGB; dark: boolean; hermes: boolean } = {
+    let pal: { a1: RGB; a2: RGB; a3: RGB; dark: boolean; name: string | null } = {
       a1: [166, 70, 196],
       a2: [235, 109, 184],
       a3: [244, 152, 206],
       dark: true,
-      hermes: false,
+      name: null,
     };
 
     const rebuildBackdrop = () => {
-      cache.width = Math.round(width * dpr);
-      cache.height = Math.round(height * dpr);
-      if (!cctx) return;
+      const cctx = ctx;
+      cctx.setTransform(1, 0, 0, 1, 0, 0);
+      cctx.clearRect(0, 0, canvas.width, canvas.height);
       cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      cctx.clearRect(0, 0, width, height);
-      if (pal.hermes) {
-        sprites = null;
-        return;
-      }
 
       const { a1, a2, a3, dark } = pal;
       const haloPeak = dark ? 0.42 : 0.3;
-      sprites = {
+      sprites ??= {
         c1: makeGlowSprite(mixRgb(a1, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
         c2: makeGlowSprite(mixRgb(a2, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
         c3: makeGlowSprite(mixRgb(a3, [255, 255, 255], dark ? 0.3 : 0.12), haloPeak),
@@ -222,7 +201,6 @@ export function ComposerAura({
       const boxR = width - PAD_X;
       const boxT = PAD_TOP;
       const boxW = Math.max(60, boxR - boxL);
-      const boxH = Math.max(44, height - PAD_TOP - PAD_BOT);
       // Inset crest strictly inside the flat top rim between the 16px rounded corners (zero overhang!)
       const crestL = boxL + BOX_R + 2;
       const crestR = boxR - BOX_R - 2;
@@ -381,38 +359,38 @@ export function ComposerAura({
         }
       }
       cctx.restore();
+      // Copy whole device pixels so fractional display scales never leave a seam through the frost.
+      band.clearRect(0, 0, cache.width, cache.height);
+      band.drawImage(canvas, 0, 0, cache.width, cache.height, 0, 0, cache.width, cache.height);
     };
 
-    const readPalette = () => {
+    const syncBackdrop = () => {
       const root = document.documentElement;
       const name = root.getAttribute("data-palette");
       const dark = root.getAttribute("data-theme") !== "light";
-      const st = getComputedStyle(root);
-      const a1 = parseHexOrRgb(st.getPropertyValue("--a1"), [166, 70, 196]);
-      const a2 = parseHexOrRgb(st.getPropertyValue("--a2"), [235, 109, 184]);
-      const a3 = parseHexOrRgb(st.getPropertyValue("--a3"), [244, 152, 206]);
-      pal = { a1, a2, a3, dark, hermes: name === "hermes" };
-      rebuildBackdrop();
-    };
-
-    const syncSize = () => {
-      const nw = Math.max(240, Math.round(canvas.clientWidth || 700));
-      const nh = Math.max(120, Math.round(canvas.clientHeight || 148));
+      const nw = Math.max(240, canvas.clientWidth);
+      // The corner radius saturates at 48px and needles at 30px. Taller drafts no longer change either.
+      const nh = Math.max(48, Math.min(83, canvas.parentElement?.clientHeight ?? 83));
       const ndpr = Math.min(2, window.devicePixelRatio || 1);
-      if (nw === width && nh === height && ndpr === dpr && canvas.width > 0) return;
+      if (!sprites || name !== pal.name || dark !== pal.dark) {
+        const st = getComputedStyle(root);
+        const a1 = parseHexOrRgb(st.getPropertyValue("--a1"), [166, 70, 196]);
+        const a2 = parseHexOrRgb(st.getPropertyValue("--a2"), [235, 109, 184]);
+        const a3 = parseHexOrRgb(st.getPropertyValue("--a3"), [244, 152, 206]);
+        pal = { a1, a2, a3, dark, name };
+        sprites = null;
+      } else if (nw === width && nh === boxH && ndpr === dpr) return;
+      const w = Math.round(nw * ndpr);
+      const h = Math.round(canvas.clientHeight * ndpr);
+      const bandH = Math.ceil(BAND_HEIGHT * ndpr);
+      if (canvas.height !== h) canvas.height = h;
+      if (cache.height !== bandH) cache.height = bandH;
+      if (canvas.width !== w) canvas.width = cache.width = w;
       width = nw;
-      height = nh;
+      boxH = nh;
       dpr = ndpr;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
       rebuildBackdrop();
     };
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    readPalette();
-
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null;
-    ro?.observe(canvas);
 
     let seed = 20261211;
     const rand = () => {
@@ -464,28 +442,28 @@ export function ComposerAura({
       });
     };
 
-    for (let i = 0; i < 30; i++) flakes.push(spawnFlake(true));
-
-    const mo =
-      typeof MutationObserver !== "undefined"
-        ? new MutationObserver(() => {
-            readPalette();
-            kickRef.current?.();
-          })
-        : null;
-    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-palette", "data-theme"] });
-
     let lastTime = performance.now();
+    let disposed = false;
+    let onScreen = typeof IntersectionObserver === "undefined";
+
+    const pause = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      const st = stateRef.current;
+      st.enabled = false;
+      st.pendingPops = 0;
+      st.sendWave = -1;
+      pops.length = ripples.length = 0;
+      sprites = null;
+      // Explicit CSS dimensions keep the layout observable while the bitmaps are released.
+      if (canvas.width) canvas.width = 0;
+      if (cache.width) cache.width = 0;
+    };
 
     const frame = (now: number) => {
       timer = null;
-      if (document.hidden || pal.hermes) {
-        if (pal.hermes) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, width, height);
-        }
-        return;
-      }
+      if (disposed) return;
+      if (document.hidden || !onScreen || motion?.matches) return pause();
 
       const st = stateRef.current;
       const busy = pops.length > 0 || ripples.length > 0 || st.pendingPops > 0 || st.sendWave >= 0 || st.typing || st.running;
@@ -510,19 +488,15 @@ export function ComposerAura({
         if (ripples.length > 6) ripples.shift();
       }
 
-      st.burst = Math.max(0, st.burst - dt * 1.55);
       if (st.sendWave >= 0) {
         st.sendWave += dt * 1.6;
         if (st.sendWave > 1.35) st.sendWave = -1;
       }
 
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cache.width, cache.height);
+      ctx.drawImage(cache, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      // Composite pre-rendered snowbank, feathered aurora bloom, and corner ice crystals in one fast blit
-      if (cache.width > 0 && cache.height > 0) {
-        ctx.drawImage(cache, 0, 0, width, height);
-      }
 
       const { a1, a2, a3, dark } = pal;
       const t = now * 0.001;
@@ -683,29 +657,47 @@ export function ComposerAura({
         }
       }
 
-      // Timer-paced draw loop (45fps during typing/sparks, ~30fps calm ambient): smooth and never stalls IPC/VSync.
-      timer = setTimeout(() => {
-        if (!document.hidden && !pal.hermes) frame(performance.now());
-        else timer = null;
-      }, busy ? 22 : 34);
+      timer = setTimeout(() => frame(performance.now()), busy ? 22 : 34);
     };
 
-    kickRef.current = () => {
-      if (!document.hidden && !pal.hermes && !timer) {
+    const sync = () => {
+      if (disposed) return;
+      if (
+        !onScreen || document.hidden || motion?.matches ||
+        document.documentElement.getAttribute("data-palette") === "hermes" ||
+        !canvas.clientWidth || !canvas.clientHeight
+      ) return pause();
+      syncBackdrop();
+      if (!flakes.length) {
+        for (let i = 0; i < 30; i++) flakes.push(spawnFlake(true));
+      }
+      stateRef.current.enabled = true;
+      if (timer === null) {
         lastTime = performance.now();
         timer = setTimeout(() => frame(performance.now()), 16);
       }
     };
-    const onVis = () => {
-      if (!document.hidden) kickRef.current?.();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    if (!pal.hermes) kickRef.current();
+    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
+      onScreen = !!entries.at(-1)?.isIntersecting;
+      sync();
+    }) : null;
+    io?.observe(canvas);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(canvas.parentElement ?? canvas);
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null;
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-palette", "data-theme"] });
+    motion?.addEventListener("change", sync);
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("resize", sync);
+    sync();
 
     return () => {
-      kickRef.current = null;
-      document.removeEventListener("visibilitychange", onVis);
-      if (timer) clearTimeout(timer);
+      disposed = true;
+      pause();
+      window.removeEventListener("resize", sync);
+      document.removeEventListener("visibilitychange", sync);
+      motion?.removeEventListener("change", sync);
+      io?.disconnect();
       ro?.disconnect();
       mo?.disconnect();
     };
@@ -713,20 +705,17 @@ export function ComposerAura({
 
   useEffect(() => {
     const st = stateRef.current;
-    if (pulse !== prevPulseRef.current) {
-      prevPulseRef.current = pulse;
-      st.burst = Math.min(1.0, st.burst + 0.38);
+    if (st.enabled && pulse !== prevPulseRef.current) {
       st.pendingPops = Math.min(24, st.pendingPops + 6);
       st.pendingOriginU = Math.max(0.06, Math.min(0.94, caretFrac));
     }
-    if (spark && !prevSparkRef.current) {
-      st.burst = 1.0;
+    if (st.enabled && spark && !prevSparkRef.current) {
       st.sendWave = 0;
       st.pendingPops = Math.min(36, st.pendingPops + 18);
     }
+    prevPulseRef.current = pulse;
     prevSparkRef.current = spark;
-    kickRef.current?.();
-  }, [active, typing, running, spark, pulse, caretFrac]);
+  }, [spark, pulse, caretFrac]);
 
-  return <canvas ref={canvasRef} className="composer-aura" aria-hidden="true" data-testid="composer-aura" />;
+  return <canvas ref={canvasRef} width={0} height={0} className="composer-aura" aria-hidden="true" data-testid="composer-aura" />;
 }

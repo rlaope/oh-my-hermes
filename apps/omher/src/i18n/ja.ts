@@ -3711,6 +3711,7 @@ export const ja: Record<Key, string> = {
   "rooms.deny": "拒否",
   "rooms.retry": "再試行",
   "rooms.discard": "破棄",
+  "rooms.showHistory": "ルームの履歴をすべて表示",
   "rooms.reply": "返信",
   "rooms.replyingTo": "{who} へ返信中",
   "rooms.attach": "ファイルを添付",

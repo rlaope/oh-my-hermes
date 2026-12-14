@@ -3711,6 +3711,7 @@ export const zh: Record<Key, string> = {
   "rooms.deny": "拒绝",
   "rooms.retry": "重试",
   "rooms.discard": "丢弃",
+  "rooms.showHistory": "显示完整的讨论室记录",
   "rooms.reply": "回复",
   "rooms.replyingTo": "正在回复 {who}",
   "rooms.attach": "添加附件",

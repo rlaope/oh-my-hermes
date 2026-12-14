@@ -209,9 +209,7 @@ test.describe("the character picker", () => {
     }
   });
 
-  test("search narrows the list; an added VRM file is drawn at once, kept over a reload, and removing it brings Nous back", async ({ page }) => {
-    // Loads and reloads full VRM models ~10 times (add, keyboard pick, reload, 4-switch GPU leak check, remove, reload)
-    test.slow();
+  async function openWithMina(page: Page) {
     await openHer(page);
     const dock = page.getByTestId("her-dock");
     await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
@@ -235,6 +233,12 @@ test.describe("the character picker", () => {
     await expect(panel).toHaveCount(0);
     await expect(button).toHaveText("Mina");
     const mina = (await dock.getAttribute("data-character"))!;
+    return { dock, button, panel, items, shipped, mina };
+  }
+
+  test("search narrows the list; an added VRM file is drawn at once, kept over a reload, and removing it brings Nous back", async ({ page }) => {
+    test.slow();
+    const { dock, button, panel, items, shipped, mina } = await openWithMina(page);
 
     // search: by part of the name, any case; nothing found says so
     await button.click();
@@ -273,18 +277,6 @@ test.describe("the character picker", () => {
     await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
     await expect(button).toHaveText("Mina");
 
-    // switching back and forth holds no more on the GPU than one character does
-    await expect.poll(async () => (await gpu(page)).textures).toBeGreaterThan(0);
-    const one = await gpu(page);
-    for (const id of ["nous", mina, "nous", mina]) {
-      await button.click();
-      await page.locator(`[data-testid="her-pick-item"][data-id="${id}"]`).click();
-      await expect(dock).toHaveAttribute("data-character", id);
-      await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-    }
-    await expect.poll(async () => (await gpu(page)).textures).toBe(one.textures);
-    expect((await gpu(page)).geometries).toBe(one.geometries);
-
     // removing the one drawn brings Nous back, also after a restart
     await button.click();
     await page.locator(`[data-testid="her-pick-item"][data-id="${mina}"]`).getByTestId("her-pick-remove").click();
@@ -297,6 +289,30 @@ test.describe("the character picker", () => {
     await expect(dock).toHaveAttribute("data-character", "nous");
     await button.click();
     await expect(items).toHaveCount(shipped);
+  });
+
+  test("four switches between Nous and the added VRM retain only one character on the GPU", async ({ page }) => {
+    test.slow();
+    const { dock, button, mina } = await openWithMina(page);
+
+    // Start with a fresh renderer holding only the saved character.
+    await page.reload();
+    await reopenHer(page);
+    await expect(dock).toHaveAttribute("data-character", mina);
+    await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expect(dock).not.toHaveAttribute("data-fallback");
+    await expect.poll(async () => (await gpu(page)).textures).toBeGreaterThan(0);
+    const one = await gpu(page);
+    expect(one.geometries).toBeGreaterThan(0);
+    for (const id of ["nous", mina, "nous", mina]) {
+      await button.click();
+      await page.locator(`[data-testid="her-pick-item"][data-id="${id}"]`).click();
+      await expect(dock).toHaveAttribute("data-character", id);
+      await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+      await expect(dock).not.toHaveAttribute("data-fallback");
+    }
+    await expect.poll(async () => (await gpu(page)).textures).toBe(one.textures);
+    expect((await gpu(page)).geometries).toBe(one.geometries);
   });
 
   test("a file that is not a VRM is refused; a kept file that does not load leaves Nous and says so", async ({ page }) => {

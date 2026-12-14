@@ -12130,12 +12130,17 @@ SILENCE_MARKERS = frozenset({"[SILENT]", "SILENT", "NO_REPLY", "NO REPLY"})
 def silence_marker(text) -> bool:
     """Whether an answer is only Hermes' silence token: Hermes' own exact test when it imports, else the bare tokens.
     A reply that merely mentions one is an answer."""
-    if not isinstance(text, str) or not text.strip():
+    stripped = text.strip() if isinstance(text, str) else ""
+    if not stripped:
         return False
+    # Backticks are symbols, so Hermes versions that strip punctuation leave inline code intact.
+    # Only unwrap a known token covering the whole reply. Let Hermes decide the bare token.
+    if stripped.startswith("`") and stripped.endswith("`") and stripped[1:-1].upper() in SILENCE_MARKERS:
+        text = stripped[1:-1]
     try:
         from gateway.response_filters import is_intentional_silence_response
     except ImportError:
-        return " ".join(text.strip().upper().split()).strip("`*_. ") in SILENCE_MARKERS
+        return " ".join(text.upper().split()).strip("*_. ") in SILENCE_MARKERS
     return is_intentional_silence_response(text) is True
 
 
