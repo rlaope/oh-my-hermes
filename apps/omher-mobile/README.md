@@ -2,7 +2,9 @@
 
 A phone and tablet client for Hermes bots on your SSH servers. Each connection
 has its own bridge. Choose a bot under its server to open its main chat, dictate
-a draft, read a reply aloud or start a voice call. Activity and Needs collect
+a draft, read a reply aloud or start a voice call. A message you send from the
+phone shows in the same chat on the desktop app, and one sent there shows on
+the phone. Activity and Needs collect
 events and requests from connected bots. An offline server cannot receive
 messages. Its drafts stay in the running app until you reconnect or leave.
 There is no background push service, desktop terminal, file upload or shared room.

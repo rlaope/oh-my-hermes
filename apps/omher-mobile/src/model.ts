@@ -68,7 +68,7 @@ type Snapshot = { servers: readonly ServerView[]; activity: readonly Activity[] 
 
 const EVENTS = new Set([
   "turn.start", "turn.end", "delta", "message", "progress", "status", "thinking", "tool.start", "tool.end",
-  "bot.status", "chat.bg", "chat.lost", "chat.reset", "approval.request", "clarify.request", "prompt.expired",
+  "bot.status", "chat.bg", "chat.lost", "chat.reset", "chat.said", "approval.request", "clarify.request", "prompt.expired",
   "voice.stt.partial", "voice.stt.final", "voice.stt.error", "voice.tts.start", "voice.tts.chunk",
   "voice.tts.end", "voice.tts.fallback",
 ]);

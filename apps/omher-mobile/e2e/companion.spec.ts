@@ -110,6 +110,40 @@ test("same-name chats stay isolated and transport loss retains the draft", async
   expect(saved).not.toContain(south.token);
 });
 
+test("a message sent from another device shows once in the phone's chat, also after it is reopened", async ({ page, bridges }) => {
+  const { north, south } = bridges;
+  await north.call("mock.clearHistory", { bot });
+  await page.goto("/");
+  await addServer(page, "north", north);
+  await addServer(page, "south", south);
+  await openChat(page, "north", north);
+  const mine = page.locator('[data-testid="chat-message"][data-role="user"]').filter({ hasText: "Typed on the desktop" });
+  await expect(mine).toHaveCount(0);
+
+  // the fixture's call goes over its own socket: to the bridge, a page of another device
+  await north.call("mock.answer", { bot, text: "Desktop reply." });
+  await north.call("chat.send", { bot, text: "Typed on the desktop" });
+  await expect(mine).toHaveCount(1);
+  await expect(page.getByTestId("chat-message").getByText("Desktop reply.", { exact: true })).toBeVisible();
+  const order = await page.getByTestId("chat-message").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-role")));
+  expect(order.slice(-2)).toEqual(["user", "assistant"]);
+
+  // the phone's own message is drawn once, when it is typed
+  await send(page, north, "Typed on the phone", "Phone reply.");
+  await expect(page.locator('[data-testid="chat-message"][data-role="user"]').filter({ hasText: "Typed on the phone" })).toHaveCount(1);
+
+  // the other server's chat has none of it, and reopening this one reads it from Hermes: still once
+  await openChat(page, "south", south);
+  await expect(page.getByText("Typed on the desktop")).toHaveCount(0);
+  const reads = (await north.calls("chat.open")).length;
+  await openChat(page, "north", north);
+  await expect.poll(async () => (await north.calls("chat.open")).length).toBeGreaterThan(reads);
+  // the read's row took the place of the one drawn live: it carries Hermes' id, no longer the waiting one's
+  await expect(mine).toHaveAttribute("data-message-id", /^(?!q-)/);
+  await expect(page.getByTestId("chat-message").getByText("Desktop reply.", { exact: true })).toBeVisible();
+  await expect(mine).toHaveCount(1);
+});
+
 test("approval IDs can coincide on both bridges without either answering the other", async ({ page, bridges }) => {
   const { north, south } = bridges;
   await page.goto("/");

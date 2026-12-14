@@ -582,3 +582,30 @@ it("accepts only the iOS navigation intents", () => {
   expect(readShortcut("voice.start")).toBeNull();
   expect(readShortcut({ intent: "voice" })).toBeNull();
 });
+
+describe("a message sent from another device", () => {
+  it("shows on the phone once, before its answer, in that server's main chat only", async () => {
+    const { bridge, sockets } = fakeBridge();
+    const store = new MobileStore({ servers: [north, south], bridge, save: vi.fn() });
+    await Promise.all([store.connect(north, TOKENS[0]), store.connect(south, TOKENS[1])]);
+    await Promise.all(routes.map((route) => store.open(route)));
+    const a = sockets.get(north.port)!;
+    const texts = (id: string) => store.view(id)!.turnState.chats[BOT.name].messages.map((message) => message.text);
+    const said = { id: "q-a1", input_id: "5b0c7c1e-7d0a-4c63-9a55-0d3f3f2f9a01", text: "From the desktop" };
+    a.emit("chat.said", said);
+    a.emit("chat.said", said);
+    // it is the person's own message: nothing new to read
+    expect(store.view(north.id)!.turnState.unread).toEqual({});
+    a.emit("turn.start");
+    a.emit("message", { id: "reply", text: "Desktop reply" });
+    a.emit("turn.end", { outcome: "done" });
+    expect(texts(north.id)).toEqual(["From the desktop", "Desktop reply"]);
+    expect(texts(south.id)).toEqual([]);
+    // a thread's message is not the phone's chat: the phone shows the main chat alone
+    a.emit("chat.said", { id: "q-a2", input_id: "9f1d2a44-0b6e-4f0e-8a51-6f2f6c1f7b02", text: "In a thread", session: "thread-1" });
+    expect(texts(north.id)).toEqual(["From the desktop", "Desktop reply"]);
+    // the phone's own send is drawn when typed; its bridge never says it back
+    await store.send(routes[0], "From the phone");
+    expect(texts(north.id)).toEqual(["From the desktop", "Desktop reply", "From the phone"]);
+  });
+});

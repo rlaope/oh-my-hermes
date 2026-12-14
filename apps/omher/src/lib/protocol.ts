@@ -1931,6 +1931,13 @@ export type AskSubagent = { id: string; name: string };
 
 export type BridgeEvent =
   | (EventBase & { event: "turn.start" })
+  /** A message of the person's that Hermes took from another page or another device, before the turn that answers it.
+   *  Each device runs its own bridge, and Hermes sends a chat's pending list to every one attached to it. Said once
+   *  per message, and never to the page whose own `chat.send` it is. `id` is the id `chat.open` gives the same row
+   *  while Hermes holds it (`q-<admission>`, or `s-<admission>` once its turn started), `input_id` the one that
+   *  `chat.send` answered, `text` the words as typed. `queued`: it waits behind another turn. Main chat, threads and
+   *  the oh-my-her chat; never a folder chat. */
+  | (EventBase & { event: "chat.said"; id: string; input_id: string; text: string; reply_to?: ReplyRef; queued?: boolean })
   /** What Hermes now says of the chat's lost turns (`session.info`'s `pending`): one discarded elsewhere, or a new one. */
   | (EventBase & { event: "chat.lost"; lost: LostTurn[] })
   /** `retry`: the agent tries the turn again by itself (OmO's `auto_retry_start`); the line says which try.

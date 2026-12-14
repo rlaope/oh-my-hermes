@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a message sent from another device shows in the chat on every device.** Each device runs its own bridge,
+  and a turn's events carried only the bot's answer, so a message sent from the phone (typed or spoken) left the
+  desktop chat with answers and no questions above them until the chat was read again, and the reverse. Each bridge
+  now says the person's message from Hermes' own pending list of the chat (`chat.said`), once and before its turn,
+  to every page except the one that sent it; the chat draws it as the person's and a later read never draws it
+  twice. It covers a bot's main chat, its threads and the oh-my-her chat (the phone shows the main chat). A message
+  steered into a running turn is still shown only where it was typed until the chat is read again.
 - **Hermes Desktop: the pane's AGENTS section no longer says a chat has no subagents while one runs, and can list
   every chat's (#3580 by @AnthonyFrancis).** A dag run's child that no node of the run binds was drawn under DAG's
   "Outside DAG" group but left out of AGENTS, which then read "No subagents or routes in this chat". AGENTS now lists

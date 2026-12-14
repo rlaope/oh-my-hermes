@@ -235,8 +235,12 @@ export type MessageItem = {
   steerPending?: boolean;
   /** A receipt returned this row unread; a late queued reply must not undo its held fallback. */
   steerLeftover?: boolean;
-  /** user rows only: the input id `chat.send` answered for it (a split task card names its message by this id). */
+  /** user rows only: the input id `chat.send` answered for it (a split task card names its message by this id), or
+   *  the one `chat.said` named for a message sent from another page or device. */
   inputId?: string;
+  /** user rows only: sent from another page or another device and drawn when the bridge said so (`chat.said`), at this
+   *  time (ms). A read asked for before then cannot know the message, and does not take the row away. */
+  saidAt?: number;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
    *  time (ms); 0 when the time is not known. Messenger-style "Read" under the person's last message. A send that
    *  failed, a refused or uncertain steer, or one the turn dropped unread never carries it. */
@@ -1456,6 +1460,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   // which local rows the transcript already holds
   const transcript = server.filter((m) => !(m.kind === "user" && m.waiting));
   const lastServerTs = transcript.length ? transcript[transcript.length - 1].ts : 0;
+  const had = new Set(chat.items.map((i) => i.id));
   const keep = chat.items.filter((i) => {
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
     // a thread's task card from Hermes' queue, before its row was saved (`s-<admission>`): this read says it again
@@ -1508,6 +1513,15 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     // already started and it reads "Read"
     // `s-<admission>`: the person's message of the turn that had just started, before Hermes saved it; the same holds
     if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) {
+      // sent from another device after this read was asked for (`chat.said`): Hermes took it while the reply was on
+      // its way, so the reply says nothing of it. Dropped here, the answer came with no question above it. The reply
+      // has it when it names the same admission, or brings a row this chat did not hold yet with the same words (an
+      // older message that reads the same is not it)
+      if (i.saidAt !== undefined && i.saidAt >= since) {
+        const aid = i.id.replace(/^[qs]-/, "");
+        const has = server.some((s) => s.kind === "user" && (s.id === `q-${aid}` || s.id === `s-${aid}` || (!had.has(s.id) && s.text === i.text && s.ts >= i.ts - 120)));
+        if (!has) return true;
+      }
       // what only this app has (the pictures sent with it, the text as typed) moves to the row this read shows for
       // it: the next `s-` row once its turn starts, or the saved one. Dropped here, the picture left the bubble the
       // moment Hermes took the message from its queue
@@ -1812,6 +1826,30 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return state.chats[bot] ? touchChat(state, bot, (c) => ({ ...c, lost: ev.lost })) : state;
     case "steer.leftover":
       return touchChat(state, bot, (c) => settleSteers(c, ev));
+    case "chat.said":
+      // the person's own message, sent from another page or another device: theirs here too. Not a new message to
+      // read (no unread count), and drawn once however often a bridge says it (it says it again after it reattached)
+      return touchChat(state, bot, (c) => {
+        if (typeof ev.id !== "string" || typeof ev.input_id !== "string" || typeof ev.text !== "string" || !ev.text) return c;
+        const aid = ev.id.replace(/^[qs]-/, "");
+        if (c.items.some((i) => i.kind === "user" && (i.inputId === ev.input_id || i.id === `q-${aid}` || i.id === `s-${aid}`))) return c;
+        const row: MessageItem = {
+          kind: "user",
+          id: ev.id,
+          ts: now / 1000,
+          text: ev.text,
+          inputId: ev.input_id,
+          saidAt: now,
+          ...(ev.reply_to ? { reply: replyOf(ev.reply_to) } : {}),
+          // behind another turn it waits, as a reopened chat shows it; else Hermes has it, as after this app's own send
+          ...(ev.queued ? { waiting: true } : { readAt: now }),
+        };
+        // Hermes can send a turn's start before the list that names its message: the message reads above that work
+        const live = !ev.queued && c.turn ? c.items.findIndex((i) => i.kind === "activity" && i.id === c.turn!.id) : -1;
+        const placed = withItems(c, live < 0 ? [...c.items, row] : [...c.items.slice(0, live), row, ...c.items.slice(live)]);
+        // one that waits behind the running turn reads under that turn's answer, as a message typed here does
+        return ev.queued && placed.turn && !placed.turn.before ? patchTurn(placed, (t) => ({ ...t, before: ev.id })) : placed;
+      });
     case "turn.start":
       return touchChat(state, bot, (c) => {
         const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
@@ -4190,12 +4228,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "watch.missed", bot, count: rows.length });
     opts.onWatchMissed?.(bot, rows, state);
   };
+  /** When a read of chat `key` was asked for, for `chat.opened`'s `since`. The bridge answers overlapping reads of
+   *  one chat with the first one's snapshot, so a read that starts while another is on its way counts from that
+   *  one's start: what the page drew in between (`chat.said`) is newer than the reply. `done` ends this read. */
+  const readsInFlight = new Map<string, number[]>();
+  const readStart = (key: string) => {
+    const at = now();
+    const open = readsInFlight.get(key) ?? [];
+    readsInFlight.set(key, [...open, at]);
+    return {
+      since: Math.min(at, ...open),
+      done: () => {
+        const left = (readsInFlight.get(key) ?? []).filter((t, n, all) => all.indexOf(at) !== n);
+        if (left.length) readsInFlight.set(key, left);
+        else readsInFlight.delete(key);
+      },
+    };
+  };
   /** `current`: false once a newer read of the chat has started (readChat), and then this read's answer is dropped. */
   const loadChat = async (bot: string, current: () => boolean = () => true) => {
     let res: ChatOpenResult;
-    const since = now();
+    const { since, done } = readStart(bot);
     try {
-      res = await bridge.request("chat.open", { bot });
+      res = await bridge.request("chat.open", { bot }).finally(done);
     } catch (e) {
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
       if (current() && (!state.chats[bot]?.stale || chatBridgeOpen(state, bot))) {
@@ -4588,9 +4643,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** `current`: false once this open was given up (openOnce), and then its answer is dropped. */
   const loadThread = async (bot: string, thread: string, current: () => boolean = () => true) => {
     const key = threadRoute(bot, thread);
-    const since = now();
+    const { since, done } = readStart(key);
     try {
-      const res = await threadReq("thread.open", { bot, thread });
+      const res = await threadReq("thread.open", { bot, thread }).finally(done);
       if (!current()) return;
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       restoreHeldQueue(key);

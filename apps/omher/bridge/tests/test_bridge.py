@@ -849,7 +849,11 @@ class EventMapping(BridgeCase):
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
             ev = [e for e in s.events if e["event"] != "bot.status"]
             kinds = [e["event"] for e in ev]
-            self.assertEqual(kinds[0], "turn.start")
+            # the recording starts with Hermes' pending list: the message of a turn this bridge did not send is said
+            # once, before that turn, however often the list names it (queued, then started)
+            self.assertEqual(kinds[:2], ["chat.said", "turn.start"])
+            self.assertEqual(kinds.count("chat.said"), 1)
+            self.assertEqual(ev[0]["text"], "Run the shell command `echo omher-probe` with the terminal tool, then reply with one short sentence.")
             self.assertEqual(kinds[-1], "turn.end")
             self.assertEqual(kinds[-2], "message")
             self.assertEqual(kinds.count("turn.start"), 1)

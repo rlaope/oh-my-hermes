@@ -1445,6 +1445,11 @@ function sendJson(sock, obj) {
 function broadcast(ev) {
   for (const c of clients) sendJson(c, ev);
 }
+// The bridge's `chat.said`: the person's message, to every page but the one whose `chat.send` it is (that page drew it
+// when it was typed). A test's own `chat.send` over a second socket is a message from another device.
+function saidToOthers(sock, bot, fields) {
+  for (const c of clients) if (c !== sock) sendJson(c, { event: "chat.said", bot, ...fields });
+}
 
 function attach(sock, onText) {
   let buf = Buffer.alloc(0);
@@ -2035,7 +2040,7 @@ const OPS = {
     if (turns[key]) endTurn(key, "interrupted", { drop: true });
     return {};
   },
-  "chat.send": (p) => {
+  "chat.send": (p, sock) => {
     const b = needBot(p);
     const text = needStr(p, "text");
     if (p.attachment_ids !== undefined) {
@@ -2088,6 +2093,10 @@ const OPS = {
           setTimeout(() => broadcast({ event: "session.title", bot: b.name, session: p.session, title: f.title }), 0);
         }
       }
+      // a thread's or the oh-my-her chat's message is said in that chat; a folder chat is one bridge's alone
+      // (the task the bridge sends for the bot into a thread it opened is that thread's card, never a message)
+      if ((f.thread || f.her) && !splitShown(text))
+        saidToOthers(sock, b.name, { session: p.session, id: `q-${nextId("adm")}`, input_id, text, ...(turns[key] ? { queued: true } : {}) });
       // a message the app held (steer queue, `queued`) waits behind a still-running turn, as Hermes' own FIFO does
       if (turns[key]) (queues[key] ??= []).push(text);
       else startTurn(key, splitShown(text)?.task ?? text, f);
@@ -2104,6 +2113,7 @@ const OPS = {
     history[b.name].push({ id: rowId, role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
     // the bridge's split_asked: the words, Hermes' row id and the input id, for the turn that answers this message
     const said = !text.trimStart().startsWith("/") ? { text: text.trim(), id: rowId, input: input_id } : null;
+    saidToOthers(sock, b.name, { id: `q-${nextId("adm")}`, input_id, text, ...(reply_to ? { reply_to } : {}), ...(turns[b.name] ? { queued: true } : {}) });
     if (turns[b.name]) {
       (queues[b.name] ??= []).push(text);
       (askedWaiting[b.name] ??= []).push(said);
@@ -4047,7 +4057,7 @@ function handleFrame(sock, text) {
   try {
     const fn = Object.hasOwn(OPS, op) ? OPS[op] : null;
     if (!fn) throw new OpError("unknown_op", `no such op: ${op}`);
-    const result = fn(params);
+    const result = fn(params, sock);
     if (result instanceof Promise) {
       result.then(
         (r) => sendJson(sock, { id, ok: true, result: r }),

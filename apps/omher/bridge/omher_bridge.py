@@ -12082,6 +12082,10 @@ def _steer_ack(row: dict) -> dict:
 BOT_TOOL = "message_agent"
 DELIVERY_ID = re.compile(r"[0-9a-f]{32,64}")  # tools/bot_live_delivery.py `_delivery_id`
 BOT_INPUT = re.compile(r"bot:([0-9a-f]{32,64})(:retry)?")  # gateway/session_bot.py `'bot:' + key`, `_retry_identity`
+# The input id an omher bridge mints for a person's send (`op_chat_send`: a uuid4): the only pending admission said
+# live as the person's message (`chat.said`). A teammate's delivery, a completion or a cron job's is none of them.
+SENT_INPUT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+SAID_MAX = 256  # admissions a chat remembers as said, and sends remembered by the page that made them
 DELIVERY_STATUS = re.compile(r"[a-z_]{1,24}")
 DELIVERY_REASON = re.compile(r"[a-z_]{1,40}")  # tools/bot_failure_reasons.py: a closed set of codes
 PROCESS_ID = re.compile(r"proc_[0-9a-f]{6,32}")  # tools/process_registry.py `proc_<12 hex>`
@@ -13929,6 +13933,7 @@ class FolderChat:
         self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
         self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
         self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        self.said: dict[str, None] = {}  # admissions whose message the pages have (`chat.said`, or a read's reply)
         self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         self.waking = False  # rule 59: the running turn is one a background completion opened
         self.split = False  # a thread opened from the bot's ```omher-thread``` block (its first message is the task)
@@ -14032,6 +14037,7 @@ class Conn:
         self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
         self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
         self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        self.said: dict[str, None] = {}  # admissions whose message the pages have (`chat.said`, or a read's reply)
         self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         self.waking = False  # rule 59: the running turn is one a background completion opened
         # rule 59: delivery id -> whom it was to (`to`), for each delivery this bot's own message_agent results acked, as
@@ -14209,6 +14215,7 @@ class Bridge:
         self.clients: set = set()
         self._send_locks: dict[object, asyncio.Lock] = {}
         self._broadcasts = 0
+        self.sent_by: dict[str, object] = {}  # input id of a `chat.send` -> the page that sent it (it holds that message)
         self.server = None
         self.port = 0
         self._env_lock = asyncio.Lock()
@@ -14408,6 +14415,8 @@ class Bridge:
         finally:
             self.clients.discard(ws)
             self._send_locks.pop(ws, None)
+            for iid in [i for i, page in self.sent_by.items() if page is ws]:
+                del self.sent_by[iid]
             if not self.clients:
                 await self._close_voice_streams()
                 await self._fail_closed_device_asks("omher desktop UI disconnected")
@@ -14417,14 +14426,17 @@ class Bridge:
             async with self._send_locks.get(ws) or contextlib.nullcontext():
                 await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
-    async def emit(self, event: str, bot: str, **fields) -> None:
+    async def emit(self, event: str, bot: str, *, skip=None, **fields) -> None:
+        """``skip``: one page that is not sent the event (it already holds what the event says)."""
         if not self.clients:
             return
         frame = {"event": event, "bot": bot, **fields}
         # Keep the common one-page path inline. If a second page just left, an earlier broadcast
         # may still be scheduled and an inline send would overtake it before it acquired its lock.
         if len(self.clients) == 1 and not self._broadcasts:
-            await self._send(next(iter(self.clients)), frame)
+            only = next(iter(self.clients))
+            if only is not skip:
+                await self._send(only, frame)
             return
         # A slow page must not delay this event reaching another. Keep per-page order, and wait for
         # all writes before the gateway pump reads the next event so background sends cannot pile up.
@@ -14434,7 +14446,7 @@ class Bridge:
             return
         self._broadcasts += 1
         try:
-            await asyncio.gather(*(self._send(ws, encoded) for ws in self.clients))
+            await asyncio.gather(*(self._send(ws, encoded) for ws in self.clients if ws is not skip))
         finally:
             self._broadcasts -= 1
 
@@ -14456,7 +14468,8 @@ class Bridge:
                 raise BridgeError("real_home_guarded", REAL_HOME_REFUSAL.format(op=frame["op"], home=self.home))
             if isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
                 fn = self._peer_op
-            out = await fn(frame)
+            # the page that sends a message drew it when it was typed: `chat.said` is for every other page
+            out = await (fn(frame, sender=ws) if fn == self.op_chat_send else fn(frame))
             after = None
             if isinstance(out, Reply):
                 out, after = out.result, out.after
@@ -15120,6 +15133,7 @@ class Bridge:
                 await out("chat.lost", lost=shown)
             t.pending_inputs = dict([(r["admission_id"], r["input_id"]) for r in p["pending"] if isinstance(r, dict)
                                      and isinstance(r.get("admission_id"), str) and isinstance(r.get("input_id"), str)][:64])
+            await self._say_pending(conn, chat, {"pending": p["pending"]})
             if chat is None:
                 await self._note_incoming(conn, p["pending"])
         elif typ == "status.update":
@@ -15421,6 +15435,57 @@ class Bridge:
                     self.unproved.pop(next(iter(self.unproved)))
         await self._chat_emit(conn, None, "bot.incoming", **found)
 
+    async def _say_pending(self, conn: Conn, chat: FolderChat | None, snap: dict, read: bool = False) -> None:
+        """A message of the person's that Hermes took from another page or another device, said to the pages once per
+        admission (`chat.said`). Hermes sends a chat's pending list to every bridge attached to it, whoever submitted,
+        and nothing else of a turn carries the person's words: without this a page that did not send drew the answer
+        and never the question. The row is said as `chat.open` shows it while Hermes holds it (`pending_turns`: the
+        same id and words, the bridge's own notes off), to every page but the one whose `chat.send` it is. Only an
+        input id an omher bridge mints is a person's send (`SENT_INPUT`); the task this bridge sent for the bot into a
+        thread it opened is that thread's card, never a message. A folder chat is this bridge's alone.
+
+        ``read``: ``snap`` is a read's snapshot, whose reply carries every row Hermes already saved, so each admission
+        it lists counts as said: a later pending list names a saved turn again, and it must not be drawn twice."""
+        t = chat or conn
+        rows = snap.get("pending")
+        if not isinstance(rows, list) or (chat is not None and chat.kind == "folder"):
+            return
+        raw = {r["admission_id"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("admission_id"), str)}
+        split = conn.split_threads.get(chat.id) if chat is not None and chat.kind == "thread" else None
+        shown = pending_turns(snap, conn.watch_names if chat is None else frozenset(), t.queued_seen, split)[2]
+        if chat is not None and chat.kind == "her":
+            shown = _strip_her_note(shown)
+        held = [a for a, r in sorted(raw.items(), key=lambda kv: kv[1].get("sequence") or 0)
+                if r.get("status") in ("queued", "started", "unknown")]
+        # Everything is marked before the first page write: the pump handles the next pending list while a write
+        # waits, and a list that came in between named the same turn again.
+        say: list[tuple[object, dict]] = []
+        for m in shown:
+            aid = m["id"][2:]  # `q-<admission>` or `s-<admission>`
+            row = raw.get(aid) or {}
+            iid = row.get("input_id")
+            if aid in t.said or m.get("kind") or not isinstance(iid, str) or not SENT_INPUT.fullmatch(iid):
+                continue
+            if row.get("automation") is True or row.get("display_kind") == "hidden":
+                continue
+            if chat is not None and chat.split and split_task_shown(row.get("text")) is not None:
+                continue  # the bot's task, sent before omher's record of the thread names its input id
+            t.said[aid] = None
+            # Hermes lists every message as queued for a moment before its turn starts: it waits only behind another
+            # (a running turn, or an admission ahead of it in the list: an earlier message, or a turn Hermes lost)
+            waits = m.get("queued") is True and (t.in_turn or held[:1] != [aid])
+            fields = {"id": m["id"], "input_id": iid, "text": m["text"],
+                      **({"reply_to": m["reply_to"]} if m.get("reply_to") else {}), **({"queued": True} if waits else {}),
+                      **({"session": chat.id} if chat is not None else {})}
+            say.append((self.sent_by.pop(iid, None), fields))
+        if read:
+            for aid in raw:
+                t.said.setdefault(aid, None)
+        while len(t.said) > SAID_MAX:
+            t.said.pop(next(iter(t.said)))
+        for sender, fields in say:
+            await self.emit("chat.said", conn.name, skip=sender, **fields)
+
     async def _note_incoming(self, conn: Conn, pending: list) -> None:
         """The teammates' messages among the Bot Chat's pending admissions (rule 59). An input id and a text are what any
         client may submit, so one is drawn live only once Hermes' own receipt of that delivery in this bot's profile
@@ -15620,6 +15685,7 @@ class Bridge:
         conn.main_id = snap["session_id"]
         conn.main_stored = snap.get("stored_session_id") or conn.main_id
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
+        await self._say_pending(conn, None, snap, read=True)
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
         conn.cli_turns = _cli_viewer(snap)
@@ -15711,7 +15777,9 @@ class Bridge:
             raise BridgeError("not_found", "no such folder chat")
         return chat.runtime_id, chat
 
-    async def op_chat_send(self, p) -> dict:
+    async def op_chat_send(self, p, sender=None) -> dict:
+        """``sender``: the page whose frame this is (None when the bridge sends for the bot); it is not sent the
+        `chat.said` of its own message."""
         text = p.get("text")
         if not isinstance(text, str) or not text.strip():
             raise BridgeError("bad_request", "missing text")
@@ -15832,9 +15900,14 @@ class Bridge:
                 conn.split_sends.append(send)
                 while len(conn.split_sends) > 32:
                     conn.split_sends.pop(0)
+            if sender is not None:  # listed before the submit: Hermes' pending list can beat its reply
+                self.sent_by[input_id] = sender
+                while len(self.sent_by) > SAID_MAX:
+                    self.sent_by.pop(next(iter(self.sent_by)))
             try:
                 res = await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
             except Exception:
+                self.sent_by.pop(input_id, None)
                 if send is not None:
                     conn.split_sends = [s for s in conn.split_sends if s is not send]
                 raise
@@ -15991,6 +16064,7 @@ class Bridge:
         t.pending_inputs.clear()
         t.acked.clear()
         t.woken.clear()
+        t.said.clear()
         t.carded.clear()
         t.waking = False
         t.steered = False
@@ -17414,6 +17488,12 @@ class Bridge:
         async def run() -> Reply:
             conn = await self._conn(bot_name)
             tid = self._thread_known(conn, tid_arg)
+            # a thread this run did not open: omher's record says whether the bot opened it. Read before the thread is
+            # attached, so nothing waits between its first event and the read's own count of what Hermes holds
+            if tid not in conn.split_threads:
+                found = (await asyncio.to_thread(split_thread_records, self.omher_home, conn.name)).get(tid)
+                if found is not None:
+                    conn.split_threads.setdefault(tid, found)
             chat = conn.folders.get(tid)
             snap = await self._read_call(conn, "session.resume", session_id=chat.stored_id if chat else tid)
             info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
@@ -17440,13 +17520,10 @@ class Bridge:
                 chat.revision = snap["revision"]
             chat.in_turn = running
             rec = conn.split_threads.get(tid)
-            if rec is None:  # a thread this run did not open: omher's record says whether the bot opened it
-                rec = (await asyncio.to_thread(split_thread_records, self.omher_home, conn.name)).get(tid)
-                if rec is not None:
-                    conn.split_threads[tid] = rec
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec)
             messages = chat_messages(snap.get("messages"), running=running, split=rec) + waiting
             chat.split = chat.split or rec is not None
+            await self._say_pending(conn, chat, snap, read=True)
             bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
             bg_waiting = chat.bg_waiting if bg_res is None else bg_res
             chat.bg_waiting = bg_waiting
@@ -17530,6 +17607,7 @@ class Bridge:
                 chat.revision = snap["revision"]
             chat.in_turn = running
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
+            await self._say_pending(conn, chat, snap, read=True)
             raw_msgs = chat_messages(snap.get("messages"), running=running) + waiting
             if any(isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("text"), str) and m["text"].startswith(HER_NOTE_TAG) for m in raw_msgs):
                 chat.her_primed = True

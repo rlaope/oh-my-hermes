@@ -309,6 +309,38 @@
         }
       }
     },
+    "chat.said": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "id": {
+          "optional": false,
+          "type": "string"
+        },
+        "input_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "queued": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "reply_to": {
+          "optional": true,
+          "type": "ReplyRef"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
     "clarify.request": {
       "fields": {
         "bot": {
