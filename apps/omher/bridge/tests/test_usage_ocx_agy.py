@@ -3,7 +3,10 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 BRIDGE_PATH = Path(__file__).resolve().parents[1] / "omher_bridge.py"
 spec = importlib.util.spec_from_file_location("omher_bridge_ocx_test", BRIDGE_PATH)
@@ -21,6 +24,74 @@ class TestUsageOcxAndAgy(unittest.TestCase):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         return Path(td.name)
+
+    def test_windows_agy_auto_refresh_uses_a_hidden_console_and_local_skips_the_probe(self):
+        home = self._home()
+        now = 1796695000.0
+        exe = r"C:\Program Files\Antigravity\agy.exe"
+        startup = SimpleNamespace(dwFlags=0x40, wShowWindow=1)
+        cli = mock.Mock(wraps=ob.subprocess, DEVNULL=ob.subprocess.DEVNULL, CREATE_NEW_CONSOLE=0x10,
+                        STARTF_USESHOWWINDOW=1, SW_HIDE=0)
+        cli.STARTUPINFO = mock.Mock(return_value=startup)
+        cli.run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps({
+            "groups": [{"buckets": [{"window": "weekly", "remaining_fraction": 0.82}]}],
+        }))
+
+        def read(source, elapsed):
+            return ob.read_usage(home, now=now + elapsed, which=lambda c: exe if c == "agy" else None,
+                                 with_accounts=False, with_api=False, sources={"agy": source}, allow_cli=True)
+
+        with mock.patch.object(ob.sys, "platform", "win32"), mock.patch.object(ob, "subprocess", cli):
+            self.assertEqual(read("auto", 0)["providers"][0]["windows"][0]["used_percent"], 18.0)
+            read("auto", 30)
+            self.assertEqual(cli.run.call_count, 1)
+            read("auto", 61)
+            read("local", 122)
+            self.assertEqual(cli.run.call_count, 2)
+        for args, kwargs in cli.run.call_args_list:
+            self.assertEqual(args, ([exe, "usage", "--json"],))
+            self.assertEqual(kwargs["creationflags"], cli.CREATE_NEW_CONSOLE)
+            self.assertEqual(kwargs["startupinfo"].dwFlags, 0x40 | cli.STARTF_USESHOWWINDOW)
+            self.assertEqual(kwargs["startupinfo"].wShowWindow, cli.SW_HIDE)
+            self.assertIs(kwargs["stdin"], ob.subprocess.DEVNULL)
+            self.assertTrue(kwargs["capture_output"])
+            self.assertFalse(kwargs.get("shell"))
+            self.assertEqual(kwargs["timeout"], 10.0)
+
+    def test_other_quota_probes_keep_their_launch_options(self):
+        for platform, kind in (("linux", "agy"), ("darwin", "agy"), ("win32", "ocx")):
+            with self.subTest(platform=platform, kind=kind), mock.patch.object(ob.sys, "platform", platform), \
+                    mock.patch.object(ob.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                    mock.patch.object(ob.subprocess, "run") as run:
+                run.return_value = SimpleNamespace(returncode=0, stdout="{}")
+                ob._run_usage_cli(kind, f"{platform}/{kind}", 0)
+                self.assertNotIn("startupinfo", run.call_args.kwargs)
+                if platform == "win32":
+                    self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000)
+                else:
+                    self.assertNotIn("creationflags", run.call_args.kwargs)
+
+    @unittest.skipUnless(sys.platform == "win32", "uses the native Windows console API")
+    def test_windows_quota_launcher_and_child_share_a_hidden_console(self):
+        # Stand in for agy.exe with python.exe. The fixed argv runs the file named
+        # usage, whose second process deliberately uses default launch options.
+        with chdir(self._home()):
+            Path("usage").write_text("""
+import ctypes, json, subprocess, sys
+get_window = ctypes.windll.kernel32.GetConsoleWindow
+get_window.restype = ctypes.c_void_p
+window = get_window()
+visible = ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(window))
+if sys.argv[1] == "--json":
+    child = json.loads(subprocess.check_output([sys.executable, "usage", "--child"]))
+    print(json.dumps({"launcher": [window, visible], "child": child}))
+else:
+    print(json.dumps([window, visible]))
+""", encoding="utf-8")
+            observed = ob._run_usage_cli("agy", sys.executable, 0)
+        self.assertTrue(observed["launcher"][0])
+        self.assertEqual(observed["launcher"][1], 0)
+        self.assertEqual(observed["child"], observed["launcher"])
 
     def test_ocx_account_pool_codex_and_claude_with_rate_limit_and_reauth(self):
         now = 1796695000.0
