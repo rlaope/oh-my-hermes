@@ -453,9 +453,11 @@ verify_app_bundle() {
   test -d "$app" || { echo "error: missing .app bundle at $app" >&2; exit 1; }
   local info_plist="$app/Info.plist"
   local privacy_plist="$app/PrivacyInfo.xcprivacy"
-  test -f "$info_plist" || { echo "error: missing Info.plist in $app" >&2; exit 1; }
-  test -f "$privacy_plist" || { echo "error: missing PrivacyInfo.xcprivacy in $app" >&2; exit 1; }
-  test -f "$app/Assets.car" || { echo "error: missing Assets.car in $app" >&2; exit 1; }
+  if [[ ! -f "$info_plist" || ! -f "$privacy_plist" || ! -f "$app/Assets.car" ]]; then
+    echo "error: missing required bundle file in $app" >&2
+    ls -la "$app" >&2 || true
+    exit 1
+  fi
 
   plutil -lint "$info_plist"
   plutil -lint "$privacy_plist"
@@ -521,9 +523,9 @@ for api, req_reasons in expected_apis.items():
 
 for lang in ("en", "ko", "ja", "zh-Hans"):
     strings_path = os.path.join(app_dir, f"{lang}.lproj", "AppShortcuts.strings")
-    assert os.path.isfile(strings_path) and os.path.getsize(strings_path) > 0, (
-        f"Missing Siri strings localization: {strings_path}"
-    )
+    if not (os.path.isfile(strings_path) and os.path.getsize(strings_path) > 0):
+        print(f"error: contents of {app_dir}: {sorted(os.listdir(app_dir))}", file=sys.stderr)
+        raise AssertionError(f"Missing Siri strings localization: {strings_path}")
 
 print("Verified Info.plist, PrivacyInfo.xcprivacy, Assets.car, arm64 binary, and Siri localizations.")
 PY
