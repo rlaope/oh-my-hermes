@@ -1399,7 +1399,7 @@ _GPT_62_FORMS = {
 class Gpt62ContractTests(unittest.TestCase):
     """GPT-6.2 Astra and GPT-6.2 Sol (2026-11-17), onboarded 2026-11-18: one
     exact contract each, read from their own pages; the `low`-floor ladder;
-    Astra's calibration text; and every slot of GPT-6 Astra and GPT-6.1 Sol,
+    Astra's composer text; and every slot of GPT-6 Astra and GPT-6.1 Sol,
     which leave the shipped chains and stay routable."""
 
     def test_every_served_form_resolves_its_own_contract(self) -> None:
@@ -1564,14 +1564,17 @@ class Gpt62ContractTests(unittest.TestCase):
                 change = route.get("effort_change")
                 self.assertEqual(change["kind"] if change else None, kind)
 
-    def test_exact_calibration_is_astra_wording_with_no_keep_working_text(self) -> None:
+    def test_sol_worker_and_inherited_astra_composers_with_no_keep_working_text(self) -> None:
+        astra = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"]
+        self.assertEqual(MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.2-astra"], astra)
         for model in _GPT_62:
             with self.subTest(model=model):
-                self.assertEqual(MODEL_HIGH_EFFORT_CALIBRATIONS[model], MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"])
                 self.assertEqual(MODEL_COMPOSITION_CALIBRATIONS[model], MODEL_COMPOSITION_CALIBRATIONS["gpt-6-astra"])
                 route = {"selected_model": f"openai/{model}-2026-11-17", "model_family": "gpt",
                          "selected_reasoning_effort": "xhigh"}
                 self.assertEqual(calibration_for_route(route), MODEL_HIGH_EFFORT_CALIBRATIONS[model])
+                self.assertEqual(calibration_for_route(route, family_only=True), HIGH_EFFORT_CALIBRATIONS["gpt"])
+                self.assertEqual(calibration_for_route({**route, "selected_reasoning_effort": "low"}), "")
                 for text in (MODEL_HIGH_EFFORT_CALIBRATIONS[model], MODEL_COMPOSITION_CALIBRATIONS[model]):
                     lowered = text.casefold()
                     for phrase in ("persist until", "bias towards action", "avoid stopping", "until their intended goal",

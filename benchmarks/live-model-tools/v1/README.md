@@ -4478,3 +4478,73 @@ Git. The SHA-256 of `runs/counts.json` is
 `60678baac21307ed700ebecc279a30bb2ec6dc431992938c274e16b34a4091bc`.
 The compact worker block alone hashes to
 `3ad9ad2a38f4b67cb8858b292b06cd1e4131a973422a3e3695f6d76fcd4e57df`.
+
+## Sol and Terra worker comparison, 2026-12-14
+
+Keep the compact worker for GPT-6.2 Sol only. On eight matched edits,
+the change preserved all eight passes and reduced total tokens in seven
+tasks. Tool calls decreased in four and increased in four. GPT-6.1 Terra
+also passed every task, but its candidate increased total tokens and API
+calls, so it keeps the GPT family block.
+
+### Conditions and decision
+
+The control at `54ebbab9b` was Sol's 463-byte exact worker or Terra's
+293-byte GPT family worker. The candidate was the same 289-byte block
+in both comparisons. It limits lookups to missing context, asks for
+definitions and uses together and reuses prior verification unless inputs
+change or evidence conflicts. The shared head, composer and tool surface
+stayed fixed. The preselected rule for each model required preserving all
+passing tasks, reducing both total tokens and total tool calls, and no
+increase in API calls. Timing alone could not select a winner.
+
+We used the preceding Astra protocol with `--condition unit`, Hermes
+`2e0157dd93`, provider `openai-codex`, effort requested at `high`, seed
+`130363`, and one run per arm per row. The model IDs below were confirmed
+in usage records with subscription status `included`. No effective effort
+was independently reported. The eight edit templates were fixed before
+running. For each template, Sol ran before Terra. The shipped prompt
+ran first on odd Sol rows and even Terra rows. No trials were discarded.
+The controller graded final workspaces. Totals count cached input once.
+Tool counts come from each matching Hermes session, API calls from usage
+telemetry, and wall time from the live trial before grading.
+
+| Model | Passed | Tools | Total tokens | API calls | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GPT-6.2 Sol | 8 / 8 | 106 / 104 | 620756 / 571025 | 56 / 52 | 400.611 / 369.847 |
+| GPT-6.1 Terra | 8 / 8 | 114 / 106 | 651684 / 661734 | 59 / 60 | 352.844 / 349.740 |
+
+Each cell is shipped / candidate. Both arms passed every row below.
+
+| Model | Template | Tools | Total tokens | API calls | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| gpt-6.2-sol | E-RENAME | 8 / 9 | 50460 / 49820 | 5 / 5 | 33.93 / 32.215 |
+| gpt-6.2-sol | I-SIGNATURE | 15 / 17 | 81129 / 72393 | 7 / 6 | 62.422 / 53.444 |
+| gpt-6.2-sol | C-DECOY | 13 / 14 | 111645 / 98215 | 10 / 9 | 67.918 / 48.516 |
+| gpt-6.2-sol | L-RENAME-SHADOW | 14 / 12 | 67642 / 65260 | 6 / 6 | 43.206 / 39.659 |
+| gpt-6.2-sol | E-BUGFIX | 13 / 12 | 96587 / 74242 | 9 / 7 | 50.631 / 46.668 |
+| gpt-6.2-sol | I-RETURN-SHAPE | 17 / 15 | 81815 / 69012 | 7 / 6 | 53.925 / 57.361 |
+| gpt-6.2-sol | C-TEST-UPDATE | 9 / 10 | 61946 / 73470 | 6 / 7 | 34.867 / 43.928 |
+| gpt-6.2-sol | L-RENAME-ALIAS | 17 / 15 | 69532 / 68613 | 6 / 6 | 53.712 / 48.056 |
+| gpt-6.1-terra | E-RENAME | 9 / 8 | 58814 / 48770 | 6 / 5 | 30.744 / 28.886 |
+| gpt-6.1-terra | I-SIGNATURE | 19 / 17 | 79410 / 68355 | 7 / 6 | 42.982 / 39.541 |
+| gpt-6.1-terra | C-DECOY | 15 / 12 | 110964 / 109438 | 10 / 10 | 58.211 / 47.889 |
+| gpt-6.1-terra | L-RENAME-SHADOW | 14 / 12 | 76836 / 75807 | 7 / 7 | 38.554 / 35.993 |
+| gpt-6.1-terra | E-BUGFIX | 13 / 12 | 87931 / 93325 | 8 / 9 | 47.574 / 46.322 |
+| gpt-6.1-terra | I-RETURN-SHAPE | 17 / 16 | 69017 / 81889 | 6 / 7 | 43.502 / 47.339 |
+| gpt-6.1-terra | C-TEST-UPDATE | 8 / 8 | 61392 / 62007 | 6 / 6 | 35.563 / 40.093 |
+| gpt-6.1-terra | L-RENAME-ALIAS | 19 / 21 | 107320 / 122143 | 9 / 10 | 55.714 / 63.677 |
+
+Using the preceding paired bootstrap recipe with eight draws per sample,
+the exploratory mean token difference intervals were [−12,801, +550] for
+Sol and [−4,918, +7,338] for Terra. Both include zero. The Sol change
+reduces the prompt by 174 bytes in each affected golden case. The panel
+cannot establish a general accuracy or latency benefit. Full repository
+issues, other efforts and non-coding children were not measured.
+
+To repeat, use the preceding reproduction instructions with the model,
+effort, seed and templates above. The compact Sol entry is also the
+experimental override for Terra. The maintainer's local archive
+`bench-archive/sol-terra-2026-12-14/` includes the arm runner, analysis
+and records. The SHA-256 of `counts.json` is
+`994eee81891c71bf8773c26e79f21c67c2b22d5fdb5817439668c686d5ce3a96`.
