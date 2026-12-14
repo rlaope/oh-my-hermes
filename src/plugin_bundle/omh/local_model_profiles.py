@@ -22,6 +22,22 @@ from .hermes_delegation import _unqualified_model_alias
 DEFAULT_LOCAL_MIN_CTX: Final[int] = 32_768
 
 _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
+    "qwen4-hybrid": {
+        "family": "qwen",
+        "supports_reasoning_effort": True,
+        "allowed_efforts": ("off", "low", "high", "xhigh"),
+        "min_recommended_ctx": 32_768,
+        # Qwen4 cards warn against greedy temp=0 in thinking mode (repetition loops).
+        "recommended_sampling": {
+            "thinking": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+            "non_thinking": {"temperature": 0.7, "top_p": 0.8, "top_k": 20},
+        },
+        "preserve_thinking": True,
+        "preserve_thinking_kwarg": ("preserve_thinking", True),
+        "tool_parsers": {"vllm": "qwen4", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "qwen4"},
+        "notes": "Qwen4 hybrid thinking MoE (e.g. Qwen4-35B-A3B); use qwen4 vLLM parsers and avoid greedy temp=0 in thinking mode.",
+    },
     "qwen-hybrid": {
         "family": "qwen",
         "supports_reasoning_effort": True,
@@ -81,6 +97,21 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "tool_parsers": {"vllm": "glm45", "llama_cpp": "--jinja", "ollama": "native"},
         "reasoning_parsers": {"vllm": "glm45"},
         "notes": "GLM preserved thinking (`clear_thinking: false`) prevents multi-turn agent drift.",
+    },
+    "gemma4": {
+        "family": "gemma",
+        "supports_reasoning_effort": True,
+        "allowed_efforts": ("low", "medium", "high"),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "thinking": {"temperature": 0.7, "top_p": 0.95, "top_k": 64},
+            "non_thinking": {"temperature": 0.7, "top_p": 0.9, "top_k": 20},
+        },
+        "preserve_thinking": False,
+        "preserve_thinking_kwarg": None,
+        "tool_parsers": {"vllm": "gemma4", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "gemma4"},
+        "notes": "Gemma 4 supports <|think|> reasoning and native function calling; keep reasoning enabled on multi-step tasks.",
     },
     "gemma": {
         "family": "gemma",
@@ -195,6 +226,36 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "reasoning_parsers": {"vllm": "deepseek_r1"},
         "notes": "Configure explicit reasoning + tool parsers on vLLM/llama.cpp.",
     },
+    "nemotron-super": {
+        "family": "nemotron",
+        "supports_reasoning_effort": True,
+        "allowed_efforts": ("none", "low", "medium"),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "thinking": {"temperature": 0.6, "top_p": 0.95},
+            "non_thinking": {"temperature": 0.2, "top_p": 0.9},
+        },
+        "preserve_thinking": False,
+        "preserve_thinking_kwarg": None,
+        "tool_parsers": {"vllm": "hermes", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "deepseek_r1"},
+        "notes": "Nemotron-3-Super-120B-A12B caps reasoning_effort at medium (none/low/medium); clamp high/xhigh -> medium.",
+    },
+    "minimax": {
+        "family": "minimax",
+        "supports_reasoning_effort": True,
+        "allowed_efforts": ("low", "medium", "high", "xhigh", "max"),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "thinking": {"temperature": 1.0, "top_p": 0.95},
+            "non_thinking": {"temperature": 0.6, "top_p": 0.95},
+        },
+        "preserve_thinking": True,
+        "preserve_thinking_kwarg": None,
+        "tool_parsers": {"vllm": "minimax_m2", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "deepseek_r1"},
+        "notes": "MiniMax M3 / M3.1-Flash open-weight MoE with interleaved thinking; M3.1-Flash supports low..max effort.",
+    },
     "generic": {
         "family": "generic",
         "supports_reasoning_effort": True,
@@ -210,6 +271,10 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
 }
 
 
+def _is_qwen4_hybrid(model_key: str) -> bool:
+    return model_key.startswith("qwen4") and "coder" not in model_key
+
+
 def _is_qwen_hybrid(model_key: str) -> bool:
     """Distinguish hybrid-thinking Qwen3/3.5/3.6/4 models from non-thinking Qwen2.5-Coder / Qwen3-Coder."""
     if "coder" in model_key or model_key.startswith(("qwen2.5", "qwen2-")):
@@ -217,12 +282,24 @@ def _is_qwen_hybrid(model_key: str) -> bool:
     return model_key.startswith(("qwen3", "qwen4"))
 
 
+def _is_gemma4(model_key: str) -> bool:
+    return model_key.startswith(("gemma-4", "gemma4-", "gemma4.", "gemma4:"))
+
+
 def local_model_profile(model: object) -> dict[str, Any]:
     """Return the local serving/wire profile dict for ``model`` (always returns a copy)."""
     key = _unqualified_model_alias(model)
     family = _calibration_family(str(model or ""))
-    if family == "qwen" and _is_qwen_hybrid(key):
+    if family == "qwen" and _is_qwen4_hybrid(key):
+        profile = _LOCAL_FAMILY_PROFILES["qwen4-hybrid"]
+    elif family == "qwen" and _is_qwen_hybrid(key):
         profile = _LOCAL_FAMILY_PROFILES["qwen-hybrid"]
+    elif family == "gemma" and _is_gemma4(key):
+        profile = _LOCAL_FAMILY_PROFILES["gemma4"]
+    elif family == "nemotron" and "super" in key:
+        profile = _LOCAL_FAMILY_PROFILES["nemotron-super"]
+    elif key.startswith("minimax-") or key.startswith("minimax:"):
+        profile = _LOCAL_FAMILY_PROFILES["minimax"]
     else:
         profile = _LOCAL_FAMILY_PROFILES.get(family, _LOCAL_FAMILY_PROFILES["generic"])
     return dict(profile)

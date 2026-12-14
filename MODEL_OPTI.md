@@ -2028,10 +2028,30 @@ effort, in both lanes, the shared final order included.
   not send.
 - **Placement:** none, on the Qwen4-Max terms: no shipped chain slot and no
   retirement row; an operator places it with `omh model-chains set`.
-- **Measurement (named, unrun):** the `family` vs `optimized` pair for this
-  override on `benchmarks/live-model-tools/v1` at `high`, reading tokens and
-  turn counts first because the counter targets over-long thinking.
-  Optional and paid; no arm is added in this change.
+- **Measured (2026-12-14, Nous Portal `qwen/qwen4-35b-a3b`, `benchmarks/live-model-tools/v1`):**
+  on the six active evaluation templates (`E-RENAME`, `E-BUGFIX`,
+  `E-REFERENCES`, `E-PREDICATE`, `E-SCALE`, `E-EXPLICIT`, seed `104729`),
+  `baseline` passed 6 / 6 (median 83,414 tokens, 45.0s), `optimized` passed
+  6 / 6 (84,077 tokens, 32.0s, −29% wall clock), `unit` passed 6 / 6
+  (88,935 tokens, 45.8s), and `unit_lean` dropped to 5 / 6 (86,479 tokens).
+  On `lsp-ab` (3/3), `impact-ab` (5/5), and `consistency-ab` (4/4), the model
+  scored 18 / 18 at `high`; dropping to `low` kept 9 / 9 on `impact-ab` +
+  `consistency-ab` while cutting `impact-ab` median wall clock from 31.9s to
+  24.1s (−24%) and median tokens from 86,303 to 78,519 (−9%). `family` vs
+  `optimized` on the full 3-seed evaluation split remains optional.
+- **Measured (2026-12-14, Nous Portal, `benchmarks/product-ab/v1`, 5 `linked_issue` PRs: `PR-912`, `PR-913`, `PR-1195`, `PR-1281`, `PR-1323`, 420s task cap, 2-worker parallel):**
+  on `qwen/qwen4-35b-a3b` (`low`), `hermes` alone timed out on 4 / 5 PRs and
+  passed 0 / 5, while `omh` completed 4 / 5 within budget and passed 1 / 5
+  (`PR-912`, 276.5s, $0.0132; `PR-913` finished in 55.5s vs 306.3s alone).
+  On `minimax/minimax-m3.1-flash` (`high`), `hermes` timed out on 4 / 5 (0 / 5
+  pass) while `omh` passed 1 / 5 (`PR-912`, 343.4s, $0.0562). On
+  `google/gemma-4-31b-it` (`high`), `hermes` finished all 5 PRs in 46–213s and
+  passed 1 / 5 (`PR-912`, 72.2s, $0.0118), while `omh` hit two concurrent 429
+  `process_crash` runs and one timeout (0 / 5 pass; `PR-1195` tokens dropped
+  49% from 1,035K to 528K). On open-ended repo PRs without pre-scoped unit
+  specs, local 31B–35B models clear ~1/5 solo, confirming OMH's `hybrid-saver`
+  (frontier architect + local/LSP unit worker) and `local-only` scoped-unit
+  positioning.
 
 ### `deepseek` (DeepSeek versioned line)
 
@@ -2371,17 +2391,17 @@ effort, in both lanes, the shared final order included.
 
 ### `gemma` (Google open-weight Gemma 2 / 3 / 4 line)
 
-- **Model trait:** open-weight dense/E-series models using native tokenized tool calling (`<|tool_call>`); generic XML tool-call examples in system prompts can poison native token emission.
-- **What OMH injects (subagent):** call tools through the runtime's native function interface rather than writing markup in prose, check every stated criterion against observed tool output, and stop after one passing verification run.
+- **Model trait:** open-weight dense/MoE/E-series models using native tokenized tool calling (`<|tool_call>`); generic XML tool-call examples in system prompts can poison native token emission. Gemma 4 (`gemma-4-26b-a4b-it`, `gemma-4-31b-it`) adds `<|think|>` reasoning, so `local_model_profiles.py` keeps `supports_reasoning_effort: True` for Gemma 4 while preserving non-thinking stripping for Gemma 2 / 3. On `benchmarks/live-model-tools/v1`, both Gemma 4 models solved code/search tasks accurately but failed structured-file grading by writing bare JSON arrays (`[...]`) instead of top-level keyed objects.
+- **What OMH injects (subagent):** call tools through the runtime's native function interface rather than writing markup in prose, check every stated criterion against observed tool output, stop after one passing verification run, and write requested JSON output files as one top-level keyed JSON object rather than a bare list or invented wrapper key.
 - **What OMH injects (composer):** write plain, self-contained unit contracts without markup tool examples so native tool tokens stay intact, and state exact boundaries and one verification command per unit.
-- **Source:** Google Gemma 3/4 model cards and local tool-calling parser guidance; editorial, live local benchmark validation pending.
+- **Measured (2026-12-14, Nous Portal, `benchmarks/live-model-tools/v1`, 2 seeds × 6 evaluation templates = 12 tasks):** on `google/gemma-4-31b-it`, `control/baseline` passed 8 / 12 (median 76,745 tokens, $0.0716, 4 `invalid_final_json` bare-array failures). Adding the JSON-object sentence while keeping Gemma 4 thinking enabled (`gemma4` profile + `local_middleware=on`) lifted `google/gemma-4-31b-it` to **12 / 12** (0 failures, median 56,734 tokens −26%, $0.0523 −27%). Stripping `reasoning_effort` on Gemma 4 dropped `E-SCALE` from 2 / 2 to 0 / 2, confirming that Gemma 4 must not share Gemma 2 / 3's non-thinking strip rule. On `lsp-ab` (seed `104729`), `omh-lsp` kept `google/gemma-4-26b-a4b-it` at 3 / 3 while cutting cost −41% ($0.0337 → $0.0199), median tokens −28% (132,845 → 96,037), and median wall clock −41% (65.1s → 38.6s).
 
 ### `gpt-oss` (OpenAI open-weight Harmony line)
 
-- **Model trait:** open-weight Harmony-formatted reasoning models (`gpt-oss-20b`, `gpt-oss-120b`) with `low`/`medium`/`high` effort rungs; separated from frontier `gpt-` so local runs never inherit GPT-6 Astra calibration or unsupported rungs.
-- **What OMH injects (subagent):** use your Harmony reasoning depth only on unresolved choices within this unit, place the final answer in visible text rather than only in reasoning, and stop after one passing verification run.
+- **Model trait:** open-weight Harmony-formatted reasoning models (`gpt-oss-20b`, `gpt-oss-120b`) with `low`/`medium`/`high` effort rungs; separated from frontier `gpt-` so local runs never inherit GPT-6 Astra calibration or unsupported rungs. Live runs surfaced three concrete failure modes: excessive `terminal(background=true)` polling on short commands (driving 160K–409K tokens), leaked bare JSON `{"calls": [...]}` tool wrappers in visible `content`, and `search_files(target="files", pattern="")` empty-pattern schema errors (repaired in `local_middleware.py`).
+- **What OMH injects (subagent):** use Harmony reasoning depth only on unresolved choices within the unit, place the final answer in visible text rather than only in reasoning, run short commands or tests synchronously (`background=false`) instead of polling background processes, write requested JSON output files as one top-level keyed JSON object, and stop after one passing verification run.
 - **What OMH injects (composer):** route gpt-oss units within its low, medium, or high Harmony effort rungs, state exact file scopes and numbered criteria, and validate once before dispatch.
-- **Source:** OpenAI `gpt-oss` Harmony format specification; editorial, live local benchmark validation pending.
+- **Measured (2026-12-14, Nous Portal, `benchmarks/live-model-tools/v1`, 2 seeds × 6 evaluation templates = 12 tasks):** on `openai/gpt-oss-20b`, the updated calibration plus `local_middleware` repairs (`{"calls": [...]}` unpacking, alias/empty-pattern normalization) lifted pass rate from 3 / 6 (Stage A baseline, median 157,403 tokens, 125.9s, 11 background processes) and 0 / 4 (fresh control, median 296,946 tokens, 16 background processes) to **10 / 12** (median 126,936 tokens −57% vs control, median wall 39.7s −68% vs Stage A, 0.75 background procs/task). On `lsp-ab`, `omh-lsp` lifted `gpt-oss-20b` from 1 / 3 (`patch`) to 2 / 2. On `openai/gpt-oss-120b` (seed `104729`, first 4 tasks), median tokens dropped 28% (150,069 → 108,030) and `E-PREDICATE` flipped from fail to pass.
 
 ### `phi` (Microsoft open-weight Phi line)
 

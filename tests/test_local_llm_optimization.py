@@ -869,6 +869,61 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             )
             self.assertEqual(bad_code, 2)
 
+    def test_stage_c_local_profiles_and_middleware_repairs(self) -> None:
+        # Qwen4 uses qwen4 vLLM parsers while Qwen3 hybrid keeps qwen3_coder/qwen3.
+        q4 = local_model_profiles.local_model_profile("qwen/qwen4-35b-a3b")
+        self.assertEqual(q4["tool_parsers"]["vllm"], "qwen4")
+        self.assertEqual(q4["reasoning_parsers"]["vllm"], "qwen4")
+        q3 = local_model_profiles.local_model_profile("qwen/qwen3-30b-a3b")
+        self.assertEqual(q3["tool_parsers"]["vllm"], "qwen3_coder")
+
+        # Gemma 4 keeps reasoning_effort enabled while Gemma 3 remains non-thinking.
+        g4 = local_model_profiles.local_model_profile("google/gemma-4-31b-it")
+        self.assertTrue(g4["supports_reasoning_effort"])
+        self.assertEqual(g4["reasoning_parsers"]["vllm"], "gemma4")
+        g3 = local_model_profiles.local_model_profile("google/gemma-3-27b-it")
+        self.assertFalse(g3["supports_reasoning_effort"])
+
+        # Nemotron-3-Super caps reasoning_effort at medium; MiniMax gets its own profile.
+        ns = local_model_profiles.local_model_profile("nvidia/nemotron-3-super-120b-a12b")
+        self.assertEqual(ns["allowed_efforts"], ("none", "low", "medium"))
+        mm = local_model_profiles.local_model_profile("minimax/minimax-m3.1-flash")
+        self.assertEqual(mm["family"], "minimax")
+        self.assertIn("max", mm["allowed_efforts"])
+
+        # Leaked bare JSON `{"calls": [...]}` wrapper observed on gpt-oss-20b is repaired.
+        leaked_batch = json.dumps(
+            {"calls": [{"name": "terminal", "arguments": {"command": "pytest -q"}}]}
+        )
+        repaired, cleaned = local_middleware.extract_leaked_tool_calls(leaked_batch, {"terminal"})
+        self.assertEqual(len(repaired), 1)
+        self.assertEqual(repaired[0]["function"]["name"], "terminal")
+        self.assertEqual(cleaned, "")
+        # Prose around bare JSON is never executed.
+        prose_batch = f"Example:\n{leaked_batch}"
+        self.assertEqual(local_middleware.extract_leaked_tool_calls(prose_batch, {"terminal"})[0], [])
+
+        # Parameter alias normalization + empty search_files(target="files") pattern repair.
+        with mock.patch.dict(os.environ, {local_runtime.LOCAL_PROFILE_ENV: "on"}):
+            patch_res = local_middleware.local_tool_request_middleware(
+                tool_name="patch",
+                args={"file_path": "`src/a.py`", "old_str": "a", "new_str": "b"},
+            )
+            self.assertIsNotNone(patch_res)
+            self.assertEqual(
+                patch_res["args"],  # type: ignore[index]
+                {"path": "src/a.py", "old_string": "a", "new_string": "b"},
+            )
+            search_res = local_middleware.local_tool_request_middleware(
+                tool_name="search_files",
+                args={"target": "files", "pattern": "", "directory": "src"},
+            )
+            self.assertIsNotNone(search_res)
+            self.assertEqual(
+                search_res["args"],  # type: ignore[index]
+                {"target": "files", "pattern": "*", "path": "src"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

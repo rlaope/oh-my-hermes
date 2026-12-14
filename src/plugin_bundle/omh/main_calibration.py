@@ -50,7 +50,8 @@ LOCAL_MAIN_EXECUTION_CALIBRATIONS: Final[dict[str, str]] = {
     ),
     "gemma": (
         "Local execution calibration: invoke tools through the native function interface "
-        "rather than writing markup in prose, edit narrowly, verify once, and stop."
+        "rather than writing markup in prose, keep structured JSON outputs as objects with "
+        "the exact requested keys, edit narrowly, verify once, and stop."
     ),
     "devstral": (
         "Local execution calibration: work in focused file-scoped edits with exact "
@@ -62,7 +63,8 @@ LOCAL_MAIN_EXECUTION_CALIBRATIONS: Final[dict[str, str]] = {
     ),
     "gpt-oss": (
         "Local execution calibration: place the final answer in visible text rather than "
-        "only in reasoning, act once evidence settles the step, verify once, and stop."
+        "only in reasoning, run short checks synchronously instead of background polling, "
+        "act once evidence settles the step, verify once, and stop."
     ),
     "llama": (
         "Local execution calibration: take one explicit tool step at a time, avoid "

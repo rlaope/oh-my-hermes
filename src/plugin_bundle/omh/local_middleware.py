@@ -59,6 +59,27 @@ _KNOWN_PATH_TOOLS: Final[frozenset[str]] = frozenset(
         "lsp_diagnostics",
     }
 )
+# Safe, well-documented parameter aliases emitted by open-weight / local models
+# (e.g. Claude-distilled `old_str`/`new_str`/`file_path` and Harmony `query`).
+# Applied ONLY when the canonical key is absent so explicit canonical args always win.
+_KNOWN_ARG_ALIASES: Final[dict[str, dict[str, str]]] = {
+    "read_file": {"file_path": "path"},
+    "write_file": {"file_path": "path"},
+    "patch": {
+        "file_path": "path",
+        "old_str": "old_string",
+        "oldText": "old_string",
+        "old_text": "old_string",
+        "new_str": "new_string",
+        "newText": "new_string",
+        "new_text": "new_string",
+    },
+    "search_files": {
+        "file_path": "path",
+        "directory": "path",
+        "query": "pattern",
+    },
+}
 _KNOWN_INT_ARGS: Final[dict[str, frozenset[str]]] = {
     "read_file": frozenset({"offset", "limit", "start_line", "end_line"}),
     "search_files": frozenset({"max_results", "limit", "context"}),
@@ -349,8 +370,23 @@ def _strip_spans(content: str, spans: list[tuple[int, int]]) -> str:
     return "".join(pieces)
 
 
+def _unpack_call_objects(parsed: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return candidate ``{name, arguments|parameters}`` dicts from a parsed JSON object.
+
+    Handles both single tool-call objects and batch wrappers (``{"calls": [...]}``
+    or ``{"tool_calls": [...]}``) observed on Harmony/gpt-oss local models.
+    """
+    if isinstance(parsed.get("name"), str):
+        return [parsed]
+    for wrapper_key in ("calls", "tool_calls"):
+        batch = parsed.get(wrapper_key)
+        if isinstance(batch, list) and batch and all(isinstance(item, dict) for item in batch):
+            return batch
+    return []
+
+
 def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[list[dict[str, Any]], str]:
-    """Extract leaked ``<tool_call>`` or standalone-only fenced JSON tool calls outside ``<think>`` blocks."""
+    """Extract leaked ``<tool_call>`` or standalone-only JSON tool calls outside ``<think>`` blocks."""
     if not content or not allowed_tools:
         return [], content
     think_spans = _think_spans(content)
@@ -358,57 +394,75 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
         m for m in _TOOL_CALL_TAG_RE.finditer(content) if not _overlaps_spans(m.start(), m.end(), think_spans)
     ]
 
-    matches: list[re.Match[str]]
+    candidate_spans: list[tuple[int, int, str]] = []
     if tag_matches:
-        matches = tag_matches
+        candidate_spans = [(m.start(), m.end(), m.group(1)) for m in tag_matches]
     else:
         # Fenced JSON fallback ONLY when the entire non-think visible text consists strictly
         # of fenced JSON block(s) and whitespace (never prose containing an example snippet).
         fenced = [
             m for m in _FENCED_JSON_RE.finditer(content) if not _overlaps_spans(m.start(), m.end(), think_spans)
         ]
-        if not fenced:
-            return [], content
-        outside_all = _strip_spans(content, think_spans + [(m.start(), m.end()) for m in fenced])
-        if outside_all.strip():
-            return [], content
-        matches = fenced
+        if fenced:
+            outside_all = _strip_spans(content, think_spans + [(m.start(), m.end()) for m in fenced])
+            if outside_all.strip():
+                return [], content
+            candidate_spans = [(m.start(), m.end(), m.group(1)) for m in fenced]
+        else:
+            # Bare standalone JSON fallback (e.g. gpt-oss emitting `{"calls": [...]}` directly
+            # as visible content with no fence and no surrounding prose).
+            visible_only = _strip_spans(content, think_spans).strip()
+            if not (visible_only.startswith("{") and visible_only.endswith("}")):
+                return [], content
+            start_idx = content.find(visible_only)
+            if start_idx < 0:
+                return [], content
+            candidate_spans = [(start_idx, start_idx + len(visible_only), visible_only)]
 
     nonce = secrets.token_hex(4)
     extracted: list[dict[str, Any]] = []
     remove_spans: list[tuple[int, int]] = []
+    seq = 0
 
-    for idx, match in enumerate(matches, start=1):
-        parsed = repair_json_text(match.group(1))
+    for span_start, span_end, raw_json in candidate_spans:
+        parsed = repair_json_text(raw_json)
         if not isinstance(parsed, dict):
             continue
-        name = parsed.get("name")
-        if not isinstance(name, str) or name not in allowed_tools:
+        items = _unpack_call_objects(parsed)
+        if not items:
             continue
-        # Require explicit `arguments` or `parameters` so schema/doc JSON objects never execute.
-        if "arguments" in parsed:
-            raw_args = parsed["arguments"]
-        elif "parameters" in parsed:
-            raw_args = parsed["parameters"]
-        else:
-            continue
-        if isinstance(raw_args, str):
-            repaired_args = repair_json_text(raw_args)
-            if repaired_args is None:
+        span_extracted: list[dict[str, Any]] = []
+        for item in items:
+            name = item.get("name")
+            if not isinstance(name, str) or name not in allowed_tools:
                 continue
-            args_str = json.dumps(repaired_args, ensure_ascii=False)
-        elif isinstance(raw_args, dict):
-            args_str = json.dumps(raw_args, ensure_ascii=False)
-        else:
-            continue
-        extracted.append(
-            {
-                "id": f"omh_repaired_{nonce}_{idx}",
-                "type": "function",
-                "function": {"name": name, "arguments": args_str},
-            }
-        )
-        remove_spans.append((match.start(), match.end()))
+            # Require explicit `arguments` or `parameters` so schema/doc JSON objects never execute.
+            if "arguments" in item:
+                raw_args = item["arguments"]
+            elif "parameters" in item:
+                raw_args = item["parameters"]
+            else:
+                continue
+            if isinstance(raw_args, str):
+                repaired_args = repair_json_text(raw_args)
+                if repaired_args is None:
+                    continue
+                args_str = json.dumps(repaired_args, ensure_ascii=False)
+            elif isinstance(raw_args, dict):
+                args_str = json.dumps(raw_args, ensure_ascii=False)
+            else:
+                continue
+            seq += 1
+            span_extracted.append(
+                {
+                    "id": f"omh_repaired_{nonce}_{seq}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": args_str},
+                }
+            )
+        if span_extracted:
+            extracted.extend(span_extracted)
+            remove_spans.append((span_start, span_end))
 
     if not extracted:
         return [], content
@@ -521,7 +575,23 @@ def local_tool_request_middleware(
 
     updated = dict(args)
     changes: list[str] = []
-    for key, value in args.items():
+
+    # Normalize well-known parameter aliases on built-in file tools before type/path checks.
+    aliases = _KNOWN_ARG_ALIASES.get(name)
+    if aliases:
+        for alias_key, canonical_key in aliases.items():
+            if alias_key in updated and canonical_key not in updated:
+                updated[canonical_key] = updated.pop(alias_key)
+                changes.append(f"alias:{alias_key}->{canonical_key}")
+
+    # `search_files(target="files", pattern="")` is a common local-model file-listing glitch.
+    if name == "search_files":
+        target_val = str(updated.get("target") or "").strip().casefold()
+        if target_val == "files" and not str(updated.get("pattern") or "").strip():
+            updated["pattern"] = "*"
+            changes.append("default_files_pattern")
+
+    for key, value in list(updated.items()):
         if not isinstance(value, str):
             continue
         stripped = value.strip()
