@@ -4382,3 +4382,99 @@ How to read it:
 
 Records, manifests, and lane scripts are in
 the owner's local `bench-archive/prompt-audit-2026-10-04/runs` (outside git).
+
+## GPT-6.3 Astra worker calibration, 2026-12-14
+
+Both worker prompts passed all 12 synthetic edits. The compact prompt used
+174 tool calls against 193 for the previous prompt. Nine tasks used fewer
+tools, two tied and one used more. This is evidence about execution
+efficiency on this panel. The shared ceiling leaves accuracy gains untested.
+
+### Design
+
+- Compare the shipped GPT-6.3 Astra worker text at `fe785d1fb` (identical to
+  the GPT-6.2 Astra worker text) with the focused-search text. Both use
+  **GPT-6.3 Astra**. The model, route, shared head, tools, answer contract,
+  task generators and controller validators stay fixed. Only the exact worker
+  entry changes. The `baseline` and `family` conditions answer other questions.
+- Hermes `2e0157dd93`, `hermes_current_session`, `openai-codex`, requested
+  `xhigh`, condition `unit`, default patch surface, `--test-env`, no edit
+  directive, no git initialization. Usage confirmed the model and provider
+  on every trial. It did not independently report effective effort. Each
+  run has its own workspace and temporary interpreter path.
+- One run per arm per template in table order, evaluation seed `104729`.
+  The compact arm ran first in odd rows and second in even rows, serially.
+  The panel covers four impact edits including defaulted arguments, all
+  four consistency edits, all three rename edits and the evaluation bug fix.
+  Both arms used the same task timeout of 240 seconds.
+  No trials were dropped.
+- Pilot runs on `D-BUGFIX` (seed `7919`) are excluded. A first version
+  asking for the most likely breakage passed but consumed 87,240 tokens
+  against 64,565. The compact pilot used 63,128 against a fresh 84,779.
+  The spread between repeated controls is one reason to use paired tasks.
+  `E-BUGFIX` shares the pilot template and uses a different seed.
+- The runner read total tokens and API calls from Hermes usage telemetry.
+  Tool calls came from the matching session's `tool_call_count` after exit.
+  Seconds cover the live trial, excluding controller grading. Tokens include
+  cached input. The subscription reported `included`, so no dollar savings
+  are inferred.
+
+### Observations
+
+Each cell shows previous / compact. Each row passed in both arms.
+
+| Template | Tool calls | API calls | Total tokens | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| I-SIGNATURE | 24 / 18 | 7 / 6 | 87122 / 71415 | 109.414 / 66.314 |
+| C-DECOY | 16 / 12 | 9 / 8 | 101240 / 84570 | 127.03 / 87.231 |
+| L-RENAME-SHADOW | 14 / 14 | 6 / 6 | 66670 / 66061 | 72.942 / 73.709 |
+| I-RETURN-SHAPE | 19 / 18 | 6 / 6 | 72315 / 69362 | 79.307 / 54.409 |
+| C-SCOPE-TRAP | 12 / 12 | 6 / 5 | 62485 / 51515 | 39.407 / 41.114 |
+| I-DEFAULTED | 13 / 11 | 8 / 9 | 88143 / 94507 | 65.875 / 55.32 |
+| E-BUGFIX | 11 / 14 | 5 / 6 | 52059 / 64876 | 41.497 / 47.075 |
+| L-RENAME-EXPORTS | 15 / 14 | 6 / 6 | 65919 / 65237 | 38.368 / 41.426 |
+| I-KWARG | 17 / 16 | 6 / 6 | 70167 / 68531 | 51.489 / 49.81 |
+| C-TEST-UPDATE | 13 / 11 | 6 / 6 | 64023 / 61804 | 41.344 / 39.52 |
+| L-RENAME-ALIAS | 18 / 15 | 6 / 6 | 69342 / 68280 | 45.97 / 45.768 |
+| C-DUPLICATE | 21 / 19 | 12 / 10 | 144131 / 114659 | 68.113 / 63.518 |
+| **Total** | **193 / 174** | **83 / 80** | **943616 / 880817** | **780.756 / 665.214** |
+
+The compact arm used fewer tools in both order groups (96 to 89 when it
+ran first, 97 to 85 when it ran second). Token use fell in ten tasks and
+rose in two. Removing the largest saving, `C-DUPLICATE`, leaves a reduction
+of 33,327 tokens over the other eleven pairs. The smaller prompt itself
+saves 147 UTF-8 bytes per affected unit. That byte count cannot explain
+all variation in turns or context.
+
+For an exploratory interval, draw 12 paired differences with replacement
+10,000 times from the table in row order (`random.Random(20260813).choices`,
+reseed per metric). The 250th and 9,750th sorted means for compact minus
+previous were [−2.75, −0.33] tool calls, [−19.42, −1.23] seconds and
+[−11,552, +556] tokens per task. The token interval includes zero. These
+intervals describe variation across the selected templates. They do not
+measure run-to-run noise, correct for multiple outcomes or control gateway
+latency. The panel does not establish an improvement on full repository
+issues, non-coding native children, main chat, other effort levels or other
+models.
+
+### Reproduction
+
+Use `bench.py run` at each revision with the same authenticated provider,
+`--condition unit --harness hermes_current_session --test-env`,
+`--current-session-provider openai-codex`,
+`--extra-model id=gpt-6.3-astra,provider=openai-codex,effort=xhigh,family=gpt`,
+`--model gpt-6.3-astra --seeds 104729`, and one `--templates` value per
+invocation. Set the edit timeout in a temporary manifest and pass it with
+`--manifest`. Use `--split impact-ab` for I, `consistency-ab` for C,
+`lsp-ab` for L and `evaluation` for E. The L split names the fixture set.
+The tested surface was patch throughout. Live trials require
+`--allow-paid-live --max-paid-calls 1` per invocation. The limit counts
+scheduled tasks, not model turns. Check the telemetry for a completed
+matching model before comparing records.
+
+The maintainer's local archive `bench-archive/astra63-2026-12-14/` holds
+the manifest, original runner scripts, records and worker patch outside
+Git. The SHA-256 of `runs/counts.json` is
+`60678baac21307ed700ebecc279a30bb2ec6dc431992938c274e16b34a4091bc`.
+The compact worker block alone hashes to
+`3ad9ad2a38f4b67cb8858b292b06cd1e4131a973422a3e3695f6d76fcd4e57df`.

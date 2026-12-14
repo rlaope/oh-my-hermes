@@ -317,20 +317,15 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
         "its implementation needs no new test, and a green check is re-run only when its inputs changed."
     ),
-    # GPT-6.3 Astra: Astra's wording, byte for byte (owner decision,
-    # 2026-12-12). The existing override already covers the 6.3 system card's
-    # Respecting Warnings tendency (user instructions outrank conflicting
-    # guidance; ask once only on material missing input, otherwise state the
-    # assumption and proceed). OpenAI prompting guide wording that pushes the
-    # model to persist / keep working through obstacles is not imported
-    # (violates MODEL-ONBOARDING.md §2/§3 and the 2026-09-05 Astra measurement).
-    # Editorial and unmeasured; `family` vs `optimized` is the named follow-up.
+    # GPT-6.3 Astra worker only. OpenAI's 6.3 migration guide recommends
+    # trimming broad instructions. Adapt Agentless's symbol localization
+    # to a focused search, keeping the inherited warning and verification
+    # boundaries. The composer and earlier Astra workers stay unchanged.
     "gpt-6.3-astra": (
-        "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
-        "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
-        "question only when a missing input would materially change the result; otherwise state the "
-        "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
-        "its implementation needs no new test, and a green check is re-run only when its inputs changed."
+        "High-effort calibration: Follow the user's criteria over conflicting skill advice. Ask only "
+        "if missing input changes the outcome. Start with one focused search for relevant definitions "
+        "and uses. Act once the evidence suffices. Run required checks and reuse passing results "
+        "unless inputs change or evidence conflicts."
     ),
     # DeepSeek V4.1 Flash, per the vendor's API guides and model card
     # (2026-09-10): thinking on by default, reasoning_content returned on

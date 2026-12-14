@@ -277,6 +277,21 @@ class CalibrationSelectionTests(unittest.TestCase):
                 self.assertEqual(json.loads(stdout)["calibration"], MAIN_AGENT_COMPOSITION_CALIBRATIONS[calibration_key])
                 self.assertIsNone(model_contract_projection(model))
 
+    def test_astra_63_focused_search_is_specific_to_its_high_effort_units(self) -> None:
+        block = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.3-astra"]
+        previous = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.2-astra"]
+        self.assertNotEqual(block, previous)
+        self.assertEqual(previous, MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"])
+        self.assertEqual(composition_calibration_for_model("gpt-6.3-astra"),
+                         composition_calibration_for_model("gpt-6.2-astra"))
+        route = {"selected_model": "openai-codex/gpt-6.3-astra-2099-01-01", "model_family": "gpt",
+                 "selected_reasoning_effort": "xhigh"}
+        self.assertEqual(calibration_for_route(route), block)
+        self.assertEqual(calibration_for_route(route, family_only=True), HIGH_EFFORT_CALIBRATIONS["gpt"])
+        self.assertEqual(calibration_for_route({**route, "selected_reasoning_effort": "medium"}), "")
+        self.assertEqual(calibration_for_route({**route, "selected_model": "gpt-6.3-astra-fast"}),
+                         HIGH_EFFORT_CALIBRATIONS["gpt"])
+
     def test_high_effort_codex_brain_gets_gpt_calibration(self) -> None:
         unit = _contract_unit(
             [
@@ -286,9 +301,11 @@ class CalibrationSelectionTests(unittest.TestCase):
             "brain",
         )
         prompt = build_unit_prompt(unit, _GOAL)
-        # The codex brain chain head is GPT-6.1 Sol at `high` (2026-10-01),
-        # whose exact-model override replaces the `gpt` family block.
-        self.assertIn(MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.1-sol"], prompt)
+        # Older Astra and Sol blocks used to match byte for byte. Check the
+        # selected worker explicitly before checking its rendered guidance.
+        model = unit["handoff"]["model_route"]["selected_model"]
+        self.assertEqual(model, "gpt-6.3-astra")
+        self.assertEqual(prompt.count(MODEL_HIGH_EFFORT_CALIBRATIONS[model]), 1)
         self.assertNotIn(HIGH_EFFORT_CALIBRATIONS["gpt"], prompt)
 
     def test_high_effort_claude_brain_gets_claude_calibration(self) -> None:

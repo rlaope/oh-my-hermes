@@ -69,6 +69,11 @@ class NativeChildCalibrationTests(unittest.TestCase):
         callback = self.section()["content"]
         cases = {
             "openai/gpt-6-astra": "gpt-6-astra",
+            "gpt-6.2-astra": "gpt-6.2-astra",
+            "gpt-6.3-astra": "gpt-6.3-astra",
+            "openai/gpt-6.3-astra": "gpt-6.3-astra",
+            "openai-codex/gpt-6.3-astra-2099-01-01": "gpt-6.3-astra",
+            "gpt-6.3-astra-fast": "gpt",
             "gateway/openai/GPT-6.1-SOL": "gpt-6.1-sol",
             "openai/gpt-6.1-sol-pro": "gpt-6.1-sol",
             "gpt-6.1-sol-2026-10-01": "gpt-6.1-sol",
