@@ -6,9 +6,10 @@
 // evens them out. A tab whose shell rang while it was not in front carries a dot. The top edge drags to
 // resize, the height is saved on this computer. Hiding it stops nothing: shells keep running and keep their
 // scrollback. Esc stays the shell's.
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import "./panel.css";
-import { useStore } from "../state/store";
+import { useStore, type Ui } from "../state/store";
+import { countRender } from "../sessions/termActivity";
 import { useResolvedTheme } from "../app/theme";
 import { CloseIcon, PlusIcon, ChevronDown } from "../ui";
 import { t } from "../i18n";
@@ -273,8 +274,14 @@ const SplitIcon = () => (
 );
 
 export function TerminalPanel() {
-  const s = useStore();
-  const mode = useResolvedTheme(s.ui.theme);
+  const { ui } = useStore();
+  return <TerminalPanelBody theme={ui.theme} palette={ui.look.palette} lang={ui.lang} />;
+}
+
+// Chat fragments wake the app store. The pane tree follows its own store and the look and language of the frame.
+const TerminalPanelBody = memo(function TerminalPanelBody({ theme, palette }: Pick<Ui, "theme" | "lang"> & { palette: Ui["look"]["palette"] }) {
+  countRender("TerminalPanel");
+  const mode = useResolvedTheme(theme);
   const p = useTermPanel();
   const [h, setH] = useState(readH);
   const [winH, setWinH] = useState(() => window.innerHeight);
@@ -288,7 +295,6 @@ export function TerminalPanel() {
     return () => window.removeEventListener("resize", on);
   }, []);
   // the colour set too: omher's own terminal theme follows it (themes.ts termThemeAsDrawn)
-  const palette = s.ui.look.palette;
   useEffect(() => relookTerms(mode), [mode, palette]);
 
   // a closed pane's shell is stopped (the tab list is the truth; the terminal goes with its pane or its tab)
@@ -453,4 +459,4 @@ export function TerminalPanel() {
       </div>
     </section>
   );
-}
+});

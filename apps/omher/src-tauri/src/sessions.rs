@@ -3189,7 +3189,12 @@ mod tests {
 
     #[cfg(unix)]
     fn wait_for(cond: impl Fn() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        wait_for_within(Duration::from_secs(10), cond)
+    }
+
+    #[cfg(unix)]
+    fn wait_for_within(timeout: Duration, cond: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if cond() {
                 return true;
@@ -4327,20 +4332,24 @@ mod tests {
                 format!("{}{failed} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
             };
             let pwsh = e.label == "pwsh";
+            // A cold pwsh can take over ten seconds to start or run its first line on macOS CI.
+            // Give each interactive phase the same bound as shell_init's real-terminal test.
+            let phase = Duration::from_secs(if pwsh { 30 } else { 10 });
             let reads = |n| integrated_prompt_reads(&answer(), n, pwsh);
-            assert!(wait_for(|| reads(1)), "the line editor never read at the first prompt: {}", transcript());
+            assert!(wait_for_within(phase, || reads(1)), "the line editor never read at the first prompt: {}", transcript());
             if pwsh {
-                // An early Enter can be dropped. Wait for the last character of a harmless comment,
-                // so wrapping and syntax colouring in the command itself do not affect the check.
+                // An early Enter can be dropped. A bare tilde can also appear in a path or a
+                // history prediction. Wait for this run's trailing comment in the new output.
+                let marker = format!("#~{}", std::process::id());
                 let from = text().len();
-                s.write(id, format!("{loaded} #~").as_bytes()).unwrap();
-                assert!(wait_for(|| answer().get(from..).is_some_and(|echo| echo.contains('~'))),
+                s.write(id, format!("{loaded} {marker}").as_bytes()).unwrap();
+                assert!(wait_for_within(phase, || answer().get(from..).is_some_and(|echo| echo.contains(&marker))),
                     "no echo of the check: {}", transcript());
                 s.write(id, b"\r").unwrap();
             } else {
                 s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
             }
-            assert!(wait_for(|| answer().contains("LOADED-")), "no answer to the check: {}", transcript());
+            assert!(wait_for_within(phase, || answer().contains("LOADED-")), "no answer to the check: {}", transcript());
             assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
             assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
             if let Some(replace) = replace {

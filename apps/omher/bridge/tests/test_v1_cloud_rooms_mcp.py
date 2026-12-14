@@ -140,6 +140,7 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
 
     def test_cloud_loopback_roundtrip_and_unsupported_fallback(self) -> None:
         seen: list[tuple[str, str, str | None]] = []
+        post_bodies: list[bytes] = []
 
         class _Handler(BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -166,6 +167,8 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
                 self.wfile.write(raw)
 
             def do_POST(self):
+                # Closing with an unread refresh body can reset the connection on Windows.
+                post_bodies.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 seen.append(("POST", self.path, self.headers.get("X-Hermes-Gateway-Ticket")))
                 if self.path == "/api/cloud/machines/refresh":
                     payload = {
@@ -217,6 +220,8 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
             self.assertEqual(seen[2][0], "POST")
             self.assertEqual(seen[2][1], "/api/cloud/agents/box-1/start?account=acc-1")
             self.assertEqual(seen[3][1], "/api/cloud/agents/box-1/connect")
+            self.assertEqual(json.loads(post_bodies[0]), {"accountId": "acc-1"})
+            self.assertEqual(post_bodies[1:], [b"", b""])
 
             # Graceful fallback when Hermes < 1.0.0
             with mock.patch.object(ob, "cloud_supported", return_value="Requires Hermes 1.0.0+"):

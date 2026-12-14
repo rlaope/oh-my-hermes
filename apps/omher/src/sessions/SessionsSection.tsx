@@ -15,7 +15,7 @@
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { getStore, useStore } from "../state/store";
+import { getStore, useStore, type AppState } from "../state/store";
 import { CloseIcon, LiveRing, PlusIcon, SearchIcon, TypingDots } from "../ui";
 import { busyFor, shortTime } from "../app/time";
 import { t } from "../i18n";
@@ -1149,7 +1149,15 @@ export function askCloseRow(id: string): void {
 }
 
 export function SessionList({ needle = "", query = "" }: { needle?: string; query?: string }) {
-  const s = useStore();
+  const { ui, cloud } = useStore();
+  const current = ui.view === "session" ? ui.session : null;
+  return <SessionListBody needle={needle} query={query} current={current} lang={ui.lang} cloud={cloud} />;
+}
+
+// Grouping and sorting the entire tree on each bot fragment gets expensive. Keep session, split, activity and
+// approval subscriptions here, and take only the values the tree displays from the app store.
+type ListProps = Pick<AppState, "cloud"> & { needle: string; query: string; current: string | null; lang: string };
+const SessionListBody = memo(function SessionListBody({ needle, query, current, lang, cloud }: ListProps) {
   const ss = useSessions();
   const sp = useSplit();
   useSplitPrune();
@@ -1183,7 +1191,6 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
     closeAskers.add(ask);
     return () => void closeAskers.delete(ask);
   }, []);
-  const current = s.ui.view === "session" ? s.ui.session : null;
   // the split the open session is in: its rows carry the split's shape
   const openSplit = current ? groupOf(sp.groups, current) : null;
   // every row in a split shows its shape: the open split's rows plainly, a split not in view dimmed
@@ -1282,7 +1289,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   const added = addedFolders(folders);
   const localTerms = terms.filter((r) => !isRemote(r));
   const remoteTerms = terms.filter((r) => isRemote(r));
-  const cloudDevices = selectCloudMachines(s.cloud).filter((c) => !needle || matchesSearch(needle, c.machine.name, c.orgName));
+  const cloudDevices = selectCloudMachines(cloud).filter((c) => !needle || matchesSearch(needle, c.machine.name, c.orgName));
   // 3-tier Device → Folder → Session tree activates whenever any remote or Cloud computer is registered or has sessions
   const multiDevice = remoteDevices.length > 0 || remoteTerms.length > 0 || cloudDevices.length > 0;
   if (terms.length === 0 && added.length === 0 && !multiDevice) return <SessionStart />;
@@ -1402,7 +1409,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
               const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
               return (
                 <Fragment key={ids.join("+")}>
-                  <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={s.ui.lang} onClose={ask} kit={ROW_MENU} />
+                  <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
                   {asking && confirmRow(asking)}
                 </Fragment>
               );
@@ -1412,7 +1419,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
               confirm === rec.id ? (
                 confirmRow(rec)
               ) : (
-                <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+                <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
               ),
             )}
           {!shut &&
@@ -1441,7 +1448,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
                     const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
                     return (
                       <Fragment key={ids.join("+")}>
-                        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={s.ui.lang} onClose={ask} kit={ROW_MENU} />
+                        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
                         {asking && confirmRow(asking)}
                       </Fragment>
                     );
@@ -1450,7 +1457,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
                     confirm === rec.id ? (
                       confirmRow(rec)
                     ) : (
-                      <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+                      <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
                     ),
                   )}
                 </div>
@@ -1548,7 +1555,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
                                   const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
                                   return (
                                     <Fragment key={ids.join("+")}>
-                                      <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={s.ui.lang} onClose={ask} kit={ROW_MENU} />
+                                      <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
                                       {asking && confirmRow(asking)}
                                     </Fragment>
                                   );
@@ -1558,7 +1565,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
                                   confirm === rec.id ? (
                                     confirmRow(rec)
                                   ) : (
-                                    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={s.ui.lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+                                    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
                                   ),
                                 )}
                             </div>
@@ -1621,7 +1628,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
       )}
     </nav>
   );
-}
+});
 
 /** Local computer device header in the 3-tier multi-device sidebar tree (`This computer`, with `+` defaulting to local). */
 function LocalDeviceHead({ shut, running, count }: { shut: boolean; running: number; count: number }) {

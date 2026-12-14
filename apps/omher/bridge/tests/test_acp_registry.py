@@ -188,10 +188,26 @@ class CacheAndOffline(unittest.TestCase):
             self.assertEqual(oct((self.home / "acp-registry").stat().st_mode & 0o777), "0o700")
 
     def test_a_fresh_cache_answers_without_the_network(self):
-        ob.read_acp_registry(self.home, request_fn=self.net())
-        r = ob.read_acp_registry(self.home, request_fn=self.net(fail="registry_unreachable"))
-        self.assertEqual((r["source"], r["stale"]), ("cache", False))
-        self.assertEqual(len(self.calls), 1)
+        first = ob.read_acp_registry(self.home, request_fn=self.net())
+        # A write's filesystem timestamp can be a tick ahead of the wall clock on Windows.
+        stamp = (self.home / "acp-registry" / "registry.json").stat().st_mtime
+        for age in (0, ob.ACP_REGISTRY_TTL - 1):
+            with self.subTest(age=age):
+                r = ob.read_acp_registry(self.home, request_fn=self.net(fail="registry_unreachable"), now=stamp + age)
+                self.assertEqual((r["source"], r["stale"], r["error"]), ("cache", False, ""))
+                self.assertEqual(r["agents"], first["agents"])
+                self.assertEqual(self.calls, [ob.ACP_REGISTRY_INDEX])
+
+    def test_expired_and_future_cache_entries_try_the_network_before_offline_fallback(self):
+        first = ob.read_acp_registry(self.home, request_fn=self.net())
+        stamp = (self.home / "acp-registry" / "registry.json").stat().st_mtime
+        for age in (ob.ACP_REGISTRY_TTL, -1):
+            with self.subTest(age=age):
+                self.calls.clear()
+                r = ob.read_acp_registry(self.home, request_fn=self.net(fail="registry_unreachable"), now=stamp + age)
+                self.assertEqual((r["source"], r["stale"], r["error"]), ("cache", True, "registry_unreachable"))
+                self.assertEqual(r["agents"], first["agents"])
+                self.assertEqual(self.calls, [ob.ACP_REGISTRY_INDEX])
 
     def test_refresh_or_an_old_cache_goes_out_and_offline_serves_the_cache(self):
         ob.read_acp_registry(self.home, request_fn=self.net())
