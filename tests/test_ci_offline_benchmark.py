@@ -18,10 +18,7 @@ from tools.test_sharding.plan import (  # noqa: E402
     load_timings,
 )
 from tools.test_sharding.static_inventory import discover_inventory  # noqa: E402
-from test_live_model_benchmark_framework import (  # noqa: E402
-    UPSTREAM_MODULE_NAME,
-    _load_upstream,
-)
+import test_live_model_benchmark_framework as wrapper  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,8 +27,8 @@ WRAPPER_PREFIX = "test_live_model_benchmark_framework."
 
 class CiOfflineBenchmarkTests(unittest.TestCase):
     def test_wrapper_loader_isolated_from_preloaded_standard_statistics(self) -> None:
-        sys.modules.pop(UPSTREAM_MODULE_NAME, None)
-        loaded = _load_upstream()
+        sys.modules.pop(wrapper.UPSTREAM_MODULE_NAME, None)
+        loaded = wrapper._load_upstream()
 
         self.assertTrue(hasattr(loaded, "OmhBenchmarkFrameworkTests"))
         self.assertTrue(hasattr(loaded, "OmhTargetedManifestAnalysisTests"))
@@ -59,8 +56,15 @@ class CiOfflineBenchmarkTests(unittest.TestCase):
             if test_id.startswith(WRAPPER_PREFIX)
         )
 
-        self.assertEqual(len(assigned), 20)
-        self.assertEqual(len(assigned), len(set(assigned)))
+        # Compare static scheduling with the actual unittest inventory so
+        # adding a delegator cannot hide a missing or duplicated test ID.
+        expected = [
+            test.id()
+            for suite in unittest.defaultTestLoader.loadTestsFromModule(wrapper)
+            for test in suite
+        ]
+        self.assertTrue(expected)
+        self.assertCountEqual(assigned, expected)
         self.assertTrue(
             all("benchmarks/live-model-tools" not in test_id for test_id in inventory)
         )

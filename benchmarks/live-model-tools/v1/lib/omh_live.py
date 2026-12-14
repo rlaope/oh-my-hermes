@@ -271,9 +271,9 @@ UNIT_LEAN_OMITTED_BLOCKS: tuple[str, ...] = ("head.parent_clarification",)
 
 # The head's own return instructions name a fanout_unit_result/v1 block and an
 # input_required escalation to a parent; neither exists in a benchmark run.
-# Both unit arms state this precedence explicitly, after the head and its
+# All unit arms state this precedence explicitly, after the head and its
 # calibration and before the task, so the graded answer file stays the
-# deliverable and `common` stays byte-identical across all five conditions.
+# deliverable and `common` stays byte-identical across conditions.
 UNIT_DELIVERABLE_PRECEDENCE = (
     "Benchmark deliverable: this unit runs inside the OMH benchmark, not a fanout. The "
     "`.omh-benchmark-answer.json` file the completion contract below requires is the graded "
@@ -305,16 +305,27 @@ def unit_head_and_calibration(route: Mapping[str, Any], omitted: tuple[str, ...]
     return head, calibration
 
 
+# The public search task names these categories. The optional condition
+# supplies their spelling without consulting the controller's answer key.
+SEARCH_KIND_VALUES = {
+    f"{prefix}-{name}": values
+    for prefix in ("D", "E")
+    for name, values in (("REFERENCES", "`definition` or `reference`"), ("PREDICATE", "`function`"))
+}
+
+
 def head_omitted_blocks(condition: str) -> list[str] | None:
     """The head blocks a condition drops; `None` when it carries no head."""
-    if condition == "unit":
+    if condition in {"unit", "unit_search_kinds"}:
         return []
     if condition == "unit_lean":
         return list(UNIT_LEAN_OMITTED_BLOCKS)
     return None
 
 
-def prompt_for_condition(task: str, route: Mapping[str, Any], condition: str) -> str:
+def prompt_for_condition(
+    task: str, route: Mapping[str, Any], condition: str, *, template_id: str | None = None
+) -> str:
     """The prompt one benchmark condition sends; every condition shares one task.
 
     `baseline` is the bare contract, `optimized` adds the calibration the
@@ -327,6 +338,8 @@ def prompt_for_condition(task: str, route: Mapping[str, Any], condition: str) ->
     product's shared unit head, then the `optimized` calibration, then the
     deliverable-precedence note, then the same contract. `unit_lean` is `unit`
     with `UNIT_LEAN_OMITTED_BLOCKS` removed from the head and nothing else.
+    `unit_search_kinds` appends the allowed kind values outside the task
+    digest boundary, preserving the exact unit prefix and paired task.
     """
     baseline, optimized = prompt_pair(task, route)
     if condition == "optimized":
@@ -338,6 +351,10 @@ def prompt_for_condition(task: str, route: Mapping[str, Any], condition: str) ->
     if omitted is not None:
         head, calibration = unit_head_and_calibration(route, tuple(omitted))
         parts = [head, calibration, UNIT_DELIVERABLE_PRECEDENCE, baseline]
+        if condition == "unit_search_kinds":
+            if template_id not in SEARCH_KIND_VALUES:
+                raise ValueError("unit_search_kinds requires a D/E REFERENCES or PREDICATE template")
+            parts.append(f"Allowed values for each location's `kind` field: {SEARCH_KIND_VALUES[template_id]}.")
         return "\n\n".join(part for part in parts if part)
     return baseline
 
@@ -382,6 +399,7 @@ def run_trial(
     run_id: str,
     timeout: int,
     confirmed: bool = False,
+    template_id: str | None = None,
 ) -> dict[str, object]:
     if not confirmed:
         raise ValueError("explicit paid-live confirmation is required at the effect boundary")
@@ -400,7 +418,7 @@ def run_trial(
     if route_completed.returncode:
         raise RuntimeError(f"OMH model route failed with exit {route_completed.returncode}")
     route = json.loads(route_completed.stdout)
-    prompt = prompt_for_condition(task, route, condition)
+    prompt = prompt_for_condition(task, route, condition, template_id=template_id)
     completed = subprocess.run(
         _platform_argv(dispatch_argv(
             omh_executable,
@@ -454,6 +472,7 @@ def run_current_session_trial(
     run_id: str,
     timeout: int,
     confirmed: bool = False,
+    template_id: str | None = None,
     edit_surface: str = "patch",
     directive: bool | str = False,
 ) -> dict[str, object]:
@@ -514,7 +533,7 @@ def run_current_session_trial(
             kind="route_protocol",
             classification="adapter_protocol_error",
         )
-    prompt = prompt_for_condition(task, route, condition)
+    prompt = prompt_for_condition(task, route, condition, template_id=template_id)
     rule = directive_text(edit_surface, directive)
     if rule is not None:
         prompt = f"{rule}\n\n{prompt}"
@@ -656,6 +675,9 @@ def _current_session_observation(
         ("provider", "provider"), ("model", "model"), ("total_tokens", "tokens"),
         ("estimated_cost_usd", "cost_usd"), ("tool_calls", "tools"), ("turns", "turn"),
     ):
+        # Hermes can emit a zero placeholder when it has no price for a route.
+        if source == "estimated_cost_usd" and usage.get("cost_status") == "unknown":
+            continue
         value = usage.get(source)
         if isinstance(value, (str, int, float)) and not isinstance(value, bool):
             session[target] = value

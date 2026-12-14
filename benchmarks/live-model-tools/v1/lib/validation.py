@@ -386,14 +386,37 @@ def _ratio(found: set[tuple[Any, ...]], gold: set[tuple[Any, ...]]) -> tuple[flo
     return recall, precision
 
 
+def _has_coordinate(item: Any) -> bool:
+    return isinstance(item, dict) and isinstance(item.get("path"), str) and type(item.get("line")) is int
+
+
 def _locations(value: Any) -> set[tuple[str, int, str]]:
     if not isinstance(value, list):
         return set()
-    result = set()
-    for item in value:
-        if isinstance(item, dict) and isinstance(item.get("path"), str) and type(item.get("line")) is int and isinstance(item.get("kind"), str):
-            result.add((item["path"], item["line"], item["kind"]))
-    return result
+    return {(item["path"], item["line"], item["kind"]) for item in value
+            if _has_coordinate(item) and isinstance(item.get("kind"), str)}
+
+
+def _location_diagnostics(
+    value: Any, found: set[tuple[str, int, str]], gold: set[tuple[str, int, str]],
+) -> dict[str, int | bool]:
+    """Explain search errors without weakening exact scoring or recording answer text."""
+    entries = value if isinstance(value, list) else []
+    expected = {(path, line) for path, line, _ in gold}
+    # A missing or ill-typed kind does not erase a valid path and line.
+    submitted = {(item["path"], item["line"]) for item in entries if _has_coordinate(item)}
+    malformed = sum(not _has_coordinate(item) or not isinstance(item.get("kind"), str) for item in entries)
+    # Count different sets of well-formed kinds once per shared coordinate.
+    typed = {(path, line) for path, line, _ in found}
+    differences = {(path, line) for path, line, _ in found ^ gold}
+    return {
+        "matched_path_lines": len(submitted & expected),
+        "missing_path_lines": len(expected - submitted),
+        "extra_path_lines": len(submitted - expected),
+        "kind_mismatches": len(expected & typed & differences),
+        "malformed_entries": malformed,
+        "invalid_locations_shape": not isinstance(value, list),
+    }
 
 
 def _load_answer(path: Path) -> tuple[dict[str, Any], list[str]]:
@@ -474,8 +497,11 @@ def validate(template_id: str, task_class: str, workspace: Path, golden_path: Pa
         if metrics["fact_precision"] < 1: failures.append("unsupported_fact")
         if metrics["citation_accuracy"] < 1: failures.append("invalid_citation")
     elif task_class in {"search", "lsp"}:
-        gold = _locations(golden.get("locations", []))
-        found = _locations(answer.get("locations", []))
+        gold = _locations(golden.get("locations"))
+        locations = answer.get("locations")
+        found = _locations(locations)
+        if task_class == "search":
+            metrics["location_diagnostics"] = _location_diagnostics(locations, found, gold)
         recall, precision = _ratio(found, gold)
         metrics["location_recall"], metrics["location_precision"] = recall, precision
         if recall < 1: failures.append("search_false_negative" if task_class == "search" else "lsp_wrong_location")
