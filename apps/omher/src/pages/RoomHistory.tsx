@@ -130,9 +130,15 @@ export const RoomHistory = memo(function RoomHistory({ count, renderRow }: Props
     // A native Edit menu can select the document without sending a keydown.
     const selected = () => {
       const selection = window.getSelection();
-      // Only whole-list selections qualify. Expanding a drag that touches both
-      // ends of the mounted range would put unrelated messages on the clipboard.
-      if (selection && !selection.isCollapsed && selection.containsNode(list, false)) flushSync(showAll);
+      if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+      const range = selection.getRangeAt(0);
+      // Chromium can report containsNode(list, false) as false for a selected ancestor.
+      // Require both list boundaries, not just the first and last mounted bubbles. The
+      // ancestor check also excludes other trees where comparePoint would throw.
+      if (range.commonAncestorContainer.contains(list) &&
+          range.comparePoint(list, 0) === 0 && range.comparePoint(list, list.childNodes.length) === 0) {
+        flushSync(showAll);
+      }
     };
     box.addEventListener("scroll", update, { passive: true });
     window.addEventListener("keydown", reveal, true);
