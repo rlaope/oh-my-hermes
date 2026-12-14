@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **DAG planning in joined Hermes turns (#3608, #3609 by @brixtonpham).** When Hermes waits for each
+  delegation call to return, only tasks in the same call can run together. The DAG skill explains how
+  category and identity affect batching. At definition, OMH flags route groups that could split comparable
+  tasks across calls, including in Kanban workers without a child cap. The advice leaves scheduling unchanged.
+
 - **Hermes Desktop: the pane's AGENTS section no longer says a chat has no subagents while one runs, and can list
   every chat's (#3580 by @AnthonyFrancis).** A dag run's child that no node of the run binds was drawn under DAG's
   "Outside DAG" group but left out of AGENTS, which then read "No subagents or routes in this chat". AGENTS now lists

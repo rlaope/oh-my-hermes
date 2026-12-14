@@ -544,6 +544,21 @@ def _single_query_session() -> bool:
         ) from None
 
 
+def _joined_turn() -> bool:
+    """Kanban workers and uncapped one-shots also join children in the current turn.
+
+    The budget limits spawns, independently of delivery. Hermes also marks
+    finite gateway turns in gateway.session_finite, including non-CLI workers.
+    """
+    if os.environ.get("HERMES_KANBAN_TASK") or _single_query_session():
+        return True
+    try:
+        from gateway.session_finite import finite_turn_required
+    except ImportError:
+        return False
+    return finite_turn_required() is True
+
+
 def oneshot_child_limit(hermes_home: Path) -> int | None:
     """`delegation.oneshot_max_children` in a one-shot session, else ``None`` (no cap here).
 
@@ -605,6 +620,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     # Opt-in only: without carry_forward the record is what it always was.
     base = dag_run.valid_base(args["carry_forward"]) if args.get("carry_forward") is not None else None
     budget = oneshot_budget(hermes_home, segments)
+    joined = budget is not None or _joined_turn()
     admitted = (*dag_run.EXTERNAL_OWNERS, *sorted(live))
     record = dag_run.new_record(durable, run, args.get("name"), args.get("goal"), args.get("nodes"), now,
                                 oneshot_limit=budget["limit"] if budget else None,
@@ -688,7 +704,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         dag_run.write_run(path, record)
         derived = dag_run.derive(record, [], now)
         return _ready("define", record, path, derived, [], omh_home, hermes_home, now, shown, task=task, live=live, budget=budget,
-                      limits=limits, ignored=ignored, carry=carry, say=fast_note)
+                      limits=limits, ignored=ignored, carry=carry, say=fast_note, joined=joined)
 
 
 def _prior_handoff(omh_home: Path, prior: Mapping[str, Any], node: str) -> str:
@@ -1284,7 +1300,7 @@ def _ready(
     task: str, live: Collection[str], say: str = "",
     settled: Mapping[str, Any] | Sequence[Mapping[str, str]] | None = None, budget: Mapping[str, int] | None = None,
     limits: dag_run.Limits = dag_run.DEFAULT_LIMITS, ignored: tuple[str, ...] = (), note: str = "",
-    carry: Mapping[str, Any] | None = None,
+    carry: Mapping[str, Any] | None = None, joined: bool = False,
 ) -> str:
     """``note`` is appended after every instruction the reply builds, so it never stands in for one of them.
     ``carry``: what a define's ``carry_forward`` carried and did not (`dag_run.carry_forward`). ``settled``: the one
@@ -1405,7 +1421,7 @@ def _ready(
                 extra["lint"] = [*extra["lint"], "no_goal_criteria"]
             # A graph that could have run fast is told so once, on the reply that defined it.
             extra["lint"] = [*extra["lint"], *dag_run.define_fast_lint(record)]
-            if task_budget is not None:
+            if joined:
                 extra["lint"] = [*extra["lint"], *dag_run.joined_batch_lint(record)]
     if carry is not None:
         extra["carry_forward"] = dict(carry)

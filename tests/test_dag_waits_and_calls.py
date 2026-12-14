@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import os
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -678,6 +680,30 @@ class JoinedBatchFragmentationTests(unittest.TestCase):
             {**node("b", category="unspecified-high", scope=()), "local": False},
             node("verify", role="verify", category="unspecified-high", scope=(), depends_on=("a", "b")),
         ], now)
+        self.assertEqual(dag_run.joined_batch_lint(record), [])
+
+    def test_joined_turns_without_a_child_cap_still_get_planning_advice(self) -> None:
+        for mode in ("kanban", "uncapped", "finite", "lasting"):
+            with self.subTest(mode=mode), homes() as home, patch.dict(os.environ, {
+                "HERMES_KANBAN_TASK": "t_12345678" if mode == "kanban" else "",
+            }), patch.object(dag_tool, "_single_query_session", return_value=mode == "uncapped"), patch_modules({
+                "gateway.session_finite": SimpleNamespace(finite_turn_required=lambda: mode == "finite"),
+            }):
+                slots_table(home)
+                (home.hermes / "config.yaml").write_text("delegation:\n  oneshot_max_children: 0\n", encoding="utf-8")
+                self.assertIsNone(dag_tool.oneshot_budget(home.hermes, [PARENT]))
+                result = call(action="define", run="plan", nodes=[node("a"), node("b", category="unspecified-low")])
+                self.assertEqual(any(item.startswith("joined_batch_split:") for item in result["lint"]),
+                                 mode != "lasting", result)
+                self.assertEqual(_nodes(result), [["a"], ["b"]])
+
+    def test_only_an_admitted_build_owner_removes_a_native_sibling(self) -> None:
+        record = dag_run.new_record(PARENT, "owned", "Owned", "Goal", [
+            node("a", category="quick", scope=("a.py",), owner="codex"),
+            node("b", category="unspecified-low", scope=("b.py",)),
+        ], time.time())
+        self.assertEqual(len(dag_run.joined_batch_lint(record)), 1)
+        record["owners"] = ["codex"]
         self.assertEqual(dag_run.joined_batch_lint(record), [])
 
     def test_define_emits_joined_batch_lint_only_in_joined_mode(self) -> None:

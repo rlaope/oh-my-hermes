@@ -1383,35 +1383,19 @@ def joined_batch_lint(record: Mapping[str, Any]) -> list[str]:
     identity for comparable independent tasks while keeping distinct routes, effort, or identity instructions
     separate when needed.
     """
-    nodes = record.get("nodes") or []
-    if len(nodes) < 2:
-        return []
+    # This is a planning hint. Slots, retries and local model availability can still
+    # change the actual number of calls. A requested owner outside the admitted set
+    # falls back to native delegation, just as in dag_tool._owner_exports.
+    owners = set(record.get("owners") or ())
     skip = set(parent_nodes(record))
-    by_id = {str(node["id"]): node for node in nodes}
-    ids = [str(node["id"]) for node in nodes]
-    parents = {str(node["id"]): list(node.get("depends_on") or ()) for node in nodes}
-    placed, _stuck = dag_core.layer_of(ids, parents)
-    by_layer: dict[int, list[Mapping[str, Any]]] = {}
-    for node_id in sorted(placed, key=lambda item: (placed[item], item)):
-        if node_id in skip:
-            continue
-        node = by_id[node_id]
-        if node.get("owner"):
-            continue
-        by_layer.setdefault(placed[node_id], []).append(node)
+    native = {node["id"]: node for node in record["nodes"]
+              if node["id"] not in skip and node.get("owner") not in owners
+              and not any(attempt.get("outcome") == CARRIED for attempt in node["attempts"])}
     findings: list[str] = []
-    for layer_idx in sorted(by_layer):
-        members = by_layer[layer_idx]
-        if len(members) < 2:
-            continue
+    for layer_idx, layer in enumerate(record["topology"]["layers"]):
         for is_local in (False, True):
-            part = [node for node in members if bool(node.get("local")) is is_local]
-            if len(part) < 2:
-                continue
-            groups: dict[tuple[str, str], list[str]] = {}
-            for node in part:
-                key = (str(node["category"]), str(node.get("identity") or ""))
-                groups.setdefault(key, []).append(str(node["id"]))
+            part = [native[key] for key in layer if key in native and bool(native[key].get("local")) == is_local]
+            groups = {(node["category"], node.get("identity") or "") for node in part}
             if len(groups) < 2:
                 continue
             categories = {cat for cat, _ in groups}
@@ -1424,8 +1408,8 @@ def joined_batch_lint(record: Mapping[str, Any]) -> list[str]:
             node_list = ",".join(str(node["id"]) for node in part)
             why = " and ".join(reasons)
             findings.append(
-                f"joined_batch_split:layer {layer_idx} ({node_list}) splits into {len(groups)} calls by {why}; "
-                "in a joined turn delegate_task runs one call at a time, so only siblings in the same tasks array "
+                f"joined_batch_split:layer {layer_idx} ({node_list}) has {len(groups)} groups by {why}. "
+                "In a joined turn delegate_task runs one call at a time, so only siblings in the same tasks array "
                 "run concurrently. Match category and optional identity for comparable independent nodes, or keep "
                 "separate calls when distinct routes, effort, or identity instructions are needed."
             )
