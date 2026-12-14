@@ -16,6 +16,7 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
+import { createViewUpdates } from "./viewUpdates";
 import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
@@ -91,7 +92,7 @@ import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
-import { doneOf, sleptFor, type LastDone } from "./workStatus";
+import { doneOf, lastHeard, sleptFor, STALL_MS, type LastDone } from "./workStatus";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
@@ -3629,10 +3630,14 @@ export interface Store {
   getState(): AppState;
   /** State plus actions, one stable object per state version (for useSyncExternalStore). */
   getSnapshot(): AppState & Actions;
+  /** Synchronous side effects observe every change. UI updates may share a frame during text bursts. */
   subscribe(fn: () => void): () => void;
+  subscribeView(fn: () => void): () => void;
+  /** Per-message avatar readers need only the bot list. */
+  subscribeBots(fn: () => void): () => void;
   dispatch(a: Action): void;
   actions: Actions;
-  /** Stops the store's own timers (the sleep sampler `init` starts); a store dropped after `init` calls this. */
+  /** Stops the store's timers and pending view updates when the store is dropped. */
   dispose(): void;
 }
 
@@ -3715,6 +3720,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let roomsSeq = 0;
   let cloudSeq = 0;
   const listeners = new Set<() => void>();
+  const views = createViewUpdates();
+  const botListeners = new Set<() => void>();
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
   let started = false;
@@ -3748,6 +3755,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows);
     snapshot = null;
     for (const l of [...listeners]) l();
+    if (was.bots !== next.bots) for (const l of [...botListeners]) l();
+    if (a.type === "event" && (a.ev.event === "delta" || (a.ev.event === "thinking" && !a.ev.text))) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      const chat = was.chats[key];
+      // A bare thinking heartbeat can also change the status or clear a stall. Show those edges immediately.
+      const continuing = chat?.turn && !chat.stepsUnknown && a.now - lastHeard(chat) < STALL_MS &&
+        (a.ev.event === "delta" ? chat.turn.streaming.length > (chat.turn.cut ?? 0) : chat.turn === next.chats[key]?.turn);
+      views.notify(continuing ? "append" : "first");
+    } else views.notify("now");
     opts.onAction?.(a, state);
     // A text chunk cannot release a queue or alter its persisted rows. The bridge still resets
     // this chat's quiet timer on every event, including deltas.
@@ -5625,9 +5641,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    subscribeView: views.subscribe,
+    subscribeBots(fn) {
+      botListeners.add(fn);
+      return () => botListeners.delete(fn);
+    },
     dispatch,
     actions,
     dispose() {
+      views.dispose();
+      botListeners.clear();
       if (wakeTimer !== null) clearInterval(wakeTimer);
       wakeTimer = null;
     },
@@ -5772,8 +5795,8 @@ export function setSessionKeyLookup(fn: (id: string | null) => string | null): v
   sessionKeyOf = fn;
 }
 
-/** The whole view model plus actions. Re-renders on any state change. */
+/** The whole view model plus actions, sharing a frame for rapid text appends. */
 export function useStore(): AppState & Actions {
   const s = getStore();
-  return useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
+  return useSyncExternalStore(s.subscribeView, s.getSnapshot, s.getSnapshot);
 }

@@ -53,6 +53,15 @@ async function botPage(page: Page, bot: string) {
   await expect(page.getByTestId(`settings-page-bot-${bot}`)).toBeVisible();
 }
 
+async function pickTerra(page: Page) {
+  const pop = page.getByTestId("backup-pop");
+  await pop.getByTestId("backup-search").fill("terra");
+  const option = pop.getByTestId("backup-opt");
+  await expect(option).toHaveCount(1);
+  await expect(option).toHaveAccessibleName("GPT-6.1 Terra");
+  await option.click();
+}
+
 test.beforeEach(async () => {
   await mock("mock.reset");
 });
@@ -87,8 +96,7 @@ test("empty, then a backup added from the bot's own models, listed, and removed"
   await section.getByTestId("backup-add").click();
   await pop.getByTestId("backup-search").fill("grok");
   await expect(pop.getByTestId("backup-none")).toBeVisible();
-  await pop.getByTestId("backup-search").fill("terra");
-  await pop.getByTestId("backup-opt").click();
+  await pickTerra(page);
   await expect(section.getByTestId("backup-entry")).toHaveCount(2);
   await expect(section.getByTestId("backup-entry").nth(1)).toContainText("OpenAI · gpt-6.1-terra");
 
@@ -109,8 +117,7 @@ test("a list changed elsewhere since the page read it is not written over: the p
   // someone else (Hermes' own `hermes fallback add`, another omher) sets a backup model after the page read none
   await mock("mock.fallback", { bot: "kami", chain: [{ provider: "openrouter", model: "x-ai/grok-4.7" }] });
   await section.getByTestId("backup-add").click();
-  await page.getByTestId("backup-search").fill("terra");
-  await page.getByTestId("backup-opt").click();
+  await pickTerra(page);
   await expect(section.getByTestId("backup-error")).toHaveText("The backup models were changed elsewhere; this is the list as it is now.");
   await expect(section.getByTestId("backup-entry")).toHaveCount(1);
   await expect(section.getByTestId("backup-entry")).toContainText("OpenRouter · x-ai/grok-4.7");
@@ -122,8 +129,7 @@ test("a list changed elsewhere since the page read it is not written over: the p
   });
   // the next press builds on the fresh list
   await section.getByTestId("backup-add").click();
-  await page.getByTestId("backup-search").fill("terra");
-  await page.getByTestId("backup-opt").click();
+  await pickTerra(page);
   await expect(section.getByTestId("backup-entry")).toHaveCount(2);
   await expect(section.getByTestId("backup-error")).toHaveCount(0);
 });
@@ -159,8 +165,7 @@ test("Hermes' refusal shows its words, and the list stays as Hermes keeps it", a
   await botPage(page, "kami");
   const section = page.getByTestId("backup-model");
   await section.getByTestId("backup-add").click();
-  await page.getByTestId("backup-search").fill("terra");
-  await page.getByTestId("backup-opt").click();
+  await pickTerra(page);
   await expect(section.getByTestId("backup-error")).toContainText("nothing was written");
   await expect(section.getByTestId("backup-empty")).toBeVisible();
 });

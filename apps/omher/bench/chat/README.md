@@ -95,3 +95,120 @@ A separate Node process per arm sampled 10,000 replaced chat maps and
 10,000 replaced item arrays across 500,000 chunks. Forced collection
 released all sampled references in both arms. This checks cache retention
 only. All runs used synthetic local data without a live model.
+
+## Long rooms, streaming and composer work
+
+[Window samples](windowing.json) compare `b695dc53b` with the fourteen
+frontend blobs in the file. These are medians of **all** samples for
+each arm, from six alternating pairs of fresh, visible debug Tauri
+windows on one M4 Pro. No pair was dropped. The source of messages was
+a local synthetic bridge. Other tests were running on this machine.
+The measurements do not cover the installed release, a remote model,
+network round trips, hardware GPU utilization or display latency.
+
+| Workload | Base | New | Samples per arm |
+| --- | ---: | ---: | ---: |
+| Open 600 mixed messages, next frame with layout | 147.5 ms | 66.5 ms | 6 |
+| Open 600 rich messages, same endpoint | 165.5 ms | 34 ms | 6 |
+| Open 600 plain messages, same endpoint | 90.5 ms | 21 ms | 6 |
+| Open 5,000 mixed messages, last row in DOM | 314 ms | 21 ms | 6 |
+| Open 5,000 mixed messages, next frame with layout | 737 ms | 22 ms | 6 |
+| Mounted messages at the tail of 5,000 | 5,000 | 40 | 6 |
+| History reads for 5,000 rows | 25 | 10 | 6 |
+| Return to the individual bot, DOM | 47 ms | 41 ms | 18 |
+| Frame-spaced bot delta to DOM | 5 ms | 5 ms | 168 |
+| Interval between scripted scroll callbacks | 83 ms | 17 ms | 534 |
+| App and WebKit CPU time for opens, returns, jumps and scroll | 13.515 s | 1.85 s | 6 |
+| App and WebKit summed RSS after opening 5,000 | 1,337.1 MiB | 690.9 MiB | 6 |
+| Summed RSS after scrolling and a 1.6 s pause | 1,004.2 MiB | 621.55 MiB | 6 |
+| CPU time during that pause | 0.07 s | 0.12 s | 6 |
+| WebKit GPU process RSS at load | 67.1 MiB | 60.75 MiB | 6 |
+| WebKit GPU process RSS after the pause | 50.95 MiB | 62.2 MiB | 6 |
+
+Start with a 200-message bot chat, send once and deliver 28 lines one
+per frame. Open the mixed, rich, plain and long rooms in that order,
+returning to the bot between rooms. Use the same message mix described
+above. `DomMs` ends on the last expected row's insertion. `FrameMs` ends
+after reading its height in the next animation frame. Check the visible
+tail and the consecutive IDs of the mounted messages. Take the load
+snapshot after a further 250 ms. Jump to the middle, top, middle and
+bottom. Move up by 112 CSS pixels for 45 animation frame callbacks,
+then back down for 45. Retain the 89 intervals between callbacks in each
+run, including five extra viewport checks. Check the tail again. CPU
+time sums process counters between the start of room navigation and the
+end of this exercise. The sum includes the app and its WebContent,
+Networking and GPU processes. RSS can count shared pages multiple times.
+
+[Behavior checks](windowing-checks.json) used separate launches. In a
+single burst, 1,000 chunks reached synchronous listeners in both arms.
+Before the final answer the view received 1,000 notifications on base and
+one on new. The script checked the completed answer. After a delayed
+history read the last visible ID was 607 on base and 657 on new. Sweeping
+the histories recovered every message with matching bubble HTML digests
+for 657, 600 mixed, 600 rich and 600 plain rows. The copy check intercepted
+the local clipboard callback. Whole-list selection, partial selection,
+keyboard access and resize have separate observations. Asking for the
+entire transcript mounts it until the room closes, with the associated
+cost of a full rendering.
+
+For an 18-line draft at 2× scale, the backing surface went from 1,920 ×
+656 to 1,920 × 240 pixels. A frame cleared 1,920 × 148 pixels on new.
+The offscreen sample recorded 25 draws on base and none on new over
+about 600 ms. In deterministic dark and light samples respectively, six
+and two pixels differed in color or alpha. The painted positions matched
+and the largest alpha or premultiplied channel difference was one unit.
+
+In the first expansion check the button was the active element but did
+not match CSS `:focus`, so it remained clipped. In the additional run
+with document focus recorded, the button matched `:focus` and appeared
+at y=72 with a height of 28 CSS pixels. Activation transferred focus to
+the history and kept row 600 in view. A scroll made in the same task
+as dismissing the reply bar was restored to the previous top anchor.
+After letting the resize settle, a scroll to the middle held rows
+273 through 281 at the same offset across the next reply.
+
+[Idle checks](windowing-idle.json) contain two separate single pairs
+after the same scroll exercise, outside the six pairs above. In the
+15-second run summed CPU time rose from 0.26 to 0.59 seconds. In the
+90-second run it rose from 1.19 to 1.26 seconds. WebKit Networking
+accounted for 0.04 and 0.15 seconds respectively in that longer run.
+The app process used 0.24 and 0.19 seconds. GPU service CPU time was
+0.45 seconds for each arm. At the last sample, summed RSS was 631.5
+and 399.8 MiB, with 39.5 and 35.4 MiB in the GPU service. Both arms
+kept the same visible rows and offset on a mid-history append after
+the pause. These isolated samples cannot establish a sustained idle
+CPU benefit or rule out longer-term retention.
+
+### Reply bar resize and final verification
+
+The final change keeps width-based anchoring and limits height-only
+correction to a pinned bottom that has not moved. The same immediate
+dismissal and scroll now leave IDs 273 through 281 at scrollTop 20,706
+before and after the next reply. The width check kept message 278 at the
+same offset across 1,032, 305 and 1,032 CSS pixels. Focused expansion,
+partial selection, whole-list selection and all four digest sweeps passed.
+
+[Final samples and checks](windowing-final.json) repeat the same procedure
+on the updated frontend. Only the room history source blob changed. This
+table uses all six **new** alternating pairs against `b695dc53b`, with no
+exclusions. Medians are independent of the earlier series because machine
+load changed. The longer idle diagnostics above apply to the earlier build.
+
+| Workload | Base | Final | Samples per arm |
+| --- | ---: | ---: | ---: |
+| Open 600 mixed messages, next frame with layout | 116 ms | 41.5 ms | 6 |
+| Open 600 rich messages, same endpoint | 130.5 ms | 25 ms | 6 |
+| Open 600 plain messages, same endpoint | 76 ms | 17 ms | 6 |
+| Open 5,000 mixed messages, last row in DOM | 264.5 ms | 18.5 ms | 6 |
+| Open 5,000 mixed messages, next frame with layout | 628.5 ms | 19 ms | 6 |
+| Return to the individual bot, DOM | 45 ms | 37 ms | 18 |
+| Frame-spaced bot delta to DOM | 5 ms | 5 ms | 168 |
+| Interval between scripted scroll callbacks | 75 ms | 17 ms | 534 |
+| App and WebKit CPU time for opens, returns, jumps and scroll | 11.85 s | 1.4 s | 6 |
+| App and WebKit summed RSS after opening 5,000 | 1,393.55 MiB | 725.4 MiB | 6 |
+| WebKit GPU process RSS at load | 69.55 MiB | 62.6 MiB | 6 |
+| WebKit GPU process CPU time for navigation and scroll | 0.335 s | 0.36 s | 6 |
+
+The GPU process used slightly more CPU time in this series. Its RSS,
+CPU time and the composer's drawing area are distinct measurements.
+None gives the hardware GPU's busy time.

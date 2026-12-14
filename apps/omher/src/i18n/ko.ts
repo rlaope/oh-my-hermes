@@ -3711,6 +3711,7 @@ export const ko: Record<Key, string> = {
   "rooms.deny": "거부",
   "rooms.retry": "다시 시도",
   "rooms.discard": "폐기",
+  "rooms.showHistory": "단톡 전체 대화 보기",
   "rooms.reply": "답장",
   "rooms.replyingTo": "{who}에게 답장 중",
   "rooms.attach": "파일 첨부",

@@ -1,0 +1,383 @@
+{
+  "roomAndChat": {
+    "base": {
+      "burst": {
+        "burstRaw": 1000,
+        "burstView": 1000,
+        "chatSends": 1
+      },
+      "sendCount": 1,
+      "tailAfterUpdates": 607,
+      "tailAfterDelayedSnapshot": 607,
+      "readsWhileDelayed": 1,
+      "readsWithCatchUp": 2,
+      "anchorBeforeAndAfterAppend": [
+        [273, 281, 20706],
+        [273, 281, 20706]
+      ],
+      "copyAndReply": true,
+      "findRows": [600, 600],
+      "sweeps": [
+        {
+          "which": "speed",
+          "n": 657,
+          "seen": 657,
+          "steps": 1,
+          "digest": "ed7544a1e8a07b6351cf5dad0fe5ab6421e7738371d266fafc908d12e19931de"
+        },
+        {
+          "which": "mixed",
+          "n": 600,
+          "seen": 600,
+          "steps": 1,
+          "digest": "2003363355f996fd56c379bf4162984a2929cc92517c0f76007570ec98e95aea"
+        },
+        {
+          "which": "rich",
+          "n": 600,
+          "seen": 600,
+          "steps": 1,
+          "digest": "f80d4712755a6b9f11de36b98570066dfb010477c09b5f9d94e5d64e69340570"
+        },
+        {
+          "which": "plain",
+          "n": 600,
+          "seen": 600,
+          "steps": 1,
+          "digest": "6aa7366b911fdd3abce26eaa983b26337ce72f93dc7617bd8de2610e469edfc8"
+        }
+      ]
+    },
+    "new": {
+      "burst": {
+        "burstRaw": 1000,
+        "burstView": 1,
+        "chatSends": 1
+      },
+      "sendCount": 1,
+      "tailAfterUpdates": 637,
+      "tailAfterDelayedSnapshot": 657,
+      "readsWhileDelayed": 1,
+      "readsWithCatchUp": 2,
+      "anchorBeforeAndAfterAppend": [
+        [1, 9, 0],
+        [1, 9, 0]
+      ],
+      "copyAndReply": true,
+      "findRows": [600, 600],
+      "sweeps": [
+        {
+          "which": "speed",
+          "n": 657,
+          "seen": 657,
+          "steps": 36,
+          "digest": "ed7544a1e8a07b6351cf5dad0fe5ab6421e7738371d266fafc908d12e19931de"
+        },
+        {
+          "which": "mixed",
+          "n": 600,
+          "seen": 600,
+          "steps": 33,
+          "digest": "2003363355f996fd56c379bf4162984a2929cc92517c0f76007570ec98e95aea"
+        },
+        {
+          "which": "rich",
+          "n": 600,
+          "seen": 600,
+          "steps": 1,
+          "digest": "f80d4712755a6b9f11de36b98570066dfb010477c09b5f9d94e5d64e69340570"
+        },
+        {
+          "which": "plain",
+          "n": 600,
+          "seen": 600,
+          "steps": 1,
+          "digest": "6aa7366b911fdd3abce26eaa983b26337ce72f93dc7617bd8de2610e469edfc8"
+        }
+      ]
+    }
+  },
+  "composer": {
+    "base": {
+      "one": {
+        "stageHeight": 81,
+        "backingW": 1920,
+        "backingH": 306,
+        "clearWidth": [1920],
+        "clearHeight": [306],
+        "frames": 25,
+        "elapsed": 600
+      },
+      "tall": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 656,
+        "clearWidth": [1920],
+        "clearHeight": [656],
+        "frames": 25,
+        "elapsed": 601
+      },
+      "light": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 656,
+        "clearWidth": [1920],
+        "clearHeight": [656],
+        "frames": 25,
+        "elapsed": 600
+      },
+      "offscreen": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 656,
+        "clearWidth": [1920],
+        "clearHeight": [656],
+        "frames": 25,
+        "elapsed": 600
+      },
+      "restored": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 656,
+        "clearWidth": [1920],
+        "clearHeight": [656],
+        "frames": 25,
+        "elapsed": 601
+      },
+      "hermes": {
+        "stageHeight": 256,
+        "backingW": 1400,
+        "backingH": 296,
+        "clearWidth": [],
+        "clearHeight": [],
+        "frames": 0,
+        "elapsed": 600
+      },
+      "back": {
+        "stageHeight": 81,
+        "backingW": 1920,
+        "backingH": 306,
+        "clearWidth": [1920],
+        "clearHeight": [306],
+        "frames": 25,
+        "elapsed": 600
+      }
+    },
+    "new": {
+      "one": {
+        "stageHeight": 81,
+        "backingW": 1920,
+        "backingH": 240,
+        "clearWidth": [1920],
+        "clearHeight": [148],
+        "frames": 25,
+        "elapsed": 601
+      },
+      "tall": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 240,
+        "clearWidth": [1920],
+        "clearHeight": [148],
+        "frames": 25,
+        "elapsed": 600
+      },
+      "light": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 240,
+        "clearWidth": [1920],
+        "clearHeight": [148],
+        "frames": 25,
+        "elapsed": 600
+      },
+      "offscreen": {
+        "stageHeight": 256,
+        "backingW": 0,
+        "backingH": 240,
+        "clearWidth": [],
+        "clearHeight": [],
+        "frames": 0,
+        "elapsed": 601
+      },
+      "restored": {
+        "stageHeight": 256,
+        "backingW": 1920,
+        "backingH": 240,
+        "clearWidth": [1920],
+        "clearHeight": [148],
+        "frames": 25,
+        "elapsed": 600
+      },
+      "hermes": {
+        "stageHeight": 256,
+        "backingW": 0,
+        "backingH": 240,
+        "clearWidth": [],
+        "clearHeight": [],
+        "frames": 0,
+        "elapsed": 601
+      },
+      "back": {
+        "stageHeight": 81,
+        "backingW": 1920,
+        "backingH": 240,
+        "clearWidth": [1920],
+        "clearHeight": [148],
+        "frames": 25,
+        "elapsed": 601
+      }
+    },
+    "pixels": {
+      "tall": {
+        "basePixels": 11390,
+        "newPixels": 11390,
+        "differentRGBA": 6,
+        "differingPositions": 0,
+        "maxAlphaDelta": 1,
+        "maxPremultipliedColorDelta": 1,
+        "differingAlphaCount": 2
+      },
+      "light": {
+        "basePixels": 10804,
+        "newPixels": 10804,
+        "differentRGBA": 2,
+        "differingPositions": 0,
+        "maxAlphaDelta": 1,
+        "maxPremultipliedColorDelta": 1,
+        "differingAlphaCount": 1
+      }
+    }
+  },
+  "edges": {
+    "base": {
+      "threshold": [
+        [2, -34],
+        [2, -34]
+      ],
+      "resize": [
+        [1032, 279, -20],
+        [305, 235, -96],
+        [1032, 279, -20]
+      ],
+      "selectionKept": true,
+      "focusHeld": true,
+      "ctrlA": {
+        "inputRows": 600,
+        "ctrlRows": 600
+      },
+      "menu": {
+        "menu-execCommand": {
+          "count": 600,
+          "includesFirst": true,
+          "includesLast": true,
+          "atTail": true
+        },
+        "menu-range": {
+          "count": 600,
+          "includesFirst": true,
+          "includesLast": true,
+          "atTail": true
+        }
+      }
+    },
+    "new": {
+      "threshold": [
+        [2, -34],
+        [2, -34]
+      ],
+      "resize": [
+        [1032, 278, -45],
+        [305, 278, -45],
+        [1032, 278, -45]
+      ],
+      "selectionKept": true,
+      "focusHeld": true,
+      "ctrlA": {
+        "inputRows": 40,
+        "ctrlRows": 600
+      },
+      "menu": {
+        "menu-execCommand": {
+          "count": 600,
+          "includesFirst": true,
+          "includesLast": true,
+          "atTail": true
+        },
+        "menu-range": {
+          "count": 600,
+          "includesFirst": true,
+          "includesLast": true,
+          "atTail": true
+        }
+      },
+      "partialSelection": {
+        "beforeRows": 40,
+        "afterRows": 40,
+        "unchanged": true,
+        "length": 1590
+      },
+      "expandedJumps": [
+        [1, 7],
+        [297, 304],
+        [593, 600]
+      ],
+      "showAll": {
+        "visible": false,
+        "rows": 600,
+        "tail": 600,
+        "focus": false,
+        "active": true,
+        "barTop": 72,
+        "focusInsideAfterActivation": true
+      },
+      "tailAfter503": 600
+    }
+  },
+  "additionalChecks": {
+    "showAll": [
+      {
+        "label": "newFinalEdge",
+        "visibility": "visible",
+        "documentHasFocus": null,
+        "cssFocus": false,
+        "activeElementIsButton": true,
+        "buttonVisible": false,
+        "buttonTop": 72,
+        "height": 1,
+        "clipPath": "inset(50%)",
+        "afterInside": true,
+        "rows": 600,
+        "visibleLast": 600,
+        "matchesFinalSource": true
+      },
+      {
+        "label": "newFocus",
+        "visibility": "visible",
+        "documentHasFocus": true,
+        "cssFocus": true,
+        "activeElementIsButton": true,
+        "buttonVisible": true,
+        "buttonTop": 72,
+        "height": 28,
+        "clipPath": "none",
+        "afterInside": true,
+        "rows": 600,
+        "visibleLast": 600,
+        "matchesFinalSource": true
+      }
+    ],
+    "settledReply": {
+      "label": "newSettled",
+      "matchesFinalSource": true,
+      "copy": true,
+      "reply": true,
+      "anchorBeforeAndAfterAppend": [
+        [273, 281, 20706],
+        [273, 281, 20706]
+      ],
+      "sweepsEqualBaseline": true,
+      "tailAfterDelayedSnapshot": 657
+    }
+  }
+}

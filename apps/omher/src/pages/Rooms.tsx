@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore } from "../state/store";
@@ -9,8 +9,9 @@ import { Markdown } from "../chat/parts/Markdown";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
+import { RoomHistory } from "./RoomHistory";
 import { RoomSettingsPopover } from "./RoomSettingsPopover";
-import { affectsRoom, createRoomRefresh, mergeEventsBySeq, sameMembers, type RoomEvent } from "./roomLog";
+import { affectsRoom, createRoomRefresh, mergeEventsBySeq, readRoomDetail, sameMembers, type RoomEvent } from "./roomLog";
 
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
@@ -44,14 +45,6 @@ function isTurnOutcomeEvent(ev: RoomEvent): boolean {
     ev.kind === "member.unavailable" ||
     (ev.kind === "room.activity" && ev.status === "bounded")
   );
-}
-
-function maxEventSeq(list: RoomEvent[]): number {
-  let m = 0;
-  for (const e of list) {
-    if (e.seq > m) m = e.seq;
-  }
-  return m;
 }
 
 function formatElapsed(startedAt: number | undefined, nowSec: number): string {
@@ -268,7 +261,8 @@ export function RoomsPage() {
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
 
   const timelineRef = useRef<HTMLDivElement>(null);
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const lastScrollTop = useRef(0);
+  const lastPull = useRef(0);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -365,29 +359,11 @@ export function RoomsPage() {
       if (opts.showBusy) setLoading(true);
       try {
         const since = opts.full ? 0 : latestSeqRef.current;
-        const [st, lg] = await Promise.all([
-          getStore().actions.roomsState(targetHost, targetRoom),
-          getStore().actions.roomsLog(targetHost, targetRoom, since > 0 ? since : undefined, 200),
-        ]);
-        if (!here()) return;
-
-        const allIncoming = lg.has_more ? lg.events.slice() : lg.events;
-        let cursor = Math.max(lg.cursor ?? 0, maxEventSeq(lg.events));
-        let hasMore = lg.has_more;
-        let pages = 0;
-        while (hasMore && pages < 50) {
-          const nextPage = await getStore().actions.roomsLog(targetHost, targetRoom, cursor, 200);
-          if (!here()) return;
-          if (!nextPage.events.length) break;
-          for (const event of nextPage.events) allIncoming.push(event);
-          const nextCursor = Math.max(nextPage.cursor ?? 0, maxEventSeq(nextPage.events));
-          if (nextCursor <= cursor) break;
-          cursor = nextCursor;
-          hasMore = nextPage.has_more;
-          pages += 1;
-        }
-
-        if (cursor > latestSeqRef.current) latestSeqRef.current = cursor;
+        const detail = await readRoomDetail(getStore().actions, targetHost, targetRoom, since, here);
+        if (!detail || !here()) return;
+        const { state: st, events: allIncoming, cursor } = detail;
+        // A full reload replaces the log, including its cursor if the room was reset.
+        latestSeqRef.current = cursor;
         if (!opts.keepErr) setErr(null);
         setDriverStatus(st.driver_status);
         setMemberActivity(st.member_activity ?? []);
@@ -455,6 +431,7 @@ export function RoomsPage() {
   useEffect(() => {
     latestSeqRef.current = 0;
     initialScrolledRef.current = false;
+    lastScrollTop.current = lastPull.current = 0;
     stickyBottomRef.current = true;
     if ((pendingSettingsRoomRef.current && pendingSettingsRoomRef.current === selectedId) || takePendingRoomSettings(selectedId)) {
       pendingSettingsRoomRef.current = null;
@@ -673,24 +650,32 @@ export function RoomsPage() {
     });
   }, [events]);
 
-  // Sticky auto-scroll: instant on initial load, smooth only if user is near bottom.
-  useEffect(() => {
-    if (!timelineRef.current) return;
-    if (!initialScrolledRef.current && timelineItems.length > 0) {
-      initialScrolledRef.current = true;
-      logEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
-      return;
-    }
-    if (stickyBottomRef.current) {
-      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      logEndRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
-    }
+  // A smooth pull also fires scroll events while still far from the bottom. Only a
+  // move back up releases the tail. During a burst, settle before the next paint
+  // instead of continually restarting an unfinished animation.
+  useLayoutEffect(() => {
+    const el = timelineRef.current;
+    if (!el || !stickyBottomRef.current) return;
+    const initial = !initialScrolledRef.current;
+    if (timelineItems.length) initialScrolledRef.current = true;
+    const top = el.scrollHeight;
+    const gap = top - el.scrollTop - el.clientHeight;
+    if (gap < 1) return;
+    const now = performance.now();
+    const instant = initial || gap > el.clientHeight || now - lastPull.current < 250 ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    lastPull.current = now;
+    el.scrollTo({ top, behavior: instant ? "instant" : "smooth" });
+    lastScrollTop.current = el.scrollTop;
   }, [timelineItems.length, memberActivity.length, awaitingStart, optimisticText]);
 
   const onTimelineScroll = () => {
     const el = timelineRef.current;
     if (!el) return;
-    stickyBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const top = el.scrollTop;
+    if (el.scrollHeight - top - el.clientHeight < 80) stickyBottomRef.current = true;
+    else if (top < lastScrollTop.current) stickyBottomRef.current = false;
+    lastScrollTop.current = top;
   };
 
   // Auto-grow textarea composer up to 160px.
@@ -1006,89 +991,86 @@ export function RoomsPage() {
 
   // The draft, live elapsed time and unrelated chat updates leave the settled transcript alone.
   // Include the UI language because row labels read the current translation when they render.
-  const historyRows = useMemo(() => (
-    <>
-      {timelineItems.map((ev, idx) => {
-        const key = ev.seq > 0 ? `seq-${ev.seq}` : `idx-${idx}`;
-        if (ev.kind === "room.routed" || ev.kind === "room.assignment") {
-          const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
-          return (
-            <div key={key} className="rm-sys-pill" data-testid={`room-sys-${ev.seq}`}>
-              <span>
-                {ev.kind === "room.assignment"
-                  ? t("rooms.assignedTo", { names })
-                  : t("rooms.routedTo", { names })}
-              </span>
-            </div>
-          );
-        }
-        if (ev.kind === "room.continued") {
-          return (
-            <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
-              <span>{t("rooms.continued")}</span>
-            </div>
-          );
-        }
-        if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") {
-          const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
-          return (
-            <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
-              <span>{ev.text.trim() || (names ? t("rooms.membersUpdated", { names }) : t("rooms.membersUpdatedPlain"))}</span>
-            </div>
-          );
-        }
-        if (ev.kind === "turn.settled" && ev.passed) {
-          const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
-          return (
-            <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
-              <span>{t("rooms.passed", { who })}</span>
-            </div>
-          );
-        }
-        if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") {
-          const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
-          return (
-            <div key={key} className="rm-sys-pill err" role="alert" data-testid={`room-sys-${ev.seq}`}>
-              <span>{who}: {ev.error || ev.reason || t("rooms.turnFailed")}</span>
-            </div>
-          );
-        }
-        if (ev.kind === "room.activity" && ev.status === "bounded") {
-          const did = ev.discussion_event_id || "";
-          const alreadyContinued = !!did && (continuedLatestSeqByDiscussion.get(did) ?? 0) > ev.seq;
-          return (
-            <div key={key} className="rm-sys-pill warn" data-testid={`room-sys-${ev.seq}`}>
-              <span>{t("rooms.bounded")}</span>
-              {did && !alreadyContinued && !driverAlive && (
-                <button
-                  type="button"
-                  className="rm-continue-btn"
-                  disabled={continuingId === did}
-                  onClick={() => void continueDiscussion(did)}
-                  data-testid="room-continue-btn"
-                >
-                  {t("rooms.continue")}
-                </button>
-              )}
-            </div>
-          );
-        }
-        return (
-          <RoomMessage
-            key={key}
-            ev={ev}
-            localBots={localBots}
-            knownHandles={knownHandles}
-            language={s.ui.lang}
-            copied={copiedSeq === ev.seq}
-            copyText={copyText}
-            startReplyTo={startReplyTo}
-            downloadAttachment={downloadAttachment}
-          />
-        );
-      })}
-    </>
-  ), [timelineItems, memberNameMap, continuedLatestSeqByDiscussion, driverAlive, continuingId, continueDiscussion,
+  const renderRow = useCallback((idx: number) => {
+    const ev = timelineItems[idx];
+    const key = ev.seq > 0 ? `seq-${ev.seq}` : `idx-${idx}`;
+    if (ev.kind === "room.routed" || ev.kind === "room.assignment") {
+      const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
+      return (
+        <div key={key} className="rm-sys-pill" data-testid={`room-sys-${ev.seq}`}>
+          <span>
+            {ev.kind === "room.assignment"
+              ? t("rooms.assignedTo", { names })
+              : t("rooms.routedTo", { names })}
+          </span>
+        </div>
+      );
+    }
+    if (ev.kind === "room.continued") {
+      return (
+        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+          <span>{t("rooms.continued")}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") {
+      const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
+      return (
+        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+          <span>{ev.text.trim() || (names ? t("rooms.membersUpdated", { names }) : t("rooms.membersUpdatedPlain"))}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "turn.settled" && ev.passed) {
+      const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
+      return (
+        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+          <span>{t("rooms.passed", { who })}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") {
+      const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
+      return (
+        <div key={key} className="rm-sys-pill err" role="alert" data-testid={`room-sys-${ev.seq}`}>
+          <span>{who}: {ev.error || ev.reason || t("rooms.turnFailed")}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "room.activity" && ev.status === "bounded") {
+      const did = ev.discussion_event_id || "";
+      const alreadyContinued = !!did && (continuedLatestSeqByDiscussion.get(did) ?? 0) > ev.seq;
+      return (
+        <div key={key} className="rm-sys-pill warn" data-testid={`room-sys-${ev.seq}`}>
+          <span>{t("rooms.bounded")}</span>
+          {did && !alreadyContinued && !driverAlive && (
+            <button
+              type="button"
+              className="rm-continue-btn"
+              disabled={continuingId === did}
+              onClick={() => void continueDiscussion(did)}
+              data-testid="room-continue-btn"
+            >
+              {t("rooms.continue")}
+            </button>
+          )}
+        </div>
+      );
+    }
+    return (
+      <RoomMessage
+        key={key}
+        ev={ev}
+        localBots={localBots}
+        knownHandles={knownHandles}
+        language={s.ui.lang}
+        copied={copiedSeq === ev.seq}
+        copyText={copyText}
+        startReplyTo={startReplyTo}
+        downloadAttachment={downloadAttachment}
+      />
+    );
+  }, [timelineItems, memberNameMap, continuedLatestSeqByDiscussion, driverAlive, continuingId, continueDiscussion,
     localBots, startReplyTo, copyText, copiedSeq, knownHandles, downloadAttachment, s.ui.lang]);
 
   const runningActs = memberActivity.filter((a) => a.status === "running" || a.status === "stopping");
@@ -1441,7 +1423,7 @@ export function RoomsPage() {
                     )}
                   </div>
                 ) : (
-                  historyRows
+                  timelineItems.length > 0 && <RoomHistory key={selectedId} count={timelineItems.length} renderRow={renderRow} />
                 )}
 
                 {optimisticText && (
@@ -1533,7 +1515,7 @@ export function RoomsPage() {
                     )}
                   </div>
                 )}
-                <div ref={logEndRef} />
+                <div aria-hidden="true" />
               </div>
             </div>
 

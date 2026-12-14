@@ -1611,6 +1611,32 @@
   flex-direction: column;
   gap: 16px;
 }
+.rm-history {
+  flex: none;
+  gap: inherit;
+}
+.rm-history-bar {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 1;
+  text-align: center;
+}
+.rm-history-pages,
+.rm-history-page {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  flex: none;
+}
+.rm-show-all:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .rm-timeline-empty {
   margin: auto;
   font-size: 13px;

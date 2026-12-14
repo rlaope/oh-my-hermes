@@ -1035,9 +1035,9 @@
   left: -20px;
   right: -20px;
   top: -66px;
-  bottom: -6px;
   width: calc(100% + 40px);
-  height: calc(100% + 72px);
+  /* 66px of snowfall and 54px for the longest crystal at the top corners. */
+  height: 120px;
   pointer-events: none;
   z-index: 2;
 }
