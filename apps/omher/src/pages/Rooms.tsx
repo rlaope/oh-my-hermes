@@ -281,6 +281,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<symbol | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
@@ -444,6 +445,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     });
   }, [hostName, selectedId, creating, loadRoomDetail]);
 
+  // Leaving the composer invalidates its batch even if we return to the same room before it finishes.
+  useLayoutEffect(() => {
+    setStagedAtts([]);
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    return () => { uploadRef.current = null; };
+  }, [hostName, selectedId, creating]);
+
   useEffect(() => {
     latestSeqRef.current = 0;
     initialScrolledRef.current = false;
@@ -456,7 +465,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       setSettingsOpen(false);
     }
     setReplyTarget(null);
-    setStagedAtts([]);
     setMentionAnchor(null);
 
     const pendingFirst =
@@ -937,7 +945,9 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   };
 
   const onFilesPicked = async (files: FileList | File[] | null) => {
-    if (!files || files.length === 0 || !hostName || !selectedId) return;
+    if (!files || files.length === 0 || !hostName || !selectedId || creating || uploadRef.current) return;
+    const batch = Symbol();
+    uploadRef.current = batch;
     setUploading(true);
     setErr(null);
     try {
@@ -948,20 +958,25 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
           continue;
         }
         const b64 = await fileToBase64(f);
+        if (uploadRef.current !== batch) return;
         const res = await getStore().actions.roomsAttachUpload(hostName, selectedId, {
           name: f.name,
           mime: f.type || "application/octet-stream",
           kind: f.type.startsWith("image/") ? "image" : f.type === "application/pdf" ? "pdf" : "file",
           data_base64: b64,
         });
+        if (uploadRef.current !== batch) return;
         if (res.attachment_id) uploaded.push(res);
       }
       if (uploaded.length > 0) setStagedAtts((prev) => [...prev, ...uploaded]);
     } catch (e) {
-      setErr(errorLine(e, hostLabel));
+      if (uploadRef.current === batch) setErr(errorLine(e, hostLabel));
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (uploadRef.current === batch) {
+        uploadRef.current = null;
+        setUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
     }
   };
 

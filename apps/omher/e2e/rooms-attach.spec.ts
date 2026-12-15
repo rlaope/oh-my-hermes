@@ -83,3 +83,39 @@ test("pasting a file into a room's box stages it like a drop", async ({ page }) 
   await expect(chip).toHaveCount(1);
   await expect(chip).toContainText("pasted.txt");
 });
+
+test("leaving and returning to a room discards its pending file read without unlocking a newer one", async ({ page }) => {
+  await mock("mock.roomSeed", { room_id: "other", name: "Other Room" });
+  await openRoom(page);
+  const attach = page.getByTestId("room-attach-btn");
+  // Hold the read until the room switch has actually happened, without relying on upload timing.
+  const pasteAndHold = (name: string) => page.getByTestId("room-msg-input").evaluateHandle((el, filename) => {
+    const read = FileReader.prototype.readAsDataURL;
+    let resume!: () => Promise<void>;
+    FileReader.prototype.readAsDataURL = function (file) {
+      FileReader.prototype.readAsDataURL = read;
+      resume = () => new Promise<void>((resolve) => {
+        this.addEventListener("loadend", () => resolve(), { once: true });
+        read.call(this, file);
+      });
+    };
+    const d = new DataTransfer();
+    d.items.add(new File(["text"], filename, { type: "text/plain" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+    return resume;
+  }, name);
+
+  const oldRead = await pasteAndHold("old.txt");
+  await expect(attach).toBeDisabled();
+  await page.getByTestId("side-room-other").click();
+  await expect(attach).toBeEnabled();
+  await page.getByTestId("side-room-room-drop").click();
+  const newRead = await pasteAndHold("new.txt");
+  await expect(attach).toBeDisabled();
+  await oldRead.evaluate((resume) => resume());
+  await expect(attach).toBeDisabled();
+  await newRead.evaluate((resume) => resume());
+  await expect(attach).toBeEnabled();
+  await expect(page.locator(".rm-att-chip.staged")).toHaveText([/new\.txt/]);
+  expect((await sendCalls()).map((c: any) => c.params.name)).toEqual(["new.txt"]);
+});

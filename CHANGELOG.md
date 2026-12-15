@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher Rooms file attachments (#3620 by @sugisakiyome).** Drop files onto an existing room or
+  paste them into its message box to stage them alongside the draft. They use the same limits as the
+  file picker. Switching rooms keeps unfinished uploads out of the next room's draft.
+
 - **DAG planning in joined Hermes turns (#3608, #3609 by @brixtonpham).** When Hermes waits for each
   delegation call to return, only tasks in the same call can run together. The DAG skill explains how
   category and identity affect batching. At definition, OMH flags route groups that could split comparable
