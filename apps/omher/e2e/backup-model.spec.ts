@@ -171,6 +171,48 @@ test("the mock, as the bridge, takes the bot's own model in any case as no backu
   expect(reply.error.message).toContain("own model");
 });
 
+test("a stale backup matching the bot's current main model is tagged and dropped when adding or removing backups", async ({ page }) => {
+  await mock("chat.set_model", { bot: "kami", provider: "openai", model: "gpt-6.1-terra" });
+  await mock("mock.fallback", {
+    bot: "kami",
+    chain: [{ provider: "openai", model: "gpt-6.1-terra" }],
+  });
+  await botPage(page, "kami");
+  const section = page.getByTestId("backup-model");
+  await expect(section.getByTestId("backup-entry")).toHaveCount(1);
+  await expect(section.getByTestId("backup-own")).toHaveText("current main model");
+
+  // Adding another model drops the stale own-model entry while sending the original chain as `base`
+  await section.getByTestId("backup-add").click();
+  const pop = page.getByTestId("backup-pop");
+  await pop.getByTestId("backup-search").fill("grok");
+  await pop.getByTestId("backup-opt").click();
+  await expect(section.getByTestId("backup-error")).toHaveCount(0);
+  await expect(section.getByTestId("backup-entry")).toHaveCount(1);
+  await expect(section.getByTestId("backup-entry")).toContainText("OpenRouter · x-ai/grok-4.7");
+  await expect(section.getByTestId("backup-own")).toHaveCount(0);
+  const last = (await sets()).at(-1)!;
+  expect(last.params.base).toEqual([{ provider: "openai", model: "gpt-6.1-terra" }]);
+  expect(last.params.chain).toEqual([{ provider: "openrouter", model: "x-ai/grok-4.7" }]);
+
+  // Removing a different entry when a stale own-model entry is present also succeeds by dropping the stale entry
+  await mock("mock.fallback", {
+    bot: "kami",
+    chain: [
+      { provider: "openai", model: "gpt-6.1-terra" },
+      { provider: "openrouter", model: "x-ai/grok-4.7" },
+      { provider: "openrouter", model: "qwen/qwen3-coder" },
+    ],
+  });
+  await botPage(page, "kami");
+  await expect(section.getByTestId("backup-entry")).toHaveCount(3);
+  await expect(section.getByTestId("backup-own")).toHaveCount(1);
+  await section.getByTestId("backup-remove").nth(2).click();
+  await expect(section.getByTestId("backup-error")).toHaveCount(0);
+  await expect(section.getByTestId("backup-entry")).toHaveCount(1);
+  await expect(section.getByTestId("backup-entry")).toContainText("OpenRouter · x-ai/grok-4.7");
+});
+
 test("Hermes' refusal shows its words, and the list stays as Hermes keeps it", async ({ page }) => {
   await mock("mock.fallback", { bot: "kami", fail: "✗ Value for 'fallback_providers' is not valid YAML/JSON — nothing was written." });
   await botPage(page, "kami");

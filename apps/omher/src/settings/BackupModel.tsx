@@ -14,7 +14,7 @@ import { t } from "../i18n";
 import { ModelIcon, Popover, SearchIcon } from "../ui";
 import { errorLine } from "../pages/kit";
 import { filterRows, modelRows, type ModelRow } from "../chat/model/modelSearch";
-import { BACKUP_MAX, backupOptions, withBackup, withoutBackup, type BackupPair } from "./backupChain";
+import { BACKUP_MAX, backupOptions, isOwnBackup, withBackup, withoutBackup, type BackupPair } from "./backupChain";
 
 export function BackupModel({ bot }: { bot: Bot }) {
   const s = useStore();
@@ -58,10 +58,30 @@ export function BackupModel({ bot }: { bot: Bot }) {
   }, [open]);
 
   const chain = read?.chain ?? [];
-  const rows = useMemo(
-    () => backupOptions(modelRows(opts?.providers ?? []), chain, { provider: bot.provider, model: bot.model }, read?.ids),
+  const main = useMemo(() => ({ provider: bot.provider, model: bot.model }), [bot.provider, bot.model]);
+  const providerIds = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of opts?.providers ?? []) {
+      if (p.id) map[p.slug] = p.id;
+    }
+    if (read?.ids) Object.assign(map, read.ids);
+    return map;
+  }, [opts, read]);
+  useEffect(() => {
+    if (away || !read || !bot.provider || read.ids?.[bot.provider]) return;
+    let live = true;
+    s.fallbackGet(bot.name).then(
+      (r) => live && setRead(r),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [opts, read, bot.provider, bot.model],
+  }, [bot.name, bot.provider, away, read]);
+  const rows = useMemo(
+    () => backupOptions(modelRows(opts?.providers ?? []), chain, main, providerIds),
+    [opts, chain, main, providerIds],
   );
   const shown = useMemo(() => filterRows(rows, query, "all"), [rows, query]);
   const groups: { slug: string; name: string; rows: ModelRow[] }[] = [];
@@ -112,33 +132,42 @@ export function BackupModel({ bot }: { bot: Bot }) {
         </p>
       );
     }
-    const full = chain.length >= BACKUP_MAX;
+    const ownCount = chain.filter((e) => isOwnBackup(e, main, providerIds)).length;
+    const full = chain.length - ownCount >= BACKUP_MAX;
     return (
       <>
         {chain.length ? (
           <ol className="bk-list" data-testid="backup-list">
-            {chain.map((e, i) => (
-              <li key={`${e.provider}:${e.model}`} className="bk-row" data-testid="backup-entry">
-                <span className="bk-i">{i + 1}</span>
-                <ModelIcon model={e.model} provider={e.provider} size={13} />
-                <span className="bk-t" title={`${e.provider} · ${e.model}`}>
-                  {providerLabel(e.provider)} · {e.model}
-                </span>
-                {e.custom && <span className="st-tag">{t("backup.custom")}</span>}
-                {read.editable && (
-                  <button
-                    type="button"
-                    className="st-btn"
-                    disabled={busy}
-                    aria-label={t("backup.removeOne", { model: e.model })}
-                    onClick={() => void save(withoutBackup(chain, i))}
-                    data-testid="backup-remove"
-                  >
-                    {t("backup.remove")}
-                  </button>
-                )}
-              </li>
-            ))}
+            {chain.map((e, i) => {
+              const own = isOwnBackup(e, main, providerIds);
+              return (
+                <li key={`${e.provider}:${e.model}`} className="bk-row" data-testid="backup-entry">
+                  <span className="bk-i">{i + 1}</span>
+                  <ModelIcon model={e.model} provider={e.provider} size={13} />
+                  <span className="bk-t" title={`${e.provider} · ${e.model}`}>
+                    {providerLabel(e.provider)} · {e.model}
+                  </span>
+                  {e.custom && <span className="st-tag">{t("backup.custom")}</span>}
+                  {own && (
+                    <span className="st-tag" data-testid="backup-own">
+                      {t("backup.sameAsMain")}
+                    </span>
+                  )}
+                  {read.editable && (
+                    <button
+                      type="button"
+                      className="st-btn"
+                      disabled={busy}
+                      aria-label={t("backup.removeOne", { model: e.model })}
+                      onClick={() => void save(withoutBackup(chain, i, main, providerIds))}
+                      data-testid="backup-remove"
+                    >
+                      {t("backup.remove")}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p className="bp-empty" data-testid="backup-empty">
@@ -195,7 +224,7 @@ export function BackupModel({ bot }: { bot: Bot }) {
                               key={r.model}
                               type="button"
                               className="mp-opt"
-                              onClick={() => void save(withBackup(chain, { provider: r.provider.slug, model: r.model }))}
+                              onClick={() => void save(withBackup(chain, { provider: r.provider.slug, model: r.model }, main, providerIds))}
                               data-testid="backup-opt"
                             >
                               <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />
