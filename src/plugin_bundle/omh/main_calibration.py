@@ -40,8 +40,10 @@ LOCAL_MAIN_EXECUTION_CALIBRATIONS: Final[dict[str, str]] = {
     ),
     "deepseek": (
         "Local execution calibration: put your final answer in visible text rather than "
-        "only in reasoning, edit with exact literal matches, verify once with the repo "
-        "check command, and stop."
+        "only in reasoning, edit with exact literal matches, write any requested JSON "
+        "answer file as one object whose top-level keys are the task's own field names "
+        "(such as `locations`) rather than a wrapper key of your own, verify once with "
+        "the repo check command, and stop."
     ),
     "glm": (
         "Local execution calibration: keep edits narrow and literal, use tool calls "
@@ -77,6 +79,11 @@ LOCAL_MAIN_EXECUTION_CALIBRATIONS: Final[dict[str, str]] = {
     "nemotron": (
         "Local execution calibration: keep reasoning separate from tool arguments, act "
         "once evidence settles the step, verify once, and stop."
+    ),
+    "mimo": (
+        "Local execution calibration: read only the files the task needs, write any "
+        "requested JSON answer file as one object whose top-level keys are the task's "
+        "own field names (such as `locations`), never a bare list, verify once, and stop."
     ),
     "generic": (
         "Local execution calibration: read only the files needed, make surgical edits, "

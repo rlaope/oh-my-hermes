@@ -53,6 +53,7 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "install": ("setup", "_add_top_level_commands"),
     "learning": ("learning", "_add_learning_commands"),
     "list": ("setup", "_add_top_level_commands"),
+    "local-setup": ("local_setup", "_add_local_setup_commands"),
     "loop": ("loop", "_add_loop_commands"),
     "materials": ("materials", "_add_materials_commands"),
     "mcp": ("mcp", "_add_mcp_commands"),
@@ -166,6 +167,9 @@ def _command_module(module: str):
         return loaded
     if module == "learning":
         from . import learning as loaded
+        return loaded
+    if module == "local_setup":
+        from . import local_setup as loaded
         return loaded
     if module == "loop":
         from . import loop as loaded

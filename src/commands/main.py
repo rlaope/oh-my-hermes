@@ -73,6 +73,7 @@ from .fast_dispatch import (
 )
 from .context import _add_context_commands, cmd_context_brief
 from .model_chains import _add_model_chains_commands
+from .local_setup import _add_local_setup_commands
 from .conformance import _add_conformance_commands, cmd_conformance_check
 from .demo import _add_demo_commands, cmd_demo_orchestration
 from .design import _add_design_commands, cmd_design_data
@@ -308,6 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_conformance_commands(sub)
     _add_context_commands(sub)
     _add_model_chains_commands(sub)
+    _add_local_setup_commands(sub)
     _add_ecosystem_commands(sub)
     _add_coding_commands(sub)
     _add_codegraph_commands(sub)

@@ -2669,6 +2669,43 @@ gate requires a completed paired run on the intended execution surface.
   openrouter, nous, azure, bedrock, …) to the environment variables a
   dispatched child needs.
 
+## Measured: open-weight local-main calibration A/B (2026-12-15, Nous Portal)
+
+Claim boundary: one seed (104729), six tasks per model (three for
+`nemotron-3-super`), condition `baseline`, edit surface `patch`, isolated
+control/candidate Hermes homes with `local_profile`/`local_middleware: on`.
+Request dumps confirmed the candidate text in 21/21 candidate records and 0/21
+control records. Medians are `statistics.median` over each arm's raw records
+(the mean of the two middle values for six tasks). This is a non-regression
+check, not statistical evidence of improvement.
+
+| model (effort) | arm | pass | median tokens | cost | median wall s | failures |
+|---|---|---|---|---|---|---|
+| `deepseek-v4.1-flash` (high) | control | 6/6 | 79172.5 | $0.01375 | 27.1 | — |
+| `deepseek-v4.1-flash` (high) | candidate | 6/6 | 91775 | $0.01505 | 28.1 | — |
+| `mimo-v2.6-flash` (high) | control | 6/6 | 66453.5 | $0.00953 | 68.5 | — |
+| `mimo-v2.6-flash` (high) | candidate | 6/6 | 62292 | $0.00931 | 63.8 | — |
+| `nemotron-3-nano` (high) | control | 5/6 | 74460 | $0.01702 | 36.4 | E-PREDICATE (search FN/FP) |
+| `nemotron-3-nano` (high) | candidate | 5/6 | 73828 | $0.02078 | 36.4 | E-REFERENCES (`invalid_final_json`, search FN/FP) |
+| `nemotron-3-super` (medium) | control | 2/3 | 119524 | $0.03363 | 31.4 | E-REFERENCES (`invalid_final_json`) |
+| `nemotron-3-super` (medium) | candidate | 2/3 | 103831 | $0.02435 | 29.2 | E-REFERENCES (`invalid_final_json`) |
+
+`nemotron-3-super` ran only E-RENAME, E-BUGFIX and E-REFERENCES; the run
+stopped at $0.1434 so as not to cross the $0.15 cap. Total spend about $0.1441.
+
+What shipped from it:
+
+- **`deepseek-v4.1-flash`, `mimo-v2.6-flash`:** a local-main answer-format rule
+  (final answer in visible text, exact literal edit matches, a requested JSON
+  answer file written as one object keyed by the task's own field names) —
+  non-regression on 1 seed × 6 tasks (6/6 → 6/6). `mimo` also gains its own
+  family match (`mimo-` prefix, local-main block only; worker blocks stay
+  generic). The control arm did not reproduce the earlier Stage A
+  E-PREDICATE failure, so this run does not show the rule fixes it.
+- **`nemotron-3` (Super and Nano):** not applied. The candidate rule targeted
+  `invalid_final_json`, and the candidate arm still failed E-REFERENCES with
+  exactly that on both models, so there is no measured gain.
+
 ## Measured: the product, not the prompt prefix
 
 Every calibration measurement above comes from

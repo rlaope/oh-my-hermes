@@ -1087,6 +1087,13 @@ NETWORK_CLIENT_BRIDGES: dict[str, str] = {
         "once to pick the release wheel it is about to download (`commands/setup.py:_installer_self_update_release`); "
         "documented as a scoped exception in CLAUDE.md and AGENTS.md."
     ),
+    "src/commands/local_runtime_probe.py": (
+        "the `omh local-setup` local LLM runtime probe -- GETs (and Ollama's `/api/show` POST) to Ollama, "
+        "llama.cpp, LM Studio, vLLM or MLX on this machine, reached only from the explicit `omh local-setup` "
+        "command; plain HTTP to a loopback host (127.0.0.1, localhost, ::1) only, any other host or scheme "
+        "refused before a connection opens; redirects refused, proxies disabled, a 256 KB reply cap and a "
+        "short socket timeout; sends nothing about the person; documented as a scoped exception in AGENTS.md."
+    ),
     "src/skills/channel_watch_toolkit/scripts/channel_watch.py": (
         "the channel watch collector -- inert package data that only a Hermes cron job runs, from a copy the person "
         "installed into `<profile>/scripts/`, on Hermes' interpreter; read-only GETs to Slack (`auth.test`, "
@@ -1116,6 +1123,7 @@ NETWORK_CLIENT_BRIDGE_URLLIB_NAMES = frozenset(
 NETWORK_CLIENT_BRIDGE_IMPORTERS: dict[str, frozenset[str]] = {
     "src/plugin_bundle/omh/jev_ask_client.py": frozenset({"src/plugin_bundle/omh/tools/jev_ask_tool.py"}),
     "src/tui/update_notice.py": frozenset({"src/tui/app.py", "src/commands/setup.py"}),
+    "src/commands/local_runtime_probe.py": frozenset({"src/commands/local_setup.py"}),
     "src/skills/channel_watch_toolkit/scripts/channel_watch.py": frozenset(),
     "src/skills/monitor_watch_toolkit/scripts/api_watch.py": frozenset(),
 }

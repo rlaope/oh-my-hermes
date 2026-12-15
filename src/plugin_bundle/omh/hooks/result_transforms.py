@@ -99,6 +99,9 @@ from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
 from .. import runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
+from ..local_long_horizon import check_false_completion, record_local_tool_outcome
+from ..local_middleware import is_local_session_active
+from ..local_patch_recovery import augment_patch_failure
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
@@ -115,6 +118,33 @@ snapshot_failures: Counter[str] = Counter()
 
 def transform_tool_result(**kwargs: Any) -> str | None:
     """Return the transformed result string, or ``None`` to leave it alone."""
+    session_id = str(kwargs.get("session_id", "") or "")
+    local = is_local_session_active(session_id)
+    if local:
+        # Long-horizon guard state reads the host's own result, before any pass rewrites it.
+        raw_result = kwargs.get("result")
+        record_local_tool_outcome(
+            session_id,
+            str(kwargs.get("tool_name") or ""),
+            kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None,
+            raw_result if isinstance(raw_result, str) else "",
+            is_error=str(kwargs.get("status") or "") == "error",
+        )
+    out = _transform_tool_result(**kwargs)
+    if not local:
+        return out
+    # Last: the recovery appendix is plain text after the host JSON, so every JSON-parsing pass runs first.
+    final = out if out is not None else kwargs.get("result")
+    recovered_patch = augment_patch_failure(
+        session_id,
+        str(kwargs.get("tool_name") or ""),
+        kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None,
+        final if isinstance(final, str) else "",
+    )
+    return recovered_patch if recovered_patch is not None else out
+
+
+def _transform_tool_result(**kwargs: Any) -> str | None:
     session_id = str(kwargs.get("session_id", "") or "")
     annotated = annotate_execute_code_result(
         tool_name=kwargs.get("tool_name"),
@@ -266,6 +296,13 @@ def transform_llm_output(**kwargs: Any) -> str | None:
         stripped = stripped if stripped.strip() else BLOCK_ONLY_REPLY
         kwargs = {**kwargs, "response_text": stripped}
     changed = _transform_reply(**kwargs)
+    session_id = str(kwargs.get("session_id") or "")
+    if is_local_session_active(session_id):
+        reply = changed if changed is not None else (stripped if stripped is not None else kwargs.get("response_text"))
+        notice = check_false_completion(session_id, reply if isinstance(reply, str) else "")
+        if notice and isinstance(reply, str):
+            # Appended, never rewritten: the CLI prints only the suffix of a reply that starts with the streamed one.
+            changed = appended(reply, notice)
     if changed is None:
         return stripped
     # A pass can bring back text this hook never saw (the round-end sentinel restores the answer `pre_verify`
