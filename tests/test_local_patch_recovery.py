@@ -46,10 +46,8 @@ class PatchMismatchDetectionTests(unittest.TestCase):
 class ClosestSnippetTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def test_finds_numbered_region_with_context(self) -> None:
         path = self.dir / "mod.py"
@@ -116,13 +114,13 @@ class AugmentPatchFailureTests(unittest.TestCase):
     def setUp(self) -> None:
         lpr.reset_patch_recovery()
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.path = Path(self._tmp.name) / "mod.py"
         self.path.write_text(_source(30), encoding="utf-8")
         self.args = {"path": str(self.path), "old_string": "    return value * 10  # stp 10\n", "new_string": "x"}
 
     def tearDown(self) -> None:
         lpr.reset_patch_recovery()
-        self._tmp.cleanup()
 
     def _fail(self, session: str = "s1", args: dict | None = None) -> str:
         out = lpr.augment_patch_failure(session, "patch", args or self.args, MISMATCH)
