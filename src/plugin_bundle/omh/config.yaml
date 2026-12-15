@@ -21,6 +21,7 @@ evidence:
     - "omh probe"
     - "omh harness validate"
     - "omh docs workflows --check"
+    - "omh hermes kanban-dag-verdict"
     - "omh release checklist"
     - "omh release product-readiness"
     - "omh release evidence-bundle"
