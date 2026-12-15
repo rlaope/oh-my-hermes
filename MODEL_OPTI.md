@@ -155,7 +155,7 @@ family's:
   canonical contract id, reasoning mode, service tier, and exact-versus-
   declared provenance. None of that claims catalog availability, entitlement,
   wire translation, or execution. A model without an exact or declared
-  contract is treated exactly as before — by family and catalog alone.
+  contract still uses the family and catalog for routing and pricing.
 - **`MODEL_HIGH_EFFORT_CALIBRATIONS` / `MODEL_COMPOSITION_CALIBRATIONS`**
   in `src/coding/unit_prompt_protocol.py` are calibration overrides keyed by
   exact id. `calibration_for_route()` resolves the recorded `selected_model`
@@ -164,6 +164,15 @@ family's:
   the family block — and every older generation's prompt — stays
   byte-stable when a new generation gets its own counter. The two tables
   share one key set (parity-tested) and every key has a contract.
+  One measured unit route reuses an existing worker block without adding
+  a contract. With the recorded family `deepseek`, the full model ID
+  `deepseek/deepseek-v4.1-flash-eco` at `high` selects the V4.1 Flash
+  worker. The bare ID, other effort levels, family control, composer and
+  native children retain their previous behavior. The route keeps the Eco
+  ID and acquires no Flash price, capability or snapshot assertion.
+  The [Eco comparison](benchmarks/live-model-tools/v1/README.md#deepseek-flash-eco-worker-comparison-2026-12-15)
+  found fewer tokens on the short panel and the same pass set on six
+  historical issues. It does not establish a general speed or quality gain.
 
 The exact contract key is the served id after the provider prefix is stripped,
 so `openai/gpt-6-astra` and `gpt-6-astra` resolve alike. An explicitly declared

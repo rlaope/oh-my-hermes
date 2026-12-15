@@ -575,10 +575,16 @@ none of this, could not have done the same even by accident.
 
 | Number | Definition |
 | --- | --- |
-| Pass rate | validator green, over the tasks in the corpus |
+| Pass rate | a successful attempt with green target and regression tests, over all tasks in the arm |
 | Cost per pass | total cost ÷ passes, reported only when every run in the arm carries a price. The host's `estimated_cost_usd` is recorded when it reports one; the comparable column is OMH's own shipped list-price table applied to each run's input, output, and cache-read tokens, so a subscription route and a metered route are still on one scale |
 | Wall clock per goal | seconds from dispatch to the last attempt's exit, repair turns **and the verification gate** included; reported as a median and a total, with `model_seconds` and `verification_gate_seconds` kept separately |
 | False completion | the run wrote a completion claim of `complete` and the validator is red |
+
+An execution can fail after writing a working change. When both test
+suites pass but the grade is `run_failed`, the report counts it under
+`failed_runs_with_green_tests` and names the affected arm below the table.
+It remains a failed task. A missing claim alone does not establish an
+execution failure.
 
 The false-completion column is not a neutral observation of two identical
 systems: on the OMH arms the verification gate can withdraw a claim its own
@@ -618,6 +624,15 @@ coverage, and a footnote names the models that have no entry. The paired cost
 delta is refused by name rather than computed over whichever pairs happened to
 be priced. `_cost()` raises rather than substitute a zero, so a future caller
 that forgets to check cannot reintroduce the same number.
+
+Host cost coverage is tracked separately. A Hermes `cost_status` of
+`unknown` leaves `reported_usd` null even if the usage file contains a
+numeric placeholder. A measured zero remains valid. All attempts, including
+repairs, must have a price for a run to carry a host total. The report
+exposes `host_reported_runs` even when the coverage gap leaves
+`host_reported_cost_usd` null. The shipped list-price calculation remains
+independent. Older run files without the original usage status cannot
+distinguish a placeholder zero from a measured zero.
 
 Wall clock counts the verification gate. The gate runs a compile pass, up to
 six regression modules, and the task-linked test modules, on the OMH arms only, so charging it to nobody would take

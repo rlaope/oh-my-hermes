@@ -241,8 +241,9 @@ audit pipeline execute end to end. It is not model-performance evidence.
 Route: og `deepseek/deepseek-v4.1-flash-eco` (the gateway's discount serving of
 V4.1 Flash, 90% off list), effort `high`, `hermes_current_session` through a
 dedicated bench profile (`agent.max_turns` 150), Hermes Agent 0.23.1, OMH at
-`0c7ef61d8` plus the arm's edit. The eco id is not a declared projection, so it
-receives the family `deepseek` block, not the `deepseek-v4.1-flash` override:
+`0c7ef61d8` plus the arm's edit. At that revision the eco id received
+the family `deepseek` block. The [later unit comparison](#deepseek-flash-eco-worker-comparison-2026-12-15)
+changed the qualified Eco worker at `high` only. In this earlier run,
 `family` and `optimized` sent byte-identical prompts on all 30 instances.
 
 Baseline, `--split evaluation`, 3 reps (90 runs per condition):
@@ -4596,3 +4597,67 @@ experimental override for Terra. The maintainer's local archive
 `bench-archive/sol-terra-2026-12-14/` includes the arm runner, analysis
 and records. The SHA-256 of `counts.json` is
 `994eee81891c71bf8773c26e79f21c67c2b22d5fdb5817439668c686d5ce3a96`.
+
+## DeepSeek Flash Eco worker comparison, 2026-12-15
+
+Use the existing V4.1 Flash worker for `deepseek/deepseek-v4.1-flash-eco`
+at `high` on DeepSeek units. The worker reduced total tokens in 13 of 16
+paired trials and preserved every passing case. The longer issue panel
+shows the same pass set, with more requests. This choice prioritizes the
+short panel's token use. It does not establish faster execution or a
+general increase in issue resolution.
+
+### Search and edit panel
+
+| Unit worker | Passed | Tools | API requests | Tokens | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek family | 15 / 16 | 233 | 119 | 1,105,373 | 260.545 |
+| V4.1 Flash | 16 / 16 | 228 | 112 | 1,030,490 | 293.734 |
+| Flash with extra batching guidance | 16 / 16 | 217 | 112 | 1,028,085 | 259.766 |
+
+At `d867930e1` with Hermes `2e0157dd93`, use `hermes_current_session`
+with OG, `file,terminal`, 20 turns, no fallback and the `unit` condition.
+The experiment replaced the inherited worker text in memory, keeping
+the model, unit head and answer contract fixed. It used E-REFERENCES
+(104729), E-PREDICATE (155921), then E-RENAME, I-SIGNATURE, C-SCOPE-TRAP,
+L-RENAME-ALIAS, E-BUGFIX and I-RETURN-SHAPE (all 221057). Use the E, I,
+C and L splits described in the Astra reproduction notes above, with
+`--test-env` and a 240-second timeout for edits. Rotate the three arms
+one place per task and reverse each order on the second pass. The two
+rounds repeat eight tasks. All trials count, with cached input counted once.
+
+The family worker missed a caller behind a package re-export on the second
+I-SIGNATURE run. The other five attempts on that task passed. Additional
+batching instructions did not reduce requests relative to Flash. Full
+delegation already includes batching guidance, so the extra sentence stays
+out. The Flash worker took longer in aggregate on this panel.
+
+### Historical issue check
+
+The [product A/B lane](../../product-ab/v1/README.md) ran the OMH arm
+on six small issue-sourced tasks. Each failed at its base and passed with
+its merged fix. The evaluator supplied the PR tests after the run and
+restored regression modules. Each attempt used a fresh shallow copy of
+the base, with no repair. The family worker went first on PR-1278, PR-913
+and PR-1281. Flash went first on PR-912, PR-1195 and PR-1323.
+
+| Worker | Passed | False completions | Failed executions | OG requests | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek family | 1 / 6 | 3 | 2 | 107 | 4,854,707 |
+| V4.1 Flash | 1 / 6 | 3 | 2 | 110 | 4,452,095 |
+| Limit exploration | 0 / 6 | 3 | 3 | 108 | 3,568,047 |
+
+Only PR-912 passed with either primary worker. PR-1278 and PR-1281
+exhausted the turn budget. The other three tasks passed the declared
+checks but failed the hidden tests after a completion claim. A separate
+candidate that reserved turns for verification was designed after seeing
+PR-1278 and ran last. On PR-912 its code passed both suites but the run
+failed after 20 turns. It is excluded from production. Counts include
+seven extra non-streaming requests on unsuccessful runs.
+
+[OG listed Eco as 1214](https://opengateway.ai/models/deepseek/deepseek-v4.1-flash-eco).
+Responses identified Eco without a snapshot. This compares instructions
+on one route. It cannot distinguish 1017 from 1214 or verify the effective
+reasoning effort. The composer, native child and other efforts were not
+evaluated. The maintainer's local `deepseek-1214-2026-12-14/summary.json`
+has SHA-256 `e0579edd5bbb080b118902e6c7ecf3d5d61fca8dcb502b0a1faf0e134782f620`.

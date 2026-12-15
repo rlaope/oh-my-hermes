@@ -187,7 +187,7 @@ def arm_summary(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
         # shipped list price, so this says `list_price` whenever any row fell
         # back to it, even if the host also reported a cost for every row.
         "cost_source": "list_price",
-        "host_reported_cost_usd": round(sum(reported), 6) if reported else None,
+        "host_reported_cost_usd": round(sum(reported), 6) if total and len(reported) == total else None,
         "host_reported_runs": len(reported),
         "seconds_total": round(sum(seconds), 3),
         "seconds_median": round(lane.percentile(seconds, 0.5), 3) if seconds else None,
@@ -204,6 +204,12 @@ def arm_summary(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
         "tool_calls": _measured_usage(rows, "tool_calls"),
         "api_turns": _measured_usage(rows, "turns"),
         "runs_failed": sum(1 for row in rows if row.get("failure_receipt")),
+        "failed_runs_with_green_tests": sum(
+            1 for row in rows
+            if row["grade"]["reason"] == "run_failed"
+            and (row["grade"].get("target") or {}).get("status") == "green"
+            and (row["grade"].get("regression") or {}).get("status") == "green"
+        ),
         "runs_failed_for_provider_reasons": len(provider_failed),
         "pass_rate_excluding_provider_failures": (
             passes / (total - len(provider_failed))
@@ -415,8 +421,11 @@ def render_table(report: Mapping[str, Any]) -> str:
     )
     lines = [header, divider]
     unpriced_models: set[str] = set()
+    failed_with_green_tests: list[str] = []
     for arm, summary in dict(report["arms"]).items():
         unpriced_models.update(summary.get("unpriced_models") or [])
+        if count := summary.get("failed_runs_with_green_tests"):
+            failed_with_green_tests.append(f"{arm} {count}")
         lines.append(
             "| {arm} | {passed} / {tasks} | {rate} | {tokens:,} | {cost} | "
             "{per_pass} | {unpriced} | {median} | {false_count} | {absent} | "
@@ -450,6 +459,12 @@ def render_table(report: Mapping[str, Any]) -> str:
         )
     lines.append("")
     lines.append(f"False completions: {GATE_DISCLOSURE}")
+    if failed_with_green_tests:
+        lines.append("")
+        lines.append(
+            f"Failed runs with green target and regression tests ({', '.join(failed_with_green_tests)}) "
+            "still count as failures."
+        )
     defects = dict(report.get("known_defects") or {})
     if defects:
         lines.append("")
