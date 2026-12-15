@@ -12,10 +12,17 @@ in the README or website.
 | npm and Bun | `oh-my-hermes@X.Y.Z` |
 | Homebrew tap | `rlaope/tap/omh` |
 | CLI | `omh` |
+| Standalone Hermes Desktop themes | `omh-celestials.zip` on GitHub Releases |
 
 `pyproject.toml` is the canonical version source. A release is refused unless
 `src/omh/version.py`, the wheel metadata, npm metadata, tag, and rendered
 formula carry the same `X.Y.Z`.
+
+## Hermes Desktop themes
+
+A regular `omh setup` or `omh update` registers the bundled [Celestials themes](../examples/desktop-plugins/omh-celestials/README.md) by installing a local plugin in the primary Hermes home. The installer leaves the Desktop selection, status plugin, named profiles and standalone copies alone. A full uninstall only removes a verified, unchanged OMH copy.
+
+The standalone ZIP contains one `omh-celestials/` directory with `plugin.js` from the wheel and a README. Both installation paths use the same theme code. The ZIP has no OMH ownership marker, so updates to a standalone installation remain manual.
 
 ## Platform boundary
 
@@ -51,6 +58,8 @@ export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 uv build --wheel --out-dir dist/distribution/python
 wheel="$(find dist/distribution/python -name '*.whl' -print -quit)"
 uv run tools/package_manager/metadata.py --wheel "$wheel" --json
+node examples/desktop-plugins/omh-celestials/build.mjs --check
+uv run tools/package_manager/celestials.py --wheel "$wheel" --output dist/distribution/omh-celestials.zip
 uv run tools/package_manager/stage_npm.py \
   --wheel "$wheel" \
   --output dist/distribution/npm
@@ -86,12 +95,12 @@ A `vX.Y.Z` tag runs the distribution workflow in this order:
    assert it is `ready`, publication-ready, clean, and bound to the tag
    commit. Any other state blocks the run before anything is built or
    published.
-4. Build one wheel and stage the npm tarball from it.
+4. Build one wheel and stage the npm tarball and Celestials ZIP from it.
 5. Rebind the canonical local evidence bundle
    (`.omh/runtime/release-evidence/X.Y.Z.json`) to the built wheel so the
    retained bundle records the artifact's SHA-256, and assert that digest equals
    the build's recorded wheel digest.
-6. Create the GitHub release and upload the wheel plus the evidence bundle
+6. Create the GitHub release and upload the wheel, Celestials ZIP and evidence bundle
    (`omh-release-evidence-X.Y.Z.json`) as immutable assets.
 7. Download and byte-verify the immutable release assets. The evidence
    bundle is compared with its `created_at` stamp excluded: regeneration at
@@ -196,8 +205,8 @@ publish a new patch release so the tap advances monotonically.
 
 ### Release asset is missing
 
-If the GitHub release exists but its versioned wheel is absent, the workflow
-may upload that exact wheel once before npm publication. It must never use
+If the GitHub release exists but its versioned wheel or Celestials ZIP is absent,
+the workflow may upload the exact missing artifact once before npm publication. It must never use
 `--clobber`. A missing asset discovered after npm publication is a release
 incident: stop, restore the matching immutable asset, and verify its SHA-256
 before touching the tap.

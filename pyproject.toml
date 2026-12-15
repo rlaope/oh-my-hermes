@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oh-my-hermes"
-version = "5.0.6"
+version = "5.0.7"
 description = "Install a Hermes-native skill workflow pack."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -109,6 +109,7 @@ packages = [
 # `git archive` (and so every GitHub archive) writes the commit into this
 # file through `.gitattributes` export-subst; `omh --version` reads it.
 "omh" = ["_archive_commit.txt", "assets/omh-memory-book.svg", "assets/omh-memory-book.png"]
+"omh.install" = ["desktop/omh-celestials/plugin.js"]
 "omh.workflows.repro_audit" = ["data/contract.json"]
 # Closed optional companion data, not packages/imported production modules.
 "omh.skills" = [

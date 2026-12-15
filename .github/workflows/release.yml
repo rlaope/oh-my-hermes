@@ -84,7 +84,9 @@ jobs:
           echo "SOURCE_DATE_EPOCH=$source_date_epoch" >> "$GITHUB_ENV"
           version="$(uv run tools/package_manager/metadata.py --version)"
           test "$RELEASE_TAG" = "v$version"
+          node examples/desktop-plugins/omh-celestials/build.mjs --check
           PYTHONPATH=tests uv run python -m unittest \
+            tests.test_celestials_release \
             tests.test_distribution_packages \
             tests.test_homebrew_distribution \
             tests.test_distribution_surfaces
@@ -158,6 +160,8 @@ jobs:
           uv build --wheel --out-dir "$wheel_dir"
           wheel="$(find "$wheel_dir" -name '*.whl' -print -quit)"
           uv run tools/package_manager/metadata.py --wheel "$wheel" --json
+          celestials="$root/omh-celestials.zip"
+          uv run tools/package_manager/celestials.py --wheel "$wheel" --output "$celestials"
           uv run tools/package_manager/stage_npm.py \
             --wheel "$wheel" \
             --output "$package_dir"
@@ -171,6 +175,7 @@ jobs:
             echo "OMH_WHEEL=$wheel"
             echo "OMH_WHEEL_SHA256=$sha256"
             echo "OMH_TARBALL=$tarball"
+            echo "OMH_CELESTIALS=$celestials"
           } >> "$GITHUB_ENV"
 
       - name: Bind and retain evidence with release outputs
@@ -239,6 +244,7 @@ jobs:
           set -euo pipefail
           asset="$(basename "$OMH_WHEEL")"
           evidence_asset="$(basename "$OMH_EVIDENCE_ASSET")"
+          celestials_asset="$(basename "$OMH_CELESTIALS")"
           body_json="$RUNNER_TEMP/release-body.json"
           if gh release view "$RELEASE_TAG" --json body > "$body_json"; then
             uv run python -m omh.cli release notes-verify \
@@ -264,6 +270,17 @@ jobs:
                 "$OMH_EVIDENCE_ASSET#Release evidence bundle"
             else
               test "$evidence_count" = 1
+            fi
+            celestials_count="$(
+              gh release view "$RELEASE_TAG" \
+                --json assets \
+                --jq "[.assets[] | select(.name == \"$celestials_asset\")] | length"
+            )"
+            if [ "$celestials_count" = 0 ]; then
+              gh release upload "$RELEASE_TAG" \
+                "$OMH_CELESTIALS#OMH Celestials for Hermes Desktop"
+            else
+              test "$celestials_count" = 1
             fi
           else
             # A failed lookup is not absence. Require repository access and a
@@ -292,6 +309,7 @@ jobs:
             gh release create "$RELEASE_TAG" \
               "$OMH_WHEEL#Python wheel" \
               "$OMH_EVIDENCE_ASSET#Release evidence bundle" \
+              "$OMH_CELESTIALS#OMH Celestials for Hermes Desktop" \
               --verify-tag \
               --notes-file "$OMH_NOTES_FILE" \
               --title "$RELEASE_TAG" \
@@ -314,6 +332,10 @@ jobs:
             --dir "$verified"
           release_wheel="$verified/$(basename "$OMH_WHEEL")"
           cmp "$OMH_WHEEL" "$release_wheel"
+          gh release download "$RELEASE_TAG" \
+            --pattern "$(basename "$OMH_CELESTIALS")" \
+            --dir "$verified"
+          cmp "$OMH_CELESTIALS" "$verified/$(basename "$OMH_CELESTIALS")"
           release_sha256="$(shasum -a 256 "$release_wheel" | cut -d ' ' -f 1)"
           test "$release_sha256" = "$OMH_WHEEL_SHA256"
           echo "OMH_RELEASE_SHA256=$release_sha256" >> "$GITHUB_ENV"

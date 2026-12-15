@@ -116,3 +116,7 @@ apps/omher/bridge/tests/fixtures/auth-list/*.txt -whitespace
 
 # Vite-built static preview bundle (contains minified Three.js GLSL shader strings with tabs/trailing spaces).
 site/app-preview/assets/** -whitespace
+
+# The generated Desktop plugin and standalone archive must match across checkouts.
+examples/desktop-plugins/omh-celestials/** text eol=lf
+src/install/desktop/omh-celestials/plugin.js text eol=lf

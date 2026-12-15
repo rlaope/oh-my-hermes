@@ -4,6 +4,18 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.7 - 2026-12-15
+
+- **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit
+  harbor of Aegean and the cloud temples of Olympus. Move the pointer through the scene
+  or click the water in Aegean. A regular `omh setup` or `omh update` adds all three
+  without changing your selected theme. Restart Desktop, open **New chat**, press
+  **Cmd+K** or **Ctrl+K** and search for **omh**.
+  For Desktop alone, [download omh-celestials.zip](https://github.com/rlaope/oh-my-hermes/releases/download/v5.0.7/omh-celestials.zip)
+  and extract the enclosed `omh-celestials` folder into `~/.hermes/desktop-plugins/`
+  or the equivalent directory in your Hermes home. Standalone copies and local edits
+  stay under your control. The themes respect reduced motion and need no external assets.
+
 - **omher Backup model handles stale entries matching the bot's current main model.** When a bot's
   main model is already listed in `fallback_providers` (for example after switching the main model to
   one previously saved as a backup), Settings › Bots › Model now tags that row as the current main
