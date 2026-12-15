@@ -161,6 +161,7 @@ class InstalledLayoutTests(unittest.TestCase):
             {
                 "references/design-study.md",
                 "references/full-contract.md",
+                "references/interaction-engineering.md",
                 "references/materials-and-accessibility.md",
                 "references/platform-foundations.md",
                 "references/product-visual-production.md",
@@ -176,7 +177,11 @@ class InstalledLayoutTests(unittest.TestCase):
             for relative_path, content in expected.items():
                 self.assertEqual((apple_dir / relative_path).read_text(encoding="utf-8"), content)
 
-            removed = ("references/design-study.md", "references/web-production-libraries.md")
+            removed = (
+                "references/design-study.md",
+                "references/interaction-engineering.md",
+                "references/web-production-libraries.md",
+            )
             for relative_path in removed:
                 (apple_dir / relative_path).unlink()
             install_skill_pack(paths, source="local", source_dir=Path.cwd(), profile="full")
