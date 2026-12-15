@@ -139,6 +139,9 @@ _OMH_GRAMMARS = (
         paths=frozenset({"--repo-root", "--artifact", "--notes-file"}),
         refused=(("--write", "writes the bundle into the OMH home"),),
     )),
+    (("omh", "hermes", "kanban-dag-verdict"), _OptionGrammar(
+        values=frozenset({"--board", "--task", "--kanban-run", "--dag-run"}),
+    )),
 )
 _DEFAULT_ALLOWLIST = (
     "omh --help",
@@ -146,6 +149,7 @@ _DEFAULT_ALLOWLIST = (
     "omh probe",
     "omh harness validate",
     "omh docs workflows --check",
+    "omh hermes kanban-dag-verdict",
     "omh release checklist",
     "omh release product-readiness",
     "omh release evidence-bundle",

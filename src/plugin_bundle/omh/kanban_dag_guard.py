@@ -14,6 +14,12 @@ from .kanban_board_reader import conversation_session_ids
 from .runtime_reader import reading_session_id
 
 
+def dispatch_binding(*, board: str, db: str | Path, task_id: str, kanban_run_id: str | int) -> str:
+    """Deterministic SHA-256 fingerprint for one native Kanban dispatch."""
+    canonical_db = os.path.realpath(str(db)) if str(db) else ""
+    return hashlib.sha256(json.dumps([str(board), canonical_db, str(task_id), str(kanban_run_id)]).encode()).hexdigest()
+
+
 def worker_binding(args: Mapping[str, object] | None = None) -> str:
     """Fingerprint the native dispatch, never a run id supplied in tool arguments.
 
@@ -36,7 +42,7 @@ def worker_binding(args: Mapping[str, object] | None = None) -> str:
     target = str((args or {}).get("task_id") or "").strip()
     if target and target != task:
         return ""
-    return hashlib.sha256(json.dumps([board, db, task, run]).encode()).hexdigest()
+    return dispatch_binding(board=board, db=db, task_id=task, kanban_run_id=run)
 
 
 def completion_directive(*, tool_input: object, session_id: str, omh_home: str, hermes_home: str) -> dict[str, str] | None:
