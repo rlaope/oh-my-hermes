@@ -6,6 +6,8 @@ import { t, type Lang } from "../i18n";
 import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
 import { Markdown } from "../chat/parts/Markdown";
+import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
+import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
@@ -257,6 +259,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<symbol | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
@@ -419,6 +423,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     });
   }, [hostName, selectedId, creating, loadRoomDetail]);
 
+  // Leaving the composer invalidates its batch even if we return to the same room before it finishes.
+  useLayoutEffect(() => {
+    setStagedAtts([]);
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    return () => { uploadRef.current = null; };
+  }, [hostName, selectedId, creating]);
+
   useEffect(() => {
     latestSeqRef.current = 0;
     initialScrolledRef.current = false;
@@ -431,7 +443,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       setSettingsOpen(false);
     }
     setReplyTarget(null);
-    setStagedAtts([]);
     setMentionAnchor(null);
 
     const pendingFirst =
@@ -887,8 +898,10 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     }
   };
 
-  const onFilesPicked = async (files: FileList | null) => {
-    if (!files || files.length === 0 || !hostName || !selectedId) return;
+  const onFilesPicked = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0 || !hostName || !selectedId || creating || uploadRef.current) return;
+    const batch = Symbol();
+    uploadRef.current = batch;
     setUploading(true);
     setErr(null);
     try {
@@ -899,22 +912,35 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
           continue;
         }
         const b64 = await fileToBase64(f);
+        if (uploadRef.current !== batch) return;
         const res = await getStore().actions.roomsAttachUpload(hostName, selectedId, {
           name: f.name,
           mime: f.type || "application/octet-stream",
           kind: f.type.startsWith("image/") ? "image" : f.type === "application/pdf" ? "pdf" : "file",
           data_base64: b64,
         });
+        if (uploadRef.current !== batch) return;
         if (res.attachment_id) uploaded.push(res);
       }
       if (uploaded.length > 0) setStagedAtts((prev) => [...prev, ...uploaded]);
     } catch (e) {
-      setErr(errorLine(e, hostLabel));
+      if (uploadRef.current === batch) setErr(errorLine(e, hostLabel));
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (uploadRef.current === batch) {
+        uploadRef.current = null;
+        setUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
     }
   };
+
+  // Dragging files anywhere over the room shows the same "Drop to attach" overlay as a 1:1 chat; dropping stages
+  // them through the same upload path as the + button.
+  const dropOverlay = useDropZone(
+    mainRef,
+    !!hostName && !!selectedId && !showCreate && !uploading,
+    (files) => void onFilesPicked(files),
+  );
 
   const downloadAttachment = useCallback(async (eventId: string, att: RoomAttachment) => {
     if (!hostName || !selectedId || !eventId) return;
@@ -1225,7 +1251,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         </div>
       </header>
 
-      <section className="rm-main">
+      {dropOverlay}
+      <section className="rm-main" ref={mainRef}>
         {(err || lastError) && (
           <div className="pn-err rm-err" role="alert">
             {err || lastError}
@@ -1623,6 +1650,12 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                         }
                       }}
                       onKeyDown={(e) => handleComposerKeyDown(e, false, () => void send())}
+                      onPaste={(e) => {
+                        const files = filesFromTransfer(e.clipboardData);
+                        if (!files.length || uploading) return;
+                        e.preventDefault();
+                        void onFilesPicked(files);
+                      }}
                       placeholder={t("rooms.sendPh")}
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
