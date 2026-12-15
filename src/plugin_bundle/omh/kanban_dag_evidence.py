@@ -27,13 +27,13 @@ import os
 from pathlib import Path
 import re
 import secrets
-import subprocess
 from typing import Any, Final
 
 from . import dag_run
 from .kanban_board_reader import conversation_session_ids
 from .kanban_receipt_store import load_lifecycle_receipt
 from .runtime_reader import reading_session_id
+from .tools.evidence_tool import run_verification_command
 
 EVIDENCE_RECEIPT_SCHEMA: Final = "omh_kanban_dag_evidence/v1"
 EVIDENCE_STORE_DIR: Final = "kanban_dag_evidence"
@@ -94,49 +94,65 @@ def _hash_file_bytes(path: Path, digest: hashlib._Hash) -> None:
     digest.update(b"\x00")
 
 
-def _git_bytes(root: Path, *args: str) -> tuple[int, bytes]:
-    try:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=str(root),
-            capture_output=True,
-            timeout=_GIT_TIMEOUT_SECONDS,
-            shell=False,
-        )
-        return proc.returncode, proc.stdout
-    except (OSError, subprocess.SubprocessError):
-        return -1, b""
+def _git_output(result: Mapping[str, object]) -> tuple[int, str]:
+    code = result.get("exit_code")
+    if result.get("outcome") != "exited" or not isinstance(code, int) or isinstance(code, bool):
+        return -1, ""
+    return code, str(result.get("output") or "")
 
 
 def _git_tree_digest(root: Path) -> str:
-    rc, inside = _git_bytes(root, "rev-parse", "--is-inside-work-tree")
-    if rc != 0 or inside.strip() != b"true":
+    rc, inside = _git_output(
+        run_verification_command(["git", "rev-parse", "--is-inside-work-tree"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
+    )
+    if rc != 0 or inside.strip() != "true":
         return ""
-    rc_top, top_raw = _git_bytes(root, "rev-parse", "--show-toplevel")
+    rc_top, top_raw = _git_output(
+        run_verification_command(["git", "rev-parse", "--show-toplevel"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
+    )
     if rc_top != 0 or not top_raw.strip():
         return ""
-    repo_root = Path(top_raw.decode("utf-8", errors="surrogateescape").strip())
-    rc_head, head_raw = _git_bytes(repo_root, "rev-parse", "HEAD")
-    head_sha = head_raw.strip() if rc_head == 0 and head_raw.strip() else b"UNBORN"
+    repo_root = Path(top_raw.strip())
+    rc_head, head_raw = _git_output(
+        run_verification_command(["git", "rev-parse", "HEAD"], workdir=repo_root, timeout=_GIT_TIMEOUT_SECONDS)
+    )
+    head_sha = head_raw.strip() if rc_head == 0 and head_raw.strip() else "UNBORN"
 
-    rc_staged, staged = _git_bytes(repo_root, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv")
-    rc_unstaged, unstaged = _git_bytes(repo_root, "diff", "--binary", "--no-ext-diff", "--no-textconv")
-    rc_untracked, untracked_raw = _git_bytes(repo_root, "ls-files", "--others", "--exclude-standard", "-z")
+    rc_staged, staged = _git_output(
+        run_verification_command(
+            ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+            workdir=repo_root,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+    )
+    rc_unstaged, unstaged = _git_output(
+        run_verification_command(
+            ["git", "diff", "--binary", "--no-ext-diff", "--no-textconv"],
+            workdir=repo_root,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+    )
+    rc_untracked, untracked_raw = _git_output(
+        run_verification_command(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            workdir=repo_root,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+    )
     if rc_staged != 0 or rc_unstaged != 0 or rc_untracked != 0:
         return ""
 
     h = hashlib.sha256()
     h.update(b"git-tree/v1\x00HEAD:")
-    h.update(head_sha)
+    h.update(head_sha.encode("utf-8", errors="surrogateescape"))
     h.update(b"\x00STAGED:")
-    h.update(hashlib.sha256(staged).digest())
+    h.update(hashlib.sha256(staged.encode("utf-8", errors="surrogateescape")).digest())
     h.update(b"\x00UNSTAGED:")
-    h.update(hashlib.sha256(unstaged).digest())
+    h.update(hashlib.sha256(unstaged.encode("utf-8", errors="surrogateescape")).digest())
     h.update(b"\x00UNTRACKED:")
-    entries = sorted(part for part in untracked_raw.split(b"\x00") if part)
-    for rel_bytes in entries[:_MAX_WALK_FILES]:
-        rel = rel_bytes.decode("utf-8", errors="surrogateescape")
-        h.update(rel_bytes)
+    entries = sorted(line for line in untracked_raw.splitlines() if line)
+    for rel in entries[:_MAX_WALK_FILES]:
+        h.update(rel.encode("utf-8", errors="surrogateescape"))
         h.update(b":")
         _hash_file_bytes(repo_root / rel, h)
     if len(entries) > _MAX_WALK_FILES:
@@ -183,14 +199,20 @@ def _git_clean_head(workspace: str | Path | None) -> str:
     if path.is_symlink() or not path.is_dir():
         return ""
     resolved = path.resolve()
-    rc, inside = _git_bytes(resolved, "rev-parse", "--is-inside-work-tree")
-    if rc != 0 or inside.strip() != b"true":
+    rc, inside = _git_output(
+        run_verification_command(["git", "rev-parse", "--is-inside-work-tree"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+    )
+    if rc != 0 or inside.strip() != "true":
         return ""
-    rc_status, status_raw = _git_bytes(resolved, "status", "--porcelain")
+    rc_status, status_raw = _git_output(
+        run_verification_command(["git", "status", "--porcelain"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+    )
     if rc_status != 0 or status_raw.strip():
         return ""
-    rc_head, head_raw = _git_bytes(resolved, "rev-parse", "HEAD")
-    head = head_raw.decode("ascii", errors="ignore").strip().lower()
+    rc_head, head_raw = _git_output(
+        run_verification_command(["git", "rev-parse", "HEAD"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+    )
+    head = head_raw.strip().lower()
     return head if rc_head == 0 and re.fullmatch(r"[0-9a-f]{40}", head) else ""
 
 
@@ -300,13 +322,13 @@ def record_observed_receipt(
 def classify_probe_status(result: Mapping[str, Any]) -> str:
     """Map an allowlisted `omh_gather_evidence` command result to passed/failed/skipped."""
     exit_code = result.get("exit_code")
-    stdout = str(result.get("stdout") or "")
-    stderr = str(result.get("stderr") or "")
-    combined = f"{stdout}\n{stderr}"
+    combined = "\n".join(
+        str(result.get(key) or "") for key in ("output", "stdout", "stderr", "reason") if result.get(key)
+    )
     if exit_code == 5:
         return "skipped"
     if result.get("passed") is not True:
-        # `evidence_tool` rejects `Ran 0 tests` with passed=False and exit_code=0.
+        # `evidence_tool` rejects `Ran 0 tests` with passed=False and exit_code=0 (Python 3.11).
         if exit_code == 0 and (
             "Ran 0 tests" in combined
             or "no tests ran" in combined.lower()

@@ -224,9 +224,7 @@ OMH_DAG_SCHEMA = {
             "name": {"type": "string"},
             "goal": {"type": "string", "description": "define: the run's goal, one line."},
             "criteria": {"type": "array", "items": {"type": "object", "properties": {
-                "id": {"type": "string"}, "text": {"type": "string"},
-                "check": {"type": "string",
-                          "description": "Optional trusted-runner check identity required for Kanban-bound runs."}}},
+                "id": {"type": "string"}, "text": {"type": "string"}}},
                 "description": "define/extend: the state the person asked for, not that a check ran or was reported."},
             "nodes": {
                 "type": "array",

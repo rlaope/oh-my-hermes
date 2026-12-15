@@ -81,7 +81,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
             **self.home.hooks(),
         )
 
-    def _define_observed(self, *, run: str = "obs", check: str = "python3 -m unittest test_fixture", prose: bool = True) -> dict:
+    def _define_observed(self, *, run: str = "obs", check: str = "python -m unittest test_fixture", prose: bool = True) -> dict:
         criteria = [{"id": "suite", "text": "All fixture tests pass", "check": check}]
         if prose:
             criteria.append({"id": "notes", "text": "Summary explains what changed"})
@@ -138,7 +138,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(self._complete()["action"], "block")
 
         # 3. Trusted runner observes the real failure -> criteria_evidence_failed.
-        failed_probe = self._run_evidence("python3 -m unittest test_fixture")
+        failed_probe = self._run_evidence("python -m unittest test_fixture")
         self.assertFalse(failed_probe["all_pass"])
         failed_settle = call(action="settle", run="obs", node="verify", outcome="accepted")
         self.assertEqual(failed_settle["status"], "refused", failed_settle)
@@ -152,7 +152,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         dirty_digest = workspace_tree_digest(self.repo)
         self.assertRegex(dirty_digest, r"^tree:[0-9a-f]{64}$")
-        pass_probe = self._run_evidence("python3 -m unittest test_fixture")
+        pass_probe = self._run_evidence("python -m unittest test_fixture")
         self.assertTrue(pass_probe["all_pass"], pass_probe)
 
         accepted = call(action="settle", run="obs", node="verify", outcome="accepted")
@@ -169,12 +169,12 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
 
     def test_skipped_zero_test_run_does_not_satisfy_observed_criterion(self) -> None:
         (self.repo / "test_empty.py").write_text("# no tests here\n", encoding="utf-8")
-        self._define_observed(run="skiprun", check="python3 -m unittest test_empty", prose=False)
+        self._define_observed(run="skiprun", check="python -m unittest test_empty", prose=False)
         handoff(self.home, "skiprun", "build")
         self.assertEqual(call(action="settle", run="skiprun", node="build", outcome="accepted")["status"], "ok")
 
         tok = self._token("skiprun", "verify")
-        self._run_evidence("python3 -m unittest test_empty")
+        self._run_evidence("python -m unittest test_empty")
         handoff(self.home, "skiprun", "verify", text=f"CRITERION suite #{tok}: met - Ran 0 tests")
         refused = call(action="settle", run="skiprun", node="verify", outcome="accepted")
         self.assertEqual(refused["status"], "refused", refused)
@@ -192,7 +192,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
 
         # Attempt 1 runs trusted check, then fails for another reason and gets repaired -> attempt 2 has a new marker.
         tok1 = self._token("retryrun", "verify")
-        self.assertTrue(self._run_evidence("python3 -m unittest test_fixture")["all_pass"])
+        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
         self.assertEqual(call(action="settle", run="retryrun", node="verify", outcome="failed", reason="needs fix")["status"], "ok")
         self.assertEqual(
             call(action="repair", run="retryrun", node="verify", nodes=[node("fix", scope=("test_fixture.py",))])["status"],
@@ -209,7 +209,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(stale["reason"], "criteria_evidence_stale")
 
         # Re-running the trusted runner on attempt 2 satisfies the criterion.
-        self.assertTrue(self._run_evidence("python3 -m unittest test_fixture")["all_pass"])
+        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
         self.assertEqual(call(action="settle", run="retryrun", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
@@ -233,7 +233,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
 
     def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
         # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
-        self._define_observed(run="reused", check="python3 -m unittest test_fixture", prose=False)
+        self._define_observed(run="reused", check="python -m unittest test_fixture", prose=False)
         handoff(self.home, "reused", "build")
         self.assertEqual(call(action="settle", run="reused", node="build", outcome="accepted")["status"], "ok")
 
@@ -253,7 +253,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
                     "run_id": 42,
                     "head_sha": self.head_sha,
                     "overall_status": "verified",
-                    "checks": [{"command": "python3 -m unittest test_fixture", "status": "passed"}],
+                    "checks": [{"command": "python -m unittest test_fixture", "status": "passed"}],
                 }
             ),
             encoding="utf-8",
