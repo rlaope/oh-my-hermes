@@ -1,7 +1,7 @@
-// `/model` typed in a bot's chat or clicking the bottom-left composer model chip opens the chat's model picker
-// instead of going to the bot as a message, during a turn too, as Claude Code's `/model` does: a pick made while
-// a turn runs is Hermes' deferred switch, from the next turn (the picker says so). The store or composer sends this
-// event; the picker (chat/model/ModelPicker.slot.tsx) listens and anchors to the triggering chip when supplied.
+// `/model` typed in a bot's chat opens the chat's composer model picker instead of going to the bot as a message,
+// during a turn too, as Claude Code's `/model` does: a pick made while a turn runs is Hermes' deferred switch, from
+// the next turn (the picker says so). The store sends this event; the picker (chat/model/ModelPicker.slot.tsx)
+// listens and opens above its composer pill (or an explicitly supplied anchor).
 
 export const OPEN_MODEL_PICKER = "omher:open-model-picker";
 

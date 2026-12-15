@@ -2,11 +2,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { Bot, Skill, VoiceSendOptions } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
-import { ArrowUp, ChevronDown, CloseIcon, ModelIcon, SourceIcon, StopIcon } from "../../ui";
-import { openModelPicker } from "../../lib/modelPickerEvent";
+import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { ComposerAura } from "./ComposerAura";
-import { modelName } from "../../runs/format";
-import { reasoningLabel, sentLevel } from "../model/levels";
 import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone, type Chip } from "./Attach";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
@@ -79,6 +76,7 @@ export function Composer({
   skillsOf,
   plugins: pluginsOn = false,
   commands,
+  modelControl,
   tools,
   action,
   foot,
@@ -110,6 +108,8 @@ export function Composer({
   plugins?: boolean;
   /** An agent's own commands and skills, listed when the box starts with `/` (or `$`); none = no menu. */
   commands?: AgentCommand[];
+  /** Model control placed on the composer's bottom-left action bar (bot main chats and threads). */
+  modelControl?: ReactNode;
   /** Controls in the row before Send (a New session chat's agent picker). */
   tools?: ReactNode;
   /** Stands in for Send (a terminal agent's Start). */
@@ -178,7 +178,6 @@ export function Composer({
   const [caret, setCaret] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
   const [typePulse, setTypePulse] = useState(0);
-  const modelBtnRef = useRef<HTMLButtonElement>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(null);
@@ -429,21 +428,6 @@ export function Composer({
     });
   }, []);
   useEffect(() => () => { if (sparkTimer.current) clearTimeout(sparkTimer.current); }, []);
-
-  // Quick model pill in the composer's bottom bar (bot chats & threads): opens the model picker directly.
-  const modelBotName = skillsOf ?? bot.name;
-  const chatRec = store.chats[bot.name];
-  const modelOpts = store.models[modelBotName];
-  const isThread = !!skillsOf;
-  const mainModel = isThread ? undefined : modelOpts?.current;
-  const activeModel = isThread ? chatRec?.model || "" : chatRec?.model || mainModel?.model || bot.model;
-  const activeProvider = isThread ? chatRec?.provider || "" : chatRec?.provider || mainModel?.provider || bot.provider;
-  const activeReasoning = chatRec?.reasoning || mainModel?.reasoning || "";
-  const activeWire = chatRec?.reasoning ? chatRec.reasoningWire : mainModel?.reasoning_wire;
-  const sameRoute = !!modelOpts && modelOpts.current.model === activeModel && modelOpts.current.provider === activeProvider;
-  const activeLevels = isThread ? (chatRec?.reasoningLevels ?? (sameRoute ? modelOpts?.reasoning_levels : undefined)) : modelOpts?.reasoning_levels;
-  const activeSent = sentLevel(activeReasoning, activeWire, activeLevels);
-  const showModelChip = skillsOn && !action && !!activeModel;
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
@@ -795,21 +779,7 @@ export function Composer({
                 onManage={() => store.openPlugins(bot.name)}
               />
             )}
-            {showModelChip && (
-              <button
-                ref={modelBtnRef}
-                type="button"
-                className="composer-model"
-                onClick={() => openModelPicker(bot.name, { anchor: modelBtnRef.current, side: "top", toggle: true })}
-                title={t("mp.title")}
-                data-testid="composer-model"
-              >
-                <ModelIcon model={activeModel} provider={activeProvider} size={13} />
-                <span className="cm-mname">{modelName(activeModel)}</span>
-                {activeSent && <span className="cm-meff">{reasoningLabel(activeSent)}</span>}
-                <ChevronDown />
-              </button>
-            )}
+            {modelControl}
           </div>
           <div className="composer-right">
             {mic.button}

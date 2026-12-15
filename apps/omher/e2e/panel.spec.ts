@@ -53,7 +53,8 @@ test("the panel header is seven tabs; the header keeps one control", async ({ pa
   await expect(page.getByTestId("overview-files")).toBeVisible();
   await expect(page.getByTestId("overview-terminal")).toBeVisible();
   await expect(page.getByTestId("overview-plugins")).toBeVisible();
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
   // the selected tab is gray, not the brand gradient
   const bg = await page.getByTestId("panel-tab-details").evaluate((e) => getComputedStyle(e).backgroundImage);
   expect(bg).toBe("none");
@@ -184,7 +185,7 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("attach")).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByTestId("composer-model")).toBeFocused();
+  await expect(page.getByTestId("model-pill")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("mic")).toBeFocused();
   await page.keyboard.press("Tab");
@@ -222,7 +223,8 @@ test("a bot with no other places opens Details from its name in the header", asy
   await expect(page.getByTestId("details-panel")).toBeVisible();
   await page.getByTestId("panel-tab-terminal").click();
   await expect(page.getByTestId("panel-terminal")).toBeVisible();
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
 });
 
 

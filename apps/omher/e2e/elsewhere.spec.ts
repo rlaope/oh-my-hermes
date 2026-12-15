@@ -56,8 +56,9 @@ test("header chip counts the other places and toggles the panel", async ({ page 
   await expect(chip.locator(".src-ic-slack")).toHaveCount(1);
   await expect(chip.locator(".src-ic-discord")).toHaveCount(1);
   await expect(chip.locator(".src-sq")).toHaveCount(0);
-  // the header right keeps the model control and the panel button, nothing else
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  // the header right keeps only the panel button (model control sits in the composer)
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
 
   const details = page.getByTestId("details");
   await chip.click();
