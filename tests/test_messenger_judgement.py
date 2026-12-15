@@ -472,6 +472,121 @@ class InstructionTests(StoreReset):
         self.assertIn(judge.ELSEWHERE_LINE, payload["context"])
 
 
+class WakeTests(StoreReset):
+    def setUp(self) -> None:
+        super().setUp()
+        self.gateway = judged_gateway(self.adapter)
+        self.adapter._team_bot_names = {"T1": "team-lumi"}
+        self.room = gate.thread_key("", "slack", "C1", "171.1")
+        self.store = self.home / "omh"
+        self.assertTrue(gate.write_mute(self.store, self.room, {"muted_ts": time.time(), "judged": True}))
+
+    def test_stripped_mention_cannot_reapply_the_previous_quiet_request(self) -> None:
+        other = gate.thread_key("", "slack", "C1", "171.9")
+        self.assertTrue(gate.write_mute(self.store, other, {"muted_ts": 1.0}))
+        ping = event("", raw_text=f"<@{BOT}>")
+        ping.reply_expected = True
+        self.assertEqual(self.gate(ping, self.gateway), (None, None))
+        self.assertEqual(list(gate.read_mutes(self.store)), [other])
+        prompt = llm_hooks._room_instruction({"turn_id": "ping", "platform": "slack"})
+        self.assertIn("visible", prompt)
+        self.assertNotIn(judge.SHUTUP_TOKEN, prompt)
+        self.assertNotIn(judge.SILENT_TOKEN, prompt)
+        self.assertEqual(judge.turn_instruction("ping", self.room), prompt)
+        self.assertEqual(judge.judged_reply("ping", "[SHUTUP]"), (True, judge.SILENT_TOKEN))
+        self.assertEqual(gate.read_skips(self.store)[-1]["marker"], judge.NOT_MUTED_ON_CALL)
+        self.assertEqual(list(gate.read_mutes(self.store)), [other])
+        self.assertEqual(self.reactions.calls, [])
+        self.assertEqual(self.gate(event("Can we continue?"), self.gateway), (None, None))
+        self.assertEqual(judge.turn_instruction("next", self.room), judge.instruction("on"))
+
+    def test_old_room_and_in_flight_turn_survive_a_plugin_reload(self) -> None:
+        from collections import namedtuple
+        previous = namedtuple("Room", "noted mode mute react loop addressed log")
+        muted = []
+        record = previous(1.0, "on", muted.append, lambda: None, None, True, None)
+        judge._rooms[self.room] = record
+        judge._turns["already-running"] = record
+        self.assertEqual(judge.turn_instruction("new", self.room, now=2.0), judge.instruction("on", addressed=True))
+        self.assertEqual(judge.judged_reply("already-running", "[SHUTUP]", now=3.0), (True, judge.SILENT_TOKEN))
+        self.assertEqual(muted, [3.0])
+
+    def test_configured_name_wakes_a_muted_thread_and_keeps_the_request(self) -> None:
+        # The Slack handle and the spoken name can be different. Add an alias without restarting.
+        config = self.home / "hermes" / "config.yaml"
+        config.parent.mkdir()
+        config.write_text("plugins: {}\n", encoding="utf-8")
+        request = event("루미야 항목별로 정리해 줘. " + "누락된 항목도 확인해 줘. " * 20)
+        skipped, reaction = self.gate(request, self.gateway)
+        self.assertEqual(skipped["reason"], gate.REASON_MUTED)
+        reaction.close()
+        config.write_text('plugins:\n  entries:\n    omh:\n      settings:\n        messenger_self_names: "루미, lumi"\n',
+                          encoding="utf-8")
+        for aside in ("루미가 한 말이야", "민수야 확인해 줘"):
+            skipped, reaction = self.gate(event(aside), self.gateway)
+            self.assertEqual(skipped["reason"], gate.REASON_MUTED)
+            reaction.close()
+        self.assertEqual(self.gate(request, self.gateway), (None, None))
+        self.assertNotIn(self.room, gate.read_mutes(self.store))
+        self.assertEqual(judge.turn_instruction("work", self.room), judge.instruction("on", addressed=True))
+        self.assertEqual(judge.judged_reply("work", "정리했습니다."), (False, None))
+        self.assertEqual(self.gate(event("루미야!"), self.gateway), (None, None))
+        self.assertIn("visible", judge.turn_instruction("name", self.room))
+        self.assertEqual(judge.judged_reply("name", "네, 듣고 있어요."), (False, None))
+
+    def test_mention_retry_does_not_consume_a_new_explicit_quiet_request(self) -> None:
+        self.gate(event("", raw_text=f"<@{BOT}>"), self.gateway)
+        ping = judge.turn_instruction("ping", self.room)
+        self.assertTrue(ping)
+        self.gate(event("잠깐만 조용히 해 줘", raw_text=f"<@{BOT}> 잠깐만 조용히 해 줘"), self.gateway)
+        self.assertEqual(judge.turn_instruction("ping", self.room), ping)
+        self.assertEqual(judge.judged_reply("ping", "I'm here."), (False, None))
+        self.assertEqual(judge.turn_instruction("quiet", self.room), judge.instruction("on", addressed=True))
+        self.assertEqual(judge.judged_reply("quiet", "[SHUTUP]"), (True, judge.SILENT_TOKEN))
+        self.assertTrue(gate.read_mutes(self.store)[self.room]["judged"])
+
+    def test_work_retry_leaves_a_new_ping_for_its_own_turn(self) -> None:
+        self.gate(event("please check", raw_text=f"<@{BOT}> please check"), self.gateway)
+        original = judge.turn_instruction("working", self.room)
+        self.assertEqual(original, judge.instruction("on", addressed=True))
+        self.gate(event("", raw_text=f"<@{BOT}>"), self.gateway)
+        self.assertEqual(judge.turn_instruction("working", self.room), original)
+        self.assertEqual(judge.judged_reply("working", "Done."), (False, None))
+        self.assertIn("visible", judge.turn_instruction("ping", self.room))
+        self.assertEqual(judge.judged_reply("ping", "[SHUTUP]"), (True, judge.SILENT_TOKEN))
+        self.assertNotIn(self.room, gate.read_mutes(self.store))
+
+    def test_raw_content_and_other_mentions_are_not_a_bare_call(self) -> None:
+        for raw in (f"<@{BOT}> <@UOTHER>", f"<@{BOT}> please stop replying"):
+            with self.subTest(raw=raw):
+                self.gate(event("", raw_text=raw), self.gateway)
+                self.assertEqual(judge.turn_instruction(raw, self.room), judge.instruction("on", addressed=True))
+
+    def test_only_attachments_on_the_call_count_as_current_input(self) -> None:
+        ping = event("", raw_text=f"<@{BOT}>")
+        ping.media_urls = ["thread-root.png"]
+        self.gate(ping, self.gateway)
+        self.assertIn("visible", judge.turn_instruction("root", self.room))
+        ping.raw_message["files"] = [{"id": "F1"}]
+        self.gate(ping, self.gateway)
+        self.assertEqual(judge.turn_instruction("file", self.room), judge.instruction("on", addressed=True))
+
+    def test_discord_mention_without_text_wakes_only_the_called_bot(self) -> None:
+        self.adapter._client = SimpleNamespace(user=SimpleNamespace(id=123))
+        ping = event("")
+        ping.source.platform = SimpleNamespace(value="discord")
+        key = gate.thread_key("", "discord", "C1", "171.1")
+        self.assertTrue(gate.write_mute(self.store, key, {"muted_ts": 1.0}))
+        ping.raw_message = SimpleNamespace(content="<@!456>", mentions=[SimpleNamespace(id=456)])
+        self.assertEqual(self.gate(ping, self.gateway)[0]["reason"], gate.REASON_MUTED)
+        self.assertIn(key, gate.read_mutes(self.store))
+        ping.raw_message = SimpleNamespace(content="<@!123>", mentions=[self.adapter._client.user])
+        self.assertEqual(self.gate(ping, self.gateway), (None, None))
+        self.assertIn("visible", judge.turn_instruction("discord", key))
+        self.assertEqual(judge.judged_reply("discord", "[SHUTUP]"), (True, judge.SILENT_TOKEN))
+        self.assertEqual(list(gate.read_mutes(self.store)), [self.room])
+
+
 class ReplyTests(StoreReset):
     def keep_turn(self, turn_id="t1", gateway=None):
         async def ingress():

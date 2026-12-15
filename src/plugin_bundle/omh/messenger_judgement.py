@@ -12,9 +12,9 @@ Three seams, all in the gateway process:
    and the serving profile must not run the Codex app-server runtime, which
    posts each finished message before the output hook runs.
    A message such a room lets through is noted with `note_room`.
-2. `pre_llm_call` appends `instruction(...)` when the turn's room, read from
+2. `pre_llm_call` appends a short instruction when the turn's room, read from
    Hermes' session ContextVars, was noted (`turn_instruction`), and keeps the
-   turn by its id.
+   turn by its id. A bare call asks only for a visible acknowledgement.
 3. `transform_llm_output` (`judged_reply`) turns a ``[SHUTUP]`` reply from a
    kept turn into Hermes' ``[SILENT]``, mutes the thread, and schedules the 🫡
    reaction on the gateway's event loop through Hermes' own
@@ -28,9 +28,9 @@ Three seams, all in the gateway process:
 Everywhere else (no `allow_silence`, an older Hermes, streaming on, a DM)
 nothing is noted and no instruction is sent, so the model is never asked for a
 marker Hermes would answer with its "returned only a silence marker" notice.
-The instruction asks for a marker and nothing else; it never touches the bot's
-voice. Both stores live in process memory, bounded in size and age, and are
-shared by every copy of this module in the process.
+The instruction leaves the bot's voice to Hermes. The stores live in process
+memory, bounded in size and age, and are shared by every copy of this module
+in the process.
 """
 
 from __future__ import annotations
@@ -61,6 +61,11 @@ CLOSING_LINE = (
     "Otherwise answer as you normally would."
 )
 INSTRUCTION_HEAD = "[OMH group chat]"
+BARE_CALL_INSTRUCTION = (
+    f"{INSTRUCTION_HEAD} The latest message is just a direct call to you. "
+    "Acknowledge it briefly in your usual voice with a visible reply. "
+    "Do not carry over an earlier request for quiet or resume earlier work without being asked."
+)
 
 ROOM_LIMIT = 256
 ROOM_TTL_SECONDS = 15 * 60
@@ -70,6 +75,7 @@ TURN_TTL_SECONDS = 60 * 60
 QUIET_TURN_TOOLS = frozenset({"memory", "omh_remember", "omh_memory"})
 # The marker a `[SHUTUP]` leaves in the skip log when the turn had worked first and so did not mute.
 NOT_MUTED_AFTER_WORK = "[SHUTUP] not_muted_after_work"
+NOT_MUTED_ON_CALL = "[SHUTUP] not_muted_on_call"
 _TOKEN_LENGTH_CAP = 64
 _ACKNOWLEDGEMENT_CHARS = 60
 _CODE_OR_LINK_MARKS = frozenset('=`"[]()<>{}')
@@ -99,6 +105,8 @@ class Room(NamedTuple):
     loop: Any
     addressed: bool = False
     log: Callable[[str, float], object] | None = None
+    bare_call: bool = False
+    room_key: str = ""
 
 
 _LOG = logging.getLogger(__name__)
@@ -353,12 +361,24 @@ def turn_instruction(turn_id: object, room_key: str, *, now: float | None = None
         return ""
     tick = time.time() if now is None else now
     with _lock:
-        room = _rooms.get(room_key)
-        if room is None or tick - room.noted > ROOM_TTL_SECONDS:
+        pending = _rooms.get(room_key)
+        if pending is None:
             return ""
-        # The turn's own age starts here: a long queue wait must not shorten it.
-        _put(_turns, turn_id, room._replace(noted=tick), TURN_LIMIT)
-        _rooms[room_key] = room._replace(addressed=False)
+        room = _turns.get(turn_id)
+        if room is not None:
+            # A retry must not take newer input. Older plugins kept turns without a room key.
+            if tick - room.noted > TURN_TTL_SECONDS or getattr(room, "room_key", "") != room_key:
+                return ""
+        else:
+            if tick - pending.noted > ROOM_TTL_SECONDS:
+                return ""
+            # Fill trailing defaults on a room noted before a plugin reload.
+            pending = Room(*pending)
+            room = pending._replace(noted=tick, room_key=room_key)
+            _put(_turns, turn_id, room, TURN_LIMIT)
+            _rooms[room_key] = pending._replace(addressed=False, bare_call=False)
+    if room.bare_call:
+        return BARE_CALL_INSTRUCTION
     return instruction(room.mode, room.addressed)
 
 
@@ -573,7 +593,7 @@ def judged_reply(turn_id: object, response_text: object, *, room_key: str = "",
     no replacement when Hermes already reads it exactly, ``[SILENT]`` when it was wrapped. An
     answer with a token at its edge is not handled and comes back without it, unless what is left
     is a marker by `_remainder_marker`: then it is handled as one, as ``[SHUTUP]`` when one came
-    off the edge. A ``[SHUTUP]`` from a turn that ran a tool (`note_tool_call`) is handled as
+    off the edge. A ``[SHUTUP]`` after a bare call or tool use (`note_tool_call`) is handled as
     ``[SILENT]`` with no mute and no reaction. So the caller is never given what Hermes would read
     as silence to add to. Every other reply is ``(False, None)``.
     """
@@ -597,13 +617,17 @@ def judged_reply(turn_id: object, response_text: object, *, room_key: str = "",
     if marker is None and has_visible_text(answer):
         return False, (answer if answer != response_text else None)
     shutup = marker == SHUTUP_TOKEN
-    # A turn that worked before answering `[SHUTUP]` misread a request: stay silent this once, never mute.
-    mute = shutup and not worked
+    # A bare call cannot ask for quiet. A turn that already worked misread a request.
+    suppressed = None
+    if shutup and getattr(room, "bare_call", False):
+        suppressed = NOT_MUTED_ON_CALL
+    elif shutup and worked:
+        suppressed = NOT_MUTED_AFTER_WORK
     try:
-        if mute and room.mute(tick):
+        if shutup and not suppressed and room.mute(tick):
             _schedule(room.react, room.loop)
         if room.log is not None:
-            room.log(NOT_MUTED_AFTER_WORK if shutup and worked else (marker or SILENT_TOKEN), tick)
+            room.log(suppressed or marker or SILENT_TOKEN, tick)
     except Exception as exc:  # health: allow BLE001 -- the room allows silence; a failed log, mute or reaction must not send the raw token
         _LOG.info("omh messenger judgement side effect failed: %s", type(exc).__name__)
     if not shutup and _hermes_silence(response_text):
