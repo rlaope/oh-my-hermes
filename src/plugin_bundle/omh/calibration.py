@@ -106,12 +106,19 @@ HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
     "gemma": (
         "High-effort calibration: call tools through the runtime's native function interface "
         "rather than writing markup in prose, check every stated criterion against observed "
-        "tool output, and stop after one passing verification run."
+        "tool output, and stop after one passing verification run. Write any requested JSON "
+        "output file as one JSON object whose top-level keys match the exact field names the "
+        "task uses (such as `locations`, `changed_paths`, or `facts`), not a bare list and "
+        "not a wrapper key of your own."
     ),
     "gpt-oss": (
         "High-effort calibration: use your Harmony reasoning depth only on unresolved choices "
         "within this unit, place the final answer in visible text rather than only in reasoning, "
-        "and stop after one passing verification run."
+        "and run short commands or tests synchronously (`background=false`) instead of polling "
+        "background processes. Write any requested JSON output file as one JSON object whose "
+        "top-level keys match the exact field names the task uses (such as `locations`, "
+        "`changed_paths`, or `facts`), not a bare list and not a wrapper key of your own, and "
+        "stop after one passing verification run."
     ),
     "phi": (
         "High-effort calibration: execute one small explicit step at a time within the available "
