@@ -293,10 +293,22 @@ def calibration_entry_for_route(
     effort = str(model_route.get("selected_reasoning_effort", "") or "").casefold()
     if effort not in HIGH_EFFORT_TIER:
         return None
-    model_id = "" if family_only else contract_model_id(str(model_route.get("selected_model", "") or ""))
+    selected = str(model_route.get("selected_model", "") or "")
+    family = str(model_route.get("model_family", "") or "")
+    # Only this qualified Eco ID at high was measured with the Flash worker.
+    # Reuse the block without promoting Eco to a model contract or changing
+    # composition and native children, which have no routed effort here.
+    if (
+        not family_only
+        and effort == "high"
+        and family.casefold() == "deepseek"
+        and selected == "deepseek/deepseek-v4.1-flash-eco"
+    ):
+        key = "deepseek-v4.1-flash"
+        return key, MODEL_HIGH_EFFORT_CALIBRATIONS[key]
     return calibration_entry_for_model(
-        model_id,
-        family=str(model_route.get("model_family", "") or ""),
+        "" if family_only else contract_model_id(selected),
+        family=family,
         family_only=family_only,
     )
 
