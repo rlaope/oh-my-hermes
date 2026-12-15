@@ -335,6 +335,28 @@ class LaunchTests(unittest.TestCase):
         self.assertNotIn("loading…", "\n".join(run.everything()))
         self.assertEqual(run.app.card_state, CARD_KEPT)
 
+    def test_late_skills_and_catalog_update_the_preview_but_not_scrollback_on_resize(self) -> None:
+        run = Launched(env={"HERMES_HOME": HERMES}, profile="default")
+        run.screen()
+        run.app._submit_prompt("hello")
+        before = next(line for line in run.screen() if "skills unavailable" in line)
+        for report, expected in (("empty", "none reported"), ("catalog", "2 commands"), ("list", "installed")):
+            with self.subTest(report=report):
+                if report == "catalog":
+                    run.answer("commands.catalog", {"skill_count": 2})
+                else:
+                    run.info({} if report == "empty" else SKILLS)
+                self.assertIn(expected, "\n".join(texts(run.app._launch_preview(100))))
+                run.app._on_resize()
+                settled = run.app.redraw_at
+                run.app.clock = lambda: settled
+                run.app._redraw_when_settled()
+                self.assertIn(before, run.screen())
+        self.assertEqual(kept(run.home), replace(skill_rows(SKILLS), last_known=True))
+        narrower = run.app._card_lines(80, run.app.card_room)
+        self.assertIn("skills unavailable", "\n".join(texts(narrower)))
+        self.assertTrue(all(line_width(line) <= 80 for line in narrower))
+
     def test_the_catalog_can_report_commands_but_never_an_installed_count(self) -> None:
         for warning, expected in (("", "2 commands"), ("skill discovery unavailable", "unavailable")):
             with self.subTest(warning=warning):

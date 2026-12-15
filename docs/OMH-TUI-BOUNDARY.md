@@ -68,7 +68,9 @@ replaces older groups, even though it cannot distinguish an empty profile
 from a failed scan. Missing or malformed data never becomes an installed
 count. Without a matching snapshot, the loading label has a five-second
 limit. A skill command count from `commands.catalog` describes commands
-only. Late session data can still replace a temporary status.
+only. Late session data can still replace a temporary status on the live
+card. Once the card enters scrollback, a redraw keeps the skill information
+shown at that point. Later reports still update the preview and snapshot.
 
 The optional `tui/launch-skills.json` snapshot is scoped to the Hermes
 home and profile. The first frame reads at most 1 MiB of snapshot data from
@@ -83,8 +85,8 @@ The TUI shows a one-time notice after saving. A background task reads the
 preference on the first eligible draft and saves it after explicit
 success. Automatic checks wait for the preference to settle. Manual checks
 and typing remain available. When enabled, the main or clarify free-text
-composer checks after 600 ms quiet. A valid saved `true` or `false` wins over `OMH_PROOFREAD=1`;
-without a saved preference, the environment variable remains the fallback. Saved
+composer checks after 600 ms quiet. A valid saved `true` or `false` wins over
+`OMH_PROOFREAD=1`. The environment variable remains the fallback. Saved
 `false` disables automatic checks but not Alt+P. Missing OMH homes preserve the
 non-persistent behavior. Passive startup and idle never create the file, and a
 malformed, oversized, unreadable or non-regular existing file is left unchanged. Only

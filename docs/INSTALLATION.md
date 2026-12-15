@@ -2284,7 +2284,9 @@ home keeps one snapshot. Without a matching snapshot, `loading…` lasts at
 most five seconds. If the session list is missing, the card can show how many
 skill commands Hermes reported or say the list is unavailable. An empty
 report can also mean discovery failed. It does not establish that you have
-no skills installed. A later list replaces the temporary status.
+no skills installed. A later list updates the live card. After you send
+your first prompt, resizing the terminal preserves the skill information
+that appeared above it.
 On a short terminal it drops rows, the last ones
 first, never reaching the composer. `/theme` alone opens a picker that
 previews each look on the logo, the card and the chrome as you move (arrow keys, `j`/`k`

@@ -2960,6 +2960,7 @@ class App(ModesMixin, AgentViewMixin):
         self.launch_look = DEFAULT_LAUNCH  # the launch look the logo, the banner's title and the card are drawn in
         self.launch_picker: LaunchPicker | None = None  # /theme's picker, while open; its highlight is previewed
         self.card_state = CARD_NONE
+        self.kept_card: tuple[LaunchFacts, Skills | None] | None = None
         self.card_room = 0  # the rows the live card was last fitted to: the form it is kept in once the prompt goes
         self.whats_new = ""  # the version whose What's new goes under the launch card: once, after an update
         self.whats_new_recorded = False  # it was drawn, and recorded as said (`_card_lines`)
@@ -10820,6 +10821,7 @@ class App(ModesMixin, AgentViewMixin):
         old = self.sid
         self.in_launch_session = False
         self.card_state = CARD_NONE
+        self.kept_card = None
         self.session_skills = self.skills_due = None
         declined = self._decline_all_requests()
         leaving = bool(old) and old != as_text(result.get("session_id"))
@@ -12853,15 +12855,15 @@ class App(ModesMixin, AgentViewMixin):
         )
 
     def _card_lines(self, cols: int, room: int) -> list[Line]:
-        """The launch card in the shown look, from what the session has said so far, fitted to `room` rows."""
-        facts = self._launch_facts()
+        """Refit the card to the current width and look, preserving the facts it entered scrollback with."""
+        facts, skills = self.kept_card or (self._launch_facts(), self.session_skills)
         look, paint = self._shown_look(), self._launch_paint()
         # What's new under the card, a blank row between: its longest form the card still fits beside in some form.
         news_forms = whats_new_forms(self.whats_new, self.theme, cols) if self.whats_new else ()
         for compact_fallback in (False, True):
             for news in news_forms:
                 card = launch_card(
-                    look, facts, paint, cols, room - len(news) - 1, self.session_skills,
+                    look, facts, paint, cols, room - len(news) - 1, skills,
                     compact_fallback=compact_fallback,
                 )
                 if card:
@@ -12870,7 +12872,7 @@ class App(ModesMixin, AgentViewMixin):
                         record_shown(home, self.whats_new)
                         self.whats_new_recorded = True
                     return [*card, (), *news]
-        return launch_card(look, facts, paint, cols, room, self.session_skills)
+        return launch_card(look, facts, paint, cols, room, skills)
 
     def _launch_swatches(self) -> dict[str, tuple[Style, ...]]:
         """Each launch look's colours for its row in the /theme picker, each lifted to a glyph's 3:1; while the living
@@ -13725,7 +13727,8 @@ class App(ModesMixin, AgentViewMixin):
                 head += [*self._card_lines(cols, self.card_room), ()]
             self.banner_facts = None
         if self.card_state == CARD_LIVE and not self.launch_layout:
-            # The first prompt went: the card, as it was last fitted, stays in scrollback above it.
+            # Keep data, not rendered rows. Late session and catalog answers can still update the theme preview.
+            self.kept_card = self._launch_facts(), self.session_skills
             head += [*self._card_lines(cols, self.card_room), ()]
             self.card_state = CARD_KEPT
         if head:
