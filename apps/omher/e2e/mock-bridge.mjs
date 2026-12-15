@@ -2558,6 +2558,24 @@ const OPS = {
     });
     return { accepted: true, driver_started: false };
   },
+  "rooms.attachUpload": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const name = String(p.name ?? "file");
+    return {
+      attachment_id: nextId("att"),
+      name,
+      mime: String(p.mime ?? "application/octet-stream"),
+      kind: String(p.kind ?? "file"),
+      size_bytes: Buffer.from(String(p.data_base64 ?? ""), "base64").length,
+    };
+  },
+  "rooms.attachDownload": (p) => ({
+    attachment_id: String(p.attachment_id ?? ""),
+    name: "file",
+    mime: "application/octet-stream",
+    data_base64: "",
+  }),
   "rooms.rename": (p) => {
     const r = mockRooms.get(String(p.room_id ?? ""));
     if (!r) throw new OpError("not_found", "room not found");

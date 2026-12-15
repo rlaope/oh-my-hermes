@@ -6,6 +6,8 @@ import { t, type Lang } from "../i18n";
 import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
 import { Markdown } from "../chat/parts/Markdown";
+import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
+import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
@@ -279,6 +281,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
@@ -933,7 +936,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     }
   };
 
-  const onFilesPicked = async (files: FileList | null) => {
+  const onFilesPicked = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0 || !hostName || !selectedId) return;
     setUploading(true);
     setErr(null);
@@ -961,6 +964,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
+
+  // Dragging files anywhere over the room shows the same "Drop to attach" overlay as a 1:1 chat; dropping stages
+  // them through the same upload path as the + button.
+  const dropOverlay = useDropZone(
+    mainRef,
+    !!hostName && !!selectedId && !showCreate && !uploading,
+    (files) => void onFilesPicked(files),
+  );
 
   const downloadAttachment = useCallback(async (eventId: string, att: RoomAttachment) => {
     if (!hostName || !selectedId || !eventId) return;
@@ -1271,7 +1282,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         </div>
       </header>
 
-      <section className="rm-main">
+      {dropOverlay}
+      <section className="rm-main" ref={mainRef}>
         {(err || lastError) && (
           <div className="pn-err rm-err" role="alert">
             {err || lastError}
@@ -1669,6 +1681,12 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                         }
                       }}
                       onKeyDown={(e) => handleComposerKeyDown(e, false, () => void send())}
+                      onPaste={(e) => {
+                        const files = filesFromTransfer(e.clipboardData);
+                        if (!files.length || uploading) return;
+                        e.preventDefault();
+                        void onFilesPicked(files);
+                      }}
                       placeholder={t("rooms.sendPh")}
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"

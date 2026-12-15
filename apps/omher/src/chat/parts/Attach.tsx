@@ -346,14 +346,15 @@ function Thumb({ chip }: { chip: Chip }) {
   return <span className="att-thumb att-badge">{badgeFor(chip.name)}</span>;
 }
 
-/** Dragging files over the chat area shows a dashed "Drop to attach" overlay; dropping adds chips. */
+/** Dragging files over the chat area shows a dashed "Drop to attach" overlay; dropping adds chips. The zone is
+ *  the closest `.pane` around `anchor`, or `anchor` itself where the page has no `.pane` (Rooms). */
 export function useDropZone(anchor: React.RefObject<HTMLElement | null>, enabled: boolean, onFiles: (f: File[]) => void) {
   const [zone, setZone] = useState<HTMLElement | null>(null);
   const [over, setOver] = useState(false);
   const cb = useRef(onFiles);
   cb.current = onFiles;
   useEffect(() => {
-    const pane = anchor.current?.closest<HTMLElement>(".pane") ?? null;
+    const pane = anchor.current?.closest<HTMLElement>(".pane") ?? anchor.current ?? null;
     setZone(pane);
     if (!pane || !enabled) return;
     let depth = 0;

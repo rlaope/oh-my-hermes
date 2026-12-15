@@ -1397,6 +1397,7 @@
   font-variant-numeric: tabular-nums;
 }
 .rm-main {
+  position: relative; /* anchors the .att-drop drag-and-drop overlay (chat/parts/attach.css) */
   flex: 1;
   min-width: 0;
   min-height: 0;
