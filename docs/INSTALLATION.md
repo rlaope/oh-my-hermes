@@ -4802,8 +4802,14 @@ marker stand, the model decides instead, in any language and any wording:
   asks only for a marker; it never changes the bot's voice.
 - A message known to be addressed to the bot (its mention, a reply to it, a
   call by its name) is not offered `[SILENT]`, also when an aside follows it
-  before the turn starts. It can still be told to be quiet. A plain follow-up
-  in a thread is not known to be addressed, so the model decides there.
+  before the turn starts. A plain follow-up in a thread is not known to be
+  addressed, so the model decides there.
+- Calling just the bot's name or sending just its @mention asks the model
+  to acknowledge the call. That turn gets neither silence marker as an
+  option. If the model repeats `[SHUTUP]` anyway, the reply stays silent
+  once, the thread stays open and the skip log records
+  `[SHUTUP] not_muted_on_call`. A direct call with a request to be quiet
+  can still mute the thread. Waking the bot never replays skipped messages.
 - `[SHUTUP]` mutes the thread with the 🫡 reaction and no text, the same as a
   quiet word. OMH hands Hermes `[SILENT]` in its place. Because this mute is
   the model's reading of a message, it lapses after an hour.
@@ -4896,6 +4902,13 @@ Settings, per profile under `plugins.entries.omh.settings`:
 | `messenger_gate` | `on`, `mute_only` (quiet and mutes only), `off` | `on` |
 | `messenger_self_names` | extra names the bot answers to, comma-separated or a YAML flow list | the bot's platform names |
 | `messenger_other_names` | names of other people or bots in the chats, same format | none (calls by name are not checked) |
+
+Slack can supply an app handle that differs from the name people use in
+conversation. For example, put `messenger_self_names: "루미, lumi"` under
+`plugins.entries.omh.settings` in the serving profile to recognize
+`루미야 …` and `Lumi, …`. The gate reads the change on the next message.
+Use the name without the Korean suffix. A reference such as `루미가 …`
+leaves a muted thread quiet.
 
 The gate reads the settings of the profile that owns the message, also at a
 multiplexed gateway's ingress. Mutes (the newest 1,000) are kept in
