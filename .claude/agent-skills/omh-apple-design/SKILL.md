@@ -13,6 +13,8 @@ metadata:
 
 # Apple Design
 
+Test the same action through a size change and a change in accessibility settings. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `apple-design` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

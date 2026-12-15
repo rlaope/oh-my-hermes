@@ -13,6 +13,8 @@ metadata:
 
 # Accessibility Audit
 
+Test recovery and announcements independently of the visual check. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `accessibility-audit` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

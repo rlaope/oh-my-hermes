@@ -13,6 +13,8 @@ metadata:
 
 # Localization Review
 
+For rendered copy, test glyph fallback, reading order and reflow under expansion. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `localization-review` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

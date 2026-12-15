@@ -11,15 +11,17 @@ continuity of the motion itself as observed evidence, not the stillness.
   enters the frame matches the declared origin. An entry from a location other
   than the declared origin is a continuity defect even if the motion after it
   looks smooth.
-- **No teleport** — per-frame displacement stays within the cap derived from
-  the declared speed. If the declared speed implies at most N pixels (or
-  units) per frame, any observed jump larger than that is a teleport: an
-  object skipping intermediate positions between consecutive frames.
-- **Force direction equals motion direction** — when a force is applied
-  (knockback, push, impulse), the direction of the observed displacement
-  equals the sign and direction of the applied force. Motion in the opposite
-  direction of the declared force, or motion with no declared force, is a
-  defect.
+- **No teleport** — follow one landmark in scene coordinates. Undo the camera
+  transform, use actual presentation timestamps and compare distance with
+  the declared speed cap times elapsed time plus tracking tolerance. Split at
+  cuts and intentional resets. Flag dropped or repeated frames separately.
+- **Impulse and braking** — for constant mass, compare the change in velocity
+  with the net impulse. Measure velocity on each side of the event from
+  position differences divided by elapsed time. A leftward impulse can slow
+  a rightward object from +8 to +3 units/s. Acceleration to +12 under the
+  same net impulse is a defect. Coasting at +8 with zero net force is valid.
+  If timing, scale, camera motion or other forces cannot be resolved, mark
+  the physics check `not_observed`. Judge authored easing by its declared curve.
 - **Monotonic resource bars** — HP and resource bars fall (or rise) only as
   declared effects allow. An unexplained jump upward or downward between
   frames — a bar that drops in one frame by more than any declared effect
@@ -35,6 +37,21 @@ continuity of the motion itself as observed evidence, not the stillness.
 - **Record evidence** — for every finding, record the frame indices or
   timestamps at which the defect is observed. A continuity claim that cannot
   be located in time cannot be re-checked.
+
+## Play the transition
+
+Inspect the lead-in, contact, settling pose and both sides of every suspect
+cut at delivery size. Track identity, occlusion, gaze and screen direction.
+Watch the final encode at normal speed for stutter, missed beats, caption
+holds and audio sync when present. Recheck the same timestamps after repair.
+Stills alone cannot establish playback or listening quality.
+
+For interactive motion, interrupt the transition mid-flight, reverse it and
+repeat with `prefers-reduced-motion: reduce`. Check focus, hit targets and
+the resulting state. Replace nonessential travel and parallax with a direct
+state change while keeping the outcome understandable. An encoded video
+needs a separately authored alternative when requested. A player preference
+alone cannot change baked-in motion.
 
 ## Boundary
 

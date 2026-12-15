@@ -257,48 +257,48 @@ _FORMAT_PROFILES = {
         "layout_type": "meeting_recap_card",
         "default_aspect_ratio": "vertical_9_16",
         "structure": ("Context", "Decisions", "Owners", "Risks", "Next actions"),
-        "theme_direction": "collaboration room, agenda board, speaker notes, calm operator palette",
-        "visual_metaphor": "meeting table, agenda cards, decision stamps, action-owner markers",
+        "theme_direction": "distinguish proposals from agreed decisions",
+        "visual_metaphor": "pair each action with its supplied owner on the same line",
     },
     "pr_review_infographic": {
         "label": "PR review infographic",
         "layout_type": "pr_review_infographic",
         "default_aspect_ratio": "square_1_1",
         "structure": ("Summary", "Changed files or surface", "Review focus", "Validation", "Risk", "Conclusion"),
-        "theme_direction": "developer workspace, code review panels, test status, precise technical lines",
-        "visual_metaphor": "code panels, merge arrows, review checkmarks, CI badges",
+        "theme_direction": "lead with the change and keep review questions separate from results",
+        "visual_metaphor": "align evidence beside the change it supports",
     },
     "issue_triage_card": {
         "label": "issue triage visual card",
         "layout_type": "issue_triage_card",
         "default_aspect_ratio": "vertical_9_16",
         "structure": ("Signal", "Impact", "Suspected area", "Next investigation", "Missing evidence"),
-        "theme_direction": "incident desk, alert markers, priority tags, product support board",
-        "visual_metaphor": "ticket cards, warning triangle, severity ladder, reproduction path",
+        "theme_direction": "separate observed impact from suspected causes",
+        "visual_metaphor": "follow the symptom through the supplied investigation steps",
     },
     "research_briefing_board": {
         "label": "research briefing board",
         "layout_type": "research_briefing_board",
         "default_aspect_ratio": "long_scroll",
         "structure": ("Topic", "Findings", "Sources", "Contradictions", "Implications", "Next scan"),
-        "theme_direction": "research wall, source snippets, synthesis map, calm analytical grid",
-        "visual_metaphor": "source inbox, evidence pins, synthesis nodes, briefing memo",
+        "theme_direction": "keep caveats close to findings",
+        "visual_metaphor": "group claims with their sources",
     },
     "report_digest_card": {
         "label": "report digest card",
         "layout_type": "report_digest_card",
         "default_aspect_ratio": "long_scroll",
         "structure": ("Executive summary", "Metrics", "Trend", "Insight", "Decision", "Follow-up"),
-        "theme_direction": "report dashboard, metric cards, ledger lines, board-ready briefing",
-        "visual_metaphor": "charts, tables, KPI strips, executive memo sections",
+        "theme_direction": "keep units, time periods and uncertainty beside each measure",
+        "visual_metaphor": "align comparable values on a common axis",
     },
     "release_announcement_card": {
         "label": "release announcement card",
         "layout_type": "release_announcement_card",
         "default_aspect_ratio": "square_1_1",
         "structure": ("What is new", "Why it matters", "Who benefits", "Migration note", "Call to action"),
-        "theme_direction": "launch board, product update layers, clean announcement energy",
-        "visual_metaphor": "stacked product cards, sparkle markers, release ribbon, update badge",
+        "theme_direction": "lead with the subject of the announcement",
+        "visual_metaphor": "group practical details into one secondary reading area",
     },
 }
 _POSTER_ARCHETYPE_PROFILES = {
@@ -307,7 +307,9 @@ _POSTER_ARCHETYPE_PROFILES = {
         "visual_grammar": "strict modular grid, asymmetric alignment, generous margins, precise hierarchy, minimal decoration",
         "composition_principle": "use a rational grid with clear columns, baseline rhythm, and one dominant information axis",
         "type_treatment": "clean grotesk typography, strong scale contrast, compact labels, no ornamental headline effects",
-        "image_strategy": "use restrained cropped workspace or artifact photography only where it clarifies the information hierarchy",
+        "image_strategy": "set the title across the grid and align details to one edge of it, leaving a column deliberately empty",
+        "light": "use solid ink values with contrast between type sizes and open paper",
+        "camera": "straight-on flat artwork with optically aligned margins and no perspective",
         "texture_finish": "matte paper, quiet ink, crisp rule lines, subtle print grain, refined white or neutral negative space",
         "background_behavior": "keep the background disciplined and architectural; let structure and spacing carry the premium feel",
         "best_for": ("PR reviews", "release notes", "technical summaries", "operator checklists"),
@@ -318,8 +320,10 @@ _POSTER_ARCHETYPE_PROFILES = {
         "visual_grammar": "dramatic subject scene, foreground information panels, atmosphere, contrast, hero focal point",
         "composition_principle": "build a film-poster reading path: scene first, title second, evidence/status modules third",
         "type_treatment": "bold cinematic headline with controlled tracking, compact dossier labels, high-contrast support copy",
-        "image_strategy": "stage a realistic environment with light, smoke, reflections, props, and a clear incident or action cue",
-        "texture_finish": "lens bloom, volumetric haze, metal/glass surfaces, grain, screen glow, and realistic contact shadows",
+        "image_strategy": "pick the decisive moment in the supplied story and preserve a quiet title field opposite the subject",
+        "light": "use a motivated edge light to separate the silhouette from the midground and let shadows fall away from the type",
+        "camera": "use a foreground occluder to frame the action, with focus on the decisive detail",
+        "texture_finish": "consistent grain across depth planes and contact shadows where objects meet",
         "background_behavior": "make the background feel like a premium still from the domain, not a plain wallpaper behind cards",
         "best_for": ("security incidents", "high-risk issue triage", "launch moments", "operator alerts"),
         "avoid": "avoid generic dark glass panels, empty gradients, stock cyber icons, and unreadable poster drama",
@@ -329,8 +333,10 @@ _POSTER_ARCHETYPE_PROFILES = {
         "visual_grammar": "magazine cover/spread hierarchy, pull quotes, captions, section gutters, editorial rhythm",
         "composition_principle": "combine a strong masthead-like title with feature blocks, callouts, and a paced reading flow",
         "type_treatment": "editorial serif or refined sans pairings, smart captions, compact deck copy, visible section labels",
-        "image_strategy": "use tasteful documentary still life, paper layers, desk scenes, or human-context photography as the visual anchor",
-        "texture_finish": "premium paper, ink grain, editorial proof sheets, layered clippings, soft studio or desk-lamp light",
+        "image_strategy": "crop one subject across the gutter and let its edge set the alignment of the first caption",
+        "light": "let broad side light model the subject against a low-detail text column",
+        "camera": "choose an environmental portrait or documentary still life based on the named subject, keeping the focal detail clear of the gutter",
+        "texture_finish": "matte paper with crisp type and a continuous photographic midtone range",
         "background_behavior": "let the scene feel published and curated while preserving the OMH evidence footer and modules",
         "best_for": ("meeting recaps", "research briefs", "strategy notes", "human-readable reports"),
         "avoid": "avoid rigid dashboard grids when the content needs narrative context or editorial pacing",
@@ -339,8 +345,10 @@ _POSTER_ARCHETYPE_PROFILES = {
         "label": "Constructivist photomontage",
         "visual_grammar": "diagonal force, layered photo fragments, bold blocks, arrows, stamps, urgency, propaganda-poster energy",
         "composition_principle": "activate diagonals and overlapping shapes while keeping each OMH content module readable",
-        "type_treatment": "condensed bold labels, stamped status marks, rotated accents, clear numbered blocks",
-        "image_strategy": "cut together domain photos, UI fragments, diagrams, and symbolic shapes into a controlled collage",
+        "type_treatment": "condensed bold labels, overprinted accents and level text blocks",
+        "image_strategy": "cut one subject into large and small repeats along a shared diagonal, leaving a level strip for factual copy",
+        "light": "unify fragments by matching black points and using a second ink for direction",
+        "camera": "vary crop scale across the diagonal while holding body text horizontal",
         "texture_finish": "risograph ink, paper wear, halftone, torn-edge collage, rubber-stamp marks, tactile print layers",
         "background_behavior": "use motion and collision deliberately; do not let collage obscure factual copy or evidence states",
         "best_for": ("campaigns", "urgent internal alerts", "release announcements", "retrospective narratives"),
@@ -349,43 +357,51 @@ _POSTER_ARCHETYPE_PROFILES = {
     "data_infographic": {
         "label": "Data infographic poster",
         "visual_grammar": "charts, ladders, timelines, evidence bands, metrics, annotations, source-to-insight flow",
-        "composition_principle": "make the causal or evidence path visible with charts and progressive modules instead of pure decoration",
+        "composition_principle": "compare like units on a common scale, start magnitude bars at zero and keep uncertainty adjacent",
         "type_treatment": "metric-first numbers, concise labels, clear legends, short annotation copy, strong source citations",
-        "image_strategy": "use dashboards, paper ledgers, data walls, maps, or source stacks as supporting scenery",
-        "texture_finish": "glass dashboards, ledger paper, chart ink, subtle grid texture, dimensional data cards",
+        "image_strategy": "use a chart only for supplied comparable values, otherwise use a labeled sequence of findings without invented axes or trends",
+        "light": "use uniform flat fills with redundant shape or text labels for distinctions carried by color",
+        "camera": "orthographic plotting area with room outside the marks for direct labels and units",
+        "texture_finish": "sharp ink edges, unobtrusive ticks and an even ground",
         "background_behavior": "support analysis and comparison; every visual element should explain structure, scale, trend, or caveat",
         "best_for": ("research scans", "reports", "finance metrics", "ops reviews", "market briefings"),
         "avoid": "avoid decorative charts without meaning, fake numbers, unlabeled axes, or infographic clutter",
     },
     "product_ad": {
         "label": "Product announcement ad",
-        "visual_grammar": "premium product hero, benefit callouts, launch badge, clean conversion path, polished commerce energy",
-        "composition_principle": "lead with a tactile product or feature moment, then stack benefit, migration, and next-action modules",
-        "type_treatment": "bold launch headline, compact benefits, product-tag labels, clear call-to-action treatment",
-        "image_strategy": "stage product, packaging, checkout, app, or release artifacts with studio lighting and believable props",
-        "texture_finish": "softbox highlights, satin packaging, receipt paper, enamel badges, polished product shadows",
+        "visual_grammar": "one focal subject and a concise path from headline to supporting details",
+        "composition_principle": "let one edge of the subject establish the spine for the supplied details",
+        "type_treatment": "bold launch headline with a compact supporting line and a distinct action only if supplied",
+        "image_strategy": "demonstrate one defining feature through scale or use, or set a type-led announcement for an abstract subject",
+        "light": "use a broad reflection to describe gloss, grazing light for texture and contact shadows for weight",
+        "camera": "choose the angle revealing the defining feature without distorting the silhouette or covering labels",
+        "texture_finish": "keep edges sharp and retain detail in both highlights and shadow",
         "background_behavior": "make the subject feel launch-ready while retaining source facts and evidence boundaries",
         "best_for": ("release announcements", "commerce PRs", "feature launches", "customer-facing updates"),
         "avoid": "avoid generic SaaS gradient cards, overpromising claims, and fake customer proof",
     },
     "technical_brutalist": {
         "label": "Technical brutalist systems poster",
-        "visual_grammar": "raw systems panels, terminal blocks, hard borders, monospace labels, visible infrastructure",
-        "composition_principle": "show the system surface directly: logs, diffs, run states, topology, checkpoints, and hard boundaries",
-        "type_treatment": "monospace or industrial sans labels, stark status chips, compact technical copy, high-contrast separators",
-        "image_strategy": "use real-feeling terminal glass, code-review screens, hardware, server panels, and structured trace overlays",
-        "texture_finish": "terminal phosphor, metal panels, screen reflections, grid scratches, CI badge enamel, code-paper overlays",
+        "visual_grammar": "raw systems panels built from supplied identifiers, hard borders and monospace labels",
+        "composition_principle": "set supplied identifiers and evidence on a shared alignment rail and leave a strong break before open questions",
+        "type_treatment": "monospace or industrial sans labels, aligned values, compact technical copy and high-contrast separators",
+        "image_strategy": "use the supplied text itself as the graphic, with hard rules between scopes and no invented logs, badges or UI",
+        "light": "use stark ink contrast and reserve emphasis for the decisive line",
+        "camera": "flat, front-facing print with fixed-width alignment and no skew",
+        "texture_finish": "clean rule intersections and crisp monospaced glyphs",
         "background_behavior": "make it feel engineered and inspectable rather than glossy marketing; preserve technical evidence labels",
         "best_for": ("GitHub PR cards", "runtime status", "coding handoffs", "architecture or CI reviews"),
         "avoid": "avoid vague futuristic neon, fake code gibberish, and decorative circuits that do not support the workflow",
     },
     "museum_exhibition": {
         "label": "Museum exhibition placard",
-        "visual_grammar": "calm exhibit wall, artifact label hierarchy, archival object focus, curatorial captions, quiet authority",
-        "composition_principle": "treat each section like a labeled artifact with provenance, context, caveat, and next observation",
-        "type_treatment": "museum label typography, small but legible captions, restrained title scale, precise provenance notes",
-        "image_strategy": "stage documents, artifacts, screenshots, or material samples as curated objects in a gallery-like environment",
-        "texture_finish": "archival paper, gallery wall, museum lighting, linen board, label stock, soft shadows",
+        "visual_grammar": "a full-bleed exhibition print with a single sculptural focus, generous negative space and precise curatorial captions",
+        "composition_principle": "let the subject's most distinctive contour cut across the frame and echo that shape in the empty space",
+        "type_treatment": "set a distinct exhibition title directly in the open field and align the smaller details on a shared baseline",
+        "image_strategy": "isolate one artifact drawn from the supplied subject, large enough to reveal how it was made, without a gallery mockup",
+        "light": "rake a broad side light across the surface and retain detail in the deepest shadow and brightest edge",
+        "camera": "use a close three-quarter view to reveal both profile and surface, with natural perspective and a sharp defining edge",
+        "texture_finish": "resolve the actual material at close range against a seamless low-contrast ground",
         "background_behavior": "create trust through restraint and provenance; do not overdramatize routine context",
         "best_for": ("evidence reviews", "retrospectives", "research archives", "careful meeting summaries"),
         "avoid": "avoid busy dashboards, hype language, and cinematic effects when the card should feel archival",
@@ -395,7 +411,9 @@ _POSTER_ARCHETYPE_PROFILES = {
         "visual_grammar": "kinetic diagonal motion, scoreboard hierarchy, field/court texture, gear closeups, event energy",
         "composition_principle": "use movement and arena depth to guide the eye from headline to numbered modules to final status",
         "type_treatment": "bold condensed sports headline, scoreboard numerals, jersey-tag labels, short energetic section copy",
-        "image_strategy": "stage the real court, track, field, equipment, jersey fabric, scuffed shoes, or crowd-depth background",
+        "image_strategy": "use a line from the sport itself to carry the eye into the subject, leaving the direction of travel open",
+        "light": "use directional light to pick out contact with the playing surface and keep critical details clear",
+        "camera": "freeze the point of contact and confine motion streaks to the trailing edge",
         "texture_finish": "rubber grain, chalk lines, jersey knit, scoreboard LEDs, sweat/glare, shoe scuffs, arena haze",
         "background_behavior": "make the card feel athletic through motion, lens, material, and spatial cues rather than only changing colors",
         "best_for": ("sports research", "team updates", "sponsorship briefs", "gear or club announcements"),
@@ -406,28 +424,26 @@ _POSTER_ARCHETYPE_PROFILES = {
         "visual_grammar": "fashion-editorial spacing, textile closeups, model/lookbook framing, refined annotations, seasonal mood",
         "composition_principle": "use negative space, tactile material detail, and editorial callouts around a hero garment or mood board",
         "type_treatment": "refined fashion typography, small garment-tag labels, understated headline, elegant section rhythm",
-        "image_strategy": "stage fabric swatches, runway light, garment tags, proof sheets, lookbook pages, or model-crop atmosphere",
+        "image_strategy": "frame a defining fold or seam against open space and use its angle to anchor a narrow caption column",
+        "light": "use diffuse side light and negative fill to separate folds without clipping highlights",
+        "camera": "keep the textile plane in focus and crop where construction and drape remain legible",
         "texture_finish": "woven fabric, satin sheen, paper grain, stitching, polished pins, glossy proof sheets, soft studio shadows",
         "background_behavior": "make the card feel like a premium editorial asset, not a software dashboard with fashion colors",
         "best_for": ("fashion reports", "lookbook releases", "style research", "brand announcements"),
         "avoid": "avoid oversized UI tiles, generic gradients, cheap stock runway imagery, and cluttered product grids",
     },
 }
-_SECTION_TITLE_MAX_WORDS = 10
 _SECTION_TEXT_MAX_WORDS = 28
+_GRAPHIC_ARCHETYPES = frozenset({"swiss_grid", "data_infographic", "technical_brutalist", "constructivist_photomontage"})
 _DEFAULT_VISUAL_MARK = "OMH generated"
 _PREMIUM_IMAGE_QUALITY = (
-    "Premium image standard: build a high-fidelity photographic, cinematic, or high-end 3D background scene "
-    "with real material texture, depth, lens/lighting detail, and subject-specific atmosphere before placing the readable card modules."
+    "Premium image standard: make one subject or comparison recognizable at thumbnail size "
+    "and keep every label legible at delivery size."
 )
 _PREMIUM_BACKGROUND_PLATE_RULE = (
-    "Background plate requirement: create a rich subject-specific environment first, with real-feeling surfaces, props, "
-    "imperfections, atmospheric depth, shadows, and reflections; the foreground card modules should sit on top of that scene."
+    "Background plate requirement: reserve low-detail space for type before placing the subject or plotting marks."
 )
-_PREMIUM_AVOID_STYLE = (
-    "Avoid flat vector clipart, plain gradient backdrops, simple icon boards, generic glassmorphism, "
-    "color-swapped templates, empty card grids, and low-detail wallpaper."
-)
+_PREMIUM_AVOID_STYLE = "Avoid color-swapped templates, generic glass cards and decorative details unrelated to the source."
 _DOMAIN_PROFILES = {
     "security": {
         "label": "security operations",
@@ -551,30 +567,12 @@ _DOMAIN_PROFILES = {
     "finance": {
         "label": "finance and metrics",
         "keywords": ("finance", "revenue", "margin", "sales", "growth", "budget", "forecast", "roi", "metric", "kpi", "cost"),
-        "style_family": "executive metric board",
-        "background_scene": "financial dashboard, ledger grid, trend lines, clean KPI blocks, board-report surface",
-        "motifs": ("trend lines", "ledger rows", "KPI chips", "forecast bands", "approval stamp"),
         "palette": "midnight blue, paper white, measured green, amber warning, steel gray",
-        "composition": "prioritize metric hierarchy, deltas, and decision boxes over decorative illustration",
-        "scene_quality": "executive analytics desk with polished dashboard glass, ledger paper, depth-stacked KPI panels, and boardroom-grade lighting",
-        "background_plate": "boardroom analytics surface with glass dashboard reflection, printed ledger sheets, fountain-pen marks, metal desk edge, and stacked KPI display depth",
-        "material_texture": "brushed metal, premium paper stock, glass dashboard reflections, subtle ledger grain, and embossed approval stamps",
-        "depth_lighting": "focused boardroom lighting with soft reflections, layered chart depth, and restrained executive contrast",
-        "camera_treatment": "executive tabletop photography, controlled reflections, crisp metric overlays, subtle paper macro texture, and calm depth layering",
     },
     "developer": {
         "label": "developer workflow",
         "keywords": ("github", "pr", "pull request", "merge", "ci", "test", "code", "deploy", "repo", "review", "branch"),
-        "style_family": "developer review system",
-        "background_scene": "developer workspace, code review panes, diff blocks, CI status rails, branch/merge graph, terminal grid",
-        "motifs": ("diff blocks", "merge arrows", "CI badges", "review comments", "branch graph"),
         "palette": "dark slate, code blue, success green, review purple, CI amber",
-        "composition": "keep PR risk, tests, and reviewer focus visible as a review board rather than a marketing poster",
-        "scene_quality": "high-end developer workstation scene with diff panes, terminal glass, branch graph depth, and realistic monitor reflections",
-        "background_plate": "real developer desk with code-review monitors, keyboard edge, diff panes reflected in glass, branch graph on a side display, and muted CI status lights",
-        "material_texture": "dark editor glass, keyboard texture, terminal phosphor glow, CI badge enamel, code-paper overlays, and subtle screen grain",
-        "depth_lighting": "moody desk lighting with monitor glow, layered UI depth, crisp review panels, and readable technical typography",
-        "camera_treatment": "over-the-shoulder workstation perspective, monitor bloom, shallow desk depth, sharp code-card foreground, and realistic screen reflections",
     },
     "research": {
         "label": "research synthesis",
@@ -593,16 +591,6 @@ _DOMAIN_PROFILES = {
     "operations": {
         "label": "operations briefing",
         "keywords": (),
-        "style_family": "operator briefing",
-        "background_scene": "clean command board, context panels, status rails, evidence footer, calm workspace",
-        "motifs": ("status rails", "context panels", "evidence chips", "next-action marker"),
-        "palette": "neutral paper, deep ink, OMH blue, soft teal, quiet gold",
-        "composition": "keep a clear briefing hierarchy while allowing the source kind to drive section shape",
-        "scene_quality": "premium operator command board with layered workspace surfaces, calm status panels, realistic paper/glass depth, and subtle brand light",
-        "background_plate": "calm operator workspace with layered paper notes, frosted glass panels, status rail reflections, desk shadows, and subtle blue workspace light",
-        "material_texture": "soft paper, frosted glass, brushed UI rails, blue enamel markers, clean desk shadows, and fine display grain",
-        "depth_lighting": "balanced studio lighting with gentle depth, clear contrast, and quiet foreground hierarchy",
-        "camera_treatment": "clean product-documentation angle, mild depth of field, realistic shadows, quiet reflections, and well-spaced readable modules",
     },
 }
 _MIME_BY_SUFFIX = {
@@ -701,14 +689,23 @@ def build_visual_prompt_card(
         requires_review = True
         missing_inputs = list(_MISSING_INPUTS[source_kind])
         visual_sections = _extractive_sections(source_kind, source_excerpt)
+        if not visual_sections:
+            raise ValueError("provide at least one source detail")
     else:
         raise ValueError("provide at least one --section, positional source text, or --from-file input")
 
     resolved_headline = str(headline).strip() or _HEADLINES[source_kind]
-    domain_profile = _domain_profile_for_card(source_kind, resolved_headline, visual_sections, source_excerpt)
+    # Generated headings and missing-input reminders are never subject evidence.
+    domain_profile = _domain_profile_for_card(source_kind, headline, structured_sections, source_excerpt)
     domain_key = _domain_key_for_profile(domain_profile)
     resolved_poster_archetype = resolve_poster_archetype(source_kind, poster_archetype, domain_profile=domain_profile)
     poster_profile = _POSTER_ARCHETYPE_PROFILES[resolved_poster_archetype]
+    theme = _art_direction(domain_key, resolved_poster_archetype)
+    density_rule = (
+        "Visible text may be moderately dense. Use more rows and extend the canvas rather than shrinking text."
+        if resolved_aspect_ratio == "long_scroll"
+        else "Keep the fixed ratio. If copy does not fit, simplify the artwork or request an edited proof before rendering."
+    )
     record = {
         "schema_version": VISUAL_PROMPT_CARD_SCHEMA_VERSION,
         "card_id": "",
@@ -726,13 +723,13 @@ def build_visual_prompt_card(
         "layout": {
             "type": format_profile["layout_type"],
             "sections": [section["role"] for section in visual_sections],
-            "hierarchy": ", ".join(format_profile["structure"]),
+            "hierarchy": ", ".join(section["title"] for section in visual_sections),
             "recommended_aspect_ratio": format_profile["default_aspect_ratio"],
             "poster_archetype": resolved_poster_archetype,
             "brand_mark": _DEFAULT_VISUAL_MARK,
             "composition_rule": (
-                "Preserve source label, headline, readable section modules, evidence footer, and a small OMH generated mark; "
-                "adapt high-fidelity background plate, texture, motif, lighting, and layout rhythm to the detected domain."
+                "Preserve supplied source label, headline, readable section modules, evidence footer and a small OMH generated mark. "
+                "Use the selected poster grammar to group the copy."
             ),
             "poster_archetype_rule": (
                 "Keep source kind, domain scene, and poster archetype separate: source kind controls information structure, "
@@ -740,7 +737,7 @@ def build_visual_prompt_card(
             ),
             "quality_rule": _PREMIUM_IMAGE_QUALITY,
             "background_plate_rule": _PREMIUM_BACKGROUND_PLATE_RULE,
-            "density_rule": "If the supplied copy needs more room, extend the canvas or add rows rather than shrinking text.",
+            "density_rule": density_rule,
         },
         "format_profile": {
             "label": format_profile["label"],
@@ -748,25 +745,25 @@ def build_visual_prompt_card(
             "theme_direction": format_profile["theme_direction"],
             "visual_metaphor": format_profile["visual_metaphor"],
         },
-        "visual_theme": _public_domain_profile(domain_key, domain_profile),
+        "visual_theme": theme,
         "poster_archetype_profile": _public_poster_archetype_profile(resolved_poster_archetype, poster_profile),
         "sections": visual_sections,
         "image_text": {
-            "headline": _clip_words(resolved_headline, 12),
+            "headline": resolved_headline,
             "footer": _DEFAULT_VISUAL_MARK,
             "evidence_footer": "prepared, not evidence",
         },
         "style_direction": {
-            "mood": f"{domain_profile['style_family']} over {format_profile['theme_direction']}",
+            "mood": f"{theme['style_family']} with {format_profile['theme_direction']}",
             "domain_key": domain_key,
-            "background": domain_profile["background_scene"],
-            "scene_quality": domain_profile["scene_quality"],
-            "background_plate": domain_profile["background_plate"],
-            "material_texture": domain_profile["material_texture"],
-            "depth_lighting": domain_profile["depth_lighting"],
-            "camera_treatment": domain_profile["camera_treatment"],
-            "motifs": list(domain_profile["motifs"]),
-            "composition": domain_profile["composition"],
+            "background": theme["background_scene"],
+            "scene_quality": theme["scene_quality"],
+            "background_plate": theme["background_plate"],
+            "material_texture": theme["material_texture"],
+            "depth_lighting": theme["depth_lighting"],
+            "camera_treatment": theme["camera_treatment"],
+            "motifs": list(theme["motifs"]),
+            "composition": theme["composition"],
             "poster_archetype": resolved_poster_archetype,
             "poster_visual_grammar": poster_profile["visual_grammar"],
             "poster_composition_principle": poster_profile["composition_principle"],
@@ -774,7 +771,7 @@ def build_visual_prompt_card(
             "poster_image_strategy": poster_profile["image_strategy"],
             "poster_texture_finish": poster_profile["texture_finish"],
             "typography": "readable labels, medium-density copy, and enough canvas height for the selected format",
-            "palette": domain_profile["palette"],
+            "palette": theme["palette"],
             "avoid_style": _PREMIUM_AVOID_STYLE,
         },
         "generation_prompt": _generation_prompt(
@@ -784,9 +781,9 @@ def build_visual_prompt_card(
             language,
             resolved_aspect_ratio,
             resolved_format,
-            domain_key,
-            domain_profile,
-            poster_profile,
+            theme,
+            resolved_poster_archetype,
+            density_rule,
         ),
         "negative_prompt": (
             "Do not invent facts, owners, decisions, test results, approvals, or delivery claims. "
@@ -1228,23 +1225,22 @@ def summarize_visual_observation(record: dict[str, Any]) -> dict[str, str]:
 def _normalize_section(item: dict[str, str], index: int) -> dict[str, Any]:
     role = str(item.get("role", "")).strip()
     title = str(item.get("title", "")).strip()
-    text = _clip_words(str(item.get("image_text", "")).strip(), _SECTION_TEXT_MAX_WORDS)
+    text = str(item.get("image_text", "")).strip()
     if not role or not title or not text:
         raise ValueError("section role, title, and text are required")
     return {
         "role": _slugify(role),
-        "title": _clip_words(title, _SECTION_TITLE_MAX_WORDS),
+        "title": title,
         "image_text": text,
         "priority": "primary" if index == 1 else ("secondary" if index <= 3 else "supporting"),
-        "max_words": _SECTION_TEXT_MAX_WORDS,
+        "max_words": max(_SECTION_TEXT_MAX_WORDS, len(text.split())),
     }
 
 
 def _extractive_sections(kind: str, source_excerpt: str) -> list[dict[str, Any]]:
     snippets = _source_snippets(source_excerpt)
     sections: list[dict[str, Any]] = []
-    for index, (role, title) in enumerate(_SECTION_TEMPLATES[kind], start=1):
-        text = snippets[index - 1] if index <= len(snippets) else f"Needs review: provide {title.lower()}."
+    for index, ((role, title), text) in enumerate(zip(_SECTION_TEMPLATES[kind], snippets, strict=False), start=1):
         sections.append(
             {
                 "role": role,
@@ -1258,10 +1254,10 @@ def _extractive_sections(kind: str, source_excerpt: str) -> list[dict[str, Any]]
 
 
 def _source_snippets(source_excerpt: str) -> list[str]:
-    lines = [line.strip(" -\t") for line in source_excerpt.splitlines() if line.strip(" -\t")]
-    if len(lines) < 2:
-        sentences = re.split(r"(?<=[.!?])\s+", source_excerpt)
-        lines.extend(sentence.strip() for sentence in sentences if sentence.strip())
+    # Remove a list bullet without changing the sign of a measurement.
+    lines = [line.strip().removeprefix("- ") for line in source_excerpt.splitlines() if line.strip()]
+    if len(lines) == 1:
+        lines = re.split(r"(?<=[.!?])\s+", lines[0])
     seen: set[str] = set()
     snippets: list[str] = []
     for line in lines:
@@ -1271,7 +1267,7 @@ def _source_snippets(source_excerpt: str) -> list[str]:
             seen.add(text)
         if len(snippets) >= 8:
             break
-    return snippets or ["Needs review: provide source details."]
+    return snippets
 
 
 def _source_excerpt(source_text: str, *, limit: int = 1200) -> str:
@@ -1335,7 +1331,6 @@ def _domain_profile_for_card(
     text = " ".join(
         str(part)
         for part in (
-            source_kind,
             headline,
             source_excerpt,
             " ".join(f"{section.get('title', '')} {section.get('image_text', '')}" for section in sections),
@@ -1391,7 +1386,29 @@ def _domain_key_for_profile(profile: dict[str, Any] | None) -> str:
     return ""
 
 
-def _public_domain_profile(domain_key: str, profile: dict[str, Any]) -> dict[str, Any]:
+def _uses_domain_scene(domain_key: str, archetype: str) -> bool:
+    return archetype not in _GRAPHIC_ARCHETYPES and _POSTER_ARCHETYPE_BY_DOMAIN.get(domain_key) == archetype
+
+
+def _art_direction(domain_key: str, archetype: str) -> dict[str, Any]:
+    """A detected subject can suggest props, but cannot override the chosen medium."""
+    profile = _DOMAIN_PROFILES[domain_key]
+    poster = _POSTER_ARCHETYPE_PROFILES[archetype]
+    if not _uses_domain_scene(domain_key, archetype):
+        compatible = _POSTER_ARCHETYPE_BY_DOMAIN.get(domain_key) == archetype
+        profile = {
+            "label": profile["label"],
+            "style_family": poster["label"],
+            "background_scene": poster["background_behavior"],
+            "motifs": (poster["image_strategy"],),
+            "palette": profile["palette"] if compatible else "derive the palette from the supplied subject and keep type distinct",
+            "composition": poster["composition_principle"],
+            "scene_quality": poster["visual_grammar"],
+            "background_plate": poster["image_strategy"],
+            "material_texture": poster["texture_finish"],
+            "depth_lighting": poster["light"],
+            "camera_treatment": poster["camera"],
+        }
     return {
         "domain_key": domain_key,
         "label": profile["label"],
@@ -1408,7 +1425,7 @@ def _public_domain_profile(domain_key: str, profile: dict[str, Any]) -> dict[str
         "avoid_style": _PREMIUM_AVOID_STYLE,
         "format_contract": (
             "OMH format contract: keep source badge, headline, content modules, evidence footer, and small 'OMH generated' mark stable; "
-            "vary high-fidelity background plate, scene, material texture, camera treatment, motifs, palette, depth, and layout density by domain."
+            "use supplied labels only and let the selected poster grammar govern the medium and type placement."
         ),
     }
 
@@ -1436,66 +1453,59 @@ def _generation_prompt(
     language: str,
     aspect_ratio: str,
     visual_format: str,
-    domain_key: str,
-    domain_profile: dict[str, Any],
-    poster_profile: dict[str, Any],
+    theme: dict[str, Any],
+    archetype: str,
+    density_rule: str,
 ) -> str:
-    section_lines = "\n".join(
-        f"- {section['title']}: {section['image_text']}"
-        for section in sections
-    )
     profile = _FORMAT_PROFILES[visual_format]
-    return (
-        f"Create a {aspect_ratio} {profile['label']} for {kind}. "
-        f"Use language mode {language}. Headline: {headline}. "
-        f"Detected visual domain: {domain_key} / {domain_profile['label']} ({domain_profile['style_family']}). "
-        f"Use this theme direction: {profile['theme_direction']}. "
-        f"Use this visual metaphor: {profile['visual_metaphor']}. "
-        f"Use this domain background: {domain_profile['background_scene']}. "
-        f"Poster archetype contract ({POSTER_ARCHETYPE_SCHEMA_VERSION}): {poster_profile['label']}. "
-        "Source kind controls information structure, domain controls the scene/material world, and poster archetype controls visual grammar. "
-        f"Poster visual grammar: {poster_profile['visual_grammar']}. "
-        f"Poster composition principle: {poster_profile['composition_principle']}. "
-        f"Poster typography: {poster_profile['type_treatment']}. "
-        f"Poster image strategy: {poster_profile['image_strategy']}. "
-        f"Poster texture/finish: {poster_profile['texture_finish']}. "
-        f"Poster background behavior: {poster_profile['background_behavior']}. "
-        f"{_PREMIUM_IMAGE_QUALITY} "
-        f"{_PREMIUM_BACKGROUND_PLATE_RULE} "
-        f"Premium scene reference: {domain_profile['scene_quality']}. "
-        f"Background plate: {domain_profile['background_plate']}. "
-        f"Material and texture direction: {domain_profile['material_texture']}. "
-        f"Depth and lighting direction: {domain_profile['depth_lighting']}. "
-        f"Camera and rendering treatment: {domain_profile['camera_treatment']}. "
-        f"Use these domain motifs: {', '.join(domain_profile['motifs'])}. "
-        f"Palette direction: {domain_profile['palette']}. "
-        f"Composition direction: {domain_profile['composition']}. "
-        f"Common structure: {', '.join(profile['structure'])}. "
-        f"{_aspect_guidance(aspect_ratio)} "
-        "Preserve the OMH img-summary format contract: source/category badge, headline, source-kind subtitle, "
-        "readable numbered or grouped content modules, evidence footer, and a small quiet label that reads exactly 'OMH generated' "
-        "near the top or bottom edge. "
-        "Visible text may be moderately dense when the source has real content; prefer extending the canvas, adding modules, "
-        "or using long-scroll composition over shrinking text. "
-        "Keep the copy readable and faithful to the supplied source. "
-        "Do not force every source kind into the same grid; adapt composition to the format and domain. "
-        f"Do not violate the poster archetype: {poster_profile['avoid']}. "
-        f"{_PREMIUM_AVOID_STYLE} "
-        "Do not reuse a generic dark glass card when the domain calls for sports, fashion, commerce, security, finance, or research-specific scenery.\n"
-        f"Card copy:\n{section_lines}"
-    )
+    poster = _POSTER_ARCHETYPE_PROFILES[archetype]
+    directions = [
+        f"Create a {aspect_ratio} {profile['label']} for {kind}. Use language mode {language}.",
+        f"Poster archetype contract ({POSTER_ARCHETYPE_SCHEMA_VERSION}): {poster['label']}.",
+        _aspect_guidance(aspect_ratio),
+        f"Source kind controls information structure. {profile['theme_direction'].capitalize()} and {profile['visual_metaphor']}.",
+        f"Poster visual grammar: {poster['visual_grammar']}.",
+        f"Composition: {poster['composition_principle']}.",
+        f"Typography: {poster['type_treatment']}.",
+        f"Subject: {poster['image_strategy']}.",
+        f"Material and texture direction: {poster['texture_finish']}.",
+        f"Depth and lighting direction: {poster['light']}.",
+        f"Camera and rendering treatment: {poster['camera']}.",
+    ]
+    if _POSTER_ARCHETYPE_BY_DOMAIN.get(theme["domain_key"]) == archetype:
+        directions.append(f"Detected visual domain: {theme['domain_key']} / {theme['label']}.")
+    if _uses_domain_scene(theme["domain_key"], archetype):
+        directions.extend((
+            f"Choose at most one supporting cue grounded in the copy from {theme['background_scene']}.",
+            f"Premium scene reference, only where relevant: {theme['scene_quality']}.",
+            f"Background plate: {theme['background_plate']} only if it supports the subject.",
+        ))
+    directions.extend((
+        f"Palette: {theme['palette']}.",
+        f"Guardrail: {poster['avoid']}. {_PREMIUM_AVOID_STYLE}",
+        density_rule,
+        "Show the finished artwork edge to edge. Keep copy on a quiet field with clear margins.",
+        "Only typeset the copy below, preserving every name, number, unit, qualifier and glyph exactly. "
+        "Use the first title as a source label and the final detail as a footer when appropriate. "
+        "Keep the final credit small and legible. Add no other text.",
+        "",
+        headline,
+        *(f"{section['title']}: {section['image_text']}" for section in sections),
+        _DEFAULT_VISUAL_MARK,
+    ))
+    return "\n".join(directions)
 
 
 def _aspect_guidance(aspect_ratio: str) -> str:
     if aspect_ratio == "long_scroll":
-        return "Use a long vertical document-style canvas; let the card extend downward when content needs more sections."
+        return "Use a long vertical document-style canvas with a repeatable reading rhythm and a clear break between groups."
     if aspect_ratio == "portrait_4_5":
-        return "Use a portrait social-card canvas with compact but readable sections."
+        return "Use a 4:5 portrait print. Balance one dominant focal area with an offset title and leave the lower edge clear for details."
     if aspect_ratio == "square_1_1":
-        return "Use a square PR/social infographic canvas with a tight three-part reading path."
+        return "Use a 1:1 square. Balance the focal mass against an open corner for the headline and keep all details within the crop."
     if aspect_ratio == "horizontal_16_9":
-        return "Use a horizontal briefing-slide canvas with left-to-right information flow."
-    return "Use a vertical mobile-friendly canvas with clear section rhythm."
+        return "Use a 16:9 landscape. Give the subject and the text different widths and align them on a shared horizontal axis."
+    return "Use a 9:16 mobile canvas. Keep the main reading path inside the central safe area, away from top and bottom overlays."
 
 
 def _quality_checks() -> list[dict[str, str]]:

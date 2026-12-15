@@ -757,9 +757,9 @@ nothing was copied.
 
 Use this opt-in page only after concept selection chooses a 60-120 s launch film
 for a product the team can actually run and capture: a feature or mode release
-shown working in its own UI. A promo or social clip of 15 s or less keeps the
-one-scene rule in `references/craft-design.md` (Short promo clips); an explainer
-keeps its own pacing; a hype teaser built from type alone takes
+shown working in its own UI. The single-stat brand promo recipe lives in
+`references/craft-design.md` (Short promo clips). An explainer keeps its own
+pacing. A hype teaser built from type alone takes
 `references/kinetic-type.md`. Every source, rights, locale, capture and delivery
 contract still applies: each UI shot comes from the product's own renderer or a
 capture at a named revision, and every product fact on screen is cited.
@@ -885,9 +885,9 @@ Write each cut as one row:
 `CUT NN | start-end s - ground; focal event; graphic device; exit transition`
 
 - One new event per cut. If a row needs "and then" twice it is two cuts.
-- Every cut differs in composition from its neighbours: change at least two of
-  ground (light, dark, accent), scale (detail, medium, wide), layout (centred,
-  edge, split, full-bleed) and viewpoint.
+- For contrast cuts, vary two of ground, scale, layout and viewpoint.
+  For continuity cuts, carry the eye to the next action. Match the outgoing
+  landmark's screen position and movement or establish the new axis first.
 - Name the exit transition, and prefer graphic matches that carry one shape
   across the cut (a letter counter becomes an aperture, a ring becomes a target
   lock, a slash becomes the next frame's edge). The kinetic-type device table in
@@ -1102,9 +1102,11 @@ time from delivery-size moving samples, not a character formula.
 The technique catalog is verified code, not a menu: a film assembled only from it
 looks like every other film made with this skill. Start from the segment's art
 direction in `concept.md`; take a technique when the concept needs that exact
-expression and adapt its palette, type and motion, otherwise build new. Adjacent
-segments should differ in at least two of medium, palette, typeface, motion and
-texture. Repeated shuffled seeks must yield identical decoded pixels at the same
+expression and adapt its palette, type and motion, otherwise build new. For a
+portfolio montage, vary at least two of medium, palette, typeface, motion and
+texture across independent pieces. Within one continuous action keep the
+identity stable and vary the focus as the state changes.
+Repeated shuffled seeks must yield identical decoded pixels at the same
 times in the pinned environment; report the executed fixture rather than
 extrapolating to every locale or platform.
 """,
@@ -1259,12 +1261,11 @@ measurement with a stated number, not an impression.
   card), list every hue family on screen with its hex values and where it
   appears (background, window chrome, product palette, logo, captions,
   accents). The captured product or brand palette is given and never
-  repainted. The surrounding composition adds at most one accent family beyond
-  it. Neutrals, semantic-state colors and data-series palettes are listed but
-  not counted. Check text contrast on its actual background: at least 4.5:1,
-  or 3:1 for large type. A composed frame that adds more than one accent
-  family beyond the product or brand palette, or misses contrast, is REVISE
-  before render.
+  repainted. For one focal claim start with at most one extra accent family.
+  Give every additional hue a distinct job and list neutrals, semantic-state
+  colors and data series separately. Check text contrast on its actual
+  background, including the worst frame during motion. Require at least
+  4.5:1, or 3:1 for large type. Competing cues or missing contrast mean REVISE.
 
 In an authored 9:16 frame, run these checks on a layout composed for that
 frame: content stacked down the height between the top and bottom zones that
@@ -1362,6 +1363,12 @@ def craft_reference_text(name):
             "`references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; "
             "host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, "
             "inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.\n\n")
+    if name in {"craft-workflow", "craft-story", "craft-qa"}:
+        note += (
+            "> OMH note: Apply segment variety checks to independent portfolio pieces. "
+            "For a continuous action use the continuity rules in `references/craft-design.md` "
+            "and the brief's declared motion limits instead.\n\n"
+        )
     return note + body
 
 

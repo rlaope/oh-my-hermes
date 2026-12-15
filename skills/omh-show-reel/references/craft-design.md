@@ -17,7 +17,7 @@
 
 ## Choosing the art direction
 
-For each segment in `concept.md`, decide the five things below. For a showreel, each segment should come out with a different answer. Repeating the same background color and typeface inside one video makes it look like a single piece of work stretched out. Inside a segment, keep the chosen values consistent.
+> OMH note: Decide the five things below for each segment in `concept.md`. In a portfolio montage, show range across independent pieces. For a continuous action, lock the recurring subject, screen direction, type and palette. Change the focus through blocking, a reveal or a handoff of motion. This choice takes precedence over variety checks in the translated workflow, story and QA guides.
 
 | What to decide | How to choose |
 | --- | --- |
@@ -152,12 +152,12 @@ Keep changes in which 10% or more of the screen rises and falls by more than 0.1
 
 ## Short promo clips
 
-> OMH note: upstream designs multi-segment showreels. A promo or social clip of 15 seconds or less is a single segment, and the rules below override this file's per-segment variety, transitions, giant numbers, and end card for it. They generalize reviewer feedback on repeated revisions of short launch clips.
+> OMH note: Choose by objective before duration. Use this single-stat brand promo recipe by default for a spot of 15 seconds or less built around one verified figure and a supplied mark. The brief, brand rules, required copy and accessibility needs take precedence. A short demo may need a real action and its result, an event spot may need dates and a venue, and a montage may need several cuts. Preserve those beats. Never invent a figure or a logo to fit the recipe.
 
 - Hold one hero scene from the first frame to the last. No scene cuts, no end-card lockup; vary the shot with the camera (push, tilt, parallax), light (a slow drift, one or two sweeps), and speed (trails, streaming type).
-- No meta text: explanatory labels ("REAL STREAM", "NOT SPED UP"), subheads, model or product IDs, URLs, footnotes. Viewers read the meaning from the picture and have no time to read a short clip; text only crowds it. Links, prices, and IDs go in the post that carries the clip.
+- Remove decorative labels and secondary copy. Keep required captions, units, qualifiers and attribution readable with the claim. If they cannot fit, change the composition or the claim.
 - One number. The single key figure sits on one line under the logo or subject, smaller than it (about 0.35-0.45 of the logo height). No giant extruded number scene and no second or third figure (a discount, a multiplier, a footnote, a live counter whose value differs from the headline).
-- The official logo as supplied, unboxed and large: at least 25% of the frame height in the opening. A small icon beside a text label does not replace it. Never redraw or regenerate a logo; on a dark ground only its color may change.
+- Start the supplied mark unboxed at 25% of frame height if its proportions and brand clear space permit. For a wide wordmark, fit by width and inspect the actual thumbnail. Use only approved variants on dark backgrounds. Never redraw or regenerate a logo.
 - No slop UI: glass cards, pill badges, "LIVE" badges, rounded stat boxes, invented terminal or dashboard UI, default-font white text on black. A real product capture follows the full method instead.
 - Smooth light: gradients interpolate in oklab/oklch over several stops across broad radial or mesh fields with 1-3% noise dither against banding, no hard edges or rainbows. Shade the subject with a local light (rim light, soft glow), a vignette, and soft layered shadows instead of a full-screen glow or flash.
 - An OFL typeface pairing chosen for the clip (the brand's own face first), bundled with its license; never the system UI face or Inter by default.

@@ -59,6 +59,7 @@ from .expert_question_rendering import (
     expert_question_reference_lines,
     expert_questions_markdown,
 )
+from .design_craft import design_study_pointer
 from .frontend_editorial_layout_reference import editorial_layout_reference
 from .frontend_mobile_density_reference import mobile_density_gate_reference
 from .procedure_rendering import (
@@ -3595,8 +3596,8 @@ An explainer, motion graphics, kinetic type, a logo or title intro, a 3D scene, 
 - Probe the renderer read-only, in the order `references/genres.md` gives: the `hyperframes` CLI only when `command -v hyperframes` finds it (`npx` would download it), then `toolkit/scripts/render.mjs` (setup in `toolkit/README.md`: `skill_view(name='omh-show-reel', file_path='toolkit/README.md')`) with a local Chrome, `puppeteer-core` and FFmpeg, then a frame renderer already installed (such as Python with Pillow) piped to FFmpeg. If none runs, HOLD with the exact install command and ask for consent once; never install, download fonts or call a paid API on your own.
 - Author for the renderer found, with a deterministic seek and no `Math.random()` or wall clock: HyperFrames takes `data-*` timing and a paused GSAP timeline; `render.mjs` renders only a `new_project.py NEW --font FILE` scaffold, not a standalone HTML.
 - Render 3 style frames and view them, render a draft, view its contact sheet, and rebuild the weakest beat once. Export, then measure codec, dimensions, fps, duration, size and sha256 with `ffprobe`; deliver the path with those facts. A storyboard or an HTML file alone is HOLD, not delivery.
-- Fill the frame, use one hue family plus at most one accent, add no meta text (window titles, dimension labels, invented paths), draw no rounded "document" cards as a metaphor, and move the camera on one continuous path rather than stopping at every beat.
-- A promo or social clip of 15 s or less holds one hero scene with no meta text and one number; check a still sheet against `references/craft-design.md` (Short promo clips) before rendering. One that shows an official logo or a product is a brand asset and takes the full method below, with those one-scene rules for the shot itself.
+- Compose for the target crop. Tie each accent and camera move to a reading cue. Hold the camera still when the action carries the beat. Remove decorative meta text (window titles, dimension labels, invented paths).
+- Choose cuts by purpose. Keep required dates, captions and evidence readable even in a short clip. Reserve the single-stat brand promo recipe in `references/craft-design.md` for the matching brief.
 - A product claim, a real UI or a brand asset on screen moves the video to the full method below.
 
 {bundled_boundary}## Production Method
@@ -3702,6 +3703,14 @@ def workflow_skill_from_definition(
             if definition.progressive_disclosure and target == "hermes"
             else _workflow_full_body(definition, name, target)
         )
+    pointer = design_study_pointer(name)
+    if pointer:
+        # Keep the original introductory paragraph for the public skill guide.
+        intro, _, rest = body.partition("\n\n")
+        if rest.startswith("Required: "):
+            first, _, rest = rest.partition("\n\n")
+            intro += "\n\n" + first
+        body = f"{intro}\n\n{pointer}\n\n{rest}"
     return SkillTemplate(name, _frontmatter(name, definition.description, target) + "\n" + body)
 
 
@@ -16074,7 +16083,9 @@ def _design_critique_rubric_reference() -> str:
 
 The critique lane's question is never "is it correct?" — it is "does this
 clear {DESIGN_NAMED_BAR}?". **Technically clean but flat fails.** Judge each
-axis explicitly; a PASS with no named evidence per axis is not a review.
+applicable axis explicitly. Name the reason for exclusions before scoring.
+A print poster has no hover state. Changing a brand mark to win points for
+novelty breaks a fidelity brief. A PASS needs evidence for each relevant axis.
 
 ## Axes
 
@@ -16089,18 +16100,17 @@ axis explicitly; a PASS with no named evidence per axis is not a review.
   touching sections, arrhythmic padding, a logo or identity mark with less
   than one of its own text rows of clear space from the frame or window edge
   (an intentional crop is exempt).
-- **Color system** — layered backgrounds, text hierarchy through color, a
-  deliberate accent budget, semantic states. FAIL: one flood color plus
-  gray; decorative gradients with no role; contrast under the floor.
+- **Color system** — value, contrast and semantic roles guide attention.
+  FAIL: indistinguishable states, competing accents or insufficient contrast.
   For a composed frame (promo, poster, slide, end card), judge harmony from
   a written hue-family list, not by eye: every family on screen with its hex
   values and where it appears (background, chrome, subject, logo, captions,
   accents). The captured product or brand palette is given and never
-  repainted; the surrounding composition adds at most one accent family
-  beyond it. Neutrals, semantic-state colors and data-series palettes are
-  listed but not counted. Text contrast is at least 4.5:1, or 3:1 for large
-  type, on the background it actually sits on. Run the list before render;
-  after render it only confirms.
+  repainted. For a single focal claim, start with at most one extra accent
+  family. A broader palette needs a distinct job per color. Record neutrals,
+  semantic states and data series separately. Check text contrast of at least
+  4.5:1, or 3:1 for large type, on its actual background. Plan these roles
+  before render and verify them on the final crop or worst moving background.
 - **State coverage** — primitives show hover, focus-visible, active,
   disabled, loading, error, and empty. FAIL: any interactive element with
   only a default state.
@@ -16129,15 +16139,13 @@ axis explicitly; a PASS with no named evidence per axis is not a review.
   stacked flat layers, a surface whose measured bulk sits near white around a
   radial hotspot, or a brand title set in a generic face where the brand's own
   live typeface was available.
-- **Short-clip discipline** — for a promo or social clip of 15 s or less:
-  one hero scene held throughout, the official logo unboxed at 25% or more of
-  the frame height in the opening, one key number smaller than the logo, and
-  smooth dithered gradients with local light on the subject. FAIL: scene
-  cuts or an end-card lockup, meta text (explanatory labels, subheads, IDs,
-  URLs, footnotes), a second number or a giant extruded one, a small or boxed
-  logo, slop UI (glass cards, pill or "LIVE" badges, stat boxes, invented
-  terminal or dashboard UI), visible banding, or no still sheet reviewed before
-  render.
+- **Short-clip discipline** — choose by message. A single-stat brand promo
+  can hold one hero scene with its approved mark and verified figure. A demo
+  needs the action and result. A montage can cut and an event spot can carry
+  multiple dates. The brief and required copy take precedence. FAIL: missing
+  qualifications, illegible captions, invented UI, visible banding or an
+  unreadable transition. Inspect the still sheet before render and play the
+  final encode at normal speed.
 
 ## Scoring the axes
 
@@ -16284,15 +16292,17 @@ continuity of the motion itself as observed evidence, not the stillness.
   enters the frame matches the declared origin. An entry from a location other
   than the declared origin is a continuity defect even if the motion after it
   looks smooth.
-- **No teleport** — per-frame displacement stays within the cap derived from
-  the declared speed. If the declared speed implies at most N pixels (or
-  units) per frame, any observed jump larger than that is a teleport: an
-  object skipping intermediate positions between consecutive frames.
-- **Force direction equals motion direction** — when a force is applied
-  (knockback, push, impulse), the direction of the observed displacement
-  equals the sign and direction of the applied force. Motion in the opposite
-  direction of the declared force, or motion with no declared force, is a
-  defect.
+- **No teleport** — follow one landmark in scene coordinates. Undo the camera
+  transform, use actual presentation timestamps and compare distance with
+  the declared speed cap times elapsed time plus tracking tolerance. Split at
+  cuts and intentional resets. Flag dropped or repeated frames separately.
+- **Impulse and braking** — for constant mass, compare the change in velocity
+  with the net impulse. Measure velocity on each side of the event from
+  position differences divided by elapsed time. A leftward impulse can slow
+  a rightward object from +8 to +3 units/s. Acceleration to +12 under the
+  same net impulse is a defect. Coasting at +8 with zero net force is valid.
+  If timing, scale, camera motion or other forces cannot be resolved, mark
+  the physics check `not_observed`. Judge authored easing by its declared curve.
 - **Monotonic resource bars** — HP and resource bars fall (or rise) only as
   declared effects allow. An unexplained jump upward or downward between
   frames — a bar that drops in one frame by more than any declared effect
@@ -16308,6 +16318,21 @@ continuity of the motion itself as observed evidence, not the stillness.
 - **Record evidence** — for every finding, record the frame indices or
   timestamps at which the defect is observed. A continuity claim that cannot
   be located in time cannot be re-checked.
+
+## Play the transition
+
+Inspect the lead-in, contact, settling pose and both sides of every suspect
+cut at delivery size. Track identity, occlusion, gaze and screen direction.
+Watch the final encode at normal speed for stutter, missed beats, caption
+holds and audio sync when present. Recheck the same timestamps after repair.
+Stills alone cannot establish playback or listening quality.
+
+For interactive motion, interrupt the transition mid-flight, reverse it and
+repeat with `prefers-reduced-motion: reduce`. Check focus, hit targets and
+the resulting state. Replace nonessential travel and parallax with a direct
+state change while keeping the outcome understandable. An encoded video
+needs a separately authored alternative when requested. A player preference
+alone cannot change baked-in motion.
 
 ## Boundary
 

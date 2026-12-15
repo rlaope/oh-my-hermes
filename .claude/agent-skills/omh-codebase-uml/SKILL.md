@@ -14,6 +14,8 @@ metadata:
 
 # Codebase Uml
 
+Trace an actual dependency through the rendered graph at chat size. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `codebase-uml` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

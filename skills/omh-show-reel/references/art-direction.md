@@ -75,12 +75,11 @@ measurement with a stated number, not an impression.
   card), list every hue family on screen with its hex values and where it
   appears (background, window chrome, product palette, logo, captions,
   accents). The captured product or brand palette is given and never
-  repainted. The surrounding composition adds at most one accent family beyond
-  it. Neutrals, semantic-state colors and data-series palettes are listed but
-  not counted. Check text contrast on its actual background: at least 4.5:1,
-  or 3:1 for large type. A composed frame that adds more than one accent
-  family beyond the product or brand palette, or misses contrast, is REVISE
-  before render.
+  repainted. For one focal claim start with at most one extra accent family.
+  Give every additional hue a distinct job and list neutrals, semantic-state
+  colors and data series separately. Check text contrast on its actual
+  background, including the worst frame during motion. Require at least
+  4.5:1, or 3:1 for large type. Competing cues or missing contrast mean REVISE.
 
 In an authored 9:16 frame, run these checks on a layout composed for that
 frame: content stacked down the height between the top and bottom zones that

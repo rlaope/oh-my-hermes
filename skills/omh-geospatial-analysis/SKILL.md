@@ -17,6 +17,8 @@ metadata:
 
 Required: input and overlay polygon layers, explicit source and metric target CRS, new output directory and execution budget. Output: result GeoJSON, measured summary JSON, replay and provenance manifest.
 
+For maps, challenge the encoding, legend and spatial conclusion at different scales. Load `references/design-study.md` for the relevant checks.
+
 **HOLD:** Missing inputs or failed contract gates. Prepared OMH routing is not execution or approval.
 
 ## Why This Exists

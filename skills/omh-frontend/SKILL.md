@@ -17,6 +17,8 @@ metadata:
 
 Required: target app, page, route, or component, audience and primary user task, existing design system or missing-system gap, style references or quality bar, initial generation mode or redesign mode, DESIGN.md or design-system source of truth when available, framework/stack when known, routes, states, breakpoints, and locale/CJK risks, browser-support target (default: Baseline Widely available, in every core browser for 30+ months), accessibility and performance constraints, observed browser evidence for completion claims. Output: frontend_design_brief/v1, frontend_initial_generation_contract/v1 when greenfield, design_system_contract/v1, design_reference_selection/v1, reference_packet/v1 when supplied, frontend_route_state_matrix/v1, frontend_component_state_inventory/v1, frontend_implementation_handoff/v1, accessibility_performance_expectations/v1, visual_qa_required/v1, observed_browser_evidence/v1 when observed.
 
+Choose layout by task and test a real state change across the wrap breakpoint. Load `references/design-study.md` for the relevant checks.
+
 **Do Not Use When:** The user wants a standalone one-off HTML artifact or a page styled after a well-known public design system with no repo design-system contract or visual-QA handoff; load Hermes' bundled `claude-design` or `popular-web-designs` skill instead of this one.
 
 ## Why This Exists

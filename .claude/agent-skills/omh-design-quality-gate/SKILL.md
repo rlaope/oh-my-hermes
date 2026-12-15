@@ -13,6 +13,8 @@ metadata:
 
 # Design Quality Gate
 
+Choose the format's proof and a counterexample before grading polish. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `design-quality-gate` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -75,8 +77,8 @@ Quality bar:
 - State why the result should be better than ordinary output, including content depth, visual hierarchy, spacing, typography, and interaction or export polish.
 - Review content accuracy and hierarchy before visual polish.
 - Use design-system/reference rules for web, deck, PDF, and poster surfaces.
-- Reject generic AI slop: weak hierarchy, cramped copy, flat templates, one-note palettes, and unverified exports.
-- For a composed frame (promo, poster, slide, end card), run the color-harmony pass before render: list every hue family on screen with its hex values and where it appears; the surrounding composition adds at most one accent family beyond the captured product or brand palette; neutrals, semantic-state colors and data-series palettes are listed but not counted; text contrast is at least 4.5:1, or 3:1 for large type, on its actual background. A composed frame that fails is REVISE before render; details in `references/design-critique-rubric.md`.
+- Challenge weak hierarchy, cramped copy, unexplained repetition and unverified exports. Judge restraint or richness against the brief.
+- For a composed frame (promo, poster, slide, end card), run the color-harmony pass before render: list every hue family on screen with its hex values and where it appears; preserve brand colors. For a single focal claim, start with one extra accent at most. Explain the role of each additional color and record neutrals, semantic states and data series separately. Check that text contrast is at least 4.5:1, or 3:1 for large type, on its actual background. A composed frame that fails is REVISE before render; details in `references/design-critique-rubric.md`.
 - Require fresh visual QA for pages, slides, states, viewports, and CJK-heavy regions before PASS.
 
 Required inputs:

@@ -660,7 +660,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived for GPT-6.3 Astra placement and GPT-6.2 Astra retirement (2026-12-12):
         # only model-setup moved; the pin before it was de2c456c...11cd.
         # Re-derived for #3609. Only dag-ulw's joined-turn batching guidance moved.
-        self.assertEqual(_digest(legacy_hashes), 'cebdd34582dfc5958182b244fbc775d3f95b8446fca29d763b1097470c6077e4')
+        # Re-derived for the design study pointers and medium-specific quality bars.
+        self.assertEqual(_digest(legacy_hashes), '0c867b897be08229912a53dce5530a85f69ddbb51eb95692f096c144cb002433')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

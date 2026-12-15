@@ -60,6 +60,7 @@ from .catalog import (
 from .procedure_rendering import specialist_procedure_reference_markdown
 from .search_guidance import search_reference_templates
 from .monitor_recipes import monitor_recipes_reference_templates
+from .design_craft import FOCUS, REFERENCE, design_study_reference
 from .dag_ulw_skill import dag_ulw_reference_templates
 from .market_research_skill import REFERENCE_CONTENT as MARKET_RESEARCH_REFERENCES
 from .show_reel_references import show_reel_reference_templates
@@ -204,6 +205,10 @@ _BESPOKE_BODIES: dict[str, Callable[[], SkillTemplate]] = {
 }
 
 
+def _design_study_templates() -> list[SkillReferenceTemplate]:
+    return [SkillReferenceTemplate(name, REFERENCE, design_study_reference(name)) for name in FOCUS]
+
+
 def _market_research_reference_templates() -> list[SkillReferenceTemplate]:
     return [
         SkillReferenceTemplate("market-research", f"references/{path}", loadable_skill_mentions(content))
@@ -301,6 +306,7 @@ REFERENCE_PRODUCERS: tuple[Callable[[], list[SkillReferenceTemplate]], ...] = (
     research_reference_templates,
     _market_research_reference_templates,
     search_reference_templates,
+    _design_study_templates,
     design_reference_templates,
     apple_design_reference_templates,
     award_bar_score_reference_templates,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from ..catalogs.design_craft import CAPABILITIES, INTENTS, STUDIES, prepare_design_study
 from ..catalogs.design_data import (
     DESIGN_DATA_CONTEXTS,
     DESIGN_DATA_KINDS,
@@ -20,6 +21,7 @@ Examples:
   omh design data --kind palette --context fintech
   omh design data --kind font --context mobile
   omh design data --kind ux --context data-viz --json
+  omh design study --surface motion --intent verify --can pixels --can playback --json
 
 Boundary:
   Design reference rows are prepared local data. They inform a DESIGN.md contract;
@@ -94,10 +96,29 @@ def _print_ux_row(row: dict[str, object]) -> None:
     print(f"- why: {row.get('rationale', '')}")
 
 
+def cmd_design_study(args: argparse.Namespace) -> int:
+    study = prepare_design_study(args.surface, args.intent, tuple(args.can))
+    if _wants_json(args):
+        _print_json(study)
+        return 0
+    print(f"Design study for {args.surface} ({args.intent})")
+    print(study["method"])
+    print(study["question"])
+    for technique in study["techniques"]:
+        print(f"- {technique}")
+    print(study["challenge"])
+    for check in study["checks"]:
+        print(f"- [{check['capability']}] {check['check']}")
+        if check["missing_evidence_request"]:
+            print(f"  {check['missing_evidence_request']}")
+    print("Prepared only. No output or check has been observed.")
+    return 0
+
+
 def _add_design_commands(sub) -> None:
     design = sub.add_parser(
         "design",
-        help="Query curated local design reference data for palettes, font pairings, and UX guidelines.",
+        help="Query curated local design reference data or prepare a medium-specific design study.",
         epilog=DESIGN_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -122,9 +143,18 @@ def _add_design_commands(sub) -> None:
     data_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable design data payload.")
     data_cmd.set_defaults(func=cmd_design_data)
 
+    study = design_sub.add_parser("study", help="Prepare techniques and checks for the tools available to an agent.")
+    study.add_argument("--surface", choices=tuple(STUDIES), required=True)
+    study.add_argument("--intent", choices=tuple(INTENTS), required=True)
+    study.add_argument("--can", action="append", default=[], choices=tuple(CAPABILITIES),
+                       help="Declared inspection capability. Repeat per capability. Defaults to text only.")
+    study.add_argument("--json", action="store_true", help="Print the prepared design study as JSON.")
+    study.set_defaults(func=cmd_design_study)
+
 
 __all__ = [
     "DESIGN_EPILOG",
     "_add_design_commands",
     "cmd_design_data",
+    "cmd_design_study",
 ]

@@ -330,7 +330,7 @@
     "references/craft-design.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "6aed8b89137f89bdab228020cf6317c0bada7720c39a56cc94061f5c28068142",
+      "local_sha256": "1ce2077db612d28d16d05c46106e1e6a3de52e29b56e521141c0f9975453aec8",
       "modification_notice": "Translated from upstream references/design.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
       "upstream": [
         {

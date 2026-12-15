@@ -14,6 +14,8 @@ metadata:
 
 # Frontend
 
+Choose layout by task and test a real state change across the wrap breakpoint. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `frontend` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

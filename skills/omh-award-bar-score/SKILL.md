@@ -17,6 +17,8 @@ metadata:
 
 Required: the target URL, route, or rendered capture being judged, the award body (CSSDA or Awwwards) and its published axes, weights, and threshold, the surface's own accessibility and performance budgets, audience and primary user task. Output: award_bar_score/v1, per-axis scores with named evidence for each axis the chosen body publishes (UI, UX and innovation for CSSDA), the weighted total and its distance from the published threshold, the binding constraint: the axis whose gain moves the total most, tradeoff_ledger/v1 when an innovation move costs accessibility or performance budget, downstream route: `omh-frontend`, `omh-accessibility-audit`, `omh-visual-qa`, or `omh-design-quality-gate`.
 
+For visual judging, separate disqualifying faults from preference and check for order bias. Load `references/design-study.md` for the relevant checks.
+
 ## Why This Exists
 
 `award-bar-score` gives "make it award-winning" a measurable meaning: published axes, published weights, a published threshold, and the one axis holding the surface below it — instead of a taste argument nobody can settle.

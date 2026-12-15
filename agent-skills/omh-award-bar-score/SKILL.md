@@ -13,6 +13,8 @@ metadata:
 
 # Award Bar Score
 
+For visual judging, separate disqualifying faults from preference and check for order bias. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `award-bar-score` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

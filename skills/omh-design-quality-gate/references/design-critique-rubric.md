@@ -2,7 +2,9 @@
 
 The critique lane's question is never "is it correct?" — it is "does this
 clear what a senior product designer at a top-tier product company — the Linear/Stripe/Supabase class — would sign off on?". **Technically clean but flat fails.** Judge each
-axis explicitly; a PASS with no named evidence per axis is not a review.
+applicable axis explicitly. Name the reason for exclusions before scoring.
+A print poster has no hover state. Changing a brand mark to win points for
+novelty breaks a fidelity brief. A PASS needs evidence for each relevant axis.
 
 ## Axes
 
@@ -17,18 +19,17 @@ axis explicitly; a PASS with no named evidence per axis is not a review.
   touching sections, arrhythmic padding, a logo or identity mark with less
   than one of its own text rows of clear space from the frame or window edge
   (an intentional crop is exempt).
-- **Color system** — layered backgrounds, text hierarchy through color, a
-  deliberate accent budget, semantic states. FAIL: one flood color plus
-  gray; decorative gradients with no role; contrast under the floor.
+- **Color system** — value, contrast and semantic roles guide attention.
+  FAIL: indistinguishable states, competing accents or insufficient contrast.
   For a composed frame (promo, poster, slide, end card), judge harmony from
   a written hue-family list, not by eye: every family on screen with its hex
   values and where it appears (background, chrome, subject, logo, captions,
   accents). The captured product or brand palette is given and never
-  repainted; the surrounding composition adds at most one accent family
-  beyond it. Neutrals, semantic-state colors and data-series palettes are
-  listed but not counted. Text contrast is at least 4.5:1, or 3:1 for large
-  type, on the background it actually sits on. Run the list before render;
-  after render it only confirms.
+  repainted. For a single focal claim, start with at most one extra accent
+  family. A broader palette needs a distinct job per color. Record neutrals,
+  semantic states and data series separately. Check text contrast of at least
+  4.5:1, or 3:1 for large type, on its actual background. Plan these roles
+  before render and verify them on the final crop or worst moving background.
 - **State coverage** — primitives show hover, focus-visible, active,
   disabled, loading, error, and empty. FAIL: any interactive element with
   only a default state.
@@ -57,15 +58,13 @@ axis explicitly; a PASS with no named evidence per axis is not a review.
   stacked flat layers, a surface whose measured bulk sits near white around a
   radial hotspot, or a brand title set in a generic face where the brand's own
   live typeface was available.
-- **Short-clip discipline** — for a promo or social clip of 15 s or less:
-  one hero scene held throughout, the official logo unboxed at 25% or more of
-  the frame height in the opening, one key number smaller than the logo, and
-  smooth dithered gradients with local light on the subject. FAIL: scene
-  cuts or an end-card lockup, meta text (explanatory labels, subheads, IDs,
-  URLs, footnotes), a second number or a giant extruded one, a small or boxed
-  logo, slop UI (glass cards, pill or "LIVE" badges, stat boxes, invented
-  terminal or dashboard UI), visible banding, or no still sheet reviewed before
-  render.
+- **Short-clip discipline** — choose by message. A single-stat brand promo
+  can hold one hero scene with its approved mark and verified figure. A demo
+  needs the action and result. A montage can cut and an event spot can carry
+  multiple dates. The brief and required copy take precedence. FAIL: missing
+  qualifications, illegible captions, invented UI, visible banding or an
+  unreadable transition. Inspect the still sheet before render and play the
+  final encode at normal speed.
 
 ## Scoring the axes
 

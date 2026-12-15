@@ -1,0 +1,232 @@
+"""Offline design studies shared by the operator query and installed skills."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Probe:
+    capability: str
+    check: str
+
+
+@dataclass(frozen=True)
+class Study:
+    question: str
+    techniques: tuple[str, ...]
+    challenge: str
+    probes: tuple[Probe, ...]
+
+
+# A technique only makes sense given a job. Its counterexample stops a useful
+# local default from becoming an aesthetic prescribed across the entire pack.
+STUDIES = {
+    "web": Study(
+        "Which real task must survive a change in screen width?",
+        (
+            "For comparison, align values on a common baseline with tabular figures. Keep row identity visible while scrolling. Move secondary fields into a disclosure before compressing the key pair.",
+            "For discovery, compose a single editorial opening around a decisive detail. Direct the crop separately at narrow widths with picture sources. Reserve aspect ratio and give the next action a stable location while media loads.",
+            "For repeated work, keep the selection and primary control in a stable rail. Preserve filter, focus and scroll on return from detail. Expose empty, pending, failure and retry in the same region.",
+        ),
+        "Replace the hero with real long copy and remove decorative chrome. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.",
+        (
+            Probe("pixels", "Inspect both sides of the wrap breakpoint with fallback fonts and the longest label. Check crop, baseline and the next action."),
+            Probe("interaction", "Complete the primary action by keyboard, induce a recoverable failure and retry. Check the resulting state and restored focus."),
+        ),
+    ),
+    "terminal": Study(
+        "Can a reader identify the active pane and next action without relying on color?",
+        (
+            "Align status, action and value in stable columns. Collapse secondary detail first. Reserve the cursor cell and keep the active command visible when output grows.",
+            "Use a textual marker beside color. Check measured display cells for wide glyphs, combining marks and fallback symbols before drawing a border or ellipsis.",
+        ),
+        "Resize through a column boundary while an item is selected. Disable color and use mixed-width text. Check that the same item remains identifiable.",
+        (
+            Probe("pixels", "Inspect actual terminal frames for wrapped prompts, clipped wide glyphs, contrast and broken rules."),
+            Probe("interaction", "Move selection, resize, cancel and return. Confirm focus and the pending command survive."),
+        ),
+    ),
+    "diagram": Study(
+        "Which relationship should a reader be able to trace through the diagram?",
+        (
+            "Group by real ownership, order the main path consistently and route return edges outside it. Label direction and the meaning of arrows once.",
+            "For a crowded graph, remove incidental detail within the agreed scope before shrinking labels. Keep the source graph and disclose collapsed nodes or omitted links.",
+        ),
+        "Trace a forward path and a dependency that crosses a boundary against the source. Check that nearby labels cannot attach to the wrong edge.",
+        (
+            Probe("pixels", "Follow both paths in the actual chat-sized preview. Inspect arrowheads, overlap and truncation at full resolution."),
+            Probe("export", "Reopen the delivered diagram. Match its scope and revision to the source and check all edges fit within the canvas."),
+        ),
+    ),
+    "native": Study(
+        "What must remain reachable when platform settings or available space change?",
+        (
+            "Use platform text roles and semantic colors. Let adjacent labels stack as type grows and preserve source order through the size change.",
+            "For navigation across panes, carry selection into detail and back. Use depth only to explain placement. Provide a stationary change of emphasis under Reduce Motion.",
+        ),
+        "Exercise the longest supported content size, increased contrast and a compact window. A desktop menu translated literally into a phone toolbar may hide the primary command.",
+        (
+            Probe("pixels", "Inspect light and dark appearances, safe areas, large text wrapping and reduced transparency on the requested platform."),
+            Probe("interaction", "Open detail, change layout and return. Confirm selection, keyboard focus and back navigation in the running app."),
+            Probe("assistive-tech", "Check spoken name, value, actions and reading order with the platform reader."),
+        ),
+    ),
+    "poster": Study(
+        "What should someone remember at a glance, and what must they find up close?",
+        (
+            "For an object-led exhibition, crop for a recognizable contour, let a quiet tonal field carry the title and set provenance on the same axis. Keep type clear of the contour at every crop.",
+            "For an event, use a scale jump between name and schedule. Align venue and date as a reading pair. For a type-led bill, let the letterforms define the image and balance their optical edges.",
+            "For an explanation, use a shared scale or annotated diagram. Bind each label to its mark by proximity. Keep exact copy in an editable type layer when the image model drifts.",
+        ),
+        "Hide all color and shrink to feed size. If the wrong word or decorative prop wins, change area, value or alignment. Preserve required marks and original dates. An empty field can be intentional.",
+        (
+            Probe("pixels", "Name the first read at thumbnail size, then transcribe every visible string and compare it with the source at final size. Check punctuation, units and CJK glyphs."),
+            Probe("export", "Check the requested dimensions and safe crop on the delivered file. For print, use the printer's trim, bleed and profile requirements."),
+        ),
+    ),
+    "photo": Study(
+        "Which subject attributes, material cues and parts of the source must remain intact?",
+        (
+            "For reflective objects, shape the reflection with a large source and a dark flag. Preserve a sharp edge highlight, contact shadow and coherent horizon. For rough surfaces, rake light across the texture without crushing the shadow side.",
+            "For portraits or documentary work, choose viewpoint for perspective first and framing second. Lock identity, gesture, light direction and context. Retain natural texture and avoid an invented setting that changes the story.",
+            "For a local edit, scope the mask to the change plus affected shadow or reflection. Keep protected text and logos on their original layers. Match edge softness, grain and white balance at the seam.",
+        ),
+        "Account for count, attributes, occlusions and spatial relations one by one. A plausible-looking replacement can change the subject. If editing is unavailable, deliver the brief and keep the original intact.",
+        (
+            Probe("pixels", "Inspect the whole image and native-resolution crops of edges, highlights and contact points. Compare protected areas against the aligned original for edits."),
+            Probe("export", "Confirm target crop, profile and dimensions. For cutouts, inspect the exported alpha over light and dark backgrounds."),
+        ),
+    ),
+    "motion": Study(
+        "Where should attention travel, and what must time reveal?",
+        (
+            "For a reveal, stage anticipation, action and a readable settle. Hold a tracking point through the cut or redirect the eye deliberately. Establish scale with relative motion between near and far objects.",
+            "For an explanation, cut on a causal action and let the result breathe. A sound lead can announce the next scene, a sound tail can carry continuity. Keep real product sound and timing faithful.",
+            "For a loop, match position and velocity at the seam and avoid a duplicate endpoint. For an interface, replace travel with an immediate state cue under reduced motion.",
+        ),
+        "Try the sequence muted. Test the intended change as well as stability so a frozen shot cannot win on flicker alone. Duration alone does not choose an editing style.",
+        (
+            Probe("pixels", "Compare adjacent frames at each transition, the fastest interval and the seam. Track identity, occlusion, flicker and caption survival."),
+            Probe("playback", "Play the final encode at normal speed and target size. Check pacing, motion intent, dropped frames and the final hold."),
+            Probe("audio", "For a sound brief, listen across cuts, sync points and tails in the final mix. Record timecodes for clipping, masked speech or drift."),
+        ),
+    ),
+    "sprite": Study(
+        "Which key pose makes the action legible at game scale?",
+        (
+            "Block silhouette, contact, passing pose and recovery before adding clusters of light. Keep the ground contact and pivot consistent with intended root travel.",
+            "Hold the anticipation and compress the breakdown for a sharp action. For a loop, distribute travel across the wrap and keep the last frame distinct from the first.",
+        ),
+        "Flip direction and switch to a contrasting ground. A centered frame rectangle can hide a drifting foot or cropped trail.",
+        (
+            Probe("pixels", "Inspect native scale on both grounds, then magnify the strip with nearest-neighbor sampling to locate edge crawl and alpha fringing."),
+            Probe("playback", "Play at the intended cadence in the target runtime. Check contact, pivot, direction change and the loop seam."),
+        ),
+    ),
+    "deck": Study(
+        "What decision does the audience make after this sequence?",
+        (
+            "Use a claim and its strongest evidence on one spread. Carry an aligned axis across successive comparisons. Reveal one changed variable at a time.",
+            "For reading decks, move qualifications beside the figure and provide a source trail. For talks, put supporting detail in speaker notes and check the silent slide still communicates the claim.",
+        ),
+        "Read only titles in sequence, then remove the dominant illustration. If the argument breaks, repair the order or the evidence before restyling.",
+        (
+            Probe("pixels", "Review all slides as a sequence and inspect the densest at presentation size for glyph loss, clipping and visible source labels."),
+            Probe("export", "Reopen the final deck and exported pages. Check fonts, builds, editable charts and page count against the requested formats."),
+        ),
+    ),
+    "print": Study(
+        "How will the reader find evidence and navigate the physical or exported page?",
+        (
+            "Set a repeatable text measure and baseline. Anchor captions to their figure, reserve a folio zone and keep a heading with the first lines it introduces.",
+            "For a fold or bound spread protect the gutter. Keep continuous-tone work and small vector type separate. Follow the supplier's trim, bleed, ink and color-profile instructions.",
+        ),
+        "Replace a short heading with a long translation and cross a page break. Keep numbers with units and table headers with data. A screen preview cannot prove print color.",
+        (
+            Probe("pixels", "Inspect the rendered spread, every page edge and the smallest caption at intended reading size."),
+            Probe("export", "Reopen the output and inspect page boxes, embedded fonts, image resolution at placed size, reading order and the requested color profile."),
+        ),
+    ),
+    "chart": Study(
+        "Which comparison or uncertainty must a reader recover?",
+        (
+            "For ranking use aligned positions with direct labels. Keep the bar origin honest. For trends align time intervals and show gaps. Use small multiples with shared scales for overlapping series.",
+            "For uncertainty, show the interval and name its meaning. Distinguish missing, suppressed and zero values. Put units and source beside the claim and supply an equivalent table.",
+        ),
+        "Swap category order and remove hue. If the conclusion changes, inspect the baseline, sorting, annotation and denominator before styling.",
+        (
+            Probe("pixels", "Read extrema and an exception from the rendered marks. Reconcile values, units, labels and scale with the source."),
+            Probe("assistive-tech", "Verify the summary and data alternative expose the same comparison in reading order."),
+        ),
+    ),
+    "map": Study(
+        "Does the spatial encoding answer a question about totals, rates or location?",
+        (
+            "Use proportional symbols for counts and normalized areas for comparable rates. Label the denominator, projection, interval bounds and missing values.",
+            "For navigation, separate the route from context by stroke hierarchy. Preserve landmarks through scale changes and label the route without collision.",
+        ),
+        "Change class breaks or zoom. Flag a conclusion that depends on one arbitrary cut or on the apparent size of a region.",
+        (
+            Probe("pixels", "Inspect the densest region, legend and smallest labels. Reconcile sample features and boundary values with source data."),
+            Probe("assistive-tech", "Check a nonvisual route or table exposes the same locations and values."),
+        ),
+    ),
+    "access": Study(
+        "Which user journey fails first under a different input method or reading setting?",
+        (
+            "Trace entry, operation, status and recovery. Keep focus visible above sticky layers. Use a persistent label and attach the error and recovery step to its field.",
+            "For web text, test increased line, paragraph, letter and word spacing together where applicable. At 320 CSS px allow local scrolling for genuinely two-dimensional content while the surrounding reading flow reflows.",
+            "For localization, keep names, units and punctuation together where the script requires. Check real glyph coverage, bidirectional runs and the longest translation before adjusting type size.",
+        ),
+        "Turn off motion and remove color cues. Check the same task with keyboard only. Visible focus and a spoken announcement need separate observations.",
+        (
+            Probe("pixels", "Inspect at reflow width and enlarged type with real localized strings. Record hidden controls and content loss."),
+            Probe("interaction", "Traverse both directions, dismiss a dialog and recover from validation. Check focus returns to a useful target."),
+            Probe("assistive-tech", "Listen to the role, name, value, status changes and error association in the specified reader."),
+        ),
+    ),
+}
+
+
+INTENTS = {
+    "explore": "Lock facts and audience. Before consulting examples, sketch from the content. Contrast two structures by focal order and a second variable such as crop, sequencing or interaction. Render options before presenting a choice.",
+    "match": "Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.",
+    "repair": "Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.",
+    "verify": "Review the delivered revision read-only. Name the expected result before inspection. Separate a located failure from an unobserved check and a taste preference.",
+}
+
+CAPABILITIES = {
+    "pixels": "Request a fresh render and a crop from the same revision.",
+    "interaction": "Request a live task trace with the action and resulting state.",
+    "assistive-tech": "Request observations from the relevant assistive technology in the target environment.",
+    "export": "Request a reopened export and its inspected properties.",
+    "playback": "Request a real-time playback observation with timecodes.",
+    "audio": "Request a listening check of the final audio at the relevant timecodes.",
+}
+
+
+def prepare_design_study(surface: str, intent: str, capabilities: tuple[str, ...] = ()) -> dict[str, object]:
+    """Select a bounded method. Available tools are never observations."""
+    if surface not in STUDIES or intent not in INTENTS or set(capabilities) - CAPABILITIES.keys():
+        raise ValueError("Unknown design surface, intent or capability")
+    study = STUDIES[surface]
+    return {
+        "schema_version": "design_study/v1",
+        "status": "prepared_not_observed",
+        "surface": surface,
+        "intent": intent,
+        "method": INTENTS[intent],
+        "question": study.question,
+        "techniques": list(study.techniques) if intent == "explore" else [],
+        "challenge": study.challenge,
+        "checks": [
+            {
+                "capability": probe.capability,
+                "check": probe.check,
+                "next_step": "inspect" if probe.capability in capabilities else "obtain_evidence",
+                "missing_evidence_request": "" if probe.capability in capabilities else CAPABILITIES[probe.capability],
+            }
+            for probe in study.probes
+        ],
+    }

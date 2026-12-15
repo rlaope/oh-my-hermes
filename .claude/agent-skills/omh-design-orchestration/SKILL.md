@@ -13,6 +13,8 @@ metadata:
 
 # Design Orchestration
 
+For open direction, contrast reading paths before choosing styling. Lock supplied references for matching. Load `references/design-study.md` for the relevant checks.
+
 This is an OMH `design-orchestration` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

@@ -17,6 +17,8 @@ metadata:
 
 Required: locale, audience, source version, product or content context. Output: locale/audience/context and source-version brief, approved-term glossary and transcreation/localization choices, string/content issue matrix with context, severity, and review owner, locale QA acceptance criteria and handoff/observed-evidence gaps.
 
+For rendered copy, test glyph fallback, reading order and reflow under expansion. Load `references/design-study.md` for the relevant checks.
+
 ## Why This Exists
 
 `localization-review` makes terminology, context, cultural fit, and locale QA reviewable without treating a drafted translation as a published or visually validated release.

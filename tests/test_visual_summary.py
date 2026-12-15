@@ -24,6 +24,7 @@ from omh.visual_summary import (
     resolve_visual_format,
     validate_visual_observation,
     validate_visual_prompt_card,
+    visual_card_identity_digest,
     visual_wrapper_actions,
     write_visual_observation,
 )
@@ -61,6 +62,7 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(card["style_direction"]["domain_key"], "developer")
         self.assertEqual(card["style_direction"]["poster_archetype"], "technical_brutalist")
         self.assertIn("Review focus", card["format_profile"]["structure"])
+        self.assertEqual(card["layout"]["hierarchy"], "What changed, Review focus")
         self.assertEqual(card["image_text"]["footer"], "OMH generated")
         self.assertIn("OMH generated", card["generation_prompt"])
         self.assertIn("Detected visual domain: developer / developer workflow", card["generation_prompt"])
@@ -80,7 +82,8 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(card["capability_setup"]["next_action"], "generate_visual_image")
         self.assertIn("Do not invent facts", card["negative_prompt"])
         self.assertIn("PR review infographic", card["generation_prompt"])
-        self.assertIn("developer workspace", card["generation_prompt"])
+        self.assertIn("hard rules between scopes", card["generation_prompt"])
+        self.assertNotIn("developer desk", card["generation_prompt"])
         self.assertIn("image_generated", card["not_evidence_until_observed"])
         self.assertEqual(validate_visual_prompt_card(card), [])
 
@@ -144,10 +147,12 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(report["source_kind"], "report_summary")
         self.assertEqual(report["visual_format"], "report_digest_card")
         self.assertEqual(report["aspect_ratio"], "long_scroll")
-        self.assertIn("report dashboard", report["format_profile"]["theme_direction"])
+        self.assertIn("units, time periods and uncertainty", report["format_profile"]["theme_direction"])
         self.assertIn("long vertical document-style canvas", report["generation_prompt"])
-        self.assertIn("Do not force every source kind into the same grid", report["generation_prompt"])
-        self.assertIn("high-fidelity photographic", report["generation_prompt"])
+        self.assertIn("chart only for supplied comparable values", report["generation_prompt"])
+        self.assertIn("start magnitude bars at zero", report["generation_prompt"])
+        self.assertNotIn("glass dashboard", report["generation_prompt"])
+        self.assertNotIn("high-fidelity photographic", report["generation_prompt"])
 
     def test_visual_theme_adapts_to_domain_without_losing_common_format(self) -> None:
         security = build_visual_prompt_card(
@@ -224,13 +229,14 @@ class VisualSummaryTests(unittest.TestCase):
                 self.assertIn("poster_archetype_profile", card)
                 self.assertEqual(card["poster_archetype_profile"]["schema_version"], "poster_archetype/v1")
                 self.assertIn("Poster visual grammar", card["generation_prompt"])
-                self.assertIn("flat vector clipart", card["visual_theme"]["avoid_style"])
+                self.assertIn("color-swapped templates", card["visual_theme"]["avoid_style"])
                 self.assertIn("Premium scene reference", card["generation_prompt"])
                 self.assertIn("Background plate:", card["generation_prompt"])
                 self.assertIn("Material and texture direction", card["generation_prompt"])
                 self.assertIn("Depth and lighting direction", card["generation_prompt"])
                 self.assertIn("Camera and rendering treatment", card["generation_prompt"])
-                self.assertIn("Do not reuse a generic dark glass card", card["generation_prompt"])
+                self.assertIn("generic glass cards", card["generation_prompt"])
+                self.assertIn("supporting cue grounded in the copy", card["generation_prompt"])
                 self.assertEqual(validate_visual_prompt_card(card), [])
 
     def test_poster_archetypes_are_explicit_visual_grammar_not_source_or_domain(self) -> None:
@@ -310,11 +316,112 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertIn("matte graphite panels", card["visual_theme"]["material_texture"])
         self.assertIn("screen reflections", card["visual_theme"]["depth_lighting"])
         self.assertIn("35mm cinematic close-up", card["visual_theme"]["camera_treatment"])
-        self.assertIn("plain gradient backdrops", card["generation_prompt"])
         self.assertIn("color-swapped templates", card["generation_prompt"])
-        self.assertIn("low-detail wallpaper", card["generation_prompt"])
-        self.assertIn("before placing the readable card modules", card["generation_prompt"])
-        self.assertIn("rich subject-specific environment first", card["generation_prompt"])
+        self.assertIn("edge light", card["generation_prompt"])
+        self.assertIn("foreground occluder", card["generation_prompt"])
+        self.assertIn("quiet title field", card["generation_prompt"])
+
+    def test_art_direction_changes_the_composition_and_technique_across_all_archetypes(self) -> None:
+        techniques = {
+            "swiss_grid": ("column deliberately empty", "optically aligned margins"),
+            "cinematic_key_art": ("edge light", "foreground occluder"),
+            "editorial_magazine": ("crop one subject across the gutter", "broad side light"),
+            "constructivist_photomontage": ("shared diagonal", "matching black points"),
+            "data_infographic": ("common scale", "direct labels and units"),
+            "product_ad": ("silhouette", "contact shadows for weight"),
+            "technical_brutalist": ("shared alignment rail", "fixed-width alignment"),
+            "museum_exhibition": ("negative space", "sharp defining edge"),
+            "sports_event": ("direction of travel", "freeze the point of contact"),
+            "luxury_lookbook": ("defining fold or seam", "negative fill"),
+        }
+        self.assertEqual(set(techniques), set(POSTER_ARCHETYPES))
+        for archetype, cues in techniques.items():
+            with self.subTest(archetype=archetype):
+                card = build_visual_prompt_card(
+                    kind="release",
+                    headline="Night Signals",
+                    poster_archetype=archetype,
+                    sections=[{"role": "place", "title": "Hall", "image_text": "Northern Lights, Reykjavík"}],
+                )
+                prompt = card["generation_prompt"]
+                for cue in cues:
+                    self.assertIn(cue, prompt)
+                self.assertEqual(card["domain_key"], "operations")
+                for text in (prompt, str(card["style_direction"]), str(card["visual_theme"])):
+                    for unrelated in ("command board", "frosted glass", "release ribbon", "status rails", "update badge"):
+                        self.assertNotIn(unrelated, text)
+                self.assertNotIn("Migration note", prompt)
+                self.assertTrue(prompt.endswith("Night Signals\nHall: Northern Lights, Reykjavík\nOMH generated"))
+                self.assertEqual(card["card_digest"], visual_card_identity_digest(card))
+
+    def test_override_keeps_subject_without_forcing_an_incompatible_scene(self) -> None:
+        args = {
+            "kind": "report",
+            "headline": "Winter league",
+            "sections": [{"role": "metric", "title": "Basketball", "image_text": "12 games postponed"}],
+        }
+        original = build_visual_prompt_card(**args)
+        self.assertEqual(original["poster_archetype"], "sports_event")
+        self.assertIn("court markings", original["generation_prompt"])
+        for archetype in ("swiss_grid", "data_infographic", "museum_exhibition"):
+            with self.subTest(archetype=archetype):
+                card = build_visual_prompt_card(**args, poster_archetype=archetype)
+                self.assertEqual(card["domain_key"], "sports")
+                self.assertNotEqual(card["card_digest"], original["card_digest"])
+                self.assertIn("Basketball: 12 games postponed", card["generation_prompt"])
+                for text in (card["generation_prompt"], str(card["style_direction"]), str(card["visual_theme"])):
+                    self.assertNotIn("shoe scuffs", text)
+                    self.assertNotIn("court markings", text)
+                    self.assertNotIn("scoreboard glow", text)
+
+    def test_structured_copy_keeps_late_qualifiers_and_receipt_identity(self) -> None:
+        headline = "The full list of dates at which a service change for route 31 begins"
+        title = "Estimated northbound boarding window for weekday mornings during the December closure only"
+        text = " ".join(["Change at the next stop."] * 6) + "  예외 −3.25 km"
+
+        def card_for(value: str) -> dict:
+            return build_visual_prompt_card(
+                kind="meeting",
+                headline=headline,
+                sections=[{"role": "detail", "title": title, "image_text": value}],
+            )
+
+        card = card_for(text)
+        self.assertEqual(card["image_text"]["headline"], headline)
+        self.assertEqual(card["sections"][0]["image_text"], text)
+        self.assertGreaterEqual(card["sections"][0]["max_words"], len(text.split()))
+        self.assertIn(f"{headline}\n{title}: {text}\nOMH generated", card["generation_prompt"])
+        self.assertNotEqual(card["card_digest"], card_for(text.replace("−", "+"))["card_digest"])
+
+    def test_fixed_ratios_respect_the_crop_and_do_not_extend_the_canvas(self) -> None:
+        for ratio, expected in (
+            ("horizontal_16_9", "16:9 landscape"),
+            ("vertical_9_16", "9:16 mobile"),
+            ("square_1_1", "1:1 square"),
+            ("portrait_4_5", "4:5 portrait"),
+        ):
+            with self.subTest(ratio=ratio):
+                card = build_visual_prompt_card(
+                    kind="meeting", source_text="First fact. Second fact.", aspect_ratio=ratio,
+                )
+                self.assertEqual(len(card["sections"]), 2)
+                self.assertTrue(card["requires_human_or_hermes_review"])
+                self.assertTrue(card["missing_structured_inputs"])
+                prompt = card["generation_prompt"]
+                self.assertIn(expected, prompt)
+                self.assertIn("Keep the fixed ratio", prompt)
+                self.assertNotIn("extend the canvas", prompt)
+                self.assertNotIn("Needs review:", prompt)
+                self.assertEqual(prompt.count("First fact."), 1)
+
+    def test_source_list_bullets_do_not_erase_numeric_signs_or_add_draft_copy(self) -> None:
+        card = build_visual_prompt_card(kind="report", source_text="-2.5 °C at dawn\n- -7 °C at midnight")
+        self.assertEqual(
+            [section["image_text"] for section in card["sections"]],
+            ["-2.5 °C at dawn", "-7 °C at midnight"],
+        )
+        self.assertNotIn("Needs review:", card["generation_prompt"])
+        self.assertTrue(card["requires_human_or_hermes_review"])
 
     def test_visual_copy_can_be_denser_when_canvas_can_expand(self) -> None:
         long_text = (

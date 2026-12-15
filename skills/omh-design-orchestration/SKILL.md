@@ -17,6 +17,8 @@ metadata:
 
 Required: bounded target surface, audience, and primary task, at least one opaque project, user, or Hermes context reference, direction vocabulary and avoid-pattern selection, executor selection and observed visual evidence remain pending. Output: design_orchestration/v1, design_direction_set/v1 when the direction is still open, design intent and opaque context-reference boundary, prepared direction vocabulary, downstream composition: `omh-design-quality-gate`, `omh-frontend`, `omh-accessibility-audit`, `omh-visual-qa`, executor-neutral handoff with executor_selection_required, visual evidence requirements with visual_verdict not_observed.
 
+For open direction, contrast reading paths before choosing styling. Lock supplied references for matching. Load `references/design-study.md` for the relevant checks.
+
 ## Why This Exists
 
 `design-orchestration` lets Hermes users say that they want design handled without making them manually compose four specialist lanes or confusing preparation with completed visual work.

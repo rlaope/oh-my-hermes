@@ -15,6 +15,8 @@ metadata:
 
 # Loop
 
+For visual iterations, keep the strongest valid render and test a neighboring state. Load `references/design-study.md` for the relevant checks.
+
 This is a Hermes-native `loop` workflow skill.
 
 ## Why This Exists
