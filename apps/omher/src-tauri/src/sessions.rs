@@ -2062,8 +2062,8 @@ fn spawn_writer(id: u32, mut writer: Box<dyn Write + Send>, out: Arc<Out>) -> (S
 }
 
 /// Bytes on their way from the thread that reads the PTY to the thread that hands messages to the sink. At most
-/// `cap` of them wait here: a reader that is ahead waits for room, so nothing piles up between the two, and a read
-/// costs no allocation (its bytes are copied once, into the message being built).
+/// `cap` of them wait here: a reader that is ahead waits for room. Reads go straight into the message being built
+/// without a separate allocation per read.
 pub(crate) struct Pipe {
     cap: usize,
     state: Mutex<PipeState>,
@@ -2076,6 +2076,8 @@ pub(crate) struct Pipe {
 #[derive(Default)]
 struct PipeState {
     buf: Vec<u8>,
+    /// A sizing hint for the next burst. An idle terminal keeps no spare message buffer.
+    last_len: usize,
     echo_until: Option<Instant>,
     /// the reading side is done: what is here is the last of it
     ended: bool,
@@ -2084,6 +2086,18 @@ struct PipeState {
 }
 
 impl PipeState {
+    fn append(&mut self, data: &[u8], cap: usize) {
+        let needed = self.buf.len() + data.len();
+        if needed > self.buf.capacity() {
+            // Keep a small reply small. Once reads grow into another burst, use the previous
+            // batch size as a hint, bounding Vec's usual doubling even for uneven reads.
+            let limit = if needed <= ECHO_BYTES { cap.min(ECHO_BYTES) } else { cap };
+            let target = needed.max(self.last_len).max(self.buf.capacity() * 2).min(limit);
+            self.buf.reserve_exact(target - self.buf.len());
+        }
+        self.buf.extend_from_slice(data);
+    }
+
     fn take_echo_hint(&mut self, now: Instant) -> bool {
         self.echo_until.take().is_some_and(|until| now <= until) && self.buf.len() <= ECHO_BYTES
     }
@@ -2112,7 +2126,7 @@ impl Pipe {
             }
             let first = s.buf.is_empty();
             let n = data.len().min(self.cap - s.buf.len());
-            s.buf.extend_from_slice(&data[..n]);
+            s.append(&data[..n], self.cap);
             data = &data[n..];
             if first || s.buf.len() >= self.cap {
                 self.filled.notify_one();
@@ -2155,9 +2169,8 @@ impl Pipe {
         if s.closed || s.buf.is_empty() {
             return None;
         }
-        // a flood's next message gets its full room at once; a keystroke's stays small
-        let next = Vec::with_capacity(s.buf.len());
-        let message = std::mem::replace(&mut s.buf, next);
+        let message = std::mem::take(&mut s.buf);
+        s.last_len = message.len();
         self.room.notify_one();
         Some(message)
     }
@@ -3058,6 +3071,47 @@ mod tests {
         t.join().unwrap();
         assert_eq!(out.iter().sum::<usize>(), 200 * 1024);
         assert_eq!(out, [64 * 1024, 64 * 1024, 64 * 1024, 8 * 1024]);
+    }
+
+    #[test]
+    fn the_pipe_releases_a_flood_buffer_before_idle_or_a_small_echo() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        for _ in 0..3 {
+            assert!(pipe.push(&vec![b'f'; COALESCE_BYTES]));
+            assert_eq!(pipe.take(Duration::ZERO).unwrap().len(), COALESCE_BYTES);
+            assert_eq!(pipe.state.lock().unwrap().buf.capacity(), 0, "an idle terminal held the last batch's allocation");
+        }
+        pipe.note_input(1);
+        assert!(pipe.push(b"k"));
+        let key = pipe.take(Duration::ZERO).unwrap();
+        assert_eq!(key, b"k");
+        assert!(key.capacity() <= ECHO_BYTES, "one byte kept the flood's capacity");
+    }
+
+    #[test]
+    fn the_pipe_recognizes_a_flood_split_into_small_reads() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        let data = vec![b'f'; COALESCE_BYTES];
+        assert!(pipe.push(&data));
+        assert_eq!(pipe.take(Duration::ZERO).unwrap(), data);
+        assert!(pipe.push(&data[..ECHO_BYTES]));
+        assert!(pipe.state.lock().unwrap().buf.capacity() <= ECHO_BYTES);
+        assert!(pipe.push(&data[ECHO_BYTES..2 * ECHO_BYTES]));
+        assert_eq!(pipe.state.lock().unwrap().buf.capacity(), COALESCE_BYTES, "lost the flood sizing hint");
+        assert!(pipe.push(&data[2 * ECHO_BYTES..]));
+        assert_eq!(pipe.take(Duration::ZERO).unwrap(), data);
+    }
+
+    #[test]
+    fn the_pipe_keeps_uneven_reads_within_its_allocation_cap() {
+        let pipe = Pipe::new(COALESCE_BYTES);
+        let data = vec![b'x'; COALESCE_BYTES];
+        for read in data.chunks(9 * 1024) {
+            assert!(pipe.push(read));
+        }
+        let batch = pipe.take(Duration::ZERO).unwrap();
+        assert_eq!(batch, data);
+        assert!(batch.capacity() <= COALESCE_BYTES, "allocated {} bytes", batch.capacity());
     }
 
     #[test]
@@ -4252,29 +4306,41 @@ mod tests {
         s.close(id);
     }
 
-    // Ignore cursor queries and mode changes before this prompt's folder report. On macOS CI,
-    // pwsh can switch to application cursor keys after the prompt without asking for the cursor
-    // a second time. The input check below still waits for echo.
+    // Only a cursor query after this prompt's folder report signals PSReadLine is reading.
+    // On macOS pwsh can enable application cursor keys before that query, or omit the query
+    // altogether. Give it time to ask while the caller keeps answering within the same deadline.
     #[cfg(unix)]
-    fn integrated_prompt_reads(out: &str, n: usize, pwsh: bool) -> bool {
+    fn integrated_prompt_reads(out: &str, n: usize, pwsh: bool, keypad: &std::cell::OnceCell<Instant>, now: Instant) -> bool {
         let Some((at, _)) = out.match_indices("\x1b]7;file://").nth(n - 1) else { return false };
         let after = &out[at..];
         if !pwsh {
             return after.contains(crate::shell_init::MARK_B);
         }
-        after.contains("\x1b[6n") || after.split_once(crate::shell_init::MARK_B)
-            .is_some_and(|(_, tail)| tail.contains("\x1b[?1h"))
+        if after.contains("\x1b[6n") {
+            return true;
+        }
+        after.split_once(crate::shell_init::MARK_B).is_some_and(|(_, tail)| tail.contains("\x1b[?1h"))
+            && now.duration_since(*keypad.get_or_init(|| now)) >= Duration::from_millis(500)
     }
 
     #[cfg(unix)]
     #[test]
     fn pwsh_waits_for_editor_output_at_the_current_prompt() {
         let prompt = format!("\x1b[?1h\x1b=\x1b[6n\x1b]7;file://host/tmp\x07PS /tmp> {}", crate::shell_init::MARK_B);
-        assert!(!integrated_prompt_reads(&prompt, 1, true));
-        assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[?1"), 1, true));
-        assert!(integrated_prompt_reads(&format!("{prompt}\x1b[?1h"), 1, true));
-        assert!(integrated_prompt_reads(&format!("{prompt}\x1b[6n"), 1, true));
-        assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[6n{prompt}"), 2, true));
+        let start = Instant::now();
+        let keypad = std::cell::OnceCell::new();
+        let ready = |out: &str, ms| integrated_prompt_reads(out, 1, true, &keypad, start + Duration::from_millis(ms));
+        assert!(!ready(&prompt, 0));
+        assert!(!ready(&format!("{prompt}\x1b[?1"), 1000));
+        let mode = format!("{prompt}\x1b[?1h");
+        assert!(!ready(&mode, 2000));
+        assert!(ready(&format!("{mode}\x1b[6n"), 2001));
+        assert!(!ready(&mode, 2499));
+        assert!(ready(&mode, 2500));
+        let second = format!("{mode}\x1b[6n{prompt}");
+        let next = std::cell::OnceCell::new();
+        assert!(!integrated_prompt_reads(&second, 2, true, &next, start));
+        assert!(integrated_prompt_reads(&format!("{second}\x1b[6n"), 2, true, &next, start));
     }
 
     /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
@@ -4335,8 +4401,11 @@ mod tests {
             // A cold pwsh can take over ten seconds to start or run its first line on macOS CI.
             // Give each interactive phase the same bound as shell_init's real-terminal test.
             let phase = Duration::from_secs(if pwsh { 30 } else { 10 });
-            let reads = |n| integrated_prompt_reads(&answer(), n, pwsh);
-            assert!(wait_for_within(phase, || reads(1)), "the line editor never read at the first prompt: {}", transcript());
+            let wait_prompt = |n| {
+                let keypad = std::cell::OnceCell::new();
+                wait_for_within(phase, || integrated_prompt_reads(&answer(), n, pwsh, &keypad, Instant::now()))
+            };
+            assert!(wait_prompt(1), "the line editor never read at the first prompt: {}", transcript());
             if pwsh {
                 // An early Enter can be dropped. A bare tilde can also appear in a path or a
                 // history prediction. Wait for this run's trailing comment in the new output.
@@ -4353,7 +4422,7 @@ mod tests {
             assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
             assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
             if let Some(replace) = replace {
-                assert!(wait_for(|| reads(2)), "the line editor never read at the second prompt: {}", transcript());
+                assert!(wait_prompt(2), "the line editor never read at the second prompt: {}", transcript());
                 s.write(id, format!("{replace}\r").as_bytes()).unwrap();
                 assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
             }

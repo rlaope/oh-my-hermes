@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Bot } from "../lib/protocol";
 import type { Actions } from "../state/store";
-import { affectsRoom, createRoomRefresh, mergeEventsBySeq, readRoomDetail, sameMembers, type RoomEvent } from "./roomLog";
+import { affectsRoom, createRoomRefresh, emptyRoomTimeline, mergeRoomTimeline, readRoomDetail, sameMembers, type RoomEvent } from "./roomLog";
 
 function msg(seq: number, text = String(seq)): RoomEvent {
   return { seq, text, sender: "kami", kind: "message.member" };
@@ -27,7 +27,7 @@ describe("room history reads", () => {
     expect(host.roomsLog.mock.calls).toEqual([["local", "mine", undefined, 500], ["local", "mine", 500, 500]]);
     expect(page.cursor).toBe(600);
     expect(page.events.map((e) => e.seq)).toEqual(Array.from({ length: 600 }, (_, i) => i + 1));
-    expect(mergeEventsBySeq([], page.events)).toBe(page.events);
+    expect(mergeRoomTimeline(emptyRoomTimeline(), page.events).items).toBe(page.events);
     expect((await host.roomsLog.mock.results[0].value).events).toHaveLength(500);
   });
 
@@ -47,7 +47,7 @@ describe("room history reads", () => {
     const page = (await readRoomDetail(host, "local", "mine", 1, () => true))!;
     expect(host.roomsLog.mock.calls.map((c) => c[2])).toEqual([1, 3]);
     expect(page.cursor).toBe(3);
-    expect(mergeEventsBySeq([msg(1)], page.events)).toEqual([msg(1), msg(2), msg(3, "changed")]);
+    expect(mergeRoomTimeline(mergeRoomTimeline(emptyRoomTimeline(), [msg(1)]), page.events).items).toEqual([msg(1), msg(2), msg(3, "changed")]);
   });
 
   it("does not load or return additional pages after a room switch or denied state read", async () => {
@@ -77,23 +77,25 @@ describe("room log pages", () => {
   it("appends a strictly newer page without inspecting old rows or mutating either page", () => {
     let reads = 0;
     const first = { ...msg(1), get seq() { reads++; return 1; } };
-    const prev = [first, msg(2)];
+    const prev = mergeRoomTimeline(emptyRoomTimeline(), [first, msg(2)]);
+    reads = 0;
     const next = [msg(3), msg(4)];
-    const merged = mergeEventsBySeq(prev, next);
+    const merged = mergeRoomTimeline(prev, next);
     expect(reads).toBe(0);
-    expect(merged).toEqual([...prev, ...next]);
-    expect(merged[0]).toBe(first);
-    expect(prev).toHaveLength(2);
+    expect(merged.items).toEqual([...prev.items, ...next]);
+    expect(merged.items[0]).toBe(first);
+    expect(prev.items).toHaveLength(2);
     expect(next).toHaveLength(2);
-    expect(mergeEventsBySeq(merged, [])).toBe(merged);
+    expect(mergeRoomTimeline(merged, [])).toBe(merged);
   });
 
   it("reconciles overlaps, duplicates and out-of-order pages while retaining unsequenced events at the end", () => {
-    const prev = mergeEventsBySeq([], [msg(3), msg(0, "first"), msg(1), msg(1, "latest")]);
-    const next = mergeEventsBySeq(prev, [msg(5), msg(4), msg(2), msg(3, "changed"), msg(0, "second")]);
-    expect(next.map((e) => e.text)).toEqual(["latest", "2", "changed", "4", "5", "first", "second"]);
-    expect(mergeEventsBySeq(next, [msg(6)]).map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 0, 0]);
-    expect(mergeEventsBySeq([msg(1)], [msg(4), msg(2), msg(4, "last")])).toEqual([msg(1), msg(2), msg(4, "last")]);
+    const prev = mergeRoomTimeline(emptyRoomTimeline(), [msg(3), msg(0, "first"), msg(1), msg(1, "latest")]);
+    const next = mergeRoomTimeline(prev, [msg(5), msg(4), msg(2), msg(3, "changed"), msg(0, "second")]);
+    expect(next.items.map((e) => e.text)).toEqual(["latest", "2", "changed", "4", "5", "first", "second"]);
+    expect(mergeRoomTimeline(next, [msg(6)]).items.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 0, 0]);
+    const first = mergeRoomTimeline(emptyRoomTimeline(), [msg(1)]);
+    expect(mergeRoomTimeline(first, [msg(4), msg(2), msg(4, "last")]).items).toEqual([msg(1), msg(2), msg(4, "last")]);
   });
 
   it("keeps the member list stable only when all display and routing fields agree", () => {
@@ -103,6 +105,57 @@ describe("room log pages", () => {
     for (const field of Object.keys(member)) expect(sameMembers([member], [{ ...member, [field]: "new" }])).toBe(false);
     expect(sameMembers([member], [])).toBe(false);
     expect(sameMembers([member, other], [other, member])).toBe(false);
+  });
+});
+
+describe("room timeline", () => {
+  const background = (seq: number) => ({ ...msg(seq), kind: "room.activity", status: "running" });
+  const continued = (seq: number) => ({ ...msg(seq), kind: "room.continued", discussion_event_id: "discussion" });
+
+  it("does not revisit settled messages or rebuild the transcript for background activity", () => {
+    let reads = 0;
+    const events = Array.from({ length: 500 }, (_, i) => ({
+      ...msg(i + 1), get kind() { reads++; return "message.member"; },
+    }));
+    const before = mergeRoomTimeline(emptyRoomTimeline(), events);
+    expect(before.items).toHaveLength(500);
+    reads = 0;
+    const quiet = mergeRoomTimeline(before, [background(501), background(502)]);
+    const next = mergeRoomTimeline(quiet, [background(503), msg(504)]);
+    expect(reads).toBe(0);
+    expect(quiet).toBe(before);
+    expect(next.continued).toBe(before.continued);
+    expect(next.items).toHaveLength(501);
+    expect(next.items.at(-1)).toEqual(msg(504));
+    expect(before.items).toHaveLength(500);
+  });
+
+  it("reconciles corrections before filtering and updates continuation buttons without changing older snapshots", () => {
+    const bounded = { ...background(1), status: "bounded", discussion_event_id: "discussion" };
+    const first = mergeRoomTimeline(emptyRoomTimeline(), [bounded, continued(2), msg(3), msg(4)]);
+    const second = mergeRoomTimeline(first, [continued(5)]);
+    expect(first.continued.get("discussion")).toBe(2);
+    expect(second.continued.get("discussion")).toBe(5);
+    const corrected = mergeRoomTimeline(second, [background(5), background(4), msg(3, "changed"), msg(0, "tail")]);
+    expect(corrected.items).toEqual([bounded, continued(2), msg(3, "changed"), msg(0, "tail")]);
+    expect(corrected.continued.get("discussion")).toBe(2);
+    const restored = mergeRoomTimeline(corrected, [msg(5), background(2), msg(4), background(4)]);
+    expect(restored.items).toEqual([bounded, msg(3, "changed"), msg(5), msg(0, "tail")]);
+    expect(restored.continued.size).toBe(0);
+    expect(second.continued.get("discussion")).toBe(5);
+  });
+
+  it("keeps messages, attachments, cron posts, routing, passes, membership and failures", () => {
+    const rows: RoomEvent[] = [
+      { ...msg(1, ""), kind: "message.user", attachments: [{ attachment_id: "a", name: "a", mime: "text/plain", kind: "file", size_bytes: 2 }] },
+      msg(2), { ...msg(3), actor_id: "cron:job", kind: "notice" },
+      { ...msg(4), kind: "room.routed", member_ids: ["kami"] },
+      { ...msg(5), kind: "turn.settled", passed: true },
+      { ...msg(6), kind: "members.changed" }, { ...msg(7), kind: "turn.failed" },
+    ];
+    const incoming = [...rows, { ...msg(8), kind: "turn.settled" }, { ...msg(9), kind: "room.routed" }];
+    expect(mergeRoomTimeline(emptyRoomTimeline(), incoming).items).toEqual(rows);
+    expect(incoming).toHaveLength(9);
   });
 });
 

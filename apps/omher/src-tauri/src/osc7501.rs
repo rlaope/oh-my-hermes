@@ -95,6 +95,13 @@ enum ScanState {
     OverEsc,
 }
 
+/// Both the status and Program Resume scanners start at ESC followed by ']'. From ground, plain
+/// text and most ANSI redraws can be skipped with bulk byte searches. A final ESC may start an OSC
+/// across two reads, and a scanner already inside a sequence must always process the next chunk.
+pub(crate) fn may_start_osc(bytes: &[u8]) -> bool {
+    bytes.contains(&0x1b) && (bytes.last() == Some(&0x1b) || bytes.contains(&b']'))
+}
+
 /// Streaming OSC 7501 scanner for PTY output chunks.
 #[derive(Debug, Clone)]
 pub struct Scanner {
@@ -115,6 +122,9 @@ impl Scanner {
 
     /// Feed a chunk of PTY bytes, invoking `on_event` for each valid OSC 7501 event found.
     pub fn feed(&mut self, mut bytes: &[u8], on_event: &mut dyn FnMut(Osc7501Event)) {
+        if self.st == ScanState::Ground && !may_start_osc(bytes) {
+            return;
+        }
         while !bytes.is_empty() {
             if self.st == ScanState::Ground {
                 match bytes.iter().position(|b| *b == 0x1b) {
