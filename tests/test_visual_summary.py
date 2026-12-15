@@ -31,6 +31,31 @@ from omh.visual_summary import (
 
 
 class VisualSummaryTests(unittest.TestCase):
+    def test_minimal_prompt_keeps_requested_direction_and_omits_inferred_styling(self) -> None:
+        args = {
+            "kind": "report",
+            "headline": "Winter league",
+            "aspect_ratio": "portrait_4_5",
+            "sections": [{"role": "metric", "title": "Basketball", "image_text": "−3.5 °C · 결승 연기"}],
+        }
+        full = build_visual_prompt_card(**args)
+        free = build_visual_prompt_card(**args, minimal=True)
+        locked = build_visual_prompt_card(**args, minimal=True, poster_archetype=full["poster_archetype"])
+        self.assertEqual(len({card["card_digest"] for card in (full, free, locked)}), 3)
+        for card in (free, locked):
+            self.assertEqual(validate_visual_prompt_card(card), [])
+            self.assertEqual(card["card_digest"], visual_card_identity_digest(card))
+            for key in ("negative_prompt", "quality_checks", "sections", "capability_detection", "not_evidence_until_observed"):
+                self.assertEqual(card[key], full[key])
+            prompt = card["generation_prompt"]
+            self.assertIn("portrait_4_5", prompt)
+            self.assertTrue(prompt.endswith("Winter league\nBasketball: −3.5 °C · 결승 연기\nOMH generated"))
+            for field in ("composition_principle", "image_strategy", "texture_finish", "visual_grammar"):
+                self.assertNotIn(full["poster_archetype_profile"][field], prompt)
+        label = full["poster_archetype_profile"]["label"]
+        self.assertNotIn(label, free["generation_prompt"])
+        self.assertIn(label, locked["generation_prompt"])
+
     def test_structured_card_contains_required_prompt_contract(self) -> None:
         card = build_visual_prompt_card(
             kind="PR",

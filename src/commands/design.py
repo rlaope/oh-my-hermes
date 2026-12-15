@@ -22,6 +22,7 @@ Examples:
   omh design data --kind font --context mobile
   omh design data --kind ux --context data-viz --json
   omh design study --surface motion --intent verify --can pixels --can playback --json
+  omh design study --surface identity --intent explore --minimal
 
 Boundary:
   Design reference rows are prepared local data. They inform a DESIGN.md contract;
@@ -97,16 +98,19 @@ def _print_ux_row(row: dict[str, object]) -> None:
 
 
 def cmd_design_study(args: argparse.Namespace) -> int:
-    study = prepare_design_study(args.surface, args.intent, tuple(args.can))
+    study = prepare_design_study(args.surface, args.intent, tuple(args.can), minimal=args.minimal)
     if _wants_json(args):
         _print_json(study)
         return 0
     print(f"Design study for {args.surface} ({args.intent})")
     print(study["method"])
     print(study["question"])
+    if study["techniques"]:
+        print("Optional approaches. Adapt, replace or skip them to suit the brief.")
     for technique in study["techniques"]:
         print(f"- {technique}")
-    print(study["challenge"])
+    if study["challenge"]:
+        print(f"Optional stress test on a copy. {study['challenge']}")
     for check in study["checks"]:
         print(f"- [{check['capability']}] {check['check']}")
         if check["missing_evidence_request"]:
@@ -146,6 +150,8 @@ def _add_design_commands(sub) -> None:
     study = design_sub.add_parser("study", help="Prepare techniques and checks for the tools available to an agent.")
     study.add_argument("--surface", choices=tuple(STUDIES), required=True)
     study.add_argument("--intent", choices=tuple(INTENTS), required=True)
+    study.add_argument("--minimal", action="store_true",
+                       help="Omit examples and the optional stress test while retaining the brief and evidence checks.")
     study.add_argument("--can", action="append", default=[], choices=tuple(CAPABILITIES),
                        help="Declared inspection capability. Repeat per capability. Defaults to text only.")
     study.add_argument("--json", action="store_true", help="Print the prepared design study as JSON.")

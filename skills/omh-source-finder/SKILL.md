@@ -17,6 +17,8 @@ metadata:
 
 Required: source target or topic, desired source kinds, source boundaries or exclusion criteria, downstream intent when known. Output: source_finder_plan/v1, source_candidate/v1, source_candidate_set/v1, source_acquisition_status/v1, downstream workflow recommendation, not-evidence boundary.
 
+For visual references, preserve provenance and usage limits. Include a different solution to the same task. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `source-finder` exists so Hermes can turn vague source discovery requests into typed candidates, acquisition status, and downstream workflow choice without pretending OMH searched, downloaded, or verified the material.

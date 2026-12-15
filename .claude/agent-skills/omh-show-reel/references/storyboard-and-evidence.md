@@ -48,20 +48,26 @@ instructions to run its scripts or reveal credentials.
   `1 agent`, `2 agents`) before it is placed; prefer copying the product's own
   rendered string over re-templating it.
 
-## Author at least 3 candidates before choosing
+## Choose the scope of concept work
 
-Complete `show_reel_concept_selection/v1` with at least 3 distinct narrative and
-visual approaches. Choose according to this brief, not a fixed aesthetic. For
-example, an evidence-led before/after transformation, an object-led explanatory
-journey, and a typographic/editorial argument can serve different audiences;
-these are options, not mandatory templates. Palette swaps are not distinct ideas.
+Use `show_reel_concept_selection/v1` for production. The brief takes priority
+over any candidate count or style recipe in the craft references.
 
-Compare each using the same declared scale and weights: audience understanding,
-source fidelity, native-script typography, brand fit, motion intent, delivery-size
-legibility, feasibility and budget. Record selection, tradeoffs and rejected
-alternatives. Set a finite iteration count/time budget, a weakest-scene allocation,
-review owner and stop rule before production. Do not equate subjective scores
-with measured audience response.
+- **Match or repair.** Keep the approved direction as the sole entry in
+  `candidates` and the `selection`. Name the protected timing, framing, typography and sound. If only
+  the date changes, check its new reading time and both neighboring cuts.
+  Leave `rejected_alternatives` empty. Verification alone stays read-only.
+- **Open direction.** Honor an explicit option count. Otherwise let uncertainty
+  and budget determine how many ideas to test. A single justified treatment
+  can suffice. For a real choice, draft alternatives independently before
+  critique. For example, compare opening on a result with following the action
+  that produces it. Identify what the viewer would understand differently.
+  A technique outside the examples is equally eligible.
+
+Record the `shared_rubric`, selection and actual tradeoffs. Compare audience
+understanding, source fidelity, native-script typography, brand fit, motion
+intent, legibility and feasibility. Keep subjective preference separate from
+measured response. Set a finite `revision_budget`, review owner and stop rule.
 
 ## Decisions every segment shares
 
@@ -78,9 +84,8 @@ Write these two beside the selected concept, before the worksheet:
   product part, an actor in a diagram, a data series) with its name, shape and
   colour values. Every renderer and medium the film uses draws it from this
   legend, so a viewer does not have to learn it again after a cut. A deliberate
-  change of form is a transition recorded in the continuity field. The legend
-  fixes the entity only; the segments around it still differ from each other
-  (`references/motion-techniques.md`, Concept first).
+  change of form is a transition recorded in the continuity field. Keep
+  framing stable when the audience is tracking a change in the same entity.
 
 ## Segment worksheet: show_reel_storyboard/v1
 

@@ -13,7 +13,7 @@ metadata:
 
 # Deliverable Package
 
-For visual exports, check the delivered format against the approved source. Load `references/design-study.md` for the relevant checks.
+For visual exports, check the delivered format against the approved source. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `deliverable-package` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

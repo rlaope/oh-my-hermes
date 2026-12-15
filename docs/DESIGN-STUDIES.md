@@ -15,10 +15,19 @@ selected executor owns implementation. The host or operator supplies the
 rendered evidence. The study neither invokes tools nor changes the existing
 [direction and revision contract](DESIGN-DIRECTION-ITERATIONS.md).
 
+Begin with the content. Leave an effective original direction alone. A
+technique is useful when it answers a question about the actual work. A
+reviewer can flag a lost label or a broken task. Preferring a particular
+palette, border or number of variants is a separate judgment. Preserve the
+user's approved direction, required facts, accessibility and rights checks.
+An explicit reference match or approved campaign can require repetition.
+
 | Material | Try when it fits | Test the result |
 | --- | --- | --- |
 | Web, native and terminal UI | Keep a stable selection through a change in density | Run the action, resize, recover from failure and check focus |
 | Poster and photo | Balance the subject against a quiet type area or use type as the image | Read at thumbnail and delivery size, compare exact copy and inspect protected edges |
+| Identity and typography | Test the silhouette under a mask or compare optical sizes on the same words | Check the approved master, counters, mixed scripts and fallback wrapping |
+| 3D and interactive scenes | Block the view with simple masses or trace a reflection across a bevel | Inspect the intended crop and extreme views, then test movement and recovery when applicable |
 | Motion and sprites | Cut on an action or follow a continuous path through the beat | Check movement and identity at transitions, then play the final result |
 | Slides and print | Keep the argument legible at the intended distance | Reopen the output and inspect fonts, page edges and evidence |
 | Charts, maps and diagrams | Align a comparison or trace a real path | Reconcile labels, scales, units and relationships with the source |
@@ -40,7 +49,24 @@ evidence. The same methods ship with portable skills even without the CLI.
 omh design study --surface web --intent explore --can pixels --can interaction
 omh design study --surface photo --intent repair --can pixels --json
 omh design study --surface motion --intent verify --can playback --json
+omh design study --surface type --intent explore --minimal --json
+omh visual prompt-card --kind meeting --headline "Library hours" --section "decision:Hours:Open until 21:00" --minimal --json
 ```
+
+Use `--minimal` for an independent attempt without a catalog example. On a
+study, it removes suggested techniques and the optional stress test. The
+task, evidence requests and capability gaps stay visible. On a prompt card
+it leaves inferred styling out of the generation prompt. The existing
+theme and archetype fields remain available as reference metadata. Send
+only the generation and negative prompts to the chosen renderer. An
+explicit `--poster-archetype` still names the required direction. Both
+paths preserve the supplied copy, format, review obligations and credit.
+
+Skills that collect captures or prepare a handoff stay within their own
+roles. A browser trace can record fonts, state and viewport. A judge
+checks the actual outcome. The same evidence may inform an accessibility
+review, which still needs its own interaction and assistive technology checks.
+Browser operation and agent evaluation retain their Hermes-only status.
 
 Choose `explore` for open composition. Use `match` to preserve an approved
 reference, `repair` for an isolated change and `verify` for read-only review.
@@ -57,6 +83,14 @@ paraphrases in one family. Reserve unseen families and include controls where
 the desired outcome is restraint. Keep all attempts, including failed ones.
 Have a reviewer compare anonymized artifacts in both orders. Check the core
 task independently from visual preference.
+
+Include a minimal attempt at the same budget. Compare first valid output,
+the best retained revision and the final revision. Track loss of variety
+across unrelated families separately from quality within a family. If extra
+guidance produces similar designs or adds cost without fixing a real
+problem, drop the intervention and repeat on fresh material. Repeat the
+comparison when changing model or renderer. A minimal run is optional in
+ordinary production and never implies permission to spend another attempt.
 
 The following command exercises the parser with **synthetic** metadata.
 
@@ -92,3 +126,11 @@ claims about a skill's effect.
   separates subject consistency, flicker and actual movement.
 - [GenEval 2](https://arxiv.org/abs/2512.16853) documents judge drift. Use
   human calibration and fresh tasks before generalizing from a comparison.
+- [Parallel prototyping](https://hci.stanford.edu/publications/2010/parallel-prototyping/ParallelPrototyping2010-final.pdf)
+  motivates independent alternatives for open briefs. [UICrit](https://people.eecs.berkeley.edu/~bjoern/papers/duan-uicrit-uist2024.pdf)
+  motivates locating feedback in the rendered work.
+- [Unicode segmentation](https://www.unicode.org/reports/tr29/),
+  [bidirectional text](https://www.w3.org/International/articles/inline-bidi-markup/),
+  [dragging alternatives](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html)
+  and [rank constraints](https://graphviz.org/docs/attrs/constraint/) inform
+  the corresponding technical checks.

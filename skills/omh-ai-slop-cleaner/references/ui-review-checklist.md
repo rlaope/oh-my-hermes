@@ -8,8 +8,7 @@ a cleanup pass treats each one.
 
 Every item is a question, not a ban. A stated reason closes it and the
 pattern stays: the brand asks for it, legibility or contrast needs it, the view
-is a dense data screen, or the project's design system says so. No reason
-means the default was never chosen, and that is the finding.
+is a dense data screen, or the project's design system says so. When intent is unclear, locate the visible harm before changing the work.
 
 ## The six prompts
 
@@ -21,7 +20,7 @@ the last three are findings it hands on.
 | Shadows everywhere | one shadow repeated on cards, icons, logos, and page backgrounds alike | delete each shadow that marks neither a raised layer nor an interaction |
 | Extreme gradients | loud multi-stop gradients on surfaces, buttons, or headline text | delete or flatten them unless the brand owns that look |
 | Stacked section labels | a small label, a heading, a subheading, and one more paragraph over each section; decorative emoji badges | delete every layer that repeats what the heading says |
-| Korean body text below 14px | Korean body copy at 11-13px | raise it to 14px; a dense data table keeps its size only with the reason written down |
+| Korean body text below 14px | Korean body copy at 11-13px | check dense Hangul and punctuation in the rendered font and fallback at the target size, then flag any loss of legibility |
 | Default palette | a framework-default blue (`#3B82F6`) or a blue-to-purple scheme nobody chose | report it; a new palette is a design decision for `omh-frontend` |
 | Uniform grid | rows of equal cards in a perfect 3 or 4 columns when the items are not equals | report it; a new layout is `omh-frontend` work |
 

@@ -17,7 +17,7 @@ metadata:
 
 Required: user request, target context, delivery or status expectation, known missing evidence. Output: deliverable-package/v1 card or guidance, next action, prepared-vs-observed boundary.
 
-For visual exports, check the delivered format against the approved source. Load `references/design-study.md` for the relevant checks.
+For visual exports, check the delivered format against the approved source. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 ## Why This Exists
 

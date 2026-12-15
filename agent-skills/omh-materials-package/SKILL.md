@@ -13,7 +13,7 @@ metadata:
 
 # Materials Package
 
-For visual materials, fit the hierarchy to viewing distance and reopen the final format. Load `references/design-study.md` for the relevant checks.
+For visual materials, fit the hierarchy to viewing distance and reopen the final format. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `materials-package` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

@@ -13,7 +13,7 @@ metadata:
 
 # Geospatial Analysis
 
-For maps, challenge the encoding, legend and spatial conclusion at different scales. Load `references/design-study.md` for the relevant checks.
+For maps, challenge the encoding, legend and spatial conclusion at different scales. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `geospatial-analysis` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

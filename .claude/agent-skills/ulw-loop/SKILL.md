@@ -14,7 +14,7 @@ metadata:
 
 # Loop
 
-For visual iterations, keep the strongest valid render and test a neighboring state. Load `references/design-study.md` for the relevant checks.
+For visual iterations, keep the strongest valid render and test a neighboring state. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `loop` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

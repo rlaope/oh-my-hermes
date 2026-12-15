@@ -13,7 +13,7 @@ metadata:
 
 # Verification Gate
 
-For visual changes, link the checked revision to a fresh render and the observed action or playback. Load `references/design-study.md` for the relevant checks.
+For visual changes, link the checked revision to a fresh render and the observed action or playback. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `verification-gate` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

@@ -13,7 +13,7 @@ metadata:
 
 # Media Input Operator
 
-For design evidence, distinguish visible text and subject detail from temporal and audio observations. Load `references/design-study.md` for the relevant checks.
+For design evidence, distinguish visible text and subject detail from temporal and audio observations. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `media-input-operator` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

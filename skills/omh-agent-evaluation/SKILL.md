@@ -17,6 +17,8 @@ metadata:
 
 Required: candidate executors or agents, task set and fixtures, success criteria and scoring rubric, allowed tools, budget, timebox, and isolation policy, observed run artifacts when comparing completed attempts. Output: paired_run_decision/v2, not-evidence boundary.
 
+For visual tasks, compare the full guidance with a minimal brief at equal cost. Calibrate preference separately from task success. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `agent-evaluation` gives OMH a way to improve executor choice empirically, not by vibes, while preserving executor-neutral product language across Codex, Claude Code, Hermes, and generic runtimes.

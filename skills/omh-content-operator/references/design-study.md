@@ -1,0 +1,70 @@
+# Design study
+
+For visual copy, test the headline, required details and next action at the actual crop and reading size.
+
+## Set the boundary
+
+Use this only for a visual task. Keep the owning skill's scope. Identify the
+audience, first read or action, protected facts and delivery conditions.
+Respect the brief, approved system, access, rights and required evidence.
+Keep private inputs in the host's working context.
+
+**Start without a recipe.** Work from the actual content first. If the
+direction already works, skip the technique lists. For an unresolved problem,
+read only the relevant section. Adapt, combine, replace or ignore every
+example. An original approach is welcome. No points for following a recipe,
+novelty alone or using more effects. Keep a working convention when it serves
+the task. Follow explicit option requests and the owning workflow's contracts.
+
+- **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
+- **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
+- **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
+- **Verify** — Review the delivered revision read-only. Name the expected result before inspection. Separate a located failure from an unobserved check and a taste preference.
+
+## Poster
+
+What should someone remember at a glance, and what must they find up close?
+
+- For an object-led exhibition, crop for a recognizable contour, let a quiet tonal field carry the title and set provenance on the same axis. Keep type clear of the contour at every crop.
+- For an event, use a scale jump between name and schedule. Align venue and date as a reading pair. For a type-led bill, let the letterforms define the image and balance their optical edges.
+- For an explanation, use a shared scale or annotated diagram. Bind each label to its mark by proximity. Keep exact copy in an editable type layer when the image model drifts.
+- For a series, carry one recognizable relationship across formats, such as the gap between title and image. Recompose the rest for each trim. Check that two events remain distinguishable in a stack.
+
+**Optional stress test** — Hide all color and shrink to feed size. If the wrong word or decorative prop wins, change area, value or alignment. Preserve required marks and original dates. An empty field can be intentional.
+
+- **pixels** — Name the first read at thumbnail size, then transcribe every visible string and compare it with the source at final size. Check punctuation, units and CJK glyphs. If unavailable, request a fresh render and a crop from the same revision.
+- **export** — Check the requested dimensions and safe crop on the delivered file. For print, use the printer's trim, bleed and profile requirements. If unavailable, request a reopened export and its inspected properties.
+
+## Type
+
+Which words carry the hierarchy, and which scripts and sizes must the type serve?
+
+- For a face with an optical size axis, compare display and text settings on the same word at its real sizes. Inspect stroke weight and open counters before adjusting tracking.
+- For mixed scripts, balance perceived size and baseline using a line with real names, figures, dates and paired punctuation. Isolate direction changes in dynamic text and inspect the logical copy order.
+- For new lettering, try supported alternate glyphs where repeated letters set the rhythm. Keep the source string selectable in live text and protect approved lettering.
+
+**Optional stress test** — Substitute the intended fallback font and expand the longest label. Check that line breaks, emphasis and the association between number and unit survive.
+
+- **pixels** — Compare glyph shapes, collisions and punctuation at final size and after wrapping. Check both the start and the end of a mixed-direction run. If unavailable, request a fresh render and a crop from the same revision.
+- **export** — For exported type, reopen with the requested font resources and compare searchable text and shaping against the source. If unavailable, request a reopened export and its inspected properties.
+
+## Run a bounded review
+
+- **Calibrate to the task.** Test the hardest small sample first, such as a
+  mixed-script line, a masked edge or a motion seam. Use the actual tools and
+  observed failure to divide work. A model name says nothing about access.
+  For limited context, keep the locked facts and one relevant check in view.
+  Move drifting text, layout or timing into editable type, grids or keyframes.
+  Never silently switch providers or spend extra attempts.
+- **Inspect independently.** Give the reviewer the brief and fresh artifact
+  without the author's pitch. Check facts, access and task success before
+  taste. Report the location or time, expected result, observed difference
+  and smallest repair. Name the successful detail to preserve. For conflicting
+  taste preferences, show the tradeoff and retain the approved direction.
+  Test destructive variants only on a copy. A text-only reviewer can prepare checks. Pixels cannot
+  prove interaction, playback or sound. Leave absent evidence unobserved.
+- **Stop deliberately.** Set an attempt budget. Change one cause, repeat the
+  matched capture and check a neighboring state. Retain the strongest valid
+  revision if the next one regresses. Stop on satisfied criteria or report
+  unresolved defects when budget runs out. Follow the owning workflow's
+  acceptance and approval requirements throughout.

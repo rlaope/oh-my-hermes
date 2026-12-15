@@ -25,15 +25,12 @@ awards need **more than 20 votes** and a judge average above 6. The 40/30/30
 split is reported rather than stated in the jury rules, so when the artifact
 depends on the ratio, mark it reported and score the axes separately too.
 
-## The bar is a pass mark, not a ranking
+## Separate the published threshold from the sample
 
-Daily winners cluster immediately above the cutoff: most sit between 8.0 and
-8.5, and a score above 8.6 is the exception. The distribution is a spike at the
-threshold because 8.0 is where the award starts. "Award-winning" therefore
-means *cleared the published floor of 8.0*, not exceptional, and a brief that
-treats it as exceptional overbuilds. The day's cut can sit higher than 8.0.
+Report the distance to the applicable threshold. A selected sample cannot
+estimate the chance of an award or what a different jury will reward.
 
-## The three axes move together
+## Check the contribution of each axis
 
 Nine sampled entries, per-axis public scores:
 
@@ -50,23 +47,14 @@ Nine sampled entries, per-axis public scores:
 | Royal Green | 6.97 | 6.97 | 6.93 | 6.96 | 0.04 |
 
 The spread between a site's own three axes has a median of 0.10 and a maximum
-of 0.50. The spread between sites is 1.94. **Axis spread is roughly a twentieth
-of site spread**, so judges rate a site, not three independent properties.
+of 0.50. Those observations describe this sample only. Recheck an unusual
+split against the actual page. A compelling visual idea can coexist with a
+broken interaction at any total.
 
-Two rules follow, and they bound how this skill reports:
-
-- Treat a lopsided profile as a reason to re-read the evidence. In the nine
-  sampled entries the largest gap between a site's own axes was 0.50, so a gap
-  above 1.0 in a self-assessment means re-check the evidence for both axes
-  before reporting it; it is not proof the scoring is wrong.
-- A weak axis is worth naming only near the threshold. MECHA is the case:
-  Innovation 0.50 below UX drags a would-be 8.2 to 8.05. Below 8.0 the axis
-  gap is not the problem, because **the whole site is the problem** and moving
-  one axis 0.1 changes nothing.
-
-Report the constraint honestly: at 7.3, say the site needs a level change, not
-an axis fix. Reserve binding-constraint language for totals inside about 0.3
-of the threshold, where a single axis can still decide it.
+For each plausible repair, multiply its estimated axis change by the stated
+weight. Show the assumption and compare it to the gap. Report ties and
+uncertainty if the evidence cannot distinguish the contributions. Never
+discount a task failure because fixing it would move the total very little.
 
 ## What winners actually ship
 
@@ -75,33 +63,23 @@ bundles:
 
 | Capability | Sites | Read |
 | --- | --- | --- |
-| `clamp()` fluid type | 8/9 | Entry fee, not innovation |
-| Self-hosted or variable font | 8/9 | Entry fee |
+| `clamp()` fluid type | 8/9 | Observed approach to responsive type |
+| Self-hosted or variable font | 8/9 | Observed font delivery |
 | `mix-blend-mode` | 6/9 | Common craft signal |
 | Lenis or GSAP motion | 6/9 | Common, not required |
 | `prefers-reduced-motion` | 6/9 | See below |
 | Three.js or WebGL | 3/9 | **Not required** |
 
-Two readings the table earns:
-
-- **Fluid type and real typography are the floor.** The one site without
-  `clamp()` and the one without a variable or self-hosted face are the bottom
-  two scores. These buy no points; their absence costs them.
-- **WebGL is not the price of Innovation.** Only a third of the sample ships
-  3D at all, and the 8.50 entry scores 8.53 on Innovation with GSAP and
-  scroll work alone. A brief that treats WebGL as the requirement is buying
-  the most expensive path to an axis that accepts cheaper ones.
+The nine sites cannot establish that a tool caused a score. Compare the
+same content at narrow and wide sizes and with fallback fonts. Check the
+intended experience with reduced motion. A legible system face or static
+composition can serve the work. No library or font technology earns points.
 
 ## What the innovation axis costs
 
-Of the six sites shipping a motion library, **three respect
-`prefers-reduced-motion` and three do not**. So the tradeoff is real at the
-cutoff: some entries do buy Innovation by dropping the media query.
-
-The two highest-scoring entries both ship heavy motion *and* respect it. That
-is the pattern worth copying — the accessible path is not the lower-scoring
-path, and the sites that skipped the query did not out-score the ones that
-kept it.
+Three of the six sites using motion libraries included
+`prefers-reduced-motion` and three did not. Inspect actual behaviour before
+judging accessibility. A media query alone cannot prove the result.
 
 The budgets stay authoritative. When an innovation move breaks one:
 

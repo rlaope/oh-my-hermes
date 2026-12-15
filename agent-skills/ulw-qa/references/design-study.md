@@ -1,0 +1,64 @@
+# Design study
+
+For visible defects, reproduce the failing state and a neighboring state. Keep visual judgment with the visual QA owner.
+
+## Set the boundary
+
+Use this only for a visual task. Keep the owning skill's scope. Identify the
+audience, first read or action, protected facts and delivery conditions.
+Respect the brief, approved system, access, rights and required evidence.
+Keep private inputs in the host's working context.
+
+**Start without a recipe.** Work from the actual content first. If the
+direction already works, skip the technique lists. For an unresolved problem,
+read only the relevant section. Adapt, combine, replace or ignore every
+example. An original approach is welcome. No points for following a recipe,
+novelty alone or using more effects. Keep a working convention when it serves
+the task. Follow explicit option requests and the owning workflow's contracts.
+
+- **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
+- **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
+- **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
+- **Verify** — Review the delivered revision read-only. Name the expected result before inspection. Separate a located failure from an unobserved check and a taste preference.
+
+## Web
+
+Which real task must survive a change in screen width?
+
+
+**Optional stress test** — Replace the hero with real long copy and remove decorative chrome. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.
+
+- **pixels** — Inspect both sides of the wrap breakpoint with fallback fonts and the longest label. Check crop, baseline and the next action. If unavailable, request a fresh render and a crop from the same revision.
+- **interaction** — Complete the primary action by keyboard, induce a recoverable failure and retry. Check the resulting state and restored focus. If unavailable, request a live task trace with the action and resulting state.
+
+## Access
+
+Which user journey fails first under a different input method or reading setting?
+
+
+**Optional stress test** — Turn off motion and remove color cues. Check the same task with keyboard only. Visible focus and a spoken announcement need separate observations.
+
+- **pixels** — Inspect at reflow width and enlarged type with real localized strings. Record hidden controls and content loss. If unavailable, request a fresh render and a crop from the same revision.
+- **interaction** — Traverse both directions, dismiss a dialog and recover from validation. Check focus returns to a useful target. If unavailable, request a live task trace with the action and resulting state.
+- **assistive-tech** — Listen to the role, name, value, status changes and error association in the specified reader. If unavailable, request observations from the relevant assistive technology in the target environment.
+
+## Run a bounded review
+
+- **Calibrate to the task.** Test the hardest small sample first, such as a
+  mixed-script line, a masked edge or a motion seam. Use the actual tools and
+  observed failure to divide work. A model name says nothing about access.
+  For limited context, keep the locked facts and one relevant check in view.
+  Move drifting text, layout or timing into editable type, grids or keyframes.
+  Never silently switch providers or spend extra attempts.
+- **Inspect independently.** Give the reviewer the brief and fresh artifact
+  without the author's pitch. Check facts, access and task success before
+  taste. Report the location or time, expected result, observed difference
+  and smallest repair. Name the successful detail to preserve. For conflicting
+  taste preferences, show the tradeoff and retain the approved direction.
+  Test destructive variants only on a copy. A text-only reviewer can prepare checks. Pixels cannot
+  prove interaction, playback or sound. Leave absent evidence unobserved.
+- **Stop deliberately.** Set an attempt budget. Change one cause, repeat the
+  matched capture and check a neighboring state. Retain the strongest valid
+  revision if the next one regresses. Stop on satisfied criteria or report
+  unresolved defects when budget runs out. Follow the owning workflow's
+  acceptance and approval requirements throughout.

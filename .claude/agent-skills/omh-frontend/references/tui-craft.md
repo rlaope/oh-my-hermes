@@ -1,37 +1,19 @@
 # TUI Craft
 
-**Hold terminal UI work to what a senior product designer at a top-tier product company — the Linear/Stripe/Supabase class — would sign off on. A default widget is
-scaffolding, not finished UI — an unstyled list, table, or panel shipped
-as it came out of the framework does not clear this bar any more than a
-default-template web page would.** The terminal is a design medium with
-its own materials — cells, box-drawing, a color budget, a keyboard — not
-a place where the taste bar stops applying.
-
-## Defaults are scaffolding
-
-Framework widgets render something so development can start; what they
-render is the placeholder, not the product. Every visible widget gets a
-deliberate pass — selection treatment, header styling, alignment,
-truncation, foreground hierarchy — or a stated decision in `DESIGN.md`
-that the default genuinely matches the contract. "It rendered" is the
-terminal's technically clean but flat: a defect to fix, not a baseline
-to accept.
+**Hold terminal UI work to clear hierarchy, legible detail and a distinctive response to the brief.** Check the actual terminal
+with focused and unfocused panes, a long selection and a narrow viewport.
+Keep a default widget when it communicates the state and supports the task.
 
 ## Borders are weight — spend them sparingly
 
-A border is the heaviest structural device a terminal has, and the
-easiest to reach for. Boxes around everything read as noise, not
-structure. Build hierarchy with spacing — blank lines, indents, column
-gutters — and a muted-color ladder first: bright foreground for primary
-content, dimmed for secondary, faint for chrome. Reserve borders for the
-one or two containers that must read as containers. Typical failure:
-every panel boxed, so no panel leads.
+Compare borders with spacing and a muted-color ladder. In a dense dashboard
+borders can separate independent streams. In a command log they can cost
+the last visible line of context. Check which pane owns the next keypress.
 
-## Name one terminal aesthetic
+## Terminal directions
 
-As with web taste directions, blending terminal aesthetics by accident
-produces mud. Name ONE in the `DESIGN.md` Overview and execute it
-consistently across every screen, prompt, help line, and empty state:
+Use these as examples. A hybrid can work when keys, labels and selection
+remain consistent across screens.
 
 - **Minimal utility** — quiet monochrome plus one accent; density and
   alignment do the hierarchy work. Typical failure: reading as unstyled
@@ -48,9 +30,9 @@ consistently across every screen, prompt, help line, and empty state:
 
 ## Box-drawing and color strategy
 
-- Pick one box-drawing family — light, heavy, double, or rounded — and
-  never mix families on one surface. Mixed corner styles are the
-  template gravity of the terminal.
+- A consistent box-drawing family makes joins easier to read. Mixed weights
+  can distinguish an active pane. Inspect corners in the fallback font and
+  confirm focus remains clear without color.
 - Decide the color floor. Truecolor is not guaranteed: define the
   palette as roles (background layers, text ladder, accent, semantic
   states), give every role a 256-color fallback, and degrade
@@ -76,19 +58,16 @@ A terminal is a grid of cells, and text is not one cell per character.
 
 ## Keyboard states are the interaction states
 
-There is no pointer. Focus, selection, and activation must each be
-visible at a glance — a focus treatment that is only the hardware cursor
-fails on sight. Cover focused, selected, active, disabled, loading,
-empty, and error treatments for every interactive widget, and keep the
-available keys discoverable on screen — a help line or footer — not
-memorized folklore.
+Test without a pointer. Make focus, selection and activation distinguishable
+and expose available keys. When mouse input is supported, test click, drag
+and wheel behaviour separately, including return to keyboard control.
 
 ## Verify at named sizes — the pasted render is the screenshot
 
 Terminal work has a screenshot-equivalent: rendered output captured at
-an explicit size. Verification renders at 80x24 and 120x40 minimum —
-plus the sizes the product actually targets — and pastes the captured
-output as evidence. A claim without a pasted render at a named size is a
+an explicit size. Use the supported sizes, including a short terminal and a
+wide one where applicable. Start with 80x24 and 120x40 when unspecified.
+Keep the pasted render and dimensions. Without them the result remains a
 prepared claim, not an observed one.
 
 ## Short-terminal squeeze — a named defect class
@@ -97,28 +76,23 @@ When height shrinks, something must yield, and unowned yielding is the
 defect: docked chrome crushing the content area, prompts pushed out of
 view, scroll regions collapsing to zero. Decide in `DESIGN.md` which
 region owns flexibility, what collapses first, and the minimum height
-below which the surface degrades gracefully instead of breaking. The
-80x24 render is the check that this decision was actually made.
+below which the surface degrades gracefully instead of breaking. Verify the transition just above and below that boundary.
 
-## Anti-slop checklist — TUI rejects
+## Anti-slop checklist — TUI review
 
-These extend the anti-slop checklist in `taste-foundations.md`; reject
-on sight:
+These extend the anti-slop checklist in `taste-foundations.md`. Locate
+the user-visible failure before prescribing a change.
 
-- Unstyled default widget: a framework list, table, or panel shipped
-  with its out-of-the-box styling.
-- Border noise: boxes as the only structural device, panels boxed by
-  reflex, mixed box-drawing families on one surface.
-- Colorless hierarchy: everything at default foreground, or one accent
-  doing every job with no muted ladder beneath it.
+- Unstyled default widget: a selected row loses its marker on blur.
+- Border noise: adjacent boxes make ownership of content ambiguous.
+- Colorless hierarchy: status and selection become indistinguishable.
 - Truecolor gamble: a palette that quantizes to mud on a 256-color
   terminal because no fallback was ever chosen.
 - Cursor-only focus: interactive widgets whose focus state is invisible
   without hunting for the hardware cursor.
 - Keybinding folklore: interactions that exist but appear nowhere on
   screen.
-- One-size render: verified only in the author's terminal, with no
-  80x24 or 120x40 evidence.
+- One-size render: missing evidence at a required terminal size.
 - Squeeze blindness: a short terminal crushing chrome into content
   because no region was chosen to yield.
 

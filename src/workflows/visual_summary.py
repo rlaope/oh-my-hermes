@@ -662,6 +662,7 @@ def build_visual_prompt_card(
     aspect_ratio: str = "auto",
     visual_format: str = "auto",
     poster_archetype: str = "auto",
+    minimal: bool = False,
     sections: list[dict[str, str]] | None = None,
     source_text: str = "",
     capability_state: str = "unknown",
@@ -784,6 +785,8 @@ def build_visual_prompt_card(
             theme,
             resolved_poster_archetype,
             density_rule,
+            minimal=minimal,
+            requested_archetype=poster_archetype,
         ),
         "negative_prompt": (
             "Do not invent facts, owners, decisions, test results, approvals, or delivery claims. "
@@ -805,6 +808,16 @@ def build_visual_prompt_card(
             "delivered",
         ],
     }
+    if minimal:
+        # Preserve the card's reference inventory for existing consumers. Only
+        # the copy and explicit constraints travel to the image generator.
+        record["style_direction"]["guidance"] = "minimal"
+        record["layout"]["composition_rule"] = "Keep supplied text legible and use the supplied dimensions."
+        record["layout"]["poster_archetype_rule"] = (
+            "Use the requested archetype without copying the catalog examples."
+            if poster_archetype != "auto" else
+            "The inferred archetype and theme are metadata only. Compose freely from the brief."
+        )
     if created_at is not None:
         record["created_at"] = created_at
     record["card_id"] = card_id or new_visual_card_id(source_kind, payload=_visual_card_identity_payload(record))
@@ -1456,9 +1469,29 @@ def _generation_prompt(
     theme: dict[str, Any],
     archetype: str,
     density_rule: str,
+    *,
+    minimal: bool,
+    requested_archetype: str,
 ) -> str:
     profile = _FORMAT_PROFILES[visual_format]
     poster = _POSTER_ARCHETYPE_PROFILES[archetype]
+    copy = [
+        "",
+        headline,
+        *(f"{section['title']}: {section['image_text']}" for section in sections),
+        _DEFAULT_VISUAL_MARK,
+    ]
+    if minimal:
+        directions = [f"Create a {aspect_ratio} {profile['label']}. Use language mode {language}."]
+        if requested_archetype != "auto":
+            directions.append(f"Requested direction: {poster['label']}.")
+        return "\n".join([
+            *directions,
+            density_rule,
+            "Choose a composition that serves the content. Typeset only the following lines. "
+            "Preserve every name, number, unit, qualifier and glyph exactly. Keep the final credit small and legible.",
+            *copy,
+        ])
     directions = [
         f"Create a {aspect_ratio} {profile['label']} for {kind}. Use language mode {language}.",
         f"Poster archetype contract ({POSTER_ARCHETYPE_SCHEMA_VERSION}): {poster['label']}.",
@@ -1488,10 +1521,7 @@ def _generation_prompt(
         "Only typeset the copy below, preserving every name, number, unit, qualifier and glyph exactly. "
         "Use the first title as a source label and the final detail as a footer when appropriate. "
         "Keep the final credit small and legible. Add no other text.",
-        "",
-        headline,
-        *(f"{section['title']}: {section['image_text']}" for section in sections),
-        _DEFAULT_VISUAL_MARK,
+        *copy,
     ))
     return "\n".join(directions)
 

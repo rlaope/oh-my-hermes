@@ -21,7 +21,7 @@ holds the workflow-specific detail without copying those shared rails.
 Good example:
 
 - Prompt: Create a 20-second muted product showcase video for a Japanese audience using these approved screenshots and English brand names.
-- Expected behavior: Verify sources and locale, compare three concepts, direct segments, author motion with available tools, inspect the measured export, and deliver sources with honest gaps.
+- Expected behavior: Verify sources and locale, compare possible openings, direct segments, author motion with available tools, inspect the measured export, and deliver sources with honest gaps.
 - Why: An authored time-based showcase needs one coherent production method, not only an image prompt or critique.
 
 Bad example:
@@ -33,7 +33,7 @@ Bad example:
 ## Completion Checklist
 
 - Brief, source rights, selected concept and per-segment art direction exist; current explicit audience language beats stable preferences and user language, with reply and each content track kept separate.
-- Actual style frames, draft playback, keep/fix/rebuild, weakest-scene revision and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
+- Actual style frames, draft playback, keep/fix/rebuild, weakest-scene review and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
 - Requested video and source package are generated and transferred only when receipts exist; source package is reproducible and rights-cleared, and every missing evidence item remains named.
 
 ## Recovery Notes
@@ -54,8 +54,8 @@ Reasoning demand: `standard`
 
 Quality bar:
 
-- A product, brand or work film requires at least 3 distinct concept candidates, per-segment art direction and source-grounded motion; an idea video selects one concept with recorded assumptions. Never force a fixed palette or visual style, and let an explicit duration, format or audio request override every idea-lane default.
-- Use keep/fix/rebuild critique and a weakest-scene revision budget; reject repeated headline/card/rail grammar, require delivery-size moving evidence and both rebuilt cut boundaries. Technical metrics never fill independent artistic, playback or listening verdicts.
+- Preserve the approved direction for a match or repair. Use independent options for open decisions and record the selection, assumptions and per-segment art direction. Preserve source-grounded motion and explicit duration, format and audio requirements.
+- Use keep/fix/rebuild critique and a weakest-scene revision budget. Require delivery-size moving evidence and check both cut boundaries after a change. Technical metrics never fill independent artistic, playback or listening verdicts.
 - Read `references/assets-and-rights.md`, `references/render-qa-delivery.md` and `references/source-package.md` before export and delivery; missing required evidence keeps HOLD, never fabricated success.
 
 Handoff policy:

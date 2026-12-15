@@ -576,7 +576,7 @@ _HARNESSES = [
             "Use meeting, PR, issue, research, report, and release format profiles instead of one fixed grid.",
             "Match the supplied subject and selected archetype. Use a premium background plate, material detail, camera treatment and lighting only where photography serves the brief.",
             "Use poster archetypes as distinct visual grammar, not color presets: sports_event should feel like an event poster, luxury_lookbook like a lookbook, technical_brutalist like a systems poster, and data_infographic like an analysis poster.",
-            "Reject color-only restyling. Let graphic compositions use type, diagrams and negative space. Remove unsupported props and template headings.",
+            "Honor an isolated palette edit. For an open direction, choose the minimal prompt to leave composition free. Keep inferred styling out of that prompt. Preserve explicit direction and remove unsupported props and template headings.",
             "Use supplied labels and details for the source badge and evidence footer. Keep the OMH generated mark unless removal was requested.",
             "Keep visual card copy source-faithful and readable at the selected aspect ratio; extend only a flexible canvas. Keep fixed ratios and seek approved shorter copy when needed.",
             "Represent structured sections and extractive drafts separately.",

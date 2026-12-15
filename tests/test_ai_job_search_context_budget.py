@@ -230,8 +230,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 555537 -> 559962 and 148315 -> 149232, digests re-derived: heretic adds one row to each producer
             # (+4425 and +917 with separators); dropping only that row reproduces 1680cf56...95cb2 at 555537
             # and b8cefdf3...7fbf4 at 148315.
-            (skill_capabilities, 559962, FULL_ROW_DELTA_CAP,
-             'b64e383badb596038d29d6390048e892e3230c84ef95e3cfebf19631bbe3af0e',
+            # 559962 -> 558710 for the shorter design quality bars. The
+            # standalone rows and the bounded job-search row are unchanged.
+            (skill_capabilities, 558710, FULL_ROW_DELTA_CAP,
+             '663c2a9f87fb88baf2e8cdfb412de06b1ea4985f780f5ca2f6cf6f93e4a7cce9',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 149232, STANDALONE_ROW_DELTA_CAP,
              '99123fd60d5c3e9dd59d1f5bdcc013c725d17b300a92e1cbb53976bc40795c94',
@@ -661,7 +663,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # only model-setup moved; the pin before it was de2c456c...11cd.
         # Re-derived for #3609. Only dag-ulw's joined-turn batching guidance moved.
         # Re-derived for the design study pointers and medium-specific quality bars.
-        self.assertEqual(_digest(legacy_hashes), '0c867b897be08229912a53dce5530a85f69ddbb51eb95692f096c144cb002433')
+        self.assertEqual(_digest(legacy_hashes), '8ee61cf93c57a2881e482651c4cb3c731aa82458495adee4f504f2a605cd9c3d')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

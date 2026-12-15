@@ -13,7 +13,7 @@ metadata:
 
 # Sprite Forge
 
-Prove the key pose, contact and pivot through the loop at game scale. Load `references/design-study.md` for the relevant checks.
+Prove the key pose, contact and pivot through the loop at game scale. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `sprite-forge` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

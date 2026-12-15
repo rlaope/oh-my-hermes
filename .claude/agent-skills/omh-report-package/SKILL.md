@@ -13,7 +13,7 @@ metadata:
 
 # Report Package
 
-For visual reports, preserve the comparison and its source across page breaks. Load `references/design-study.md` for the relevant checks.
+For visual reports, preserve the comparison and its source across page breaks. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `report-package` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

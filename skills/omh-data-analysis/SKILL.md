@@ -17,7 +17,7 @@ metadata:
 
 Required: user request, target context, delivery or status expectation, known missing evidence. Output: data_analysis_task_card/v1, dataset_scope/v1, analysis_method_plan/v1, operations_data_harness/v1, product_evidence_loop/v1, analysis_result_summary/v1 when observed, next action, prepared-vs-observed boundary.
 
-For charts, test whether a reader can recover a value and its uncertainty. Load `references/design-study.md` for the relevant checks.
+For charts, test whether a reader can recover a value and its uncertainty. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 ## Why This Exists
 

@@ -17,7 +17,7 @@ metadata:
 
 Required: user request, target context, delivery or status expectation, known missing evidence. Output: media_input_task_card/v1, media_source_scope/v1, transcript_boundary/v1, media_summary_plan/v1, media_result_manifest/v1 when observed, next action, prepared-vs-observed boundary.
 
-For design evidence, distinguish visible text and subject detail from temporal and audio observations. Load `references/design-study.md` for the relevant checks.
+For design evidence, distinguish visible text and subject detail from temporal and audio observations. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 ## Why This Exists
 

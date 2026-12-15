@@ -13,6 +13,8 @@ metadata:
 
 # Ultraqa
 
+For visible defects, reproduce the failing state and a neighboring state. Keep visual judgment with the visual QA owner. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `ultraqa` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

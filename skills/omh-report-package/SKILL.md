@@ -17,7 +17,7 @@ metadata:
 
 Required: audience, reporting period or scope, supplied facts with targets or prior-period figures, missing data or assumptions. Output: report package, PPT-ready Markdown or JSON outline, assumptions and missing-input list, optional achievements badge section sourced from `omh achievements export --format md` when requested.
 
-For visual reports, preserve the comparison and its source across page breaks. Load `references/design-study.md` for the relevant checks.
+For visual reports, preserve the comparison and its source across page breaks. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 ## Why This Exists
 

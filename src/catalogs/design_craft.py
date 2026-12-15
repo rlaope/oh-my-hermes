@@ -28,6 +28,7 @@ STUDIES = {
             "For comparison, align values on a common baseline with tabular figures. Keep row identity visible while scrolling. Move secondary fields into a disclosure before compressing the key pair.",
             "For discovery, compose a single editorial opening around a decisive detail. Direct the crop separately at narrow widths with picture sources. Reserve aspect ratio and give the next action a stable location while media loads.",
             "For repeated work, keep the selection and primary control in a stable rail. Preserve filter, focus and scroll on return from detail. Expose empty, pending, failure and retry in the same region.",
+            "For a reusable block, let the containing column trigger a layout change. Put it in a sidebar and main column at the same viewport width. Choose a breakpoint where real content starts to collide.",
         ),
         "Replace the hero with real long copy and remove decorative chrome. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.",
         (
@@ -40,6 +41,7 @@ STUDIES = {
         (
             "Align status, action and value in stable columns. Collapse secondary detail first. Reserve the cursor cell and keep the active command visible when output grows.",
             "Use a textual marker beside color. Check measured display cells for wide glyphs, combining marks and fallback symbols before drawing a border or ellipsis.",
+            "Truncate at extended grapheme boundaries, then measure occupied cells in the target terminal. Place a cursor after a joined emoji and a combining sequence. A text cluster may span several cells.",
         ),
         "Resize through a column boundary while an item is selected. Disable color and use mixed-width text. Check that the same item remains identifiable.",
         (
@@ -52,6 +54,7 @@ STUDIES = {
         (
             "Group by real ownership, order the main path consistently and route return edges outside it. Label direction and the meaning of arrows once.",
             "For a crowded graph, remove incidental detail within the agreed scope before shrinking labels. Keep the source graph and disclose collapsed nodes or omitted links.",
+            "In a ranked sequence, keep a feedback edge visible while excluding it from rank assignment when it inverts the main flow. A peer network may have no rank at all.",
         ),
         "Trace a forward path and a dependency that crosses a boundary against the source. Check that nearby labels cannot attach to the wrong edge.",
         (
@@ -64,6 +67,7 @@ STUDIES = {
         (
             "Use platform text roles and semantic colors. Let adjacent labels stack as type grows and preserve source order through the size change.",
             "For navigation across panes, carry selection into detail and back. Use depth only to explain placement. Provide a stationary change of emphasis under Reduce Motion.",
+            "For a hardware keyboard, group related controls by task. Test directional travel inside each group and traversal between groups. Watch for a focus move that accidentally commits a selection.",
         ),
         "Exercise the longest supported content size, increased contrast and a compact window. A desktop menu translated literally into a phone toolbar may hide the primary command.",
         (
@@ -78,6 +82,7 @@ STUDIES = {
             "For an object-led exhibition, crop for a recognizable contour, let a quiet tonal field carry the title and set provenance on the same axis. Keep type clear of the contour at every crop.",
             "For an event, use a scale jump between name and schedule. Align venue and date as a reading pair. For a type-led bill, let the letterforms define the image and balance their optical edges.",
             "For an explanation, use a shared scale or annotated diagram. Bind each label to its mark by proximity. Keep exact copy in an editable type layer when the image model drifts.",
+            "For a series, carry one recognizable relationship across formats, such as the gap between title and image. Recompose the rest for each trim. Check that two events remain distinguishable in a stack.",
         ),
         "Hide all color and shrink to feed size. If the wrong word or decorative prop wins, change area, value or alignment. Preserve required marks and original dates. An empty field can be intentional.",
         (
@@ -91,6 +96,7 @@ STUDIES = {
             "For reflective objects, shape the reflection with a large source and a dark flag. Preserve a sharp edge highlight, contact shadow and coherent horizon. For rough surfaces, rake light across the texture without crushing the shadow side.",
             "For portraits or documentary work, choose viewpoint for perspective first and framing second. Lock identity, gesture, light direction and context. Retain natural texture and avoid an invented setting that changes the story.",
             "For a local edit, scope the mask to the change plus affected shadow or reflection. Keep protected text and logos on their original layers. Match edge softness, grain and white balance at the seam.",
+            "Align before and after layers and inspect a difference blend over protected areas. Separate exposure changes from shifted outlines, repeated texture or altered lettering. If exact pixels matter, restore them from the original.",
         ),
         "Account for count, attributes, occlusions and spatial relations one by one. A plausible-looking replacement can change the subject. If editing is unavailable, deliver the brief and keep the original intact.",
         (
@@ -104,6 +110,8 @@ STUDIES = {
             "For a reveal, stage anticipation, action and a readable settle. Hold a tracking point through the cut or redirect the eye deliberately. Establish scale with relative motion between near and far objects.",
             "For an explanation, cut on a causal action and let the result breathe. A sound lead can announce the next scene, a sound tail can carry continuity. Keep real product sound and timing faithful.",
             "For a loop, match position and velocity at the seam and avoid a duplicate endpoint. For an interface, replace travel with an immediate state cue under reduced motion.",
+            "Shape the spatial path separately from timing. Inspect displacement across the settle for an unintended stop. Keep a stepped cadence where the performance calls for it.",
+            "When speech competes with music, lower the bed around the phrase. Tune recovery across short gaps to avoid pumping. Listen to the first consonant and the tail on the intended speaker.",
         ),
         "Try the sequence muted. Test the intended change as well as stability so a frozen shot cannot win on flicker alone. Duration alone does not choose an editing style.",
         (
@@ -117,6 +125,7 @@ STUDIES = {
         (
             "Block silhouette, contact, passing pose and recovery before adding clusters of light. Keep the ground contact and pivot consistent with intended root travel.",
             "Hold the anticipation and compress the breakdown for a sharp action. For a loop, distribute travel across the wrap and keep the last frame distinct from the first.",
+            "If odd and even frame sizes alternate, test half-pixel pivots with the camera moving at 1x. For pixel art, snap the rendered edge while preserving simulation position. Smooth painted motion may need subpixel travel.",
         ),
         "Flip direction and switch to a contrasting ground. A centered frame rectangle can hide a drifting foot or cropped trail.",
         (
@@ -129,6 +138,7 @@ STUDIES = {
         (
             "Use a claim and its strongest evidence on one spread. Carry an aligned axis across successive comparisons. Reveal one changed variable at a time.",
             "For reading decks, move qualifications beside the figure and provide a source trail. For talks, put supporting detail in speaker notes and check the silent slide still communicates the claim.",
+            "Group each figure with its annotations for reading order. Recheck builds after grouping. Give slides distinct accessible titles. Walk the sequence without the visual layout and check the conclusion still follows from its evidence.",
         ),
         "Read only titles in sequence, then remove the dominant illustration. If the argument breaks, repair the order or the evidence before restyling.",
         (
@@ -141,6 +151,7 @@ STUDIES = {
         (
             "Set a repeatable text measure and baseline. Anchor captions to their figure, reserve a folio zone and keep a heading with the first lines it introduces.",
             "For a fold or bound spread protect the gutter. Keep continuous-tone work and small vector type separate. Follow the supplier's trim, bleed, ink and color-profile instructions.",
+            "For press output, toggle individual plates and simulate overprint to catch disappearing light type, unexpected spot ink or a knockout. Resolve uncertain separations with the printer.",
         ),
         "Replace a short heading with a long translation and cross a page break. Keep numbers with units and table headers with data. A screen preview cannot prove print color.",
         (
@@ -153,6 +164,7 @@ STUDIES = {
         (
             "For ranking use aligned positions with direct labels. Keep the bar origin honest. For trends align time intervals and show gaps. Use small multiples with shared scales for overlapping series.",
             "For uncertainty, show the interval and name its meaning. Distinguish missing, suppressed and zero values. Put units and source beside the claim and supply an equivalent table.",
+            "Keep ordered categories in their domain order. When estimates could trade places, inspect uncertainty in the difference before naming a winner. A sorted set of point estimates alone cannot settle that question.",
         ),
         "Swap category order and remove hue. If the conclusion changes, inspect the baseline, sorting, annotation and denominator before styling.",
         (
@@ -165,6 +177,7 @@ STUDIES = {
         (
             "Use proportional symbols for counts and normalized areas for comparable rates. Label the denominator, projection, interval bounds and missing values.",
             "For navigation, separate the route from context by stroke hierarchy. Preserve landmarks through scale changes and label the route without collision.",
+            "When comparing land area, try an equal-area projection and check a high-latitude pair against source areas. For a local route, preserving turns or distance can matter more.",
         ),
         "Change class breaks or zoom. Flag a conclusion that depends on one arbitrary cut or on the apparent size of a region.",
         (
@@ -178,6 +191,7 @@ STUDIES = {
             "Trace entry, operation, status and recovery. Keep focus visible above sticky layers. Use a persistent label and attach the error and recovery step to its field.",
             "For web text, test increased line, paragraph, letter and word spacing together where applicable. At 320 CSS px allow local scrolling for genuinely two-dimensional content while the surrounding reading flow reflows.",
             "For localization, keep names, units and punctuation together where the script requires. Check real glyph coverage, bidirectional runs and the longest translation before adjusting type size.",
+            "For a drag interaction, offer a tap or click path where dragging is incidental. Complete the task once with a single pointer without dragging and separately by keyboard.",
         ),
         "Turn off motion and remove color cues. Check the same task with keyboard only. Visible focus and a spoken announcement need separate observations.",
         (
@@ -186,11 +200,53 @@ STUDIES = {
             Probe("assistive-tech", "Listen to the role, name, value, status changes and error association in the specified reader."),
         ),
     ),
+    "identity": Study(
+        "What must still identify the organization when the medium, size or palette changes?",
+        (
+            "For a new mark, reduce it to a silhouette and inspect the smallest enclosed spaces in reverse and one ink. Draw a small-use variant only if the identity system permits it.",
+            "For a campaign, carry a distinctive relationship such as type rhythm, crop or negative space through a wide masthead and a narrow tile. Allow the layout to change around that constant.",
+            "For an existing brand, place the supplied master at its intended size. Use authorized variants and exclusion zones. Keep experimental lettering outside the locked mark.",
+            "For an app icon, preview the platform's mask and tint on the smallest home screen target. Adjust the safe area if the identifying feature disappears.",
+        ),
+        "Cover the name on a working copy. Compare what remains with a neighboring brand and a different item in the same series. Record confusion or lost distinctions.",
+        (
+            Probe("pixels", "Inspect the smallest intended use on light and dark grounds. Compare counters, clear space and approved color roles with the master."),
+            Probe("export", "Reopen the delivered variants. Check view boxes, clipping, embedded assets, curves and the specified color space."),
+        ),
+    ),
+    "type": Study(
+        "Which words carry the hierarchy, and which scripts and sizes must the type serve?",
+        (
+            "For a face with an optical size axis, compare display and text settings on the same word at its real sizes. Inspect stroke weight and open counters before adjusting tracking.",
+            "For mixed scripts, balance perceived size and baseline using a line with real names, figures, dates and paired punctuation. Isolate direction changes in dynamic text and inspect the logical copy order.",
+            "For new lettering, try supported alternate glyphs where repeated letters set the rhythm. Keep the source string selectable in live text and protect approved lettering.",
+        ),
+        "Substitute the intended fallback font and expand the longest label. Check that line breaks, emphasis and the association between number and unit survive.",
+        (
+            Probe("pixels", "Compare glyph shapes, collisions and punctuation at final size and after wrapping. Check both the start and the end of a mixed-direction run."),
+            Probe("export", "For exported type, reopen with the requested font resources and compare searchable text and shaping against the source."),
+        ),
+    ),
+    "scene": Study(
+        "What should the camera reveal, and which changes in depth or light communicate it?",
+        (
+            "Block the camera with simple masses first. Separate a key silhouette from a tangent by moving the viewpoint. Compare near and far relationships before changing field of view.",
+            "For polished material, shape a highlight with a broad source and a dark reflection. Inspect its travel across a bevel while orbiting. For flat or unlit work use value grouping or overlap instead.",
+            "For an interactive view, preserve a landmark across camera changes and constrain near clipping around the object of interest. Test the most extreme reachable angle.",
+            "For a physically shaded render, treat normal and displacement inputs as data. Isolate material changes with a matte and inspect moving edges for artifacts from blur or a bad color transform.",
+        ),
+        "Compare the intended opening crop with an edge view and a narrow frame. Check for accidental intersections, disappearing features and a focal change caused by camera motion.",
+        (
+            Probe("pixels", "Inspect silhouette, contact, occlusion and the brightest edge at the target projection and resolution."),
+            Probe("interaction", "For a navigable scene, move to a boundary and return. Confirm camera recovery, input response and selection."),
+            Probe("playback", "For moving shots, track the focal point through the fastest move. Check clipping, texture shimmer and exposure changes in motion."),
+        ),
+    ),
 }
 
 
 INTENTS = {
-    "explore": "Lock facts and audience. Before consulting examples, sketch from the content. Contrast two structures by focal order and a second variable such as crop, sequencing or interaction. Render options before presenting a choice.",
+    "explore": "Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.",
     "match": "Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.",
     "repair": "Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.",
     "verify": "Review the delivered revision read-only. Name the expected result before inspection. Separate a located failure from an unobserved check and a taste preference.",
@@ -206,7 +262,9 @@ CAPABILITIES = {
 }
 
 
-def prepare_design_study(surface: str, intent: str, capabilities: tuple[str, ...] = ()) -> dict[str, object]:
+def prepare_design_study(
+    surface: str, intent: str, capabilities: tuple[str, ...] = (), *, minimal: bool = False
+) -> dict[str, object]:
     """Select a bounded method. Available tools are never observations."""
     if surface not in STUDIES or intent not in INTENTS or set(capabilities) - CAPABILITIES.keys():
         raise ValueError("Unknown design surface, intent or capability")
@@ -218,8 +276,8 @@ def prepare_design_study(surface: str, intent: str, capabilities: tuple[str, ...
         "intent": intent,
         "method": INTENTS[intent],
         "question": study.question,
-        "techniques": list(study.techniques) if intent == "explore" else [],
-        "challenge": study.challenge,
+        "techniques": list(study.techniques) if intent == "explore" and not minimal else [],
+        "challenge": "" if minimal else study.challenge,
         "checks": [
             {
                 "capability": probe.capability,

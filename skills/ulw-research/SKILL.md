@@ -15,6 +15,8 @@ metadata:
 
 # Research
 
+For design research, seek disconfirming examples and distinguish observed behavior from stylistic inference. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is a Hermes-native `research` workflow skill.
 
 ## Why This Exists

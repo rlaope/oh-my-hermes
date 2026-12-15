@@ -24,7 +24,7 @@ from omh.skills.render import DESIGN_NAMED_BAR, design_reference_templates
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-FLAT_FAILS = "technically clean but flat"
+TASK_FIT = "audience's task"
 
 
 def _unwrapped(content: str) -> str:
@@ -256,17 +256,11 @@ class DesignSystemContractTests(unittest.TestCase):
 
 
 class TasteFoundationsTests(unittest.TestCase):
-    def test_the_bar_is_named_and_flatness_fails(self) -> None:
-        content = _reference("frontend", "references/taste-foundations.md")
+    def test_examples_are_optional_and_repairs_retain_the_existing_direction(self) -> None:
+        content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
         self.assertIn(DESIGN_NAMED_BAR, content)
-        self.assertIn("flatness is a defect", content)
-
-    def test_primary_direction_with_declared_borrowing(self) -> None:
-        # Exactly-one would make a hybrid brief unrepresentable; the rule is
-        # one PRIMARY direction plus named borrowed elements.
-        content = _reference("frontend", "references/taste-foundations.md")
-        self.assertIn("Name one primary direction", content)
-        self.assertIn("borrowed from another direction", content)
+        self.assertIn("established direction for a repair", content)
+        self.assertIn("combined, adapted or set aside", content)
         for direction in ("Operational", "Minimalist", "Premium", "Bold"):
             self.assertIn(direction, content, direction)
 
@@ -287,40 +281,18 @@ class TasteFoundationsTests(unittest.TestCase):
         content = _reference("frontend", "references/taste-foundations.md")
         self.assertIn("visual symmetry never outranks that sequence", _unwrapped(content))
 
-    def test_the_model_default_prior_is_named_with_both_its_fits(self) -> None:
-        # The prior arrives whether or not anyone chose it, so the reference
-        # has to name it AND split the briefs it serves from the ones it
-        # actively damages. Naming only the aesthetic would read as a
-        # recommendation.
+    def test_operational_fit_depends_on_legible_status_and_figures(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
-        self.assertIn("A coding model does not start neutral", content)
-        for token in ("cream", "serif display", "terracotta"):
-            self.assertIn(token, content, token)
-        self.assertIn("It suits", content)
-        self.assertIn("It is a failure mode", content)
-        for suited in ("editorial", "portfolio", "hospitality"):
-            self.assertIn(suited, content, suited)
-        for failing in ("dashboards", "developer tools", "fintech", "data-dense"):
-            self.assertIn(failing, content, failing)
+        self.assertIn("status remains distinct", content)
+        self.assertIn("figures line up", content)
+        self.assertIn("existing palette and typeface", content)
+        self.assertIn("chosen tokens in `DESIGN.md`", content)
 
-    def test_a_negation_is_not_an_override_without_tokens(self) -> None:
-        # "don't make it look AI" swaps one fixed default for the next one;
-        # the override only becomes actionable as a hex palette plus a
-        # typeface stack written into the contract.
+    def test_review_prompts_locate_harm_and_keep_valid_choices(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
-        self.assertIn("Overriding the default takes tokens, not negations", content)
-        self.assertIn("A negation names what to stop; it never names where to go", content)
-        self.assertIn("a palette as hex", content)
-        self.assertIn("a typeface stack", content)
-        self.assertIn("Those land in `DESIGN.md` as `colors:`, `typography:`, `rounded:`, and `spacing:` tokens", content)
-
-    def test_review_prompts_are_questions_not_a_second_ban_list(self) -> None:
-        # These patterns are legitimate when something chose them, so they
-        # ship as review questions a stated reason closes - separate from the
-        # reject-on-sight checklist above them.
-        content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
-        self.assertIn("Review prompts — not bans", content)
-        self.assertIn("They are the ones that show up when nothing chose them", content)
+        self.assertIn("Retain aligned peers", content)
+        self.assertIn("monochrome", content)
+        self.assertIn("actual font and fallback", content)
         for prompt in (
             "Framework blue",
             "`#3B82F6`",
@@ -330,25 +302,20 @@ class TasteFoundationsTests(unittest.TestCase):
             "Shadows on every surface",
             "Eyebrow, title, description",
             "The uniform grid",
-            "CJK body under 14px",
+            "CJK body size",
         ):
             self.assertIn(prompt, content, prompt)
         self.assertIn("bento", content)
-        self.assertIn("14px floor for Korean body text", content)
 
 
 class TuiCraftTests(unittest.TestCase):
-    def test_the_bar_is_named_and_defaults_are_scaffolding(self) -> None:
-        content = _reference("frontend", "references/tui-craft.md")
+    def test_default_widgets_and_mixed_borders_are_evaluated_in_context(self) -> None:
+        content = _unwrapped(_reference("frontend", "references/tui-craft.md"))
         self.assertIn(DESIGN_NAMED_BAR, content)
-        self.assertIn("scaffolding, not finished UI", _unwrapped(content))
-        self.assertIn("a defect to fix, not a baseline to accept", _unwrapped(content))
-
-    def test_borders_spacing_and_one_named_aesthetic(self) -> None:
-        content = _reference("frontend", "references/tui-craft.md")
-        self.assertIn("spend them sparingly", content)
+        self.assertIn("Keep a default widget", content)
+        self.assertIn("Mixed weights", content)
+        self.assertIn("focus remains clear without color", content)
         self.assertIn("muted-color ladder", content)
-        self.assertIn("Name one terminal aesthetic", content)
         for aesthetic in ("Minimal utility", "Modern product", "Retro terminal", "Dense operational"):
             self.assertIn(aesthetic, content, aesthetic)
 
@@ -356,17 +323,18 @@ class TuiCraftTests(unittest.TestCase):
         content = _reference("frontend", "references/tui-craft.md")
         self.assertIn("box-drawing family", content)
         self.assertIn("256-color fallback", content)
-        self.assertIn("There is no pointer", _unwrapped(content))
+        self.assertIn("Test without a pointer", content)
+        self.assertIn("return to keyboard control", content)
         self.assertIn("Cursor-only focus", content)
 
     def test_verification_names_sizes_and_the_squeeze_defect_class(self) -> None:
         content = _reference("frontend", "references/tui-craft.md")
-        self.assertIn("80x24 and 120x40 minimum", _unwrapped(content))
+        self.assertIn("80x24 and 120x40 when unspecified", _unwrapped(content))
         self.assertIn("screenshot-equivalent", content)
         self.assertIn("Short-terminal squeeze", content)
         self.assertIn("prepared claim, not an observed one", _unwrapped(content))
 
-    def test_tui_rejects_extend_the_anti_slop_checklist(self) -> None:
+    def test_tui_review_extends_the_anti_slop_checklist(self) -> None:
         content = _reference("frontend", "references/tui-craft.md")
         self.assertIn("extend the anti-slop checklist in `taste-foundations.md`", _unwrapped(content))
         for marker in (
@@ -388,11 +356,13 @@ class TuiCraftTests(unittest.TestCase):
 
 
 class ScreenshotLoopTests(unittest.TestCase):
-    def test_the_loop_captures_named_widths_until_the_list_is_empty(self) -> None:
+    def test_the_loop_preserves_approved_differences_and_exposes_exhaustion(self) -> None:
         content = _reference("frontend", "references/screenshot-loop.md")
         self.assertIn(DESIGN_NAMED_BAR, _unwrapped(content))
         self.assertIn("1440px, 768px, and 375px", _unwrapped(content))
-        self.assertIn("Exit only when the difference list is empty", _unwrapped(content))
+        self.assertIn("approved differences", content)
+        self.assertIn("no unresolved defects", content)
+        self.assertIn("outstanding defects and missing evidence", content)
         # The web widths are the counterpart of the TUI's named sizes.
         self.assertIn("80x24 and 120x40", _unwrapped(content))
 
@@ -428,7 +398,8 @@ class ScreenshotLoopTests(unittest.TestCase):
         body = _body("frontend")
         self.assertIn("references/screenshot-loop.md", body)
         self.assertIn("1440/768/375px", body)
-        self.assertIn("until the difference list is empty", body)
+        self.assertIn("approved differences", body)
+        self.assertIn("budget limit", body)
 
 
 class ReferenceTokenExtractionTests(unittest.TestCase):
@@ -461,8 +432,10 @@ class DesignCritiqueRubricTests(unittest.TestCase):
             "Motion restraint",
             "CJK",
         ):
-            self.assertIn(axis, content, axis)
-        self.assertGreaterEqual(content.count("FAIL:"), 8)
+            with self.subTest(axis=axis):
+                section = content.split(f"- **{axis}", 1)[-1].split("\n- **", 1)[0]
+                self.assertIn(f"- **{axis}", content)
+                self.assertRegex(section, r"\bFAIL(?:[: ]|$)")
 
     def test_verdicts_name_the_direction_vocabulary_and_its_source(self) -> None:
         # The rubric judges inside the claimed direction, so it must carry
@@ -480,7 +453,8 @@ class DesignCritiqueRubricTests(unittest.TestCase):
     def test_the_rubric_question_is_the_named_bar(self) -> None:
         content = _reference("design-quality-gate", "references/design-critique-rubric.md")
         self.assertIn(DESIGN_NAMED_BAR, content)
-        self.assertIn("Technically clean but flat fails", content)
+        self.assertIn("deliberate flat", content)
+        self.assertIn("applicable axis", content)
 
 
 class VisualVerdictContractTests(unittest.TestCase):
@@ -528,12 +502,13 @@ class VisualVerdictContractTests(unittest.TestCase):
         self.assertIn("whichever executor or wrapper lane the user selected", content)
         self.assertIn("prepared claim, not an observed one", content)
 
-    def test_the_rubric_carries_the_score_hook_and_the_default_axes(self) -> None:
+    def test_the_rubric_separates_evidence_from_preference_before_scoring(self) -> None:
         content = _reference("design-quality-gate", "references/design-critique-rubric.md")
         self.assertIn("omh-visual-qa/references/visual-verdict-contract.md", content)
         self.assertIn("90 is the pass line", content)
-        self.assertIn("Default-prior fit", content)
-        self.assertIn("Chosen, not inherited", content)
+        self.assertIn("Fit to the brief", content)
+        self.assertIn("Separate taste preferences", content)
+        self.assertIn("reason for exclusions", content)
 
     def test_visual_qa_body_carries_the_threshold_and_the_pointer(self) -> None:
         body = _body("visual-qa")
@@ -547,8 +522,8 @@ class VisualVerdictContractTests(unittest.TestCase):
 class SkillBodyPointerTests(unittest.TestCase):
     def test_frontend_body_carries_the_named_bar_and_all_three_pointers(self) -> None:
         body = _body("frontend")
-        self.assertIn("Linear/Stripe/Supabase class", body)
-        self.assertIn(FLAT_FAILS, body)
+        self.assertIn(DESIGN_NAMED_BAR, body)
+        self.assertIn(TASK_FIT, body)
         self.assertIn("references/design-system-contract.md", body)
         self.assertIn("references/taste-foundations.md", body)
         self.assertIn("references/reference-token-extraction.md", body)
@@ -566,28 +541,26 @@ class SkillBodyPointerTests(unittest.TestCase):
         self.assertIn("export a file in the format through it, never a file in the earlier layout", body)
         self.assertIn("lint is evidence only from a run that executed, otherwise `not_observed`", body)
 
-    def test_frontend_body_carries_the_default_prior_and_the_override_test(self) -> None:
-        # The prior and the "negations are not overrides" rule are wrong to
-        # discover after a surface shipped, so they stay in the always-loaded
-        # body rather than only in the on-demand reference.
-        body = _body("frontend")
-        self.assertIn("model's own default aesthetic", body)
-        self.assertIn("cream grounds, serif display faces, and muted terracotta accents", body)
-        self.assertIn("data-dense UIs", body)
-        self.assertIn("an override counts only when it carries concrete tokens", body)
-        self.assertIn("hex palette and a typeface stack", body)
+    def test_award_judging_keeps_the_sample_separate_from_the_criteria(self) -> None:
+        refs = {t.relative_path: t.content for t in builtin_skill_reference_templates()
+                if t.skill_name == "award-bar-score"}
+        reference = _unwrapped(refs["references/award-judging-model.md"])
+        self.assertIn("estimated axis change", reference)
+        self.assertIn("ties and uncertainty", reference)
+        self.assertIn("cannot establish that a tool caused a score", reference)
+        self.assertIn("applicable rules", _body("award-bar-score"))
 
     def test_quality_gate_body_points_at_the_rubric(self) -> None:
         body = _body("design-quality-gate")
         self.assertIn("references/design-critique-rubric.md", body)
-        self.assertIn(FLAT_FAILS, body)
+        self.assertIn(TASK_FIT, body)
 
     def test_orchestration_body_uses_a_skill_rooted_reference_path(self) -> None:
         # design-orchestration ships no references/ directory of its own, so
         # a bare relative path would resolve to nothing from its skill root.
         body = _body("design-orchestration")
         self.assertIn("omh-frontend/references/taste-foundations.md", body)
-        self.assertIn(FLAT_FAILS, body)
+        self.assertIn(TASK_FIT, body)
 
 
 if __name__ == "__main__":

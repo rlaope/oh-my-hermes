@@ -17,7 +17,7 @@ metadata:
 
 Required: the skill folder (with SKILL.md) or the folder of skills to check, where it will be installed: .agents/skills, .claude/skills, ~/.hermes/skills, or another host root, the hosts that matter, and the model's context window when it is known. Output: omh_skill_eval/v1, a fix list ordered by effect: not_loaded first, then degraded.
 
-For design evaluations, isolate brief families and reverse blinded presentation order. Load `references/design-study.md` for the relevant checks.
+For design evaluations, isolate brief families and reverse blinded presentation order. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 ## Why This Exists
 

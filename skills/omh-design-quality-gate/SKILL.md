@@ -17,7 +17,7 @@ metadata:
 
 Required: surface/channel, audience and purpose, source content or gaps, style references, ordinary-output baseline or competitor/reference quality bar, viewport/page/export constraints, observed render QA for completion claims. Output: design_quality_gate/v1, content_quality_review/v1, surface_quality_matrix/v1, comparative_quality_rubric/v1, layout_validation_plan/v1, visual_qa_evidence/v1 when observed, publishing_readiness/v1, downstream route: `omh-frontend`, `omh-materials-package`, `omh-image-cards`, or `omh-deliverable-package`.
 
-Choose the format's proof and a counterexample before grading polish. Load `references/design-study.md` for the relevant checks.
+Choose the format's proof and a counterexample before grading polish. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 ## Why This Exists
 
@@ -47,12 +47,12 @@ Reasoning demand: `standard`
 
 Quality bar:
 
-- Define superior design quality with references, audience, hierarchy, style, and measurable QA gates. The bar is named, not relative: what a senior product designer at a top-tier product company (the Linear/Stripe/Supabase class) would sign off on — technically clean but flat output fails it. Load `references/design-critique-rubric.md` and judge every axis with named evidence.
+- Judge clear hierarchy, legible detail and a distinctive response to the brief against the audience's task. Load `references/design-critique-rubric.md` and cite evidence for each applicable axis. Keep subjective preference separate.
 - State why the result should be better than ordinary output, including content depth, visual hierarchy, spacing, typography, and interaction or export polish.
 - Review content accuracy and hierarchy before visual polish.
 - Use design-system/reference rules for web, deck, PDF, and poster surfaces.
 - Challenge weak hierarchy, cramped copy, unexplained repetition and unverified exports. Judge restraint or richness against the brief.
-- For a composed frame (promo, poster, slide, end card), run the color-harmony pass before render: list every hue family on screen with its hex values and where it appears; preserve brand colors. For a single focal claim, start with one extra accent at most. Explain the role of each additional color and record neutrals, semantic states and data series separately. Check that text contrast is at least 4.5:1, or 3:1 for large type, on its actual background. A composed frame that fails is REVISE before render; details in `references/design-critique-rubric.md`.
+- For a composed frame, map the roles of authored colors, preserve brand colors and check semantic states and data series independently. Check text contrast of at least 4.5:1, or 3:1 for large type where applicable, on the actual background. Verify the worst crop or frame before accepting it (`references/design-critique-rubric.md`).
 - Require fresh visual QA for pages, slides, states, viewports, and CJK-heavy regions before PASS.
 
 Handoff policy:

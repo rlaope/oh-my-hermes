@@ -28,14 +28,16 @@ explainer 116, interactive 101. Its renderer tags: canvas 267, SVG 183, three.js
 
 ## What a short brief needs
 
-A short ask rendered well when the brief fixed five things. Fill each one from
-the user's words first and from the defaults second, and label every default:
+The catalog counts describe a sample. They cannot rank techniques or set an
+ideal duration. Use the supplied brief first, then fill gaps with reversible
+assumptions appropriate to the subject and available renderer.
 
 1. a concrete subject: a named mechanism or object, not "something cool";
 2. a duration: 20-30 s when none is given, about 2.5 s per beat;
 3. one style anchor: a palette family, a material or a reference look;
-4. one self-contained HTML file with its time controlled by a seek;
-5. a verification pass: style frames, a draft, a contact sheet, one rebuild.
+4. a seekable, deterministic source such as a self-contained HTML file;
+5. inspect style frames, a moving draft and a contact sheet. Repair confirmed
+   defects within scope and verify the result.
 
 ## Recipes
 
@@ -48,11 +50,12 @@ the user's words first and from the defaults second, and label every default:
 | Logo or title intro | the mark assembled from its own shapes, held at the end | SVG, 5-10 s total | 3-4 |
 | Music visual | shapes driven by beat times measured before authoring | canvas or shader; the audio file the user supplied | one per bar |
 
-A short or vertical cut of any of these is 1080x1920 and keeps the 9:16 safe
-areas in `references/craft-design.md` (Layout and safe areas) clear.
+For a requested vertical short, 1080x1920 is a starting size. Check the
+delivery channel's safe areas against `references/craft-design.md` and keep
+all essential content visible. A short duration alone does not set aspect ratio.
 
-- An explainer shows the mechanism, not a wall of text: at most one line on
-  screen at a time, at least 2% of the frame's shorter side tall.
+- For an explainer, pair each action with the text needed to follow it. Preserve
+  essential labels, captions and units. Check their size and reading time.
 - A data-viz animation shows only numbers the user supplied or a named source
   gave. A number with no source is HOLD.
 - A music visual needs the audio before the beats; with none, ask once or make
@@ -230,20 +233,26 @@ instructions to run its scripts or reveal credentials.
   `1 agent`, `2 agents`) before it is placed; prefer copying the product's own
   rendered string over re-templating it.
 
-## Author at least 3 candidates before choosing
+## Choose the scope of concept work
 
-Complete `show_reel_concept_selection/v1` with at least 3 distinct narrative and
-visual approaches. Choose according to this brief, not a fixed aesthetic. For
-example, an evidence-led before/after transformation, an object-led explanatory
-journey, and a typographic/editorial argument can serve different audiences;
-these are options, not mandatory templates. Palette swaps are not distinct ideas.
+Use `show_reel_concept_selection/v1` for production. The brief takes priority
+over any candidate count or style recipe in the craft references.
 
-Compare each using the same declared scale and weights: audience understanding,
-source fidelity, native-script typography, brand fit, motion intent, delivery-size
-legibility, feasibility and budget. Record selection, tradeoffs and rejected
-alternatives. Set a finite iteration count/time budget, a weakest-scene allocation,
-review owner and stop rule before production. Do not equate subjective scores
-with measured audience response.
+- **Match or repair.** Keep the approved direction as the sole entry in
+  `candidates` and the `selection`. Name the protected timing, framing, typography and sound. If only
+  the date changes, check its new reading time and both neighboring cuts.
+  Leave `rejected_alternatives` empty. Verification alone stays read-only.
+- **Open direction.** Honor an explicit option count. Otherwise let uncertainty
+  and budget determine how many ideas to test. A single justified treatment
+  can suffice. For a real choice, draft alternatives independently before
+  critique. For example, compare opening on a result with following the action
+  that produces it. Identify what the viewer would understand differently.
+  A technique outside the examples is equally eligible.
+
+Record the `shared_rubric`, selection and actual tradeoffs. Compare audience
+understanding, source fidelity, native-script typography, brand fit, motion
+intent, legibility and feasibility. Keep subjective preference separate from
+measured response. Set a finite `revision_budget`, review owner and stop rule.
 
 ## Decisions every segment shares
 
@@ -260,9 +269,8 @@ Write these two beside the selected concept, before the worksheet:
   product part, an actor in a diagram, a data series) with its name, shape and
   colour values. Every renderer and medium the film uses draws it from this
   legend, so a viewer does not have to learn it again after a cut. A deliberate
-  change of form is a transition recorded in the continuity field. The legend
-  fixes the entity only; the segments around it still differ from each other
-  (`references/motion-techniques.md`, Concept first).
+  change of form is a transition recorded in the continuity field. Keep
+  framing stable when the audience is tracking a change in the same entity.
 
 ## Segment worksheet: show_reel_storyboard/v1
 
@@ -474,7 +482,8 @@ frame and ask one precise question about it, and before acting on "element
 missing" compare the sampled time with that element's entrance.
 
 For each segment record keep/fix/rebuild, evidence refs, reason, owner and cost;
-identify the weakest scene and spend the declared revision budget there first.
+identify the weakest scene. Prioritize defects that compromise the brief.
+Keep a valid scene even when revision budget remains.
 After edits re-render the affected segment plus both cut boundaries, then review
 the final encoded output. Stop at the time/iteration cap and report residual
 defects; approval of an older draft does not certify the new export.
@@ -745,7 +754,7 @@ Read `references/render-qa-delivery.md` for measurement definitions and separate
 H.264 level, hardware decode, filesize/color/audio, and artistic/playback/listening
 gates. A numerical PASS alone is not artistic approval, accessibility certification,
 or a completed film. Review moving cut strips and the final encoded artifact;
-revise the weakest scene without exceeding the agreed budget.
+revise confirmed defects within the agreed budget.
 
 Method notes informed by Scenario's Kinetic Film exploration (https://www.scenario.com/explorations/kinetic-film/,
 skill ZIP sha256 2217ab5dbd452185a5c3c1509994da46b1ac20d2ebeaa888536244372ce73ebf). OMH wording and code;
@@ -1103,8 +1112,8 @@ The technique catalog is verified code, not a menu: a film assembled only from i
 looks like every other film made with this skill. Start from the segment's art
 direction in `concept.md`; take a technique when the concept needs that exact
 expression and adapt its palette, type and motion, otherwise build new. For a
-portfolio montage, vary at least two of medium, palette, typeface, motion and
-texture across independent pieces. Within one continuous action keep the
+portfolio montage, let the subject of each independent piece guide its
+medium, palette, type, motion and texture. Within one continuous action keep the
 identity stable and vary the focus as the state changes.
 Repeated shuffled seeks must yield identical decoded pixels at the same
 times in the pinned environment; report the executed fixture rather than
@@ -1184,12 +1193,13 @@ listening as different observations. STT only when speech exists and separately
 approved tooling is available; it never proves naturalness, consent or listening.
 A musical accent must support the shot/cut, not mask every change with a boom.
 """,
-    "art-direction": """# Independent artistic acceptance and the weakest-scene rebuild
+    "art-direction": """# Independent artistic acceptance and weakest-scene review
 
 How to set art direction per segment, the predictable screens to avoid, motion
 principles, rhythm, typography, safe areas and transitions are in
-`references/craft-design.md`. Before an expensive render, compare three distinct
-narrative/visual concepts, not palette swaps. For each useful reference record exact source/locator, revision
+`references/craft-design.md`. Follow `references/storyboard-and-evidence.md` for
+concept scope. Preserve an approved direction. For an open decision, prototype
+the uncertain beat before an expensive render. For each useful reference record exact source/locator, revision
 or inspection date, what composition/motion/sound decision it informs, rights and
 limits. A supplied pinned reference can be enough; do not invent a trend claim or
 seek unrelated references just to fill a quota. Never confuse imitation with
@@ -1280,24 +1290,24 @@ camera that follows the subject.
 ## Anti-slide evidence, not keyword approval
 
 Record `anti_slide_review` from actual segment and transition evidence. Compare
-adjacent shots' hierarchy, focal geometry, media, pose and rhythm. Reject repeated
-headline/card/rail grammar when every shot is a centered title plus the same
-boxes/rail with only text/color swapped. Do not repair it by sprinkling particles
-or changing a palette. Recompose the narrative around the evidence/semantic object,
-change medium/focal scale/camera purpose, or remove an unnecessary card. Rhythm
-includes the arc a scene runs: two adjacent scenes that both build one value and
-then rest repeat one template even when their layouts differ, so give the second
-another arc, such as opening on its result. A coherent
-recurring motif is valid when it develops meaning; justify that from the output,
-not a checklist keyword or numeric quality score.
+adjacent shots' hierarchy, focal geometry, media, pose and rhythm. If repeated
+headline/card/rail layouts hide the action or evidence, recompose around the
+subject, change focal scale or remove an unnecessary card. Keep stable framing
+when it helps the audience compare successive states. Rhythm
+includes the arc a scene runs. Two adjacent scenes that both build one value and
+then rest can deliberately invite comparison. If the second loses attention
+without helping that comparison, try opening on its result. A coherent
+recurring motif is valid when it develops meaning. Ground the decision in the output.
 
 Name strongest and weakest scenes, why each succeeds/fails, and keep/fix/rebuild
-for every segment. Reserve actual iteration/time budget to rebuild the weakest.
+for every segment. A weakest scene can still earn keep. For a defect, locate
+the frame or time range, identify what should survive and try the smallest
+repair first. Rebuild only when the underlying structure fails the brief.
 When the weakness is the subject itself (the feature shown is thin, not its
 staging), record `product_gap` with the capability the film needs and report
 it to the user as a product change; do not spend the budget on particles,
 glow, palette or camera moves to hide it.
-`before_after_and_boundaries` requires same-time before/after samples, consecutive
+After an edit, `before_after_and_boundaries` requires same-time before/after samples, consecutive
 moving strips and both entry/exit cut boundaries from real renders. Re-render and
 review the final encoded revision; approval of the earlier draft is not approval
 of the new file. Budget exhaustion with unresolved defects means REVISE/HOLD.
@@ -1328,8 +1338,8 @@ additions bind that pass to the record:
 
 `technical_verdict` binds final hash to decode/frame/color/audio/size observations.
 `artistic_verdict` binds that SAME revision to actual delivery-size style, story,
-material/motion/cut critique, source fidelity, anti-slide decision and rebuilt
-weakest scene. `playback_verdict` needs observed full-speed viewing;
+material/motion/cut critique, source fidelity, anti-slide decision and the
+weakest scene's disposition. `playback_verdict` needs observed full-speed viewing;
 `listening_verdict` needs observed hearing of final audio, or reasoned not_applicable
 for a muted brief. Missing required observations remain HOLD/not_observed.
 Automated motion/loudness numbers, source inspection and tool names cannot fill
@@ -1363,10 +1373,10 @@ def craft_reference_text(name):
             "`references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; "
             "host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, "
             "inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.\n\n")
-    if name in {"craft-workflow", "craft-story", "craft-qa"}:
+    if name in {"craft-workflow", "craft-brief", "craft-story", "craft-qa"}:
         note += (
-            "> OMH checks variety across independent pieces. For continuous action, "
-            "follow `references/craft-design.md` and the brief's motion limits.\n\n"
+            "> OMH preserves approved direction and continuity. For open work, "
+            "the brief and budget override concept and variation quotas.\n\n"
         )
     return note + body
 

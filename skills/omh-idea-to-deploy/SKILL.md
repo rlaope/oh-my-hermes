@@ -17,6 +17,8 @@ metadata:
 
 Required: product idea, target user or customer signal, success metric, repo or app context. Output: stage rail, decision gates, executor handoff criteria, verification and deploy/monitor status boundaries.
 
+For a visual handoff, carry the approved direction and check the primary task on the delivered revision. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `idea-to-deploy` exists because an idea becomes a running product through decisions nobody owns together: it keeps metric, plan, executor, and release evidence as separate gates.

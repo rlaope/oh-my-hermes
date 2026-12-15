@@ -13,7 +13,7 @@ metadata:
 
 # Img Summary
 
-Separate exact copy from art direction and protect unchanged areas in photo edits. Load `references/design-study.md` for the relevant checks.
+Separate exact copy from art direction and protect unchanged areas in photo edits. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `img-summary` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
@@ -75,7 +75,7 @@ Quality bar:
 - Expose the detected `domain_key` so wrappers and users can explain why a domain-specific scene and poster archetype were selected.
 - Adapt scene, texture, depth, lighting, camera, motifs, palette, and composition to domains such as security, commerce, sports, fashion, finance, developer work, or research.
 - Resolve a poster archetype such as Swiss grid, cinematic key-art, editorial magazine, constructivist photomontage, data infographic, product ad, technical brutalist, museum exhibition, sports event, or luxury lookbook.
-- Let the brief and chosen poster archetype govern composition. Use light and material for a photographic subject, type or diagrams for graphic work. Drop unrelated domain props and unsupported headings. Set exact copy separately when lettering drifts.
+- Let the brief govern composition. For an open direction use `visual prompt-card --minimal` to omit inferred scenery and recipes. An explicit archetype still applies. Set exact copy separately when lettering drifts.
 - Preserve the headline, source labels, supporting details and evidence from supplied copy. A label may double as a source badge or footer. Keep the small `OMH generated` mark (on request, delete its clause from the prompt).
 - Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
 - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.

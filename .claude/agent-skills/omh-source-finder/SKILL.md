@@ -13,6 +13,8 @@ metadata:
 
 # Source Finder
 
+For visual references, preserve provenance and usage limits. Include a different solution to the same task. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `source-finder` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
