@@ -3219,6 +3219,7 @@ export const ko: Record<Key, string> = {
   "backup.loading": "예비 모델을 읽는 중…",
   "backup.readOnly": "이 목록은 Hermes 설정에 직접 적힌 것이라 omher가 고쳐 쓰지 않아요.",
   "backup.custom": "Hermes에서 설정함",
+  "backup.sameAsMain": "현재 메인 모델",
   "backup.max": "예비 모델은 {n}개까지예요.",
   "backup.noOptions": "고를 수 있는 다른 모델이 없어요.",
   "backup.offPeer": "{bot}의 예비 모델은 봇이 실행되는 컴퓨터인 {label}에서 설정해요.",

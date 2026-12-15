@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { modelRows } from "../chat/model/modelSearch";
 import { fallbackDetail, initialState, reduce, type Action, type SystemItem } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import { BACKUP_VALUE, backupId, backupOptions, withBackup, withoutBackup } from "./backupChain";
+import { BACKUP_VALUE, backupId, backupOptions, isOwnBackup, withBackup, withoutBackup } from "./backupChain";
 
 const PROVIDERS = [
   { slug: "openai", name: "OpenAI", models: ["gpt-6.1-sol", "gpt-6.1-terra"] },
@@ -67,6 +67,31 @@ describe("backup options", () => {
     ]);
     expect(withoutBackup(chain, 0)).toEqual([{ provider: "openrouter", model: "b" }]);
     expect(withoutBackup([{ provider: "openai", model: "a" }], 0)).toEqual([]);
+  });
+
+  it("drops stale entries matching the bot's current main model on add and remove (including case and provider aliases)", () => {
+    const main = { provider: "anthropic", model: "claude-opus-5-5" };
+    const stale = [{ provider: "Anthropic", model: "Claude-Opus-5-5" }];
+    expect(isOwnBackup(stale[0], main)).toBe(true);
+    expect(isOwnBackup({ provider: "openrouter", model: "x-ai/grok-4.7" }, main)).toBe(false);
+    expect(withBackup(stale, { provider: "openrouter", model: "x-ai/grok-4.7" }, main)).toEqual([
+      { provider: "openrouter", model: "x-ai/grok-4.7" },
+    ]);
+    expect(
+      withoutBackup(
+        [...stale, { provider: "openrouter", model: "x-ai/grok-4.7" }, { provider: "openai", model: "gpt-6.1-terra" }],
+        2,
+        main,
+      ),
+    ).toEqual([{ provider: "openrouter", model: "x-ai/grok-4.7" }]);
+
+    // provider alias via ids: openai and openrouter normalize to the same provider id
+    const aliasMain = { provider: "openrouter", model: "x-ai/grok-4.7" };
+    const aliasIds = { openai: "openrouter", openrouter: "openrouter" };
+    expect(isOwnBackup({ provider: "openai", model: "x-ai/grok-4.7" }, aliasMain, aliasIds)).toBe(true);
+    expect(
+      withBackup([{ provider: "openai", model: "x-ai/grok-4.7" }], { provider: "openrouter", model: "qwen/qwen3-coder" }, aliasMain, aliasIds),
+    ).toEqual([{ provider: "openrouter", model: "qwen/qwen3-coder" }]);
   });
 });
 

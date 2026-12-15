@@ -3223,6 +3223,7 @@ export const en = {
   "backup.loading": "Reading the backup models…",
   "backup.readOnly": "This list was written in Hermes' config, and omher will not rewrite it.",
   "backup.custom": "set in Hermes",
+  "backup.sameAsMain": "current main model",
   "backup.max": "Up to {n} backup models.",
   "backup.noOptions": "No other model to pick.",
   "backup.offPeer": "{bot}'s backup model is set on {label}, the computer it runs on.",

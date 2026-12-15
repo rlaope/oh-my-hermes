@@ -3219,6 +3219,7 @@ export const zh: Record<Key, string> = {
   "backup.loading": "正在读取备用模型…",
   "backup.readOnly": "这个列表是直接写在 Hermes 配置里的，omher 不会改写它。",
   "backup.custom": "在 Hermes 中设置",
+  "backup.sameAsMain": "当前主模型",
   "backup.max": "最多 {n} 个备用模型。",
   "backup.noOptions": "没有其他可选的模型。",
   "backup.offPeer": "{bot} 的备用模型在它运行的电脑 {label} 上设置。",

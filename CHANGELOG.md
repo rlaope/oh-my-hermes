@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher Backup model handles stale entries matching the bot's current main model.** When a bot's
+  main model is already listed in `fallback_providers` (for example after switching the main model to
+  one previously saved as a backup), Settings › Bots › Model now tags that row as the current main
+  model and drops it automatically when adding or removing backup models instead of letting
+  `fallback.set` reject the whole list.
+
 - **omher: remove the duplicate top-right header model picker in bot chats and threads, keeping the single composer control.** Bot main chats (`Header.tsx`) and threads (`ThreadChat.tsx`) previously showed both a header `ModelPicker` and a second bottom-left composer model chip. The header model control is removed so `head-right` keeps only `PanelButton`, while `ModelPicker.slot.tsx` renders directly in the composer bottom-left bar (`Composer` `modelControl`), opening its portal popover above the trigger (`side="top"`, `align="left"`) with synchronous `initialFocus` on the search input once positioned.
 
 - **omher Rooms file attachments (#3620 by @sugisakiyome).** Drop files onto an existing room or
