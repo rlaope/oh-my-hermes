@@ -83,7 +83,7 @@ GGUF/MLX builds may differ slightly from hosted BF16/FP8 weights.
 
 | Model | Active / Total | Measured Result | Recommended OMH Role |
 | --- | --- | --- | --- |
-| `qwen4-35b-a3b` | 3B / 35B MoE | 18/18 (100%) on `eval` + `lsp-ab` + `impact-ab` + `consistency-ab`; 9/9 at `low` (−24% wall clock) | Primary local daily driver (`low` for routine edits, `high` for complex work) |
+| `qwen4-35b-a3b` | 3B / 35B MoE | 17/18 (94.4%) baseline / 13/18 (72.2%) prior override -> **18/18 (100%)** with updated calibration (−14% tokens); 9/9 at `low` (−24% wall clock) | Primary local daily driver (`low` for routine edits, `high` for complex work) |
 | `gemma-4-31b-it` | 31B Dense | 8/12 baseline -> **12/12 (100%)** with `gemma4` profile + calibration (−26% tokens, −27% cost); fastest completion on `product-ab` | Primary dense local model when 24–32 GB VRAM is available |
 | `gemma-4-26b-a4b-it` | 4B / 26B MoE | 7/12 baseline -> **12/12 (100%)** with `gemma4` profile + calibration (−26% cost); `omh-lsp` cut `lsp-ab` cost −41% and wall clock −41% | Fast MoE local alternative with `omh-lsp` enabled |
 | `gpt-oss-20b` | 3.6B / 21B MoE | 3/6 baseline -> **10/12 (83%)** with `local_middleware` + calibration (−57% tokens, −68% wall clock); `omh-lsp` 1/3 -> 2/2 | Lightweight Harmony option (requires OMH local middleware + calibration) |
@@ -103,7 +103,7 @@ GGUF/MLX builds may differ slightly from hosted BF16/FP8 weights.
 | `minimax-m3.1-flash` | 23B / 428B MoE | 9/9 (100%) baseline, 18.8–24.5s median (fastest); `omh` passed `PR-912` on `product-ab` | Fastest high-accuracy open-weight fanout worker |
 | `deepseek-v4.1-flash` | MoE | 8/9 baseline | Low-cost general coding lane |
 | `xiaomi/mimo-v2.6-flash` | 15B / 309B MoE | 8/9 baseline, 63.5K median tokens | Low-token open-weight worker |
-| `glm-5.3-flash` | 18B / 320B MoE | 7/9 baseline, 51.2K median tokens (lowest token footprint) | Ultra-lean token budget lane |
+| `glm-5.3-flash` | 18B / 320B MoE | 8/12 (66.7%) baseline -> **11/12 (91.7%)** with updated calibration (`invalid_final_json` 3 -> 0, 49.7K median tokens) | Ultra-lean token budget lane |
 
 ## Verified Serving Recipes (vLLM / llama.cpp / Ollama)
 
