@@ -4,7 +4,7 @@ Challenge the weakest state and separate missing evidence from a located defect.
 
 ## Set the boundary
 
-Use this only for a visual task. Keep the owning skill's scope. Identify the
+Keep the owning skill's scope. For visual work, identify the
 audience, first read or action, protected facts and delivery conditions.
 Respect the brief, approved system, access, rights and required evidence.
 Keep private inputs in the host's working context.
@@ -118,6 +118,24 @@ What must remain reachable when platform settings or available space change?
 - **pixels** — Inspect light and dark appearances, safe areas, large text wrapping and reduced transparency on the requested platform. If unavailable, request a fresh render and a crop from the same revision.
 - **interaction** — Open detail, change layout and return. Confirm selection, keyboard focus and back navigation in the running app. If unavailable, request a live task trace with the action and resulting state.
 - **assistive-tech** — Check spoken name, value, actions and reading order with the platform reader. If unavailable, request observations from the relevant assistive technology in the target environment.
+
+## Check copy and color in place
+
+Compare the actual Korean or English with its source and surrounding voice.
+Check amounts, units, negation, deadlines and exceptions at the decision point.
+Read each label against what the control actually does. Try a long name and
+a narrow viewport. Locate any change of meaning or clipped condition.
+
+Check selection, focus and error together without hue. Inspect the weakest
+text and control pairs in each supported theme, including overlays and
+image crops. Record the state, adjacent colors and what remains ambiguous.
+Report findings within the owning workflow. Preserve approved copy and
+colors during behavior-locked cleanup.
+
+With OMH installed, compare sampled sRGB pairs offline using
+`omh design contrast --ink '#14325099' --against '#FAF5EB' --role text`.
+Repeat `--against` for additional opaque backgrounds. A computed ratio
+cannot establish how a screen renders or whether it is accessible.
 
 ## Run a bounded review
 

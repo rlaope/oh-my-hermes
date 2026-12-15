@@ -3,10 +3,25 @@
 from __future__ import annotations
 
 from ..catalogs.design_craft import CAPABILITIES, INTENTS, STUDIES
+from .design_color import COLOR_METHODS
+from .design_copy import COPY_METHODS
 
 
 REFERENCE = "references/design-study.md"
 _INSPECTION_ONLY = {"visual-qa", "browser-operator", "ultraqa", "design-quality-gate", "media-input-operator"}
+_COPY = {
+    "content-operator", "localization-review", "frontend", "apple-design", "design-orchestration",
+    "img-summary", "show-reel", "materials-package", "report-package", "curriculum-design",
+}
+_COLOR = {
+    "design-orchestration", "frontend", "apple-design", "img-summary", "show-reel", "sprite-forge",
+    "materials-package", "report-package", "codebase-uml", "data-analysis", "geospatial-analysis",
+    "decision-prototype", "curriculum-design",
+}
+_CHECK_COPY_COLOR = {
+    "design-quality-gate", "visual-qa", "accessibility-audit", "frontend-refactor",
+    "ai-slop-cleaner", "localization-review", "ultraqa",
+}
 
 # Local pointers also work when a host installs just one skill. Adjacent
 # workflows take this branch only when their deliverable has a visual surface.
@@ -30,7 +45,7 @@ FOCUS = {
     "media-input-operator": ("For design evidence, distinguish visible text and subject detail from temporal and audio observations.", ("photo", "motion")),
     "data-analysis": ("For charts, test whether a reader can recover a value and its uncertainty.", ("chart",)),
     "geospatial-analysis": ("For maps, challenge the encoding, legend and spatial conclusion at different scales.", ("map",)),
-    "localization-review": ("For rendered copy, test glyph fallback, reading order and reflow under expansion.", ("access", "type")),
+    "localization-review": ("Review Korean and English in context. Check glyph fallback, reading order and reflow under expansion.", ("access", "type")),
     "decision-prototype": ("For a visual decision, vary only the mechanism under test and preserve the task.", ()),
     "ai-slop-cleaner": ("For UI review, distinguish a harmful default from an intentional brand constraint.", ("web",)),
     "skill-eval": ("For design evaluations, isolate brief families and reverse blinded presentation order.", ()),
@@ -38,16 +53,17 @@ FOCUS = {
     "agent-evaluation": ("For visual tasks, compare the full guidance with a minimal brief at equal cost. Calibrate preference separately from task success.", ()),
     "browser-operator": ("For design captures, match revision, data, viewport, fonts and motion state. Record differences that limit comparison.", ("web",)),
     "ultraqa": ("For visible defects, reproduce the failing state and a neighboring state. Keep visual judgment with the visual QA owner.", ("web", "access")),
-    "content-operator": ("For visual copy, test the headline, required details and next action at the actual crop and reading size.", ("poster", "type")),
-    "source-finder": ("For visual references, preserve provenance and usage limits. Include a different solution to the same task.", ()),
-    "research": ("For design research, seek disconfirming examples and distinguish observed behavior from stylistic inference.", ()),
+    "content-operator": ("Polish Korean or English in the author's voice. Test visible copy and the next action at reading size.", ("poster", "type")),
+    "source-finder": ("Visual sources", ()),
+    "research": ("Visual research", ()),
+    "web-research": ("Design research", ()),
     "curriculum-design": ("For visual teaching material, verify that learners can trace the example and access the same evidence without the graphic.", ("deck", "diagram")),
     "idea-to-deploy": ("For a visual handoff, carry the approved direction and check the primary task on the delivered revision.", ("web",)),
 }
 
 _METHOD = """## Set the boundary
 
-Use this only for a visual task. Keep the owning skill's scope. Identify the
+Keep the owning skill's scope. For visual work, identify the
 audience, first read or action, protected facts and delivery conditions.
 Respect the brief, approved system, access, rights and required evidence.
 Keep private inputs in the host's working context.
@@ -83,6 +99,25 @@ _REVIEW = """## Run a bounded review
   acceptance and approval requirements throughout.
 """
 
+_PAIR_CHECK = """## Check copy and color in place
+
+Compare the actual Korean or English with its source and surrounding voice.
+Check amounts, units, negation, deadlines and exceptions at the decision point.
+Read each label against what the control actually does. Try a long name and
+a narrow viewport. Locate any change of meaning or clipped condition.
+
+Check selection, focus and error together without hue. Inspect the weakest
+text and control pairs in each supported theme, including overlays and
+image crops. Record the state, adjacent colors and what remains ambiguous.
+Report findings within the owning workflow. Preserve approved copy and
+colors during behavior-locked cleanup.
+"""
+
+_CONTRAST = """With OMH installed, compare sampled sRGB pairs offline using
+`omh design contrast --ink '#14325099' --against '#FAF5EB' --role text`.
+Repeat `--against` for additional opaque backgrounds. A computed ratio
+cannot establish how a screen renders or whether it is accessible."""
+
 _EVALUATION = """
 ## Compare skill revisions
 
@@ -109,12 +144,23 @@ def design_study_pointer(name: str) -> str:
     if name not in FOCUS:
         return ""
     lead, _ = FOCUS[name]
+    # Keep the primary retrieval method in the first read on narrow hosts.
+    if name in {"source-finder", "research", "web-research"}:
+        return f"{lead} → `{REFERENCE}`"
     return f"{lead} Use `{REFERENCE}` for relevant checks. Techniques are optional."
 
 
 def design_study_reference(name: str) -> str:
     lead, surfaces = FOCUS[name]
-    lines = ["# Design study", "", lead, "", _METHOD.rstrip(), ""]
+    lines = ["# Design study", "", lead, ""]
+    if name in _COPY:
+        lines.extend(["For prose alone, use **Editing Korean and English in context** and skip visual studies.",
+                      "For locked wording, check fit without rewriting it.", ""])
+    lines.extend([_METHOD.rstrip(), ""])
+    if name in {"source-finder", "research", "web-research"}:
+        lines.extend(["", "For each reference, record its source, usage limits, observed behavior",
+                      "and the inference it supports. Include a different solution to the same",
+                      "task and an example that challenges the emerging direction."])
     lines.extend(f"- **{mode.title()}** — {method}" for mode, method in INTENTS.items())
     if name in {"frontend", "visual-qa", "agent-evaluation", "skill-eval"}:
         lines.extend(["", "Agents with OMH installed can isolate one method via",
@@ -130,6 +176,14 @@ def design_study_reference(name: str) -> str:
         for probe in study.probes:
             request = CAPABILITIES[probe.capability]
             lines.append(f"- **{probe.capability}** — {probe.check} If unavailable, {request[0].lower()}{request[1:]}")
+    if name in _COPY:
+        lines.extend(["", COPY_METHODS.rstrip()])
+    if name in _COLOR:
+        lines.extend(["", COLOR_METHODS.rstrip()])
+    if name in _CHECK_COPY_COLOR:
+        lines.extend(["", _PAIR_CHECK.rstrip()])
+    if name in _COLOR or name in _CHECK_COPY_COLOR:
+        lines.extend(["", _CONTRAST])
     lines.extend(["", _REVIEW.rstrip()])
     if not surfaces or name in {"design-quality-gate", "visual-qa"}:
         lines.append(_EVALUATION.rstrip())

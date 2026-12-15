@@ -1,10 +1,10 @@
 # Design study
 
-For visual references, preserve provenance and usage limits. Include a different solution to the same task.
+Visual sources
 
 ## Set the boundary
 
-Use this only for a visual task. Keep the owning skill's scope. Identify the
+Keep the owning skill's scope. For visual work, identify the
 audience, first read or action, protected facts and delivery conditions.
 Respect the brief, approved system, access, rights and required evidence.
 Keep private inputs in the host's working context.
@@ -16,6 +16,10 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+
+For each reference, record its source, usage limits, observed behavior
+and the inference it supports. Include a different solution to the same
+task and an example that challenges the emerging direction.
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.

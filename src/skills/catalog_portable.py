@@ -382,6 +382,7 @@ PORTABLE_REFERENCE_PATHS = frozenset({
     'ultraqa/references/design-study.md',
     'verification-gate/references/design-study.md',
     'visual-qa/references/design-study.md',
+    'web-research/references/design-study.md',
     'ai-job-search/references/procedure.md',
     'ai-job-search/references/profile-and-discovery.md',
     'ai-job-search/references/fit-and-drafting.md',

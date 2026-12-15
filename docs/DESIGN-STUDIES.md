@@ -39,6 +39,28 @@ stage it. Structured text retains exact labels and qualifiers. Extractive
 drafts still require review. A new prompt has its own digest. Do not reuse a
 previous image receipt for it.
 
+## Copy and color in context
+
+For a writing task, the content and localization skills can go directly to
+**Editing Korean and English in context**. Keep the facts and voice, then
+write for each audience. Bring a fee or exception to the choice it affects.
+Read headings and actions on their own. If an action only opens a preview,
+say so before a reader expects a booking. In a size error, “5 MB 이하” and
+“5 MB or less” both allow exactly 5 MB. Test that boundary. Preserve a locked
+line and adapt its container if it wraps badly.
+
+For a page revision, try the existing layout with just the new copy. Then
+test the revised design with the same words, data and task. This separates
+changes in meaning from changes in how easily a reader can find a condition.
+Inspect the narrow layout, a longer translation, fallback fonts, an error
+and the recovered state. Keep any untested behavior explicit.
+
+Choose color relationships from the work, the brand and the role of each
+mark. An accent may carry a selected state, a category or a focal point.
+Check what readers lose without hue. Preserve useful names and symbols.
+Try the same pair against adjacent colors, across themes and on the actual
+export. Keep the approved artwork intact.
+
 ## Agent and operator reference
 
 The offline query accepts a surface, an intent and repeatable inspection
@@ -50,8 +72,21 @@ omh design study --surface web --intent explore --can pixels --can interaction
 omh design study --surface photo --intent repair --can pixels --json
 omh design study --surface motion --intent verify --can playback --json
 omh design study --surface type --intent explore --minimal --json
+omh design contrast --ink '#143250CC' --against '#FAF5EB' --against '#96A5B4' --role text --json
 omh visual prompt-card --kind meeting --headline "Library hours" --section "decision:Hours:Open until 21:00" --minimal --json
 ```
+
+The contrast query accepts an sRGB ink (`#RRGGBB` or `#RRGGBBAA`) and one
+or more opaque backgrounds (`#RRGGBB`). It uses normal source-over in encoded
+sRGB before calculating relative luminance. The example above gives about
+6.69:1 on the first background and 3.70:1 on the second. Only the first
+meets the 4.5:1 threshold for ordinary text. The `large-text` and `non-text`
+roles compare against 3:1 when the criterion applies. Check eligibility
+and exceptions separately. A successful query returns all samples and the
+lowest ratio even if some fail. Read `worst.meets_threshold` in
+`design_contrast/v1` for the unrounded comparison. Sample gradients, images
+and moving content at their weakest points. The query cannot inspect a
+render, certify conformance or judge whether a palette fits a brief.
 
 Use `--minimal` for an independent attempt without a catalog example. On a
 study, it removes suggested techniques and the optional stress test. The
@@ -115,6 +150,15 @@ claims about a skill's effect.
 
 ## Research behind the method
 
+- [Korean layout requirements](https://www.w3.org/TR/klreq/),
+  [Microsoft writing style](https://learn.microsoft.com/en-us/style-guide/top-10-tips-style-voice)
+  and [GOV.UK field errors](https://design-system.service.gov.uk/components/error-message/)
+  inform the language, wrapping and recovery examples.
+- [Source-over compositing](https://www.w3.org/TR/compositing-1/#porterduffcompositingoperators_srcover),
+  [relative luminance](https://www.w3.org/TR/WCAG22/#dfn-relative-luminance),
+  [text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
+  and [non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+  define the numeric checks and their limits.
 - [Design fixation study](https://arxiv.org/abs/2403.11164) and
   [Anthropic's frontend experiments](https://www.anthropic.com/research/harness-design-long-running-apps)
   motivate an independent sketch and keeping an earlier valid revision.

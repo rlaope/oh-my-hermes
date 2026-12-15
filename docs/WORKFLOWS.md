@@ -773,7 +773,7 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Handoff policy: Run as a Hermes-side research lane when web or repository access is available; Hermes and its delegated readers study sources, distill evidence or the dossier before any planning or coding handoff, and never treat research as implementation.
 - Why this exists: `research` exists to make Hermes a careful research engine: it routes research demands to source-backed evidence gathering - from live web citations to studied reference implementations - verifies contested claims, and distills decision-grounding output so planning starts from evidence instead of guesses.
 - First steps:
-  - When Hermes' bundled `grounded-citations` skill is available, set the citation ledger up before the first retrieval: choose one run-private file, have the parent reset it once (`sources.py --ledger <path> reset`), and declare parent-only writes in every lane brief. No lane resets it. Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+  - When Hermes' bundled `grounded-citations` skill is available, set the citation ledger up before the first retrieval: choose one run-private file, have the parent reset it once (`sources.py --ledger <path> reset`), and declare parent-only writes in every lane brief. No lane resets it. Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 - Use when: Use for research before planning, deciding, or handoff - from current web evidence and citations to exhaustive grounding with studied reference implementations and verified contested claims.
 - Do not use when:
   - The user asks for a full plan-to-PR delivery cycle; use `ultrawork` (its `delivery_boundary` capability) or a planning workflow after research instead.
@@ -890,7 +890,7 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Handoff policy: Run as a Hermes-side web retrieval lane: Hermes fetches and cites, and reports a retrieval gap when the web is unreachable instead of answering from recall.
 - Why this exists: `web-research` exists so a current-facts question returns a cited answer in one retrieval round, without the declared depth budget, reference-implementation study, and dossier that `ulw-research` requires.
 - First steps:
-  - Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+  - Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 - Use when: Use when the answer depends on current external facts that one round of cited web retrieval can settle, with no reference-implementation study and no declared depth budget.
 - Do not use when:
   - The decision needs reference-implementation study, a declared depth budget, or a decision-grounding dossier; use `research`.
@@ -1038,7 +1038,7 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Handoff policy: Keep source acquisition planning in Hermes. Do not claim search, download, clone, extraction, license check, verification, or downstream processing unless a wrapper or user records observed evidence.
 - Why this exists: `source-finder` exists so Hermes can turn vague source discovery requests into typed candidates, acquisition status, and downstream workflow choice without pretending OMH searched, downloaded, or verified the material.
 - First steps:
-  - Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+  - Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 - Use when: Use when the requested output is a typed source candidate inventory and acquisition status across papers, web links, datasets, GitHub repositories, public presentations, docs/specs, or unknown source material before choosing `paper-learning`, `research`, `research-brief`, `research-department`, `materials-package`, or `ultrawork` for a delivery cycle.
 - Do not use when:
   - The requested output is factual findings, comparison, or a summary rather than a typed candidate inventory and acquisition status; use `research`.

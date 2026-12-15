@@ -13,7 +13,7 @@ metadata:
 
 # Source Finder
 
-For visual references, preserve provenance and usage limits. Include a different solution to the same task. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Visual sources → `references/design-study.md`
 
 This is an OMH `source-finder` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
@@ -23,7 +23,7 @@ This is an OMH `source-finder` workflow skill, projected for Agent Skills hosts 
 
 ## First Steps
 
-- Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 
 ## Do Not Use When
 

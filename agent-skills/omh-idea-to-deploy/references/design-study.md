@@ -4,7 +4,7 @@ For a visual handoff, carry the approved direction and check the primary task on
 
 ## Set the boundary
 
-Use this only for a visual task. Keep the owning skill's scope. Identify the
+Keep the owning skill's scope. For visual work, identify the
 audience, first read or action, protected facts and delivery conditions.
 Respect the brief, approved system, access, rights and required evidence.
 Keep private inputs in the host's working context.

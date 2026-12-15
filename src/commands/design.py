@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from ..catalogs.design_contrast import CONTRAST_THRESHOLDS, prepare_design_contrast
 from ..catalogs.design_craft import CAPABILITIES, INTENTS, STUDIES, prepare_design_study
 from ..catalogs.design_data import (
     DESIGN_DATA_CONTEXTS,
@@ -21,6 +22,7 @@ Examples:
   omh design data --kind palette --context fintech
   omh design data --kind font --context mobile
   omh design data --kind ux --context data-viz --json
+  omh design contrast --ink '#143250CC' --against '#FAF5EB' --against '#96A5B4'
   omh design study --surface motion --intent verify --can pixels --can playback --json
   omh design study --surface identity --intent explore --minimal
 
@@ -119,10 +121,28 @@ def cmd_design_study(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_design_contrast(args: argparse.Namespace) -> int:
+    try:
+        payload = prepare_design_contrast(args.ink, tuple(args.against), args.role)
+    except ValueError as exc:
+        raise OmhError(str(exc)) from exc
+    if _wants_json(args):
+        _print_json(payload)
+        return 0
+    print(f"Contrast for {payload['ink']} ({args.role}, threshold {payload['threshold']}:1)")
+    for sample in payload["samples"]:
+        result = "meets threshold" if sample["meets_threshold"] else "below threshold"
+        print(f"- {sample['against']}  {sample['ratio']:.6f}:1  {result}")
+    worst = payload["worst"]
+    print(f"Lowest contrast on {worst['against']} ({worst['ratio']:.6f}:1)")
+    print(f"{payload['status']}  {payload['evidence_boundary']}")
+    return 0
+
+
 def _add_design_commands(sub) -> None:
     design = sub.add_parser(
         "design",
-        help="Query curated local design reference data or prepare a medium-specific design study.",
+        help="Query curated local design reference data, calculate color contrast or prepare a design study.",
         epilog=DESIGN_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -147,6 +167,15 @@ def _add_design_commands(sub) -> None:
     data_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable design data payload.")
     data_cmd.set_defaults(func=cmd_design_data)
 
+    contrast = design_sub.add_parser("contrast", help="Calculate sRGB contrast against supplied backgrounds.")
+    contrast.add_argument("--ink", required=True, help="Foreground #RRGGBB or #RRGGBBAA. Quote the hex value.")
+    contrast.add_argument("--against", action="append", required=True,
+                          help="Opaque #RRGGBB background. Repeat for each sample.")
+    contrast.add_argument("--role", choices=tuple(CONTRAST_THRESHOLDS), default="text",
+                          help="WCAG 2.2 AA numeric threshold to compare. Defaults to text.")
+    contrast.add_argument("--json", action="store_true", help="Print calculated samples as JSON.")
+    contrast.set_defaults(func=cmd_design_contrast)
+
     study = design_sub.add_parser("study", help="Prepare techniques and checks for the tools available to an agent.")
     study.add_argument("--surface", choices=tuple(STUDIES), required=True)
     study.add_argument("--intent", choices=tuple(INTENTS), required=True)
@@ -161,6 +190,7 @@ def _add_design_commands(sub) -> None:
 __all__ = [
     "DESIGN_EPILOG",
     "_add_design_commands",
+    "cmd_design_contrast",
     "cmd_design_data",
     "cmd_design_study",
 ]

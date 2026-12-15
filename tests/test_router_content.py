@@ -2237,7 +2237,10 @@ class RouterContentTests(unittest.TestCase):
                 "prepare_frontend_handoff",
             }.issubset(set(VISIBLE_ACTIONS))
         )
-        self.assertIn("superior design", templates["design-quality-gate"].content)
+        rubric = "references/design-critique-rubric.md"
+        self.assertIn(rubric, templates["design-quality-gate"].content)
+        self.assertIn(rubric, {item.relative_path for item in builtin_skill_reference_templates()
+                               if item.skill_name == "design-quality-gate"})
         self.assertIn("surface_quality_matrix/v1", templates["design-quality-gate"].content)
         self.assertIn("comparative_quality_rubric/v1", templates["design-quality-gate"].content)
         self.assertIn("better than ordinary output", templates["design-quality-gate"].content)

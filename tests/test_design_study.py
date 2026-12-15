@@ -8,6 +8,8 @@ import unittest
 from _cli_harness import run_cli
 from omh.catalogs.design_craft import CAPABILITIES, STUDIES, prepare_design_study
 from omh.skills.catalog_portable import PORTABILITY_HERMES_ONLY
+from omh.skills.design_color import COLOR_METHODS
+from omh.skills.design_copy import COPY_METHODS
 from omh.skills.design_craft import FOCUS, REFERENCE
 from omh.skills.skill_record import project, skill_record
 
@@ -91,7 +93,7 @@ class DesignStudyTests(unittest.TestCase):
                     "accessibility-audit", "apple-design", "award-bar-score", "show-reel", "sprite-forge",
                     "materials-package", "report-package", "deliverable-package", "codebase-uml",
                     "agent-evaluation", "browser-operator", "ultraqa", "content-operator",
-                    "source-finder", "research", "curriculum-design", "idea-to-deploy"}
+                    "source-finder", "research", "web-research", "curriculum-design", "idea-to-deploy"}
         self.assertLessEqual(expected, FOCUS.keys())
         self.assertEqual({surface for _, surfaces in FOCUS.values() for surface in surfaces}, set(STUDIES))
         for name, (lead, surfaces) in FOCUS.items():
@@ -123,3 +125,23 @@ class DesignStudyTests(unittest.TestCase):
                         self.assertIn("swap order", reference)
                     if name == "frontend":
                         self.assertNotIn(STUDIES["sprite"].question, reference)
+
+    def test_editing_methods_are_on_demand_and_review_does_not_prescribe_a_style(self):
+        for name in ("frontend", "content-operator", "localization-review", "show-reel",
+                     "design-quality-gate", "visual-qa", "data-analysis", "source-finder", "ai-slop-cleaner"):
+            record = skill_record(name)
+            for target in ("hermes", "agent-skills"):
+                with self.subTest(skill=name, target=target):
+                    files = project(record, target)
+                    body = files[f"{record.display_name}/SKILL.md"]
+                    ref = files[f"{record.display_name}/{REFERENCE}"]
+                    self.assertNotIn(COPY_METHODS, body)
+                    self.assertNotIn(COLOR_METHODS, body)
+                    self.assertEqual(COPY_METHODS in ref, name in {
+                        "frontend", "content-operator", "localization-review", "show-reel",
+                    })
+                    self.assertEqual(COLOR_METHODS in ref, name in {"frontend", "show-reel", "data-analysis"})
+                    if name in {"visual-qa", "design-quality-gate", "ai-slop-cleaner"}:
+                        self.assertIn("negation, deadlines and exceptions", ref)
+                        self.assertIn("without hue", ref)
+                        self.assertIn("omh design contrast", ref)

@@ -663,7 +663,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # only model-setup moved; the pin before it was de2c456c...11cd.
         # Re-derived for #3609. Only dag-ulw's joined-turn batching guidance moved.
         # Re-derived for the design study pointers and medium-specific quality bars.
-        self.assertEqual(_digest(legacy_hashes), '8ee61cf93c57a2881e482651c4cb3c731aa82458495adee4f504f2a605cd9c3d')
+        # Re-derived after editorial and research pointers and the shorter search opening.
+        self.assertEqual(_digest(legacy_hashes), '017c6177a7efcc0f139297ba2a1b208972613226fc1654725c47f430fc7feb49')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -697,7 +698,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 92996 -> 87572: the family-rail split drops the second skill-common-rail pointer from every
         # Runtime Evidence tail and the three shared operator-surface quality-bar lines; measured.
         # 87572 -> 87913: heretic's Workflow Lane rail adds 341; dropping only that body reproduces 87572.
-        self.assertEqual(legacy['repeated']['bytes'], 87913)
+        # 87913 -> 87866: the shorter shared search opening saves 47 repeated bytes.
+        self.assertEqual(legacy['repeated']['bytes'], 87866)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

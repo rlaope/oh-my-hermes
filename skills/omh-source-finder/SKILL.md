@@ -17,7 +17,7 @@ metadata:
 
 Required: source target or topic, desired source kinds, source boundaries or exclusion criteria, downstream intent when known. Output: source_finder_plan/v1, source_candidate/v1, source_candidate_set/v1, source_acquisition_status/v1, downstream workflow recommendation, not-evidence boundary.
 
-For visual references, preserve provenance and usage limits. Include a different solution to the same task. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Visual sources → `references/design-study.md`
 
 ## Why This Exists
 
@@ -25,7 +25,7 @@ For visual references, preserve provenance and usage limits. Include a different
 
 ## First Steps
 
-- Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 
 Contract: `references/full-contract.md` (examples, sibling boundaries, full artifact details).
 

@@ -13,7 +13,7 @@ metadata:
 
 # Content Operator
 
-For visual copy, test the headline, required details and next action at the actual crop and reading size. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Polish Korean or English in the author's voice. Test visible copy and the next action at reading size. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
 This is an OMH `content-operator` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
