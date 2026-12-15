@@ -159,6 +159,32 @@ describe("resume snapshot", () => {
     expect(pruned.drafts).toEqual({ "fold:friren:t-2": "other thread draft" });
   });
 
+  it("keeps a room's draft (room:<id>) regardless of the bot list", () => {
+    const snap = parseResume(
+      JSON.stringify(
+        buildResume(
+          input({
+            drafts: {
+              kami: "main draft",
+              "room:room-a": "typed in room a",
+              "room:room-b": "typed in room b",
+            },
+          }),
+          T,
+        ),
+      ),
+    )!;
+    expect(snap.drafts).toEqual({
+      kami: "main draft",
+      "room:room-a": "typed in room a",
+      "room:room-b": "typed in room b",
+    });
+    expect(forBots(snap, ["friren"]).drafts).toEqual({
+      "room:room-a": "typed in room a",
+      "room:room-b": "typed in room b",
+    });
+  });
+
   it("Claude Code, Codex and OmO continue by themselves; the others wait for Resume", () => {
     expect(continuesItself({ agent: "claude", view: "chat", agentSession: "u" })).toBe(true);
     expect(continuesItself({ agent: "codex", view: "chat", agentSession: "t" })).toBe(true);

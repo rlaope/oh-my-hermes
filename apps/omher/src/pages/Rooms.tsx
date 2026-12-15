@@ -9,6 +9,7 @@ import { Markdown } from "../chat/parts/Markdown";
 import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
 import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
+import { getDraft, roomDraftKey, setDraft } from "../app/drafts";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -233,6 +234,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [pickedMembers, setPickedMembers] = useState<string[]>([]);
   const [firstMsgDraft, setFirstMsgDraft] = useState("");
   const [msgDraft, setMsgDraft] = useState("");
+  /** The room whose unsent text is in `msgDraft` (null while the create card is shown). */
+  const draftRoomRef = useRef<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<{
     seq: number;
     sender: string;
@@ -423,6 +426,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     });
   }, [hostName, selectedId, creating, loadRoomDetail]);
 
+  // Every change to the room box's text is saved as that room's draft (drafts.ts), so switching to another
+  // chat and back keeps it. Declared before the room-switch effect below: on a switch it runs for the room we
+  // are leaving, then that effect loads the new room's draft into the box.
+  useEffect(() => {
+    const roomId = draftRoomRef.current;
+    if (roomId) setDraft(roomDraftKey(roomId), msgDraft);
+  }, [msgDraft]);
+
   // Leaving the composer invalidates its batch even if we return to the same room before it finishes.
   useLayoutEffect(() => {
     setStagedAtts([]);
@@ -444,6 +455,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     }
     setReplyTarget(null);
     setMentionAnchor(null);
+
+    // Load this room's own unsent text (`room:<id>`); the create card has no room draft.
+    const nextDraftRoom = !creating && selectedId ? selectedId : null;
+    draftRoomRef.current = nextDraftRoom;
+    setMsgDraft(nextDraftRoom ? getDraft(roomDraftKey(nextDraftRoom)) : "");
 
     const pendingFirst =
       !creating && selectedId && pendingFirstMsgRef.current?.roomId === selectedId

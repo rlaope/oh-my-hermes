@@ -99,7 +99,7 @@ export interface ResumeSnap {
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
-  /** Unsent composer text by chat key (a bot's name, or a session chat's `agent:<id>`). */
+  /** Unsent composer text by chat key (a bot's name, a session chat's `agent:<id>`, or a room's `room:<id>`). */
   drafts: Record<string, string>;
   sessions: SavedSession[];
 }
@@ -209,12 +209,18 @@ function isBotDraftKey(k: string, bots: readonly string[]): boolean {
   return bots.some((b) => k.startsWith(`fold:${b}:`) && k.length > b.length + 6);
 }
 
+/** True for a Multi-Bot Room's composer draft (`room:<room_id>`). The room list is not read at restore time,
+ *  so these keys are kept as they are and only shown when the person opens that room again. */
+function isRoomDraftKey(k: string): boolean {
+  return k.startsWith("room:") && k.length > "room:".length;
+}
+
 /** What the store restores once the bot list is known: a bot that is gone takes its panel, Plans view and
  *  draft with it (the app then opens the first bot as on a fresh start). */
 export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const known = !!snap.bot && bots.includes(snap.bot);
   const sessionKeys = new Set(snap.sessions.map((s) => `agent:${s.id}`));
-  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k)));
+  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k) || isRoomDraftKey(k)));
   return known
     ? { ...snap, drafts }
     : { ...snap, bot: null, thread: null, panelOpen: false, runsFull: false, runId: null, drafts };
@@ -250,7 +256,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   });
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
-  const keep = (k: string) => isBotDraftKey(k, i.bots) || (k.startsWith("agent:") && ids.has(k.slice(6)));
+  const keep = (k: string) => isBotDraftKey(k, i.bots) || isRoomDraftKey(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
   return {
     v: RESUME_VERSION,
     at: now,
