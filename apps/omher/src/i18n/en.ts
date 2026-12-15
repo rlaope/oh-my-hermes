@@ -2163,6 +2163,8 @@ export const en = {
   "gate.noBridge": "The local bridge did not start.",
   "gate.retry": "Retry",
   "gate.reviving": "Starting the bridge again…",
+  "gate.promise": "Your agents. One terminal.",
+  "gate.welcomeStart": "start",
   "gate.hello": "Hi. Let’s get your first bot ready.",
   "gate.step1": "Get ready",
   "gate.step1Text": "Installs Hermes and oh-my-hermes on this computer. Takes a few minutes.",

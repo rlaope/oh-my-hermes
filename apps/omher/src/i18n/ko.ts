@@ -2160,6 +2160,8 @@ export const ko: Record<Key, string> = {
   "gate.noBridge": "로컬 브리지가 시작되지 않았어요.",
   "gate.retry": "다시 시도",
   "gate.reviving": "브리지를 다시 시작하는 중…",
+  "gate.promise": "여러 에이전트를 한 터미널에서.",
+  "gate.welcomeStart": "start",
   "gate.hello": "안녕하세요. 첫 봇을 준비해 볼게요.",
   "gate.step1": "준비하기",
   "gate.step1Text": "이 컴퓨터에 Hermes와 oh-my-hermes를 설치해요. 몇 분 걸려요.",

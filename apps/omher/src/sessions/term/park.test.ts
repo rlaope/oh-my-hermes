@@ -6,6 +6,7 @@ import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { describe, expect, it, vi } from "vitest";
 import { writeSnapshot } from "./engine";
+import { parkSnapshot } from "./park-snapshot";
 import { PARK_HIDDEN_MS, PARK_IDLE_MS, PARK_SWEEP_MS, cannotPark, carriedOf, dueToPark, extras, innerOf, putCarried, type Inner } from "./park";
 
 const MIN = 60_000;
@@ -137,6 +138,58 @@ async function roundTrip(bytes: string, more = "\x1b[1;31mnext\x1b[0m line\r\n$ 
   await write(twin, more);
   expect(state(b)).toEqual(state(twin));
 }
+
+describe("saving a long scrollback", () => {
+  const line = (i: number) => `\x1b[32m${i}\x1b[0m 한글 😀 ${"text ".repeat(7)}\r\n`;
+  const text = Array.from({ length: 620 }, (_, i) => line(i)).join("");
+
+  it.each(["", "\x1b[?1049h\x1b[Halternate"])("keeps the add-on's exact bytes, including the last screen %j", async (screen) => {
+    const term = make(800);
+    const ser = new SerializeAddon();
+    term.loadAddon(ser);
+    await write(term, text + screen + "\x1b[?2004h\x1b[?25l");
+    const suffix = "\x1b[3;4H\x1b]2;title\x07";
+    const expected = ser.serialize() + suffix;
+    const calls = vi.spyOn(ser, "serialize");
+    const snapshot = parkSnapshot(term, ser, suffix);
+    expect(new TextDecoder().decode(snapshot)).toBe(expected);
+    const ranges = calls.mock.calls.flatMap(([opts]) => (opts?.range ? [opts.range] : []));
+    expect(ranges.length).toBeGreaterThan(1);
+    expect(ranges.every(({ start, end }) => Number(end) - Number(start) < 128)).toBe(true);
+    expect(calls.mock.calls.at(-1)?.[0]?.scrollback).toBeGreaterThan(0);
+    term.dispose();
+  });
+
+  it("finishes a wrapped row before cutting and retains blank rows at the bottom", async () => {
+    const term = make(800);
+    const ser = new SerializeAddon();
+    term.loadAddon(ser);
+    await write(term, "line\r\n".repeat(127) + "x".repeat(66) + "\r\n" + "more\r\n".repeat(128) + "\r\n".repeat(12));
+    const expected = ser.serialize();
+    const calls = vi.spyOn(ser, "serialize");
+    expect(new TextDecoder().decode(parkSnapshot(term, ser, ""))).toBe(expected);
+    expect(calls.mock.calls[0]?.[0]?.range).toEqual({ start: 0, end: 128 });
+    expect(calls.mock.calls.at(-1)?.[0]?.scrollback).toBe(1);
+    term.dispose();
+  });
+
+  it.each([
+    ["one long wrapped line", "word ".repeat(4100)],
+    ["current style", text + "\x1b[31m"],
+    ["style across lines", "\x1b[2m" + "dimmed history\r\n".repeat(350) + "\x1b[0m"],
+    ["coloured erase", "start\r\n" + ("ordinary\r\n".repeat(4) + "\x1b[42m\x1b[K\x1b[0m\r\n").repeat(80)],
+  ])("keeps a single pass when no boundary is safe (%s)", async (_, body) => {
+    const term = make(800);
+    const ser = new SerializeAddon();
+    term.loadAddon(ser);
+    await write(term, body);
+    const expected = ser.serialize();
+    const calls = vi.spyOn(ser, "serialize");
+    expect(new TextDecoder().decode(parkSnapshot(term, ser, ""))).toBe(expected);
+    expect(calls).toHaveBeenCalledExactlyOnceWith();
+    term.dispose();
+  });
+});
 
 describe("replaying a parked terminal", () => {
   it.each([true, false])("queues the snapshot before program output with document.hidden = %s", async (hidden) => {

@@ -316,7 +316,8 @@ Every interactive primitive uses semantic tokens and implements default, hover, 
   - `--ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1)` — drawer/panel reveals.
   - `--dur-focus: 140ms`, `--dur-pane: 160ms`, `--dur-panel: 180ms`.
 - **What animates:** Focus/hover fills, split-pane FLIP transitions, collapsible panel width, live activity spinner/pulse, and `oh-my-her` 3D character (15 fps idle / 60 fps active, paused when hidden or folded).
-- **What never animates:** Initial message text appearance, static dividers, background surfaces, or decorative idle gradients.
+- **First local setup:** The welcome screen and install review use the original pink app icon with its 24% corner radius. A bundled, stationary light trail and the mark enter once using opacity and transform, with no playback loop. Reduced motion shows the final artwork immediately. The four language choices stay visible above the scrollable review. The lowercase `start` button opens the review by click or Enter. Only a separate Install action runs the installer.
+- **What never animates:** Initial message text appearance, static dividers, workspace backgrounds, or decorative idle gradients.
 - **`prefers-reduced-motion: reduce` (`base.css`):** Globally collapses `animation-duration` and `transition-duration` to `0.001ms !important`, switches split-card animated edges to steady lines, and sets `oh-my-her` to reduced motion by default.
 
 ## Do's and Don'ts
