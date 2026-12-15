@@ -1856,7 +1856,14 @@ effort, in both lanes, the shared final order included.
   action, preserve prior reasoning context when the runtime exposes it,
   returned complete and unmodified in its original order; on 5.3, reasoning
   depth is the routed effort level, never a request for no thinking;
-  mechanical steps need no extended plan.
+  mechanical steps need no extended plan; write any requested JSON output file
+  as one top-level keyed JSON object matching the task's exact field names
+  rather than a bare list or invented wrapper key.
+- **Measured (2026-12-14, Nous Portal `z-ai/glm-5.3-flash`, `benchmarks/live-model-tools/v1`, 2 seeds × 6 evaluation templates = 12 tasks):**
+  `control/baseline` (`high`) passed 8 / 12 (66.7%, median 48,969 tokens,
+  19.9s, $0.0350, 3 `invalid_final_json` failures); adding the top-level JSON
+  object key clause lifted pass rate to **11 / 12** (91.7%, +25.0pp, 0
+  `invalid_final_json` failures, median 49,656 tokens, 20.0s, $0.0330).
 - **What OMH injects (composer):** interleave reasoning to interpret evidence
   between contract-building tools; mechanical field assembly needs no extra
   planning; keep unit prompts lean and mechanically explicit and unit scopes
@@ -2058,15 +2065,17 @@ effort, in both lanes, the shared final order included.
   retirement row; an operator places it with `omh model-chains set`.
 - **Measured (2026-12-14, Nous Portal `qwen/qwen4-35b-a3b`, `benchmarks/live-model-tools/v1`):**
   on the six active evaluation templates (`E-RENAME`, `E-BUGFIX`,
-  `E-REFERENCES`, `E-PREDICATE`, `E-SCALE`, `E-EXPLICIT`, seed `104729`),
-  `baseline` passed 6 / 6 (median 83,414 tokens, 45.0s), `optimized` passed
-  6 / 6 (84,077 tokens, 32.0s, −29% wall clock), `unit` passed 6 / 6
-  (88,935 tokens, 45.8s), and `unit_lean` dropped to 5 / 6 (86,479 tokens).
-  On `lsp-ab` (3/3), `impact-ab` (5/5), and `consistency-ab` (4/4), the model
-  scored 18 / 18 at `high`; dropping to `low` kept 9 / 9 on `impact-ab` +
-  `consistency-ab` while cutting `impact-ab` median wall clock from 31.9s to
-  24.1s (−24%) and median tokens from 86,303 to 78,519 (−9%). `family` vs
-  `optimized` on the full 3-seed evaluation split remains optional.
+  `E-REFERENCES`, `E-PREDICATE`, `E-SCALE`, `E-EXPLICIT`), 3-seed control
+  `baseline` (`high`) passed 17 / 18 (94.4%, median 86,986 tokens, 31.7s).
+  The prior editorial override without explicit top-level JSON key guidance
+  regressed to 13 / 18 (72.2%, median 88,621 tokens — 5 failures from invented
+  top-level keys `occurrences`/`results`/`functions` or bare arrays). Adding
+  the top-level JSON object key clause lifted `high` to **18 / 18** (100%,
+  0 failures, median 75,055 tokens −14% vs control, $0.0188) and held `low`
+  at 16 / 18 (26.1s). On seed `104729`, `unit` passed 6 / 6 (88,935 tokens)
+  while `unit_lean` dropped to 5 / 6; `lsp-ab` (3/3), `impact-ab` (5/5), and
+  `consistency-ab` (4/4) all passed at `high`, and `low` kept 9 / 9 on
+  `impact-ab` + `consistency-ab` (−24% `impact-ab` wall clock: 31.9s → 24.1s).
 - **Measured (2026-12-14, Nous Portal, `benchmarks/product-ab/v1`, 5 `linked_issue` PRs: `PR-912`, `PR-913`, `PR-1195`, `PR-1281`, `PR-1323`, 420s task cap, 2-worker parallel):**
   on `qwen/qwen4-35b-a3b` (`low`), `hermes` alone timed out on 4 / 5 PRs and
   passed 0 / 5, while `omh` completed 4 / 5 within budget and passed 1 / 5

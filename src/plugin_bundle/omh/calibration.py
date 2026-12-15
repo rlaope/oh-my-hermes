@@ -60,8 +60,10 @@ HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "when the runtime exposes it — returned complete and unmodified, in its original order, as "
         "this family's preserved-thinking contract expects. The 5.3 generation cannot disable "
         "thinking, so reasoning depth is the routed effort level, never a request for no thinking. "
-        "Mechanical steps need no extended plan. Keep the change goal-shaped, and let the single "
-        "verification pass prove it."
+        "Mechanical steps need no extended plan. Keep the change goal-shaped, write any requested "
+        "JSON output file as one JSON object whose top-level keys match the exact field names the "
+        "task uses (such as `locations`, `changed_paths`, or `facts`) rather than a bare list or "
+        "wrapper key of your own, and let the single verification pass prove it."
     ),
     "qwen": (
         "High-effort calibration: current Qwen3-Coder is a non-thinking coding-agent model, so do not "
@@ -399,8 +401,10 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "thinking belongs in the reasoning channel, never in the visible text, so the visible reply "
         "carries the change and the stop rather than a restatement of reasoning the context already "
         "holds. Work from the exact goal, repository state, allowed boundaries, tool schemas, and "
-        "completion criteria along one explicit plan; recover from failures using observed tool output "
-        "and stop after one passing verification run."
+        "completion criteria along one explicit plan; write any requested JSON output file as one JSON "
+        "object whose top-level keys match the exact field names the task uses (such as `locations`, "
+        "`changed_paths`, or `facts`), not a bare list or a wrapper key of your own; recover from "
+        "failures using observed tool output and stop after one passing verification run."
     ),
 }
 MODEL_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
