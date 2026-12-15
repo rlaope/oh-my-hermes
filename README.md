@@ -72,6 +72,11 @@ omh setup
   `/dag-ulw` prints the box graph, then a live lane tree with each lane's model, effort and tokens.<br>
   Steer or interrupt an agent from the agent list, run a `!` shell line, and rewind with Esc Esc.
 
+- **[Celestials for Hermes Desktop](examples/desktop-plugins/omh-celestials/README.md).**<br>
+  `omh setup` and `omh update` add Elysium, Aegean and Olympus without switching your theme.<br>
+  Restart Desktop, open **New chat**, press **⌘K** or **Ctrl+K** and search for **omh**.
+  For Desktop alone, use `omh-celestials.zip` from [GitHub Releases](https://github.com/rlaope/oh-my-hermes/releases).
+
 - **Evidence before "done".**<br>
   Every status names its stage and how sure OMH is about it.<br>
   `Plan · not run` · `Code · reported done` · `Test · verified`<br>

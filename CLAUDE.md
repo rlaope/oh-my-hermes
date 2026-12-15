@@ -63,6 +63,7 @@ changed source.
 
 | Source | Generated | Regenerate | Gate |
 | --- | --- | --- | --- |
+| `examples/desktop-plugins/omh-celestials/src/` and `assets/omh-logo.png` | `src/install/desktop/omh-celestials/plugin.js` | `node examples/desktop-plugins/omh-celestials/build.mjs` | same command with `--check` and `tests/test_celestials_release.py` |
 | `src/skills/skill_record.py` (`SkillRecord` over the catalog/render producers) plus the closed `builtin_skill_support_templates()` inventory and canonical toolkit resources | `skills/*/SKILL.md`, `skills/*/references/*.md`, declared `skills/omh-*/toolkit/**` | `uv run python tools/render_skill_pack.py --write` | `tools/render_skill_pack.py --check`; tap-skills byte gate in `docs workflows --check` |
 | Canonical show-reel toolkit resources + `provenance_manifest()` | `src/skills/show_reel_toolkit/upstream-manifest.json` (self-hash excluded) | `uv run python tools/render_skill_pack.py --write --refresh-provenance` (show-reel only; the domain toolkits' provenance is producer-validated) | producer digest validation and the support/distribution tests |
 | Same catalog data | `docs/WORKFLOWS.md` | `uv run python -m omh.cli docs workflows --output docs/WORKFLOWS.md` | `docs workflows --check` |

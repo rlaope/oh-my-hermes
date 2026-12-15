@@ -59,6 +59,7 @@ from ..config_adapter import (
     update_config,
 )
 from ..install.compression_defaults import ensure_compression_defaults
+from ..install.desktop_themes import sync_desktop_themes
 from ..install.lifecycle_safety import primary_hermes_home, store_removal_plan
 from ..install.config_reversal import (
     DISPLAY_KEYS,
@@ -675,6 +676,8 @@ def cmd_update(args: argparse.Namespace) -> int:
     primary_blocked = any(row["phase"] != "profile_sync" for row in failures) or (
         isinstance(payload.get("plugin_bundle"), dict) and payload["plugin_bundle"].get("status") == "would_refuse"
     )
+    if not primary_blocked and primary_registration and primary_registration.get("registered_dir"):
+        payload["desktop_themes"] = _desktop_themes_result(args, _paths(args))
     code = (1 if primary_blocked else PROFILE_REPAIR_EXIT_CODE) if failures else 0
     payload.update({"status": "partial" if failures else "ok", "failures": failures, "exit_code": code})
     unrefreshed = frozenset(
@@ -1663,6 +1666,16 @@ def _refresh_tui_home(args: argparse.Namespace) -> dict[str, object] | None:
         "refreshed": list(built.refreshed), "skills": len(built.skills), "scrubbed": list(built.scrubbed),
         "overwritten": list(built.overwritten), "config_platform_credentials": list(built.config_platform_credentials),
     }
+
+
+def _desktop_themes_result(args: argparse.Namespace, paths: OmhPaths, *, remove: bool = False) -> dict[str, object]:
+    raw = getattr(args, "hermes_home", None) or os.environ.get("HERMES_HOME") or Path.home() / ".hermes"
+    if _configured_path_contains_symlink(raw):
+        return {"status": "kept", "reason": "linked_home"}
+    result = sync_desktop_themes(paths.hermes_home, dry_run=bool(args.dry_run), remove=remove)
+    if result["status"] == "failed":
+        print(f"note: OMH Celestials could not be synced: {result['reason']}", file=sys.stderr)
+    return result
 
 
 def _refresh_installed_menubar_app(args: argparse.Namespace) -> dict[str, object] | None:
@@ -3383,6 +3396,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     )
     if profile_results:
         result["hermes_profiles"] = profile_results
+    if remove_all and not blocked:
+        result["desktop_themes"] = _desktop_themes_result(args, paths, remove=True)
     result["tui_runtime"] = tui_runtime_result
     result["command_package"] = _command_package_status_for_uninstall(result)
     code = 1 if blocked or any(row.get("status") == "failed" for row in profile_results) else 0
@@ -3789,6 +3804,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
     progress.step(step_index, total_steps, tr(language, "step_plugin"))
     plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
     steps["plugin"] = _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
+    if not args.skip_apply:
+        steps["desktop_themes"] = _desktop_themes_result(args, paths)
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
     steps["model_chains"] = _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
