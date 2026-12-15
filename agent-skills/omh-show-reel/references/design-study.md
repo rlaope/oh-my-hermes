@@ -121,6 +121,14 @@ helps scanning or carries a refrain. A story can take its time.
 
 ### Try the words in the interface
 
+For a multi-step control, trace the source flow before cutting copy. What
+changes on selection alone? What needs a separate action? Where and when
+does the result appear, and what is still pending? Read the edited panel
+without the brief and reconstruct those steps in each language. If two
+different flows still fit the words, restore the missing distinction near
+the action. Preserve an explicit transition when rewriting. A clear link
+with an obvious destination can stand on its own.
+
 These fictional pairs assume verified terms and working controls. Brackets
 mark buttons. Choose wording for the actual state and the next event.
 

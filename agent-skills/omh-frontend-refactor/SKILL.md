@@ -13,7 +13,7 @@ metadata:
 
 # Frontend Refactor
 
-For visible changes, preserve the task, focus and scroll through the refactor. Use `references/design-study.md` for relevant checks. Techniques are optional.
+For visible changes, preserve the task, focus and scroll through the refactor. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
 
 This is an OMH `frontend-refactor` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

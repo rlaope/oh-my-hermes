@@ -664,7 +664,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived for #3609. Only dag-ulw's joined-turn batching guidance moved.
         # Re-derived for the design study pointers and medium-specific quality bars.
         # Re-derived after editorial and research pointers and the shorter search opening.
-        self.assertEqual(_digest(legacy_hashes), '017c6177a7efcc0f139297ba2a1b208972613226fc1654725c47f430fc7feb49')
+        # Re-derived for the dedicated interaction checks pointer on participating roles.
+        self.assertEqual(_digest(legacy_hashes), 'd20d77ade1b5f01d1057f90d844588e9d3e9ccbf68b9de0de8e2daa9278ad3ce')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

@@ -25,6 +25,7 @@ An explicit reference match or approved campaign can require repetition.
 | Material | Try when it fits | Test the result |
 | --- | --- | --- |
 | Web, native and terminal UI | Keep a stable selection through a change in density | Run the action, resize, recover from failure and check focus |
+| Interaction | Make a relationship tangible with direct manipulation or a linked view | Interrupt the gesture, try the simpler path and check the final value and focus |
 | Poster and photo | Balance the subject against a quiet type area or use type as the image | Read at thumbnail and delivery size, compare exact copy and inspect protected edges |
 | Identity and typography | Test the silhouette under a mask or compare optical sizes on the same words | Check the approved master, counters, mixed scripts and fallback wrapping |
 | 3D and interactive scenes | Block the view with simple masses or trace a reflection across a bevel | Inspect the intended crop and extreme views, then test movement and recovery when applicable |
@@ -49,6 +50,13 @@ say so before a reader expects a booking. In a size error, “5 MB 이하” and
 “5 MB or less” both allow exactly 5 MB. Test that boundary. Preserve a locked
 line and adapt its container if it wraps badly.
 
+When shortening a multi-step flow, ask a reviewer to reconstruct it from
+the finished words alone. Compare their account with the real sequence.
+Restore a lost action, destination or timing cue where it changes the
+reader's expectation. Keep simple links simple. If a comparison prompts a
+change to the guidance, move those examples out of the evaluation set and
+try fresh cases, including a control where extra explanation would hurt.
+
 For a page revision, try the existing layout with just the new copy. Then
 test the revised design with the same words, data and task. This separates
 changes in meaning from changes in how easily a reader can find a condition.
@@ -72,6 +80,7 @@ omh design study --surface web --intent explore --can pixels --can interaction
 omh design study --surface photo --intent repair --can pixels --json
 omh design study --surface motion --intent verify --can playback --json
 omh design study --surface type --intent explore --minimal --json
+omh design study --surface interaction --intent verify --pattern scrub --can interaction --json
 omh design contrast --ink '#143250CC' --against '#FAF5EB' --against '#96A5B4' --role text --json
 omh visual prompt-card --kind meeting --headline "Library hours" --section "decision:Hours:Open until 21:00" --minimal --json
 ```
@@ -110,6 +119,40 @@ Only exploration proposes new styles. The `design_study/v1` result stays
 a host with playback alone still needs separate listening and frame checks
 for a sound film. Skip inapplicable checks with the reason documented.
 Use the real host's evidence for the resulting verdict.
+
+## Interaction engineering
+
+Ask Hermes for the behavior you want to feel and what must remain true.
+For example, “Let me scrub the diagram, catch it while it settles and
+return to my previous choice. Keep it usable with motion reduced.”
+Participating skills carry a separate `references/interaction-engineering.md`.
+The design and implementation roles can explore direct manipulation, linked
+views, retargeting and spatial continuity. Reviewers can check behavior
+without receiving a recipe for how it should look.
+
+Agents can add one `--pattern` to an interaction study. It adds a targeted
+exercise, interruption and expected outcome to the live interaction check.
+The requested check survives `--minimal`. Without a pattern, the same surface
+supports an original behavior. A pattern on another surface is an input
+error. These are prepared checks. Use safe fixtures to perform them.
+
+| Pattern | Check |
+| --- | --- |
+| `drag` | Cross the hit area, cancel and reach the same result with a non-drag alternative |
+| `scrub` | Catch a moving value and compare preview, label and final value |
+| `transition` | Reverse while opening detail, then return to the original item |
+| `hover` | Move diagonally onto the content and dismiss it without a pointer chase |
+| `scroll` | Cross nested scroll boundaries, jump to an anchor and retain visible focus |
+| `async` | Invert response order, fail and retry without losing a later edit |
+| `command` | Compose text with an input method and navigate without executing prematurely |
+| `zoom` | Keep a landmark traceable through scale changes and reach it without a gesture |
+
+Compare with an immediate version on the same task. For discrete actions,
+trace the delay before handling, work in the handler and delay until paint.
+For continuous gestures, measure the frame sequence and gap between input
+and visible movement. Keep lab diagnostics separate from field metrics.
+Do not infer smoothness from a still or infer assistive technology behavior
+from keyboard operation.
 
 ## Maintainer comparison
 
@@ -150,6 +193,15 @@ claims about a skill's effect.
 
 ## Research behind the method
 
+- [Pointer events](https://www.w3.org/TR/pointerevents3/),
+  [dragging alternatives](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html),
+  [hover and focus](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html)
+  and [combobox interaction](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)
+  inform the alternative paths and cancellation checks.
+- [Spring motion](https://developer.apple.com/videos/play/wwdc2023/10158/),
+  [Event Timing](https://www.w3.org/TR/event-timing/) and
+  [interaction latency](https://web.dev/articles/optimize-inp) inform
+  interruption, release and response measurement.
 - [Korean layout requirements](https://www.w3.org/TR/klreq/),
   [Microsoft writing style](https://learn.microsoft.com/en-us/style-guide/top-10-tips-style-voice)
   and [GOV.UK field errors](https://design-system.service.gov.uk/components/error-message/)

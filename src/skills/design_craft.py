@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from ..catalogs.design_craft import CAPABILITIES, INTENTS, STUDIES
+from ..catalogs.design_craft import CAPABILITIES, INTENTS, INTERACTION_TRIALS, STUDIES
 from .design_color import COLOR_METHODS
 from .design_copy import COPY_METHODS
+from .design_interaction import INTERACTION_METHODS
 
 
 REFERENCE = "references/design-study.md"
+INTERACTION_REFERENCE = "references/interaction-engineering.md"
 _INSPECTION_ONLY = {"visual-qa", "browser-operator", "ultraqa", "design-quality-gate", "media-input-operator"}
+_INTERACTION_CREATORS = {"frontend", "apple-design", "decision-prototype", "design-orchestration"}
 _COPY = {
     "content-operator", "localization-review", "frontend", "apple-design", "design-orchestration",
     "img-summary", "show-reel", "materials-package", "report-package", "curriculum-design",
@@ -26,16 +29,16 @@ _CHECK_COPY_COLOR = {
 # Local pointers also work when a host installs just one skill. Adjacent
 # workflows take this branch only when their deliverable has a visual surface.
 FOCUS = {
-    "design-orchestration": ("Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints.", ()),
-    "design-quality-gate": ("Choose the format's proof and a counterexample before grading polish.", ("poster", "photo", "web", "motion", "deck", "print", "identity", "type", "scene")),
-    "frontend": ("Choose layout by task and test a real state change across the wrap breakpoint.", ("web", "terminal", "type", "scene", "chart")),
-    "frontend-refactor": ("For visible changes, preserve the task, focus and scroll through the refactor.", ("web",)),
-    "apple-design": ("Test the same action through a size change and a change in accessibility settings.", ("native", "photo", "identity")),
+    "design-orchestration": ("Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints.", ("interaction",)),
+    "design-quality-gate": ("Choose the format's proof and a counterexample before grading polish.", ("poster", "photo", "web", "motion", "deck", "print", "identity", "type", "scene", "interaction")),
+    "frontend": ("Choose layout by task and test a real state change across the wrap breakpoint.", ("web", "terminal", "type", "scene", "chart", "interaction")),
+    "frontend-refactor": ("For visible changes, preserve the task, focus and scroll through the refactor.", ("web", "interaction")),
+    "apple-design": ("Test the same action through a size change and a change in accessibility settings.", ("native", "photo", "identity", "interaction")),
     "img-summary": ("Separate exact copy from art direction and protect unchanged areas in photo edits.", ("poster", "photo", "type", "identity")),
     "show-reel": ("Choose a cut or continuous shot by what the viewer needs to follow. Verify the final encode.", ("motion", "photo", "scene", "type")),
     "sprite-forge": ("Prove the key pose, contact and pivot through the loop at game scale.", ("sprite",)),
-    "visual-qa": ("Challenge the weakest state and separate missing evidence from a located defect.", ("web", "motion", "photo", "poster", "sprite", "scene", "type", "terminal", "native")),
-    "accessibility-audit": ("Test recovery and announcements independently of the visual check.", ("access",)),
+    "visual-qa": ("Challenge the weakest state and separate missing evidence from a located defect.", ("web", "motion", "photo", "poster", "sprite", "scene", "type", "terminal", "native", "interaction")),
+    "accessibility-audit": ("Test recovery and announcements independently of the visual check.", ("access", "interaction")),
     "award-bar-score": ("For visual judging, separate disqualifying faults from preference and check for order bias.", ()),
     "materials-package": ("For visual materials, fit the hierarchy to viewing distance and reopen the final format.", ("deck", "print", "poster")),
     "report-package": ("For visual reports, preserve the comparison and its source across page breaks.", ("chart", "print")),
@@ -46,13 +49,13 @@ FOCUS = {
     "data-analysis": ("For charts, test whether a reader can recover a value and its uncertainty.", ("chart",)),
     "geospatial-analysis": ("For maps, challenge the encoding, legend and spatial conclusion at different scales.", ("map",)),
     "localization-review": ("Review Korean and English in context. Check glyph fallback, reading order and reflow under expansion.", ("access", "type")),
-    "decision-prototype": ("For a visual decision, vary only the mechanism under test and preserve the task.", ()),
+    "decision-prototype": ("For a visual decision, vary only the mechanism under test and preserve the task.", ("interaction",)),
     "ai-slop-cleaner": ("For UI review, distinguish a harmful default from an intentional brand constraint.", ("web",)),
     "skill-eval": ("For design evaluations, isolate brief families and reverse blinded presentation order.", ()),
     "loop": ("For visual iterations, keep the strongest valid render and test a neighboring state.", ()),
     "agent-evaluation": ("For visual tasks, compare the full guidance with a minimal brief at equal cost. Calibrate preference separately from task success.", ()),
-    "browser-operator": ("For design captures, match revision, data, viewport, fonts and motion state. Record differences that limit comparison.", ("web",)),
-    "ultraqa": ("For visible defects, reproduce the failing state and a neighboring state. Keep visual judgment with the visual QA owner.", ("web", "access")),
+    "browser-operator": ("For design captures, match revision, data, viewport, fonts and motion state. Record differences that limit comparison.", ("web", "interaction")),
+    "ultraqa": ("For visible defects, reproduce the failing state and a neighboring state. Keep visual judgment with the visual QA owner.", ("web", "access", "interaction")),
     "content-operator": ("Polish Korean or English in the author's voice. Test visible copy and the next action at reading size.", ("poster", "type")),
     "source-finder": ("Visual sources", ()),
     "research": ("Visual research", ()),
@@ -103,8 +106,10 @@ _PAIR_CHECK = """## Check copy and color in place
 
 Compare the actual Korean or English with its source and surrounding voice.
 Check amounts, units, negation, deadlines and exceptions at the decision point.
-Read each label against what the control actually does. Try a long name and
-a narrow viewport. Locate any change of meaning or clipped condition.
+Compare the sequence implied by the words with the observed behavior.
+For multi-step controls distinguish selection, action and result, including
+where it appears. Try a long name and a narrow viewport. Locate any change
+of meaning or clipped condition.
 
 Check selection, focus and error together without hue. Inspect the weakest
 text and control pairs in each supported theme, including overlays and
@@ -147,6 +152,8 @@ def design_study_pointer(name: str) -> str:
     # Keep the primary retrieval method in the first read on narrow hosts.
     if name in {"source-finder", "research", "web-research"}:
         return f"{lead} → `{REFERENCE}`"
+    if "interaction" in FOCUS[name][1]:
+        return f"{lead} Optional studies: `{REFERENCE}`. For interaction checks use `{INTERACTION_REFERENCE}`."
     return f"{lead} Use `{REFERENCE}` for relevant checks. Techniques are optional."
 
 
@@ -170,12 +177,14 @@ def design_study_reference(name: str) -> str:
     for surface in surfaces:
         study = STUDIES[surface]
         lines.extend(["", f"## {surface.title()}", "", study.question, ""])
-        if name not in _INSPECTION_ONLY:
+        if name not in _INSPECTION_ONLY and (surface != "interaction" or name in _INTERACTION_CREATORS):
             lines.extend(f"- {technique}" for technique in study.techniques)
         lines.extend(["", f"**Optional stress test** — {study.challenge}", ""])
         for probe in study.probes:
             request = CAPABILITIES[probe.capability]
             lines.append(f"- **{probe.capability}** — {probe.check} If unavailable, {request[0].lower()}{request[1:]}")
+    if "interaction" in surfaces:
+        lines.extend(["", f"For interaction patterns and recovery checks, see `{INTERACTION_REFERENCE}`."])
     if name in _COPY:
         lines.extend(["", COPY_METHODS.rstrip()])
     if name in _COLOR:
@@ -185,6 +194,26 @@ def design_study_reference(name: str) -> str:
     if name in _COLOR or name in _CHECK_COPY_COLOR:
         lines.extend(["", _CONTRAST])
     lines.extend(["", _REVIEW.rstrip()])
-    if not surfaces or name in {"design-quality-gate", "visual-qa"}:
+    if not surfaces or name in {"design-quality-gate", "visual-qa", "design-orchestration", "decision-prototype"}:
         lines.append(_EVALUATION.rstrip())
     return "\n".join(lines) + "\n"
+
+
+def interaction_reference(name: str) -> str:
+    """Let an isolated host load only the relevant motion and behavior checks."""
+    lines = ["# Interaction studies", ""]
+    if name in _INTERACTION_CREATORS:
+        lines.extend([INTERACTION_METHODS.rstrip(), ""])
+    lines.extend([
+        "## Interaction checks", "",
+        "Use a matching case only for interactive work. For other patterns, specify",
+        "the initial state, input, interruption and expected outcome in the same way.",
+        "Keep live effects out of the test. Use a reversible fixture. Record the",
+        "actual device, input path, observed outcome and gaps in the host's evidence.",
+        "With OMH installed, agents can isolate a check via",
+        "`omh design study --surface interaction --intent verify --pattern drag`.", "",
+    ])
+    for pattern, trial in INTERACTION_TRIALS.items():
+        lines.extend([f"### {pattern.title()}", "", trial.exercise, trial.interrupt,
+                      f"**Expected** — {trial.expected}", ""])
+    return "\n".join(lines)

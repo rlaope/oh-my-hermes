@@ -17,7 +17,7 @@ metadata:
 
 Required: bounded target surface, audience, and primary task, at least one opaque project, user, or Hermes context reference, direction vocabulary and avoid-pattern selection, executor selection and observed visual evidence remain pending. Output: design_orchestration/v1, design_direction_set/v1 when the direction is still open, design intent and opaque context-reference boundary, prepared direction vocabulary, downstream composition: `omh-design-quality-gate`, `omh-frontend`, `omh-accessibility-audit`, `omh-visual-qa`, executor-neutral handoff with executor_selection_required, visual evidence requirements with visual_verdict not_observed.
 
-Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
 
 ## Why This Exists
 

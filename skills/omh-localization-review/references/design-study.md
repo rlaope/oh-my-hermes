@@ -91,6 +91,14 @@ helps scanning or carries a refrain. A story can take its time.
 
 ### Try the words in the interface
 
+For a multi-step control, trace the source flow before cutting copy. What
+changes on selection alone? What needs a separate action? Where and when
+does the result appear, and what is still pending? Read the edited panel
+without the brief and reconstruct those steps in each language. If two
+different flows still fit the words, restore the missing distinction near
+the action. Preserve an explicit transition when rewriting. A clear link
+with an obvious destination can stand on its own.
+
 These fictional pairs assume verified terms and working controls. Brackets
 mark buttons. Choose wording for the actual state and the next event.
 
@@ -124,8 +132,10 @@ If only a draft was available, report which render or behavior is unverified.
 
 Compare the actual Korean or English with its source and surrounding voice.
 Check amounts, units, negation, deadlines and exceptions at the decision point.
-Read each label against what the control actually does. Try a long name and
-a narrow viewport. Locate any change of meaning or clipped condition.
+Compare the sequence implied by the words with the observed behavior.
+For multi-step controls distinguish selection, action and result, including
+where it appears. Try a long name and a narrow viewport. Locate any change
+of meaning or clipped condition.
 
 Check selection, focus and error together without hue. Inspect the weakest
 text and control pairs in each supported theme, including overlays and

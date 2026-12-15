@@ -13,7 +13,7 @@ metadata:
 
 # Design Orchestration
 
-Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
 
 This is an OMH `design-orchestration` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

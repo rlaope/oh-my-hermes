@@ -66,6 +66,23 @@ What must still identify the organization when the medium, size or palette chang
 - **pixels** — Inspect the smallest intended use on light and dark grounds. Compare counters, clear space and approved color roles with the master. If unavailable, request a fresh render and a crop from the same revision.
 - **export** — Reopen the delivered variants. Check view boxes, clipping, embedded assets, curves and the specified color space. If unavailable, request a reopened export and its inspected properties.
 
+## Interaction
+
+What should respond immediately, what stays provisional and what commits the user's intent?
+
+- For a precision tool, let a coarse drag cover distance and offer a fine adjustment near the target. Show the preview in place, with a clear way back.
+- For an explorable diagram, link a selection to the same item across views. Leave a visible reference when zoom changes the level of detail. Offer a way to clear the selection.
+- For a transition, carry a distinctive edge or shared shape between states. Retarget from the current pose on reversal. A direct state change can be better for frequent work.
+- For a spatial or playful surface, make one material property respond to input such as pressure or speed. Retain the action on ordinary hardware. Drop the effect if it obscures control.
+
+**Optional stress test** — Interrupt at the least convenient moment. Reverse, cancel, then act again before completion. Compare with an immediate version that has the same final state.
+
+- **interaction** — Trace input, initial feedback, interruption and final state on a safe fixture. Repeat by keyboard and a non-drag pointer path. Confirm focus, undo or recovery and the number of effects. If unavailable, request a live task trace with the action and resulting state.
+- **pixels** — Inspect the start, handoff and resting states at delivery size. Check target alignment and visible feedback with motion reduced. Still images cannot establish latency. If unavailable, request a fresh render and a crop from the same revision.
+- **assistive-tech** — Check the name, role, value, focus sequence and meaningful status changes with the target assistive technology. Watch for stale or repeated announcements. If unavailable, request observations from the relevant assistive technology in the target environment.
+
+For interaction patterns and recovery checks, see `references/interaction-engineering.md`.
+
 ## Editing Korean and English in context
 
 Use this when words carry part of the design. Work in the requested language.
@@ -104,6 +121,14 @@ helps scanning or carries a refrain. A story can take its time.
   phrasing and adapt the tone to the stakes.
 
 ### Try the words in the interface
+
+For a multi-step control, trace the source flow before cutting copy. What
+changes on selection alone? What needs a separate action? Where and when
+does the result appear, and what is still pending? Read the edited panel
+without the brief and reconstruct those steps in each language. If two
+different flows still fit the words, restore the missing distinction near
+the action. Preserve an explicit transition when rewriting. A clear link
+with an obvious destination can stand on its own.
 
 These fictional pairs assume verified terms and working controls. Brackets
 mark buttons. Choose wording for the actual state and the next event.

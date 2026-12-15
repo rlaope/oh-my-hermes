@@ -39,8 +39,10 @@ Which real task must survive a change in screen width?
 
 Compare the actual Korean or English with its source and surrounding voice.
 Check amounts, units, negation, deadlines and exceptions at the decision point.
-Read each label against what the control actually does. Try a long name and
-a narrow viewport. Locate any change of meaning or clipped condition.
+Compare the sequence implied by the words with the observed behavior.
+For multi-step controls distinguish selection, action and result, including
+where it appears. Try a long name and a narrow viewport. Locate any change
+of meaning or clipped condition.
 
 Check selection, focus and error together without hue. Inspect the weakest
 text and control pairs in each supported theme, including overlays and

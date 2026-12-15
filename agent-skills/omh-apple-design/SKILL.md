@@ -13,7 +13,7 @@ metadata:
 
 # Apple Design
 
-Test the same action through a size change and a change in accessibility settings. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Test the same action through a size change and a change in accessibility settings. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
 
 This is an OMH `apple-design` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

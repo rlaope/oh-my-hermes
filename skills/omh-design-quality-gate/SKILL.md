@@ -17,7 +17,7 @@ metadata:
 
 Required: surface/channel, audience and purpose, source content or gaps, style references, ordinary-output baseline or competitor/reference quality bar, viewport/page/export constraints, observed render QA for completion claims. Output: design_quality_gate/v1, content_quality_review/v1, surface_quality_matrix/v1, comparative_quality_rubric/v1, layout_validation_plan/v1, visual_qa_evidence/v1 when observed, publishing_readiness/v1, downstream route: `omh-frontend`, `omh-materials-package`, `omh-image-cards`, or `omh-deliverable-package`.
 
-Choose the format's proof and a counterexample before grading polish. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Choose the format's proof and a counterexample before grading polish. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
 
 ## Why This Exists
 

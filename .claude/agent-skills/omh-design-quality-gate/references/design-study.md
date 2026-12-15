@@ -113,12 +113,27 @@ What should the camera reveal, and which changes in depth or light communicate i
 - **interaction** — For a navigable scene, move to a boundary and return. Confirm camera recovery, input response and selection. If unavailable, request a live task trace with the action and resulting state.
 - **playback** — For moving shots, track the focal point through the fastest move. Check clipping, texture shimmer and exposure changes in motion. If unavailable, request a real-time playback observation with timecodes.
 
+## Interaction
+
+What should respond immediately, what stays provisional and what commits the user's intent?
+
+
+**Optional stress test** — Interrupt at the least convenient moment. Reverse, cancel, then act again before completion. Compare with an immediate version that has the same final state.
+
+- **interaction** — Trace input, initial feedback, interruption and final state on a safe fixture. Repeat by keyboard and a non-drag pointer path. Confirm focus, undo or recovery and the number of effects. If unavailable, request a live task trace with the action and resulting state.
+- **pixels** — Inspect the start, handoff and resting states at delivery size. Check target alignment and visible feedback with motion reduced. Still images cannot establish latency. If unavailable, request a fresh render and a crop from the same revision.
+- **assistive-tech** — Check the name, role, value, focus sequence and meaningful status changes with the target assistive technology. Watch for stale or repeated announcements. If unavailable, request observations from the relevant assistive technology in the target environment.
+
+For interaction patterns and recovery checks, see `references/interaction-engineering.md`.
+
 ## Check copy and color in place
 
 Compare the actual Korean or English with its source and surrounding voice.
 Check amounts, units, negation, deadlines and exceptions at the decision point.
-Read each label against what the control actually does. Try a long name and
-a narrow viewport. Locate any change of meaning or clipped condition.
+Compare the sequence implied by the words with the observed behavior.
+For multi-step controls distinguish selection, action and result, including
+where it appears. Try a long name and a narrow viewport. Locate any change
+of meaning or clipped condition.
 
 Check selection, focus and error together without hue. Inspect the weakest
 text and control pairs in each supported theme, including overlays and

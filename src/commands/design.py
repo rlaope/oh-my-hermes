@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from ..catalogs.design_contrast import CONTRAST_THRESHOLDS, prepare_design_contrast
-from ..catalogs.design_craft import CAPABILITIES, INTENTS, STUDIES, prepare_design_study
+from ..catalogs.design_craft import CAPABILITIES, INTENTS, INTERACTION_TRIALS, STUDIES, prepare_design_study
 from ..catalogs.design_data import (
     DESIGN_DATA_CONTEXTS,
     DESIGN_DATA_KINDS,
@@ -25,6 +25,7 @@ Examples:
   omh design contrast --ink '#143250CC' --against '#FAF5EB' --against '#96A5B4'
   omh design study --surface motion --intent verify --can pixels --can playback --json
   omh design study --surface identity --intent explore --minimal
+  omh design study --surface interaction --intent verify --pattern scrub --can interaction
 
 Boundary:
   Design reference rows are prepared local data. They inform a DESIGN.md contract;
@@ -100,7 +101,12 @@ def _print_ux_row(row: dict[str, object]) -> None:
 
 
 def cmd_design_study(args: argparse.Namespace) -> int:
-    study = prepare_design_study(args.surface, args.intent, tuple(args.can), minimal=args.minimal)
+    try:
+        study = prepare_design_study(
+            args.surface, args.intent, tuple(args.can), minimal=args.minimal, pattern=args.pattern,
+        )
+    except ValueError as exc:
+        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(study)
         return 0
@@ -179,6 +185,8 @@ def _add_design_commands(sub) -> None:
     study = design_sub.add_parser("study", help="Prepare techniques and checks for the tools available to an agent.")
     study.add_argument("--surface", choices=tuple(STUDIES), required=True)
     study.add_argument("--intent", choices=tuple(INTENTS), required=True)
+    study.add_argument("--pattern", choices=tuple(INTERACTION_TRIALS),
+                       help="For the interaction surface, add a targeted interruption and recovery check.")
     study.add_argument("--minimal", action="store_true",
                        help="Omit examples and the optional stress test while retaining the brief and evidence checks.")
     study.add_argument("--can", action="append", default=[], choices=tuple(CAPABILITIES),

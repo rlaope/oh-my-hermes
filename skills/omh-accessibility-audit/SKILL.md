@@ -17,7 +17,7 @@ metadata:
 
 Required: target app, page, route, component, or design system, platform: web, iOS, Android, desktop, TUI, or unknown, available UI evidence: code, screenshots, DOM snapshots, accessibility tree, browser captures, or design specs, interaction paths and critical tasks, required standard or policy such as WCAG 2.2 AA, known risk areas: keyboard traps, missing labels, low contrast, small targets, reflow, live regions, or CJK/localization, observed accessibility evidence for PASS claims. Output: accessibility_audit_plan/v1, wcag_success_criteria_matrix/v1, semantic_structure_review/v1, focus_and_keyboard_trace/v1 when observed, screen_reader_announcement_map/v1 when observed, target_size_and_pointer_review/v1, contrast_and_reflow_review/v1, accessibility_remediation_handoff/v1 when needed, accessibility_audit_verdict/v1.
 
-Test recovery and announcements independently of the visual check. Use `references/design-study.md` for relevant checks. Techniques are optional.
+Test recovery and announcements independently of the visual check. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
 
 ## Why This Exists
 

@@ -19,9 +19,77 @@ class Study:
     probes: tuple[Probe, ...]
 
 
+@dataclass(frozen=True)
+class InteractionTrial:
+    exercise: str
+    interrupt: str
+    expected: str
+
+
+# Observable scenarios, independent of the animation library or art direction.
+# Run in a reversible test setting. The operator query never drives a control.
+INTERACTION_TRIALS = {
+    "drag": InteractionTrial(
+        "Grab a movable item off center. Cross a target slowly, then reverse before letting go.",
+        "Leave the hit area, cancel during the drag, then repeat with a simple tap or click alternative.",
+        "The grab offset stays stable. Cancellation leaves no drop or stuck capture. The alternative reaches the same result as a completed drag.",
+    ),
+    "scrub": InteractionTrial(
+        "Move a playhead or value slowly across a boundary, then fling and take hold again before it settles.",
+        "Reverse at the limit, cancel a preview and reach the same value with the keyboard.",
+        "The control resumes from its visible position. The value, preview and committed output agree after release. No stale settle overwrites the new choice.",
+    ),
+    "transition": InteractionTrial(
+        "Open an item from a scrolled collection. Follow its identity into detail and back.",
+        "Reverse during entry, open a different item and repeat with reduced motion.",
+        "Only the last destination is active. No duplicate hit target or stranded focus remains. Returning restores the correct item and context without requiring travel.",
+    ),
+    "hover": InteractionTrial(
+        "Approach a hover panel diagonally across adjacent triggers and move onto its content.",
+        "Move away, dismiss while the trigger still has focus and try the equivalent touch and keyboard paths.",
+        "The intended content stays reachable, can be dismissed without a pointer chase and does not immediately reopen. Essential actions work without hover.",
+    ),
+    "scroll": InteractionTrial(
+        "Scroll through a sticky region with a nested control, then use a deep link and keyboard navigation.",
+        "Reverse at each edge, resize mid-section and repeat with reduced motion.",
+        "The page can be exited in both directions. Focus and anchor targets remain visible, and essential content is available without a scroll effect.",
+    ),
+    "async": InteractionTrial(
+        "In a local fixture, make two distinct selections and return their results in reverse order.",
+        "Fail the current request, keep the draft, then retry. Check repeated activation during the pending state.",
+        "An obsolete response cannot replace the latest intent. Pending, failure and confirmation stay distinct. Recovery preserves unrelated edits and does not duplicate the effect.",
+    ),
+    "command": InteractionTrial(
+        "Open a command picker by keyboard, compose a search term with an input method and move the highlight.",
+        "Confirm a composing character, dismiss the picker, then reopen it and activate an item deliberately.",
+        "Composing text and browsing never execute a command. Dismissal restores focus. An explicit choice executes once and focus follows the outcome.",
+    ),
+    "zoom": InteractionTrial(
+        "Choose a landmark, zoom around it and inspect a detail as labels change scale.",
+        "Change direction during zoom, resize the view and try the non-gesture controls and reset.",
+        "The landmark remains traceable. Hit regions follow the transformed scene. Controls reach equivalent content and reset returns to a known view.",
+    ),
+}
+
+
 # A technique only makes sense given a job. Its counterexample stops a useful
 # local default from becoming an aesthetic prescribed across the entire pack.
 STUDIES = {
+    "interaction": Study(
+        "What should respond immediately, what stays provisional and what commits the user's intent?",
+        (
+            "For a precision tool, let a coarse drag cover distance and offer a fine adjustment near the target. Show the preview in place, with a clear way back.",
+            "For an explorable diagram, link a selection to the same item across views. Leave a visible reference when zoom changes the level of detail. Offer a way to clear the selection.",
+            "For a transition, carry a distinctive edge or shared shape between states. Retarget from the current pose on reversal. A direct state change can be better for frequent work.",
+            "For a spatial or playful surface, make one material property respond to input such as pressure or speed. Retain the action on ordinary hardware. Drop the effect if it obscures control.",
+        ),
+        "Interrupt at the least convenient moment. Reverse, cancel, then act again before completion. Compare with an immediate version that has the same final state.",
+        (
+            Probe("interaction", "Trace input, initial feedback, interruption and final state on a safe fixture. Repeat by keyboard and a non-drag pointer path. Confirm focus, undo or recovery and the number of effects."),
+            Probe("pixels", "Inspect the start, handoff and resting states at delivery size. Check target alignment and visible feedback with motion reduced. Still images cannot establish latency."),
+            Probe("assistive-tech", "Check the name, role, value, focus sequence and meaningful status changes with the target assistive technology. Watch for stale or repeated announcements."),
+        ),
+    ),
     "web": Study(
         "Which real task must survive a change in screen width?",
         (
@@ -263,12 +331,29 @@ CAPABILITIES = {
 
 
 def prepare_design_study(
-    surface: str, intent: str, capabilities: tuple[str, ...] = (), *, minimal: bool = False
+    surface: str, intent: str, capabilities: tuple[str, ...] = (), *,
+    minimal: bool = False, pattern: str | None = None,
 ) -> dict[str, object]:
     """Select a bounded method. Available tools are never observations."""
     if surface not in STUDIES or intent not in INTENTS or set(capabilities) - CAPABILITIES.keys():
         raise ValueError("Unknown design surface, intent or capability")
     study = STUDIES[surface]
+    checks = [
+        {
+            "capability": probe.capability,
+            "check": probe.check,
+            "next_step": "inspect" if probe.capability in capabilities else "obtain_evidence",
+            "missing_evidence_request": "" if probe.capability in capabilities else CAPABILITIES[probe.capability],
+        }
+        for probe in study.probes
+    ]
+    if pattern is not None:
+        if surface != "interaction" or pattern not in INTERACTION_TRIALS:
+            raise ValueError("--pattern requires --surface interaction and a known interaction pattern.")
+        trial = INTERACTION_TRIALS[pattern]
+        for check in checks:
+            if check["capability"] == "interaction":
+                check["check"] += f" {trial.exercise} {trial.interrupt} Expected outcome: {trial.expected}"
     return {
         "schema_version": "design_study/v1",
         "status": "prepared_not_observed",
@@ -278,13 +363,5 @@ def prepare_design_study(
         "question": study.question,
         "techniques": list(study.techniques) if intent == "explore" and not minimal else [],
         "challenge": "" if minimal else study.challenge,
-        "checks": [
-            {
-                "capability": probe.capability,
-                "check": probe.check,
-                "next_step": "inspect" if probe.capability in capabilities else "obtain_evidence",
-                "missing_evidence_request": "" if probe.capability in capabilities else CAPABILITIES[probe.capability],
-            }
-            for probe in study.probes
-        ],
+        "checks": checks,
     }
