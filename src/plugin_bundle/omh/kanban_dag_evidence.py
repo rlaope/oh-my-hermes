@@ -33,7 +33,6 @@ from . import dag_run
 from .kanban_board_reader import conversation_session_ids
 from .kanban_receipt_store import load_lifecycle_receipt
 from .runtime_reader import reading_session_id
-from .tools.evidence_tool import run_verification_command
 
 EVIDENCE_RECEIPT_SCHEMA: Final = "omh_kanban_dag_evidence/v1"
 EVIDENCE_STORE_DIR: Final = "kanban_dag_evidence"
@@ -103,37 +102,37 @@ def _git_output(result: Mapping[str, object]) -> tuple[int, str]:
 
 def _git_tree_digest(root: Path) -> str:
     rc, inside = _git_output(
-        run_verification_command(["git", "rev-parse", "--is-inside-work-tree"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(["git", "rev-parse", "--is-inside-work-tree"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
     )
     if rc != 0 or inside.strip() != "true":
         return ""
     rc_top, top_raw = _git_output(
-        run_verification_command(["git", "rev-parse", "--show-toplevel"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(["git", "rev-parse", "--show-toplevel"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
     )
     if rc_top != 0 or not top_raw.strip():
         return ""
     repo_root = Path(top_raw.strip())
     rc_head, head_raw = _git_output(
-        run_verification_command(["git", "rev-parse", "HEAD"], workdir=repo_root, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(["git", "rev-parse", "HEAD"], workdir=repo_root, timeout=_GIT_TIMEOUT_SECONDS)
     )
     head_sha = head_raw.strip() if rc_head == 0 and head_raw.strip() else "UNBORN"
 
     rc_staged, staged = _git_output(
-        run_verification_command(
+        _evidence_tool.run_verification_command(
             ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
             workdir=repo_root,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
     )
     rc_unstaged, unstaged = _git_output(
-        run_verification_command(
+        _evidence_tool.run_verification_command(
             ["git", "diff", "--binary", "--no-ext-diff", "--no-textconv"],
             workdir=repo_root,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
     )
     rc_untracked, untracked_raw = _git_output(
-        run_verification_command(
+        _evidence_tool.run_verification_command(
             ["git", "ls-files", "--others", "--exclude-standard"],
             workdir=repo_root,
             timeout=_GIT_TIMEOUT_SECONDS,
@@ -200,17 +199,17 @@ def _git_clean_head(workspace: str | Path | None) -> str:
         return ""
     resolved = path.resolve()
     rc, inside = _git_output(
-        run_verification_command(["git", "rev-parse", "--is-inside-work-tree"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(["git", "rev-parse", "--is-inside-work-tree"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
     )
     if rc != 0 or inside.strip() != "true":
         return ""
     rc_status, status_raw = _git_output(
-        run_verification_command(["git", "status", "--porcelain"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(["git", "status", "--porcelain"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
     )
     if rc_status != 0 or status_raw.strip():
         return ""
     rc_head, head_raw = _git_output(
-        run_verification_command(["git", "rev-parse", "HEAD"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(["git", "rev-parse", "HEAD"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
     )
     head = head_raw.strip().lower()
     return head if rc_head == 0 and re.fullmatch(r"[0-9a-f]{40}", head) else ""
@@ -547,3 +546,9 @@ def verify_observed_criteria(
         if buckets[reason]:
             return reason, buckets[reason], summary
     return "", [], summary
+
+
+# Bound at module scope, after this module's own definitions: `tools.evidence_tool`
+# binds this module (and `kanban_dag_guard`, which imports from it) at its own end,
+# so the cycle finds every name it needs. Read at call time (#1979).
+from .tools import evidence_tool as _evidence_tool  # noqa: E402

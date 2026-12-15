@@ -220,10 +220,10 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
         parsed.append((command_text, _limit_compileall_symlinks(tokens)))
 
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
-    from ..kanban_dag_evidence import record_from_evidence_probe, workspace_tree_digest
-    from ..kanban_dag_guard import worker_binding
+    record_from_evidence_probe = _kanban_dag_evidence.record_from_evidence_probe
+    workspace_tree_digest = _kanban_dag_evidence.workspace_tree_digest
 
-    dispatch = worker_binding()
+    dispatch = _kanban_dag_guard.worker_binding()
     session_id = str(kwargs.get("session_id") or "").strip()
     recorded_receipts: list[dict[str, Any]] = []
     try:
@@ -692,3 +692,11 @@ def _rejected_result(command: str, reason: str) -> dict[str, object]:
 
 def _json(payload: dict[str, object]) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+# Bound at module scope, after this module's own definitions: `kanban_dag_evidence`
+# imports `run_verification_command` from here, so the cycle finds every name it
+# needs. Read at call time, so Hermes evicting the bundle from sys.modules (#1979)
+# leaves the handler working.
+from .. import kanban_dag_evidence as _kanban_dag_evidence  # noqa: E402
+from .. import kanban_dag_guard as _kanban_dag_guard  # noqa: E402
