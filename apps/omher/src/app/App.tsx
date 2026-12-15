@@ -230,6 +230,10 @@ export function App() {
                   else void s.selectBot(botName);
                   setKanbanFocusChat(true);
                 }}
+                onOpenRoom={(roomId) => {
+                  s.openRooms(roomId);
+                  setKanbanFocusChat(true);
+                }}
                 onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
               />
             ) : <Chat />}
