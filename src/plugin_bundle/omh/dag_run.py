@@ -144,7 +144,10 @@ MAX_REASON_CHARS: Final = 200
 # The goal split into separately checkable outcomes (`criteria`), each an id and one line, given at define or extend.
 MAX_CRITERIA: Final = 12
 MAX_CRITERION_CHARS: Final = MAX_GOAL_CHARS
+MAX_CRITERION_CHECK_CHARS: Final = 240
 CRITERION_FIELDS: Final = frozenset({"id", "text"})
+CRITERION_OPTIONAL_FIELDS: Final = frozenset({"check"})
+_CRITERION_CHECK_SHELL_META: Final = re.compile(r"[\n\r;&|`$<>(){}]")
 # What a verify node's handoff says per criterion (`criterion_statuses`); a view adds `unchecked` (no read yet).
 CRITERION_STATUSES: Final = ("met", "unmet", "unobserved")
 # How much of a verify node's handoff is read for its criterion lines; the rest is ignored.
@@ -473,7 +476,9 @@ def _record_shape_ok(raw: object) -> bool:
     criteria = raw.get("criteria", [])
     if not isinstance(criteria, list) or not all(
             isinstance(item, dict) and isinstance(item.get("id"), str) and _ID.fullmatch(item["id"])
-            and isinstance(item.get("text"), str) for item in criteria):
+            and isinstance(item.get("text"), str)
+            and ("check" not in item or (isinstance(item["check"], str) and bool(item["check"].strip())))
+            for item in criteria):
         return False
     if len({item["id"] for item in criteria}) != len(criteria):
         return False
@@ -891,8 +896,12 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
     criteria: list[dict[str, str]] = []
     seen = set(taken)
     for item in raw:
-        if not isinstance(item, Mapping) or set(item) != CRITERION_FIELDS:
-            raise DagRefusal("invalid_criteria", "Each criterion takes exactly id and text.")
+        if (
+            not isinstance(item, Mapping)
+            or not CRITERION_FIELDS <= set(item)
+            or set(item) - (CRITERION_FIELDS | CRITERION_OPTIONAL_FIELDS)
+        ):
+            raise DagRefusal("invalid_criteria", "Each criterion takes id, text, and optional check.")
         raw_id = item.get("id")
         # Read in lower case (`C1` is `c1`), here and in the handoff lines (`criterion_status`).
         criterion_id = valid_id(raw_id.lower() if isinstance(raw_id, str) else raw_id, "invalid_criteria",
@@ -905,9 +914,18 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
         text = item.get("text")
         if isinstance(text, str) and "\n" in text:
             text = None
-        criteria.append({"id": criterion_id, "text": _plain(
+        cleaned: dict[str, str] = {"id": criterion_id, "text": _plain(
             text, MAX_CRITERION_CHARS, "invalid_criteria",
-            f"Criterion {criterion_id}: text is one plain line of at most {MAX_CRITERION_CHARS} characters.")})
+            f"Criterion {criterion_id}: text is one plain line of at most {MAX_CRITERION_CHARS} characters.")}
+        if "check" in item and item["check"] is not None:
+            raw_check = item["check"]
+            if isinstance(raw_check, str) and ("\n" in raw_check or _CRITERION_CHECK_SHELL_META.search(raw_check)):
+                raw_check = None
+            cleaned["check"] = _plain(
+                raw_check, MAX_CRITERION_CHECK_CHARS, "invalid_criteria",
+                f"Criterion {criterion_id}: check is one plain command or check identity without shell "
+                f"metacharacters, at most {MAX_CRITERION_CHECK_CHARS} characters.")
+        criteria.append(cleaned)
     return criteria
 
 
@@ -1832,8 +1850,11 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
     if not criteria:
         return None
     found = _criterion_reads(record, derived, accepted_only=False)
-    items = [{"id": item["id"], "text": item["text"], "status": found.get(item["id"], "unchecked")}
-             for item in criteria]
+    items = [
+        {"id": item["id"], "text": item["text"], "status": found.get(item["id"], "unchecked"),
+         **({"check": item["check"]} if item.get("check") else {})}
+        for item in criteria
+    ]
     return {
         "total": len(items),
         "met": sum(1 for item in items if item["status"] == "met"),
@@ -2879,6 +2900,7 @@ def settle(
     provider_error: bool, *, read_handoff: Callable[[], tuple[bool, str]], now: float,
     handle: object = None, wake_at: object = None,
     read_criteria: Callable[[], tuple[bool, str, list[str]]] | None = None,
+    verify_observed_criteria: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[str, list[str], dict[str, dict[str, str]]]] | None = None,
 ) -> str:
     """Close the node's open attempt. Returns what happened: the outcome, or ``retry`` (a provider error's one retry).
 
@@ -3038,6 +3060,23 @@ def settle(
                 f"accepted. Settle it failed and repair it so they are checked ({again}), or settle it blocked when "
                 "they cannot be checked here.",
             )
+    observed_summary: dict[str, dict[str, str]] = {}
+    if (
+        outcome == "accepted"
+        and is_verification(nodes[node_id])
+        and verify_observed_criteria is not None
+        and record.get("kanban_dispatch")
+        and any(item.get("check") for item in run_criteria(record))
+    ):
+        ev_reason, ev_ids, observed_summary = verify_observed_criteria(record, nodes[node_id])
+        if ev_reason:
+            again = _checked_again(nodes, nodes[node_id])
+            raise DagRefusal(
+                ev_reason,
+                f"Node {node_id} cannot be accepted: observed runner evidence for criteria {', '.join(ev_ids)} "
+                f"failed validation ({ev_reason}) for attempt #{attempt_token(nodes[node_id])} on the current tree. "
+                f"Run the declared check through a trusted runner on this exact tree ({again}), or settle failed/blocked.",
+            )
     attempt = nodes[node_id]["attempts"][-1]
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.") if reason else ""
     attempt.update(settled_at=now, stage="settled", reason=note, provider_error=bool(provider_error))
@@ -3058,6 +3097,8 @@ def settle(
         attempt.update(handoff_checked=False, handoff_unread=unread)
     if statuses is not None:
         attempt["criteria"] = statuses  # the status words only: no evidence text, no handoff content
+    if observed_summary:
+        attempt["observed_criteria"] = observed_summary
     return str(outcome)
 
 
@@ -3065,6 +3106,7 @@ def settle_many(
     record: dict[str, Any], items: object, *, children: Sequence[Mapping[str, Any]],
     read_handoff_for: Callable[[str], tuple[bool, str]],
     read_criteria_for: Callable[[str], tuple[bool, str, list[str]]], now: float,
+    verify_observed_criteria: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[str, list[str], dict[str, dict[str, str]]]] | None = None,
 ) -> list[dict[str, str]]:
     """Close several nodes' open attempts in one call, all of them or none (``settles``).
 
@@ -3109,7 +3151,8 @@ def settle_many(
             happened = settle(
                 working, derive(working, children, now), node_id, outcome, reason, provider_error,
                 read_handoff=lambda node=node_id: read_handoff_for(node), now=now,
-                read_criteria=lambda node=node_id: read_criteria_for(node))
+                read_criteria=lambda node=node_id: read_criteria_for(node),
+                verify_observed_criteria=verify_observed_criteria)
         except DagRefusal as refusal:
             raise DagRefusal(
                 refusal.reason,

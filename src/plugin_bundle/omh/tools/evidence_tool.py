@@ -220,9 +220,32 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
         parsed.append((command_text, _limit_compileall_symlinks(tokens)))
 
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
+    from ..kanban_dag_evidence import record_from_evidence_probe, workspace_tree_digest
+    from ..kanban_dag_guard import worker_binding
+
+    dispatch = worker_binding()
+    session_id = str(kwargs.get("session_id") or "").strip()
+    recorded_receipts: list[dict[str, Any]] = []
     try:
         for command_text, tokens in parsed:
-            results.append(_run_command(command_text, tokens, workdir=workdir, timeout=timeout, truncate=truncate))
+            tree_before = workspace_tree_digest(workdir) if dispatch else ""
+            res = _run_command(command_text, tokens, workdir=workdir, timeout=timeout, truncate=truncate)
+            results.append(res)
+            if dispatch and session_id and tree_before:
+                tree_after = workspace_tree_digest(workdir)
+                omh_home, hermes_home = runtime_paths.resolve_homes()
+                recorded_receipts.extend(
+                    record_from_evidence_probe(
+                        omh_home=omh_home,
+                        hermes_home=hermes_home,
+                        session_id=session_id,
+                        dispatch_digest=dispatch,
+                        command_text=command_text,
+                        result=res,
+                        tree_before=tree_before,
+                        tree_after=tree_after,
+                    )
+                )
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
 
