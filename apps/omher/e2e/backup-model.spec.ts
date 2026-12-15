@@ -110,6 +110,31 @@ test("empty, then a backup added from the bot's own models, listed, and removed"
   expect((await sets()).at(-1)!.params).toEqual({ bot: "kami", chain: [], base: [{ provider: "openai", model: "gpt-6.1-terra" }] });
 });
 
+test("a provider missing from the backup aliases does not keep rereading the chain or undo an edit", async ({ page }) => {
+  let reads = 0;
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op === "fallback.get" && msg.bot === "kami") {
+        reads++;
+        // The chat can use a provider from another profile that this config does not name.
+        ws.send(JSON.stringify({ id: msg.id, ok: true, result: { chain: [], editable: true, ids: { other: "other" } } }));
+        return;
+      }
+      server.send(raw);
+    });
+  });
+  await botPage(page, "kami");
+  const section = page.getByTestId("backup-model");
+  await expect(section.getByTestId("backup-empty")).toBeVisible();
+  await section.getByTestId("backup-add").click();
+  await pickTerra(page);
+  await expect(section.getByTestId("backup-entry")).toContainText("gpt-6.1-terra");
+  expect(await sets()).toHaveLength(1);
+  expect(reads).toBe(1);
+});
+
 test("a list changed elsewhere since the page read it is not written over: the page shows it as it is now", async ({ page }) => {
   await botPage(page, "kami");
   const section = page.getByTestId("backup-model");

@@ -5,7 +5,7 @@
 // from are the bot's own `models.options` list, the one the chat's model picker shows, in that picker's list style. A
 // list written in Hermes' config (an endpoint or key of its own, the legacy key) is shown and never rewritten. A bot on
 // another computer and a server (remote-only mode) are set where the bot runs, so nothing is asked there.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "../chat/model/model.css";
 import type { BackupChain, Bot } from "../lib/protocol";
 import { useStore } from "../state/store";
@@ -29,24 +29,36 @@ export function BackupModel({ bot }: { bot: Bot }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
+  const revision = useRef(0);
+  const writing = useRef<Promise<BackupChain> | null>(null);
+  // Hermes may not know the current provider's alias (for example a provider from another profile).
+  // Refresh on a route change, never on the identity or contents of the reply itself.
   useEffect(() => {
     if (away) return;
-    let live = true;
+    const id = ++revision.current;
     setRead(undefined);
     setErr("");
-    s.fallbackGet(bot.name).then(
-      (r) => live && setRead(r),
-      (e) => {
-        if (!live) return;
+    setBusy(false);
+    setOpen(false);
+    const load = async () => {
+      // The same bot can switch provider while its config write is still in progress.
+      if (writing.current) await writing.current.catch(() => {});
+      if (id !== revision.current) return;
+      try {
+        const next = await s.fallbackGet(bot.name);
+        if (id === revision.current) setRead(next);
+      } catch (e) {
+        if (id !== revision.current) return;
         setErr(errorLine(e, bot.display_name));
         setRead(null);
-      },
-    );
+      }
+    };
+    void load();
     return () => {
-      live = false;
+      revision.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bot.name, away]);
+  }, [bot.name, bot.provider, away]);
   useEffect(() => {
     if (!away && !offline) void s.loadModels(bot.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,18 +79,6 @@ export function BackupModel({ bot }: { bot: Bot }) {
     if (read?.ids) Object.assign(map, read.ids);
     return map;
   }, [opts, read]);
-  useEffect(() => {
-    if (away || !read || !bot.provider || read.ids?.[bot.provider]) return;
-    let live = true;
-    s.fallbackGet(bot.name).then(
-      (r) => live && setRead(r),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bot.name, bot.provider, away, read]);
   const rows = useMemo(
     () => backupOptions(modelRows(opts?.providers ?? []), chain, main, providerIds),
     [opts, chain, main, providerIds],
@@ -93,27 +93,36 @@ export function BackupModel({ bot }: { bot: Bot }) {
   const providerLabel = (slug: string) => opts?.providers.find((p) => p.slug === slug)?.name ?? slug;
 
   const save = async (next: BackupPair[]) => {
+    const id = ++revision.current;
     setOpen(false);
     setBusy(true);
     setErr("");
     try {
       // the list this page read goes too: a change made elsewhere since then is refused, never written over
-      const out = await s.fallbackSet(bot.name, next, chain.map(({ provider, model }) => ({ provider, model })));
+      const write = s.fallbackSet(bot.name, next, chain.map(({ provider, model }) => ({ provider, model })));
+      writing.current = write;
+      const out = await write;
+      if (id !== revision.current) return;
       setRead({ chain: out.chain, editable: out.editable, ids: out.ids });
       if (out.outcome !== "ok") setErr(t("page.failed", { error: out.line ?? "" }));
     } catch (e) {
+      if (id !== revision.current) return;
       if ((e as { code?: string } | null)?.code !== "changed") setErr(errorLine(e, bot.display_name));
       else {
         // changed elsewhere: the list as it is now, and one line saying so
         try {
-          setRead(await s.fallbackGet(bot.name));
+          const fresh = await s.fallbackGet(bot.name);
+          if (id !== revision.current) return;
+          setRead(fresh);
           setErr(t("backup.changed"));
         } catch (again) {
-          setErr(errorLine(again, bot.display_name));
+          if (id === revision.current) setErr(errorLine(again, bot.display_name));
         }
       }
+    } finally {
+      writing.current = null;
+      if (id === revision.current) setBusy(false);
     }
-    setBusy(false);
   };
 
   const body = () => {
