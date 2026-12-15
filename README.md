@@ -376,6 +376,7 @@ in place, and no measured run is published yet:
 - [Fanout executor evidence: sessions, failure diagnostics, capacity (agent/operator reference)](docs/FANOUT-EXECUTOR-EVIDENCE.md)
 - [Agent board and native Kanban coordination (agent/operator reference)](docs/AGENT-BOARD.md)
 - [Per-model calibration map](MODEL_OPTI.md)
+- [Local and open-weight models](docs/LOCAL-MODELS.md)
 - [Evidence rules and capability impact](docs/CAPABILITY_IMPACT.md)
 - [Long-term memory model](docs/MEMORY.md)
 - [Codegraph commands](docs/CODEGRAPH.md)

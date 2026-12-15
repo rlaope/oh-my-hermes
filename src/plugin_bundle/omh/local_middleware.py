@@ -39,10 +39,40 @@ from typing import Any, Final
 from .local_model_profiles import DEFAULT_LOCAL_MIN_CTX, local_model_profile
 from .local_runtime import read_local_runtime_posture
 
-_THINK_CLOSED_RE: Final = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_THINK_UNCLOSED_RE: Final = re.compile(r"<think>.*$", re.DOTALL | re.IGNORECASE)
+_THINK_CLOSED_RE: Final = re.compile(
+    r"(?:<think>.*?</think>|<\|thought\|>.*?<\|thought\|>|<\|thought>.*?<thought\|>)",
+    re.DOTALL | re.IGNORECASE,
+)
+_THINK_UNCLOSED_RE: Final = re.compile(
+    r"(?:<think>|<\|thought\|>|<\|thought>).*$",
+    re.DOTALL | re.IGNORECASE,
+)
 _TOOL_CALL_TAG_RE: Final = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
 _FENCED_JSON_RE: Final = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+# Gemma 4 native tokenized tool-call leak: `<|tool_call>call:name{arg:<|"|>val<|"|>}<tool_call|>`
+_GEMMA4_CALL_RE: Final = re.compile(
+    r"<\|tool_call>\s*call:([A-Za-z0-9_.:-]+)\s*(\{.*?\})\s*<tool_call\|>",
+    re.DOTALL,
+)
+# Qwen3/Qwen4 XML tool-call leak: `<function=name><parameter=k>v</parameter></function>`
+_QWEN_XML_CALL_RE: Final = re.compile(
+    r"<function=([A-Za-z0-9_.:-]+)\s*>(.*?)</function>",
+    re.DOTALL | re.IGNORECASE,
+)
+_QWEN_XML_PARAM_RE: Final = re.compile(
+    r"<parameter=([A-Za-z0-9_.:-]+)\s*>(.*?)</parameter>",
+    re.DOTALL | re.IGNORECASE,
+)
+# MiniMax / Hermes / Anthropic-style XML leak: `<invoke name="name"><parameter name="k">v</parameter></invoke>`
+_INVOKE_XML_CALL_RE: Final = re.compile(
+    r'<invoke\s+name=["\']([A-Za-z0-9_.:-]+)["\']\s*>(.*?)</invoke>',
+    re.DOTALL | re.IGNORECASE,
+)
+_INVOKE_XML_PARAM_RE: Final = re.compile(
+    r'<parameter\s+name=["\']([A-Za-z0-9_.:-]+)["\']\s*>(.*?)</parameter>',
+    re.DOTALL | re.IGNORECASE,
+)
+_UNQUOTED_KEY_RE: Final = re.compile(r'([\{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)')
 
 _CHAT_COMPLETIONS_MODES: Final[frozenset[str]] = frozenset({"", "chat_completions"})
 
@@ -78,6 +108,9 @@ _KNOWN_ARG_ALIASES: Final[dict[str, dict[str, str]]] = {
         "file_path": "path",
         "directory": "path",
         "query": "pattern",
+    },
+    "terminal": {
+        "cmd": "command",
     },
 }
 _KNOWN_INT_ARGS: Final[dict[str, frozenset[str]]] = {
@@ -385,11 +418,139 @@ def _unpack_call_objects(parsed: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _parse_gemma4_object(raw_obj: str) -> dict[str, Any] | None:
+    """Parse Gemma 4 native call body (`{path:<|"|>a.py<|"|>,limit:10}` or JSON)."""
+    normalized = raw_obj.replace('<|"|>', '"').strip()
+    parsed = repair_json_text(normalized)
+    if isinstance(parsed, dict):
+        return parsed
+    # Quote unquoted keys outside string literals using a lightweight state scan.
+    quoted = _quote_unquoted_json_keys(normalized)
+    parsed = repair_json_text(quoted)
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _quote_unquoted_json_keys(text: str) -> str:
+    """Quote unquoted object keys without mutating content inside double-quoted strings."""
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    buf: list[str] = []
+    for ch in text:
+        if in_str:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                if buf:
+                    out.append(_UNQUOTED_KEY_RE.sub(r'\1"\2"\3', "".join(buf)))
+                    buf.clear()
+                in_str = True
+                out.append(ch)
+            else:
+                buf.append(ch)
+    if buf:
+        out.append(_UNQUOTED_KEY_RE.sub(r'\1"\2"\3', "".join(buf)))
+    return "".join(out)
+
+
+def _coerce_xml_param_value(raw: str) -> Any:
+    stripped = raw.strip()
+    if not stripped:
+        return ""
+    if stripped in {"true", "false", "null"} or stripped[0] in {"{", "["} or re.fullmatch(r"-?\d+(?:\.\d+)?", stripped):
+        try:
+            return json.loads(stripped)
+        except json.JSONDecodeError:
+            return stripped
+    return stripped
+
+
+def _extract_dialect_tool_calls(
+    content: str,
+    allowed_tools: set[str],
+    think_spans: list[tuple[int, int]],
+    nonce: str,
+) -> tuple[list[dict[str, Any]], list[tuple[int, int]]]:
+    """Extract leaked Gemma 4, Qwen XML, or `<invoke>` tool calls outside think spans."""
+    extracted: list[dict[str, Any]] = []
+    remove_spans: list[tuple[int, int]] = []
+    seq = 0
+
+    for m in _GEMMA4_CALL_RE.finditer(content):
+        if _overlaps_spans(m.start(), m.end(), think_spans):
+            continue
+        name = m.group(1).strip()
+        if name not in allowed_tools:
+            continue
+        parsed_args = _parse_gemma4_object(m.group(2))
+        if parsed_args is None:
+            continue
+        seq += 1
+        extracted.append(
+            {
+                "id": f"omh_repaired_{nonce}_{seq}",
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(parsed_args, ensure_ascii=False)},
+            }
+        )
+        remove_spans.append((m.start(), m.end()))
+    if extracted:
+        return extracted, remove_spans
+
+    for call_re, param_re in (
+        (_QWEN_XML_CALL_RE, _QWEN_XML_PARAM_RE),
+        (_INVOKE_XML_CALL_RE, _INVOKE_XML_PARAM_RE),
+    ):
+        for m in call_re.finditer(content):
+            if _overlaps_spans(m.start(), m.end(), think_spans):
+                continue
+            name = m.group(1).strip()
+            if name not in allowed_tools:
+                continue
+            body = m.group(2)
+            args: dict[str, Any] = {}
+            for pm in param_re.finditer(body):
+                args[pm.group(1).strip()] = _coerce_xml_param_value(pm.group(2))
+            if not args and body.strip():
+                continue
+            seq += 1
+            extracted.append(
+                {
+                    "id": f"omh_repaired_{nonce}_{seq}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+                }
+            )
+            remove_spans.append((m.start(), m.end()))
+        if extracted:
+            return extracted, remove_spans
+
+    return [], []
+
+
 def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[list[dict[str, Any]], str]:
-    """Extract leaked ``<tool_call>`` or standalone-only JSON tool calls outside ``<think>`` blocks."""
+    """Extract leaked ``<tool_call>``, Gemma 4, Qwen XML, ``<invoke>``, or standalone JSON tool calls outside think blocks."""
     if not content or not allowed_tools:
         return [], content
     think_spans = _think_spans(content)
+    nonce = secrets.token_hex(4)
+
+    # First try explicit open-weight markup dialects (Gemma 4, Qwen XML, <invoke>)
+    # before JSON fallback so `<tool_call><function=...>...</function></tool_call>`
+    # also parses cleanly.
+    dialect_calls, dialect_spans = _extract_dialect_tool_calls(content, allowed_tools, think_spans, nonce)
+    if dialect_calls:
+        cleaned = _strip_spans(content, dialect_spans)
+        # Clean empty wrapper `<tool_call></tool_call>` shell if Qwen XML lived inside it.
+        cleaned = re.sub(r"<tool_call>\s*</tool_call>", "", cleaned, flags=re.IGNORECASE).strip()
+        return dialect_calls, cleaned
+
     tag_matches = [
         m for m in _TOOL_CALL_TAG_RE.finditer(content) if not _overlaps_spans(m.start(), m.end(), think_spans)
     ]
@@ -419,7 +580,6 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
                 return [], content
             candidate_spans = [(start_idx, start_idx + len(visible_only), visible_only)]
 
-    nonce = secrets.token_hex(4)
     extracted: list[dict[str, Any]] = []
     remove_spans: list[tuple[int, int]] = []
     seq = 0

@@ -68,6 +68,21 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "reasoning_parsers": {},
         "notes": "Non-thinking Qwen coder variant; omit reasoning_effort and keep tool schemas lean.",
     },
+    "deepseek-v41": {
+        "family": "deepseek",
+        "supports_reasoning_effort": True,
+        "allowed_efforts": ("low", "high", "xhigh", "max"),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "thinking": {"temperature": 0.6, "top_p": 0.95},
+            "non_thinking": {"temperature": 0.3, "top_p": 0.9},
+        },
+        "preserve_thinking": True,
+        "preserve_thinking_kwarg": None,
+        "tool_parsers": {"vllm": "deepseek_v3", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "deepseek_r1"},
+        "notes": "DeepSeek V4.1 Flash supports low/high/xhigh/max effort; preserve reasoning_content across tool turns.",
+    },
     "deepseek": {
         "family": "deepseek",
         "supports_reasoning_effort": True,
@@ -82,6 +97,21 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "tool_parsers": {"vllm": "deepseek_v3", "llama_cpp": "--jinja", "ollama": "native"},
         "reasoning_parsers": {"vllm": "deepseek_r1"},
         "notes": "Preserve reasoning_content within tool loops and ensure final answers appear in visible content.",
+    },
+    "glm53": {
+        "family": "glm",
+        "supports_reasoning_effort": True,
+        "allowed_efforts": ("low", "high", "max"),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "thinking": {"temperature": 0.6, "top_p": 0.8},
+            "non_thinking": {"temperature": 0.5, "top_p": 0.8},
+        },
+        "preserve_thinking": True,
+        "preserve_thinking_kwarg": ("clear_thinking", False),
+        "tool_parsers": {"vllm": "glm45", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "glm45"},
+        "notes": "GLM 5.3 Flash uses mandatory reasoning with low/high/max rungs and preserved thinking.",
     },
     "glm": {
         "family": "glm",
@@ -241,6 +271,34 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "reasoning_parsers": {"vllm": "deepseek_r1"},
         "notes": "Nemotron-3-Super-120B-A12B caps reasoning_effort at medium (none/low/medium); clamp high/xhigh -> medium.",
     },
+    "nemotron-nano": {
+        "family": "nemotron",
+        "supports_reasoning_effort": False,
+        "allowed_efforts": (),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "non_thinking": {"temperature": 0.6, "top_p": 0.95},
+        },
+        "preserve_thinking": False,
+        "preserve_thinking_kwarg": None,
+        "tool_parsers": {"vllm": "hermes", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "deepseek_r1"},
+        "notes": "Nemotron-3-Nano-30B-A3B does not expose a reasoning_effort ladder; omit reasoning_effort.",
+    },
+    "mimo": {
+        "family": "generic",
+        "supports_reasoning_effort": False,
+        "allowed_efforts": (),
+        "min_recommended_ctx": 32_768,
+        "recommended_sampling": {
+            "non_thinking": {"temperature": 0.6, "top_p": 0.95},
+        },
+        "preserve_thinking": False,
+        "preserve_thinking_kwarg": None,
+        "tool_parsers": {"vllm": "hermes", "llama_cpp": "--jinja", "ollama": "native"},
+        "reasoning_parsers": {"vllm": "deepseek_r1"},
+        "notes": "Xiaomi MiMo V2.6 Flash open-weight MoE (309B/15B active); strict tool schemas supported.",
+    },
     "minimax": {
         "family": "minimax",
         "supports_reasoning_effort": True,
@@ -296,10 +354,18 @@ def local_model_profile(model: object) -> dict[str, Any]:
         profile = _LOCAL_FAMILY_PROFILES["qwen-hybrid"]
     elif family == "gemma" and _is_gemma4(key):
         profile = _LOCAL_FAMILY_PROFILES["gemma4"]
+    elif family == "deepseek" and key.startswith("deepseek-v4.1"):
+        profile = _LOCAL_FAMILY_PROFILES["deepseek-v41"]
+    elif family == "glm" and key.startswith(("glm-5.3", "glm5.3")):
+        profile = _LOCAL_FAMILY_PROFILES["glm53"]
     elif family == "nemotron" and "super" in key:
         profile = _LOCAL_FAMILY_PROFILES["nemotron-super"]
+    elif family == "nemotron" and "nano" in key:
+        profile = _LOCAL_FAMILY_PROFILES["nemotron-nano"]
     elif key.startswith("minimax-") or key.startswith("minimax:"):
         profile = _LOCAL_FAMILY_PROFILES["minimax"]
+    elif key.startswith("mimo-") or key.startswith("mimo:"):
+        profile = _LOCAL_FAMILY_PROFILES["mimo"]
     else:
         profile = _LOCAL_FAMILY_PROFILES.get(family, _LOCAL_FAMILY_PROFILES["generic"])
     return dict(profile)

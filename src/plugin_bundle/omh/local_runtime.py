@@ -127,6 +127,7 @@ _LOCAL_OLLAMA_STEMS: Final[frozenset[str]] = frozenset(
         "phi3",
         "phi4",
         "minimax",
+        "mimo",
         "kimi",
         "nemotron",
         "hermes3",
