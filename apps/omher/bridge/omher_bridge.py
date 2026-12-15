@@ -82,7 +82,7 @@ THREAD_PREFIX = FOLDER_CHAT_PREFIX
 MAX_THREADS = 48
 THREAD_STORED_PAGES = 5  # at most 5 * 200 = 1000 stored sessions scanned per thread.list
 THREAD_TITLE = 40  # chars of the first message a new thread takes as its title
-_THREAD_PLACEHOLDER = re.compile(r"new thread [0-9a-f]{6}")
+_THREAD_PLACEHOLDER = re.compile(r"new thread (?:[0-9a-f]{6}|[0-9a-f]{32})")
 LOCAL_SOURCES = frozenset({"tui", "cli", "local", "desktop", "acp", "api_server", "omher"})
 # Hermes' reasoning ladder in its own order: "none" (thinking off), then `hermes_constants.VALID_REASONING_EFFORTS`.
 # reasoning_levels() reads the installed Hermes' tuple; this copy answers only when that tuple is not importable.
@@ -13977,6 +13977,11 @@ class Conn:
         self.dropped = asyncio.Event()  # set by _drop so in-flight chat/thread reads wake and answer `lost` at once
         self.main_id: str | None = None        # runtime id of the main chat
         self.main_stored: str | None = None
+        # A committed main-chat pick and the profile target it was made against. Never persisted.
+        self.main_pick: tuple[str, str, str, str, str] | None = None
+        self.thread_create_lock = asyncio.Lock()
+        # Recent thread keys only: cwd, requested name, frozen route (possibly empty), returned thread id.
+        self.thread_creates: dict[str, tuple[str | None, str, dict[str, str], str]] = {}
         self.generation = None
         self.revision: int | None = None       # last seen main-chat metadata revision (for session.mutate fencing)
         self.in_turn = False
@@ -14674,6 +14679,7 @@ class Bridge:
         conn.in_turn = False
         conn.bg_waiting = 0
         conn.main_id = conn.main_stored = conn.generation = conn.revision = None
+        conn.main_pick = None
         conn.lost_turns = {}
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
@@ -15378,6 +15384,13 @@ class Bridge:
                 error=str(p.get("error") or ""),
             )
         elif typ == "session.updated":
+            # A deferred picker change becomes authoritative only when Hermes publishes its commit. The
+            # subsequent thread creation still checks that the main session reports this exact pair.
+            if (chat is None and p.get("operation") == "model" and p.get("session_id") == conn.main_id
+                    and conn.main_id and "status" not in p and type(p.get("revision")) is int
+                    and type(p.get("execution_generation")) is int
+                    and isinstance(p.get("model"), str) and isinstance(p.get("provider"), str)):
+                conn.main_pick = (conn.main_id, p["model"], p["provider"], conn.bot["model"], conn.bot["provider"])
             if p.get("operation") == "reset":
                 sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
                 await self._apply_session_reset(conn, sid, chat, p)
@@ -17181,8 +17194,7 @@ class Bridge:
 
     def _thread_model(self, conn: Conn, info: dict) -> dict:
         """A thread's own model, provider and reasoning level, as Hermes' snapshot of that session says them (the
-        bot's where it names none: a thread starts on the bot's model and keeps it until the person picks another
-        for that thread, `chat.set_model` with its `session`). With them go what the route sends for the level and
+        bot's where it names none). A thread keeps its own route after creation. With it go the level it sends and
         the levels that route has, as `chat.set_model` answers them, so the thread's picker shows its own route's
         levels and not the main chat's."""
         model = str(info.get("model") or conn.bot["model"])
@@ -17191,6 +17203,38 @@ class Bridge:
                 "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"]),
                 "reasoning_wire": str(info.get("reasoning_effort_wire") or ""),
                 "reasoning_levels": self._route_levels(conn, provider, model)}
+
+    async def _thread_start_route(self, conn: Conn) -> dict[str, str]:
+        """Take the current Bot Chat's model and provider together, only at creation. A fresh snapshot avoids
+        replaying a past pick. Leave an unchanged or unknown route to Hermes' profile defaults."""
+        if conn.main_id:
+            try:
+                info = await self._read_call(conn, "session.info", session_id=conn.main_id)
+            except Exception as e:
+                if _named(e, "GatewayRPCError") and (str(e) == "unknown_method" or getattr(e, "code", None) == -32601):
+                    return {}  # older gateway without a live info read
+                raise
+        else:
+            try:
+                snap = await self._ensure_main(conn, existing_only=True)
+            except BridgeError as e:
+                if e.code == "not_found":  # never create a Bot Chat to open a thread
+                    return {}
+                raise
+            info = snap.get("info")
+        if not isinstance(info, dict):
+            return {}
+        model, provider = info.get("model"), info.get("provider")
+        if not all(isinstance(v, str) and v.strip() and v.strip().casefold() != "auto" for v in (model, provider)):
+            return {}
+        profile = (conn.bot["model"], conn.bot["provider"])
+        if (model, provider) == profile:
+            return {}
+        # Hermes reports next-turn policy for a lazy session. A resident agent can still show its last turn
+        # after the profile moved, or a one-turn route. Only trust a matching committed Bot Chat pick then.
+        if info.get("lazy") is not True and conn.main_pick != (conn.main_id, model, provider, *profile):
+            return {}
+        return {"model": model, "provider": provider}
 
     async def op_thread_create(self, p, announce: bool = True) -> dict:
         """A new thread for the bot: an empty Hermes session in ``cwd`` (an existing folder) or, without one, where
@@ -17210,19 +17254,46 @@ class Bridge:
         if key is not None and (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key)):
             raise BridgeError("bad_request", "key must be 1-64 letters, digits, - or _")
         conn = await self._conn(p.get("bot"))
+        name = _one_line(title, THREAD_TITLE * 2) if title else ""
+        async with conn.thread_create_lock:
+            return await self._create_thread(conn, name, cwd, key, announce)
+
+    async def _create_thread(self, conn: Conn, name: str, cwd: str | None, key: str | None, announce: bool) -> dict:
+        """One at a time per bot. A request_id retry must send the first launch fields even after a new pick."""
+        retry_key = f"omher-thread:{conn.name}:{key}" if key else ""
+        prior = conn.thread_creates.get(retry_key)
+        if prior:
+            first_cwd, first_name, route, stored = prior
+            if (cwd, name) != (first_cwd, first_name):
+                raise BridgeError("bad_request", "thread key already used with different parameters")
+            chat = conn.folders.get(stored)
+            if chat is not None and chat.kind == "thread":
+                # Repeating a titled create can rename an existing thread back to a placeholder.
+                snap = await self._read_call(conn, "session.resume", session_id=chat.runtime_id)
+                return {**self._thread_row(chat), **self._thread_model(conn, snap.get("info") or {})}
         if sum(1 for f in conn.folders.values() if f.kind == "thread") >= MAX_THREADS:
             raise BridgeError("bad_request", f"at most {MAX_THREADS} open threads per bot")
-        name = _one_line(title, THREAD_TITLE * 2) if title else ""
+        if not prior:
+            route = await self._thread_start_route(conn)
+            if retry_key:
+                if len(conn.thread_creates) >= MAX_THREADS:
+                    conn.thread_creates.pop(next(iter(conn.thread_creates)))
+                conn.thread_creates[retry_key] = (cwd, name, route, "")  # before an ambiguous transport failure
         extra = {"cwd": cwd, "cwd_explicit": True} if cwd else {}
-        retry_key = f"omher-thread:{conn.name}:{key}" if key else ""
-        create = {"title": THREAD_PREFIX + f"new thread {uuid.uuid4().hex[:6]}", "follow_profile_config": True, **extra}
+        # Title lookup precedes request_id and title is excluded from the frozen request. Never derive it from key.
+        create = {"title": THREAD_PREFIX + f"new thread {uuid.uuid4().hex}", "follow_profile_config": True,
+                  **extra, **route}
         try:
             snap = await self._call(conn, "session.create", **create, **({"request_id": retry_key} if retry_key else {}))
         except Exception as e:
-            if not (retry_key and _named(e, "GatewayRPCError") and str(e) in ("invalid_params", "request_failed")):
+            # Canonical invalid_params includes conflicting frozen request IDs. Never turn one into a new session.
+            if not (retry_key and _named(e, "GatewayRPCError") and str(e) == "request_failed"
+                    and not getattr(e, "data", None)):
                 raise
             snap = await self._call(conn, "session.create", **create, idempotency_key=retry_key)
         stored = str(snap.get("stored_session_id") or snap["session_id"])
+        if retry_key:
+            conn.thread_creates[retry_key] = (cwd, name, route, stored)
         info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
         chat = conn.folders.get(stored)
         if chat is None:  # a retried key answers the session it already made: kept once, with the name it has
@@ -17966,6 +18037,7 @@ class Bridge:
             raise BridgeError("bad_request", f"unknown reasoning level {reasoning}")
         conn = await self._conn(p.get("bot"))
         main, _chat = await self._target(conn, p)
+        profile = (conn.bot["model"], conn.bot["provider"])
         target = _chat or conn
 
         def record_fence(obj: dict) -> None:
@@ -18037,6 +18109,12 @@ class Bridge:
         snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
         record_fence(snap)
         info = snap.get("info") or {}
+        if model is not None and _chat is None and main == conn.main_id and "status" not in res:
+            # Do not turn a queued pick, stale readback or a thread's own selection into a default for siblings.
+            conn.main_pick = None
+            if (info.get("model") == model and isinstance(info.get("provider"), str)
+                    and (not provider or info["provider"] == provider)):
+                conn.main_pick = (main, model, info["provider"], *profile)
         model, provider = str(info.get("model") or ""), str(info.get("provider") or conn.bot["provider"])
         # the levels the route sends after a switch, so the picker shows the new model's at once
         return {"model": model, "provider": provider,

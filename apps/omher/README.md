@@ -337,8 +337,12 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   the window is hidden; a thread is also read when opened, after its turn ends and on Refresh, two at most at a time.
   Without `gh`, a login or the network the mark shows the number only (`BOUNDARY.md` rules 21 and 40,
   `e2e/thread-prs.spec.ts`).
-- **A thread's model** (`src/threads/ThreadChat.tsx`, `src/chat/model/ModelPicker.slot.tsx`): a thread starts on its
-  bot's model, and the right end of its header holds the same model and reasoning control as the main chat's. A pick
+- **A thread's model** (`src/threads/ThreadChat.tsx`, `src/chat/model/ModelPicker.slot.tsx`): a new omher thread starts
+  with the model and provider selected in that bot's main chat. When Hermes only reports a running agent's
+  last model, omher checks it against the selection made on this connection for the same profile settings.
+  If it cannot confirm the selection, Hermes uses the profile defaults. Changing the main chat's model later leaves existing
+  threads alone. This applies to omher threads only. Discord and Slack use Hermes' own channel settings.
+  The right end of the thread header holds the same model and reasoning control as the main chat's. A pick
   there changes that thread only (`chat.set_model` with the thread as `session`, Hermes' own `session.mutate` on
   that session): the bot's main chat, its other threads and the model a new thread starts on stay as they were. The
   list is the bot's (`models.options`); the current pick, the level its route sends and that route's levels are the

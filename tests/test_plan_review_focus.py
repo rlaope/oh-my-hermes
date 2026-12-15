@@ -139,25 +139,48 @@ class PlanReviewFocusTests(unittest.TestCase):
             "plan can finish without the Review Focus section",
         )
 
-    def test_plan_body_carries_task_shape_and_closing_gate_tokens(self) -> None:
-        hermes = _hermes_body("plan")
-        portable = _portable_body("omh-plan")
-        for token in PLAN_TASK_SHAPE_TOKENS + PLAN_CLOSING_GATE_TOKENS:
-            with self.subTest(token=token):
-                self.assertIn(token, hermes)
-                self.assertIn(token, portable)
-        # The role a converted graph needs is Hermes' wording only.
-        self.assertNotIn("role: verify", portable)
+    def test_both_plans_use_applicable_evidence_and_isolate_blocked_choices(self) -> None:
+        for skill, portable in (("plan", "omh-plan"), ("ralplan", "ulw-plan")):
+            for target, body in (("hermes", _hermes_body(skill)), ("portable", _portable_body(portable))):
+                with self.subTest(skill=skill, target=target):
+                    for text in (
+                        "freshness and fit to the target",
+                        "When using a `ulw-research` dossier",
+                        "decision drivers and corroborated claim IDs or study references for viable choices",
+                        "Link rejections to evidence and explain counterevidence, constraints or gaps",
+                        "Never use unresolved or refuted claims as support",
+                        "defer only that choice",
+                        "smallest check and outcome to settle it",
+                    ):
+                        self.assertIn(text, body)
 
-    def test_plan_completion_checklist_requires_task_fields_and_the_closing_gate(self) -> None:
-        checklist = " ".join(_definition("plan").final_checklist)
-        for token in (
-            "owning task ids",
-            "every task has an id, its dependencies, the files it may write, and a done check",
-            "the last task is the closing gate",
-        ):
-            with self.subTest(token=token):
-                self.assertIn(token, checklist)
+    def test_ordinary_plan_scales_research_to_the_gap(self) -> None:
+        for body in (_hermes_body("plan"), _portable_body("omh-plan")):
+            self.assertIn("Skip new research when they settle the decision", body)
+            self.assertIn("`omh-web-research` for one missing current fact", body)
+            self.assertIn("`ulw-research` for contested evidence or implementation comparisons", body)
+
+    def test_both_plans_carry_task_shape_and_closing_gate_tokens(self) -> None:
+        for skill, name in (("plan", "omh-plan"), ("ralplan", "ulw-plan")):
+            hermes = _hermes_body(skill)
+            portable = _portable_body(name)
+            for token in PLAN_TASK_SHAPE_TOKENS + PLAN_CLOSING_GATE_TOKENS:
+                with self.subTest(skill=skill, token=token):
+                    self.assertIn(token, hermes)
+                    self.assertIn(token, portable)
+            # The role a converted graph needs is Hermes' wording only.
+            self.assertNotIn("role: verify", portable)
+
+    def test_both_checklists_require_task_fields_and_the_closing_gate(self) -> None:
+        self.assertIn("owning task ids", " ".join(_definition("plan").final_checklist))
+        for name in ("plan", "ralplan"):
+            checklist = " ".join(_definition(name).final_checklist)
+            for token in (
+                "every task has an id, its dependencies, the files it may write, and a done check",
+                "the last task is the closing gate",
+            ):
+                with self.subTest(skill=name, token=token):
+                    self.assertIn(token, checklist)
 
     def test_plan_file_adoption_adds_the_task_fields_and_the_closing_gate(self) -> None:
         # A `/plan` file adopted as the draft must gain what the checklist requires.
@@ -174,12 +197,9 @@ class PlanReviewFocusTests(unittest.TestCase):
     def test_dag_ulw_reaches_only_the_hermes_planning_bodies(self) -> None:
         for name in ("plan", "ralplan"):
             body = _hermes_body(name)
-            with self.subTest(skill=name, target="hermes"):
-                self.assertIn(PLAN_DAG_ULW_TOKENS[0], body)
-                self.assertIn(PLAN_DAG_ULW_TOKENS[1], body)
-        for token in PLAN_DAG_ULW_TOKENS[2:]:
-            with self.subTest(skill="plan", token=token):
-                self.assertIn(token, _hermes_body("plan"))
+            for token in PLAN_DAG_ULW_TOKENS:
+                with self.subTest(skill=name, target="hermes", token=token):
+                    self.assertIn(token, body)
         for name in ("omh-plan", "ulw-plan"):
             with self.subTest(skill=name, target="agent-skills"):
                 self.assertNotIn("dag-ulw", _portable_body(name))

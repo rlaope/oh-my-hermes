@@ -168,11 +168,44 @@ _PLAN_AMBITION_CHECK = (
     "When the plan describes code changes, it names the goal beyond the request, the raw material, and an outside judge for each verification step, or records the missing judge as an evidence gap."
 )
 
-# plan's task shape: the dependency, write-scope and done-check fields an
+_RESEARCH_PLAN_ROUTE = (
+    "When asked to plan with enough evidence, send the dossier to `plan` for ordinary work or use `ralplan` for risky tradeoffs."
+)
+_RALPLAN_RESEARCH_RULE = (
+    "For missing external facts, contested claims or unstudied implementations, run the `ulw-research` workflow "
+    "as a bounded in-plan stage. Record and use its dossier before comparing options."
+)
+_PLAN_EVIDENCE_RULE = (
+    "Check evidence for freshness and fit to the target. "
+    "When using a `ulw-research` dossier, cite decision drivers and corroborated claim IDs or study references for viable choices. "
+    "Link rejections to evidence and explain counterevidence, constraints or gaps. "
+    "Never use unresolved or refuted claims as support. For a gap that could reverse a choice, "
+    "defer only that choice and name the smallest check and outcome to settle it."
+)
+
+# Both plans share the dependency, write-scope and done-check fields an
 # executor needs for each task. The Hermes line adds the `dag-ulw` mapping,
 # which only the Hermes projection ships.
 _PLAN_TASK_SHAPE = (
-    "When the plan describes code changes, give each task a stable id (`T1`, `T2`, ...), the ids it depends on, the files it may write, and its done check (a checkable step as above; for a code task, a command with the result that counts as passing - the test's run command, a gate, or a grep for the signature - while a task that is not code may keep an observable check); when two tasks write the same file, one lists the other directly among its dependencies, since an order through a third task does not count."
+    "When the plan describes code changes, give each task a stable id (`T1`, `T2`, ...), the ids it depends on, the files it may write, and its done check (for a code task, a command with the result that counts as passing - the test's run command, a gate, or a grep for the signature - while a task that is not code may keep an observable check); when two tasks write the same file, one lists the other directly among its dependencies, since an order through a third task does not count."
+)
+_PLAN_TASK_RULE = PortableLine(
+    _PLAN_TASK_SHAPE + " These carry a `dag-ulw` node's id, depends_on and write_scope, and the done check feeds its VERIFY and STOP WHEN; converting still adds each node's label, category and full prompt, and a baseline node before a full-suite check.",
+    _PLAN_TASK_SHAPE,
+)
+_PLAN_GATE_LEAD = "For a code plan its last task is the closing gate, named as the verification task"
+_PLAN_GATE_TAIL = (
+    ". It depends on every other task, runs the real verification commands against stated pass criteria, "
+    "is run by someone other than the agent that built the work and ends with a review. "
+    "A finding adds a fix task with its own id and done check and reruns the gate instead of ending the plan. "
+    "After at most two fix rounds (fewer if the engine stops sooner), open findings are reported."
+)
+_PLAN_CLOSING_GATE = PortableLine(
+    _PLAN_GATE_LEAD + " (in `dag-ulw`, a node with `role: verify`)" + _PLAN_GATE_TAIL,
+    _PLAN_GATE_LEAD + _PLAN_GATE_TAIL,
+)
+_PLAN_TASK_CHECK = (
+    "For code plans every task has an id, its dependencies, the files it may write, and a done check, and the last task is the closing gate."
 )
 
 # Shared by ralplan's Hermes quality_bar, its portable override, and plan's
@@ -1846,7 +1879,7 @@ _DEFINITIONS = [
             "Track axes, coverage, novel evidence and open leads in `research_progress/v1`; budget exhaustion or interruption stays partial, never saturation.",
             "Mark every figure as measured, assumed, or derived, and carry retrieval dates for time-sensitive facts.",
             "Keep historical-capture evidence and live-page evidence as two typed surfaces for a point-in-time or then-versus-now question; capture time, publication time, and retrieval time are independent clocks and none substitutes for another.",
-            "Distill the dossier into a plan-feed block - decision drivers, viable options with evidence, rejected candidates with reasons, risks, and open questions - so planning consumes conclusions, not raw notes.",
+            "For adoption, compare source and target model/version, tasks and environment in the plan-feed block as relevant. Keep reported gains external until reproduced. Specify the smallest local check and its accept/reject criteria.",
             "Reserve the end of the run for synthesis; an interrupted run must still leave a partial dossier rather than lost context.",
             ENGINE_INTERJECTION_RESUME_RULE,
             ENGINE_FOLLOW_UP_AUTHORITY_RULE,
@@ -1888,7 +1921,7 @@ _DEFINITIONS = [
             "If no archive access exists or the capture provider's paid authority is exhausted, record a temporal retrieval gap with no network action and keep the as-of claim in the annex; never substitute the current page for it.",
             "If the evidence stays thin or contested, lower the stated confidence and keep the unresolved claims in the annex rather than flattening them.",
             "If leads keep expanding past the declared budget, stop, record open leads in the dossier, and ask whether to extend the budget.",
-            "If enough evidence already exists and the real request is planning, hand off to `ralplan` with the recorded dossier.",
+            _RESEARCH_PLAN_ROUTE,
             "If the audience answer arrives after retrieval started, keep the evidence and re-render rather than re-running: the dossier feeds both branches.",
         ),
         situations=(
@@ -1909,13 +1942,13 @@ _DEFINITIONS = [
                 "If no archive access exists or the capture provider's paid authority is exhausted, record a temporal retrieval gap with no network action and keep the as-of claim in the annex; never substitute the current page for it.",
                 "If the evidence stays thin or contested, lower the stated confidence and keep the unresolved claims in the annex rather than flattening them.",
                 "If leads keep expanding past the declared budget, stop, record open leads in the dossier, and ask whether to extend the budget.",
-                "If enough evidence already exists and the real request is planning, hand off to `ralplan` with the recorded dossier.",
+                _RESEARCH_PLAN_ROUTE,
                 "If the audience answer arrives after retrieval started, keep the evidence and re-render rather than re-running: the dossier feeds both branches.",
             ),
         },
         portable_override_shadows={
             "why_this_exists": "b5b9b7223118e93cf0e6c08b595b6d37cfcaa07a67bc51d418d2e1ef1e7244e5",
-            "recovery_notes": "af686ba548e9683b41416e7e28cda2b4e70e01a99e82586df6c929e3a59e02f6",
+            "recovery_notes": "9bcb689d1a0854a126be452ed697b6dbf1708dd21c9aba93cd76675007c58f29",
         },
     ),
     SkillDefinition(
@@ -7713,17 +7746,13 @@ _DEFINITIONS = [
             "Keep draft plans unapproved until the user accepts; a wrapper must carry their answer.",
             "Only prepare coding handoff guidance after the plan is accepted.",
             _PLAN_CHILD_ROUTE_RULE,
+            "Start with local facts and existing evidence. Skip new research when they settle the decision. Use `web-research` for one missing current fact and `ulw-research` for contested evidence or implementation comparisons.",
+            _PLAN_EVIDENCE_RULE,
             "When the plan describes code changes, add a `Review Focus` section listing at most 5 inputs or failure modes the requirements imply that no planned test covers, likeliest first, each with its expected behavior and the id of the owning task that will add the test; an input the requirements do not mention must still leave the result intact, and when the check turns up nothing the section says it found none.",
             "When the plan describes code changes, keep each step to a single action whose outcome can be checked - a named test and what it asserts, an exact signature and its file, or a command and the output that counts as passing; a step that leaves the choice open (`TBD`, `make it robust`) is a gap.",
-            PortableLine(
-                _PLAN_TASK_SHAPE + " These carry a `dag-ulw` node's id, depends_on and write_scope, and the done check feeds its VERIFY and STOP WHEN; converting still adds each node's label, category and full prompt, and a baseline node before a full-suite check.",
-                _PLAN_TASK_SHAPE,
-            ),
+            _PLAN_TASK_RULE,
             "When the plan describes code changes, cut the code tasks as vertical slices: each delivers one behavior through every layer it needs, and its done check drives that behavior through the surface a user or caller reaches, so an integration failure shows in the task that caused it rather than first in the closing gate. Do not split by layer to keep write scopes apart: slices that write the same file are ordered, each later slice listing every earlier slice that writes it directly among its dependencies, since an order through a slice between them does not count; a file every slice only appends to (a changelog, a generated index) may instead be written by one task after the slices; when that file is generated and drift-gated (a generated index), each slice's done check excludes that file's gate and the later task runs it. A layer-only task is either a prefactor that makes the later slices easy and comes before them, or a wide mechanical change across many callers, handed to `refactor-plan` (the new form beside the old, callers moved in groups while both stay green, the old form deleted last) instead of a split by layer.",
-            PortableLine(
-                "When the plan describes code changes, its last task is the closing gate, named as the verification task (in `dag-ulw`, a node with `role: verify`): it depends on every other task, runs the real verification commands with the result that counts as passing, is run by someone other than the agent that built the work, and ends with a review. The plan states that a review that is not clean adds a fix task with its own id and done check and then reruns the gate instead of ending the plan - at most two fix rounds, or fewer when the engine running the plan stops sooner, after which the open findings are reported.",
-                "When the plan describes code changes, its last task is the closing gate, named as the verification task: it depends on every other task, runs the real verification commands with the result that counts as passing, is run by someone other than the agent that built the work, and ends with a review. The plan states that a review that is not clean adds a fix task with its own id and done check and then reruns the gate instead of ending the plan - at most two fix rounds, or fewer when the engine running the plan stops sooner, after which the open findings are reported.",
-            ),
+            _PLAN_CLOSING_GATE,
             "When the plan describes code changes, run a proportion check before acceptance: if the plan text outgrows the code it leads to, or is mostly function bodies, implementation has leaked into it; reduce bodies to test names, assertions, and signatures.",
             *_PLAN_AMBITION_BAR,
             PLAN_ACCEPTANCE_ANSWER_RULE,
@@ -7758,7 +7787,7 @@ _DEFINITIONS = [
         final_checklist=_CATEGORY_FINAL_CHECKLISTS["planning"]
         + (
             "When the plan describes code changes, it has a `Review Focus` section with at most 5 uncovered inputs and their owning task ids, or one stating the check found none.",
-            "When the plan describes code changes, every task has an id, its dependencies, the files it may write, and a done check, and the last task is the closing gate.",
+            _PLAN_TASK_CHECK,
             "When the plan describes code changes, each code task is a vertical slice whose done check exercises its behavior end to end, or a prefactor ordered before the slices, or a wide change handed to `refactor-plan`, or the one task that writes a file every slice only appends to; the closing gate and fix tasks aside.",
             _PLAN_AMBITION_CHECK,
         ),
@@ -7824,9 +7853,11 @@ _DEFINITIONS = [
             ADAPTATION_QUALITY_READ_RULE,
             *_RALPLAN_IDEAL_STATE_BAR,
             *_PLAN_AMBITION_BAR,
-            "Record unresolved tradeoffs and evidence gaps instead of flattening uncertainty.",
-            "When plan-shaping evidence is missing — current external behavior, contested claims, or unstudied reference implementations — run the `ulw-research` workflow as a bounded in-plan stage (not an exhaustive deep-research run) before comparing options, record its dossier the way the `ulw-research` artifact contract requires, and consume it instead of planning on assumptions.",
-            "Consume a recorded `ulw-research` dossier when one exists: plan options and rejected alternatives should cite its decision drivers and verified claims.",
+            "Record unresolved tradeoffs and evidence gaps.",
+            _RALPLAN_RESEARCH_RULE,
+            _PLAN_EVIDENCE_RULE,
+            _PLAN_TASK_RULE,
+            _PLAN_CLOSING_GATE,
             PLAN_ACCEPTANCE_ANSWER_RULE,
             "End with a selected executor/runtime handoff shape only after the plan is accepted.",
             ENGINE_FIT_RECOMMENDATION_RULE,
@@ -7863,6 +7894,7 @@ _DEFINITIONS = [
             "Risks, acceptance criteria, and verification commands are testable or explicitly blocked.",
             "Every target-state difference has a `Success criteria` row with a task and a verification scenario or is recorded as a user-excluded non-goal, and the `Target-state coverage` check left none unmapped: the plan states the count of target-state differences and the count of `Success criteria` rows, and the two are equal or each gap is named as a user-excluded non-goal.",
             _PLAN_AMBITION_CHECK,
+            _PLAN_TASK_CHECK,
             "The plan exists as a recorded file-backed artifact, not only as chat narration.",
             "The implementation handoff is prepared only after plan acceptance and remains prepared_not_observed.",
             "The follow-on engine or executor path was started only after the user's explicit go-ahead in this conversation, never from plan acceptance alone.",
@@ -7906,9 +7938,11 @@ _DEFINITIONS = [
                 ADAPTATION_QUALITY_READ_RULE.portable,
                 *_RALPLAN_IDEAL_STATE_BAR,
                 *_PLAN_AMBITION_BAR,
-                "Record unresolved tradeoffs and evidence gaps instead of flattening uncertainty.",
-                "When plan-shaping evidence is missing — current external behavior, contested claims, or unstudied reference implementations — run the `ulw-research` workflow as a bounded in-plan stage (not an exhaustive deep-research run) before comparing options, record its dossier the way the `ulw-research` artifact contract requires, and consume it instead of planning on assumptions.",
-                "Consume a recorded `ulw-research` dossier when one exists: plan options and rejected alternatives should cite its decision drivers and verified claims.",
+                "Record unresolved tradeoffs and evidence gaps.",
+                _RALPLAN_RESEARCH_RULE,
+                _PLAN_EVIDENCE_RULE,
+                _PLAN_TASK_RULE.portable,
+                _PLAN_CLOSING_GATE.portable,
                 PLAN_ACCEPTANCE_ANSWER_RULE,
                 "End with a selected executor/runtime handoff shape only after the plan is accepted.",
                 ENGINE_FIT_RECOMMENDATION_RULE.portable,
@@ -7922,7 +7956,7 @@ _DEFINITIONS = [
             "artifact_expectations": "1b253cc34629c9c2c939fcdcf0607474fae8ce0a6c9538c567b109788e29b75b",
             "safety_rules": "da7d45f616a86bdbcddd220ab3e4768f29770f898d106e144012d60ae5f34fa2",
             "opening_steps": "f839a5ee9ecaca2834a76d29b601f18e03ca292e0abc0b2af5c92274b5fa4c7e",
-            "quality_bar": "dc2b316ae0ec046552b60f5b2e110ca3f06b66e2149a642e8454cafcef670e83",
+            "quality_bar": "b0f80f2ae2276d8774e8edba3ab3acfe5df54b85509d16dba5a1e16284894330",
             "why_this_exists": "7c8d4e7c04114ed3e5fa532095f54cbd4f36aa5333d34f873c40d516f27c29e1",
         },
     ),
