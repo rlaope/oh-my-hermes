@@ -529,6 +529,57 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(r["error"]["code"], "confirmation_required", r)
             self.assertEqual([m["payload"].get("confirm") for m in self.model_mutates(env)], [None, "tok-1"])
 
+    async def test_set_model_omits_messages_and_reuses_cached_fence_with_conflict_retry(self):
+        """After chat.open caches the fence, chat.set_model skips the pre-mutate session.resume, passes
+        omit_messages=True on its post-mutate read, and retries once on revision_conflict using error data."""
+        async with Env() as env:
+            s = await self.open(env)
+            self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
+            c = env.clients["kami"]
+            before_resumes = len(c.find("session.resume"))
+            r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5", provider="claude-proxy")
+            self.assertTrue(r["ok"], r)
+            added = c.find("session.resume")[before_resumes:]
+            self.assertEqual(len(added), 1)
+            self.assertIs(added[0].get("omit_messages"), True)
+            self.assertEqual(c.find("session.mutate")[-1]["expected_revision"], 7)
+
+            # Simulate a stale cached fence: first mutate refuses with fresh (revision, generation) in error data.
+            attempts = 0
+
+            def conflict_once(params):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise GatewayRPCError("revision_conflict", {"revision": 11, "execution_generation": 4})
+                return {"session_id": params["session_id"], "operation": params["operation"], "revision": 12, "execution_generation": 4}
+
+            c.answers["session.mutate"] = conflict_once
+            before_resumes2 = len(c.find("session.resume"))
+            r2 = await s.req("chat.set_model", bot="kami", model="claude-opus-5-5", provider="claude-proxy")
+            self.assertTrue(r2["ok"], r2)
+            self.assertEqual(attempts, 2)
+            muts = c.find("session.mutate")[-2:]
+            self.assertEqual((muts[0]["expected_revision"], muts[0]["expected_generation"]), (7, 3))
+            self.assertEqual((muts[1]["expected_revision"], muts[1]["expected_generation"]), (11, 4))
+            added2 = c.find("session.resume")[before_resumes2:]
+            self.assertEqual(len(added2), 1)
+            self.assertIs(added2[0].get("omit_messages"), True)
+
+    async def test_models_options_omits_messages_and_coalesces_concurrent_calls(self):
+        """Concurrent models.options calls share one gateway round-trip and never fetch the chat transcript."""
+        async with Env(slow=("model.options",)) as env:
+            s = await self.open(env)
+            self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
+            c = env.clients["kami"]
+            before_resumes = len(c.find("session.resume"))
+            r1, r2 = await asyncio.gather(s.req("models.options", bot="kami"), s.req("models.options", bot="kami"))
+            self.assertTrue(r1["ok"] and r2["ok"])
+            self.assertEqual(len(c.find("model.options")), 1)
+            added = c.find("session.resume")[before_resumes:]
+            self.assertEqual(len(added), 1)
+            self.assertIs(added[0].get("omit_messages"), True)
+
     async def test_models_options_current_is_the_main_sessions_live_model(self):
         """`model.options` names the profile default; a session-level switch shows only in session.resume's info."""
         async with Env() as env:

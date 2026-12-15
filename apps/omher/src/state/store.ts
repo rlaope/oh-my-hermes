@@ -3411,7 +3411,7 @@ export interface Actions {
   fallbackSet(bot: string, chain: { provider: string; model: string }[], base: { provider: string; model: string }[]): Promise<BackupSet>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  loadModels(bot?: string): Promise<void>;
+  loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
@@ -4281,16 +4281,36 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
   const modelsSeq: Record<string, number> = {};
-  const loadModels = async (bot?: string) => {
+  const modelsLoadedAt: Record<string, number> = {};
+  const modelsInFlight: Record<string, Promise<void> | undefined> = {};
+  const modelSetSeq: Record<string, number> = {};
+  const modelCommitted: Record<string, ModelCurrent & { reasoning_levels?: string[] }> = {};
+  const loadModels = async (bot?: string, loadOpts?: { maxAgeMs?: number }) => {
     const b = botArg(bot);
     if (!b) return;
-    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
-    try {
-      const options = await bridge.request("models.options", { bot: b });
-      if (modelsSeq[b] === seq) dispatch({ type: "models", bot: b, options });
-    } catch (e) {
-      if (modelsSeq[b] === seq) fail(e);
+    if (loadOpts?.maxAgeMs !== undefined) {
+      const loadedAt = modelsLoadedAt[b];
+      if (state.models[b] && loadedAt !== undefined && now() - loadedAt < loadOpts.maxAgeMs) return;
+      const pending = modelsInFlight[b];
+      if (pending !== undefined) return pending;
     }
+    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const options = await bridge.request("models.options", { bot: b });
+        if (modelsSeq[b] === seq) {
+          modelsLoadedAt[b] = now();
+          dispatch({ type: "models", bot: b, options });
+        }
+      } catch (e) {
+        if (modelsSeq[b] === seq) fail(e);
+      } finally {
+        if (modelsInFlight[b] === run) delete modelsInFlight[b];
+      }
+    })();
+    modelsInFlight[b] = run;
+    return run;
   };
 
   const online = (b: Bot) => b.status !== "offline";
@@ -4389,6 +4409,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
+    for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
     try {
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
@@ -4793,6 +4814,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // is asked again, because the restart dropped the bridge's link to its Bot Chat
         if (ev.event === "bot.restarted" && ev.ok) {
           modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
+          delete modelsLoadedAt[ev.bot];
           if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           if (state.selectedBot === ev.bot) void loadModels(ev.bot);
@@ -5184,19 +5206,92 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;
+      const prevChat = state.chats[bot];
+      const prevBot = state.bots.find((b) => b.name === bot);
+      const prevOpts = state.models[bot];
+      if (!(bot in modelCommitted)) {
+        modelCommitted[bot] = {
+          model: prevChat?.model || prevOpts?.current.model || prevBot?.model || "",
+          provider: prevChat?.provider || prevOpts?.current.provider || prevBot?.provider || "",
+          reasoning: prevChat?.reasoning || prevOpts?.current.reasoning || "",
+          reasoning_wire: prevChat?.reasoning ? prevChat.reasoningWire : (prevOpts?.current.reasoning_wire ?? ""),
+          ...(prevOpts?.reasoning_levels ? { reasoning_levels: prevOpts.reasoning_levels } : {}),
+        };
+      }
+      const base = modelCommitted[bot];
+      const seq = (modelSetSeq[bot] = (modelSetSeq[bot] ?? 0) + 1);
+      const curModel = prevChat?.model || prevOpts?.current.model || prevBot?.model || base.model;
+      const curProvider = prevChat?.provider || prevOpts?.current.provider || prevBot?.provider || base.provider;
+      const curReasoning = prevChat?.reasoning || prevOpts?.current.reasoning || base.reasoning;
+      const curWire = prevChat?.reasoning ? prevChat.reasoningWire : (prevOpts?.current.reasoning_wire ?? base.reasoning_wire ?? "");
+      dispatch({
+        type: "model.set",
+        bot,
+        current: {
+          model: change.model ?? curModel,
+          provider: change.provider ?? curProvider,
+          reasoning: change.reasoning ?? curReasoning,
+          reasoning_wire: change.reasoning !== undefined ? change.reasoning : curWire,
+        },
+      });
       try {
         const current = await bridge.request("chat.set_model", { bot, ...change });
-        dispatch({ type: "model.set", bot, current });
+        if (modelSetSeq[bot] === seq) {
+          delete modelCommitted[bot];
+          dispatch({ type: "model.set", bot, current });
+        }
       } catch (e) {
-        fail(e);
+        if (modelSetSeq[bot] === seq) {
+          const rollback = modelCommitted[bot];
+          delete modelCommitted[bot];
+          if (rollback) dispatch({ type: "model.set", bot, current: rollback });
+          fail(e);
+        }
       }
     },
     async threadSetModel(bot, thread, change) {
+      const key = threadKey(bot, thread);
+      const prevChat = state.chats[key];
+      if (!(key in modelCommitted)) {
+        modelCommitted[key] = {
+          model: prevChat?.model || "",
+          provider: prevChat?.provider || "",
+          reasoning: prevChat?.reasoning || "",
+          reasoning_wire: prevChat?.reasoningWire ?? "",
+          ...(prevChat?.reasoningLevels ? { reasoning_levels: prevChat.reasoningLevels } : {}),
+        };
+      }
+      const base = modelCommitted[key];
+      const seq = (modelSetSeq[key] = (modelSetSeq[key] ?? 0) + 1);
+      const curModel = prevChat?.model || base.model;
+      const curProvider = prevChat?.provider || base.provider;
+      const curReasoning = prevChat?.reasoning || base.reasoning;
+      const curWire = prevChat?.reasoningWire ?? base.reasoning_wire ?? "";
+      dispatch({
+        type: "thread.model",
+        bot,
+        thread,
+        current: {
+          model: change.model ?? curModel,
+          provider: change.provider ?? curProvider,
+          reasoning: change.reasoning ?? curReasoning,
+          reasoning_wire: change.reasoning !== undefined ? change.reasoning : curWire,
+          ...(prevChat?.reasoningLevels ? { reasoning_levels: prevChat.reasoningLevels } : {}),
+        },
+      });
       try {
         const current = await bridge.request("chat.set_model", { bot, session: thread, ...change });
-        dispatch({ type: "thread.model", bot, thread, current });
+        if (modelSetSeq[key] === seq) {
+          delete modelCommitted[key];
+          dispatch({ type: "thread.model", bot, thread, current });
+        }
       } catch (e) {
-        fail(e);
+        if (modelSetSeq[key] === seq) {
+          const rollback = modelCommitted[key];
+          delete modelCommitted[key];
+          if (rollback) dispatch({ type: "thread.model", bot, thread, current: rollback });
+          fail(e);
+        }
       }
     },
     botReady: (bot, provider) => bridge.request("bots.ready", provider ? { bot, provider } : { bot }),

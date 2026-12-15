@@ -140,3 +140,54 @@ it("drops stale out-of-order loadModels replies and pre-restart in-flight replie
   await reqFriren;
   expect(store.getState().models.friren).toBeUndefined();
 });
+
+it("loadModels with maxAgeMs skips fresh fetches, coalesces in-flight, and invalidates on bot.restarted", async () => {
+  let emit!: (e: BridgeEvent) => void;
+  let calls = 0;
+  let clock = 1_000;
+  const bridge: BridgeLike = {
+    connect: async () => {},
+    onAny: (h) => {
+      emit = h;
+      return () => {};
+    },
+    onStatus: () => () => {},
+    request: (async (op: string) => {
+      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
+      if (op === "bots.list")
+        return {
+          bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m1", provider: "openrouter", description: "", status: "online", running: false }],
+        };
+      if (op === "chat.open") return { session_id: "s1", messages: [], running: false, model: "m1", provider: "openrouter", reasoning: "high" };
+      if (op === "elsewhere.list") return { sessions: [] };
+      if (op === "routines.list") return { routines: [] };
+      if (op === "automations.list") return { automations: [] };
+      if (op === "thread.list") return { threads: [] };
+      if (op === "models.options") {
+        calls += 1;
+        return calls === 1 ? OPTS_V1 : OPTS_V2;
+      }
+      return {};
+    }) as BridgeLike["request"],
+  };
+
+  const store = createStore(bridge, { now: () => clock });
+  await store.actions.init();
+  expect(calls).toBe(1);
+
+  // Within maxAgeMs: picker reopen must not queue another models.options onto Hermes' serial lane
+  clock += 5_000;
+  await store.actions.loadModels("kami", { maxAgeMs: 60_000 });
+  expect(calls).toBe(1);
+
+  // Past maxAgeMs: stale cache refreshes
+  clock += 60_000;
+  await store.actions.loadModels("kami", { maxAgeMs: 60_000 });
+  expect(calls).toBe(2);
+  expect(store.getState().models.kami).toEqual(OPTS_V2);
+
+  // bot.restarted(ok: true) clears freshness and immediately refreshes selected bot
+  emit({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(calls).toBe(3);
+});

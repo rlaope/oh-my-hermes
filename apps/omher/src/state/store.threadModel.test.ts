@@ -186,4 +186,43 @@ describe("a thread's own model (threadSetModel)", () => {
     expect(s.chats[threadKey("kami", TH)]!.model).toBe("claude-opus-5-5");
     expect(s.lastError).toContain("needs a confirmation");
   });
+
+  it("applies optimistically before chat.set_model resolves, rolls back on error, and ignores superseded picks", async () => {
+    const waiters: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+    const f = fake(
+      () =>
+        new Promise((resolve, reject) => {
+          waiters.push({ resolve, reject });
+        }),
+    );
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10) });
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const key = threadKey("kami", TH);
+
+    // Main chat optimistic update + rollback on failure
+    const pFail = store.actions.setModel({ model: "gpt-6-sol", provider: "openai-codex" });
+    expect(store.getState().chats.kami!.model).toBe("gpt-6-sol");
+    expect(store.getState().models.kami!.current.model).toBe("gpt-6-sol");
+    waiters.shift()!.reject(new Error("refused"));
+    await pFail;
+    expect(store.getState().chats.kami!.model).toBe("claude-opus-5-5");
+    expect(store.getState().models.kami!.current.model).toBe("claude-opus-5-5");
+    expect(store.getState().lastError).toContain("refused");
+
+    // Rapid thread picks: first fails after second started, second succeeds — first must not clobber second
+    const t1 = store.actions.threadSetModel("kami", TH, { model: "claude-sonnet-5-5", provider: "claude-proxy" });
+    expect(store.getState().chats[key]!.model).toBe("claude-sonnet-5-5");
+    const t2 = store.actions.threadSetModel("kami", TH, { model: "gpt-6-sol", provider: "openai-codex" });
+    expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
+    const [w1, w2] = [waiters.shift()!, waiters.shift()!];
+    w1.reject(new Error("stale refusal"));
+    await t1;
+    expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
+    w2.resolve({ model: "gpt-6-sol", provider: "openai-codex", reasoning: "high", reasoning_wire: "high", reasoning_levels: CODEX });
+    await t2;
+    expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
+    expect(store.getState().chats[key]!.reasoningLevels).toEqual(CODEX);
+  });
 });

@@ -176,20 +176,23 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     chipsRef.current?.querySelector<HTMLElement>(".mp-chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     measureChips();
   }, [vendor, open, vendors.length]);
+  const applySeqRef = useRef(0);
   useEffect(() => {
-    if (open && !offline) void s.loadModels(bot.name);
-    // stale-while-revalidate on every opening so TUI /model or pool changes sync immediately
+    if (open && !offline) void s.loadModels(bot.name, { maxAgeMs: 60_000 });
+    // revalidate when stale without blocking Hermes' serial lane right before a model pick
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, bot.name, offline]);
 
   const apply = async (change: Change) => {
     const store = getStore();
+    const seq = ++applySeqRef.current;
     setBusy(true);
     setNote(null);
     // The store reports a failed request only through lastError: clear it, then look after the call.
     store.dispatch({ type: "error", message: null });
     if (thread) await s.threadSetModel(bot.name, thread, change);
     else await s.setModel(change);
+    if (applySeqRef.current !== seq) return;
     const after = store.getState();
     const c = after.chats[key];
     const got: Change = { model: c?.model, provider: c?.provider, reasoning: c?.reasoning };
@@ -199,7 +202,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   };
 
   const pick = (r: ModelRow) => {
-    if (!busy && !isOn(r)) void apply({ model: r.model, provider: r.provider.slug });
+    if (!isOn(r)) void apply({ model: r.model, provider: r.provider.slug });
   };
   const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -374,7 +377,6 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                           className={`mp-opt${on ? " on" : ""}${i === active ? " kb" : ""}`}
                           aria-pressed={on}
                           data-active={i === active}
-                          disabled={busy}
                           onClick={() => pick(r)}
                           data-testid="model-opt"
                         >
@@ -414,7 +416,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                 options={levelOptions(levels)}
                 onChange={(r) => void apply({ reasoning: r })}
                 repick={sent !== reasoning}
-                disabled={busy || offline}
+                disabled={offline}
                 testId="reasoning-seg"
               />
             </>
